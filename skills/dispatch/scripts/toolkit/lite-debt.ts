@@ -19,7 +19,7 @@ import {
   syncedRecords,
 } from "./integration-state.ts";
 import { ToolError } from "./output.ts";
-import { rowsOf } from "./records.ts";
+import { binding, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import { admission } from "./review-admission.ts";
 import { boundReviews, roundApplies } from "./review-binding.ts";
@@ -176,7 +176,10 @@ const owedArtifactRound = (
 
 /** The debt of the bound plan, else of the bound design. */
 export const owedLiteRound = (session: string, fold: Fold): OwedRoundResult => {
-  const [bound] = boundReviews(fold, readManifest(session));
+  const [bound] = boundReviews(
+    binding(fold),
+    readManifest(session).repositoryRoot
+  );
 
   return bound ? owedArtifactRound(session, fold, bound) : {};
 };
@@ -283,7 +286,11 @@ export const owedCodeRound = (session: string, fold: Fold): OwedLiteResult => {
 /** The oldest owed lite review of a round: the integration review's code debt, else the bound plan or design round. Reads files only. */
 export const owedLite = (session: string, fold: Fold): OwedLiteResult => {
   const code = owedCodeRound(session, fold);
-  const [bound] = boundReviews(fold, readManifest(session));
+
+  const [bound] = boundReviews(
+    binding(fold),
+    readManifest(session).repositoryRoot
+  );
 
   if (code.owed || !bound) {
     return code;

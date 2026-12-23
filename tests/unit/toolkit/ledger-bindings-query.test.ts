@@ -11,7 +11,6 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
-  appendRecords,
   foldLedger,
   queryLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -19,6 +18,7 @@ import {
   KINDS,
   latest,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import { defined, narrow, refusal } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
@@ -58,7 +58,7 @@ test("ledger bindings preserve rulings queries and input validation", async () =
       data: JsonObject,
       extra: JsonObject = {}
     ) =>
-      await appendRecords(
+      await appendOne(
         f.session,
         { kind, data, by: "orchestrator", key: `k${(n += 1) - 1}`, ...extra },
         f.deps

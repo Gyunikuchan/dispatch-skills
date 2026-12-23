@@ -19,12 +19,11 @@ import {
   initSession,
   readManifest,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { hostRequired } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { nextNoteOrdinal } from "../../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -32,7 +31,7 @@ import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts"
 import { STRUCTURED_SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import {
-  latest,
+  binding,
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
@@ -44,6 +43,8 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import type { StubDeps } from "../../helpers/main-with.ts";
+import { mainWith } from "../../helpers/main-with.ts";
 
 const envelopeGuard = withFields({
   ok: flag,
@@ -322,7 +323,7 @@ const repoAt = async (root: string, bind: boolean) => {
         },
         deps
       );
-      const bound = currentHashes(root, latest(foldLedger(target), "bind"));
+      const bound = currentHashes(root, binding(foldLedger(target)));
       await appendRecords(
         target,
         {
@@ -337,7 +338,7 @@ const repoAt = async (root: string, bind: boolean) => {
     }
 
     const approve = async () => {
-      const hashes = currentHashes(root, latest(foldLedger(target), "bind"));
+      const hashes = currentHashes(root, binding(foldLedger(target)));
       await appendRecords(
         target,
         {
@@ -491,7 +492,7 @@ const repoAt = async (root: string, bind: boolean) => {
       hook?: CliDeps["hook"],
       seedVerification = true,
       gitRun = deps.run,
-      overrides: Partial<CliDeps> = {}
+      overrides: Partial<StubDeps> = {}
     ) => {
       if (args[0] === "worktree" && args[1] === "deliver") {
         seedReviewed();
@@ -504,7 +505,7 @@ const repoAt = async (root: string, bind: boolean) => {
 
       const lines: string[] = [];
 
-      const exit = await main([...withHost(args), "--session", target], {
+      const exit = await mainWith([...withHost(args), "--session", target], {
         ...deps,
         run: gitRun,
         stdout: (line) => {
@@ -773,7 +774,7 @@ export const captureIntegrationReview = (
   );
 
   fs.mkdirSync(path.join(dir, "gen-1/slots"), { recursive: true });
-  const hashes = currentHashes(r.root, latest(foldLedger(r.session), "bind"));
+  const hashes = currentHashes(r.root, binding(foldLedger(r.session)));
 
   const [opened] = rowsOf(foldLedger(r.session), "integrate", "opened");
 

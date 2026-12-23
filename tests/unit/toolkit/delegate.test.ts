@@ -9,10 +9,8 @@ import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { delegateStateKey } from "../../../skills/dispatch/scripts/toolkit/delegate.ts";
 import { hasCliSlot } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
 import {

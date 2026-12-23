@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   claimsName,
   cycleFiles,

@@ -1,33 +1,15 @@
 import fs from "node:fs";
-import path from "node:path";
 
 import type { PhasePolicy } from "../lib/config-types.ts";
-import { errorMessage, nodeErrorCode, within } from "../lib/fs-ext.ts";
-import { isRecord } from "../lib/json.ts";
 import { INHERITS_MODEL_EFFORT } from "./brief-orchestrator.ts";
 import { hasCleanupCheckpoint, resumeLanes } from "./cleanup-checkpoint.ts";
-import {
-  boundRejections,
-  loadRejections,
-  pendingRejectionWarnings,
-} from "./confirmations.ts";
-import { containedSessionPath } from "./contained-path.ts";
+import { pendingRejectionWarnings } from "./confirmations.ts";
+import { storedPath } from "./contained-path.ts";
+import type { StoredPath } from "./contained-path.ts";
 import { deliveryReadiness, focusRefusal } from "./delivery-gates.ts";
 import type { DeliveryBlock } from "./delivery-gates.ts";
 import { diagnosticsOn } from "./diagnostics-capture.ts";
-import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
-import {
-  ceilingIdPrefix,
-  INTEGRATION_REVIEW as REVIEW,
-  isGitObjectId,
-  isSlotLabel,
-} from "./domain/ids.ts";
-import { safeRelativePath, toPosixPath } from "./domain/relative-path.ts";
-import {
-  currentSeverity,
-  findingRulings,
-  reviewRulings,
-} from "./domain/severity.ts";
+import { isGitObjectId } from "./domain/ids.ts";
 import { specApproval, splitSpecStatus } from "./domain/spec.ts";
 import type {
   LintDefect,
@@ -41,16 +23,10 @@ import {
   skipsCheckEvidence,
 } from "./evidence.ts";
 import type { CriterionStatus, CurrentTree } from "./evidence.ts";
-import { parsePinsFlag } from "./fanout.ts";
-import {
-  parseAttemptId,
-  readFanoutState,
-  REPLIES_DIR,
-  replyName,
-} from "./fanout/state.ts";
-import { treeOf, headCommit, isClean, unmergedPaths } from "./git.ts";
+import { codeReviewOwed, gate, recordedLevel } from "./gates.ts";
+import { headCommit, isClean, unmergedPaths } from "./git.ts";
 import type { CliDeps, HandlerContext, SessionScope } from "./handler.ts";
-import { incrementStates } from "./increments.ts";
+import { designGates, incrementBoard } from "./increments.ts";
 import type { IncrementState } from "./increments.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import {
@@ -64,53 +40,33 @@ import {
   syncedRecords,
   unlandedWrite,
 } from "./integration-state.ts";
-import {
-  approvalChain,
-  bindPaths,
-  confirmGate,
-  currentHashes,
-  currentSnapshot,
-  codeReviewOwed,
-  designApprovalCurrent,
-  foldLedger,
-  gate,
-  levelGate,
-  recordedLevel,
-} from "./ledger.ts";
+import { currentHashes, currentSnapshot, foldLedger } from "./ledger.ts";
 import { owedLite, owedLiteRound } from "./lite-debt.ts";
 import type { OwedRound } from "./lite-debt.ts";
-import { present, textValue } from "./narrow.ts";
+import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { boundPlan, boundPlanPath, checks } from "./plan-view.ts";
+import { boundPlan, checks } from "./plan-view.ts";
 import { proofWarnings } from "./proof-view.ts";
-import { latest, openEscalations, rowsOf } from "./records.ts";
+import {
+  binding,
+  bindPaths,
+  latest,
+  openEscalations,
+  rowsOf,
+} from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import { completionNote } from "./report.ts";
 import { openRepositoryReports } from "./repository-reports.ts";
 import { admission } from "./review-admission.ts";
 import type { ReviewBudget } from "./review-admission.ts";
-import { applicableReviewIds } from "./review-binding.ts";
-import { captureReviewTarget } from "./review-capture.ts";
 import {
-  entriesOrEmpty,
-  isFinalizedFindings,
-  isRecoveryRound,
-  isSlotOutcome,
-  recoveryTargetHash,
-  reviewDirectory,
-  reviewRoot,
-  reviewRoundDirectory,
-  reviewRoundFile,
-  reviewFindingsFile,
-  reviewGenerationDirectory,
-  reviewPointer,
-  roundMoved,
-  reviewRulingSnapshot,
-  reviewRoundEntries,
-  savedRounds,
-  valueOrRefuse,
-} from "./review-state.ts";
-import type { Round } from "./review-state.ts";
+  artifactReviewStep,
+  EVIDENCE_MAX_CHARS,
+  integrationReviewStep,
+  unreadableStep,
+} from "./review-resume.ts";
+import type { ReviewStep } from "./review-resume.ts";
+import { entriesOrEmpty, reviewRoot } from "./review-state.ts";
 import {
   currentRuntimeVerification,
   lateFixes,
@@ -146,113 +102,6 @@ interface StatusSections {
   criteria: string[] | Unavailable;
   criterionStatuses: CriterionStatus[];
 }
-
-type StoredPathCheck =
-  | { ok: true; cwd: string; exists: boolean }
-  | { ok: false; reason: string };
-
-const isContainedInside = (
-  base: string,
-  target: string,
-  allowSelf: boolean
-) => {
-  if (path.relative(base, target) === "") {
-    return allowSelf;
-  }
-
-  return within(base, target);
-};
-
-const escapedPath = (relative: string): StoredPathCheck => ({
-  ok: false,
-  reason: `Stored path escapes session: ${relative}`,
-});
-
-const unreadablePath = (label: string, error: unknown): StoredPathCheck => ({
-  ok: false,
-  reason: `${label}: ${errorMessage(error)}`,
-});
-
-// Check lexical bounds and realpath containment before any Git call; ENOENT means absent, not an escape, unless a symlink exists.
-const inspectStoredPath = (
-  session: string,
-  relative: string
-): StoredPathCheck => {
-  if (
-    !safeRelativePath(relative) ||
-    relative !== path.posix.normalize(relative)
-  ) {
-    return escapedPath(relative);
-  }
-
-  const resolvedSession = path.resolve(session);
-  const resolved = path.resolve(resolvedSession, relative);
-
-  if (!isContainedInside(resolvedSession, resolved, false)) {
-    return escapedPath(relative);
-  }
-
-  let realSession: string;
-
-  try {
-    realSession = fs.realpathSync(resolvedSession);
-  } catch (error) {
-    return unreadablePath(`Session path unreadable for ${relative}`, error);
-  }
-
-  try {
-    const realTarget = fs.realpathSync(resolved);
-
-    if (!isContainedInside(realSession, realTarget, false)) {
-      return escapedPath(relative);
-    }
-
-    return { ok: true, cwd: resolved, exists: true };
-  } catch (error) {
-    if (nodeErrorCode(error) !== "ENOENT") {
-      return unreadablePath(`Stored path unreadable (${relative})`, error);
-    }
-  }
-
-  // A broken symlink fails realpath with ENOENT while lstat still sees the link entry.
-  for (
-    let probe = resolved;
-    probe !== resolvedSession &&
-    isContainedInside(resolvedSession, probe, false);
-    probe = path.dirname(probe)
-  ) {
-    if (probe !== resolved) {
-      try {
-        const realAncestor = fs.realpathSync(probe);
-
-        if (!isContainedInside(realSession, realAncestor, true)) {
-          return escapedPath(relative);
-        }
-
-        break;
-      } catch (error) {
-        if (nodeErrorCode(error) !== "ENOENT") {
-          return unreadablePath(`Stored path unreadable (${relative})`, error);
-        }
-      }
-    }
-
-    try {
-      fs.lstatSync(probe);
-
-      return {
-        ok: false,
-        reason: `Stored path is a broken symlink: ${relative}`,
-      };
-    } catch (error) {
-      if (nodeErrorCode(error) !== "ENOENT") {
-        return unreadablePath(`Stored path unreadable (${relative})`, error);
-      }
-    }
-  }
-
-  return { ok: true, cwd: resolved, exists: false };
-};
 
 interface CriteriaResult {
   criteria: string[] | Unavailable;
@@ -292,7 +141,7 @@ const deriveStatusSections = async (
   const reason = read.state === "ok" ? "" : read.reason;
   const unavailable = { state: "unavailable", reason };
 
-  const checkedWriters = new Map<string, StoredPathCheck>();
+  const checkedWriters = new Map<string, StoredPath>();
   let rejectedWriterReason: string | undefined;
 
   for (const record of rowsOf(fold, "writer", "launched")) {
@@ -302,7 +151,7 @@ const deriveStatusSections = async (
       continue;
     }
 
-    const checked = inspectStoredPath(session, relative);
+    const checked = storedPath(session, relative);
     checkedWriters.set(relative, checked);
 
     if (!checked.ok && rejectedWriterReason === undefined) {
@@ -321,7 +170,8 @@ const deriveStatusSections = async (
         continue;
       }
 
-      const { cwd, exists } = checked;
+      const { file: cwd } = checked;
+      const exists = checked.real !== null;
       observations.set(relative, {
         exists,
         dirty: exists
@@ -360,10 +210,11 @@ const deriveStatusSections = async (
   });
 
   if (opened) {
-    const checkedIntegration = inspectStoredPath(session, opened.data.path);
+    const checkedIntegration = storedPath(session, opened.data.path);
 
     if (checkedIntegration.ok) {
-      const { cwd, exists } = checkedIntegration;
+      const { file: cwd } = checkedIntegration;
+      const exists = checkedIntegration.real !== null;
 
       const head = exists ? await headCommit(deps, cwd) : null;
 
@@ -487,8 +338,7 @@ export const statusReport = async (
   fold: Fold = foldLedger(session)
 ) => {
   const level = recordedLevel(fold);
-  const bind = latest(fold, "bind");
-  const bound = bindPaths(bind?.data ?? {});
+  const bound = bindPaths(binding(fold) ?? {});
   const { hashes: current, bytes } = currentSnapshot(repositoryRoot, bound);
   const late = integrationRecord(fold) && lateFixView(fold);
 
@@ -523,7 +373,7 @@ export const statusReport = async (
 
   // A crash between the `confirm` append and the stamp leaves the Status line without the quote.
   const confirm = latest(fold, "confirm");
-  const specPath = bind?.data.spec;
+  const specPath = bound.spec;
 
   const warnings = [
     lite.warning,
@@ -551,7 +401,7 @@ export const statusReport = async (
     escalations: openEscalations(fold).map((record) => record.data),
     reviews,
     recordCount: fold.records.length,
-    ...(openRepositoryChanges.length && { openRepositoryChanges }),
+    ...(openRepositoryChanges.length > 0 && { openRepositoryChanges }),
     testCleanup: cleanup
       ? {
           from: cleanup.data.from,
@@ -618,7 +468,6 @@ export const RESUME_ROUTES = {
   "gate-blocked": { next: "inspect", action: "status show" },
   "delivery-blocked": { next: "inspect", action: "status show" },
   "native-pending": { next: "inspect", action: "review run" },
-  "arguments-unavailable": { next: "inspect", action: "arguments" },
   "findings-pending": { next: "adjudicate", action: "adjudicate" },
   "review-settled": { next: "continue", action: "re-check" },
   "round-pending": { next: "review", action: "review run" },
@@ -674,7 +523,6 @@ const designBlock = (
   increments: [],
 });
 
-const EVIDENCE_MAX_CHARS = 300;
 const DEFECTS_LISTED = 3;
 
 /** The first defects of a design that fails to parse, as `L<line|-> <code>: <message>`. */
@@ -738,17 +586,14 @@ const incrementEntry = (
 };
 
 /** Reason and per-increment entries of a design session that no plan binds. */
-const designResume = (
-  ctx: SessionScope,
-  fold: Fold,
-  bind: LedgerRecord<"bind">
-): DesignView => {
+const designResume = (ctx: SessionScope, fold: Fold): DesignView => {
   const { manifest } = ctx;
-  const { repositoryRoot } = manifest;
-  const { hashes, bytes } = currentSnapshot(repositoryRoot, bind);
 
-  const parsed =
-    typeof bytes.design === "string" ? parseDesign(bytes.design) : null;
+  const { hashes, parsed, confirmed, approved } = designGates(
+    fold,
+    manifest.repositoryRoot,
+    ctx.phases["plan-review"]
+  );
 
   if (parsed === null) {
     return designBlock("state-unreadable", "the bound design is unreadable");
@@ -758,63 +603,47 @@ const designResume = (
     return designBlock("state-unreadable", defectEvidence(parsed.defects));
   }
 
-  if (!confirmGate(fold, hashes.spec).allowed) {
+  if (!confirmed) {
     return designBlock("spec-confirm-pending");
   }
 
-  if (
-    !designApprovalCurrent(
-      fold,
-      hashes.spec,
-      hashes.design,
-      ctx.phases["plan-review"]
-    )
-  ) {
-    return designReview(
-      ctx,
-      fold,
-      "design",
-      hashes.design,
-      "design-approval-pending"
-    );
+  if (!approved) {
+    const step = artifactReviewStep(ctx, fold, "design", hashes.design);
+
+    return {
+      ...(step ?? { reason: "design-approval-pending" }),
+      increments: [],
+    };
   }
 
   const { design } = parsed;
-  const states = incrementStates(design, fold, repositoryRoot);
   const ids = design.increments.map((row) => row.id);
 
-  const inState = (...wanted: IncrementState[]) =>
-    ids.filter((id) => wanted.includes(states.get(id) ?? "waiting"));
+  const { stateOf, inState, clashes } = incrementBoard(
+    design,
+    fold,
+    manifest.repositoryRoot
+  );
 
-  const active = inState("seeded", "launched");
   const admitted: string[] = [];
   const blockedBy = new Map<string, string[]>();
 
   for (const id of [...inState("missing"), ...inState("ready")]) {
-    const clashes = incompatibleIncrements(design, id, [
-      ...active,
-      ...admitted,
-    ]);
+    const beside = clashes(id, admitted);
 
-    if (clashes.length > 0) {
-      blockedBy.set(id, clashes);
+    if (beside.length > 0) {
+      blockedBy.set(id, beside);
     } else {
       admitted.push(id);
     }
   }
 
   const increments = ids.flatMap((id) =>
-    incrementEntry(
-      id,
-      states.get(id) ?? "waiting",
-      fold,
-      blockedBy.get(id),
-      manifest.host
-    )
+    incrementEntry(id, stateOf(id), fold, blockedBy.get(id), manifest.host)
   );
 
   const reseedable = (state: IncrementState) =>
-    admitted.some((id) => states.get(id) === state);
+    admitted.some((id) => stateOf(id) === state);
 
   // An unlaunched seeded brief comes before `ready` work, and `ready` work before the wait on a launched child, so a long-running increment never starves parallel work.
   if (reseedable("missing")) {
@@ -868,270 +697,6 @@ const completedDesign = async (
     ? { ...view, action: "diagnostics render" }
     : view;
 };
-
-const existingRecoveryPath = (
-  session: string,
-  relative: string,
-  kind: "file" | "directory" = "file"
-) => {
-  try {
-    fs.lstatSync(path.join(session, relative));
-  } catch (error) {
-    if (nodeErrorCode(error) === "ENOENT") {
-      // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the missing-path and resolved branches.
-      return undefined;
-    }
-
-    throw error;
-  }
-
-  const file = containedSessionPath(session, relative);
-  const info = fs.statSync(file);
-
-  if (
-    Buffer.byteLength(JSON.stringify(relative)) > 512 ||
-    !(kind === "directory" ? info.isDirectory() : info.isFile())
-  ) {
-    throw new Error("Invalid recovery pointer");
-  }
-
-  return file;
-};
-
-// A saved file that fails its guard is unreadable state, which the caller's catch reports.
-const readOptional = <T>(
-  session: string,
-  relative: string,
-  guard: (value: unknown) => value is T
-) => {
-  const file = existingRecoveryPath(session, relative);
-
-  if (file === undefined || file === "") {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the missing-file and guarded branches.
-    return undefined;
-  }
-
-  const value: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
-
-  if (!guard(value)) {
-    throw new Error("Invalid recovery state");
-  }
-
-  return value;
-};
-
-/** Unlike the delivery gate's `settled` (delivery-gates.ts), this asks only whether the orchestrator owes a ruling or, with `fixOwed`, a fix: an accepted finding at MUST or SHOULD waits until the target moves. */
-const awaitsAdjudication = (
-  rows: readonly LedgerRecord<"ruling">[],
-  review: string,
-  finding: { id: string } & Parameters<typeof currentSeverity>[0],
-  fixOwed: boolean
-) => {
-  const history = findingRulings(rows, review, finding.id);
-  const ruling = history.at(-1);
-
-  if (!ruling) {
-    return true;
-  }
-
-  return (
-    fixOwed &&
-    ruling.data.ruling === "accepted" &&
-    (finding.severity !== "CONSIDER" ||
-      currentSeverity(finding, history) !== "CONSIDER")
-  );
-};
-
-/** The slot file of the first native reviewer that still owes a reply in the round's generation, else null; a torn slot or reply path is unreadable state, which the caller's catch reports. */
-// oxlint-disable-next-line eslint/complexity -- slot scan branches per file name, slot state, roster match, and reply path.
-const openNativeSlot = (session: string, saved: Round, roundDir: string) => {
-  const generation = reviewPointer(
-    session,
-    reviewGenerationDirectory(roundDir, saved.generation)
-  );
-
-  const slots = `${generation}/slots`;
-
-  const reserveUsedBy = () => {
-    existingRecoveryPath(session, `${generation}/fanout.json`);
-    const read = readFanoutState(path.join(session, generation));
-
-    if (read.state === "unreadable") {
-      throw new Error("Invalid recovery state");
-    }
-
-    return read.state === "ok" ? read.value.reserveUsedBy : undefined;
-  };
-
-  const slotsDir = existingRecoveryPath(session, slots, "directory");
-
-  if (slotsDir === undefined || slotsDir === "") {
-    return null;
-  }
-
-  for (const name of fs.readdirSync(slotsDir).toSorted()) {
-    if (!name.endsWith(".json") || !isSlotLabel(name.slice(0, -5))) {
-      continue;
-    }
-
-    const pointer = `${slots}/${name}`;
-    const slot = readOptional(session, pointer, isSlotOutcome);
-
-    if (!slot || slot.slot !== name.slice(0, -5)) {
-      throw new Error("Invalid recovery state");
-    }
-
-    if (slot.state !== "native" || slot.cliFallback) {
-      continue;
-    }
-
-    const reply =
-      typeof slot.replyPath === "string" && path.isAbsolute(slot.replyPath)
-        ? toPosixPath(path.relative(session, slot.replyPath))
-        : "";
-
-    const parent = `${generation}/${REPLIES_DIR}`;
-    const attempt = parseAttemptId(slot.attempt);
-
-    const physical = saved.roster.find((entry) => entry.slot === attempt?.slot);
-
-    const logical = saved.roster.find(
-      (entry) => entry.slot === slot.slot && !entry.reserve
-    );
-
-    if (
-      !attempt ||
-      !logical ||
-      !physical ||
-      physical.platform !== slot.platform ||
-      (physical !== logical &&
-        (physical !== saved.roster.find((entry) => entry.reserve) ||
-          reserveUsedBy() !== slot.slot)) ||
-      path.posix.dirname(reply) !== parent ||
-      ![replyName(slot.slot, attempt.nonce), replyName(slot.slot)].includes(
-        path.posix.basename(reply)
-      )
-    ) {
-      throw new Error("Invalid recovery state");
-    }
-
-    containedSessionPath(session, parent);
-    existingRecoveryPath(session, reply);
-
-    return pointer;
-  }
-
-  return null;
-};
-
-/** The first open step of the bound `kind` artifact's review, else `done`. A round that holds an accepted finding stays out of `target-moved`: the fix rows of `resumeStatus` judge it. A round without a spec path stays out of every step: its status warning reports it. */
-const designReview = (
-  { session, manifest }: SessionScope,
-  fold: Fold,
-  kind: "design" | "plan",
-  artifact: string | null | undefined,
-  done: ResumeReason
-): DesignView => {
-  const [review, applies] = present(
-    [...applicableReviewIds(manifest, fold)].find(([id]) =>
-      id.startsWith(`${kind}-`)
-    ),
-    `${kind} review`
-  );
-
-  const directory = reviewDirectory(session, review);
-
-  try {
-    const rounds = savedRounds(directory).flatMap((saved) => {
-      const metadata = valueOrRefuse(saved.round);
-
-      return metadata !== null && isRecord(metadata.spec) && applies(metadata)
-        ? [
-            {
-              roundDir: saved.dir,
-              metadata,
-              findings: valueOrRefuse(saved.findings),
-            },
-          ]
-        : [];
-    });
-
-    const last = rounds.at(-1);
-
-    if (!last) {
-      return designBlock(done);
-    }
-
-    const { roundDir, metadata, findings } = last;
-    const round = reviewPointer(session, reviewRoundFile(roundDir));
-    const rejections = boundRejections({ session, manifest }, fold);
-
-    if (rejections.some(({ state }) => state === "escalated")) {
-      return designBlock("gate-blocked", "escalated-rejection");
-    }
-
-    if (
-      openEscalations(fold).some(({ data }) =>
-        data.id.startsWith(ceilingIdPrefix(review))
-      )
-    ) {
-      return designBlock("gate-blocked", "escalation-open");
-    }
-
-    const moved = metadata.target !== artifact;
-    const rulings = rowsOf(fold, "ruling");
-
-    if (!findings) {
-      if (moved) {
-        return designBlock("target-moved", undefined, round);
-      }
-
-      const slot = openNativeSlot(session, metadata, roundDir);
-
-      return slot === null
-        ? designBlock("round-pending", undefined, round)
-        : designBlock("native-pending", slot, round);
-    }
-
-    const unruled = rounds.findLast(
-      (entry) =>
-        entry.findings?.findings.some((finding) =>
-          awaitsAdjudication(rulings, review, finding, entry === last && !moved)
-        ) === true
-    );
-
-    if (unruled) {
-      return designBlock(
-        "findings-pending",
-        reviewPointer(session, reviewFindingsFile(unruled.roundDir))
-      );
-    }
-
-    if (rejections.some(({ state }) => state === "pending")) {
-      return designBlock("review-required");
-    }
-
-    const accepted = findings.findings.some(
-      ({ id }) =>
-        findingRulings(rulings, review, id).at(-1)?.data.ruling === "accepted"
-    );
-
-    return moved &&
-      !accepted &&
-      !approvalChain(fold, kind, textValue(metadata.target), artifact).allowed
-      ? designBlock("target-moved", undefined, round)
-      : designBlock(done);
-  } catch (error) {
-    return designBlock(
-      "state-unreadable",
-      errorMessage(error).slice(0, EVIDENCE_MAX_CHARS)
-    );
-  }
-};
-
-// SECTION: Recovery state guards
-const isRoundRecord = (value: unknown): value is Round =>
-  isRecord(value) && isRecord(value["spec"]);
 
 // oxlint-disable-next-line eslint/complexity -- task phase precedence scans seven ordered tiers across plan tasks.
 const taskPhaseReason = (
@@ -1277,6 +842,9 @@ export const resumeStatus = async (ctx: SessionScope) => {
     };
   };
 
+  const reviewResult = ({ reason, ...rest }: ReviewStep) =>
+    result(reason, rest);
+
   // Every gate of the predicate passed, so only focus, which moves no tree, can still hold the delivery.
   const deliverable = (fold: Fold, plan: ParsedPlan) =>
     focusRefusal(fold, plan) === undefined
@@ -1301,18 +869,15 @@ export const resumeStatus = async (ctx: SessionScope) => {
     const opened = integrationRecord(fold);
 
     if (!opened) {
-      const bind = latest(fold, "bind");
+      const bound = binding(fold);
       const { owed, followup } = owedLiteRound(session, fold);
 
-      if (boundPlanPath(fold) === undefined) {
-        if (
-          manifest.increment === undefined &&
-          bind?.data.design !== undefined
-        ) {
+      if (bound?.plan === undefined) {
+        if (manifest.increment === undefined && bound?.design !== undefined) {
           const { reason, ...rest } = await completedDesign(
             ctx,
             fold,
-            designResume(ctx, fold, bind)
+            designResume(ctx, fold)
           );
 
           // The gates that hold the spec or the design come first; the owed check and the review of an accepted batch precede design approval and the increments.
@@ -1341,24 +906,15 @@ export const resumeStatus = async (ctx: SessionScope) => {
         return result("review-required");
       }
 
-      const current = currentHashes(manifest.repositoryRoot, bind);
+      const current = currentHashes(manifest.repositoryRoot, bound);
 
       if (gate(fold, current, ctx.phases["plan-review"]).allowed) {
         return result("baseline-pending");
       }
 
-      const { reason, evidence, round } = designReview(
-        ctx,
-        fold,
-        "plan",
-        current.plan,
-        "approval-pending"
-      );
+      const step = artifactReviewStep(ctx, fold, "plan", current.plan);
 
-      return result(reason, {
-        ...(evidence !== undefined && { evidence }),
-        ...(round !== undefined && { round }),
-      });
+      return step ? reviewResult(step) : result("approval-pending");
     }
 
     cleanup = "unbound";
@@ -1435,28 +991,15 @@ export const resumeStatus = async (ctx: SessionScope) => {
       return result("state-unreadable");
     }
 
-    const reviewDir = reviewDirectory(session, REVIEW);
+    const review = await integrationReviewStep(ctx, fold, {
+      cwd,
+      base,
+      head,
+      synced,
+    });
 
-    const directory = existingRecoveryPath(
-      session,
-      reviewPointer(session, reviewDir),
-      "directory"
-    );
-
-    const numbers =
-      directory !== undefined && directory !== ""
-        ? reviewRoundEntries(fs.readdirSync(directory)).map(
-            (entry) => entry.number
-          )
-        : [];
-
-    const last = numbers.at(-1);
-
-    if (last === undefined) {
-      const current = currentHashes(
-        manifest.repositoryRoot,
-        latest(fold, "bind")
-      );
+    if (review === null) {
+      const current = currentHashes(manifest.repositoryRoot, binding(fold));
 
       if (!gate(fold, current, ctx.phases["plan-review"]).allowed) {
         return result("gate-blocked", { evidence: "approval" });
@@ -1527,169 +1070,8 @@ export const resumeStatus = async (ctx: SessionScope) => {
       return block ? routed(block) : deliverable(fold, derived.plan);
     }
 
-    const roundDir = reviewRoundDirectory(reviewDir, last);
-    const round = reviewPointer(session, reviewRoundFile(roundDir));
-    const saved = readOptional(session, round, isRecoveryRound);
-
-    if (!saved || !Number.isSafeInteger(last) || saved.round !== last) {
-      return result("state-unreadable");
-    }
-
-    const legacy = !Object.hasOwn(saved, "pins");
-
-    if (!legacy && saved.pins !== null && typeof saved.pins !== "string") {
-      return result("state-unreadable");
-    }
-
-    parsePinsFlag(saved.pins);
-    const evidence = reviewPointer(session, reviewFindingsFile(roundDir));
-    const findings = readOptional(session, evidence, isFinalizedFindings);
-
-    const bind = latest(fold, "bind");
-    const current = currentHashes(manifest.repositoryRoot, bind);
-
-    if (
-      boundPlanPath(fold) === undefined ||
-      (current.plan ?? "") === "" ||
-      (current.spec ?? "") === ""
-    ) {
-      return result("gate-blocked");
-    }
-
-    if (!gate(fold, current, ctx.phases["plan-review"]).allowed) {
-      return result("gate-blocked", { evidence: "approval" });
-    }
-
-    if (!levelGate(fold, saved.level).allowed) {
-      return result("gate-blocked", { evidence: "level" });
-    }
-
-    const applies = applicableReviewIds(manifest, fold).get(REVIEW);
-    const { budget } = admission(session, fold, REVIEW);
-
-    if (budget.coverage?.state === "unreadable") {
-      return result("state-unreadable");
-    }
-
-    const rejections = loadRejections(session, fold, [REVIEW]);
-
-    if (rejections.some((state) => state.state === "escalated")) {
-      return result("gate-blocked", { evidence: "escalated-rejection" });
-    }
-
-    if (budget.state === "escalation-open") {
-      return result("gate-blocked", { evidence: "escalation-open" });
-    }
-
-    const target = { base, head };
-
-    // A sync that leaves the tree of the base unchanged has nothing to capture.
-    const sameTree =
-      synced &&
-      (await treeOf(deps, cwd, base)) === (await treeOf(deps, cwd, head));
-
-    const capture = sameTree
-      ? undefined
-      : await captureReviewTarget(
-          ctx,
-          "code",
-          "integration",
-          "integration",
-          "integration"
-        );
-
-    if (
-      capture !== undefined &&
-      JSON.stringify(capture.target) !== JSON.stringify(target)
-    ) {
-      return result("state-unreadable");
-    }
-
-    const prior = numbers
-      .filter((n) => n < last)
-      .flatMap((n) => {
-        const priorRoundDir = reviewRoundDirectory(reviewDir, n);
-
-        const pointer = reviewPointer(
-          session,
-          reviewFindingsFile(priorRoundDir)
-        );
-
-        const value = readOptional(session, pointer, isFinalizedFindings);
-
-        const metadata =
-          value &&
-          readOptional(
-            session,
-            reviewPointer(session, reviewRoundFile(priorRoundDir)),
-            isRoundRecord
-          );
-
-        return value && metadata ? [{ value, metadata, pointer }] : [];
-      });
-
-    const rulingRows = reviewRulings(rowsOf(fold, "ruling"), REVIEW);
-
-    // A finalized round's rulings do not move it; only an open round restarts on a ruling change.
-    const moved =
-      capture === undefined ||
-      roundMoved(
-        saved,
-        capture,
-        findings
-          ? null
-          : reviewRulingSnapshot(
-              REVIEW,
-              prior.map((row) => row.value),
-              rulingRows
-            )
-      );
-
-    const incomplete = budget.nextRound === last;
-
-    const selection = (): RecoverySelection => ({
-      review: REVIEW,
-      targetHash: recoveryTargetHash(target),
-      round: budget.nextRound,
-      generation: incomplete ? saved.generation + (moved ? 1 : 0) : 1,
-    });
-
-    if (incomplete && !moved && budget.state === "allowed") {
-      const open = openNativeSlot(session, saved, roundDir);
-
-      if (open !== null) {
-        return result("native-pending", {
-          round,
-          evidence: open,
-          recoverySelection: legacy ? undefined : selection(),
-        });
-      }
-    }
-
-    if ((!findings || moved) && legacy && budget.state === "allowed") {
-      return result("arguments-unavailable", { round });
-    }
-
-    const published = findings
-      ? [...prior, { value: findings, metadata: saved, pointer: evidence }]
-      : prior;
-
-    const pending = published.findLast(
-      ({ value, metadata }) =>
-        applies?.(metadata) === true &&
-        metadata.spec.hash === current.spec &&
-        value.findings.some((finding) =>
-          awaitsAdjudication(
-            rulingRows,
-            REVIEW,
-            finding,
-            metadata.round === last && !moved
-          )
-        )
-    );
-
-    if (pending) {
-      return result("findings-pending", { evidence: pending.pointer });
+    if (review.held) {
+      return reviewResult(review.held);
     }
 
     // After the findings are adjudicated, the delivery predicate names the first gate that `worktree deliver` would refuse. Only a `review` route depends on the round state.
@@ -1699,25 +1081,9 @@ export const resumeStatus = async (ctx: SessionScope) => {
       return deliverable(fold, derived.plan);
     }
 
-    if (block.route !== "review" || budget.state !== "allowed") {
-      return routed(block);
-    }
-
-    if (legacy) {
-      return result("arguments-unavailable", { round });
-    }
-
-    let finding: ResumeView["reason"];
-
-    if (moved) {
-      finding = "target-moved";
-    } else if (incomplete) {
-      finding = "round-pending";
-    } else {
-      finding = "review-required";
-    }
-
-    return result(finding, { round, recoverySelection: selection() });
+    return block.route === "review" && review.next
+      ? reviewResult(review.next)
+      : routed(block);
   } catch (error) {
     if (error instanceof ToolError && error.reason === "nothing-to-review") {
       return result("gate-blocked");
@@ -1732,18 +1098,12 @@ export const resumeStatus = async (ctx: SessionScope) => {
       });
     }
 
-    return result("state-unreadable", {
-      evidence: errorMessage(error).slice(0, EVIDENCE_MAX_CHARS),
-    });
+    return reviewResult(unreadableStep(error));
   }
 };
 
 export const statusShow = async (ctx: HandlerContext) => {
-  const { session, manifest, args, deps } = ctx;
-
-  if (args.length) {
-    throw new ToolError(1, "invalid-input", "status takes no arguments");
-  }
+  const { session, manifest, deps } = ctx;
 
   if (ctx.values["resume"] === true) {
     const result = await resumeStatus(ctx);

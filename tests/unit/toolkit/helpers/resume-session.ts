@@ -4,8 +4,8 @@ import path from "node:path";
 
 import { readManifest } from "../../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -13,7 +13,7 @@ import {
   loadPlan,
   taskSection,
 } from "../../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { latest } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
+import { binding } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined, jsonObject, readJson } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
 import { gitModel } from "./git-model.ts";
@@ -106,7 +106,7 @@ export const resumeSession = async (
   await add("bind", { spec: "work.spec.md", plan: "work.plan.md" });
   await add("level", { level: "low" }, "orchestrator");
 
-  const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+  const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
   await add("confirm", { spec: hashes.spec }, "user", "confirmed");
 
   const tree = async (cwd: string) => {

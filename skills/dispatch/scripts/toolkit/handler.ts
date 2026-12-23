@@ -35,21 +35,17 @@ export interface HandlerContext {
   session: string;
   manifest: Manifest;
   args: string[];
-  nativeFailures?: readonly NativeFailure[];
-  /** The `--lane-failed` entries, in the shape of a native failure: `attempt` holds `<lane-id>@<attempt>`. */
-  laneFailures?: readonly NativeFailure[];
   values: Record<string, string | boolean | (string | boolean)[] | undefined>;
   deps: CliDeps;
   /** The review policies of the validated config; an absent config or an omitted phase leaves its gates required. */
   phases: Phases;
 }
 
-/** Session state and ports without argv, for readers that parse no flag; `values` stays optional for the flags they may still honour. */
+/** Session state and ports without argv, for readers that parse no flag. */
 export type SessionScope = Pick<
   HandlerContext,
   "session" | "manifest" | "deps" | "phases"
-> &
-  Partial<Pick<HandlerContext, "values">>;
+>;
 
 export type Handler = (context: HandlerContext) => Promise<HandlerResult>;
 
@@ -93,6 +89,5 @@ export interface CliDeps {
   hostOs?: NodeJS.Platform;
   /** The caller's working directory; defaults to `process.cwd()`. */
   cwd?: () => string;
-  handler?: Handler;
   writeResult?: typeof writeResult;
 }

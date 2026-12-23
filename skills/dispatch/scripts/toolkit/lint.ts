@@ -33,11 +33,12 @@ import type { LintDefect, ParsedPlan } from "./domain/types.ts";
 import { diffPaths, git, gitFault, gitPaths, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { ToolError } from "./output.ts";
+import type { BoundPaths } from "./records.ts";
 
 interface LintArtifactOptions {
   repositoryRoot: string;
-  /** The governing paths of the latest `bind` record; they resolve before a `Parent:` pin and block when unusable. */
-  binding?: { readonly spec?: string; readonly design?: string } | undefined;
+  /** The bound governing paths; they resolve before a `Parent:` pin and block when unusable. */
+  binding?: BoundPaths | undefined;
 }
 
 // SECTION: Governing artifacts
@@ -49,7 +50,7 @@ interface Governing {
   path: string;
   /** Null when the file is missing or unreadable. */
   text: string | null;
-  /** Named by the ledger binding, which fails closed; a `Parent:` pin only warns. */
+  /** Named by the binding, which fails closed; a `Parent:` pin only warns. */
   bound: boolean;
 }
 

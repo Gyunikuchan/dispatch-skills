@@ -73,6 +73,8 @@ import {
   reviewKindOf,
   reviewSubject,
   reviewSubjectPrefix,
+  parseReviewSubject,
+  STEP_BACK_SUBJECT,
 } from "./domain/ids.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import {
@@ -88,8 +90,14 @@ import type { SlotOutcome } from "./fanout/state.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
-import { resultFilePattern, ToolError } from "./output.ts";
-import { isAlternativeFix, isPhase, latest, rowsOf } from "./records.ts";
+import { resultFilePattern } from "./output.ts";
+import {
+  binding,
+  isAlternativeFix,
+  isPhase,
+  latest,
+  rowsOf,
+} from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
   entriesOrEmpty,
@@ -264,9 +272,6 @@ const reviewFacts = (round: ReviewRound, fold: Fold) => {
   };
 };
 
-const CHOICE_SUBJECT =
-  /^(?<kind>review|step-back):(?<review>[^:\s]+):(?<tail>[^:\s]+)$/u;
-
 /** Reads rulings only, never `findings.json`, so a step-back for a round without a findings file still counts. */
 const reviewChoiceFacts = (
   fold: Fold,
@@ -281,10 +286,11 @@ const reviewChoiceFacts = (
   >();
 
   for (const { data } of rowsOf(fold, "ruling")) {
-    const { kind, review, tail } =
-      CHOICE_SUBJECT.exec(data.subject)?.groups ?? {};
+    const finding = parseReviewSubject(data.subject);
+    const stepBack = STEP_BACK_SUBJECT.parse(data.subject) ?? {};
+    const { review = finding?.review, round } = stepBack;
 
-    if (kind === undefined || review === undefined || tail === undefined) {
+    if (review === undefined) {
       continue;
     }
 
@@ -295,15 +301,18 @@ const reviewChoiceFacts = (
 
     reviews.set(review, entry);
 
-    if (kind === "review") {
-      // NOTE: the latest ruling per finding wins, as in the accepted and rejected counts; a later non-accepted ruling clears the choice.
-      entry.fixes.set(tail, data.ruling === "accepted" ? data.fix : undefined);
-    } else {
+    if (finding === null) {
       const outcome = STEP_BACK_OUTCOMES.find((name) => name === data.ruling);
 
       if (outcome !== undefined) {
-        entry.stepBacks.push({ round: Number(tail), outcome });
+        entry.stepBacks.push({ round: Number(round), outcome });
       }
+    } else {
+      // NOTE: the latest ruling per finding wins, as in the accepted and rejected counts; a later non-accepted ruling clears the choice.
+      entry.fixes.set(
+        finding.finding,
+        data.ruling === "accepted" ? data.fix : undefined
+      );
     }
   }
 
@@ -529,9 +538,9 @@ const reviewYieldFacts = (
     }
   }
 
+  const rulings = rowsOf(fold, "ruling");
   const issues: IssueDraft[] = [];
   const current = new Map<string, IssueDraft>();
-  const rulings = rowsOf(fold, "ruling");
   const duplicates: { issue: IssueDraft; original: string | undefined }[] = [];
 
   for (const round of rounds) {
@@ -564,10 +573,7 @@ const reviewYieldFacts = (
           }
 
           const subject = reviewSubject(round.review, item.id);
-
-          const ruled = rulings.findLast(
-            (record) => record.data.subject === subject
-          )?.data;
+          const ruled = latestRuling(rulings, round.review, item.id)?.data;
 
           const verdict = ruled?.ruling;
           const rationale = ruled?.rationale;
@@ -1701,17 +1707,14 @@ const verbOf = (
     return "implement";
   }
 
-  const bind = latest(fold, "bind")?.data;
-
-  const bound = (kind: "spec" | "plan" | "design") =>
-    bind?.[kind] !== undefined;
+  const bound = binding(fold);
 
   // A plan session binds spec, plan and design together, so plan precedes design.
-  if (bound("plan")) {
+  if (bound?.plan !== undefined) {
     return "plan";
   }
 
-  if (bound("design")) {
+  if (bound?.design !== undefined) {
     return "design";
   }
 
@@ -1723,7 +1726,7 @@ const verbOf = (
     return "verify";
   }
 
-  return bound("spec") || fold.records.some((r) => r.kind === "confirm")
+  return bound !== undefined || fold.records.some((r) => r.kind === "confirm")
     ? "spec"
     : undefined;
 };
@@ -1865,7 +1868,7 @@ const designScopeOf = (
   fold: Fold,
   { manifest }: HostRenderContext
 ): LaunchScope | undefined => {
-  const bound = latest(fold, "bind")?.data.design;
+  const bound = binding(fold)?.design;
 
   if (manifest.increment === undefined || bound === undefined) {
     return undefined;
@@ -2887,7 +2890,7 @@ export const retroWarning = (session: string) => {
 
 /** The facts of each completed increment of a design session, in ledger order; a session that cannot be read adds one warning naming its increment. */
 const incrementRuns = (fold: Fold, { manifest, deps }: HostRenderContext) => {
-  const bound = latest(fold, "bind")?.data.design;
+  const bound = binding(fold)?.design;
 
   if (manifest.increment !== undefined || bound === undefined) {
     return { runs: [], logs: [], windows: [], warnings: [] };
@@ -2936,18 +2939,9 @@ const incrementRuns = (fold: Fold, { manifest, deps }: HostRenderContext) => {
 // oxlint-disable-next-line eslint/require-await -- handler signature requires async; render builds synchronously.
 export const diagnosticsRender = async ({
   session,
-  args,
   deps,
   manifest,
 }: HandlerContext) => {
-  if (args.length) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "diagnostics render takes no positional arguments"
-    );
-  }
-
   if (!diagnosticsEnabled(deps.skillRoot)) {
     return {
       ok: true,

@@ -3,29 +3,22 @@ import path from "node:path";
 
 import {
   dispatchRulesFor,
-  nextBriefPath,
-  prepareBriefDirectory,
+  publishBrief,
+  renderBriefTemplate,
   resolveHost,
-  warningCount,
-  writeBrief,
-  templatesDir,
 } from "./brief-shared.ts";
-import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
 import { incrementKeyPrefix } from "./domain/ids.ts";
-import type { HandlerContext } from "./handler.ts";
-import { incrementStates } from "./increments.ts";
 import {
-  currentSnapshot,
-  designApprovalCurrent,
-  foldLedger,
   latestDesignApproval,
   planApprovalSkipped,
   recordedLevel,
-} from "./ledger.ts";
+} from "./gates.ts";
+import type { HandlerContext } from "./handler.ts";
+import { designGates, incrementBoard } from "./increments.ts";
+import { foldLedger } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
-import { capSummary, summaryWithItems, ToolError } from "./output.ts";
-import { latest, rowsOf } from "./records.ts";
-import { renderTemplate } from "./template-blocks.ts";
+import { ToolError } from "./output.ts";
+import { rowsOf } from "./records.ts";
 
 /** Hosts whose child orchestrator inherits the parent's model and effort, so the brief needs no `--parent-model-effort`. */
 export const INHERITS_MODEL_EFFORT: ReadonlySet<string> = new Set(["claude"]);
@@ -56,17 +49,19 @@ const isReadableFile = (file: string) => {
 const incrementBriefSource = (ctx: HandlerContext, id: string) => {
   const { repositoryRoot } = ctx.manifest;
   const fold = foldLedger(ctx.session);
-  const bind = latest(fold, "bind");
-  const designFile = bind?.data.design;
-  const { hashes, bytes } = currentSnapshot(repositoryRoot, bind);
 
-  const parsed =
-    typeof bytes.design === "string" ? parseDesign(bytes.design) : null;
+  const { bound, hashes, parsed, approved } = designGates(
+    fold,
+    repositoryRoot,
+    ctx.phases["plan-review"]
+  );
+
+  const designFile = bound?.design;
 
   if (
-    bind === undefined ||
+    bound === undefined ||
     designFile === undefined ||
-    typeof bytes.spec !== "string" ||
+    typeof hashes.spec !== "string" ||
     parsed === null ||
     !parsed.ok
   ) {
@@ -79,14 +74,7 @@ const incrementBriefSource = (ctx: HandlerContext, id: string) => {
 
   const { design } = parsed;
 
-  if (
-    !designApprovalCurrent(
-      fold,
-      hashes.spec,
-      hashes.design,
-      ctx.phases["plan-review"]
-    )
-  ) {
+  if (!approved) {
     throw new ToolError(
       1,
       "design-approval-pending",
@@ -116,34 +104,16 @@ const incrementBriefSource = (ctx: HandlerContext, id: string) => {
     );
   }
 
-  const states = incrementStates(design, fold, repositoryRoot);
-
-  const clashes = incompatibleIncrements(
-    design,
-    id,
-    design.increments
-      .map((item) => item.id)
-      .filter((other) =>
-        ["seeded", "launched"].includes(states.get(other) ?? "")
-      )
-  );
-
-  if (clashes.length > 0) {
-    throw new ToolError(
-      1,
-      "increment-unsafe",
-      `${id} is unsafe beside ${clashes.join(", ")}; rerun status show --resume after they complete or block`
-    );
-  }
+  const board = incrementBoard(design, fold, repositoryRoot);
+  board.refuseClash(id);
 
   return {
     fold,
-    specFile: bind.data.spec,
+    specFile: bound.spec,
     designFile,
-    design,
     row,
     seeded,
-    states,
+    completed: board.inState("completed"),
     hashes,
   };
 };
@@ -169,18 +139,18 @@ const designContextMaps = (
 
 /** The walkthrough of each other completed increment, as brief text; an unreadable file refuses. */
 const priorWalkthroughs = (
-  { fold, design, states }: IncrementBriefSource,
+  { fold, completed }: IncrementBriefSource,
   id: string,
   repositoryRoot: string
 ) => {
   const lines: string[] = [];
 
-  for (const item of design.increments) {
+  for (const other of completed) {
     const done =
-      item.id === id || states.get(item.id) !== "completed"
+      other === id
         ? undefined
         : rowsOf(fold, "increment", "completed").findLast(
-            (row) => row.data.increment === item.id
+            (row) => row.data.increment === other
           );
 
     if (done !== undefined) {
@@ -190,11 +160,11 @@ const priorWalkthroughs = (
         throw new ToolError(
           1,
           "invalid-input",
-          `The walkthrough ${file} of ${item.id} is unreadable`
+          `The walkthrough ${file} of ${other} is unreadable`
         );
       }
 
-      lines.push(`\`${file}\` (${item.id})`);
+      lines.push(`\`${file}\` (${other})`);
     }
   }
 
@@ -215,14 +185,6 @@ const launchAuthority = (approvalRequired: boolean, optIn: boolean) => {
 /** `brief orchestrator --increment`: every value derives from the design session's ledger and bound design, so a refusal writes nothing. */
 // oxlint-disable-next-line eslint/require-await -- handler signature requires async; this brief builds synchronously.
 export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
-  if (ctx.args.length > 0) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "brief orchestrator takes no values; pass --increment, and --parent-model-effort where the host does not inherit it"
-    );
-  }
-
   const id = flagText(ctx, "increment");
 
   const parentModelEffort =
@@ -236,7 +198,6 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
   const { repositoryRoot } = ctx.manifest;
   const walkthroughs = priorWalkthroughs(source, id, repositoryRoot);
   const resolved = resolveHost(ctx);
-  const templates = templatesDir(ctx.deps.skillRoot);
   const level = recordedLevel(fold);
 
   const optIn = latestDesignApproval(fold)?.data.allIncrements === true;
@@ -258,12 +219,9 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
       .map((item) => `- Note: ${item.data.text}`),
   ];
 
-  const text = renderTemplate(
-    "orchestrator",
-    fs.readFileSync(
-      path.join(templates, "increment-orchestrator-brief.md"),
-      "utf-8"
-    ),
+  const text = renderBriefTemplate(
+    ctx.deps.skillRoot,
+    "increment-orchestrator",
     {
       slots: {
         controllerPaths: `\`${repositoryRoot}\` (repository), \`${ctx.deps.skillRoot}\` (controller)`,
@@ -283,25 +241,10 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
     }
   );
 
-  const directory = prepareBriefDirectory(ctx.session);
-  const file = nextBriefPath(directory, "orchestrator");
-  writeBrief(ctx, file, "child-orchestrator", text);
-  const size = Buffer.byteLength(text);
-  const { warnings } = resolved;
-
-  return {
-    ok: true,
-    exit: 0,
-    value: {
-      briefPath: file,
-      bytes: size,
-      ...(warnings.length > 0 && { warnings }),
-    },
-    summary: capSummary(
-      summaryWithItems(
-        `orchestrator brief written to ${file} (${size} bytes)${warningCount(warnings)}`,
-        warnings
-      )
-    ),
-  };
+  return publishBrief(ctx, {
+    kind: "orchestrator",
+    role: "child-orchestrator",
+    text,
+    resolved,
+  });
 };

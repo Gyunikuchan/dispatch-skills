@@ -7,33 +7,42 @@ import type { Level } from "../lib/level.ts";
 import type { Manifest } from "../lib/session.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import { commandStates } from "./evidence.ts";
+import { confirmGate, gate, levelGate } from "./gates.ts";
 import {
   integrationRecord,
   landedDelivery,
   pendingIntegration,
   pendingSync,
 } from "./integration-state.ts";
-import { confirmGate, gate, levelGate } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
 import { loadPlan, taskSection } from "./plan-view.ts";
-import { latest, openEscalations, recordedHead, rowsOf } from "./records.ts";
-import type { Fold, Hashes, LedgerRecord } from "./records.ts";
+import {
+  binding,
+  latest,
+  openEscalations,
+  recordedHead,
+  rowsOf,
+} from "./records.ts";
+import type { BoundPaths, Fold, Hashes } from "./records.ts";
 import { candidate, isStale } from "./writers.ts";
 
 export const HINT_MAX_BYTES = 240;
 
-export interface StepHintInput {
-  fold: Fold;
-  current: Hashes;
-  action: string;
-  result: { ok: boolean; reason?: string | undefined; value: unknown };
-  session?: string;
-  manifest?: Manifest;
-  phases: Phases;
-  /** The host's `coding` launch line at a level; absent or undefined omits the level-change hint. */
-  codingLaunch?: (level: Level) => string | undefined;
+/** The session after the call's writes, with the value that its handler returned. */
+export interface HintView {
+  readonly fold: Fold;
+  readonly current: Hashes;
+  readonly value: unknown;
+  readonly session: string;
+  readonly manifest: Manifest;
+  readonly phases: Phases;
+  /** The host's `coding` launch line at a level; undefined omits the level-change hint. */
+  readonly codingLaunch: (level: Level) => string | undefined;
 }
+
+/** One action's step hint, for a call that no escalation or level gate holds up. */
+export type HintRule = (view: HintView) => string | undefined;
 
 const formatHint = (text: string) =>
   clipBytes(text.replaceAll(/[\r\n]+/gu, " "), HINT_MAX_BYTES);
@@ -96,34 +105,10 @@ export const sessionInitHint = (reused: boolean) =>
     : GROUND;
 
 // A brief outside the session or beyond the hint bound renders as its placeholder.
-const briefInSession = (session: string | undefined, briefPath: string) =>
-  session !== undefined && strictlyWithin(session, briefPath)
+const briefInSession = (session: string, briefPath: string) =>
+  strictlyWithin(session, briefPath)
     ? toPosixPath(path.relative(session, briefPath))
     : "";
-
-const worktreeCreateHint = (value: unknown, session: string | undefined) => {
-  const task = isRecord(value) ? value["task"] : undefined;
-  const briefPath = isRecord(value) ? value["briefPath"] : undefined;
-
-  if (typeof task !== "string") {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the hint and skipped branches.
-    return undefined;
-  }
-
-  return typeof briefPath === "string"
-    ? boundedHint(
-        (file) =>
-          `Launch writer — help worktree create — launch the writer on ${file} under <session>`,
-        briefInSession(session, briefPath),
-        "<briefPath>"
-      )
-    : boundedHint(
-        (name) =>
-          `Render brief — help brief render — brief render ${name} --session <session> --host <platform>`,
-        task,
-        "<task>"
-      );
-};
 
 const FIX_VALUES = "(fix: proposed | alternative: <reason> if accepted)";
 
@@ -157,7 +142,7 @@ const withOwedClause = (
 };
 
 // Review rows: a completed round names its rulings file or its clean next step.
-const reviewRunHint = (value: unknown, bind: LedgerRecord<"bind">) => {
+const completedReviewHint = (value: unknown, bound: BoundPaths) => {
   if (!isRecord(value) || value["skipped"] === true) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
     return undefined;
@@ -207,280 +192,276 @@ const reviewRunHint = (value: unknown, bind: LedgerRecord<"bind">) => {
     );
   }
 
-  if (bind.data.plan !== undefined) {
+  if (bound.plan !== undefined) {
     return "Review clean — help status show — status show --resume --session <session>";
   }
 
-  return bind.data.design === undefined
+  return bound.design === undefined
     ? // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
       undefined
     : "Review clean — help approval — present the design for user approval";
 };
 
-/** Derives a bounded one-line advisory next-step hint from the post-write fold and current hashes. */
-// oxlint-disable-next-line eslint/complexity -- hint branches per gate outcome, escalation presence, and bind state.
-export const stepHint = ({
-  fold,
-  current,
-  action,
-  result,
-  session,
-  manifest,
-  phases,
-  codingLaunch,
-}: StepHintInput) => {
-  // Row 1: failed calls and native-pending pauses omit hints.
-  if (!result.ok || result.reason === "native-pending") {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-    return undefined;
+// SECTION: Gates that a hint waits for
+
+/** The bound paths once the user confirmed the bound spec. */
+const confirmedBinding = ({ fold, current }: HintView) => {
+  const bound = binding(fold);
+
+  return bound && confirmGate(fold, current.spec).allowed ? bound : undefined;
+};
+
+/** The bound paths once the full gate allows implementation: a current approval, or one followed by non-intent edits only. */
+const approvedBinding = (view: HintView) => {
+  const bound = confirmedBinding(view);
+
+  return bound &&
+    gate(view.fold, view.current, view.phases["plan-review"]).allowed
+    ? bound
+    : undefined;
+};
+
+/** The opening record of the integration that runs the approved plan; none while it is closed or a conflict, an in-progress pick or a pending caller sync needs the orchestrator. */
+const runningIntegration = (view: HintView) => {
+  const { fold } = view;
+
+  return approvedBinding(view)?.plan === undefined ||
+    latest(fold, "integrate")?.data.phase === "closed" ||
+    pendingIntegration(fold) ||
+    pendingSync(fold)
+    ? undefined
+    : integrationRecord(fold);
+};
+
+// SECTION: Hint rules
+
+/** The finished candidates in finish order that no later edit made stale. */
+const landable = (fold: Fold, plan: ReturnType<typeof loadPlan>) => {
+  const tasks = new Set(rowsOf(fold, "writer").map(({ data }) => data.task));
+
+  const editedSince = (seq: number, task: string) =>
+    rowsOf(fold, "edit").some(
+      ({ seq: at, data }) =>
+        at > seq && (data.artifact === "plan" || data.affects.includes(task))
+    );
+
+  return [...tasks]
+    .flatMap((task) => {
+      const launch = candidate(fold, task);
+
+      return launch &&
+        !isStale(fold, launch.record, taskSection(plan, task)) &&
+        !editedSince(launch.record.data.base.seq, task)
+        ? [{ task, finished: launch.finished.seq }]
+        : [];
+    })
+    .toSorted(
+      (left, right) =>
+        left.finished - right.finished || left.task.localeCompare(right.task)
+    );
+};
+
+/** Whether `checked` proves the live tree: every plan check has a pass there or a waiver by name, and the pass is later than the last record of an integration commit. A plan with no command, or no landed task, needs no proof. */
+const landedTreeProven = (
+  fold: Fold,
+  checks: readonly string[],
+  checked: unknown
+) => {
+  if (checks.length === 0 || rowsOf(fold, "integrate", "done").length === 0) {
+    return true;
   }
 
-  // Row 2: actions whose contract sets `hint: false` never reach this pass.
-  // Row 3: open escalations block downstream guidance until resolved.
-  if (openEscalations(fold).length > 0) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-    return undefined;
+  const tree = verifiedLiveTree(checked);
+
+  if (tree === undefined) {
+    return false;
   }
 
-  // Row 4: unapproved extreme run level requires user selection.
-  if (!levelGate(fold).allowed) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-    return undefined;
-  }
+  const lastCommit = present(
+    rowsOf(fold, "integrate").findLast(
+      (row) => recordedHead(row) !== undefined
+    ),
+    "the record of the last integration commit"
+  );
 
+  const { missing, passed } = commandStates(fold, checks, {
+    headTree: tree,
+    testedTree: tree,
+  });
+
+  return (
+    missing.length === 0 && passed.every(({ seq }) => seq > lastCommit.seq)
+  );
+};
+
+/** Names the next finished candidate to land; `checked` is the check result of the call, if it ran any. */
+const landHint = (view: HintView, checked?: unknown) => {
+  const { fold, manifest } = view;
+  const integration = runningIntegration(view);
+  const plan = integration && loadPlan(fold, manifest);
+
+  const next =
+    plan && landedTreeProven(fold, plan.checks, checked)
+      ? landable(fold, plan)[0]
+      : undefined;
+
+  return (
+    next &&
+    formatHint(
+      `Land ${next.task} — help worktree land — worktree land ${next.task} --session <session>`
+    )
+  );
+};
+
+export const checkRunHint: HintRule = (view) => landHint(view, view.value);
+
+export const landRunHint: HintRule = (view) =>
+  landHint(view, isRecord(view.value) ? view.value["check"] : undefined);
+
+export const reviewRunHint: HintRule = (view) => {
+  const bound = confirmedBinding(view);
+
+  return bound && completedReviewHint(view.value, bound);
+};
+
+/** A user confirm before any bind starts the Scope Round; it reads no artifact hash, since a confirmed spec has no bind yet. */
+const startsScopeRound = (fold: Fold) => {
   const last = fold.records.at(-1);
-  const deduped = isRecord(result.value) && result.value["deduped"] === true;
 
-  // Row 4a: a level change names the coding tier at the new level, since `session init` prints no per-level table.
-  if (action === "ledger append" && !deduped && last?.kind === "level") {
+  return last?.kind === "confirm" && last.by === "user" && !binding(fold);
+};
+
+export const lintRunHint: HintRule = (view) => {
+  const step = isRecord(view.value) ? view.value["confirm"] : undefined;
+
+  return isRecord(step) &&
+    step["deduped"] === false &&
+    startsScopeRound(view.fold)
+    ? SCOPE_ROUND
+    : landHint(view);
+};
+
+/** The hint of the record that this append added. */
+const freshRecordHint = (view: HintView) => {
+  const { fold, codingLaunch } = view;
+  const last = fold.records.at(-1);
+
+  // A level change names the coding tier at the new level, since `session init` prints no per-level table.
+  if (last?.kind === "level") {
     const { level } = last.data;
 
     const previous = rowsOf(fold, "level").findLast(
-      (record) => record.seq < last.seq
+      ({ seq }) => seq < last.seq
     );
 
     const launch =
-      previous?.data.level === level ? undefined : codingLaunch?.(level);
+      previous?.data.level === level ? undefined : codingLaunch(level);
 
-    if (launch !== undefined) {
-      return formatHint(`Coding tier at ${level} — ${launch}`);
-    }
+    return launch === undefined
+      ? undefined
+      : formatHint(`Coding tier at ${level} — ${launch}`);
   }
 
-  // Row 4b: a new user confirm before any bind starts the Scope Round; it reads no artifact hash, since a confirmed spec has no bind yet.
-  const bind = latest(fold, "bind");
-
-  const step = isRecord(result.value) ? result.value["confirm"] : undefined;
-
-  if (
-    (action === "ledger append"
-      ? !deduped
-      : action === "lint run" && isRecord(step) && step["deduped"] === false) &&
-    last?.kind === "confirm" &&
-    last.by === "user" &&
-    !bind
-  ) {
-    return SCOPE_ROUND;
-  }
-
-  // Row 5: bind precedes review and implementation hints.
-  if (!bind) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-    return undefined;
-  }
-
-  // Row 6: intent confirmation gate precedes review and implementation hints.
-  if (!confirmGate(fold, current.spec).allowed) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-    return undefined;
-  }
-
-  // Review rows precede the bind-review and task rows; no row means no hint.
-  if (action === "review run") {
-    return reviewRunHint(result.value, bind);
-  }
-
-  // Row 7: freshly appended non-deduped plan/design bind after level selection, with no subsequent approval or ruling.
-  const boundTarget: unknown =
-    last?.kind === "bind"
-      ? // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- an empty plan path falls through to the design path.
-        last.data?.plan || last.data?.design
+  const target =
+    last?.kind === "bind" && latest(fold, "level") && confirmedBinding(view)
+      ? (last.data.plan ?? last.data.design)
       : undefined;
 
-  if (
-    action === "ledger append" &&
-    !deduped &&
-    latest(fold, "level") &&
-    last?.kind === "bind" &&
-    typeof boundTarget === "string" &&
-    boundTarget.length > 0 &&
-    !fold.records.some(
-      (record) =>
-        (record.kind === "approval" || record.kind === "ruling") &&
-        record.seq > last.seq
-    )
-  ) {
-    return boundedHint(renderReview, boundTarget, "<artifact>");
+  if (target !== undefined) {
+    return boundedHint(renderReview, target, "<artifact>");
   }
 
-  // Row 8: full gate (approval + non-intent edit chain).
-  if (!gate(fold, current, phases["plan-review"]).allowed) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-    return undefined;
+  return startsScopeRound(fold) ? SCOPE_ROUND : undefined;
+};
+
+/** A current approval starts the writer of a bound plan, or the increment seeding of a design-only bind. */
+const approvalHint = (view: HintView) => {
+  const bound =
+    view.fold.records.at(-1)?.kind === "approval"
+      ? approvedBinding(view)
+      : undefined;
+
+  if (bound?.plan !== undefined) {
+    return "Start writer — help worktree create — worktree create <task> --brief --host <platform> --session <session>";
   }
 
-  // Row 8b: a fresh approval starts the writer for a bound plan, or the increment seeding for a design-only bind.
-  if (action === "ledger append" && last?.kind === "approval") {
-    if (bind.data.plan !== undefined) {
-      return "Start writer — help worktree create — worktree create <task> --brief --host <platform> --session <session>";
-    }
+  return bound?.design === undefined
+    ? undefined
+    : "Seed increments — help status show — status show --resume --session <session>";
+};
 
-    if (bind.data.design !== undefined) {
-      return "Seed increments — help status show — status show --resume --session <session>";
-    }
+export const ledgerAppendHint: HintRule = (view) => {
+  const deduped = isRecord(view.value) && view.value["deduped"] === true;
+
+  return (
+    (deduped ? undefined : freshRecordHint(view)) ??
+    approvalHint(view) ??
+    landHint(view)
+  );
+};
+
+/** A created worktree needs its brief, or the launch of the brief it already has. */
+export const worktreeCreateHint: HintRule = (view) => {
+  const { value, session } = view;
+  const task = isRecord(value) ? value["task"] : undefined;
+  const briefPath = isRecord(value) ? value["briefPath"] : undefined;
+
+  if (typeof task !== "string" || !runningIntegration(view)) {
+    return landHint(view);
   }
 
-  // Row 9: bound plan and opened integration worktree precede implementation hints.
-  const integration = integrationRecord(fold);
+  return typeof briefPath === "string"
+    ? boundedHint(
+        (file) =>
+          `Launch writer — help worktree create — launch the writer on ${file} under <session>`,
+        briefInSession(session, briefPath),
+        "<briefPath>"
+      )
+    : boundedHint(
+        (name) =>
+          `Render brief — help brief render — brief render ${name} --session <session> --host <platform>`,
+        task,
+        "<task>"
+      );
+};
 
-  if (bind?.data.plan === undefined || integration === undefined) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-    return undefined;
-  }
+export const worktreeDeliverHint: HintRule = (view) => {
+  const { value } = view;
 
-  // Row 10: closed integration emits no hint.
-  if (latest(fold, "integrate")?.data.phase === "closed") {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-    return undefined;
-  }
+  return isRecord(value) &&
+    (value["committed"] === true || value["noop"] === true) &&
+    runningIntegration(view)
+    ? "Complete report — help report complete — report complete --session <session>"
+    : landHint(view);
+};
 
-  // Row 11: pending integration conflict, in-progress pick or pending caller sync requires orchestrator decision.
-  if (pendingIntegration(fold) || pendingSync(fold)) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-    return undefined;
-  }
+export const reportCompleteHint: HintRule = (view) =>
+  landedDelivery(view.fold) && runningIntegration(view)
+    ? "Clean up worktrees — help worktree cleanup — worktree cleanup --session <session>"
+    : landHint(view);
 
-  // Row 12: a created worktree needs its brief or its launch; a landed delivery needs the report.
-  if (action === "worktree create") {
-    const created = worktreeCreateHint(result.value, session);
+/** The bounded one-line next step of a call, or undefined when its contract sets no hint, it failed, it waits for a native slot, or the session waits for the user. `read` runs only for a call that can have a hint. */
+export const stepHint = (
+  rule: false | HintRule | undefined,
+  { ok, reason }: { ok: boolean; reason?: string | undefined },
+  read: () => HintView
+) => {
+  let hint: string | undefined;
 
-    if (created !== undefined) {
-      return created;
-    }
-  }
-
-  if (
-    action === "worktree deliver" &&
-    isRecord(result.value) &&
-    (result.value["committed"] === true || result.value["noop"] === true)
-  ) {
-    return "Complete report — help report complete — report complete --session <session>";
-  }
-
-  // Row 13: report complete after a landed delivery points to worktree cleanup.
-  if (action === "report complete" && landedDelivery(fold)) {
-    return formatHint(
-      "Clean up worktrees — help worktree cleanup — worktree cleanup --session <session>"
-    );
-  }
-
-  // Row 14: non-stale finished candidate ready after every plan check has a pass on the live tree or a waiver by name, the pass later than the last record of an integration commit.
-  const tasks = [
-    ...new Set(rowsOf(fold, "writer").map((record) => record.data.task)),
-  ];
-
-  const candidates = tasks.flatMap((task) => {
-    const launch = candidate(fold, task);
-
-    return launch ? [{ task, launch }] : [];
-  });
-
-  if (candidates.length > 0) {
-    if (session === undefined || session === "" || manifest === undefined) {
-      // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-      return undefined;
-    }
-
+  if (rule !== false && ok && reason !== "native-pending") {
     try {
-      const plan = loadPlan(fold, manifest);
+      const view = read();
 
-      const landed = rowsOf(fold, "integrate", "done").length > 0;
-
-      if (landed && plan.checks.length > 0) {
-        if (action !== "check run" && action !== "worktree land") {
-          // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-          return undefined;
-        }
-
-        // Land nests the check run value under `check`.
-        const liveTree = verifiedLiveTree(
-          action === "worktree land" && isRecord(result.value)
-            ? result.value["check"]
-            : result.value
-        );
-
-        if (liveTree === undefined || liveTree === "") {
-          // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-          return undefined;
-        }
-
-        const lastCommit = present(
-          rowsOf(fold, "integrate").findLast(
-            (row) => recordedHead(row) !== undefined
-          ),
-          "the record of the last integration commit"
-        );
-
-        const states = commandStates(fold, plan.checks, {
-          headTree: liveTree,
-          testedTree: liveTree,
-        });
-
-        if (
-          states.missing.length > 0 ||
-          states.passed.some(({ seq }) => seq <= lastCommit.seq)
-        ) {
-          // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-          return undefined;
-        }
-      }
-
-      const hasPlanOrTaskEdit = (baseSeq: number, task: string) =>
-        rowsOf(fold, "edit").some(
-          (record) =>
-            record.seq > baseSeq &&
-            (record.data.artifact === "plan" ||
-              record.data.affects.includes(task))
-        );
-
-      const nonStale = candidates
-        .filter(
-          ({ task, launch }) =>
-            !isStale(fold, launch.record, taskSection(plan, task)) &&
-            !hasPlanOrTaskEdit(launch.record.data.base.seq, task)
-        )
-        .toSorted(
-          (left, right) =>
-            left.launch.finished.seq - right.launch.finished.seq ||
-            left.task.localeCompare(right.task)
-        );
-
-      const [first] = nonStale;
-
-      if (first) {
-        const chosen = first.task;
-
-        return formatHint(
-          `Land ${chosen} — help worktree land — worktree land ${chosen} --session <session>`
-        );
+      if (
+        openEscalations(view.fold).length === 0 &&
+        levelGate(view.fold).allowed
+      ) {
+        hint = (rule ?? landHint)(view);
       }
     } catch {
-      // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the hint and skipped branches.
-      return undefined;
+      // A hint fault after the durable write must not fail the call.
     }
   }
 
-  // Row 15: default omit for all remaining states.
-  // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the hint and skipped branches.
-  return undefined;
+  return hint;
 };

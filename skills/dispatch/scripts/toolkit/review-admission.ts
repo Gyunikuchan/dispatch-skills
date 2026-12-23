@@ -5,7 +5,7 @@ import { ceilingIdPrefix, INTEGRATION_REVIEW } from "./domain/ids.ts";
 import { acceptedFindings, gatingSeverity } from "./domain/severity.ts";
 import { ToolError } from "./output.ts";
 import {
-  CEILING_GRANTS,
+  ceilingDecision,
   isQuotedByUser,
   latestEscalations,
   rowsOf,
@@ -20,8 +20,6 @@ import {
 } from "./review-state.ts";
 
 // SECTION: Ceiling
-
-const CEILING_GRANT = new RegExp(`^(?:${CEILING_GRANTS.join("|")}):`, "u");
 
 /**
  * cap₁ + 2 + 2 × R, where R counts ceiling ids that a tool opened and a later quoted user grant resolved.
@@ -57,10 +55,10 @@ const ceilingState = (
       continue;
     }
 
-    if (CEILING_GRANT.test(summary)) {
-      grants.add(id);
-    } else if (summary.startsWith("close:") || summary.startsWith("defer:")) {
-      defers.add(id);
+    const decision = ceilingDecision(summary);
+
+    if (decision !== null) {
+      (decision === "grant" ? grants : defers).add(id);
     }
   }
 

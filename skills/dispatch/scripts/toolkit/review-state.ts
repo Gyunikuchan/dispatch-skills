@@ -214,7 +214,7 @@ export type Round = ReviewSnapshot & {
   generation: number;
   cap: number;
   level: Level;
-  pins?: string | null;
+  pins: string | null;
   roster: RosterSlot[];
   mode: RoundMode;
   /** The mode and its comparison as the reviewer reads them. */
@@ -417,7 +417,7 @@ export const readRound = (roundDir: string) =>
 export const isWholeTargetRound = ({ mode }: Pick<Round, "mode">) =>
   mode === "full" || mode === "coverage";
 
-/** A code round that recovery can resume: a Git target, the round's level and start, and labelled roster slots. */
+/** A code round that recovery can resume: a Git target, the round's level, pins and start, and labelled roster slots. */
 export const isRecoveryRound = (value: unknown): value is Round => {
   if (!isStartedRound(value) || !isRecord(value)) {
     return false;
@@ -427,6 +427,7 @@ export const isRecoveryRound = (value: unknown): value is Round => {
 
   return (
     isLevel(value.level) &&
+    (value.pins === null || typeof value.pins === "string") &&
     cap >= 0 &&
     typeof startSeq === "number" &&
     Number.isSafeInteger(startSeq) &&

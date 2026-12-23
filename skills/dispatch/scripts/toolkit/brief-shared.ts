@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { LaunchEntry } from "../lib/config-types.ts";
-import { isNonBlank, isPositiveInteger, isRecord } from "../lib/json.ts";
 import type { Level } from "../lib/level.ts";
 import { hostOsOf, summaryLaunch } from "../lib/platform.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
@@ -13,6 +12,7 @@ import { renderDispatchRules } from "./dispatch-rules.ts";
 import type { DispatchRulesRole } from "./dispatch-rules.ts";
 import { qualityCriteria, slotText } from "./domain/prompt.ts";
 import type { QualityConsumer } from "./domain/prompt.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readHostConfig, withLaunch } from "./host-config.ts";
 import {
@@ -20,8 +20,8 @@ import {
   clipBytes,
   SUMMARY_MAX_BYTES,
   summaryWithItems,
-  ToolError,
 } from "./output.ts";
+import { renderTemplate } from "./template-blocks.ts";
 
 interface LaunchValues {
   model: readonly string[] | null;
@@ -41,6 +41,10 @@ const launchValues = (entry: LaunchEntry | undefined): LaunchValues =>
 /** The session-relative path of one file in `.state/briefs`. */
 export const briefShortPath = (file: string) =>
   stateRel("briefs", path.basename(file));
+
+/** The Dispatch CLI that rendered a brief, which verifier and explorer agents run for lint; `node` accepts the forward-slash form in PowerShell and POSIX shells alike. */
+export const cliPathFor = (skillRoot: string) =>
+  toPosixPath(path.join(skillRoot, "scripts", "dispatch.ts"));
 
 export const briefSummary = (
   prefix: string,
@@ -146,26 +150,25 @@ export const briefQuality = (skillRoot: string, consumer: QualityConsumer) => {
   return qualityCriteria(bar, consumer, 0, specStage);
 };
 
-export const prepareBriefDirectory = (session: string) => {
+/** Renders `<name>-brief.md` through the one template pipeline. */
+export const renderBriefTemplate = (
+  skillRoot: string,
+  name: string,
+  values: Parameters<typeof renderTemplate>[2]
+) =>
+  renderTemplate(
+    name,
+    fs.readFileSync(
+      path.join(templatesDir(skillRoot), `${name}-brief.md`),
+      "utf-8"
+    ),
+    values
+  );
+
+/** The first free `<base>-<n>.md` path among the session's briefs, whose directory exists afterwards. */
+export const nextBriefPath = (session: string, base: string) => {
   const directory = statePath(session, "briefs");
   fs.mkdirSync(directory, { recursive: true });
-
-  return directory;
-};
-
-/** Writes one brief and reports it to the launch hook; every brief kind publishes through here. */
-export const writeBrief = (
-  ctx: HandlerContext,
-  file: string,
-  role: LaunchRole,
-  text: string
-) => {
-  fs.writeFileSync(file, text);
-  ctx.deps.launch?.(role, file);
-};
-
-/** The first free `<base>-<n>.md` path in `directory`. */
-export const nextBriefPath = (directory: string, base: string) => {
   let index = 1;
 
   while (fs.existsSync(path.join(directory, `${base}-${index}.md`))) {
@@ -175,6 +178,18 @@ export const nextBriefPath = (directory: string, base: string) => {
   return path.join(directory, `${base}-${index}.md`);
 };
 
+/** Writes one brief and reports it to the launch hook; every brief kind publishes through here. */
+export const writeBrief = (
+  ctx: HandlerContext,
+  file: string,
+  role: LaunchRole,
+  text: string
+) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+  ctx.deps.launch?.(role, file);
+};
+
 /** Research explorer inline reply size limit rendered into the explorer brief. */
 export const RESEARCH_REPLY_LIMIT = 8192;
 
@@ -182,140 +197,50 @@ export const RESEARCH_REPLY_LIMIT = 8192;
 export const readingBudget = (contextLimit: number) =>
   `${Math.max(1, Math.floor(contextLimit / 1000)).toLocaleString("en-US")} KB`;
 
-export const publishUtilityBrief = (
+/** Writes the next brief of `kind` and builds its reply. Without `launch` the reply names no model, because the child takes it from its parent. */
+export const publishBrief = (
   ctx: HandlerContext,
-  directory: string,
-  kind: string,
-  role: LaunchRole,
-  text: string,
-  details: Record<string, string | number | null>,
-  resolved: Resolved,
-  more: readonly string[] = [],
-  summaryTail = ""
+  {
+    kind,
+    role,
+    text,
+    resolved,
+    launch,
+    details,
+    warnings: more = [],
+    tail = "",
+  }: {
+    kind: string;
+    role: LaunchRole;
+    text: string;
+    resolved: Resolved;
+    launch?: LaunchValues;
+    details?: Record<string, string | number | null>;
+    warnings?: readonly string[];
+    tail?: string;
+  }
 ) => {
-  const { host, launch } = resolved;
   const warnings = [...resolved.warnings, ...more];
-  const file = nextBriefPath(directory, kind);
+  const file = nextBriefPath(ctx.session, kind);
   writeBrief(ctx, file, role, text);
   const bytes = Buffer.byteLength(text);
 
-  const value = {
-    briefPath: file,
-    bytes,
-    ...details,
-    ...launch,
-    ...(warnings.length > 0 && { warnings }),
-  };
+  const published = launch
+    ? briefSummary(`${kind} brief`, resolved.host, launch, file, bytes)
+    : `${kind} brief written to ${file} (${bytes} bytes)`;
 
   return {
     ok: true,
     exit: 0,
-    value,
+    value: {
+      briefPath: file,
+      bytes,
+      ...details,
+      ...launch,
+      ...(warnings.length > 0 && { warnings }),
+    },
     summary: capSummary(
-      summaryWithItems(
-        `${briefSummary(`${kind} brief`, host, launch, file, bytes)}${summaryTail}${warningCount(warnings)}`,
-        warnings
-      )
+      summaryWithItems(`${published}${tail}${warningCount(warnings)}`, warnings)
     ),
   };
-};
-
-/** The accepted form of one brief value, appended to its refusal so the next call can fix it. */
-export const valueForm = (key: string) => {
-  if (key === "questions") {
-    return "a non-blank string or a non-empty array of non-blank strings is required";
-  }
-
-  if (key === "cycle") {
-    return "a positive integer or a digit string without leading zeros is required";
-  }
-
-  return key === "constraints"
-    ? "a non-blank string is required; constraints is one string"
-    : "a non-blank string is required";
-};
-
-/** A JSON number cycle names the same directory as its digit string; any other number stays a number and fails the string check. */
-const cycleText = (value: unknown) =>
-  isPositiveInteger(value) ? String(value) : value;
-
-const malformed = (key: string) =>
-  new ToolError(
-    1,
-    "invalid-input",
-    `Malformed value ${key}; ${valueForm(key)}`
-  );
-
-/** Validates a parsed brief values object; an unknown, missing or blank value refuses before anything is written. */
-export const validateValues = <
-  const Req extends string,
-  const Opt extends string = never,
->(
-  parsed: unknown,
-  required: readonly Req[],
-  optional: readonly Opt[] = []
-) => {
-  if (!isRecord(parsed)) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "Values payload must hold a JSON object"
-    );
-  }
-
-  const allowed = new Set<string>([...required, ...optional]);
-
-  for (const key of Object.keys(parsed)) {
-    if (!allowed.has(key)) {
-      throw new ToolError(
-        1,
-        "invalid-input",
-        `Unknown value ${key}; allowed values: ${[...allowed].join(", ")}`
-      );
-    }
-  }
-
-  const out: Record<string, string> = {};
-
-  for (const key of [...required, ...optional]) {
-    const value = key === "cycle" ? cycleText(parsed[key]) : parsed[key];
-
-    if (value === undefined) {
-      // SAFETY: Req extends string so readonly Req[] widens element-wise; the assertion only widens the element type for includes.
-      if ((required as readonly string[]).includes(key)) {
-        throw new ToolError(
-          1,
-          "invalid-input",
-          `Missing value ${key}; ${valueForm(key)}`
-        );
-      }
-
-      continue;
-    }
-
-    if (key === "questions" && Array.isArray(value)) {
-      if (value.length === 0 || !value.every(isNonBlank)) {
-        throw malformed(key);
-      }
-
-      // oxlint-disable-next-line typescript/no-base-to-string -- array elements are runtime-validated strings; join renders their text.
-      out[key] = value.join("\n");
-    } else if (typeof value === "string" && value.trim()) {
-      out[key] = value;
-    } else {
-      throw malformed(key);
-    }
-  }
-
-  // The loop above refused every missing or malformed value; this only carries that proof into the type.
-  const isComplete = (
-    values: typeof out
-  ): values is typeof out & Record<Req, string> & { [K in Opt]?: string } =>
-    required.every((key) => key in values);
-
-  if (!isComplete(out)) {
-    throw new ToolError(1, "invalid-input", "Missing value");
-  }
-
-  return out;
 };

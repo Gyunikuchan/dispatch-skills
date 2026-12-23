@@ -18,7 +18,7 @@ import {
   doctorReport,
   doctorReportWithProbe,
 } from "../../../skills/dispatch/scripts/toolkit/doctor.ts";
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { STRUCTURED_SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   anything,

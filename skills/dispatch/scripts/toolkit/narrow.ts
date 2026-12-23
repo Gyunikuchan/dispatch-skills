@@ -19,20 +19,6 @@ export const present = <T>(value: T | null | undefined, what: string) => {
   return value;
 };
 
-// SECTION: Ledger collections
-// `validateRecord` owns element checks; a violation here is a fault.
-
-const isStringList = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every((item) => typeof item === "string");
-
-export const stringList = (value: unknown) => {
-  if (!isStringList(value)) {
-    throw new TypeError("Expected an array of strings");
-  }
-
-  return value;
-};
-
 /** The string items of an optional list field; a missing field or a non-string item drops out. */
 export const strings = (value: unknown, key: string) => {
   const list: unknown = isRecord(value) ? value[key] : undefined;

@@ -17,8 +17,8 @@ import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { reviewId } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import { slotText } from "../../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -30,11 +30,12 @@ import {
   clipBytes,
   SUMMARY_MAX_BYTES,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   inputDiff,
   plannedNewPaths,
 } from "../../../skills/dispatch/scripts/toolkit/review-packet.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
 import {
   defined,
@@ -2166,7 +2167,7 @@ test("fix-review-lite advisory notes: the ordinal skips past existing keys, igno
     assert.equal(exit, 0);
     assert.equal(defined(value)["noteKey"], `${prefix}4`);
 
-    const appendRecordResult = await appendRecords(
+    const appendRecordResult = await appendOne(
       f.session,
       {
         kind: "note",
@@ -2246,7 +2247,7 @@ test("note skeleton: the summary keeps the absolute path and the filled note app
       data: { text: `${skeleton.data.text}; rejected R1-F001: read at source` },
     };
 
-    const appended = await appendRecords(f.session, filled, f.deps);
+    const appended = await appendOne(f.session, filled, f.deps);
     assert.equal(appended.deduped, false);
     assert.equal(foldLedger(f.session).records.at(-1)?.key, skeleton.key);
   } finally {
@@ -3990,10 +3991,7 @@ const reviewAndAccept = async (f: Fixture, session = f.session) => {
 
 // Edits the plan once for every session and writes the edit fields from the bound hash.
 const fixPlan = (f: Fixture) => {
-  const before = currentHashes(
-    f.root,
-    latest(foldLedger(f.session), "bind")
-  ).plan;
+  const before = currentHashes(f.root, binding(foldLedger(f.session))).plan;
 
   fs.writeFileSync(
     f.plan,

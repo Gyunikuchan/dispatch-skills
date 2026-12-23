@@ -8,10 +8,8 @@ import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { parseDesign } from "../../../skills/dispatch/scripts/toolkit/domain/design.ts";
 import { parseSpec } from "../../../skills/dispatch/scripts/toolkit/domain/spec.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { lintArtifact } from "../../../skills/dispatch/scripts/toolkit/lint.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { reportRel } from "../../../skills/dispatch/scripts/toolkit/verification-layout.ts";

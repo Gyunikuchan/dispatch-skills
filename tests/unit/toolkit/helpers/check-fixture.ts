@@ -7,15 +7,14 @@ import type {
   JsonObject,
   JsonValue,
 } from "../../../../skills/dispatch/scripts/lib/json.ts";
-import { main } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
+import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
-  latest,
+  binding,
   rowsOf as foldedRows,
 } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { Kind } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
@@ -31,6 +30,8 @@ import {
   text,
   withFields,
 } from "../../../helpers/guards.ts";
+import type { StubDeps } from "../../../helpers/main-with.ts";
+import { mainWith } from "../../../helpers/main-with.ts";
 import { gitModel } from "./git-model.ts";
 import { sessionFixture } from "./session.ts";
 
@@ -204,7 +205,7 @@ export const checkRepo = async (
     f.deps
   );
 
-  const bound = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+  const bound = currentHashes(f.root, binding(foldLedger(f.session)));
 
   await appendRecords(
     f.session,
@@ -221,11 +222,11 @@ export const checkRepo = async (
   const exec = async (
     args: string[],
     hook?: CliDeps["hook"],
-    overrides: Partial<CliDeps> = {}
+    overrides: Partial<StubDeps> = {}
   ) => {
     f.lines.length = 0;
 
-    const exit = await main([...args, "--session", f.session], {
+    const exit = await mainWith([...args, "--session", f.session], {
       ...f.deps,
       ...(hook && { hook }),
       ...overrides,

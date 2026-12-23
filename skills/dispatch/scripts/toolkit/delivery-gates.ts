@@ -15,12 +15,12 @@ import {
   inspectionSubjects,
 } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
+import { codeReviewOwed } from "./gates.ts";
 import { gitOk, isAncestor, readOnlyEnv, headCommit } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import { generatedPaths, owedSyncReview } from "./integration-state.ts";
-import { codeReviewOwed } from "./ledger.ts";
-import type { LedgerTransaction } from "./ledger.ts";
+import type { LedgerTransaction } from "./ledger-append.ts";
 import { owedCodeRound, reviewedSeqOf } from "./lite-debt.ts";
 import type { OwedLite } from "./lite-debt.ts";
 import { present } from "./narrow.ts";

@@ -29,8 +29,8 @@ import {
   refuseIntegrationPending,
   refuseSyncPending,
 } from "./integration.ts";
-import { withPostFold } from "./ledger.ts";
-import type { LedgerTransaction } from "./ledger.ts";
+import { withPostFold } from "./ledger-append.ts";
+import type { LedgerTransaction } from "./ledger-append.ts";
 import { present } from "./narrow.ts";
 import { refuse, result, ToolError } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
@@ -303,10 +303,6 @@ const commitHelperCleanup = async (ctx: HandlerContext, why: string) =>
 
 /** `worktree commit`: a fix, a test cleanup or a helper cleanup. */
 export const commit = async (ctx: HandlerContext) => {
-  if (ctx.args.length) {
-    throw new ToolError(1, "invalid-input", "commit takes no task");
-  }
-
   const hasReviewFix =
     ctx.values["review-fix"] !== undefined ||
     ctx.values["review-fix-json"] !== undefined;

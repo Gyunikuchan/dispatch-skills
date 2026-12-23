@@ -7,7 +7,7 @@ import {
   isRecord,
   parseJson,
 } from "../../../skills/dispatch/scripts/lib/json.ts";
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
 import {
   defined,

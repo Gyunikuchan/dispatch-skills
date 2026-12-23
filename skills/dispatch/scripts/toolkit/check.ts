@@ -17,9 +17,9 @@ import {
 } from "./evidence.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { ensureIntegration } from "./integration.ts";
-import { appendRecords, withLedger, foldLedger } from "./ledger.ts";
-import { present } from "./narrow.ts";
-import { refuse, summaryWithItems, ToolError } from "./output.ts";
+import { appendRecords, withLedger } from "./ledger-append.ts";
+import { foldLedger } from "./ledger.ts";
+import { refuse, summaryWithItems } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
@@ -220,7 +220,7 @@ const runCommand = async (env: RunEnv, state: RunState, command: string) => {
     ...outcome,
   };
 
-  await appendRecords(
+  const { fold } = await appendRecords(
     session,
     [
       {
@@ -230,24 +230,16 @@ const runCommand = async (env: RunEnv, state: RunState, command: string) => {
         data: ledgerData,
       },
     ],
-    deps,
-    {
-      onCommit: (fold) => {
-        state.postFold = fold;
-      },
-    }
+    deps
   );
+
+  state.postFold = fold;
 
   state.executed += reuse ? 0 : 1;
   state.reused += reuse ? 1 : 0;
   state.records.push({ ...ledgerData, logPath });
 
-  state.warnings.push(
-    ...refreshEvidenceIndex(
-      session,
-      present(state.postFold, "the post-append fold")
-    )
-  );
+  state.warnings.push(...refreshEvidenceIndex(session, fold));
 };
 
 const openIntegration = async (ctx: HandlerContext) =>
@@ -339,7 +331,7 @@ const checkRunResult = (state: RunState) => {
 };
 
 /** Runs every plan check once on the integration checkout, in plan order, and keeps going after a failure: the host needs every failed command, and a waiver excuses one command only. */
-export const runChecks = async (ctx: HandlerContext) => {
+export const checkRun = async (ctx: HandlerContext) => {
   const { session, manifest, deps, values } = ctx;
 
   const fold = foldLedger(session);
@@ -382,12 +374,4 @@ export const runChecks = async (ctx: HandlerContext) => {
   }
 
   return checkRunResult(state);
-};
-
-export const checkRun = async (ctx: HandlerContext) => {
-  if (ctx.args.length) {
-    throw new ToolError(1, "invalid-input", "check run takes only options");
-  }
-
-  return await runChecks(ctx);
 };

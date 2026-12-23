@@ -4,8 +4,8 @@ import { readManifest } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
 import { INTEGRATION_REVIEW, reviewId } from "./domain/ids.ts";
 import { integrationRecord, openingBases } from "./integration-state.ts";
-import { latest } from "./records.ts";
-import type { Fold } from "./records.ts";
+import { binding } from "./records.ts";
+import type { BoundPaths, Fold } from "./records.ts";
 import { canonical } from "./review-state.ts";
 import type { Round } from "./review-state.ts";
 
@@ -16,22 +16,22 @@ export interface BoundReview {
   review: string;
 }
 
-/** The plan and design that the latest bind names, plan first, each with its review ID. */
-export const boundReviews = (fold: Fold, manifest: Manifest): BoundReview[] => {
-  const bind = latest(fold, "bind")?.data;
-
-  return (["plan", "design"] as const).flatMap((kind) => {
-    const file = bind?.[kind];
+/** The plan and design that a bind names, plan first, each with its review ID. */
+export const boundReviews = (
+  bound: BoundPaths | undefined,
+  repositoryRoot: string
+) =>
+  (["plan", "design"] as const).flatMap((kind): BoundReview[] => {
+    const file = bound?.[kind];
 
     if (file === undefined) {
       return [];
     }
 
-    const artifact = path.resolve(manifest.repositoryRoot, file);
+    const artifact = path.resolve(repositoryRoot, file);
 
     return [{ kind, artifact, review: reviewId(kind, artifact) }];
   });
-};
 
 /** Whether a round reviewed the bound artifacts rather than an earlier spec, artifact or base. */
 type RoundPredicate = (
@@ -40,15 +40,18 @@ type RoundPredicate = (
 
 export const applicableReviewIds = (manifest: Manifest, fold: Fold) => {
   const selected = new Map<string, RoundPredicate>();
-  const bind = latest(fold, "bind");
+  const bound = binding(fold);
 
-  if (!bind) {
+  if (!bound) {
     return selected;
   }
 
-  const spec = canonical(path.resolve(manifest.repositoryRoot, bind.data.spec));
+  const spec = canonical(path.resolve(manifest.repositoryRoot, bound.spec));
 
-  for (const { artifact, review } of boundReviews(fold, manifest)) {
+  for (const { artifact, review } of boundReviews(
+    bound,
+    manifest.repositoryRoot
+  )) {
     selected.set(
       review,
       (round) =>

@@ -1,3 +1,4 @@
+import { gate } from "./gates.ts";
 import {
   changedPaths,
   git,
@@ -10,26 +11,27 @@ import {
   unmergedPaths,
 } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
-import { oneTaskId, readRequiredReason } from "./input.ts";
+import { readRequiredReason } from "./input.ts";
 import { pendingIntegration } from "./integration-state.ts";
 import {
   ensureIntegration,
   refuseIntegrationPending,
   refuseSyncPending,
 } from "./integration.ts";
-import { currentHashes, foldLedger, gate, withPostFold } from "./ledger.ts";
-import type { LedgerTransaction } from "./ledger.ts";
+import { withPostFold } from "./ledger-append.ts";
+import type { LedgerTransaction } from "./ledger-append.ts";
+import { currentHashes, foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { refuse, result, ToolError } from "./output.ts";
 import { loadPlan, taskSection } from "./plan-view.ts";
-import { latest } from "./records.ts";
+import { binding } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { abandonedRef } from "./refs.ts";
 import { candidate, isStale } from "./writers.ts";
 
 /** The one task argument; a task that the plan lacks refuses. */
 const plannedTask = (ctx: HandlerContext) => {
-  const id = oneTaskId(ctx);
+  const id = present(ctx.args[0], "the task ID argument");
   taskSection(loadPlan(foldLedger(ctx.session), ctx.manifest), id);
 
   return id;
@@ -38,7 +40,7 @@ const plannedTask = (ctx: HandlerContext) => {
 const checkGate = (ctx: HandlerContext, fold: Fold) => {
   const checked = gate(
     fold,
-    currentHashes(ctx.manifest.repositoryRoot, latest(fold, "bind")),
+    currentHashes(ctx.manifest.repositoryRoot, binding(fold)),
     ctx.phases["plan-review"]
   );
 

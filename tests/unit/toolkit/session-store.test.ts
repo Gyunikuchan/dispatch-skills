@@ -16,12 +16,12 @@ import {
   readManifest,
   scanSession,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,
   flag,
@@ -325,7 +325,7 @@ test("a child seeded from a design session resumes from its own session database
       data: { level: "high" },
     });
 
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
     await append({
       kind: "confirm",

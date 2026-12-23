@@ -24,7 +24,7 @@ import {
 import { currentHashes, foldLedger } from "./ledger.ts";
 import { ToolError } from "./output.ts";
 import { loadPlan, requireBoundPlan } from "./plan-view.ts";
-import { latest } from "./records.ts";
+import { binding } from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
   reviewerInputPath,
@@ -117,13 +117,9 @@ export const writeRoundSnapshots = (
   }
 };
 
-/** The review spec named by `--spec` or the bind: its real path, text and hash. No spec refuses `lint-errors`; an unreadable one refuses `invalid-input`. */
-export const resolveSpec = (
-  values: SessionScope["values"],
-  fold: Fold,
-  root: string
-) => {
-  const input: unknown = values?.["spec"] ?? latest(fold, "bind")?.data.spec;
+/** The review spec, `named` or else bound: its real path, text and hash. No spec refuses `lint-errors`; an unreadable one refuses `invalid-input`. */
+export const resolveSpec = (named: unknown, fold: Fold, root: string) => {
+  const input = named ?? binding(fold)?.spec;
 
   if (typeof input !== "string") {
     throw new ToolError(
@@ -226,19 +222,25 @@ export const worktreeSnapshot = async (
   return { base, head };
 };
 
+interface CaptureRequest {
+  readonly kind: ReviewKind;
+  readonly artifact: string;
+  readonly requested: string;
+  readonly target: CodeTarget | undefined;
+  /** The `--spec` value; the bound spec serves without one. */
+  readonly spec?: unknown;
+}
+
 // oxlint-disable-next-line eslint/complexity -- capture branches per spec-input shape, review kind, and revision state.
 export const captureReviewTarget = async (
-  { session, manifest, deps, values = {} }: SessionScope,
-  kind: ReviewKind,
-  artifact: string,
-  requested: string,
-  target: CodeTarget | undefined
+  { session, manifest, deps }: SessionScope,
+  { kind, artifact, requested, target, spec: named }: CaptureRequest
 ) => {
   const current = foldLedger(session);
-  const bind = latest(current, "bind");
+  const bound = binding(current);
 
   const { text: specText, ...spec } = resolveSpec(
-    values,
+    named,
     current,
     manifest.repositoryRoot
   );
@@ -381,9 +383,9 @@ export const captureReviewTarget = async (
 
   return {
     ...(!isGitTarget(target) &&
-      bind && {
+      bound && {
         artifacts: {
-          ...currentHashes(manifest.repositoryRoot, bind),
+          ...currentHashes(manifest.repositoryRoot, bound),
           spec: spec.hash,
         },
       }),

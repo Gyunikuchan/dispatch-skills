@@ -1,4 +1,4 @@
-import { runChecks } from "./check.ts";
+import { checkRun } from "./check.ts";
 import type { HandlerContext, HandlerResult } from "./handler.ts";
 import { integrate } from "./integrate.ts";
 import { foldLedger } from "./ledger.ts";
@@ -120,13 +120,7 @@ const landTask = async (
 };
 
 const taskList = (ctx: HandlerContext) => {
-  const [list] = ctx.args;
-
-  if (ctx.args.length !== 1 || list === undefined) {
-    throw new ToolError(1, "invalid-input", "One task ID is required");
-  }
-
-  const ids = list
+  const ids = present(ctx.args[0], "the task ID argument")
     .split(",")
     .map((id) => id.trim())
     .filter(Boolean);
@@ -179,7 +173,7 @@ export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
   const checked =
     skipChecks || plan.checks.length === 0
       ? null
-      : await runInStep("check", async () => await runChecks(ctx));
+      : await runInStep("check", async () => await checkRun(ctx));
 
   if (checked && checked.reason !== undefined) {
     const { checks, failed, mutated, dirty } = checked.value;

@@ -39,29 +39,21 @@ import {
   workspaceSessionRoot,
 } from "../lib/session.ts";
 import { H } from "../policy/quota.ts";
+import { withBindHashes } from "./append-rules.ts";
 import { renderOrchestratorBrief } from "./brief-orchestrator.ts";
 import { captureController } from "./controller-capture.ts";
 import { diagnosticsOn, observeTool } from "./diagnostics-capture.ts";
 import { renderDispatchRules } from "./dispatch-rules.ts";
 import { doctorFault, doctorReport } from "./doctor.ts";
-import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
+import { confirmGate, editsFrom, levelGate } from "./gates.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { sessionInitHint } from "./hints.ts";
 import { configRootOf, loadPhases } from "./host-config.ts";
-import { incrementStates } from "./increments.ts";
-import {
-  appendRecords,
-  bindPaths,
-  confirmGate,
-  currentSnapshot,
-  designApprovalCurrent,
-  foldLedger,
-  levelGate,
-  stampRecords,
-  withBindHashes,
-} from "./ledger.ts";
+import { designGates, incrementBoard } from "./increments.ts";
+import { appendRecords, stampRecords } from "./ledger-append.ts";
+import { foldLedger } from "./ledger.ts";
 import { ToolError, toolFailure } from "./output.ts";
-import { isPhase, latest, rowsOf } from "./records.ts";
+import { bindPaths, isPhase, latest } from "./records.ts";
 import type { Hashes, RecordInput } from "./records.ts";
 import { resumeStatus } from "./status.ts";
 
@@ -138,13 +130,11 @@ const readSeedSource = (
   const bind = latest(fold, "bind");
   const level = latest(fold, "level");
   const confirm = latest(fold, "confirm");
-  const spec = bind?.data.spec;
   const designPath = bind?.data.design;
 
   if (
     bind === undefined ||
-    typeof spec !== "string" ||
-    typeof designPath !== "string" ||
+    designPath === undefined ||
     level === undefined ||
     !levelGate(fold).allowed
   ) {
@@ -155,12 +145,13 @@ const readSeedSource = (
     );
   }
 
-  const { hashes, bytes } = currentSnapshot(
+  const { hashes, parsed, confirmed, approved } = designGates(
+    fold,
     designManifest.repositoryRoot,
-    bind
+    phases["plan-review"]
   );
 
-  if (confirm?.by !== "user" || !confirmGate(fold, hashes.spec).allowed) {
+  if (confirm?.by !== "user" || !confirmed) {
     throw new ToolError(
       1,
       "usage",
@@ -168,23 +159,13 @@ const readSeedSource = (
     );
   }
 
-  if (
-    !designApprovalCurrent(
-      fold,
-      hashes.spec,
-      hashes.design,
-      phases["plan-review"]
-    )
-  ) {
+  if (!approved) {
     throw new ToolError(
       1,
       "design-approval-pending",
       "the design session holds no current design approval"
     );
   }
-
-  const parsed =
-    typeof bytes.design === "string" ? parseDesign(bytes.design) : null;
 
   const admit = (increment: string) => {
     const row =
@@ -200,14 +181,14 @@ const readSeedSource = (
       );
     }
 
-    const states = incrementStates(
+    const board = incrementBoard(
       parsed.design,
       fold,
       designManifest.repositoryRoot
     );
 
     const notCompleted = row.prerequisites.filter(
-      (id) => states.get(id) !== "completed"
+      (id) => board.stateOf(id) !== "completed"
     );
 
     if (notCompleted.length > 0) {
@@ -218,19 +199,7 @@ const readSeedSource = (
       );
     }
 
-    const active = parsed.design.increments
-      .map((item) => item.id)
-      .filter((id) => ["seeded", "launched"].includes(states.get(id) ?? ""));
-
-    const clashes = incompatibleIncrements(parsed.design, increment, active);
-
-    if (clashes.length > 0) {
-      throw new ToolError(
-        1,
-        "increment-unsafe",
-        `${increment} is unsafe beside ${clashes.join(", ")}; rerun status show --resume after they complete or block`
-      );
-    }
+    board.refuseClash(increment);
   };
 
   const seeds: RecordInput[] = [
@@ -238,43 +207,34 @@ const readSeedSource = (
       kind: "bind",
       key: bind.key,
       by: bind.by,
-      data: { spec, design: designPath },
+      data: { spec: bind.data.spec, design: designPath },
     },
     {
       kind: "level",
       key: level.key,
       by: level.by,
       ...(level.quote !== undefined && { quote: level.quote }),
-      data: { level: level.data.level ?? null },
+      data: { level: level.data.level },
     },
     {
       kind: "confirm",
       key: confirm.key,
       by: confirm.by,
       ...(confirm.quote !== undefined && { quote: confirm.quote }),
-      data: { spec: confirm.data.spec ?? null },
+      data: { spec: confirm.data.spec },
     },
   ];
 
-  // The child gate follows the same chain: recorded spec edits from the last one that starts at the confirmed hash.
-  const specEdits = rowsOf(fold, "edit").filter(
-    (row) => row.data.artifact === "spec"
+  // The child gate follows the same chain.
+  const edits: RecordInput[] = editsFrom(fold, "spec", confirm.data.spec).map(
+    (row) => ({
+      kind: "edit",
+      key: row.key,
+      by: row.by,
+      ...(row.quote !== undefined && { quote: row.quote }),
+      data: row.data,
+    })
   );
-
-  const chainStart = specEdits.findLastIndex(
-    (row) => row.data.before === confirm.data.spec
-  );
-
-  const edits: RecordInput[] =
-    chainStart === -1
-      ? []
-      : specEdits.slice(chainStart).map((row) => ({
-          kind: "edit",
-          key: row.key,
-          by: row.by,
-          ...(row.quote !== undefined && { quote: row.quote }),
-          data: row.data,
-        }));
 
   return {
     design,
