@@ -55,6 +55,8 @@ const IDEMPOTENT_READS = new Set([
   "patch-id",
   "for-each-ref",
   "status",
+  "check-ignore",
+  "--version",
 ]);
 
 // Idempotent only against a temporary index, never the repository index.
@@ -80,15 +82,43 @@ const subcommandOf = (args: string[]) => {
   return args[0] ?? "";
 };
 
+// Whether a subcommand that can also write is in its read form.
+const isReadForm = (args: string[]) => {
+  const [subcommand = "", first, ...more] = args.filter(
+    (arg) => !arg.startsWith("-")
+  );
+
+  switch (subcommand) {
+    case "worktree": {
+      return first === "list";
+    }
+
+    // A second operand would write the value.
+    case "config": {
+      return args.includes("--bool") && more.length === 0;
+    }
+
+    // A second operand or `-d`/`--delete` would write the ref.
+    case "symbolic-ref": {
+      return (
+        first !== undefined &&
+        more.length === 0 &&
+        !args.some((arg) => arg === "-d" || arg === "--delete")
+      );
+    }
+
+    default: {
+      return false;
+    }
+  }
+};
+
 const isIdempotentRead = (args: string[], env?: NodeJS.ProcessEnv) => {
   const subcommand = subcommandOf(args);
 
   return (
     IDEMPOTENT_READS.has(subcommand) ||
-    // `symbolic-ref <name>` reads; a second operand or `-d`/`--delete` would write the ref.
-    (subcommand === "symbolic-ref" &&
-      args.filter((arg) => !arg.startsWith("-")).length === 2 &&
-      !args.some((arg) => arg === "-d" || arg === "--delete")) ||
+    isReadForm(args) ||
     (TEMPORARY_INDEX_READS.has(subcommand) && Boolean(env?.["GIT_INDEX_FILE"]))
   );
 };
