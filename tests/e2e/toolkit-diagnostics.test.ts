@@ -166,10 +166,10 @@ test("diagnostics stay observational across CLI recovery and report render", asy
     // An interrupted optional collection must survive process readback as partial evidence.
     writeDb(f.session, (tx) => {
       putDoc(tx, "diagnostics", `${captures}interrupted.json`, {
-        phases: [],
+        tool: "lint",
+        action: "run",
+        start: 1,
         invocations: [],
-        reviews: [],
-        capture: { state: "opened", start: 1 },
       });
     });
 

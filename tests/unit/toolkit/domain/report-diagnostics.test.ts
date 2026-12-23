@@ -2486,7 +2486,6 @@ const multiRoundFixture = () => {
     startedAt: "2026-11-23T12:00:00Z",
     host: "claude",
     hosts: ["claude"],
-    hostThread: "0123456789abcdef",
     relaunches: 1,
     phases: [
       {
@@ -5670,10 +5669,6 @@ const boundRun = (index: number) =>
     host: boundToken("host", index),
     hosts: [boundToken("host", index)],
     os: boundToken("os", index),
-    launches: Array.from({ length: 256 }, (_, n) => ({
-      role: "explorer",
-      file: n.toString(16).padStart(16, "0"),
-    })),
     observations: Array.from({ length: 20 }, (_, n) =>
       observation({
         id: `grounding-${index}-${n}`,

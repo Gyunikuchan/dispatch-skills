@@ -45,6 +45,24 @@ export const writeCapture = (session: string, name: string, body: unknown) => {
   });
 };
 
+/** The stored body of one toolkit call `tool-action[-kind]`; without `end` the call was killed. */
+export const captureBody = <T>(
+  call: string,
+  { start, end, ...fields }: { start: number; end?: number | undefined } & T
+) => {
+  const [tool, action, kind] = call.split("-");
+
+  return {
+    tool,
+    action,
+    ...(kind !== undefined && { kind }),
+    start,
+    ...(end !== undefined && { result: { end, outcome: "ok" } }),
+    invocations: [],
+    ...fields,
+  };
+};
+
 /** The capture rows of `session` as file-style names and bodies, in name order. */
 export const listCaptures = (session: string) =>
   readDb(session, (db) => listDocs(db, "diagnostics", CAPTURE_PREFIX)).map(
@@ -84,12 +102,11 @@ export const failCaptureWrites = (session: string) => {
 
 /** Stores one completed diagnostics run that holds `invocations`. */
 export const captureRuns = (session: string, invocations: unknown[]) => {
-  writeCapture(session, "run-1.json", {
-    capture: { state: "completed", start: 0, end: 1 },
-    phases: [],
-    invocations,
-    reviews: [],
-  });
+  writeCapture(
+    session,
+    "run-1.json",
+    captureBody("delegate-run", { start: 0, end: 1, invocations })
+  );
 };
 
 /** Copies the files a dispatch-rules render reads, and the files its links name, into a test skill root. */

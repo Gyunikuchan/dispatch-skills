@@ -20,6 +20,12 @@ import {
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { readHostUsage } from "../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { stageAt } from "../../../skills/dispatch/scripts/lib/usage/read.ts";
+import type { StoredCapture } from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
+import {
+  readCaptures,
+  callKeyOf,
+  callStageOf,
+} from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   hostThreadOf,
@@ -78,6 +84,7 @@ import {
   sessionFixture,
   writeCapture,
   writeJson,
+  captureBody,
 } from "./helpers/session.ts";
 import { specSource } from "./helpers/spec.ts";
 
@@ -108,6 +115,17 @@ const captureBodies = (session: string) =>
     return body;
   });
 
+/** What the store reads back when `fields` join a capture body. */
+const readBack = (session: string, fields: unknown) => {
+  clearCaptures(session);
+  writeCapture(session, "probe.json", {
+    ...captureBody("delegate-run", { start: 0, end: 1 }),
+    ...(isRecord(fields) && fields),
+  });
+
+  return defined(readCaptures(session).captures[0]);
+};
+
 /** The one capture of `session`. */
 const onlyCapture = (session: string) => {
   const [capture, ...rest] = captureBodies(session);
@@ -125,11 +143,18 @@ const launchesOf = (capture: unknown) =>
 
 const isoTime = (ms: number) => new Date(ms).toISOString();
 
-const stageCapture = (name: string, start: number, end: number) => ({
-  capture: { state: "completed" as const, start, end },
-  phases: [{ key: name, name }],
+const finishedReview = (
+  kind: string,
+  start: number,
+  end: number
+): StoredCapture => ({
+  ref: `${kind}-${start}`,
+  tool: "review",
+  action: "run",
+  kind,
+  start,
+  result: { end, outcome: "ok" },
   invocations: [],
-  reviews: [],
 });
 
 test("Copilot diagnostics retains billing evidence without disabled reads", async () => {
@@ -1416,14 +1441,9 @@ test("diagnostics distinguish healthy observed captures from absent and damaged 
 const writeTimedCapture = (
   session: string,
   name: string,
-  capture: { state: string; start?: number; end?: number }
+  times: { start: number; end?: number }
 ) => {
-  writeCapture(session, `${name}.json`, {
-    capture,
-    phases: [],
-    invocations: [],
-    reviews: [],
-  });
+  writeCapture(session, `${name}.json`, captureBody("lint-run", times));
 };
 
 const captureSpanOf = (session: string) =>
@@ -1434,18 +1454,18 @@ test("capture span runs from the earliest valid start to the latest recorded end
 
   try {
     writeTimedCapture(f.session, "first", {
-      state: "completed",
       start: 1000,
       end: 5000,
     });
     writeTimedCapture(f.session, "second", {
-      state: "completed",
       start: 2000,
       end: 9000,
     });
-    writeTimedCapture(f.session, "unstarted", {
-      state: "completed",
-      end: 99_000,
+    writeCapture(f.session, "unstarted.json", {
+      tool: "lint",
+      action: "run",
+      invocations: [],
+      result: { end: 99_000 },
     });
 
     assert.deepEqual(captureSpanOf(f.session), { start: 1000, end: 9000 });
@@ -1459,11 +1479,10 @@ test("capture span is a lower bound when the capture with the latest start has n
 
   try {
     writeTimedCapture(f.session, "finished", {
-      state: "completed",
       start: 1000,
       end: 5000,
     });
-    writeTimedCapture(f.session, "running", { state: "opened", start: 3000 });
+    writeTimedCapture(f.session, "running", { start: 3000 });
 
     assert.deepEqual(captureSpanOf(f.session), {
       start: 1000,
@@ -1481,7 +1500,7 @@ test("capture span is omitted without any capture that has a recorded end", () =
   try {
     assert.equal(captureSpanOf(f.session), undefined);
 
-    writeTimedCapture(f.session, "running", { state: "opened", start: 3000 });
+    writeTimedCapture(f.session, "running", { start: 3000 });
 
     assert.equal(captureSpanOf(f.session), undefined);
   } finally {
@@ -1494,7 +1513,6 @@ test("capture span is omitted when the recorded end precedes the start", () => {
 
   try {
     writeTimedCapture(f.session, "reversed", {
-      state: "completed",
       start: 5000,
       end: 1000,
     });
@@ -1599,12 +1617,7 @@ test("diagnostics aggregate subjects provenance and partial collection determini
 
     writeCapture(f.session, "corrupt.json", { notACapture: true });
     writeCapture(f.session, "invalid.json", null);
-    writeCapture(f.session, "open.json", {
-      phases: [],
-      invocations: [],
-      reviews: [],
-      capture: { state: "opened", start: 0 },
-    });
+    writeCapture(f.session, "open.json", captureBody("lint-run", { start: 0 }));
     saveRound({
       session: f.session,
       review: "code-alpha",
@@ -1835,17 +1848,16 @@ test("refusal capture keeps refused-request reasons only", () => {
       });
     }
 
-    const captured = captureBodies(f.session);
-
-    const capturedReasons = captured.flatMap((capture) =>
-      Array.isArray(capture["rejectedTools"])
-        ? capture["rejectedTools"].flatMap((row) =>
-            isRecord(row) && typeof row["cls"] === "string" ? [row["cls"]] : []
-          )
-        : []
+    const { rejectedTools } = sessionFacts(
+      f.session,
+      { records: [], lastSeq: 0 },
+      "complete"
     );
 
-    assert.deepEqual(capturedReasons.toSorted(), kept.toSorted());
+    assert.deepEqual(
+      rejectedTools?.map(({ cls }) => cls).toSorted(),
+      kept.toSorted()
+    );
 
     const sanitized = sanitizeFacts({
       rejectedTools: [...kept, ...dropped].map((cls) => ({
@@ -2801,8 +2813,7 @@ test("diagnostics preserve exception attempts and durable capture boundaries", a
     const opened = onlyCapture(f.session);
     assert.ok(Array.isArray(opened["invocations"]));
     assert.equal(opened["invocations"].length, 1);
-    assert.ok(isRecord(opened["capture"]));
-    assert.equal(opened["capture"]["state"], "opened");
+    assert.equal(opened["result"], undefined);
     observer.finish({
       ok: false,
       exit: 2,
@@ -2811,11 +2822,12 @@ test("diagnostics preserve exception attempts and durable capture boundaries", a
       value: null,
     });
     const completed = onlyCapture(f.session);
-    assert.ok(isRecord(completed["capture"]));
-    assert.equal(completed["capture"]["state"], "completed");
-    assert.deepEqual(completed["rejectedTools"], [
-      { tool: "delegate", action: "run", cls: "invalid-input" },
-    ]);
+    assert.ok(isRecord(completed["result"]));
+    assert.deepEqual(
+      sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete")
+        .rejectedTools,
+      [{ tool: "delegate", action: "run", cls: "invalid-input" }]
+    );
     assert.doesNotMatch(JSON.stringify(completed), /private/u);
   } finally {
     f.cleanup();
@@ -2877,9 +2889,9 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
     const stages = stageMilestones(
       fold,
       [
-        stageCapture("design review", 3, 4),
-        stageCapture("design review", 5, 6),
-        stageCapture("plan review", 7, 8),
+        finishedReview("design", 3, 4),
+        finishedReview("design", 5, 6),
+        finishedReview("plan", 7, 8),
       ],
       1
     );
@@ -2895,7 +2907,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
     assert.deepEqual(
       stageMilestones(
         { records: [], lastSeq: 0 },
-        [stageCapture("design review", 3, 4)],
+        [finishedReview("design", 3, 4)],
         1
       ),
       [{ stage: "design review", atMs: 1 }]
@@ -2976,24 +2988,25 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
         attempt: number,
         start: number
       ) => {
-        writeCapture(f.session, `${name}.json`, {
-          os: "linux",
-          capture: { state: "completed", start, end: start + 500 },
-          phases: [{ key: "review-run-code", name: "code review" }],
-          invocations: [
-            {
-              phase: "review-run-code",
-              subject,
-              attempt,
-              platform: "claude",
-              model: "m",
-              surface: "cli",
-              launched: true,
-              outcome: "ok",
-            },
-          ],
-          reviews: [],
-        });
+        writeCapture(
+          f.session,
+          `${name}.json`,
+          captureBody("review-run-code", {
+            start,
+            end: start + 500,
+            invocations: [
+              {
+                subject,
+                attempt,
+                platform: "claude",
+                model: "m",
+                surface: "cli",
+                launched: true,
+                outcome: "ok",
+              },
+            ],
+          })
+        );
       };
 
       writeCap("c1", subjA, 1, 1000);
@@ -3137,63 +3150,63 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
         .digest("hex")
         .slice(0, 16);
 
-      writeCapture(f.session, "run-1.json", {
-        capture: { state: "completed", start: 0, end: 1 },
-        host: "claude",
-        phases: [],
-        reviews: [],
-        invocations: [
-          {
-            phase: "plan-review",
-            subject: sub1,
-            attempt: 1,
-            platform: "opencode",
-            model: "model-a",
-            effort: "low",
-            mode: "cli",
-            surface: "cli",
-            launched: true,
-            outcome: "ok",
-            slot: "opencode[0]",
-            usage: {
-              input: 100,
-              output: 20,
-              reasoning: 30,
-              reasoningInOutput: false,
+      writeCapture(
+        f.session,
+        "run-1.json",
+        captureBody("review-run-plan", {
+          start: Date.parse("2026-12-05T09:00:00Z"),
+          end: Date.parse("2026-12-05T09:01:00Z"),
+          host: "claude",
+          invocations: [
+            {
+              subject: sub1,
+              attempt: 1,
+              platform: "opencode",
+              model: "model-a",
+              effort: "low",
+              mode: "cli",
+              surface: "cli",
+              launched: true,
+              outcome: "ok",
+              slot: "opencode[0]",
+              usage: {
+                input: 100,
+                output: 20,
+                reasoning: 30,
+                reasoningInOutput: false,
+              },
             },
-          },
-        ],
-      });
-      writeCapture(f.session, "run-2.json", {
-        capture: {
-          state: "completed",
+          ],
+        })
+      );
+      writeCapture(
+        f.session,
+        "run-2.json",
+        captureBody("review-run-plan", {
           start: Date.parse("2026-12-05T10:00:00Z"),
           end: Date.parse("2026-12-05T10:01:00Z"),
-        },
-        host: "agy",
-        phases: [],
-        reviews: [],
-        invocations: [
-          {
-            phase: "plan-review",
-            subject: sub2,
-            attempt: 1,
-            platform: "opencode",
-            model: "model-a",
-            mode: "cli",
-            surface: "cli",
-            launched: true,
-            outcome: "ok",
-            slot: "opencode[0]",
-            usage: {
-              input: 200,
-              output: 10,
-              reasoning: 40,
-              reasoningInOutput: true,
+          host: "agy",
+          invocations: [
+            {
+              subject: sub2,
+              attempt: 1,
+              platform: "opencode",
+              model: "model-a",
+              mode: "cli",
+              surface: "cli",
+              launched: true,
+              outcome: "ok",
+              slot: "opencode[0]",
+              usage: {
+                input: 200,
+                output: 10,
+                reasoning: 40,
+                reasoningInOutput: true,
+              },
             },
-          },
-        ],
-      });
+          ],
+        })
+      );
 
       const facts = sessionFacts(
         f.session,
@@ -3216,17 +3229,16 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
         ]
       );
 
-      // Capture without positive start falls back to manifest createdAt
+      // Capture with a negative start falls back to manifest createdAt
       const f2 = sessionFixture({ memory: true });
 
       try {
         patchManifest(f2.session, { createdAt: "2026-11-20T08:00:00Z" });
-        writeCapture(f2.session, "run-0.json", {
-          capture: { state: "completed", start: 0, end: 1 },
-          phases: [],
-          reviews: [],
-          invocations: [],
-        });
+        writeCapture(
+          f2.session,
+          "run-0.json",
+          captureBody("lint-run", { start: -1, end: 1 })
+        );
         assert.equal(
           sessionFacts(f2.session, { records: [], lastSeq: 0 }, "complete")
             .startedAt,
@@ -3234,12 +3246,11 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
         );
 
         // Out-of-range capture start does not throw RangeError and falls back to manifest createdAt
-        writeCapture(f2.session, "run-0.json", {
-          capture: { state: "completed", start: 1e100, end: 1 },
-          phases: [],
-          reviews: [],
-          invocations: [],
-        });
+        writeCapture(
+          f2.session,
+          "run-0.json",
+          captureBody("lint-run", { start: 1e100, end: 1 })
+        );
         assert.equal(
           sessionFacts(f2.session, { records: [], lastSeq: 0 }, "complete")
             .startedAt,
@@ -3291,28 +3302,19 @@ const workloadRound = (
 const workloadCapture = (
   session: string,
   name: string,
-  capture: { start: number; end?: number },
-  phase: string | undefined,
+  times: { start: number; end?: number },
+  call: string,
   invocations: unknown[] = [],
   meta: { host?: string; hostId?: string; hostThread?: string } = {}
 ) => {
-  writeCapture(session, `${name}.json`, {
-    ...(!(meta.host === undefined) && { host: meta.host }),
-    ...(!(meta.hostId === undefined) && { hostId: meta.hostId }),
-    ...(!(meta.hostThread === undefined) && { hostThread: meta.hostThread }),
-    capture: {
-      state: capture.end === undefined ? "opened" : "completed",
-      ...capture,
-    },
-    phases:
-      (phase ?? "").length > 0 ? [{ key: phase, name: "plan review" }] : [],
-    invocations,
-    reviews: [],
-  });
+  writeCapture(
+    session,
+    `${name}.json`,
+    captureBody(call, { ...times, ...meta, invocations })
+  );
 };
 
 const reviewRun = (subject: string) => ({
-  phase: "review-run-plan",
   subject,
   attempt: 1,
   platform: "claude",
@@ -3407,7 +3409,7 @@ test("capture records the raw host id beside an unchanged host thread", () => {
       valid["hostThread"],
       hostThreadOf("claude", "host-thread-1", f.session)
     );
-    assert.equal(sanitizeFacts(valid).hostId, "host-thread-1");
+    assert.equal(readCaptures(f.session).captures[0]?.hostId, "host-thread-1");
 
     const malformed = captureWith({ CLAUDE_CODE_SESSION_ID: "../bad-id" });
     assert.equal(malformed["hostId"], undefined);
@@ -3418,15 +3420,7 @@ test("capture records the raw host id beside an unchanged host thread", () => {
     assert.equal(absent["hostThread"], undefined);
 
     for (const hostId of ["../bad-id", "has space", "", 7]) {
-      assert.equal(
-        sanitizeFacts({
-          hostId,
-          phases: [],
-          reviews: [],
-          invocations: [],
-        }).hostId,
-        undefined
-      );
+      assert.equal(readBack(f.session, { hostId }).hostId, undefined);
     }
 
     // Diagnostics off: no capture row, so no raw id lands in session state.
@@ -3847,7 +3841,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       assert.equal(persisted["hostId"], "host-thread-1");
       assert.doesNotMatch(JSON.stringify(persisted), /secret-session-1/u);
 
-      const sanitized = sanitizeFacts(persisted);
+      const sanitized = readBack(f.session, persisted);
       assert.equal(sanitized.hostThread, expectedThread);
       const [inv] = sanitized.invocations;
       assert.ok(inv?.usage);
@@ -3922,13 +3916,10 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       assert.ok(partialModel);
       assert.equal(partialModel.turns, undefined);
 
-      const malformed = sanitizeFacts({
+      const malformed = readBack(f.session, {
         hostThread: "/Users/dev/secret",
-        phases: [],
-        reviews: [],
         invocations: [
           {
-            phase: "delegate-run",
             platform: "claude",
             model: "m",
             surface: "cli",
@@ -3954,12 +3945,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       assert.equal(badInv.usage.toolCalls, undefined);
       assert.equal(badInv.usage.toolTurns, undefined);
 
-      const longHex = sanitizeFacts({
-        hostThread: "a".repeat(32),
-        phases: [],
-        reviews: [],
-        invocations: [],
-      });
+      const longHex = readBack(f.session, { hostThread: "a".repeat(32) });
 
       assert.equal(longHex.hostThread, undefined);
     } finally {
@@ -4990,17 +4976,22 @@ test("refusal message is captured when enabled and absent when disabled", () => 
         value: null,
       });
 
-      const captures = captureBodies(f.session);
-
-      return captures.length > 0 ? captures : undefined;
+      return {
+        bodies: captureBodies(f.session),
+        rejected: sessionFacts(
+          f.session,
+          { records: [], lastSeq: 0 },
+          "complete"
+        ).rejectedTools,
+      };
     } finally {
       f.cleanup();
     }
   };
 
-  const [capture] = defined(captureOf(true));
+  const { bodies, rejected } = captureOf(true);
 
-  assert.deepEqual(defined(capture)["rejectedTools"], [
+  assert.deepEqual(rejected, [
     {
       tool: "delegate",
       action: "run",
@@ -5008,8 +4999,8 @@ test("refusal message is captured when enabled and absent when disabled", () => 
       message: "Unknown value incrementFacts in <redacted>",
     },
   ]);
-  assert.doesNotMatch(JSON.stringify(capture), /alice|Acme|plan\.md/u);
-  assert.equal(captureOf(false), undefined);
+  assert.doesNotMatch(JSON.stringify(bodies), /alice|Acme|plan\.md/u);
+  assert.deepEqual(captureOf(false), { bodies: [], rejected: [] });
 
   // A hand-edited capture passes the same allowlist on read.
   assert.deepEqual(
@@ -5087,7 +5078,11 @@ test("H8 groups captured refusals by message prefix and quotes it in the class e
 
 test("keeps bounded recovery facts and strips raw text and locators", () => {
   const ref = "01234567-89ab-4def-8123-0123456789ab";
-  const base = { phases: [], invocations: [], reviews: [] };
+  const f = sessionFixture({ memory: true });
+
+  const kept = (recoveryExecution: { ref: string }) =>
+    readBack(f.session, { result: { end: 1, recoveryExecution } }).result
+      ?.recoveryExecution;
 
   const execution = {
     ref,
@@ -5097,17 +5092,12 @@ test("keeps bounded recovery facts and strips raw text and locators", () => {
     prompt: "/private/prompt",
   };
 
-  assert.deepEqual(
-    sanitizeFacts({ ...base, recoveryExecution: execution }).recoveryExecution,
-    { ref, reused: 0 }
-  );
-  assert.equal(
-    sanitizeFacts({
-      ...base,
-      recoveryExecution: { ...execution, ref: "../capture" },
-    }).recoveryExecution,
-    undefined
-  );
+  try {
+    assert.deepEqual(kept(execution), { ref, reused: 0 });
+    assert.equal(kept({ ...execution, ref: "../capture" }), undefined);
+  } finally {
+    f.cleanup();
+  }
 });
 
 // SECTION: Review choices
@@ -5431,17 +5421,11 @@ test("verification stage attributes host and subagent rows to each cycle interva
   const f = sessionFixture({ memory: true });
 
   try {
-    writeCapture(f.session, "review.json", {
-      os: "linux",
-      capture: {
-        state: "completed",
-        start: stageMin(20),
-        end: stageMin(22),
-      },
-      phases: [{ key: "review-run-code", name: "code review" }],
-      invocations: [],
-      reviews: [],
-    });
+    writeCapture(
+      f.session,
+      "review.json",
+      captureBody("review-run-code", { start: stageMin(20), end: stageMin(22) })
+    );
 
     const records = [
       stageRecord(1, "confirm", 1, {}),
@@ -5731,13 +5715,11 @@ test("verification stage names a brief verifier capture and collects nothing whe
       );
 
       if (enabled) {
-        const { phases } = onlyCapture(f.session);
-
-        assert.ok(Array.isArray(phases));
         assert.deepEqual(
-          phases.map(
-            (phase) => isRecord(phase) && [phase["key"], phase["name"]]
-          ),
+          readCaptures(f.session).captures.map((capture) => [
+            callKeyOf(capture),
+            callStageOf(capture),
+          ]),
           [["brief-verifier", "verification"]]
         );
       } else {
@@ -5783,7 +5765,6 @@ interface LaunchRowFields {
 }
 
 const launchRow = (fields: LaunchRowFields = {}) => ({
-  phase: "plan-review",
   platform: "claude",
   model: "m",
   mode: "cli",
@@ -5804,12 +5785,11 @@ const launchCapture = (
   start: number,
   invocations: unknown[]
 ) => {
-  writeCapture(session, `${name}.json`, {
-    capture: { state: "completed", start, end: start + 1 },
-    phases: [],
-    invocations,
-    reviews: [],
-  });
+  writeCapture(
+    session,
+    `${name}.json`,
+    captureBody("review-run-code", { start, end: start + 1, invocations })
+  );
 };
 
 test("repeated launch row with the same subject, slot and start is counted once with its usage", () => {
@@ -6042,13 +6022,15 @@ test("a native slot takes its span from the one host subagent that names its pro
         slot: "native[0]",
         state: "native",
       });
-      writeCapture(f.session, "run.json", {
-        capture: { state: "completed", start: 1000, end: 1100 },
-        phases: [],
-        invocations: [],
-        reviews: [],
-        launches: [{ role: "reviewer", file: launchDigest(promptFile) }],
-      });
+      writeCapture(
+        f.session,
+        "run.json",
+        captureBody("lint-run", {
+          start: 1000,
+          end: 1100,
+          launches: [{ role: "reviewer", file: launchDigest(promptFile) }],
+        })
+      );
 
       const named = JSON.stringify({
         type: "user",
@@ -6147,31 +6129,26 @@ test("launch record: the allowlist drops a role outside the launch roles or a ma
     file: index.toString(16).padStart(16, "0"),
   }));
 
-  const facts = sanitizeFacts({
-    phases: [],
-    invocations: [],
-    reviews: [],
-    launches: [
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const { launches } = readBack(f.session, {
+      launches: [
+        { role: "explorer", file: "9f2c41d07ab3e655" },
+        { role: "delegate", file: "9f2c41d07ab3e655" },
+        { role: "writer", file: "9f2c41d07ab3e65" },
+        { role: "reviewer", file: "zzzzzzzzzzzzzzzz" },
+        ...valid,
+      ],
+    });
+
+    assert.deepEqual(launches, [
       { role: "explorer", file: "9f2c41d07ab3e655" },
-      { role: "delegate", file: "9f2c41d07ab3e655" },
-      { role: "writer", file: "9f2c41d07ab3e65" },
-      { role: "reviewer", file: "zzzzzzzzzzzzzzzz" },
-      ...valid,
-    ],
-  });
-
-  assert.deepEqual(facts.launches?.[0], {
-    role: "explorer",
-    file: "9f2c41d07ab3e655",
-  });
-  assert.equal(facts.launches?.length, 256);
-  assert.ok(
-    facts.launches?.every((launch): boolean => {
-      const role: string = launch.role;
-
-      return role !== "delegate";
-    })
-  );
+      ...valid.slice(0, 255),
+    ]);
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("launch record: review run and delegate run invocations hold the reviewer dispatch role", async () => {
@@ -6751,14 +6728,11 @@ const hostCapture = (
   start: number,
   end: number
 ) => {
-  writeCapture(f.session, `${hostId}-${start}.json`, {
-    host: "claude",
-    hostId,
-    capture: { state: "completed", start, end },
-    phases: [{ key: "lint-run", name: "verification" }],
-    invocations: [],
-    reviews: [],
-  });
+  writeCapture(
+    f.session,
+    `${hostId}-${start}.json`,
+    captureBody("lint-run", { start, end, host: "claude", hostId })
+  );
 };
 
 const familyFacts = (
@@ -7174,7 +7148,7 @@ test("review facts record fix-induced counts and invocations record their review
       [reviewRun(defined(subjects[1]))]
     );
     workloadCapture(f.session, "lint", { start: 3000, end: 3100 }, "lint-run", [
-      { ...reviewRun("a".repeat(16)), phase: "lint-run" },
+      reviewRun("a".repeat(16)),
     ]);
 
     const facts = sessionFacts(

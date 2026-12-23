@@ -21,7 +21,6 @@ import {
   configKey,
   count,
   digest,
-  hostId,
   isoInstant,
   itemId,
   millis,
@@ -147,7 +146,7 @@ const config: Gate<JsonObject> = (raw) =>
       )
     : undefined;
 
-const BUILD_SNAPSHOT = {
+export const BUILD_SNAPSHOT = {
   version: optional(version),
   build: optional(build),
   config: optional(config),
@@ -218,9 +217,9 @@ const reportedModelsOf = (raw: JsonObject, clean: Usage | undefined) => {
   };
 };
 
-const invocationFacts = refine(
+/** One launch or native slot as its toolkit call saw it. */
+export const capturedInvocation = refine(
   object({
-    phase: orElse(phaseKey, ""),
     platform: orElse(token, DASH),
     model: orElse(modelName, DASH),
     effort: optional(orElse(token, DASH)),
@@ -234,8 +233,6 @@ const invocationFacts = refine(
     validationOutcome: optional(token),
     nativeState: optional(oneOf(NATIVE_STATES)),
     subject: optional(subjectId),
-    /** The review round that owns `subject`; absent outside review launches. */
-    reviewRound: optional(positive),
     attempt: optional(count),
     slot: optional(slotLabel),
     targetSlot: optional(targetSlot),
@@ -244,7 +241,6 @@ const invocationFacts = refine(
     dispatchRole: optional(dispatchRole),
     agentsDropped: optional(boolean),
     lifecycleSteps: optional(someOf(lifecycleStep)),
-    superseded: optional(flag),
     nudge: optional(flag),
     wrapUp: optional(flag),
   }),
@@ -302,6 +298,25 @@ const invocationFacts = refine(
     };
   }
 );
+
+export type CapturedInvocation = Infer<typeof capturedInvocation>;
+
+/** Where the run's review rounds put a launch. */
+const placement = object({
+  phase: orElse(phaseKey, ""),
+  /** The review round that owns the launch's subject; absent outside review launches. */
+  reviewRound: optional(positive),
+  superseded: optional(flag),
+});
+
+const invocationFacts: Gate<CapturedInvocation & Infer<typeof placement>> = (
+  raw
+) => {
+  const row = capturedInvocation(raw);
+  const place = placement(raw);
+
+  return row && place && { ...place, ...row };
+};
 
 export type InvocationFacts = Infer<typeof invocationFacts>;
 
@@ -549,7 +564,9 @@ const recoveryCount: Gate<number> = (raw) => {
   return n !== undefined && n <= COUNTER_MAX ? n : undefined;
 };
 
-const recoveryExecution = object({
+export const recoverySelection = object(RECOVERY_SELECTION);
+
+export const recoveryExecution = object({
   ref: recoveryRef,
   reused: optional(recoveryCount),
   launched: optional(recoveryCount),
@@ -573,10 +590,13 @@ export type PhaseFacts = Infer<typeof phaseFacts>;
 // A capture keeps at most this many launch records; a record beyond the cap is dropped and its agents show `unknown`.
 const MAX_LAUNCHES = 256;
 
-const launchRecord: Gate<LaunchRecord> = object({
-  role: oneOf(LAUNCH_ROLES),
-  file: subjectId,
-} satisfies FieldsOf<LaunchRecord>);
+export const launchRecords: Gate<LaunchRecord[]> = someOf(
+  object({
+    role: oneOf(LAUNCH_ROLES),
+    file: subjectId,
+  } satisfies FieldsOf<LaunchRecord>),
+  MAX_LAUNCHES
+);
 
 const hosts: Gate<string[]> = (raw) => {
   const names = [...new Set(listOf(token)(raw))].slice(0, 32);
@@ -587,9 +607,6 @@ const hosts: Gate<string[]> = (raw) => {
 const MAX_LIST = 1000;
 
 const runFacts = object({
-  launches: optional(someOf(launchRecord, MAX_LAUNCHES)),
-  recoverySelection: optional(object(RECOVERY_SELECTION)),
-  recoveryExecution: optional(recoveryExecution),
   recoverySelections: optional(
     listOf(object({ ...RECOVERY_SELECTION, ref: recoveryRef }), MAX_LIST)
   ),
@@ -604,14 +621,6 @@ const runFacts = object({
   /** Full UTC ISO instant of `startedAt`'s source; the date-only `startedAt` stays the pricing day. */
   startedAtInstant: optional(isoInstant),
   hosts: optional(hosts),
-  capture: optional(
-    object({
-      state: oneOf(["opened", "completed"] as const),
-      start: orElse(millis, 0),
-      end: optional(millis),
-      storageFailed: optional(count),
-    })
-  ),
   /** Epoch milliseconds from the earliest capture start to the latest recorded end; `lowerBound` when the latest-started capture has no end. */
   captureSpan: optional(
     refine(
@@ -671,11 +680,8 @@ const runFacts = object({
     )
   ),
   relaunches: optional(clamped),
-  ...BUILD_SNAPSHOT,
   os: optional(token),
   host: optional(token),
-  hostThread: optional(subjectId),
-  hostId: optional(hostId),
   verb: optional(
     oneOf(["spec", "design", "plan", "review", "verify", "implement"] as const)
   ),

@@ -65,6 +65,7 @@ import {
   sessionFixture,
   writeCapture,
   writeJson,
+  captureBody,
 } from "./helpers/session.ts";
 import { specSource } from "./helpers/spec.ts";
 
@@ -719,7 +720,7 @@ const stageRow = (text: string) =>
     defined(text.split("### Tokens by stage")[1])
       .split("\n")
       .find((line) =>
-        line.startsWith("| — | claude | delegate | claude-sonnet-5-5")
+        line.startsWith("| delegate | claude | delegate | claude-sonnet-5-5")
       )
   );
 
@@ -1821,43 +1822,34 @@ test("Overview lists each zero-invocation phase without folding", () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    writeCapture(f.session, "run-1.json", {
-      capture: { state: "completed", start: 1000, end: 5000 },
-      phases: [
-        {
-          key: "ledger-append",
-          name: "implementation",
-          outcome: "ok",
-          wallMs: 1000,
-        },
-        {
-          key: "lint-run",
-          name: "implementation",
-          outcome: "ok",
-          wallMs: 2000,
-        },
-        {
-          key: "check-run",
-          name: "implementation",
-          outcome: "ok",
-          wallMs: 1000,
-        },
+    for (const [call, start, end, invocations] of [
+      ["ledger-append", 1000, 2000, []],
+      ["lint-run", 2000, 4000, []],
+      [
+        "check-run",
+        4000,
+        5000,
+        [
+          {
+            attempt: 1,
+            platform: "claude",
+            model: "m",
+            mode: "cli",
+            surface: "cli",
+            launched: true,
+            outcome: "ok",
+            usage: { input: 10, output: 5 },
+          },
+        ],
       ],
-      invocations: [
-        {
-          phase: "check-run",
-          attempt: 1,
-          platform: "claude",
-          model: "m",
-          mode: "cli",
-          surface: "cli",
-          launched: true,
-          outcome: "ok",
-          usage: { input: 10, output: 5 },
-        },
-      ],
-      reviews: [],
-    });
+    ] as const) {
+      writeCapture(
+        f.session,
+        `${call}.json`,
+        captureBody(call, { start, end, invocations })
+      );
+    }
+
     const fold = { records: [], lastSeq: 0 };
 
     const facts = sessionFacts(f.session, fold, "complete", {
@@ -2016,23 +2008,25 @@ test("round workload render reads each host session once and flags over-budget t
       };
 
       const writeRun = () => {
-        writeCapture(f.session, "run.json", {
-          capture: { state: "completed", start: 1500, end: 1600 },
-          phases: [{ key: "review-run-plan", name: "plan review" }],
-          invocations: [
-            {
-              phase: "review-run-plan",
-              subject,
-              attempt: 1,
-              platform: "claude",
-              model: "m",
-              surface: "cli",
-              launched: true,
-              outcome: "ok",
-            },
-          ],
-          reviews: [],
-        });
+        writeCapture(
+          f.session,
+          "run.json",
+          captureBody("review-run-plan", {
+            start: 1500,
+            end: 1600,
+            invocations: [
+              {
+                subject,
+                attempt: 1,
+                platform: "claude",
+                model: "m",
+                surface: "cli",
+                launched: true,
+                outcome: "ok",
+              },
+            ],
+          })
+        );
       };
 
       assert.equal(
@@ -2972,43 +2966,38 @@ const renderHostSessions = (
           ? undefined
           : reviewRoundSubject(f.session, capture.review);
 
-      writeCapture(f.session, `${capture.name}.json`, {
-        ...(capture.host !== undefined && { host: capture.host }),
-        ...(capture.host !== undefined &&
-          capture.hostId !== undefined && {
-            hostId: capture.hostId,
-            hostThread: hostThreadOf(capture.host, capture.hostId, f.session),
-          }),
-        ...(capture.host !== undefined &&
-          capture.hashOf !== undefined && {
-            hostThread: hostThreadOf(capture.host, capture.hashOf, f.session),
-          }),
-        capture: {
-          state: capture.end === undefined ? "opened" : "completed",
+      writeCapture(
+        f.session,
+        `${capture.name}.json`,
+        captureBody(subject === undefined ? "lint-run" : "review-run-plan", {
           start: capture.start,
-          ...(capture.end !== undefined && { end: capture.end }),
-        },
-        phases:
-          subject === undefined
-            ? []
-            : [{ key: "review-run-plan", name: "plan review" }],
-        invocations:
-          subject === undefined
-            ? []
-            : [
-                {
-                  phase: "review-run-plan",
-                  subject,
-                  attempt: 1,
-                  platform: "claude",
-                  model: "m",
-                  surface: "cli",
-                  launched: true,
-                  outcome: "ok",
-                },
-              ],
-        reviews: [],
-      });
+          end: capture.end,
+          ...(capture.host !== undefined && { host: capture.host }),
+          ...(capture.host !== undefined &&
+            capture.hostId !== undefined && {
+              hostId: capture.hostId,
+              hostThread: hostThreadOf(capture.host, capture.hostId, f.session),
+            }),
+          ...(capture.host !== undefined &&
+            capture.hashOf !== undefined && {
+              hostThread: hostThreadOf(capture.host, capture.hashOf, f.session),
+            }),
+          invocations:
+            subject === undefined
+              ? []
+              : [
+                  {
+                    subject,
+                    attempt: 1,
+                    platform: "claude",
+                    model: "m",
+                    surface: "cli",
+                    launched: true,
+                    outcome: "ok",
+                  },
+                ],
+        })
+      );
     }
 
     const hostFs = usageFs(spec.transcripts);

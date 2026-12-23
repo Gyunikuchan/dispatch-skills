@@ -4,7 +4,6 @@ import path from "node:path";
 
 import { nodeErrorCode, stripBom } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
-import type { JsonObject } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { isPlatformId } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
@@ -38,16 +37,16 @@ import type {
   PhaseMilestone,
   UsageRow,
 } from "../lib/usage/rows.ts";
+import type { StoredCapture } from "./capture-store.ts";
+import { callStageOf, callKeyOf, readCaptures } from "./capture-store.ts";
 import {
-  CAPTURE_FAILURE_SUFFIX,
   diagnosticSubject,
   diagnosticsEnabled,
   hostThreadOf,
-  listCaptureRows,
 } from "./diagnostics-capture.ts";
-import { reviewKey } from "./domain/diagnostic-events.ts";
+import { opt } from "./domain/defined.ts";
+import { reviewKey, REFUSED_REQUESTS } from "./domain/diagnostic-events.ts";
 import {
-  sanitizeFacts,
   completeDelegateResponses,
   yieldRowKey,
   COUNTER_MAX,
@@ -58,8 +57,9 @@ import type {
   RoundWorkload,
   RunFacts,
   YieldRowFacts,
+  CapturedInvocation,
 } from "./domain/diagnostics-facts.ts";
-import { recoveryRef, retroObservations } from "./domain/diagnostics-gates.ts";
+import { retroObservations } from "./domain/diagnostics-gates.ts";
 import { serializeDiagnostics } from "./domain/diagnostics-json.ts";
 import { renderDiagnostics } from "./domain/diagnostics-render.ts";
 import type { ModelUsage } from "./domain/diagnostics-usage.ts";
@@ -714,19 +714,25 @@ const REVIEW_STAGES = STAGE_ORDER.filter(
 const isReviewStage = (name: string): name is HostStage =>
   REVIEW_STAGES.some((stage) => stage === name);
 
-const captureStart = (run: RunFacts) =>
-  present(run.capture, "capture clock").start;
-
 const baseMilestones = (
   fold: Fold,
-  captures: readonly RunFacts[],
+  captures: readonly StoredCapture[],
   startMs: number
 ): Milestone[] => {
-  const capturesOf = (name: string) =>
-    captures.filter(
-      (c) =>
-        c.phases.some((p) => p.name === name) && c.capture?.start !== undefined
-    );
+  const finished = captures.flatMap((capture) =>
+    capture.result
+      ? [
+          {
+            stage: callStageOf(capture),
+            start: capture.start,
+            end: capture.result.end,
+          },
+        ]
+      : []
+  );
+
+  const callsOf = (name: string) =>
+    finished.filter(({ stage }) => stage === name);
 
   const [confirm] = rowsOf(fold, "confirm")
     .map((r) => Date.parse(r.at))
@@ -734,23 +740,13 @@ const baseMilestones = (
     .toSorted((a, b) => a - b);
 
   if (confirm === undefined) {
-    const [first] = captures
-      .filter(
-        (c) =>
-          c.capture !== undefined && c.phases.some((p) => isReviewStage(p.name))
-      )
-      .toSorted((a, b) => captureStart(a) - captureStart(b));
+    const first = finished.find(({ stage }) => isReviewStage(stage));
 
-    return [
-      {
-        stage: first?.phases.map((p) => p.name).find(isReviewStage) ?? "spec",
-        atMs: startMs,
-      },
-    ];
+    return [{ stage: first?.stage ?? "spec", atMs: startMs }];
   }
 
-  const designs = capturesOf("design review");
-  const plans = capturesOf("plan review");
+  const designs = callsOf("design review");
+  const plans = callsOf("plan review");
 
   const stages: Milestone[] = [
     { stage: "spec", atMs: startMs },
@@ -758,12 +754,10 @@ const baseMilestones = (
   ];
 
   for (const name of ["design review", "plan review", "code review"] as const) {
-    const [first] = capturesOf(name).toSorted(
-      (a, b) => captureStart(a) - captureStart(b)
-    );
+    const [first] = callsOf(name);
 
     if (first) {
-      stages.push({ stage: name, atMs: captureStart(first) });
+      stages.push({ stage: name, atMs: first.start });
     }
   }
 
@@ -772,13 +766,10 @@ const baseMilestones = (
     (plans.length ||
       rowsOf(fold, "bind").some((r) => r.data.plan !== undefined))
   ) {
-    const ends = designs.flatMap((c) =>
-      c.capture?.end === undefined ? [] : [c.capture.end]
-    );
-
-    if (ends.length) {
-      stages.push({ stage: "plan", atMs: Math.max(...ends) });
-    }
+    stages.push({
+      stage: "plan",
+      atMs: Math.max(...designs.map(({ end }) => end)),
+    });
   }
 
   const [implementation] = fold.records
@@ -827,7 +818,7 @@ const verificationIntervals = (fold: Fold) => {
 /** Verification intervals replace the base stage between their brief and record; the end milestone resumes the base stage. */
 export const stageMilestones = (
   fold: Fold,
-  captures: readonly RunFacts[],
+  captures: readonly StoredCapture[],
   startMs: number
 ): Milestone[] => {
   const base = baseMilestones(fold, captures, startMs);
@@ -852,18 +843,13 @@ export const stageMilestones = (
 const roundPhase = (review: string, round: number) =>
   `round-${review.slice(7)}-${round}`;
 
-// Raw `tool-action[-kind]` key; a killed capture has invocations but no phases yet.
-const callKey = (capture: RunFacts) =>
-  // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- empty phase keys fall through to the invocation phase.
-  capture.phases[0]?.key || capture.invocations[0]?.phase || undefined;
-
 /**
  * Each window closes at its last run, ruling or fix-review-lite note, before the next round starts.
  * A capture belongs to the window holding its start, so closed windows never change on a later render.
  */
 const roundTimeline = (
   rounds: readonly YieldRound[],
-  measured: readonly RunFacts[],
+  captures: readonly StoredCapture[],
   reviewKeys: ReadonlyMap<string, string>,
   records: Fold["records"],
   invocations: readonly InvocationFacts[]
@@ -884,11 +870,8 @@ const roundTimeline = (
     }
   }
 
-  const reviewRuns = measured.flatMap((capture) =>
-    capture.capture !== undefined &&
-    callKey(capture)?.startsWith("review-run-") === true
-      ? [{ capture, start: capture.capture.start }]
-      : []
+  const reviewRuns = captures.filter(
+    ({ tool, action }) => tool === "review" && action === "run"
   );
 
   const starts = new Map<
@@ -896,8 +879,8 @@ const roundTimeline = (
     { key: string; review: string; round: number; start: number }
   >();
 
-  for (const { capture, start } of reviewRuns) {
-    for (const entry of capture.invocations) {
+  for (const { start, invocations: launched } of reviewRuns) {
+    for (const entry of launched) {
       const who =
         entry.subject !== undefined && entry.subject !== ""
           ? owner.get(entry.subject)
@@ -925,12 +908,12 @@ const roundTimeline = (
     const nextStart = timeline[index + 1]?.start ?? Infinity;
     let close = round.start;
 
-    for (const { capture, start } of reviewRuns) {
+    for (const { start, result, invocations: launched } of reviewRuns) {
       if (start < round.start || start >= nextStart) {
         continue;
       }
 
-      const matched = capture.invocations.filter((candidate) => {
+      const matched = launched.filter((candidate) => {
         const who =
           candidate.subject !== undefined && candidate.subject !== ""
             ? owner.get(candidate.subject)
@@ -942,7 +925,7 @@ const roundTimeline = (
       if (matched.length) {
         close = Math.max(
           close,
-          capture.capture?.end ?? start,
+          result?.end ?? start,
           ...matched.map((hit) => hit.endMs ?? start)
         );
       }
@@ -970,16 +953,11 @@ const roundTimeline = (
 
   const activity = new Map<
     number,
-    { calls: Map<string, number>; captures: RunFacts[] }
+    { calls: Map<string, number>; captures: StoredCapture[] }
   >();
 
-  for (const capture of measured) {
-    const start = capture.capture?.start;
-
-    if (start === undefined) {
-      continue;
-    }
-
+  for (const capture of captures) {
+    const { start } = capture;
     const index = timeline.findLastIndex((round) => round.start <= start);
 
     if (index === -1 || start > present(closes[index], "window close")) {
@@ -992,9 +970,10 @@ const roundTimeline = (
     };
 
     entry.captures.push(capture);
-    const key = callKey(capture);
 
-    if (key !== undefined) {
+    // A killed call counts only when it launched something.
+    if (capture.result || capture.invocations.length > 0) {
+      const key = callKeyOf(capture);
       entry.calls.set(key, (entry.calls.get(key) ?? 0) + 1);
     }
 
@@ -1069,7 +1048,7 @@ const roundTimeline = (
     };
   };
 
-  const capturesByRound = new Map<string, RunFacts[]>();
+  const capturesByRound = new Map<string, StoredCapture[]>();
 
   const rows = rounds.map((round) => {
     const review = present(reviewKeys.get(round.review), "review key");
@@ -1153,7 +1132,7 @@ interface HostSession {
   id?: string;
   /** A capture named this session's id, so a missing transcript is a lost session, not an absent one. */
   idCaptured: boolean;
-  captures: RunFacts[];
+  captures: StoredCapture[];
 }
 
 /** What one run's host read leaves for a report that holds several runs. Fingerprints stay in memory and never render. */
@@ -1232,13 +1211,13 @@ const newHostSession = (
  */
 const hostSessionsOf = (
   session: string,
-  captures: readonly RunFacts[],
+  captures: readonly StoredCapture[],
   env: { platform: PlatformId | null; id: string | undefined },
   envOnly: boolean
 ) => {
   const known = new Map<string, HostSession>();
   const unread = new Map<string, HostSession>();
-  const owner = new Map<RunFacts, HostSession>();
+  const owner = new Map<StoredCapture, HostSession>();
   const envSession = newHostSession("env", env.platform, env.id);
 
   if (env.id !== undefined) {
@@ -1258,7 +1237,7 @@ const hostSessionsOf = (
     }
   }
 
-  const unreadOf = (capture: RunFacts) => {
+  const unreadOf = (capture: StoredCapture) => {
     const key = sessionKey(capture.host, capture.hostThread);
 
     const found =
@@ -1272,7 +1251,7 @@ const hostSessionsOf = (
   // NOTE: Captures written before host tracking hold no host fields and belong to the rendering host, as before.
   const anyThread = captures.some((c) => c.hostThread !== undefined);
 
-  const ownerOf = (capture: RunFacts) => {
+  const ownerOf = (capture: StoredCapture) => {
     if (capture.host !== undefined && capture.hostId !== undefined) {
       return known.get(sessionKey(hostPlatform(capture.host), capture.hostId));
     }
@@ -1311,7 +1290,7 @@ const hostSessionsOf = (
   }
 
   const firstStart = (s: HostSession) =>
-    Math.min(...s.captures.map((c) => c.capture?.start ?? Infinity));
+    Math.min(...s.captures.map(({ start }) => start));
 
   const withEnv =
     envOnly ||
@@ -1458,11 +1437,9 @@ const readHostSessions = (
       };
     }
 
-    const ends = session.captures.flatMap((c) => {
-      const end = c.capture?.end ?? c.capture?.start;
-
-      return end === undefined ? [] : [end];
-    });
+    const ends = session.captures.map(
+      ({ start, result }) => result?.end ?? start
+    );
 
     let endMs = run.deps.clock();
 
@@ -1644,8 +1621,8 @@ const hostModelsOf = (rows: readonly HostUsageRow[]) => {
 /** A round takes the host tokens of the one session that ran all its captures; a round that spans sessions or reaches an unread one keeps none. */
 const withHostRoundTokens = (
   rows: readonly RoundWorkload[],
-  capturesByRound: ReadonlyMap<string, readonly RunFacts[]>,
-  owner: ReadonlyMap<RunFacts, HostSession>,
+  capturesByRound: ReadonlyMap<string, readonly StoredCapture[]>,
+  owner: ReadonlyMap<StoredCapture, HostSession>,
   reads: readonly SessionUsage[],
   envSession: HostSession | undefined
 ) =>
@@ -1751,9 +1728,6 @@ const readRetro = (file: string): RetroRead => {
   }
 };
 
-const isPositiveInteger = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
-
 const aggregateOutcome = (values: (string | undefined)[]) => {
   const known = [
     ...new Set(values.filter((v): v is string => v !== undefined)),
@@ -1796,60 +1770,36 @@ const matchesPhysical = (
   capture.effort === row.effort;
 
 // Rows lacking any of subject, slot or start have no identity, so they are never treated as repeats.
-const launchIdentityOf = (row: InvocationFacts) =>
+const launchIdentityOf = (row: CapturedInvocation) =>
   row.subject === undefined ||
   row.slot === undefined ||
   row.startMs === undefined
     ? undefined
     : [row.subject, row.slot, row.startMs].join("|");
 
-const isCaptureStart = (start: unknown): start is number =>
-  typeof start === "number" &&
-  Number.isFinite(start) &&
-  start > 0 &&
-  start <= 8_640_000_000_000_000;
-
-/** Only a completed capture records its end. */
-const recordedEndOf = (capture: NonNullable<RunFacts["capture"]>) =>
-  capture.state === "completed" ? capture.end : undefined;
-
-/** Earliest valid start to latest recorded end; a capture without a valid start, corrupt or not, adds no time. A lower bound when a capture with the latest start has no end. */
+/** Earliest start to latest recorded end; a lower bound when a capture with the latest start has no end. */
 const captureSpanOf = (
-  captures: readonly RunFacts[]
+  captures: readonly StoredCapture[]
 ): RunFacts["captureSpan"] => {
-  const timed = captures.flatMap((run) =>
-    run.capture && isCaptureStart(run.capture.start) ? [run.capture] : []
-  );
+  const ends = captures.flatMap(({ result }) => result?.end ?? []);
+  const [first] = captures;
+  const latestStart = captures.at(-1)?.start;
 
-  const ends = timed.flatMap((capture) => recordedEndOf(capture) ?? []);
-
-  if (ends.length === 0) {
+  if (first === undefined || ends.length === 0) {
     return undefined;
   }
 
-  const start = Math.min(...timed.map((capture) => capture.start));
+  const { start } = first;
   const end = Math.max(...ends);
-  const latestStart = Math.max(...timed.map((capture) => capture.start));
 
-  const open = timed.some(
-    (capture) =>
-      capture.start === latestStart && recordedEndOf(capture) === undefined
+  const open = captures.some(
+    (capture) => capture.start === latestStart && !capture.result
   );
 
   return end < start
     ? undefined
     : { start, end, ...(open && { lowerBound: true as const }) };
 };
-
-/** The shape a stored capture body needs before any fact is read from it; others count as corrupt. */
-export const isCaptureShape = (
-  raw: unknown
-): raw is JsonObject &
-  Record<"phases" | "invocations" | "reviews", unknown[]> =>
-  isRecord(raw) &&
-  Array.isArray(raw["phases"]) &&
-  Array.isArray(raw["invocations"]) &&
-  Array.isArray(raw["reviews"]);
 
 /** The rendering host's context; `envOnly` reads only the rendering host's session and adds no unread records. */
 export interface HostRenderContext {
@@ -1876,12 +1826,10 @@ const designScopeOf = (
   const dir = path.dirname(path.resolve(manifest.repositoryRoot, bound));
 
   try {
-    const orchestrations = listCaptureRows(dir).flatMap(({ body }) =>
-      isCaptureShape(body)
-        ? (sanitizeFacts(body).launches ?? []).filter(
-            (launch) => launch.role === "child-orchestrator"
-          )
-        : []
+    const orchestrations = readCaptures(dir).captures.flatMap((capture) =>
+      (capture.launches ?? []).filter(
+        (launch) => launch.role === "child-orchestrator"
+      )
     );
 
     return orchestrations.length > 0
@@ -1965,19 +1913,17 @@ export const sessionFacts = (
     storageFailed: 0,
   };
 
-  const issue = (key: keyof typeof collection) => {
-    collection[key] = Math.min(COUNTER_MAX, collection[key] + 1);
+  const issue = (key: keyof typeof collection, times = 1) => {
+    collection[key] = Math.min(COUNTER_MAX, collection[key] + times);
   };
 
-  const captureRows = () => {
+  const readStore = () => {
     try {
-      return listCaptureRows(session).toSorted((a, b) =>
-        a.name.localeCompare(b.name)
-      );
+      return readCaptures(session);
     } catch {
       issue("unreadable");
 
-      return [];
+      return { captures: [], corrupt: 0, storageFailed: 0 };
     }
   };
 
@@ -2089,83 +2035,12 @@ export const sessionFacts = (
   }
 
   rounds.sort((a, b) => a.review.localeCompare(b.review) || a.round - b.round);
-  const measured: RunFacts[] = [];
-  const storageFailures = new Map<string, number>();
-  const recoverySelections: NonNullable<RunFacts["recoverySelections"]> = [];
-  const recoveryExecutions: NonNullable<RunFacts["recoveryExecutions"]> = [];
+  const { captures, ...store } = readStore();
+  issue("corrupt", store.corrupt);
+  issue("completed", captures.filter(({ result }) => result).length);
+  issue("incomplete", captures.filter(({ result }) => !result).length);
+  issue("storageFailed", store.storageFailed);
 
-  for (const { name, body: raw } of captureRows()) {
-    if (
-      isRecord(raw) &&
-      raw["kind"] === "storage-failure" &&
-      name.endsWith(`.json${CAPTURE_FAILURE_SUFFIX}`)
-    ) {
-      const failures = raw["count"];
-
-      if (isPositiveInteger(failures)) {
-        const captureName = name.slice(0, -CAPTURE_FAILURE_SUFFIX.length);
-        storageFailures.set(
-          captureName,
-          Math.max(
-            storageFailures.get(captureName) ?? 0,
-            Math.min(COUNTER_MAX, failures)
-          )
-        );
-      } else {
-        issue("corrupt");
-      }
-
-      continue;
-    }
-
-    if (!isCaptureShape(raw)) {
-      issue("corrupt");
-      continue;
-    }
-
-    const capture = sanitizeFacts(raw);
-    measured.push(capture);
-
-    if (
-      !capture.capture ||
-      capture.capture.state !== "completed" ||
-      capture.capture.end === undefined
-    ) {
-      issue("incomplete");
-    } else {
-      issue("completed");
-      const ref = recoveryRef(name.slice(0, -5));
-
-      if (
-        capture.recoverySelection &&
-        ref !== undefined &&
-        capture.phases.some(
-          (p) => p.key === "status-show" && p.outcome === "ok"
-        )
-      ) {
-        recoverySelections.push({ ...capture.recoverySelection, ref });
-      }
-
-      if (capture.recoveryExecution) {
-        recoveryExecutions.push(capture.recoveryExecution);
-      }
-    }
-
-    storageFailures.set(
-      name,
-      Math.max(
-        storageFailures.get(name) ?? 0,
-        capture.capture?.storageFailed ?? 0
-      )
-    );
-  }
-
-  // Capture names are random; order by capture clock so a retry's later attempt wins, then by content for determinism.
-  measured.sort(
-    (a, b) =>
-      (a.capture?.start ?? 0) - (b.capture?.start ?? 0) ||
-      stableValue(a).localeCompare(stableValue(b))
-  );
   const phases = new Map<string, RunFacts["phases"][number]>();
   const phaseBySubject = new Map<string, string>();
   const roundBySubject = new Map<string, number>();
@@ -2197,57 +2072,44 @@ export const sessionFacts = (
 
   const phaseMilestones: PhaseMilestone[] = [];
 
-  for (const capture of measured) {
-    let lastKey: string | undefined;
+  for (const capture of captures) {
+    const { start, result, invocations: launched } = capture;
 
-    for (const original of capture.phases) {
-      const subjects = [
-        ...new Set(
-          capture.invocations
-            .filter((row) => row.phase === original.key)
-            .flatMap((row) => {
-              const mapped =
-                row.subject !== undefined && row.subject !== ""
-                  ? phaseBySubject.get(row.subject)
-                  : undefined;
-
-              return mapped === undefined ? [] : [mapped];
-            })
-        ),
-      ];
-
-      const [only] = subjects;
-
-      const key =
-        subjects.length === 1 && only !== undefined ? only : original.key;
-
-      lastKey = key;
-      const phase = { ...original, key };
-      const previous = phases.get(phase.key);
-      const result = aggregateOutcome([previous?.outcome, phase.outcome]);
-      phases.set(phase.key, {
-        ...phase,
-        ...(result !== undefined && result !== "" && { outcome: result }),
-        ...(!(previous?.wallMs === undefined && phase.wallMs === undefined) && {
-          wallMs: (previous?.wallMs ?? 0) + (phase.wallMs ?? 0),
-        }),
-      });
+    if (!result) {
+      continue;
     }
 
-    if (lastKey !== undefined && capture.capture?.start !== undefined) {
-      phaseMilestones.push({ phase: lastKey, atMs: capture.capture.start });
-    }
+    const reviews = [
+      ...new Set(
+        launched.flatMap(
+          ({ subject }) => phaseBySubject.get(subject ?? "") ?? []
+        )
+      ),
+    ];
+
+    const [only] = reviews;
+
+    const key =
+      reviews.length === 1 && only !== undefined ? only : callKeyOf(capture);
+
+    const previous = phases.get(key);
+    const joined = aggregateOutcome([previous?.outcome, result.outcome]);
+
+    phases.set(key, {
+      key,
+      name: callStageOf(capture),
+      ...opt("outcome", joined),
+      wallMs: (previous?.wallMs ?? 0) + Math.max(0, result.end - start),
+    });
+
+    phaseMilestones.push({ phase: key, atMs: start });
   }
 
-  phaseMilestones.sort((a, b) => a.atMs - b.atMs);
   const invocations: InvocationFacts[] = [];
   const launchIdentities = new Set<string>();
   const native = new Map<string, { row: InvocationFacts; atMs: number }>();
 
-  const add = (
-    { superseded: _superseded, ...row }: InvocationFacts,
-    atMs = Infinity
-  ) => {
+  const add = (row: CapturedInvocation, call: string, atMs = Infinity) => {
     const subject =
       row.subject === undefined || row.subject === "" ? undefined : row.subject;
 
@@ -2259,10 +2121,10 @@ export const sessionFacts = (
 
     const isSuperseded = subject !== undefined && superseded.has(subject);
 
-    const value = {
+    const value: InvocationFacts = {
       ...row,
-      ...(phase !== undefined && phase !== "" && { phase }),
-      ...(reviewRound !== undefined && { reviewRound }),
+      phase: phase ?? call,
+      ...opt("reviewRound", reviewRound),
       ...(isSuperseded && { superseded: true as const }),
     };
 
@@ -2296,9 +2158,9 @@ export const sessionFacts = (
     }
   };
 
-  for (const capture of measured) {
+  for (const capture of captures) {
     for (const row of capture.invocations) {
-      add(row, capture.capture?.start ?? 0);
+      add(row, callKeyOf(capture), capture.start);
     }
   }
 
@@ -2390,7 +2252,7 @@ export const sessionFacts = (
         attemptValue = captured.attempt;
       }
 
-      const projected: InvocationFacts = {
+      const projected: CapturedInvocation = {
         ...row,
         platform: settings.platform,
         model: settings.model,
@@ -2399,7 +2261,6 @@ export const sessionFacts = (
         nativeState,
         ...(attemptValue !== undefined && { attempt: attemptValue }),
         ...(!(settings.effort === undefined) && { effort: settings.effort }),
-        phase: present(reviewKeys.get(round.review), "review key"),
         subject,
       };
 
@@ -2408,7 +2269,7 @@ export const sessionFacts = (
       }
 
       // Descriptors own physical settings; descriptor-less failures retain the latest captured actor.
-      add(projected);
+      add(projected, present(reviewKeys.get(round.review), "review key"));
     }
   }
 
@@ -2420,17 +2281,11 @@ export const sessionFacts = (
     NonNullable<RunFacts["provenance"]>[number]
   >();
 
-  for (const row of measured) {
+  for (const row of captures) {
     const snapshot = {
-      ...(row.version !== undefined &&
-        row.version !== "" && {
-          version: row.version,
-        }),
-      ...(row.build !== undefined &&
-        row.build !== "" && {
-          build: row.build,
-        }),
-      ...(row.config !== undefined && { config: row.config }),
+      ...opt("version", row.version),
+      ...opt("build", row.build),
+      ...opt("config", row.config),
     };
 
     provenance.set(stableValue(snapshot), snapshot);
@@ -2450,10 +2305,6 @@ export const sessionFacts = (
     0
   );
 
-  collection.storageFailed = Math.min(
-    COUNTER_MAX,
-    [...storageFailures.values()].reduce((sum, n) => sum + n, 0)
-  );
   collection.partial = Math.min(
     COUNTER_MAX,
     collection.corrupt +
@@ -2463,21 +2314,8 @@ export const sessionFacts = (
   );
   const level = latest(fold, "level")?.data.level;
 
-  const host = measured.find(
-    (row) => row.host !== undefined && row.host !== ""
-  )?.host;
-
-  const hosts = [
-    ...new Set(
-      measured.flatMap((row) =>
-        typeof row.host === "string" && row.host.length > 0 ? [row.host] : []
-      )
-    ),
-  ];
-
-  const starts = measured.flatMap(({ capture }) =>
-    capture && isCaptureStart(capture.start) ? [capture.start] : []
-  );
+  const hosts = [...new Set(captures.flatMap(({ host }) => host ?? []))];
+  const [host] = hosts;
 
   let createdAt: unknown = hostContext?.manifest.createdAt;
 
@@ -2493,18 +2331,8 @@ export const sessionFacts = (
   const createdMs =
     typeof createdAt === "string" ? Date.parse(createdAt) : Number.NaN;
 
-  let startMsForDate: number | undefined;
-
-  if (starts.length) {
-    startMsForDate = Math.min(...starts);
-  } else if (
-    Number.isFinite(createdMs) &&
-    Math.abs(createdMs) <= 8_640_000_000_000_000
-  ) {
-    startMsForDate = createdMs;
-  } else {
-    startMsForDate = undefined;
-  }
+  const startMsForDate =
+    captures[0]?.start ?? (Number.isFinite(createdMs) ? createdMs : undefined);
 
   const startedAtInstant =
     startMsForDate === undefined
@@ -2515,7 +2343,7 @@ export const sessionFacts = (
 
   const workload = roundTimeline(
     rounds,
-    measured,
+    captures,
     reviewKeys,
     fold.records,
     invocations
@@ -2555,7 +2383,7 @@ export const sessionFacts = (
 
     const sessions = hostSessionsOf(
       session,
-      measured,
+      captures,
       { platform, id: hostSessionId(platform, (name) => deps.env[name]) },
       envOnly
     );
@@ -2564,10 +2392,10 @@ export const sessionFacts = (
       deps,
       startMs,
       stages: Number.isFinite(startMs)
-        ? stageMilestones(fold, measured, startMs)
+        ? stageMilestones(fold, captures, startMs)
         : [],
       phases: phaseMilestones,
-      launches: measured.flatMap((capture) => capture.launches ?? []),
+      launches: captures.flatMap((capture) => capture.launches ?? []),
       sessionName: path.basename(session),
       parentLaunches: designScopeOf(fold, hostContext),
       excludeWindows: hostContext.excludeWindows,
@@ -2673,7 +2501,15 @@ export const sessionFacts = (
       reviewKey(diagnosticSubject(reviewDirectory(session, review)))
   );
 
-  const captureSpan = captureSpanOf(measured);
+  const recoverySelections = captures.flatMap(({ ref, result }) =>
+    result?.recoverySelection ? [{ ...result.recoverySelection, ref }] : []
+  );
+
+  const recoveryExecutions = captures.flatMap(
+    ({ result }) => result?.recoveryExecution ?? []
+  );
+
+  const captureSpan = captureSpanOf(captures);
 
   // NOTE: the ledger records no verb; the first artifact below that exists names it, so a session with none omits it.
   const verb = verbOf(
@@ -2690,7 +2526,7 @@ export const sessionFacts = (
     timingScope: "tool-calls",
     ...(captureSpan && { captureSpan }),
     os: process.platform,
-    ...(host !== undefined && host !== "" && { host }),
+    ...opt("host", host),
     ...(hosts.length && { hosts }),
     ...(startedAt !== undefined && startedAt !== "" && { startedAt }),
     ...(startedAtInstant !== undefined && { startedAtInstant }),
@@ -2722,7 +2558,18 @@ export const sessionFacts = (
       .map(([, v]) => v),
     ...(recoverySelections.length && { recoverySelections }),
     ...(recoveryExecutions.length && { recoveryExecutions }),
-    rejectedTools: measured.flatMap((row) => row.rejectedTools ?? []),
+    rejectedTools: captures.flatMap(({ tool, action, result }) =>
+      result?.outcome !== undefined && REFUSED_REQUESTS.has(result.outcome)
+        ? [
+            {
+              tool,
+              action,
+              cls: result.outcome,
+              ...opt("message", result.message),
+            },
+          ]
+        : []
+    ),
     relaunches,
   };
 };

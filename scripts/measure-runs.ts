@@ -1,6 +1,3 @@
-// Matched measurement: reads finished session folders and host transcripts, then writes a per-pair comparison.
-// Reads only; the sole writes are comparison.json and comparison.md in --out.
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -35,15 +32,9 @@ import { ToolError } from "../skills/dispatch/scripts/lib/tool-error.ts";
 import { USAGE_ADAPTERS } from "../skills/dispatch/scripts/lib/usage/adapters.ts";
 import { nodeHostUsageFs } from "../skills/dispatch/scripts/lib/usage/index.ts";
 import type { HostUsageFacts } from "../skills/dispatch/scripts/lib/usage/rows.ts";
-import {
-  CAPTURE_FAILURE_SUFFIX,
-  diagnosticSubject,
-  listCaptureRows,
-} from "../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
-import {
-  isCaptureShape,
-  sessionFacts,
-} from "../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import { readCaptures } from "../skills/dispatch/scripts/toolkit/capture-store.ts";
+import { diagnosticSubject } from "../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
+import { sessionFacts } from "../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { reviewKey } from "../skills/dispatch/scripts/toolkit/domain/diagnostic-events.ts";
 import { sanitizeFacts } from "../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import {
@@ -65,6 +56,9 @@ import {
   reviewRoot,
   reviewRoundEntries,
 } from "../skills/dispatch/scripts/toolkit/review-state.ts";
+
+// Matched measurement: reads finished session folders and host transcripts, then writes a per-pair comparison.
+// Reads only; the sole writes are comparison.json and comparison.md in --out.
 
 // SECTION: Types
 export interface PairSide {
@@ -509,17 +503,6 @@ const statOrNull = (file: string) => {
 
 // SECTION: Wall clock
 
-const isFiniteNumber = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value);
-
-const captureEndOf = (start: unknown, end: unknown) => {
-  if (isFiniteNumber(end)) {
-    return end;
-  }
-
-  return end === undefined && isFiniteNumber(start) ? start : undefined;
-};
-
 interface CaptureScan {
   times: {
     startMs: number;
@@ -545,77 +528,34 @@ const scanCaptures = (folder: string) => {
     untimed: 0,
   };
 
-  let rows: ReturnType<typeof listCaptureRows>;
+  let stored: ReturnType<typeof readCaptures>;
 
   try {
-    rows = listCaptureRows(folder);
+    stored = readCaptures(folder);
   } catch {
     scan.malformed += 1;
 
     return scan;
   }
 
-  for (const { name, body: raw } of rows) {
-    if (name.endsWith(`.json${CAPTURE_FAILURE_SUFFIX}`)) {
-      scan.failures += 1;
-      scan.untimed += 1;
-      continue;
-    }
+  const { captures, corrupt, markers } = stored;
+  const opened = captures.filter(({ result }) => !result).length;
 
-    scan.files += 1;
-
-    if (!isCaptureShape(raw)) {
-      scan.malformed += 1;
-      scan.untimed += 1;
-      continue;
-    }
-
-    const { capture } = raw;
-    const start = isRecord(capture) ? capture["start"] : undefined;
-    const end = isRecord(capture) ? capture["end"] : undefined;
-
-    const phases: unknown[] = raw.phases;
-
+  return {
     // An opened capture has no end yet; its start is the latest time it proves.
-    const endMs = captureEndOf(start, end);
-
-    if (endMs === undefined) {
-      scan.malformed += 1;
-      scan.untimed += 1;
-      continue;
-    }
-
-    const opened = !isFiniteNumber(end);
-
-    scan.times.push({
-      startMs: isFiniteNumber(start) ? start : endMs,
-      endMs,
-      opened,
-      // NOTE: an opened capture persists `phases: []` until finish, so only a completed capture can prove cleanup.
-      cleanup:
-        !opened &&
-        phases.some(
-          (phase) => isRecord(phase) && phase["key"] === "worktree-cleanup"
-        ),
-    });
-
-    if (opened) {
-      scan.opened += 1;
-    }
-
-    if (
-      opened ||
-      phases.some(
-        (phase) =>
-          isRecord(phase) &&
-          !(isFiniteNumber(phase["wallMs"]) && phase["wallMs"] >= 0)
-      )
-    ) {
-      scan.untimed += 1;
-    }
-  }
-
-  return scan;
+    times: captures.map(({ tool, action, start, result }) => ({
+      startMs: start,
+      endMs: result?.end ?? start,
+      opened: !result,
+      // Only a completed call proves the cleanup.
+      cleanup: Boolean(result) && tool === "worktree" && action === "cleanup",
+    })),
+    files: captures.length + corrupt,
+    malformed: corrupt,
+    opened,
+    failures: markers,
+    untimed: opened + corrupt + markers,
+  };
 };
 
 interface ResultScan {
