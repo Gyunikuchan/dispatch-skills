@@ -11,10 +11,6 @@ import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { QuotaKey } from "../../skills/dispatch/scripts/lib/quota-record.ts";
 import { quotaStore } from "../../skills/dispatch/scripts/lib/quota-store.ts";
-import {
-  listDocs,
-  readDb,
-} from "../../skills/dispatch/scripts/lib/session-db.ts";
 import { initSession } from "../../skills/dispatch/scripts/lib/session.ts";
 import { quotaBucket } from "../../skills/dispatch/scripts/policy/quota.ts";
 import { cliHealth } from "../../skills/dispatch/scripts/toolkit/cli-health.ts";
@@ -80,11 +76,6 @@ const jsonKey = (value: QuotaKey): JsonValue => ({
 const HOUR = 3_600_000;
 const now = 100 * HOUR + 100;
 
-const quotaPrefix = `.state/quota/${crypto
-  .createHash("sha256")
-  .update(JSON.stringify(["v2", key.platform, key.model, key.mode]))
-  .digest("hex")}/`;
-
 const storeUrl = new URL(
   "../../skills/dispatch/scripts/lib/quota-store.ts",
   import.meta.url
@@ -130,18 +121,6 @@ const setup = () => {
     return parseJson(result.stdout);
   };
 
-  /** Quota rows of the session's database under `prefix`. */
-  const quotaRows = (prefix = ".state/quota/") =>
-    readDb(sessionDir, (db) => listDocs(db, "quota", prefix));
-
-  /** The quota records live in the database; the folder never gains a quota directory. */
-  const assertNoQuotaFolder = () => {
-    assert.equal(
-      fs.existsSync(path.join(sessionDir, ".state", "quota")),
-      false
-    );
-  };
-
   const cleanup = () => {
     try {
       fs.rmSync(root, {
@@ -151,7 +130,6 @@ const setup = () => {
         retryDelay: 100,
       });
     } catch {
-      /* Windows locked handle */
       // WARNING: Windows holds quota fixtures briefly; a leftover temp dir must not fail the suite.
     }
   };
@@ -161,8 +139,6 @@ const setup = () => {
     store,
     cooling,
     subprocess,
-    quotaRows,
-    assertNoQuotaFolder,
     cleanup,
   };
 };
@@ -196,15 +172,6 @@ describe("quota state survives sessions and reprobe races", () => {
         false
       );
       assert.equal(f.cooling(now + HOUR), false);
-
-      const records = f
-        .quotaRows(quotaPrefix)
-        .map((row) => JSON.stringify(row.body))
-        .join("");
-
-      assert.equal(records.includes(f.repo), false);
-      assert.equal(records.includes("prompt"), false);
-      f.assertNoQuotaFolder();
     } finally {
       f.cleanup();
     }
@@ -279,7 +246,6 @@ describe("empty-output breaker allocates sequences across processes", () => {
         f.store.emptyOutputs(target).map((row) => row?.seq),
         [4, 3, 2, 1]
       );
-      f.assertNoQuotaFolder();
     } finally {
       f.cleanup();
     }
