@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { generateSkillHashes } from "../skills/dispatch/scripts/lib/integrity.ts";
 import {
   ACTION_CONTRACTS,
   GENERATED_MARKER,
@@ -16,14 +17,12 @@ import { VERBS } from "./reading-size.ts";
 
 const TOOLKIT = "references/toolkit.md";
 const HEURISTICS = "scripts/toolkit/domain/diagnostics-heuristics.ts";
+const COMPONENTS = "scripts/toolkit/domain/components.ts";
 const QUALITY_BAR = "references/templates/quality-bar.md";
 const QUALITY_BAR_COPY = "references/quality-bar.md";
 const COMMENT_ONLY_LINE = /^<!--(?:(?!-->).)*-->$/u;
 const INLINE_COMMENT = /<!--.*?-->/gu;
 const RELATIVE_LINK = /\]\((?<target>[^)\s]+)\)/gu;
-
-const TOOL_MODULE_REGION =
-  /(?<start> {2}\/\/ BEGIN GENERATED: tool modules)(?<eol>\r?\n)[\s\S]*?(?<end> {2}\/\/ END GENERATED: tool modules)/u;
 
 const TABLE_HEADING = "### call table";
 const COMMAND_PREFIX = /^(?:\r?\n)*/u;
@@ -254,30 +253,28 @@ const toolModules = async (toolkitDir: string) => {
   return { map, errors };
 };
 
-/** Regenerates the H8 tool-module map; check mode reports drift instead of writing. */
-const refreshToolModules = async (skillDir: string, check: boolean) => {
-  const file = path.join(skillDir, HEURISTICS);
+/** Regenerates the marked lines of one script; check mode reports drift instead of writing. */
+const refreshRegion = (
+  skillDir: string,
+  relative: string,
+  name: string,
+  lines: readonly string[],
+  check: boolean
+) => {
+  const file = path.join(skillDir, relative);
   const source = fs.readFileSync(file, "utf-8");
 
-  if (!TOOL_MODULE_REGION.test(source)) {
-    return [`${HEURISTICS}: missing generated tool module markers`];
-  }
-
-  const { map, errors } = await toolModules(
-    path.join(skillDir, "scripts/toolkit")
+  const region = new RegExp(
+    `(?<start> {2}// BEGIN GENERATED: ${name})(?<eol>\\r?\\n)[\\s\\S]*?(?<end> {2}// END GENERATED: ${name})`,
+    "u"
   );
 
-  if (errors.length) {
-    return errors.map((error) => `${HEURISTICS}: ${error}`);
+  if (!region.test(source)) {
+    return [`${relative}: missing markers of the generated ${name}`];
   }
-
-  const lines = [...map].map(
-    ([action, module]) =>
-      `  ${JSON.stringify(action)}: ${JSON.stringify(module)},`
-  );
 
   const generated = source.replace(
-    TOOL_MODULE_REGION,
+    region,
     (_match, start: string, eol: string, end: string) =>
       [start, ...lines, end].join(eol)
   );
@@ -287,13 +284,67 @@ const refreshToolModules = async (skillDir: string, check: boolean) => {
   }
 
   if (check) {
-    return [`${HEURISTICS}: generated tool modules differ`];
+    return [
+      `${relative}: generated ${name} differ; run node scripts/maintain.ts`,
+    ];
   }
 
   fs.writeFileSync(file, generated);
 
   return [];
 };
+
+/** Regenerates the H8 tool-module map. */
+const refreshToolModules = async (skillDir: string, check: boolean) => {
+  const { map, errors } = await toolModules(
+    path.join(skillDir, "scripts/toolkit")
+  );
+
+  return errors.length
+    ? errors.map((error) => `${HEURISTICS}: ${error}`)
+    : refreshRegion(
+        skillDir,
+        HEURISTICS,
+        "tool modules",
+        [...map].map(
+          ([action, module]) =>
+            `  ${JSON.stringify(action)}: ${JSON.stringify(module)},`
+        ),
+        check
+      );
+};
+
+/** One line per shipped file, or per directory and extension with several, which `files` expands. */
+const componentLines = (shipped: readonly string[]) => {
+  const groups = Map.groupBy(shipped, (file) =>
+    path.posix.dirname(file) === "."
+      ? file
+      : `${path.posix.dirname(file)}:${path.posix.extname(file)}`
+  );
+
+  return [...groups.values()].map((group) => {
+    const [first = ""] = group;
+
+    if (group.length === 1) {
+      return `  ${JSON.stringify(first)},`;
+    }
+
+    const extension = path.posix.extname(first);
+    const names = group.map((file) => path.posix.basename(file, extension));
+
+    return `  ...files(${JSON.stringify(path.posix.dirname(first))}, ${JSON.stringify(names)}, ${JSON.stringify(extension)}),`;
+  });
+};
+
+/** Regenerates the list of shipped files that a finding can name. */
+const refreshComponents = (skillDir: string, check: boolean) =>
+  refreshRegion(
+    skillDir,
+    COMPONENTS,
+    "diagnostic components",
+    componentLines(Object.keys(generateSkillHashes(skillDir))),
+    check
+  );
 
 /** Rebases a relative link from the templates directory to the directory of the copy; same-document and external targets stay. */
 const rebaseLink = (target: string) => {
@@ -411,6 +462,7 @@ const main = async (args: readonly string[]) => {
     const errors = [
       ...maintain(skillDir, check),
       ...(await refreshToolModules(skillDir, check)),
+      ...refreshComponents(skillDir, check),
     ];
 
     // NOTE: goldens embed contract-governed text, so they regenerate only from contracts that validate.

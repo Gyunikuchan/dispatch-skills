@@ -62,7 +62,7 @@
   "scripts/lib/failure-class.ts": "e9de3afd14c47fabbf45565d0b1ac04697e2c92a5c3fbde307d744e6151a623f",
   "scripts/lib/fs-ext.ts": "5a0c7f86c9845920272a070bf23af72716a7a0cbcbd5c4be4544be68795cfae1",
   "scripts/lib/hash.ts": "55ff0382c64fbb07d5ba2310ccb327ab7491aa1580d2e502f7cac4db3d58a863",
-  "scripts/lib/integrity.ts": "201424090d3297eef91d2fe89385286a7a34058032c0a8d8ba39e9ab25ade1fc",
+  "scripts/lib/integrity.ts": "4b07099d941fc0132cbdef400ef5c16329b667873f9ed87e644a7e9cb782b568",
   "scripts/lib/json.ts": "c2aa3a9e0df5695eadcbfe21bf1f38ebc282e62dbfb4d800af71a4b3a27af76c",
   "scripts/lib/level.ts": "8e1283d56074ac76a469fb7e199e4ddaf6884070252b5a7422ae2ecc5337b6d4",
   "scripts/lib/node-fs-ext.ts": "614b4dce9a0c6b2a7ca9b7e4ccf3203dd8beededeaeffbe4d428190ff9491a8b",
