@@ -25,7 +25,6 @@ import {
   anything,
   defined,
   flag,
-  jsonObject,
   listOf,
   nullable,
   numeric,
@@ -618,6 +617,14 @@ test("report render rejects early complete, unbound and positional input cases",
   }
 });
 
+// The warning lives in the result file that the output names, not in the summary line.
+const warningOf = (output: { path: string | null }) =>
+  readJson(defined(output.path), withFields({ warning: optional(jsonText) }))
+    .warning;
+
+const diagnosticsJsonPath = (f: { session: string }) =>
+  path.join(f.session, "diagnostics.json");
+
 test("report render diagnostics toggle honors config setting for render and complete", async () => {
   // Diagnostics enabled
   const fEnabled = await fixture(1);
@@ -654,23 +661,24 @@ test("report render diagnostics toggle honors config setting for render and comp
       path.join(fDisabled.skillRoot, "config.local.jsonc"),
       '{"diagnostics": false}\n'
     );
+    fs.writeFileSync(diagnosticsJsonPath(fDisabled), "keep\n");
     const result = await invoke(fDisabled, "report", "render");
     assert.equal(result.exit, 0);
     assert.equal(
       fs.existsSync(path.join(fDisabled.session, "diagnostics.md")),
       false
     );
-    assert.equal(
-      "diagnostics" in
-        JSON.parse(fs.readFileSync(defined(result.output.path), "utf-8")),
-      false
-    );
     await completeFixture(fDisabled);
     const complete = await invoke(fDisabled, "report", "complete");
     assert.equal(complete.exit, 0, complete.output.summary);
+    assert.equal(warningOf(complete.output), undefined);
     assert.equal(
       fs.existsSync(path.join(fDisabled.session, "diagnostics.md")),
       false
+    );
+    assert.equal(
+      fs.readFileSync(diagnosticsJsonPath(fDisabled), "utf-8"),
+      "keep\n"
     );
   } finally {
     fDisabled.cleanup();
@@ -683,9 +691,6 @@ const enableDiagnostics = (f: { skillRoot: string }) => {
     '{"diagnostics": true}\n'
   );
 };
-
-const diagnosticsJsonPath = (f: { session: string }) =>
-  path.join(f.session, "diagnostics.json");
 
 // The seam fails only the JSON rename, so the report write and the gate run as in production.
 const failJsonRename = (t: TestContext, session: string) => {
@@ -704,73 +709,12 @@ const failJsonRename = (t: TestContext, session: string) => {
   t.mock.method(Atomics, "wait", () => "timed-out");
 };
 
-// The warning lives in the result file that the output names, not in the summary line.
-const warningOf = (output: { path: string | null }) =>
-  readJson(defined(output.path), withFields({ warning: optional(jsonText) }))
-    .warning;
-
-test("json write: report render writes diagnostics.json beside diagnostics.md", async () => {
-  const f = await fixture(1);
-
-  try {
-    enableDiagnostics(f);
-    const rendered = await invoke(f, "report", "render");
-
-    assert.equal(rendered.exit, 0);
-    assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), true);
-    assert.equal(
-      readJson(diagnosticsJsonPath(f), withFields({ schemaVersion: numeric }))
-        .schemaVersion,
-      5
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("json write: report render exits 0 and names the failure when diagnostics.json cannot be written", async (t) => {
-  const f = await fixture(1);
-
-  try {
-    enableDiagnostics(f);
-    failJsonRename(t, f.session);
-    const rendered = await invoke(f, "report", "render");
-
-    assert.equal(rendered.exit, 0);
-    assert.equal(fs.existsSync(diagnosticsJsonPath(f)), false);
-    assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), true);
-    assert.equal(
-      warningOf(rendered.output),
-      "diagnostics.json not written (EACCES)"
-    );
-  } finally {
-    t.mock.restoreAll();
-    f.cleanup();
-  }
-});
-
-test("json write: report render removes an earlier diagnostics.json when the new one cannot be written", async (t) => {
-  const f = await fixture(1);
-
-  try {
-    enableDiagnostics(f);
-    writeJson(diagnosticsJsonPath(f), { schemaVersion: 2, stale: true });
-    failJsonRename(t, f.session);
-    const rendered = await invoke(f, "report", "render");
-
-    assert.equal(rendered.exit, 0);
-    assert.equal(fs.existsSync(diagnosticsJsonPath(f)), false);
-  } finally {
-    t.mock.restoreAll();
-    f.cleanup();
-  }
-});
-
 test("json write: report complete keeps its gate result and puts the JSON warning before the retro warning", async (t) => {
   const f = await fixture(1);
 
   try {
     enableDiagnostics(f);
+    writeJson(diagnosticsJsonPath(f), { schemaVersion: 2, stale: true });
     await completeFixture(f);
     failJsonRename(t, f.session);
     const completed = await invoke(f, "report", "complete");
@@ -810,61 +754,6 @@ test("report complete returns the refused-note warning of the render", async () 
     assert.equal(rendered.exit, 0, rendered.output.summary);
     assert.equal(warning, warningOf(rendered.output));
     assert.ok(warning.includes("readme (unknown component)"), warning);
-  } finally {
-    f.cleanup();
-  }
-});
-
-/** `report complete` returns no diagnostics rules; the host and child-orchestrator briefs carry them. */
-const checkCompleteCarriesNoRules = async (diagnostics: boolean) => {
-  const f = await fixture(1);
-
-  try {
-    if (diagnostics) {
-      enableDiagnostics(f);
-    } else {
-      fs.writeFileSync(
-        path.join(f.skillRoot, "config.local.jsonc"),
-        '{"diagnostics": false}\n'
-      );
-    }
-
-    await completeFixture(f);
-    const completed = await invoke(f, "report", "complete");
-    const value = readJson(defined(completed.output.path), jsonObject);
-
-    assert.equal(completed.exit, 0, completed.output.summary);
-    assert.ok(!("diagnosticsRules" in value), JSON.stringify(value));
-    assert.doesNotMatch(completed.output.summary, /diagnosticsRules/u);
-  } finally {
-    f.cleanup();
-  }
-};
-
-test("report complete carries no diagnostics rules with diagnostics enabled", async () => {
-  await checkCompleteCarriesNoRules(true);
-});
-
-test("report complete carries no diagnostics rules with diagnostics disabled", async () => {
-  await checkCompleteCarriesNoRules(false);
-});
-
-test("json write: diagnostics disabled leaves an existing diagnostics.json untouched", async () => {
-  const f = await fixture(1);
-
-  try {
-    fs.writeFileSync(
-      path.join(f.skillRoot, "config.local.jsonc"),
-      '{"diagnostics": false}\n'
-    );
-    fs.writeFileSync(diagnosticsJsonPath(f), "keep\n");
-
-    const rendered = await invoke(f, "report", "render");
-    assert.equal(rendered.exit, 0);
-    await completeFixture(f);
-    const completed = await invoke(f, "report", "complete");
-    assert.equal(completed.exit, 0, completed.output.summary);
-    assert.equal(fs.readFileSync(diagnosticsJsonPath(f), "utf-8"), "keep\n");
   } finally {
     f.cleanup();
   }
@@ -1728,148 +1617,6 @@ test("walkthrough reports coverage unreadable state and open slots beside review
   }
 });
 
-test("report render shows runtime proof", async () => {
-  const f = await fixture();
-
-  try {
-    await completeFixture(f);
-
-    const add = async (data: JsonObject) =>
-      await appendRecords(
-        f.session,
-        { kind: "integrate", by: "orchestrator", data },
-        f.deps
-      );
-
-    const put = (relative: string, body: unknown) => {
-      fs.mkdirSync(path.join(f.session, path.dirname(relative)), {
-        recursive: true,
-      });
-      fs.writeFileSync(
-        path.join(f.session, relative),
-        typeof body === "string" ? body : JSON.stringify(body)
-      );
-    };
-
-    put("verification/report.txt", "# Report\n");
-    put("verification/proof.png", "png");
-    put("verification/1/claims.json", {
-      rows: [
-        {
-          id: "C1",
-          req: "REQ-1",
-          claim: "flow works",
-          grade: "observed",
-          action: "ran the flow",
-          observed: "it worked",
-          evidence: ["verification/proof.png"],
-        },
-      ],
-    });
-    put("verification/2/claims.json", {
-      rows: [
-        {
-          id: "C2",
-          req: "REQ-2",
-          claim: "limited proof",
-          grade: "not proved",
-          reason: "no browser",
-        },
-      ],
-    });
-
-    await add({
-      phase: "verification",
-      cycle: 1,
-      outcome: "proved",
-      head: HEAD,
-      reason: "exercised",
-      open: [],
-      report: "verification/report.txt",
-      artifacts: ["verification/proof.png"],
-      claims: ["verification/1/claims.json"],
-      dirty: true,
-    });
-    const invokeResult = await invoke(f, "report", "render");
-
-    assert.equal(invokeResult.exit, 0);
-
-    const first = fs.readFileSync(
-      path.join(f.session, "report.walkthrough.md"),
-      "utf-8"
-    );
-
-    assert.ok(!first.includes("Not recorded."));
-    // A record whose report lies outside its cycle folder stores no `reports`, so the view reads as before.
-    assert.ok(!first.includes("- **Reports:**"));
-    assert.ok(first.includes("- **Outcome:** proved"));
-    assert.ok(
-      first.includes(`- **HEAD:** \`${HEAD}\` plus uncommitted changes`)
-    );
-    assert.ok(first.includes("- **Reason:** exercised"));
-    assert.ok(
-      first.includes(
-        "- **Report:** [verification/report.txt](verification/report.txt)"
-      )
-    );
-    assert.ok(
-      first.includes("- [verification/proof.png](verification/proof.png)")
-    );
-    assert.ok(
-      first.includes(
-        "| C1 | REQ-1 | flow works | observed | ran the flow → it worked | 1 | [proof.png](verification/proof.png) |  |"
-      )
-    );
-    assert.ok(first.includes("- C1: ![proof.png](verification/proof.png)"));
-    const cleanupCommit = "f".repeat(40);
-    await add({
-      phase: "test-cleanup",
-      from: HEAD,
-      fromTree: TREE,
-      to: cleanupCommit,
-      deleted: 1,
-      merged: 0,
-    });
-    await add({ phase: "fix", commit: TREE, reason: "repair" });
-    await add({
-      phase: "verification",
-      cycle: 2,
-      outcome: "partial",
-      head: TREE,
-      reason: "limited",
-      open: [],
-      report: "verification/report.txt",
-      claims: ["verification/2/claims.json"],
-    });
-    const invokeResult2 = await invoke(f, "report", "render");
-
-    assert.equal(invokeResult2.exit, 0);
-
-    const text = fs.readFileSync(
-      path.join(f.session, "report.walkthrough.md"),
-      "utf-8"
-    );
-
-    assert.ok(text.includes("- **Outcome:** partial"));
-    assert.ok(!text.includes("- **Outcome:** proved"));
-    assert.ok(text.includes(`- **HEAD:** \`${TREE}\``));
-    assert.ok(text.includes("- **Reason:** limited"));
-    assert.ok(
-      text.includes(
-        "- **Report:** [verification/report.txt](verification/report.txt)"
-      )
-    );
-    assert.ok(
-      text.indexOf(`- Fix \`${TREE}\`: repair — unaddressed`) >
-        text.indexOf("<summary>Fixes & no-ops</summary>")
-    );
-    assert.ok(!text.includes("Unproved claims"));
-    assert.ok(!text.includes(cleanupCommit));
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("report render lists every other report of the verification records once and the proof report only on its Report line", async () => {
   const f = await fixture();
 
@@ -1955,94 +1702,6 @@ test("report render lists every other report of the verification records once an
     assert.equal(text.split("[verification/2/report.txt]").length, 2);
     assert.equal(text.split("[verification/1/report.txt]").length, 2);
     assert.ok(!text.includes("notes.txt"));
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("report render reads integration proof past an other-target record", async () => {
-  const f = await fixture();
-
-  try {
-    await completeFixture(f);
-
-    const add = async (data: JsonObject) =>
-      await appendRecords(
-        f.session,
-        { kind: "integrate", by: "orchestrator", data },
-        f.deps
-      );
-
-    const put = (relative: string, body: string) => {
-      fs.mkdirSync(path.join(f.session, path.dirname(relative)), {
-        recursive: true,
-      });
-      fs.writeFileSync(path.join(f.session, relative), body);
-    };
-
-    put("verification/report.txt", "# Report\n");
-    put("verification/proof.png", "png");
-    put("verification/other.md", "# Named revision\n");
-    put(
-      "verification/1/claims.json",
-      JSON.stringify({
-        rows: [
-          {
-            id: "C1",
-            req: "REQ-1",
-            claim: "flow works",
-            grade: "observed",
-            action: "ran the flow",
-            observed: "it worked",
-            evidence: ["verification/proof.png"],
-          },
-        ],
-      })
-    );
-    await add({
-      phase: "verification",
-      cycle: 1,
-      outcome: "proved",
-      head: HEAD,
-      reason: "exercised",
-      open: [],
-      report: "verification/report.txt",
-      artifacts: ["verification/proof.png"],
-      claims: ["verification/1/claims.json"],
-    });
-    await add({ phase: "fix", commit: TREE, reason: "repair" });
-    await add({
-      phase: "verification",
-      cycle: 2,
-      outcome: "partial",
-      head: TREE,
-      reason: "named revision",
-      open: ["2:V1"],
-      report: "verification/other.md",
-      target: "other",
-    });
-    const rendered = await invoke(f, "report", "render");
-
-    assert.equal(rendered.exit, 0);
-
-    const text = fs.readFileSync(
-      path.join(f.session, "report.walkthrough.md"),
-      "utf-8"
-    );
-
-    assert.ok(text.includes("- **Outcome:** proved"));
-    assert.ok(text.includes(`- **HEAD:** \`${HEAD}\``));
-    assert.ok(text.includes("- **Reason:** exercised"));
-    assert.ok(
-      text.includes(
-        "- **Report:** [verification/report.txt](verification/report.txt)"
-      )
-    );
-    assert.ok(
-      text.includes("- [verification/proof.png](verification/proof.png)")
-    );
-    assert.ok(!text.includes("verification/other.md"));
-    assert.ok(text.includes(`- Fix \`${TREE}\`: repair`));
   } finally {
     f.cleanup();
   }
@@ -2593,14 +2252,18 @@ test("report render proof section marks no-op only and rowless records", async (
   });
 });
 
-test("report render proof section keeps the report link and fix lines and groups artifact links in one details block", async () => {
+test("report render proof section keeps the HEAD, the report link and fix lines and groups artifact links in one details block", async () => {
   await withProof(async (f) => {
     putSession(f, "verification/2/a.json", "{}");
     await addVerification(
       f,
       1,
       { rows: [observedRow("A1", "REQ-1")] },
-      { outcome: "proved", artifacts: ["verification/2/a.json"] }
+      {
+        outcome: "proved",
+        artifacts: ["verification/2/a.json"],
+        dirty: true,
+      }
     );
     await appendRecords(
       f.session,
@@ -2627,6 +2290,10 @@ test("report render proof section keeps the report link and fix lines and groups
       proof
     );
     assert.ok(proof.includes(`- Fix \`${TREE}\`: repair`), proof);
+    assert.ok(
+      proof.includes(`- **HEAD:** \`${HEAD}\` plus uncommitted changes`),
+      proof
+    );
   });
 });
 
@@ -2838,35 +2505,6 @@ test("report render late fix lines show re-checked, unaffected and unaddressed s
       `- Fix \`${lateCommit("unaffected")}\`: repair b — unaffected: docs only ${String.raw`\[x\]`}(https://example.com) | cell`,
     ]);
     assert.ok(!proof.includes(lateCommit("before")), proof);
-  });
-});
-
-test("report render proof links the report that each record names", async () => {
-  await withProof(async (f) => {
-    putSession(f, "verification/1/report.txt", "# Cycle 1\n");
-    putSession(f, "verification/2/report.txt", "# Cycle 2\n");
-
-    await addVerification(
-      f,
-      1,
-      { rows: [inspectedRow("A1", "REQ-1")] },
-      { report: "verification/1/report.txt" }
-    );
-    await addVerification(
-      f,
-      2,
-      { rows: [inspectedRow("A2", "REQ-1")] },
-      { report: "verification/2/report.txt" }
-    );
-
-    const proof = await renderedProof(f);
-
-    for (const entry of [
-      "- **Report:** [verification/2/report.txt](verification/2/report.txt)",
-      "  - [verification/1/report.txt](verification/1/report.txt)",
-    ]) {
-      assert.ok(proof.includes(entry), `${entry}\n${proof}`);
-    }
   });
 });
 

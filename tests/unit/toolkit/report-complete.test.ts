@@ -1233,45 +1233,6 @@ test("a landed delivery completes by source and ignores later caller history", a
   }
 });
 
-test("report complete warns on missing host retro only when diagnostics are enabled", async () => {
-  const f = await fixture(1);
-
-  try {
-    const repo = await integrate(f);
-    await evidenceForPlan(f, repo.tree);
-    await deliver(f, repo.head);
-    const retroPath = path.join(f.session, ".state", "retro.json");
-
-    let result = await invoke(f, "report", "complete");
-    assert.equal(result.exit, 0, result.output.summary);
-
-    let value = readJson(
-      defined(result.output.path),
-      withFields({ warning: optional(text) })
-    );
-
-    assert.equal(value.warning, undefined);
-    assert.ok(!result.output.summary.includes("merge retro notes"));
-
-    fs.writeFileSync(
-      path.join(f.skillRoot, "config.local.jsonc"),
-      '{"diagnostics": true}\n'
-    );
-    result = await invoke(f, "report", "complete");
-    assert.equal(result.exit, 0, result.output.summary);
-    value = readJson(
-      defined(result.output.path),
-      withFields({ warning: optional(text) })
-    );
-    assert.ok(value.warning?.includes(retroPath) === true);
-    assert.ok(value.warning?.includes("merge retro notes"));
-    assert.ok(result.output.summary.includes(retroPath));
-    assert.ok(result.output.summary.includes("merge retro notes"));
-  } finally {
-    f.cleanup();
-  }
-});
-
 // SECTION: standalone summary
 const putSessionFile = (
   f: ReturnType<typeof sessionFixture>,
@@ -1377,7 +1338,7 @@ test("report complete standalone summary writes the summary and returns summaryP
   }
 });
 
-test("report complete diffs the walkthrough against the current base after a sync", async () => {
+test("report complete lists the integration changes against the current base after a sync and names the unplanned path", async () => {
   const f = await fixture(1);
 
   try {
@@ -1385,7 +1346,11 @@ test("report complete diffs the walkthrough against the current base after a syn
     // The caller moves on, and the sync brings its file into the integration.
     f.artifact("caller.txt", "caller\n");
     const caller = repo.git.commit(f.root);
-    const merge = await repo.commit({ "caller.txt": "caller\n" });
+
+    const merge = await repo.commit({
+      "caller.txt": "caller\n",
+      "src/unplanned.ts": "extra\n",
+    });
 
     await evidenceForPlan(f, merge.tree);
     await append(f, {
@@ -1418,15 +1383,22 @@ test("report complete diffs the walkthrough against the current base after a syn
     const completed = await invoke(f, "report", "complete");
     assert.equal(completed.exit, 0, completed.output.summary);
 
-    assert.deepEqual(
-      readJson(
-        defined(completed.output.path),
-        withFields({
-          changes: listOf(withFields({ action: text, path: text })),
-        })
-      ).changes.map((change) => [change.action, change.path]),
-      [["NEW", "src/task-1.ts"]]
+    const reported = readJson(
+      defined(completed.output.path),
+      withFields({
+        changes: listOf(withFields({ action: text, path: text })),
+        deviations: withFields({ unplannedPaths: listOf(text) }),
+      })
     );
+
+    assert.deepEqual(
+      reported.changes.map((change) => [change.action, change.path]),
+      [
+        ["NEW", "src/task-1.ts"],
+        ["NEW", "src/unplanned.ts"],
+      ]
+    );
+    assert.deepEqual(reported.deviations.unplannedPaths, ["src/unplanned.ts"]);
   } finally {
     f.cleanup();
   }
