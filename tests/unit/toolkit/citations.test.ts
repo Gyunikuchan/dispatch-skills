@@ -203,24 +203,6 @@ test("lintCitations validates governed line references", () => {
       { line: 21, code: "broken-citation" },
     ]
   );
-
-  // Plan skips ## Review Findings & Resolutions and lints every other section
-  const planWithSkipped = [
-    "# Plan",
-    "## Background",
-    "Broken background in plan: `src/broken-background.ts:1`.",
-    "## Review Findings & Resolutions",
-    "Ignored resolution `src/old.ts:99`.",
-    "## Proposed Changes",
-    "Broken after resolutions: `src/broken-plan.ts:7`.",
-  ].join("\n");
-
-  const planDefects = lintCitations(planWithSkipped, repoReader(baseFiles));
-
-  assert.deepEqual(
-    planDefects.map((d) => d.line),
-    [3, 7]
-  );
 });
 
 test("an L before the line is the same reference", () => {

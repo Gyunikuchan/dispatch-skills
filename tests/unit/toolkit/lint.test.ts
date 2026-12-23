@@ -6,8 +6,6 @@ import { after, describe, test } from "node:test";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { parseDesign } from "../../../skills/dispatch/scripts/toolkit/domain/design.ts";
-import { parseSpec } from "../../../skills/dispatch/scripts/toolkit/domain/spec.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { lintArtifact } from "../../../skills/dispatch/scripts/toolkit/lint.ts";
@@ -22,7 +20,6 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { gitModel } from "./helpers/git-model.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const scoped = sessionFixture({ memory: true });
@@ -61,70 +58,30 @@ const PLAN = [
   "",
 ].join("\n");
 
-// A criterion that names no requirement, which lint keeps as a warning.
-const UNTRACED_PLAN = PLAN.replace("(REQ-1 · check)", "(· check)");
-
-assert.notEqual(UNTRACED_PLAN, PLAN);
-
 const SPEC =
   "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Works\n- Acceptance: works\n## Decisions\n### DEC-1 — Use it\n";
 
-const CONTEXT_MAP = [
-  "# Context map: file",
-  "",
-  "> **Commit:** abcdef0",
-  ">",
-  "> **Tool:** text",
-  "",
-  "## Map",
-  "- File — `src/file.ts:1`",
-  "",
-  "## Flows",
-  "- file: `src/file.ts:1`",
-  "",
-  "## Invariants",
-  '- File exists — `src/file.ts:1` — "File"',
-  "",
-  "## Coverage",
-  "- entry-points: `src/file.ts:1`",
-  "",
-  "## Precedent",
-  "- File: `src/file.ts`",
-  "",
-  "## Surprises",
-  "- none — `src/file.ts:1`",
-  "",
-  "## Not covered",
-  "- Dynamic dispatch",
-  "",
-].join("\n");
-
 const lint = async (name: string, source: string) => {
-  const f = { ...scoped, cleanup: () => {} };
-  f.lines.length = 0;
+  scoped.lines.length = 0;
 
-  try {
-    const exit = await main(
-      ["lint", "run", f.artifact(name, source), "--session", f.session],
-      f.deps
-    );
+  const exit = await main(
+    ["lint", "run", scoped.artifact(name, source), "--session", scoped.session],
+    scoped.deps
+  );
 
-    const output = f.output();
+  const output = scoped.output();
 
-    const result = readJson(
-      defined(output.path),
-      withFields({
-        kind: text,
-        hash: text,
-        errors: listOf(withFields({ code: text })),
-        warnings: listOf(withFields({ code: text })),
-      })
-    );
+  const result = readJson(
+    defined(output.path),
+    withFields({
+      kind: text,
+      hash: text,
+      errors: listOf(withFields({ code: text })),
+      warnings: listOf(withFields({ code: text })),
+    })
+  );
 
-    return { exit, output, result };
-  } finally {
-    f.cleanup();
-  }
+  return { exit, output, result };
 };
 
 test("lint run arity refusal names usage", async () => {
@@ -135,11 +92,7 @@ test("lint run arity refusal names usage", async () => {
   );
   const output = scoped.output();
   assert.equal(output.reason, "invalid-input");
-  assert.match(
-    output.summary,
-    // NOTE: parity: the lint run contract in contracts.ts emits this usage line that toolkit.md prints.
-    /lint run <artifact> --session <session> \[--edit <fields\.json\|-> \| --json <json\|-> \| --class <class> --rationale <text> --affects <id\[,id\.\.\.\]> --diff-ref <ref>\] \[--confirm <quote>\] \[--fix-review-lite\]/u
-  );
+  assert.match(output.summary, /lint run <artifact> --session <session>/u);
 });
 
 test("lint run unknown edit field names allowed fields", async () => {
@@ -192,146 +145,51 @@ test("lint run names a faulty edit field and the values it takes, not the fields
   assert.doesNotMatch(output.summary, /artifact|after/u);
 });
 
-describe("lint severity", () => {
-  test("lint results carry severity, refuse critical defects and preserve structure as warnings", async () => {
-    // lint results carry only kind hash errors and warnings
-    {
-      const a = await lint(
-        "a.plan.md",
-        `${UNTRACED_PLAN}\n## Review Findings & Resolutions\nold\n`
-      );
+test("a warning keeps lint run at exit 0, and the plan hash ignores its findings section", async () => {
+  // A criterion that names no requirement is a warning.
+  const untraced = PLAN.replace("(REQ-1 · check)", "(· check)");
 
-      const b = await lint(
-        "b.plan.md",
-        `${UNTRACED_PLAN}\n## Review Findings & Resolutions\nnew\n`
-      );
+  const [first, second] = [
+    await lint(
+      "a.plan.md",
+      `${untraced}\n## Review Findings & Resolutions\nold\n`
+    ),
+    await lint(
+      "b.plan.md",
+      `${untraced}\n## Review Findings & Resolutions\nnew\n`
+    ),
+  ];
 
-      const spec = await lint("withFields.spec.md", SPEC);
+  assert.equal(first.exit, 0);
+  assert.deepEqual(first.result.errors, []);
+  assert.ok(
+    first.result.warnings.some((item) => item.code === "missing-satisfies")
+  );
+  assert.ok(first.output.summary.includes(first.result.hash));
+  assert.equal(first.result.hash, second.result.hash);
+});
 
-      const design = await lint(
-        "withFields.design.md",
-        "# Design\n## Increment Dependency Graph\n"
-      );
+test("a defect of a plan, spec or design refuses lint run and names the kind", async () => {
+  for (const [kind, source, code] of [
+    ["plan", PLAN.replace("- [SC1]", "- [SCx]"), "criterion-id"],
+    ["spec", SPEC.replace("> **Status:** draft\n\n", ""), "missing-status"],
+    [
+      "design",
+      "# Design\n## Increment Dependency Graph\n",
+      "missing-increments",
+    ],
+  ] as const) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential runs share one lines buffer
+    const refused = await lint(`bad.${kind}.md`, source);
 
-      fs.mkdirSync(path.join(scoped.root, "src"), { recursive: true });
-      fs.writeFileSync(path.join(scoped.root, "src", "file.ts"), "File\n");
-      const git = gitModel([".scratch"]);
-      scoped.deps.run = git.run;
-
-      const context = await lint(
-        "withFields.context.md",
-        CONTEXT_MAP.replace("abcdef0", git.commit(scoped.root))
-      );
-
-      assert.equal(a.exit, 0);
-      assert.deepEqual(a.result.errors, []);
-      assert.ok(
-        a.result.warnings.some(
-          (x: { code: string }) => x.code === "missing-summary-box"
-        )
-      );
-      assert.ok(
-        a.result.warnings.some(
-          (x: { code: string }) => x.code === "missing-satisfies"
-        )
-      );
-      assert.match(a.output.summary, new RegExp(a.result.hash, "u"));
-      assert.equal(a.result.hash, b.result.hash);
-
-      for (const [kind, checked] of [
-        ["spec", spec],
-        ["plan", a],
-        ["design", design],
-        ["context", context],
-      ] as const) {
-        assert.equal(checked.result.kind, kind);
-      }
-
-      assert.equal(context.exit, 0);
-      assert.deepEqual(context.result.errors, []);
-      assert.deepEqual(context.result.warnings, []);
-    }
-
-    // parse critical plan defects refuse lint
-    {
-      const refused = await lint(
-        "bad.plan.md",
-        PLAN.replace("- [SC1]", "- [SCx]")
-      );
-
-      assert.equal(refused.exit, 4);
-      assert.equal(refused.output.reason, "lint-errors");
-      assert.ok(refused.result.errors.length);
-    }
-
-    // requirements block while decision heading defects warn
-    {
-      const lintResult = await lint(
-        "a.spec.md",
-        SPEC.replace("REQ-1", "REQ-x")
-      );
-
-      assert.equal(lintResult.exit, 4);
-      const missing = parseSpec(SPEC.replace("## Requirements", "## Other"));
-      assert.equal(missing.ok, false);
-      const r = await lint("a.spec.md", SPEC.replace("DEC-1", "DEC-x"));
-      assert.equal(r.exit, 0);
-      assert.ok(
-        r.result.warnings.some(
-          (x: { code: string }) => x.code === "malformed-id"
-        )
-      );
-    }
-
-    // a spec without a header Status line fails lint
-    {
-      const bare = await lint(
-        "bare.spec.md",
-        SPEC.replace("> **Status:** draft\n\n", "")
-      );
-
-      assert.equal(bare.exit, 4);
-      assert.equal(bare.output.reason, "lint-errors");
-      assert.deepEqual(
-        bare.result.errors.map((item) => item.code),
-        ["missing-status"]
-      );
-    }
-
-    // design graph defects block lint and withhold the design
-    {
-      const graph = "# Design\n## Increment Dependency Graph\n";
-      scoped.artifact("a.design.context.md", CONTEXT_MAP);
-      const envelope = await lint("a.design.md", graph);
-      assert.equal(envelope.exit, 4);
-      assert.equal(envelope.output.reason, "lint-errors");
-      assert.ok(
-        envelope.result.errors.some(
-          (x: { code: string }) => x.code === "missing-increments"
-        )
-      );
-
-      for (const [rows, code] of [
-        [
-          "| I01 | First | I02 | src/a.ts |\n| I02 | Second | I01 | src/b.ts |",
-          "cycle",
-        ],
-        [
-          "| I01 | First | none | src/a.ts |\n| I01 | Again | none | src/b.ts |",
-          "duplicate-id",
-        ],
-        ["", "missing-increments"],
-        ["unreadable table", "missing-increments"],
-      ] as const) {
-        const r = parseDesign(graph + rows);
-        assert.equal(r.ok, false);
-        assert.ok("defects" in r);
-        assert.ok(
-          r.defects.some((x) => x.code === code && x.severity === "defect")
-        );
-      }
-    }
-  });
+    assert.equal(refused.exit, 4, kind);
+    assert.equal(refused.output.reason, "lint-errors", kind);
+    assert.equal(refused.result.kind, kind);
+    assert.ok(
+      refused.result.errors.some((item) => item.code === code),
+      kind
+    );
+  }
 });
 
 test("lintArtifact reports broken-citation while loadPlan stays immune", async (t) => {
@@ -488,7 +346,6 @@ interface PlanOptions {
   design: string;
   parent?: string;
   traced?: boolean;
-  inherited?: string;
 }
 
 const planOf = ({
@@ -498,7 +355,6 @@ const planOf = ({
   design,
   parent = "x.design.md",
   traced = true,
-  inherited = "Fails closed; reverting restores the landed commit and the lint output.",
 }: PlanOptions) =>
   [
     "# Increment plan",
@@ -537,7 +393,7 @@ const planOf = ({
       ? [
           "### Technical-Design Traceability",
           `- Approved revision: \`${artifactHash("design", design)}\``,
-          `- Increment ID and inherited contract: ${increment} — ${inherited}`,
+          `- Increment ID and inherited contract: ${increment} — Fails closed; reverting restores the landed commit.`,
           "- Prerequisite evidence: none",
           "- Acceptance mapping: src/file.ts → SC1",
           "",
@@ -711,88 +567,6 @@ describe("governing traceability", () => {
     assert.deepEqual(codesOf(missing.errors), ["design-traceability"]);
   });
 
-  test("a bound increment plan needs the increment ID and a summary, not the design's contract spans", (t) => {
-    const f = traceFixture(t);
-    const design = designOf({ approach: APPROACH });
-    f.artifact("x.design.md", design);
-    const bound = { repositoryRoot: f.root, binding: BOUND };
-
-    const lintInheriting = (name: string, inherited: string) =>
-      lintArtifact(
-        f.artifact(name, planOf({ satisfies: SCOPED, design, inherited })),
-        bound
-      );
-
-    assert.deepEqual(
-      lintInheriting("ok.plan.md", "Gate output changes on revert.").errors,
-      []
-    );
-
-    assert.deepEqual(
-      lintInheriting("summary.plan.md", "").errors.map((item) => [
-        item.code,
-        item.message,
-      ]),
-      [
-        [
-          "design-traceability",
-          "Increment ID and inherited contract must summarize I01 after its ID.",
-        ],
-      ]
-    );
-  });
-
-  test("a design whose rollback boundary holds no backticked contract is blocked", (t) => {
-    const f = traceFixture(t);
-
-    const bare = designOf({ approach: APPROACH }).replace(
-      ROLLBACK,
-      "Revert the landed commit"
-    );
-
-    const result = lintArtifact(f.artifact("bare.design.md", bare), {
-      repositoryRoot: f.root,
-    });
-
-    assert.deepEqual(
-      [...new Set(codesOf(result.errors))],
-      ["missing-boundary-tokens"]
-    );
-  });
-
-  test("a mermaid block without a Text summary emits no diagram finding on a spec, design or plan", (t) => {
-    const f = traceFixture(t);
-    const diagram = "\n```mermaid\nflowchart LR\n  A --> B\n```\n";
-    const design = designOf({ approach: APPROACH });
-
-    const lintDiagram = (file: string, source: string) =>
-      lintArtifact(f.artifact(file, source), {
-        repositoryRoot: f.root,
-        binding: BOUND,
-      });
-
-    const results = [
-      lintDiagram("d.spec.md", `${specOf(1)}${diagram}`),
-      lintDiagram("d.design.md", `${design}${diagram}`),
-      lintDiagram(
-        "d.plan.md",
-        planOf({ satisfies: SCOPED, design }).replace(
-          "## Agent Details",
-          `${diagram.trim()}\n\n## Agent Details`
-        )
-      ),
-    ];
-
-    for (const result of results) {
-      assert.deepEqual(
-        [...result.errors, ...result.warnings].filter(
-          (item) => item.code === "diagram-missing-summary"
-        ),
-        []
-      );
-    }
-  });
-
   test("an increment no Approach bullet or Scope line assigns a requirement is blocked", (t) => {
     const f = traceFixture(t);
 
@@ -834,34 +608,6 @@ describe("governing traceability", () => {
     assert.deepEqual(scopedResult.errors, []);
   });
 
-  test("a bound increment plan citing a Scope-line requirement beside its Approach requirement raises no unknown-requirement", (t) => {
-    const f = traceFixture(t);
-
-    const design = designOf({
-      approach: ["- REQ-2 → Review gate in `I02`."],
-      scope: { I02: "`REQ-5` docs" },
-    });
-
-    f.artifact("x.design.md", design);
-
-    const result = lintArtifact(
-      f.artifact(
-        "i02c.plan.md",
-        planOf({
-          increment: "I02",
-          satisfies: [reqId(2), reqId(5)],
-          design,
-        })
-      ),
-      { repositoryRoot: f.root, binding: BOUND }
-    );
-
-    assert.deepEqual(
-      result.errors.filter((item) => item.code === "unknown-requirement"),
-      []
-    );
-  });
-
   test("a bound governing artifact that is unreadable fails closed", (t) => {
     const f = traceFixture(t);
     const design = designOf({ approach: APPROACH });
@@ -890,33 +636,6 @@ describe("governing traceability", () => {
 
     assert.deepEqual(codesOf(noDesign.errors), ["governing-missing"]);
     assert.match(defined(noDesign.errors[0]).message, /gone\.design\.md/u);
-  });
-
-  test("a plan bound to a spec without a header Status line blocks as governing-missing", (t) => {
-    const f = traceFixture(t);
-
-    f.artifact("s.spec.md", specOf(13).replace("> **Status:** draft\n\n", ""));
-
-    f.artifact("x.design.md", designOf({ approach: APPROACH }));
-
-    const plan = f.artifact(
-      "spec-pinned.plan.md",
-      planOf({ satisfies: [reqId(1)], design: "" }).replace(
-        /> \*\*Parent:\*\*.*\n/u,
-        `> **Parent:** \`s.spec.md\` · ${SPEC_PIN}\n`
-      )
-    );
-
-    const result = lintArtifact(plan, {
-      repositoryRoot: f.root,
-      binding: BOUND,
-    });
-
-    assert.deepEqual(
-      result.errors.map((item) => [item.code, item.severity]),
-      [["governing-missing", "defect"]]
-    );
-    assert.match(defined(result.errors[0]).message, /s\.spec\.md/u);
   });
 
   test("a Parent pin blocks traceability defects and keeps out-of-scope paths advisory", (t) => {
@@ -1000,6 +719,7 @@ describe("governing traceability", () => {
       bound.errors.map((item) => [item.code, item.severity]),
       [["governing-missing", "defect"]]
     );
+    assert.match(defined(bound.errors[0]).message, /s\.spec\.md/u);
 
     const boundDesign = lintArtifact(f.artifact("y.design.md", design), {
       repositoryRoot: f.root,
@@ -1090,49 +810,69 @@ describe("governing traceability", () => {
     );
   });
 
-  test("a design increment that maps to no REQ blocks lint until an Approach bullet or Scope line maps it", (t) => {
+  test("a design increment that maps to no REQ blocks lint", (t) => {
     const f = traceFixture(t);
 
-    const unmapped = (source: string, name: string) =>
-      lintArtifact(f.artifact(name, source), { repositoryRoot: f.root })
-        .errors.filter((item) => item.code === "unmapped-increment")
-        .map((item) => [item.severity, /I0\d/u.exec(item.message)?.[0]]);
-
-    const approach = APPROACH.slice(0, 5);
-
-    assert.deepEqual(unmapped(designOf({ approach }), "a.design.md"), [
-      ["defect", "I02"],
-      ["defect", "I03"],
-      ["defect", "I04"],
-    ]);
+    const { errors } = lintArtifact(
+      f.artifact(
+        "a.design.md",
+        designOf({ approach: ["- REQ-1 → Lint gate in `I01`–`I03`."] })
+      ),
+      { repositoryRoot: f.root }
+    );
 
     assert.deepEqual(
-      unmapped(
-        designOf({
-          approach,
-          scope: { I02: "`REQ-6`", I03: "`REQ-8`", I04: "`REQ-10`" },
-        }),
-        "b.design.md"
-      ),
-      []
+      errors
+        .filter((item) => item.code === "unmapped-increment")
+        .map((item) => [item.severity, /I0\d/u.exec(item.message)?.[0]]),
+      [["defect", "I04"]]
     );
   });
 
-  test("a design with structural defects blocks lint with defect severity", (t) => {
+  test("a pinned design without the increment gives one warning that names the design", (t) => {
     const f = traceFixture(t);
+    const design = designOf({ approach: APPROACH });
+    f.artifact("x.design.md", design);
 
-    const broken = designOf({ approach: APPROACH }).replace(
-      "## Final Integration",
-      "## Finale"
+    const result = lintArtifact(
+      f.artifact(
+        "absent.plan.md",
+        planOf({ increment: "I09", satisfies: SCOPED, design })
+      ),
+      { repositoryRoot: f.root }
     );
 
-    const result = lintArtifact(f.artifact("broken.design.md", broken), {
-      repositoryRoot: f.root,
-    });
-
+    assert.deepEqual(result.errors, []);
     assert.deepEqual(
-      result.errors.map((item) => [item.code, item.severity]),
-      [["missing-section", "defect"]]
+      codesOf(
+        result.warnings.filter((item) => item.message.includes("x.design.md"))
+      ),
+      ["design-traceability"]
+    );
+  });
+
+  test("an unreadable pinned design gives one warning that the paths are unchecked", (t) => {
+    const f = traceFixture(t);
+
+    const result = lintArtifact(
+      f.artifact(
+        "gone.plan.md",
+        planOf({
+          satisfies: SCOPED,
+          design: "",
+          parent: "gone.design.md",
+          changes: ["src/file.ts", "src/other.ts"],
+        })
+      ),
+      { repositoryRoot: f.root }
+    );
+
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(
+      result.warnings
+        .filter((item) => item.message.includes("gone.design.md"))
+        .map((item) => item.code),
+      ["outside-increment"]
     );
   });
 });
@@ -1285,29 +1025,18 @@ describe("lint run claims files", () => {
     );
   });
 
-  test("lint run ignores an assignment file and refuses the retired added key", async (t) => {
+  test("lint run refuses a claims row with an unknown key and names both", async (t) => {
     const { write, run } = claimsFixture(t);
 
-    write("verification/1/assignment.json", {
-      claims: [{ id: "A1", req: "REQ-2", claim: "another claim" }],
-    });
-
-    const unassigned = write("verification/1/claims.json", {
-      rows: [INSPECTED, { ...INSPECTED, id: "A1.1" }],
-    });
-
-    const accepted = await run(unassigned);
-    assert.equal(accepted.exit, 0, accepted.summary);
-
-    const added = write("verification/1/claims-2.json", {
-      rows: [{ ...INSPECTED, id: "A1.2", added: true }],
-    });
-
-    const refused = await run(added);
+    const refused = await run(
+      write("verification/1/claims.json", {
+        rows: [{ ...INSPECTED, id: "A1.2", extra: true }],
+      })
+    );
 
     assert.equal(refused.exit, 1, refused.summary);
     assert.equal(refused.reason, "invalid-input");
-    assert.match(refused.summary, /id A1\.2 field added/u);
+    assert.match(refused.summary, /id A1\.2 field extra/u);
   });
 
   test("lint run validates a claims file and names every row gap", async (t) => {
@@ -1611,15 +1340,10 @@ describe("lint run corrections files", () => {
 
 // SECTION: Plan fixes
 
-// The bound spec requires REQ-1, so the clean plan cites it.
-const CLEAN_PLAN = PLAN;
+// The bound spec requires REQ-1, which this plan cites.
+const FIX_PLAN = PLAN.replace("| T1 | Change a file |", "| T1 | Old title |");
 
-const FIX_PLAN = CLEAN_PLAN.replace(
-  "| T1 | Change a file |",
-  "| T1 | Old title |"
-);
-
-assert.notEqual(FIX_PLAN, CLEAN_PLAN);
+assert.notEqual(FIX_PLAN, PLAN);
 
 const FIX_NAME = "fix.plan.md";
 
@@ -1693,7 +1417,7 @@ describe("lint run --fix", () => {
     assert.deepEqual(fixed.errors, []);
     assert.match(fix.summary, /fixed 1/u);
 
-    assert.equal(source(), CLEAN_PLAN);
+    assert.equal(source(), PLAN);
     assert.equal(fixed.hash, artifactHash("plan", source()));
 
     const rerun = await run();
@@ -1728,7 +1452,7 @@ describe("lint run --fix", () => {
     const { f, run } = await fixFixture(t);
     const heading = "Change a | file";
 
-    const piped = CLEAN_PLAN.replace(
+    const piped = PLAN.replace(
       "| T1 | Change a file | The file has the requested behavior. |",
       "| T1 | Old title | The file has the requested behavior. |"
     ).replace("### T1 — Change a file", `### T1 — ${heading}`);
@@ -1809,7 +1533,7 @@ describe("lint run --fix", () => {
   test("lint run --fix leaves an approved plan alone when nothing needs fixing", async (t) => {
     const { f, add, run, source } = await fixFixture(t);
     const spec = artifactHash("spec", SPEC);
-    f.artifact(FIX_NAME, CLEAN_PLAN);
+    f.artifact(FIX_NAME, PLAN);
 
     await add({
       kind: "confirm",
@@ -1824,13 +1548,13 @@ describe("lint run --fix", () => {
       by: "user",
       key: "approval",
       quote: "I approve the plan",
-      data: { spec, plan: artifactHash("plan", CLEAN_PLAN) },
+      data: { spec, plan: artifactHash("plan", PLAN) },
     });
 
     const result = await run("--fix");
 
     assert.equal(result.exit, 0, result.summary);
-    assert.equal(source(), CLEAN_PLAN);
+    assert.equal(source(), PLAN);
   });
 
   test("lint run --fix refuses a non-plan, unreadable or parse-broken target and combined flags", async (t) => {

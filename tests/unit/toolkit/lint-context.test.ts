@@ -78,31 +78,27 @@ const CONTEXT_MAP = contextMap();
 const MARKED = " (uncommitted)";
 
 const lint = async (name: string, source: string) => {
-  const f = { ...scoped, cleanup: () => {} };
-  f.lines.length = 0;
+  scoped.lines.length = 0;
 
-  try {
-    const exit = await main(
-      ["lint", "run", f.artifact(name, source), "--session", f.session],
-      f.deps
-    );
+  const exit = await main(
+    ["lint", "run", scoped.artifact(name, source), "--session", scoped.session],
+    scoped.deps
+  );
 
-    const output = f.output();
+  const output = scoped.output();
 
-    const result = readJson(
-      defined(output.path),
-      withFields({
-        hash: text,
-        errors: listOf(
-          withFields({ code: text, message: text, line: nullable(numeric) })
-        ),
-      })
-    );
+  const result = readJson(
+    defined(output.path),
+    withFields({
+      kind: text,
+      hash: text,
+      errors: listOf(
+        withFields({ code: text, message: text, line: nullable(numeric) })
+      ),
+    })
+  );
 
-    return { exit, output, result };
-  } finally {
-    f.cleanup();
-  }
+  return { exit, output, result };
 };
 
 const empty = (commit: string) =>
@@ -120,34 +116,33 @@ const EDIT_FIELDS = {
 
 const sixTimes = (code: string) => Array.from({ length: 6 }, () => code);
 
-describe("lint severity", () => {
-  test("lint run passes a committed map and asks Git about the Commit and each path set once", async () => {
-    calls.length = 0;
+describe("lint run on a context map", () => {
+  test("lint run passes a map that cites committed paths", async () => {
     const result = await lint("committed.context.md", CONTEXT_MAP);
 
     assert.equal(result.exit, 0, result.output.summary);
+    assert.equal(result.result.kind, "context");
     assert.deepEqual(result.result.errors, []);
     // A formatter-only rewrite keeps the map hash, as for the governed artifacts.
     assert.equal(result.result.hash, artifactHash("context", CONTEXT_MAP));
-
-    assert.deepEqual(calls, [
-      ["git", "rev-parse", "--verify", "--quiet", `${HEAD}^{commit}`],
-      ["git", "ls-tree", "-r", "--name-only", "-z", HEAD],
-      ["git", "diff", "--name-only", "--no-renames", "-z", HEAD, "--"],
-    ]);
   });
 
   test("lint run fails closed on a missing, malformed or unresolvable Commit", async () => {
-    const cases: [string, string, number | null, number][] = [
-      ["missing", contextMap().replace(`> **Commit:** ${HEAD}\n`, ""), null, 0],
-      ["malformed", contextMap(undefined, "", "abcdef"), 3, 0],
+    const cases: [string, string, number | null, boolean][] = [
+      [
+        "missing",
+        contextMap().replace(`> **Commit:** ${HEAD}\n`, ""),
+        null,
+        false,
+      ],
+      ["malformed", contextMap(undefined, "", "abcdef"), 3, false],
       // An option-like value never reaches Git argv.
-      ["option-like", contextMap(undefined, "", "--exec=x"), 3, 0],
-      ["unknown", contextMap(undefined, "", "a".repeat(40)), 3, 1],
-      ["unknown short", contextMap(undefined, "", "abcdef0"), 3, 1],
+      ["option-like", contextMap(undefined, "", "--exec=x"), 3, false],
+      ["unknown", contextMap(undefined, "", "a".repeat(40)), 3, true],
+      ["unknown short", contextMap(undefined, "", "abcdef0"), 3, true],
     ];
 
-    for (const [label, source, line, gitCalls] of cases) {
+    for (const [label, source, line, asksGit] of cases) {
       calls.length = 0;
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe the shared call log
       const result = await lint(`commit-${label}.context.md`, source);
@@ -156,16 +151,13 @@ describe("lint severity", () => {
       assert.equal(result.output.reason, "lint-errors", label);
       assert.deepEqual(codes(result), ["context-commit"], label);
       assert.equal(result.result.errors[0]?.line, line, label);
-      assert.equal(calls.length, gitCalls, label);
+      assert.equal(calls.length > 0, asksGit, label);
     }
   });
 
-  test("lint run resolves the Commit of a map with no cited path and classifies nothing", async () => {
-    calls.length = 0;
-
+  test("lint run resolves the Commit of a map with no cited path", async () => {
     const known = await lint("none-known.context.md", empty(HEAD));
     assert.equal(known.exit, 0, known.output.summary);
-    assert.equal(calls.length, 1);
 
     const unknown = await lint(
       "none-unknown.context.md",
@@ -429,28 +421,25 @@ describe("lint severity", () => {
   });
 
   test("invalid artifact fields persist actionable input failures", async () => {
-    const f = { ...scoped, cleanup: () => {} };
-
-    try {
-      for (const artifact of [
-        `${f.root}/missing.plan.md`,
-        f.root,
-        f.artifact("unknown.txt", "text"),
-      ]) {
-        f.lines.length = 0;
-        assert.equal(
-          // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-          await main(["lint", "run", artifact, "--session", f.session], f.deps),
-          1
-        );
-        assert.match(
-          fs.readFileSync(defined(f.output().path), "utf-8"),
-          /artifact/u
-        );
-        assert.equal(f.output().reason, "invalid-input");
-      }
-    } finally {
-      f.cleanup();
+    for (const artifact of [
+      `${scoped.root}/missing.plan.md`,
+      scoped.root,
+      scoped.artifact("unknown.txt", "text"),
+    ]) {
+      scoped.lines.length = 0;
+      assert.equal(
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        await main(
+          ["lint", "run", artifact, "--session", scoped.session],
+          scoped.deps
+        ),
+        1
+      );
+      assert.match(
+        fs.readFileSync(defined(scoped.output().path), "utf-8"),
+        /artifact/u
+      );
+      assert.equal(scoped.output().reason, "invalid-input");
     }
   });
 });

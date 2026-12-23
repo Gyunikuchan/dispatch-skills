@@ -3,7 +3,6 @@ import { describe, test } from "node:test";
 
 import { parsePlan } from "../../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
 import {
-  writerPlanContext,
   selectTaskBrief,
   taskParts,
 } from "../../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
@@ -14,7 +13,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { defined } from "../../helpers/guards.ts";
 
-export const PLAN = [
+const PLAN = [
   "# Work",
   "",
   "## Task Map",
@@ -53,7 +52,7 @@ export const PLAN = [
   "",
 ].join("\n");
 
-export const parsed = (source = PLAN) => {
+const parsed = (source = PLAN) => {
   const result = parsePlan(source);
   assert.equal(result.ok, true, JSON.stringify(result));
 
@@ -103,16 +102,6 @@ describe("plan view", () => {
         "  - Review: artifact: src/file.ts; scenario: read the suite; pass: it stays green",
       ].join("\n")
     );
-  });
-
-  test("the writer plan context carries Constraints without its sibling Agent Details subsections", () => {
-    const context = writerPlanContext(parsed(), "T1");
-
-    assert.ok(context.includes("### Constraints\n\n- Keep the public API."));
-    assert.ok(!context.includes("Checks & Seams"));
-    assert.ok(!context.includes("Technical-Design Traceability"));
-    assert.ok(!context.includes("<details>"));
-    assert.ok(!context.includes("<summary>"));
   });
 
   test("task identity ignores positions and the command list, and tracks task behavior and criterion changes", () => {

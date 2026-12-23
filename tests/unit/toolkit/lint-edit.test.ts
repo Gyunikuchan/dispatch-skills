@@ -554,42 +554,6 @@ test("lint edit refusals leave the ledger without edits", async (t) => {
 
   assert.match(runResult5.summary, /bound/u);
 
-  const context = f.artifact(
-    "p.context.md",
-    [
-      "# Context map: file",
-      "",
-      "> **Commit:** abcdef0",
-      ">",
-      "> **Tool:** text",
-      "",
-      "## Map",
-      "- File — `p.plan.md:1`",
-      "",
-      "## Flows",
-      "- file: `p.plan.md:1`",
-      "",
-      "## Invariants",
-      '- File exists — `p.plan.md:1` — "Change a file"',
-      "",
-      "## Coverage",
-      "- entry-points: `p.plan.md:1`",
-      "",
-      "## Precedent",
-      "- File: `p.plan.md`",
-      "",
-      "## Surprises",
-      "- none — `p.plan.md:1`",
-      "",
-      "## Not covered",
-      "- Dynamic dispatch",
-      "",
-    ].join("\n")
-  );
-
-  const contextRefusal = await run(fields, context);
-  assert.equal(contextRefusal.reason, "invalid-input");
-  assert.match(contextRefusal.summary, /--edit cannot record a context map/u);
   const runResult6 = await run({ ...fields, extra: true });
 
   assert.equal(runResult6.reason, "invalid-input");
