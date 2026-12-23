@@ -9,24 +9,19 @@ import {
   writeBrief,
   templatesDir,
 } from "./brief-shared.ts";
-import {
-  incompatibleIncrements,
-  incrementRequirements,
-  parseDesign,
-} from "./domain/design.ts";
+import { incrementRequirements } from "./domain/design.ts";
 import { incrementKeyPrefix } from "./domain/ids.ts";
 import {
-  designApprovalCurrent,
   latestDesignApproval,
   planApprovalSkipped,
   recordedLevel,
 } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
-import { incrementStates } from "./increments.ts";
-import { currentSnapshot, foldLedger } from "./ledger.ts";
+import { designGates, incrementBoard } from "./increments.ts";
+import { foldLedger } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
 import { capSummary, summaryWithItems, ToolError } from "./output.ts";
-import { binding, rowsOf } from "./records.ts";
+import { rowsOf } from "./records.ts";
 import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
 
 /** Hosts whose child orchestrator inherits the parent's model and effort, so the brief needs no `--parent-model-effort`. */
@@ -58,17 +53,19 @@ const isReadableFile = (file: string) => {
 const incrementBriefSource = (ctx: HandlerContext, id: string) => {
   const { repositoryRoot } = ctx.manifest;
   const fold = foldLedger(ctx.session);
-  const bound = binding(fold);
-  const designFile = bound?.design;
-  const { hashes, bytes } = currentSnapshot(repositoryRoot, bound);
 
-  const parsed =
-    typeof bytes.design === "string" ? parseDesign(bytes.design) : null;
+  const { bound, hashes, parsed, approved } = designGates(
+    fold,
+    repositoryRoot,
+    ctx.phases["plan-review"]
+  );
+
+  const designFile = bound?.design;
 
   if (
     bound === undefined ||
     designFile === undefined ||
-    typeof bytes.spec !== "string" ||
+    typeof hashes.spec !== "string" ||
     parsed === null ||
     !parsed.ok
   ) {
@@ -81,14 +78,7 @@ const incrementBriefSource = (ctx: HandlerContext, id: string) => {
 
   const { design } = parsed;
 
-  if (
-    !designApprovalCurrent(
-      fold,
-      hashes.spec,
-      hashes.design,
-      ctx.phases["plan-review"]
-    )
-  ) {
+  if (!approved) {
     throw new ToolError(
       1,
       "design-approval-pending",
@@ -118,25 +108,8 @@ const incrementBriefSource = (ctx: HandlerContext, id: string) => {
     );
   }
 
-  const states = incrementStates(design, fold, repositoryRoot);
-
-  const clashes = incompatibleIncrements(
-    design,
-    id,
-    design.increments
-      .map((item) => item.id)
-      .filter((other) =>
-        ["seeded", "launched"].includes(states.get(other) ?? "")
-      )
-  );
-
-  if (clashes.length > 0) {
-    throw new ToolError(
-      1,
-      "increment-unsafe",
-      `${id} is unsafe beside ${clashes.join(", ")}; rerun status show --resume after they complete or block`
-    );
-  }
+  const board = incrementBoard(design, fold, repositoryRoot);
+  board.refuseClash(id);
 
   return {
     fold,
@@ -145,7 +118,7 @@ const incrementBriefSource = (ctx: HandlerContext, id: string) => {
     design,
     row,
     seeded,
-    states,
+    completed: board.inState("completed"),
     hashes,
   };
 };
@@ -171,18 +144,18 @@ const designContextMaps = (
 
 /** The walkthrough of each other completed increment, as brief text; an unreadable file refuses. */
 const priorWalkthroughs = (
-  { fold, design, states }: IncrementBriefSource,
+  { fold, completed }: IncrementBriefSource,
   id: string,
   repositoryRoot: string
 ) => {
   const lines: string[] = [];
 
-  for (const item of design.increments) {
+  for (const other of completed) {
     const done =
-      item.id === id || states.get(item.id) !== "completed"
+      other === id
         ? undefined
         : rowsOf(fold, "increment", "completed").findLast(
-            (row) => row.data.increment === item.id
+            (row) => row.data.increment === other
           );
 
     if (done !== undefined) {
@@ -192,11 +165,11 @@ const priorWalkthroughs = (
         throw new ToolError(
           1,
           "invalid-input",
-          `The walkthrough ${file} of ${item.id} is unreadable`
+          `The walkthrough ${file} of ${other} is unreadable`
         );
       }
 
-      lines.push(`\`${file}\` (${item.id})`);
+      lines.push(`\`${file}\` (${other})`);
     }
   }
 

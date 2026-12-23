@@ -16,7 +16,6 @@ import { containedSessionPath } from "./contained-path.ts";
 import { deliveryReadiness } from "./delivery-gates.ts";
 import type { DeliveryBlock } from "./delivery-gates.ts";
 import { diagnosticsOn } from "./diagnostics-capture.ts";
-import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
 import {
   ceilingIdPrefix,
   INTEGRATION_REVIEW as REVIEW,
@@ -61,15 +60,13 @@ import type { OwedRound } from "./fix-review-lite.ts";
 import {
   approvalChain,
   codeReviewOwed,
-  confirmGate,
-  designApprovalCurrent,
   gate,
   levelGate,
   recordedLevel,
 } from "./gates.ts";
 import { gitOk, treeOf, testedTree } from "./git.ts";
 import type { CliDeps, HandlerContext, SessionScope } from "./handler.ts";
-import { incrementStates } from "./increments.ts";
+import { designGates, incrementBoard } from "./increments.ts";
 import type { IncrementState } from "./increments.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import {
@@ -104,7 +101,7 @@ import {
   openEscalations,
   rowsOf,
 } from "./records.ts";
-import type { BoundPaths, Fold, LedgerRecord } from "./records.ts";
+import type { Fold, LedgerRecord } from "./records.ts";
 import { captureReviewTarget } from "./review-capture.ts";
 import {
   entriesOrEmpty,
@@ -915,17 +912,14 @@ const incrementEntry = (
 };
 
 /** Reason and per-increment entries of a design session that no plan binds. */
-const designResume = (
-  ctx: SessionScope,
-  fold: Fold,
-  bound: BoundPaths
-): DesignView => {
+const designResume = (ctx: SessionScope, fold: Fold): DesignView => {
   const { manifest } = ctx;
-  const { repositoryRoot } = manifest;
-  const { hashes, bytes } = currentSnapshot(repositoryRoot, bound);
 
-  const parsed =
-    typeof bytes.design === "string" ? parseDesign(bytes.design) : null;
+  const { hashes, parsed, confirmed, approved } = designGates(
+    fold,
+    manifest.repositoryRoot,
+    ctx.phases["plan-review"]
+  );
 
   if (parsed === null) {
     return designBlock("state-unreadable", "the bound design is unreadable");
@@ -935,18 +929,11 @@ const designResume = (
     return designBlock("state-unreadable", defectEvidence(parsed.defects));
   }
 
-  if (!confirmGate(fold, hashes.spec).allowed) {
+  if (!confirmed) {
     return designBlock("spec-confirm-pending");
   }
 
-  if (
-    !designApprovalCurrent(
-      fold,
-      hashes.spec,
-      hashes.design,
-      ctx.phases["plan-review"]
-    )
-  ) {
+  if (!approved) {
     return designReview(
       ctx,
       fold,
@@ -957,41 +944,33 @@ const designResume = (
   }
 
   const { design } = parsed;
-  const states = incrementStates(design, fold, repositoryRoot);
   const ids = design.increments.map((row) => row.id);
 
-  const inState = (...wanted: IncrementState[]) =>
-    ids.filter((id) => wanted.includes(states.get(id) ?? "waiting"));
+  const { stateOf, inState, clashes } = incrementBoard(
+    design,
+    fold,
+    manifest.repositoryRoot
+  );
 
-  const active = inState("seeded", "launched");
   const admitted: string[] = [];
   const blockedBy = new Map<string, string[]>();
 
   for (const id of [...inState("missing"), ...inState("ready")]) {
-    const clashes = incompatibleIncrements(design, id, [
-      ...active,
-      ...admitted,
-    ]);
+    const beside = clashes(id, admitted);
 
-    if (clashes.length > 0) {
-      blockedBy.set(id, clashes);
+    if (beside.length > 0) {
+      blockedBy.set(id, beside);
     } else {
       admitted.push(id);
     }
   }
 
   const increments = ids.flatMap((id) =>
-    incrementEntry(
-      id,
-      states.get(id) ?? "waiting",
-      fold,
-      blockedBy.get(id),
-      manifest.host
-    )
+    incrementEntry(id, stateOf(id), fold, blockedBy.get(id), manifest.host)
   );
 
   const reseedable = (state: IncrementState) =>
-    admitted.some((id) => states.get(id) === state);
+    admitted.some((id) => stateOf(id) === state);
 
   // An unlaunched seeded brief comes before `ready` work, and `ready` work before the wait on a launched child, so a long-running increment never starves parallel work.
   if (reseedable("missing")) {
@@ -1503,7 +1482,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
           const { reason, ...rest } = await completedDesign(
             ctx,
             fold,
-            designResume(ctx, fold, bound)
+            designResume(ctx, fold)
           );
 
           // The gates that hold the spec or the design come first; the owed check and the review of an accepted batch precede design approval and the increments.

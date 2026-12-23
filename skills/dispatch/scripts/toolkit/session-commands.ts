@@ -43,20 +43,14 @@ import { captureController } from "./controller-capture.ts";
 import { diagnosticsOn, observeTool } from "./diagnostics-capture.ts";
 import { renderDispatchRules } from "./dispatch-rules.ts";
 import { doctorFault, doctorReport } from "./doctor.ts";
-import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
 import { stableValue } from "./domain/stable-value.ts";
-import {
-  confirmGate,
-  designApprovalCurrent,
-  editsFrom,
-  levelGate,
-} from "./gates.ts";
+import { confirmGate, editsFrom, levelGate } from "./gates.ts";
 import type { CliDeps, HandlerContext, Phases } from "./handler.ts";
 import { sessionInitHint } from "./hints.ts";
 import { configRootOf, loadPhases } from "./host-config.ts";
-import { incrementStates } from "./increments.ts";
+import { designGates, incrementBoard } from "./increments.ts";
 import { appendRecords, stampRecords } from "./ledger-append.ts";
-import { currentSnapshot, foldLedger } from "./ledger.ts";
+import { foldLedger } from "./ledger.ts";
 import { ToolError, toolFailure } from "./output.ts";
 import { bindPaths, isPhase, latest } from "./records.ts";
 import type { Hashes, RecordInput } from "./records.ts";
@@ -150,12 +144,13 @@ const readSeedSource = (
     );
   }
 
-  const { hashes, bytes } = currentSnapshot(
+  const { hashes, parsed, confirmed, approved } = designGates(
+    fold,
     designManifest.repositoryRoot,
-    bind.data
+    phases["plan-review"]
   );
 
-  if (confirm?.by !== "user" || !confirmGate(fold, hashes.spec).allowed) {
+  if (confirm?.by !== "user" || !confirmed) {
     throw new ToolError(
       1,
       "usage",
@@ -163,23 +158,13 @@ const readSeedSource = (
     );
   }
 
-  if (
-    !designApprovalCurrent(
-      fold,
-      hashes.spec,
-      hashes.design,
-      phases["plan-review"]
-    )
-  ) {
+  if (!approved) {
     throw new ToolError(
       1,
       "design-approval-pending",
       "the design session holds no current design approval"
     );
   }
-
-  const parsed =
-    typeof bytes.design === "string" ? parseDesign(bytes.design) : null;
 
   const admit = (increment: string) => {
     const row =
@@ -195,14 +180,14 @@ const readSeedSource = (
       );
     }
 
-    const states = incrementStates(
+    const board = incrementBoard(
       parsed.design,
       fold,
       designManifest.repositoryRoot
     );
 
     const notCompleted = row.prerequisites.filter(
-      (id) => states.get(id) !== "completed"
+      (id) => board.stateOf(id) !== "completed"
     );
 
     if (notCompleted.length > 0) {
@@ -213,19 +198,7 @@ const readSeedSource = (
       );
     }
 
-    const active = parsed.design.increments
-      .map((item) => item.id)
-      .filter((id) => ["seeded", "launched"].includes(states.get(id) ?? ""));
-
-    const clashes = incompatibleIncrements(parsed.design, increment, active);
-
-    if (clashes.length > 0) {
-      throw new ToolError(
-        1,
-        "increment-unsafe",
-        `${increment} is unsafe beside ${clashes.join(", ")}; rerun status show --resume after they complete or block`
-      );
-    }
+    board.refuseClash(increment);
   };
 
   const seeds: RecordInput[] = [
