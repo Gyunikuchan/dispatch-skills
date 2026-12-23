@@ -150,7 +150,7 @@ const captureSpanOf = (
 };
 
 /** The rendering host's context; `envOnly` reads only the rendering host's session and adds no unread records. */
-export interface HostRenderContext {
+interface HostRenderContext {
   manifest: HandlerContext["manifest"];
   deps: HostPorts;
   envOnly?: true;
@@ -494,7 +494,7 @@ const windowsOf = (runs: readonly RunRead[]) =>
   runs.flatMap(({ hostLog }) => hostLog.map(({ window }) => window));
 
 /** A written report: its path, and the JSON warning when the report was written but its JSON was not. */
-export interface DiagnosticsWritten {
+interface DiagnosticsWritten {
   path: string;
   jsonWarning?: string;
 }
@@ -507,14 +507,10 @@ const jsonWarningOf = (error: unknown) => {
   return `diagnostics.json not written (${named ? code : "error"})`;
 };
 
-const isRunList = (
-  facts: RunFacts | readonly RunFacts[]
-): facts is readonly RunFacts[] => Array.isArray(facts);
-
 /** Writes the report and its JSON from one render: removes the earlier JSON, writes the report, then writes the JSON. */
 export const writeDiagnosticsPair = (
   session: string,
-  facts: RunFacts | readonly RunFacts[],
+  runs: readonly RunFacts[],
   pricer?: Pricer
 ): DiagnosticsWritten => {
   const output = path.join(session, "diagnostics.md");
@@ -522,10 +518,7 @@ export const writeDiagnosticsPair = (
 
   fs.rmSync(json, { force: true });
 
-  const rendered = renderDiagnostics(
-    isRunList(facts) ? facts : [facts],
-    pricer
-  );
+  const rendered = renderDiagnostics(runs, pricer);
 
   writeAtomic(output, rendered.text);
 

@@ -936,7 +936,7 @@ test("Matched comparisons disclose cost scope and basis", async () => {
     const report = fs.readFileSync(
       writeDiagnosticsPair(
         qualified,
-        sessionFacts(qualified, foldLedger(qualified), "measured"),
+        [sessionFacts(qualified, foldLedger(qualified), "measured")],
         resolvePricing(table, undefined)
       ).path,
       "utf-8"
@@ -1358,7 +1358,7 @@ test("comparison and report reject the same malformed host model attribution", (
     });
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(session, run, resolvePricing(PRICING, undefined))
+      writeDiagnosticsPair(session, [run], resolvePricing(PRICING, undefined))
         .path,
       "utf-8"
     );

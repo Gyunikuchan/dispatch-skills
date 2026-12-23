@@ -83,13 +83,15 @@ import {
   responseEvidence,
 } from "./response-rows.ts";
 import { plural } from "./sanitize.ts";
-import { billedTokens, sum } from "./usage-math.ts";
+import { sum } from "./usage-math.ts";
 import {
-  agentOf,
   cacheHitOf,
   computeShares,
+  costBasisOf,
   costsOf,
   groupDispatchRole,
+  roleLabelOf,
+  runPrefixOf,
   turnRowsOf,
   unitGroupsOf,
   usageCountsOf,
@@ -162,7 +164,7 @@ const effectiveDayText = (days: readonly (string | null)[]) => {
 };
 
 /** What the five reconciliation checks compare; each `expected` pair holds two numbers that independent sources must agree on. */
-export interface ReconcileInput {
+interface ReconcileInput {
   usageCountedOnce: number;
   /** Cents: the printed driver rows plus the remainder, and the run's priced total. */
   driverCents: readonly [number, number];
@@ -242,6 +244,17 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       (c) => c.run === idx + 1
     );
 
+    const agents = agentRows.filter((a) => a.run === idx + 1);
+    const prefix = runPrefixOf(idx, runs.length);
+
+    const agentOf = (own: readonly Unit[]) => {
+      const labels = new Set(own.map((u) => u.agent));
+
+      return labels.size === 1
+        ? agents.find((a) => labels.has(`${prefix}${a.id}`))?.id
+        : undefined;
+    };
+
     return {
       total,
       groups: unitGroupsOf(units)
@@ -253,10 +266,10 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
           model: g.model,
           effort: g.effort,
           dispatchRole: groupDispatchRole(g.units),
-          ...agentOf(g.units),
+          agent: agentOf(g.units),
           cost: sumCost(costsOf(g.units)),
         })),
-      agents: agentRows.filter((a) => a.run === idx + 1),
+      agents,
       ...rebuildContextOf(units),
       ...(pastCap && {
         pastCap: {
@@ -358,9 +371,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     const rPartial = roleGap(role);
 
     return {
-      cost: meta.cost,
-      tokens: meta.tokens ?? 0,
-      hasUsage: meta.tokens !== null,
+      ...meta.basis,
       counts: {
         cacheHit: cacheHitOf(rUnits, rPartial),
         userTurns: role === "host" ? userTurnsTotal : NOT_APPLICABLE_COUNT,
@@ -436,12 +447,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     const hostStage = STAGE_ORDER.find((candidate) => candidate === stage);
     const tRows = allTurnRows.filter((r) => r.stage === stage);
     const sUnits = allUnits.filter((u) => u.stage === stage);
-    const obs = tRows.filter((r) => r.usage);
-
-    const tokens = obs.reduce(
-      (n, r) => n + billedTokens(defined(r.usage), r.reasoningInOutput),
-      0
-    );
 
     const userTurns =
       stage === DASH
@@ -462,9 +467,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     );
 
     return {
-      cost: sumCost(costsOf(tRows)),
-      tokens,
-      hasUsage: obs.length > 0,
+      ...costBasisOf(tRows),
       counts: {
         cacheHit: cacheHitOf(sUnits, stPartial),
         userTurns,
@@ -491,13 +494,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       return [];
     }
 
-    const observed = tUnits.filter((u) => u.usage);
-
-    const tokens = observed.reduce(
-      (n, u) => n + billedTokens(defined(u.usage), u.reasoningInOutput),
-      0
-    );
-
     const { coverage, gaps, reasons } = groupCoverageOf(
       tUnits,
       gapRole === undefined ? [] : [gapRole]
@@ -505,9 +501,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
 
     return [
       {
-        cost: sumCost(costsOf(tUnits)),
-        tokens,
-        hasUsage: observed.length > 0,
+        ...costBasisOf(tUnits),
         counts: {
           cacheHit: cacheHitOf(tUnits, tierGaps > 0),
           userTurns: tier === "host" ? userTurnsTotal : NOT_APPLICABLE_COUNT,
@@ -517,11 +511,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
           tier,
           label: TIER_LABELS[tier],
           roles: [
-            ...new Set(
-              [...tRows, ...tUnits].map((r) =>
-                r.role === "host" ? "host" : (r.dispatchRole ?? "unknown")
-              )
-            ),
+            ...new Set([...tRows, ...tUnits].map(roleLabelOf)),
           ].toSorted(),
           coverage,
           limited: tRows.some((r) => r.limited === true),
@@ -783,11 +773,17 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   };
 };
 
+/** What a compacted report prints: the appendix or not, the best `keep` findings, and the rows that each folded table keeps. */
+export interface Shown {
+  appendixPrinted: boolean;
+  keep: number;
+  fold: Fold;
+}
+
 /** The JSON model of a compacted report: the rows the text keeps, with each fold's omitted rows counted. */
 export const reportModel = (
   data: ReturnType<typeof reportData>,
-  shown: { appendixPrinted: boolean; keep: number },
-  fold: Fold
+  { appendixPrinted, keep, fold }: Shown
 ): ReportModel => {
   const { runs, findings, sections, drivers, counts } = data;
 
@@ -800,7 +796,7 @@ export const reportModel = (
     )
   );
 
-  const keptCauses = findings.slice(0, shown.keep).flatMap((f) => f.causes);
+  const keptCauses = findings.slice(0, keep).flatMap((f) => f.causes);
 
   const keptAgents = new Set(
     sections.responseAgentRows
@@ -844,12 +840,12 @@ export const reportModel = (
         ...f,
         sources: printedSourcesOf(
           f.sources,
-          shown.appendixPrinted,
+          appendixPrinted,
           fold.responses !== 0
         ),
       })
     ),
-    invocations: shown.appendixPrinted ? invocationRowsOf(runs) : [],
+    invocations: appendixPrinted ? invocationRowsOf(runs) : [],
     omitted: {
       ...sections.omitted,
       hosts: data.hostCut.omitted,

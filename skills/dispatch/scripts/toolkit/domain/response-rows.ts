@@ -36,7 +36,7 @@ import {
   cacheHitOf,
   groupDispatchRole,
   hostStageOfPhase,
-  priceUnitFor,
+  priceUnit,
   runPrefixOf,
   tokensOf,
   unitTurnsOf,
@@ -252,33 +252,21 @@ export const groupResponseRows = (
   rows: readonly ResponseEvidence[],
   agentDetail: boolean
 ) => {
-  const groups = new Map<string, ResponseEvidence[]>();
+  const agentOf = (entry: ResponseEvidence) =>
+    agentDetail ? (entry.agent ?? UNNAMED_AGENT) : undefined;
 
-  for (const entry of rows) {
-    const key = [
-      entry.stage,
-      entry.role,
-      entry.basis,
-      agentDetail ? (entry.agent ?? UNNAMED_AGENT) : "",
-    ].join("|");
+  const groups = Map.groupBy(rows, (entry) =>
+    [entry.stage, entry.role, entry.basis, agentOf(entry)].join("|")
+  );
 
-    const group = groups.get(key);
-
-    if (group) {
-      group.push(entry);
-    } else {
-      groups.set(key, [entry]);
-    }
-  }
-
-  return [...groups.entries()].map(([key, entries]) => {
-    const [stage = "", role = "", basis = "", agent] = key.split("|");
+  return [...groups.values()].map((entries) => {
+    const first = defined(entries[0]);
 
     return {
-      stage,
-      role,
-      basis,
-      ...opt("agent", agent === undefined || agent === "" ? undefined : agent),
+      stage: first.stage,
+      role: first.role,
+      basis: first.basis,
+      ...opt("agent", agentOf(first)),
       entries,
     };
   });
@@ -291,11 +279,10 @@ const entriesCostOf = (
 ) =>
   sumCostIfAll(
     entries.map((entry) =>
-      pricer === undefined || entry.coverage !== "complete"
-        ? undefined
-        : sumCostIfAll(
+      entry.coverage === "complete"
+        ? sumCostIfAll(
             Object.entries(entry.models ?? {}).map(([model, usage]) =>
-              priceUnitFor(
+              priceUnit(
                 pricer,
                 model,
                 usage,
@@ -304,6 +291,7 @@ const entriesCostOf = (
               )
             )
           )
+        : undefined
     )
   );
 

@@ -225,7 +225,7 @@ const rowLabels = (facts: RunFacts) =>
   defined(facts.reviewYield).rows.map(rowLabel).toSorted();
 
 const reportOf = (session: string, facts: RunFacts) =>
-  fs.readFileSync(writeDiagnosticsPair(session, facts).path, "utf-8");
+  fs.readFileSync(writeDiagnosticsPair(session, [facts]).path, "utf-8");
 
 const done = (slot: string, platform: string, model: string, body = "ok") => ({
   slot,
@@ -1088,7 +1088,7 @@ test("token table groups by effort and persists reasoning tokens", () => {
     );
 
     const table = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 
@@ -1186,7 +1186,7 @@ test("Claude per model reasoning survives the observer capture", async () => {
     });
 
     const table = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 

@@ -26,6 +26,7 @@ import type {
   GroundingRowValues,
   PastCapRowValues,
   PhaseRowValues,
+  ReviewChoiceRowValues,
   ReviewHealthValues,
   ReviewRoundRowValues,
   ReviewYieldRowValues,
@@ -67,7 +68,7 @@ import {
   unitGroupsOf,
   unitSamples,
 } from "./usage-units.ts";
-import type { Unit, unitGroupOf } from "./usage-units.ts";
+import type { Unit } from "./usage-units.ts";
 
 const addSeverities = (total: SeverityCounts, counts: SeverityCounts) => {
   total.MUST += counts.MUST;
@@ -183,7 +184,7 @@ const costPerAcceptedValueOf = (
 };
 
 /** A usage group of the stage token table; a merged row carries its own coverage text. */
-const tokenRowOf = (g: ReturnType<typeof unitGroupOf>) => ({
+const tokenRowOf = (g: ReturnType<typeof unitGroupsOf>[number]) => ({
   ...g,
   samples: unitSamples(g.units),
   measured: g.units.filter((u) => u.usage).length,
@@ -701,20 +702,8 @@ export const sectionsOf = (
   const pastCapRows: PastCapRowValues[] = [];
   const reviewKeys = new Set<string>();
 
-  const roundEntries: {
-    run: number;
-    review: string;
-    round: number;
-    totalRounds: number;
-    wallMs: number | undefined;
-    lowerBound: boolean;
-    hostTurns?: number;
-    reviewerTurns?: number;
-    reviewerTurnsUnmeasured?: number;
-    accepted?: number;
-    rejected?: number;
-    recurring?: number;
-  }[] = [];
+  const roundRows: ReviewRoundRowValues[] = [];
+  const roundWorkloads: (RoundWorkload | undefined)[] = [];
 
   for (const [runIndex, run] of runs.entries()) {
     for (const {
@@ -755,19 +744,19 @@ export const sectionsOf = (
         const tm = tList.find((t) => t.round === rn);
         const span = tm && roundSpanOf(tm);
 
-        roundEntries.push({
+        roundWorkloads.push(wl);
+        roundRows.push({
           run: runIndex + 1,
           review,
           round: rn,
           totalRounds,
-          wallMs: span?.wallMs,
+          wallMs: countOf([span?.wallMs]),
           lowerBound: span?.lowerBound ?? false,
-          ...opt("hostTurns", wl?.hostTurns),
-          ...opt("reviewerTurns", wl?.reviewerTurns),
-          ...opt("reviewerTurnsUnmeasured", wl?.reviewerTurnsUnmeasured),
-          ...opt("accepted", rev?.accepted),
-          ...opt("rejected", rev?.rejected),
-          ...opt("recurring", rev?.recurring),
+          hostTurns: countOf([wl?.hostTurns]),
+          reviewerTurns: reviewerCountOf([wl ?? {}]),
+          accepted: countOf([rev?.accepted]),
+          rejected: countOf([rev?.rejected]),
+          recurring: countOf([rev?.recurring]),
         });
       }
     }
@@ -778,7 +767,7 @@ export const sectionsOf = (
   // Fix choices and Step-backs lines interleave in print order; each kind keeps its own line cap.
   const choiceLines = runs.flatMap((run, runIndex) =>
     (run.reviewChoices ?? []).flatMap((choice) => {
-      const review = reviewLabel(run, choice.phase);
+      const at = { run: runIndex + 1, review: reviewLabel(run, choice.phase) };
 
       const steps = capList(
         choice.stepBacks.map((s) => ({ round: s.round, outcome: s.outcome })),
@@ -790,13 +779,9 @@ export const sectionsOf = (
           ? [
               {
                 kind: "fix" as const,
-                row: {
-                  kind: "fix" as const,
-                  run: runIndex + 1,
-                  review,
-                  proposed: choice.proposed,
-                  alternative: choice.alternative,
-                },
+                ...at,
+                proposed: choice.proposed,
+                alternative: choice.alternative,
               },
             ]
           : []),
@@ -804,13 +789,9 @@ export const sectionsOf = (
           ? [
               {
                 kind: "step-backs" as const,
-                row: {
-                  kind: "step-backs" as const,
-                  run: runIndex + 1,
-                  review,
-                  steps: steps.kept,
-                  omittedEntries: steps.omitted,
-                },
+                ...at,
+                steps: steps.kept,
+                omittedEntries: steps.omitted,
               },
             ]
           : []),
@@ -828,29 +809,17 @@ export const sectionsOf = (
     LIST_CAPS.stepBackLines
   );
 
-  // Line objects are compared by identity: each kept line is one object of `choiceLines`.
-  const keptChoices = new Set([...fixCut.kept, ...stepBackCut.kept]);
-
-  const roundRows = roundEntries.map((e): ReviewRoundRowValues => ({
-    run: e.run,
-    review: e.review,
-    round: e.round,
-    totalRounds: e.totalRounds,
-    wallMs: countOf([e.wallMs]),
-    lowerBound: e.lowerBound,
-    hostTurns: countOf([e.hostTurns]),
-    reviewerTurns: reviewerCountOf([e]),
-    accepted: countOf([e.accepted]),
-    rejected: countOf([e.rejected]),
-    recurring: countOf([e.recurring]),
-  }));
+  const keptChoices = new Set<ReviewChoiceRowValues>([
+    ...fixCut.kept,
+    ...stepBackCut.kept,
+  ]);
 
   // The header counts of the Review health section, shared by its text and its JSON.
   const reviewHeader = {
     reviews: reviewKeys.size,
-    rounds: roundEntries.length,
-    hostTurns: countOf(roundEntries.map((e) => e.hostTurns)),
-    reviewerTurns: reviewerCountOf(roundEntries),
+    rounds: roundRows.length,
+    hostTurns: countOf(roundWorkloads.map((w) => w?.hostTurns)),
+    reviewerTurns: reviewerCountOf(roundWorkloads.map((w) => w ?? {})),
   };
 
   const groundingCut = capList(grounding, LIST_CAPS.groundingRows);
@@ -874,9 +843,7 @@ export const sectionsOf = (
       yields: yieldEntries.slice(0, fold.yield).map((y) => y.value),
       yieldTotal,
       pastCap: pastCapCut.kept,
-      choices: choiceLines.flatMap((line) =>
-        keptChoices.has(line) ? [line.row] : []
-      ),
+      choices: choiceLines.filter((line) => keptChoices.has(line)),
     }),
     groundingValues: groundingCut.kept,
     platformValues: (fold: Fold): TokenPlatformRowValues[] =>

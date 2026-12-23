@@ -117,7 +117,7 @@ export interface AgentRow {
 }
 
 /** The count each list cap omitted from the printed text; `0` when the text prints the whole list. */
-export interface ListOmitted {
+interface ListOmitted {
   groundingRows: number;
   roundsPastCapLines: number;
   fixChoiceLines: number;
@@ -161,7 +161,7 @@ export interface RoleCoverageValues {
   sources: Record<string, number> | { state: "notApplicable" };
 }
 
-export interface RoleRowValues extends TurnRowValues {
+interface RoleRowValues extends TurnRowValues {
   role: string;
   label: string;
   coverage: RoleCoverageValues;
@@ -169,7 +169,7 @@ export interface RoleRowValues extends TurnRowValues {
   limited: boolean;
 }
 
-export interface StageRowValues extends TurnRowValues {
+interface StageRowValues extends TurnRowValues {
   stage: string;
   coverage: RoleCoverageValues;
   limited: boolean;
@@ -401,7 +401,7 @@ export interface ReviewHealthValues {
 }
 
 /** One row of the tier table: the Role table's cells over the roles of one tier. `roles` are the sorted dispatch roles in the tier. */
-export interface TierRowValues extends TurnRowValues {
+interface TierRowValues extends TurnRowValues {
   tier: DispatchTier;
   label: string;
   roles: string[];
@@ -409,7 +409,7 @@ export interface TierRowValues extends TurnRowValues {
   limited: boolean;
 }
 
-export interface RateBasisValues {
+interface RateBasisValues {
   tableAsOf: TextValue;
   effectiveDay: TextValue;
   originCounts: { shipped: number; override: number };
@@ -447,7 +447,7 @@ export interface GroundingRowValues {
 }
 
 /** The token classes of one platform or stage row; `costNotes` are the Cost cell's notes. */
-export interface TokenClassValues {
+interface TokenClassValues {
   input: CountValue;
   cacheRead: CountValue;
   cacheWrite: CountValue;
@@ -489,7 +489,7 @@ export interface PhaseRowValues {
   cost: CostValue;
 }
 
-export interface RecoveryCauseValues {
+interface RecoveryCauseValues {
   count: number;
   cost: CostValue;
   partial: boolean;

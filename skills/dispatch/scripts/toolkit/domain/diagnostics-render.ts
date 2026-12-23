@@ -6,6 +6,7 @@ import { knownSourceNotes, rateNotes, basesOf } from "./cost-coverage.ts";
 import type { costDriversOf } from "./cost-drivers.ts";
 import type { SeverityCounts, RunFacts } from "./diagnostics-facts.ts";
 import { reportData, reportModel } from "./diagnostics-model.ts";
+import type { Shown } from "./diagnostics-model.ts";
 import {
   CATEGORIES,
   DIAGNOSTIC_LIMITS,
@@ -395,8 +396,8 @@ const costDriverLines = (
         ),
         listText(g.stages.map((s) => `${s.stage} ${shareText(s.share)}`)),
         costText(g.cost),
-        shareBar(shareValueOf(drivers.shares[idx] ?? null)),
-        shareText(drivers.cumulative[idx] ?? null),
+        shareBar(shareValueOf(g.share)),
+        shareText(g.cumulative),
         ...(["input", "cacheWrite", "cacheRead", "output"] as const).map(
           (key) => {
             const part = g.cost.priced ? g.cost.parts?.[key] : undefined;
@@ -587,17 +588,8 @@ const responseColumns = [
 ];
 
 /** A yield runtime cell: the summed span, `≥` when a launch has no span, `—` when none has, `n/a` on a tool row. */
-const runtimeText = (value: CountValue) => {
-  if (value.state === "exact") {
-    return formatDuration(value.value);
-  }
-
-  if (value.state === "lowerBound") {
-    return `≥${formatDuration(value.value)}`;
-  }
-
-  return value.state === "unavailable" ? DASH : NA;
-};
+const runtimeText = (value: CountValue) =>
+  value.state === "notApplicable" ? NA : spanText(value);
 
 const raisedText = ({ MUST, SHOULD, CONSIDER }: SeverityCounts) =>
   `${MUST + SHOULD + CONSIDER} (${MUST}/${SHOULD}/${CONSIDER})`;
@@ -1549,10 +1541,10 @@ export const renderDiagnostics = (
   const tail = appendix(runs);
   const { counts } = data;
 
-  const assemble = (withAppendix: boolean, keep: number, fold: Fold = {}) =>
+  const assemble = ({ appendixPrinted, keep, fold }: Shown) =>
     [
       ...leadHead,
-      ...leadTail(fold, keep, withAppendix),
+      ...leadTail(fold, keep, appendixPrinted),
       ...sections.reviewHealth(fold),
       ...sections.groundingLines(),
       ...glossaryLines,
@@ -1564,28 +1556,28 @@ export const renderDiagnostics = (
         counts.accounting,
         fold.accounting
       ),
-      ...(withAppendix
+      ...(appendixPrinted
         ? tail
         : folded("Invocations, provenance, and configuration", [
             "Omitted at the report size limit.",
           ])),
     ].join("\n");
 
-  // The printed state of the text: whether the appendix prints and how many findings it keeps; the model holds the same.
-  let shown = { appendixPrinted: true, keep: findings.length };
-  let text = assemble(true, findings.length);
+  let shown: Shown = { appendixPrinted: true, keep: findings.length, fold: {} };
+  let text = assemble(shown);
+
+  const show = (next: Partial<Shown>) => {
+    shown = { ...shown, ...next };
+    text = assemble(shown);
+  };
 
   if (!fits(text)) {
-    shown = { appendixPrinted: false, keep: findings.length };
-    text = assemble(false, findings.length);
+    show({ appendixPrinted: false });
   }
 
   for (let keep = findings.length - 1; !fits(text) && keep >= 0; keep -= 1) {
-    shown = { appendixPrinted: false, keep };
-    text = assemble(false, keep);
+    show({ keep });
   }
-
-  const fold: Fold = {};
 
   for (const table of FOLD_ORDER) {
     if (fits(text)) {
@@ -1596,22 +1588,28 @@ export const renderDiagnostics = (
       continue;
     }
 
-    const render = (n: number) => assemble(false, 0, { ...fold, [table]: n });
+    const before = shown;
+
+    const foldTo = (n: number): Shown => ({
+      ...before,
+      fold: { ...before.fold, [table]: n },
+    });
+
+    const fitsAt = (n: number) => fits(assemble(foldTo(n)));
+
     let lo = 0;
 
-    for (let hi = fits(render(0)) ? counts[table] - 1 : 0; lo < hi;) {
+    for (let hi = fitsAt(0) ? counts[table] - 1 : 0; lo < hi;) {
       const mid = Math.floor((lo + hi + 1) / 2);
 
-      if (fits(render(mid))) {
+      if (fitsAt(mid)) {
         lo = mid;
       } else {
         hi = mid - 1;
       }
     }
 
-    fold[table] = lo;
-    text = render(lo);
-    shown = { appendixPrinted: false, keep: 0 };
+    show(foldTo(lo));
   }
 
   const truncated = !fits(text);
@@ -1626,13 +1624,9 @@ export const renderDiagnostics = (
 
   const model: ReportModel = truncated
     ? { truncated: true }
-    : reportModel(data, shown, fold);
+    : reportModel(data, shown);
 
-  return {
-    text,
-    findings: findings.reduce((n, f) => n + f.causes.length, 0),
-    model,
-  };
+  return { text, model };
 };
 
 /** The accounting appendix; `keep` rows print, past the detail cap or a fold the rest are counted. */

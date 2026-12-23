@@ -64,7 +64,7 @@ import type { RunEvidence } from "./measure-evidence.ts";
 // Reads only; the sole writes are comparison.json and comparison.md in --out.
 
 // SECTION: Types
-export interface PairSide {
+interface PairSide {
   label: string;
   session: string;
   host: string;
@@ -72,12 +72,12 @@ export interface PairSide {
   reportComplete?: string;
 }
 
-export interface Pair {
+interface Pair {
   name: string;
   sides: PairSide[];
 }
 
-export interface PairsFile {
+interface PairsFile {
   pricing?: string;
   pairs: Pair[];
   confounds: string[];
@@ -90,19 +90,19 @@ export interface MeasureOptions {
   pricing: { path: string; text: string };
 }
 
-export type PathForm = "canonical" | "as-given";
+type PathForm = "canonical" | "as-given";
 
-export interface DenialCounts {
+interface DenialCounts {
   config: number;
   hook: number;
   other: number;
 }
 
-export type Denials =
+type Denials =
   | (DenialCounts & { inWindow: DenialCounts })
   | { unavailable: string };
 
-export interface PerRound {
+interface PerRound {
   review: string;
   round: number;
   calls?: number;
@@ -120,7 +120,7 @@ type Efficiency = RunEvidence & {
   verification: Verification | null;
 };
 
-export interface WallClock {
+interface WallClock {
   startMs: number | null;
   endMs: number | null;
   elapsedMs: number | null;
@@ -129,7 +129,7 @@ export interface WallClock {
   limits: string[];
 }
 
-export interface SideResult {
+interface SideResult {
   label: string;
   session: string;
   host: string;
@@ -159,7 +159,7 @@ export interface SideResult {
 }
 
 /** A side left out of its pair because its session folder is refused as legacy. */
-export interface SkippedSide {
+interface SkippedSide {
   pair: string;
   side: string;
   reason: string;
@@ -1757,7 +1757,7 @@ const assertNoLinkedOutputs = (dir: string) => {
 
 // SECTION: CLI
 
-export interface RunIo {
+interface RunIo {
   cwd: string;
   home: string;
   env: NodeJS.ProcessEnv;

@@ -1329,7 +1329,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
     assert.equal(cli?.slotState, "failed");
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 
@@ -1348,10 +1348,9 @@ test("diagnostics distinguish healthy observed captures from absent and damaged 
 
     const render = () =>
       fs.readFileSync(
-        writeDiagnosticsPair(
-          f.session,
-          sessionFacts(f.session, fold, "complete")
-        ).path,
+        writeDiagnosticsPair(f.session, [
+          sessionFacts(f.session, fold, "complete"),
+        ]).path,
         "utf-8"
       );
 
@@ -1664,7 +1663,7 @@ test("diagnostics aggregate subjects provenance and partial collection determini
     );
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 
@@ -1755,7 +1754,7 @@ test("diagnostics detect toolkit rejection and writer relaunch evidence", () => 
     ]);
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 
@@ -2053,7 +2052,7 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
     );
     assert.equal(invocations[0]?.platform, "codex");
 
-    const outputPath = writeDiagnosticsPair(fixture.session, facts).path;
+    const outputPath = writeDiagnosticsPair(fixture.session, [facts]).path;
     assert.equal(path.basename(outputPath), "diagnostics.md");
     const report = fs.readFileSync(outputPath, "utf-8");
     assert.ok(report.startsWith("# Dispatch diagnostics"));
@@ -2069,10 +2068,9 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
     const malformedRetroFacts = sessionFacts(fixture.session, fold, "pass");
     assert.equal("observations" in malformedRetroFacts, false);
 
-    const malformedRetroPath = writeDiagnosticsPair(
-      fixture.session,
-      malformedRetroFacts
-    ).path;
+    const malformedRetroPath = writeDiagnosticsPair(fixture.session, [
+      malformedRetroFacts,
+    ]).path;
 
     assert.match(
       fs.readFileSync(malformedRetroPath, "utf-8"),
@@ -2090,7 +2088,7 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
     assert.deepEqual(emptyRounds, []);
     assert.deepEqual(emptyFacts.reviews, []);
     assert.deepEqual(emptyFacts.invocations, []);
-    const emptyPath = writeDiagnosticsPair(empty.session, emptyFacts).path;
+    const emptyPath = writeDiagnosticsPair(empty.session, [emptyFacts]).path;
     assert.match(fs.readFileSync(emptyPath, "utf-8"), /Host retro: missing/u);
   } finally {
     empty.cleanup();
@@ -2256,7 +2254,7 @@ test("rounds past the saved cap render their primary cause or unrecorded after a
     );
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(fixture.session, facts).path,
+      writeDiagnosticsPair(fixture.session, [facts]).path,
       "utf-8"
     );
 
@@ -2354,7 +2352,7 @@ test("a malformed cause renders unrecorded and keeps the round's findings facts"
     assert.deepEqual(
       pastCapLines(
         fs.readFileSync(
-          writeDiagnosticsPair(fixture.session, facts).path,
+          writeDiagnosticsPair(fixture.session, [facts]).path,
           "utf-8"
         )
       ),
@@ -2731,7 +2729,7 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
     assert.equal(facts.phases[0]?.outcome, "fault");
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 
@@ -5244,7 +5242,7 @@ test("review choices count the latest fix choice per finding and list every step
 
     assert.match(
       fs.readFileSync(
-        writeDiagnosticsPair(fixture.session, facts).path,
+        writeDiagnosticsPair(fixture.session, [facts]).path,
         "utf-8"
       ),
       /- Fix choices: review-.*: 1 proposed, 2 alternative\n- Step-backs: review-.*: R2 patch, R1 rewrite, R2 patch/u
@@ -5913,7 +5911,7 @@ test("repeated launch row followed by a nudge row gives the recovery figures of 
       const report = fs.readFileSync(
         writeDiagnosticsPair(
           session,
-          sessionFacts(session, emptyFold, "complete"),
+          [sessionFacts(session, emptyFold, "complete")],
           pricer
         ).path,
         "utf-8"

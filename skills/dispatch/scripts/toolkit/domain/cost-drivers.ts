@@ -27,7 +27,6 @@ import {
   roleLabelOf,
   unitGroupsOf,
   unitTurnsOf,
-  unitsBy,
 } from "./usage-units.ts";
 import type { Unit } from "./usage-units.ts";
 
@@ -49,7 +48,7 @@ const shareRank = (share: number | string | null) =>
 
 /** Each value of `keyOf` with its share of the units' cost midpoint, or of their tokens when unpriced, largest first. */
 const breakdownOf = (units: readonly Unit[], keyOf: (u: Unit) => string) => {
-  const groups = [...unitsBy(units, keyOf).values()];
+  const groups = [...Map.groupBy(units, keyOf).values()];
   const shares = computeShares(groups.map(costBasisOf));
 
   return groups
@@ -134,6 +133,7 @@ const driverOf = (key: string, units: Unit[]) => {
       share,
     })),
     units,
+    rebuilds: rebuildTotalOf(units),
     ...costBasisOf(units),
   };
 };
@@ -143,7 +143,7 @@ export const rebuildContextOf = (units: readonly Unit[]) => {
   const own = units.filter((u) => u.rebuilds !== undefined);
   const total = rebuildTotalOf(own)?.cost;
 
-  const [top] = [...unitsBy(own, driverKeyOf).values()]
+  const [top] = [...Map.groupBy(own, driverKeyOf).values()]
     .flatMap((agentUnits) => {
       const first = defined(agentUnits[0]);
       const tally = rebuildTotalOf(agentUnits);
@@ -193,16 +193,20 @@ const rankByCost = <
   const shares = computeShares(ordered);
   let running = 0;
 
-  const cumulative = shares.map((share) =>
-    typeof share === "number" ? (running += share) : share
-  );
+  return ordered.map((entry, idx) => {
+    const share = shares[idx] ?? null;
 
-  return { ordered, shares, cumulative };
+    return {
+      ...entry,
+      share,
+      cumulative: typeof share === "number" ? (running += share) : share,
+    };
+  });
 };
 
 /** The groups of all drivers, ranked together; each names the driver that holds it. */
-const driverGroupsOf = (drivers: readonly { key: string; units: Unit[] }[]) => {
-  const { ordered, shares, cumulative } = rankByCost(
+const driverGroupsOf = (drivers: readonly { key: string; units: Unit[] }[]) =>
+  rankByCost(
     drivers.flatMap((driver) =>
       unitGroupsOf(driver.units, true).map((g) => ({
         ...g,
@@ -210,9 +214,7 @@ const driverGroupsOf = (drivers: readonly { key: string; units: Unit[] }[]) => {
         driver: driver.key,
       }))
     )
-  );
-
-  return ordered.map((g, idx) => {
+  ).map((g) => {
     const first = defined(g.units[0]);
 
     const value: CostDriverGroupValues = {
@@ -227,8 +229,8 @@ const driverGroupsOf = (drivers: readonly { key: string; units: Unit[] }[]) => {
       configured: g.configured,
       advisor: g.advisor,
       cost: costValueOf(g.cost),
-      share: shareValueOf(shares[idx] ?? null),
-      cumulativeShare: shareValueOf(cumulative[idx] ?? null),
+      share: shareValueOf(g.share),
+      cumulativeShare: shareValueOf(g.cumulative),
       tokens: tokenCountOf(g),
       cacheHit: cacheHitOf(g.units),
       llmTurns: unitTurnsOf(g.units),
@@ -236,7 +238,6 @@ const driverGroupsOf = (drivers: readonly { key: string; units: Unit[] }[]) => {
 
     return { driver: g.driver, value };
   });
-};
 
 const partValuesOf = (cost: Cost): CostDriverValues["parts"] => {
   const parts = cost.priced ? cost.parts : undefined;
@@ -251,7 +252,7 @@ const partValuesOf = (cost: Cost): CostDriverValues["parts"] => {
 
 /** Every cost driver, ranked by cost with unpriced drivers last by tokens, plus the rows the table prints: all of up to `driversAll` drivers, else rows to the cumulative share within the row bounds, and one remainder. `null` with no priced cost or tokens. */
 export const costDriversOf = (units: readonly Unit[]) => {
-  const all = [...unitsBy(units, driverKeyOf)].map(([key, own]) =>
+  const all = [...Map.groupBy(units, driverKeyOf)].map(([key, own]) =>
     driverOf(key, own)
   );
 
@@ -262,10 +263,12 @@ export const costDriversOf = (units: readonly Unit[]) => {
     return null;
   }
 
-  const { ordered, shares, cumulative } = rankByCost(all);
+  const ordered = rankByCost(all);
 
-  const reached = cumulative.findIndex(
-    (c) => typeof c === "number" && c / 100 >= LIST_CAPS.driversShare
+  const reached = ordered.findIndex(
+    ({ cumulative }) =>
+      typeof cumulative === "number" &&
+      cumulative / 100 >= LIST_CAPS.driversShare
   );
 
   const printed =
@@ -281,7 +284,7 @@ export const costDriversOf = (units: readonly Unit[]) => {
 
   const rest = ordered.slice(printed);
   const restUnits = rest.flatMap((g) => g.units);
-  const restShare = sharesSumOf(shares.slice(printed));
+  const restShare = sharesSumOf(rest.map((g) => g.share));
   const unpriced = rest.filter((g) => !g.cost.priced).length;
 
   // The `N more` row has no identity cells; its numbers are over all the units it holds.
@@ -290,40 +293,28 @@ export const costDriversOf = (units: readonly Unit[]) => {
       ? []
       : [
           {
-            group: {
-              key: "",
-              agent: `${rest.length} more${unpriced > 0 ? ` (${unpriced} unpriced)` : ""}`,
-              role: NA,
-              platform: NA,
-              dispatchRoles: [],
-              tiers: [],
-              launches: NOT_APPLICABLE_COUNT,
-              models: [],
-              stages: [],
-              units: restUnits,
-              ...costBasisOf(restUnits),
-            },
+            agent: `${rest.length} more${unpriced > 0 ? ` (${unpriced} unpriced)` : ""}`,
+            platform: NA,
+            dispatchRoles: [],
+            tiers: [],
+            models: [],
+            stages: [],
+            units: restUnits,
+            rebuilds: rebuildTotalOf(restUnits),
+            cost: sumCost(costsOf(restUnits)),
             share: restShare,
             cumulative:
-              typeof restShare === "number" ? sharesSumOf(shares) : restShare,
+              typeof restShare === "number"
+                ? sharesSumOf(ordered.map((g) => g.share))
+                : restShare,
           },
         ];
-
-  const display = [
-    ...ordered.slice(0, printed),
-    ...remainder.map((r) => r.group),
-  ].map((g) => ({ ...g, rebuilds: rebuildTotalOf(g.units) }));
 
   const groups = driverGroupsOf(ordered);
 
   return {
-    display,
-    shares: [...shares.slice(0, printed), ...remainder.map((r) => r.share)],
-    cumulative: [
-      ...cumulative.slice(0, printed),
-      ...remainder.map((r) => r.cumulative),
-    ],
-    drivers: ordered.map((g, idx): CostDriverValues => ({
+    display: [...ordered.slice(0, printed), ...remainder],
+    drivers: ordered.map((g): CostDriverValues => ({
       agent: g.agent,
       role: g.role,
       platform: g.platform,
@@ -332,13 +323,13 @@ export const costDriversOf = (units: readonly Unit[]) => {
       launches: g.launches,
       cost: costValueOf(g.cost),
       parts: partValuesOf(g.cost),
-      share: shareValueOf(shares[idx] ?? null),
-      cumulativeShare: shareValueOf(cumulative[idx] ?? null),
+      share: shareValueOf(g.share),
+      cumulativeShare: shareValueOf(g.cumulative),
       tokens: tokenCountOf(g),
       cacheHit: cacheHitOf(g.units),
       llmTurns: unitTurnsOf(g.units),
       models: g.models.map((m) => ({ ...m, share: shareValueOf(m.share) })),
-      rebuilds: rebuildValuesOf(rebuildTotalOf(g.units)),
+      rebuilds: rebuildValuesOf(g.rebuilds),
       stages: g.stages.map((s) => ({ ...s, share: shareValueOf(s.share) })),
       groups: groups.flatMap((entry) =>
         entry.driver === g.key ? [entry.value] : []

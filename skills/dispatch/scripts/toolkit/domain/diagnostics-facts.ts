@@ -69,7 +69,7 @@ import type { RecoverySelection } from "./types.ts";
 /** No counter of a report grows past this. */
 export const COUNTER_MAX = 1_000_000;
 
-export const PHASE_NAMES = [
+const PHASE_NAMES = [
   "plan",
   "plan review",
   "implementation",
@@ -375,8 +375,6 @@ const reviewFacts = object({
   fixInduced: optional(positive),
 });
 
-export type ReviewFacts = Infer<typeof reviewFacts>;
-
 /**
  * Per-review fix-choice counts and step-back outcomes, built from ledger rulings alone.
  * `phase` is the review key `ReviewFacts` uses; `stepBacks` keeps ledger order, repeats included.
@@ -501,7 +499,7 @@ const yieldIssue = object({
 
 export type YieldIssueFacts = Infer<typeof yieldIssue>;
 
-export interface YieldFacts {
+interface YieldFacts {
   rows: YieldRowFacts[];
   issues: YieldIssueFacts[];
 }

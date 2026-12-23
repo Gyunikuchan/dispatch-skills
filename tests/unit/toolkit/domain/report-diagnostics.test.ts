@@ -6303,7 +6303,10 @@ test("diagnostics json: each omitted count equals the count its report line prin
   const json = serializeJson(compact.model);
   const { tableRows } = json.omitted;
 
-  assert.equal(json.omitted.findings, compact.findings - json.findings.length);
+  assert.equal(
+    json.omitted.findings,
+    whole(full.model).findings.length - json.findings.length
+  );
   assert.ok(Object.keys(tableRows).length > 0, "compaction folds a table");
 
   // Each folded table names its omitted rows in its own line; the Phase, Platform and Stage tables share the merged-row label.

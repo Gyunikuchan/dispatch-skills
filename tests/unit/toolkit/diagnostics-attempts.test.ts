@@ -333,7 +333,7 @@ test("nudge marker persists only for boolean resume launches", async () => {
     );
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 
@@ -383,7 +383,7 @@ test("nudge marker persists only for boolean resume launches", async () => {
     assert.ok(facts.invocations.every((i) => !("nudge" in i)));
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(g.session, facts).path,
+      writeDiagnosticsPair(g.session, [facts]).path,
       "utf-8"
     );
 
@@ -684,7 +684,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
       );
 
       const report = fs.readFileSync(
-        writeDiagnosticsPair(f.session, facts).path,
+        writeDiagnosticsPair(f.session, [facts]).path,
         "utf-8"
       );
 
@@ -1493,7 +1493,7 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
     const facts = sessionFacts(f.session, fold, "complete");
     assert.equal(facts.invocations.length, 2);
 
-    const reportPath = writeDiagnosticsPair(f.session, facts).path;
+    const reportPath = writeDiagnosticsPair(f.session, [facts]).path;
     const report = fs.readFileSync(reportPath, "utf-8");
 
     // Tokens by stage should render resolved models without (configured)
@@ -2045,7 +2045,7 @@ test("native substitution keeps the measured CLI span", () => {
     }
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 
@@ -2135,7 +2135,7 @@ test("failed native reserve keeps the measured CLI spans", () => {
     ]);
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 

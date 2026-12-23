@@ -1,3 +1,4 @@
+import { hasText } from "../../lib/json.ts";
 import { formatCost, sumCost, sumCostIfAll } from "../../lib/pricing.ts";
 import type { Cost, CostRange, PricedCost } from "../../lib/pricing.ts";
 import { stateRel } from "../../lib/session-paths.ts";
@@ -5,7 +6,7 @@ import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import type { HostUsageFacts } from "../../lib/usage/rows.ts";
 import { MAX_RESUMES } from "../../platforms/types.ts";
 import { defined } from "./defined.ts";
-import { REVIEW_KEY, ROUTING_STATES } from "./diagnostic-events.ts";
+import { REVIEW_KEY } from "./diagnostic-events.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
 import { CATEGORIES } from "./diagnostics-types.ts";
 import type {
@@ -20,12 +21,12 @@ import type {
   Stake,
 } from "./diagnostics-types.ts";
 import { DASH, formatDuration, pct, num } from "./format.ts";
-import { midOf } from "./report-values.ts";
+import { costValueOf, midOf } from "./report-values.ts";
 import { plural } from "./sanitize.ts";
 import { measured, uncached, sum, isLaunchedCli } from "./usage-math.ts";
 
 // Share heuristics need `minSamples`, so one or two data points never read as a pattern.
-export const DIAGNOSTIC_THRESHOLDS = {
+const DIAGNOSTIC_THRESHOLDS = {
   minSamples: 3,
   rejectedShare: 0.5,
   cacheReadShare: 0.5,
@@ -53,9 +54,11 @@ const cacheReadMetrics = (
 
 // SECTION: Heuristics
 
-const isMetered = (
-  i: InvocationFacts
-): i is InvocationFacts & { usage: NonNullable<InvocationFacts["usage"]> } =>
+type MeteredInvocation = InvocationFacts & {
+  usage: NonNullable<InvocationFacts["usage"]>;
+};
+
+const isMetered = (i: InvocationFacts): i is MeteredInvocation =>
   measured(i) !== undefined;
 
 const RANK = Object.keys(CATEGORIES);
@@ -85,16 +88,9 @@ type FindingDraft = Omit<Finding, "run" | "sources" | "stake"> & {
 
 type AddFinding = (draft: FindingDraft) => void;
 
-type MeteredInvocation = InvocationFacts & {
-  usage: NonNullable<InvocationFacts["usage"]>;
-};
-
-export type InvocationCost = (i: InvocationFacts) => Cost | undefined;
+type InvocationCost = (i: InvocationFacts) => Cost | undefined;
 
 const NO_STAKE: Stake = { state: "unavailable" };
-
-const stakeOf = (cost: Cost | undefined): Stake =>
-  cost?.priced === true ? { low: cost.low, high: cost.high } : NO_STAKE;
 
 /** The summed cost of the cited invocations; `undefined` unless each is priced. */
 const citedCostOf = (
@@ -127,16 +123,6 @@ const reviewSourcesOf = (key: string): DraftSources =>
 /** The invocation row's attempt id: its ordinal in the appendix, which prints every invocation row in order. */
 const attemptIdOf = (run: RunFacts, row: InvocationFacts) =>
   String(run.invocations.indexOf(row) + 1);
-
-const groups = <T>(items: readonly T[], key: (item: T) => string) => {
-  const out = new Map<string, T[]>();
-
-  for (const item of items) {
-    out.set(key(item), [...(out.get(key(item)) ?? []), item]);
-  }
-
-  return out;
-};
 
 const PREFLIGHT = [
   "scripts/toolkit/doctor.ts",
@@ -234,10 +220,6 @@ const isOk = (i: InvocationFacts) =>
   i.outcome === "ok" &&
   (i.validationOutcome === undefined || i.validationOutcome === "ok");
 
-const isFailure = (i: InvocationFacts) =>
-  i.outcome !== "ok" ||
-  (i.validationOutcome !== undefined && i.validationOutcome !== "ok");
-
 const attemptIdentity = (i: InvocationFacts) =>
   [i.subject ?? i.phase, i.slot, i.platform, i.model].join("\0");
 
@@ -254,25 +236,16 @@ const idList = (values: readonly string[]) =>
 // A stall or missing report that a resume chain recovers is not waste: consecutive resume attempts of the same subject, slot, platform and model must end in a valid ok row for the whole chain to leave the failure set.
 const recoveredByResume = (
   row: InvocationFacts,
-  cli: readonly InvocationFacts[],
-  cliIndex: ReadonlyMap<InvocationFacts, number>
+  cli: readonly InvocationFacts[]
 ) => {
   if (row.slot === undefined || row.attempt === undefined) {
-    return false;
-  }
-
-  const start = cliIndex.get(row);
-
-  if (start === undefined) {
     return false;
   }
 
   const key = attemptIdentity(row);
   let { attempt } = row;
 
-  for (let index = start + 1; index < cli.length; index += 1) {
-    const next = defined(cli[index]);
-
+  for (const next of cli.slice(cli.indexOf(row) + 1)) {
     if (attemptIdentity(next) !== key) {
       continue;
     }
@@ -291,40 +264,22 @@ const recoveredByResume = (
   return false;
 };
 
-const quotaRecoveries = (items: readonly InvocationFacts[], run: RunFacts) => {
-  const indexOf = new Map(
-    run.invocations.map((item, index) => [item, index] as const)
-  );
-
-  const routed = new Set<string>(
-    ROUTING_STATES.filter((state) => state !== "stop")
-  );
-
-  return items.filter((failedItem) => {
+const quotaRecoveries = (
+  items: readonly InvocationFacts[],
+  cli: readonly InvocationFacts[]
+) =>
+  items.filter((failedItem) => {
     if (
-      failedItem.subject === undefined ||
-      failedItem.subject === "" ||
-      failedItem.slot === undefined ||
-      failedItem.slot === "" ||
-      !routed.has(failedItem.routingOutcome ?? "")
+      !hasText(failedItem.subject) ||
+      !hasText(failedItem.slot) ||
+      failedItem.routingOutcome === undefined ||
+      failedItem.routingOutcome === "stop"
     ) {
       return false;
     }
 
-    const failedIndex = indexOf.get(failedItem);
-
-    if (failedIndex === undefined) {
-      return false;
-    }
-
-    return run.invocations.slice(failedIndex + 1).some((later) => {
-      if (
-        !isLaunchedCli(later) ||
-        later.subject !== failedItem.subject ||
-        later.outcome !== "ok" ||
-        (later.validationOutcome !== undefined &&
-          later.validationOutcome !== "ok")
-      ) {
+    return cli.slice(cli.indexOf(failedItem) + 1).some((later) => {
+      if (later.subject !== failedItem.subject || !isOk(later)) {
         return false;
       }
 
@@ -342,7 +297,6 @@ const quotaRecoveries = (items: readonly InvocationFacts[], run: RunFacts) => {
       return retried || reserved;
     });
   }).length;
-};
 
 const h1Failures = (
   run: RunFacts,
@@ -350,11 +304,9 @@ const h1Failures = (
   add: AddFinding,
   costOf: InvocationCost | undefined
 ) => {
-  const cliIndex = new Map(cli.map((row, index) => [row, index] as const));
-
-  const failed = cli
-    .filter(isFailure)
-    .filter((row) => !recoveredByResume(row, cli, cliIndex));
+  const failed = cli.filter(
+    (row) => !isOk(row) && !recoveredByResume(row, cli)
+  );
 
   const count = (key: (i: InvocationFacts) => string) => {
     const m = new Map<string, number>();
@@ -376,7 +328,7 @@ const h1Failures = (
       (byPlatform.get(i.platform) ?? 0) >= 2
   );
 
-  for (const [cls, items] of groups(wasted, failureClass)) {
+  for (const [cls, items] of Map.groupBy(wasted, failureClass)) {
     const [component, fix] = FAILURE_FIXES[cls] ?? DEFAULT_FIX;
     const spent = sum(items.map((i) => i.durationMs));
     const quota = cls === "quota";
@@ -386,14 +338,14 @@ const h1Failures = (
     const attempts = tally(items.map((i) => `${i.platform}/${i.model}`));
 
     const recovery = quota
-      ? `, ${quotaRecoveries(items, run)} recovered by fallback`
+      ? `, ${quotaRecoveries(items, cli)} recovered by fallback`
       : "";
 
     add({
       source: "H1",
       category: "correctness",
       component,
-      stake: cost !== undefined && midOf(cost) > 0 ? stakeOf(cost) : time,
+      stake: cost !== undefined && midOf(cost) > 0 ? costValueOf(cost) : time,
       evidence: `\`${cls}\`: ${items.length} of ${plural(cli.length, "CLI attempt")} failed (${attempts})${recovery}${spent === undefined ? "" : `, ${formatDuration(spent)} of driver time`}.`,
       impact:
         "Failed attempts delay the wave and trigger retries or cascade launches.",
@@ -404,7 +356,7 @@ const h1Failures = (
 };
 
 const h2Reviews = (run: RunFacts, add: AddFinding) => {
-  for (const [key, rows] of groups(run.reviews, (r) => r.phase ?? "")) {
+  for (const [key, rows] of Map.groupBy(run.reviews, (r) => r.phase ?? "")) {
     const rounds = Math.max(...rows.map((r) => r.round));
     const reraised = [...new Set(rows.flatMap((r) => r.reraised ?? []))];
 
@@ -467,7 +419,7 @@ const h4PlatformCache = (
 ) => {
   const T = DIAGNOSTIC_THRESHOLDS;
 
-  for (const [platform, items] of groups(metered, (i) => i.platform)) {
+  for (const [platform, items] of Map.groupBy(metered, (i) => i.platform)) {
     const reporting = items.filter((i) => i.usage.cacheRead !== undefined);
 
     const {
@@ -491,7 +443,7 @@ const h4PlatformCache = (
       source: "H4",
       category: "token-economy",
       component: "scripts/toolkit/domain/prompt.ts",
-      stake: stakeOf(cost),
+      stake: costValueOf(cost),
       evidence: `${platform}: cache read ${pct(share)} of input and cache tokens (${num(cacheRead)} of ${num(input)} tokens) across ${plural(reporting.length, "invocation")}.`,
       impact: "Uncached input is billed and processed in full on every launch.",
       proposedFix:
@@ -522,7 +474,7 @@ const h10HostCache = (
 
       staked.add(key);
 
-      return stakeOf(sumCost(own.map((g) => g.cost)));
+      return costValueOf(sumCost(own.map((g) => g.cost)));
     });
   }
 };
@@ -534,7 +486,7 @@ const h10RecordCache = (
 ) => {
   const T = DIAGNOSTIC_THRESHOLDS;
 
-  for (const [role, rows] of groups(record.rows, (r) => r.role)) {
+  for (const [role, rows] of Map.groupBy(record.rows, (r) => r.role)) {
     const reporting = rows.filter((r) => r.cacheRead !== undefined);
     const { cacheRead, total, share } = cacheReadMetrics(reporting);
 
@@ -602,7 +554,7 @@ const h5DominantInvocation = (
     source: "H5",
     category: "token-economy",
     component: "scripts/toolkit/prompts.ts",
-    stake: stakeOf(citedCostOf([top], costOf)),
+    stake: costValueOf(citedCostOf([top], costOf)),
     evidence: `${top.platform} ${top.model} in ${phaseName(run, top.phase)}: ${num(n)} of ${num(all)} measured uncached tokens (${pct(n / all)}).`,
     impact:
       "One invocation dominates token spend; its own repository exploration likely drives most of it.",
@@ -622,7 +574,7 @@ const messagePrefix = (message = "") => {
 };
 
 const h8RejectedTools = (run: RunFacts, add: AddFinding) => {
-  const classes = groups(
+  const classes = Map.groupBy(
     run.rejectedTools ?? [],
     (item) => `${rejection(item)}|${messagePrefix(item.message)}`
   );
@@ -693,15 +645,15 @@ const listedSources = (
 });
 
 /** One host or subagent `(stage, platform, role, model, effort)` group of a run, with its dispatch role and priced cost. */
-export interface CostGroup {
+interface CostGroup {
   stage: string;
   platform: string;
   role: string;
   model: string;
   effort: string;
   dispatchRole: RoleLabel;
-  /** The run-qualified agent label, set only when every unit of the group shares it. */
-  agent?: string;
+  /** The id of the agent row that every unit of the group belongs to. */
+  agent: string | undefined;
   cost: Cost;
 }
 
@@ -735,10 +687,6 @@ const COST_COMPONENTS: Partial<Record<DispatchRole, string>> = {
 const costComponentOf = (role: RoleLabel) =>
   role === "host" ? "SKILL.md" : (COST_COMPONENTS[role] ?? "SKILL.md");
 
-// NOTE: The group's agent label is run-qualified in a multi-run report; the agent row names its run beside its id.
-const isAgentOf = (g: CostGroup, a: AgentRow) =>
-  g.agent === a.id || g.agent === `run ${a.run} ${a.id}`;
-
 const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
   const T = DIAGNOSTIC_THRESHOLDS;
   const { total } = costs;
@@ -771,17 +719,17 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
       g.cost
     );
 
-    const same = heavyAgents.find((a) => !merged.has(a) && isAgentOf(g, a));
+    const same = heavyAgents.find((a) => !merged.has(a) && g.agent === a.id);
 
     if (same === undefined) {
       // NOTE: a group inside an agent that an earlier cause covers would count that spend twice.
-      const covered = [...merged].some((a) => isAgentOf(g, a));
+      const covered = [...merged].some((a) => g.agent === a.id);
 
       add({
         source: "H11",
         category: "token-economy",
         component: costComponentOf(g.dispatchRole),
-        stake: covered ? NO_STAKE : stakeOf(g.cost),
+        stake: covered ? NO_STAKE : costValueOf(g.cost),
         evidence: groupEvidence,
         impact:
           "One host or subagent group dominates the run's priced spend; its context or turn count likely drives most of it.",
@@ -799,7 +747,7 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
       source: "H11",
       category: "token-economy",
       component: costComponentOf(g.dispatchRole),
-      stake: stakeOf(same.cost),
+      stake: costValueOf(same.cost),
       evidence: `${groupEvidence} ${evidenceOf(`${same.dispatchRole} agent ${same.id}`, same.cost)}`,
       impact:
         "One agent dominates the run's priced spend, in its group and across its stages; its brief, context or turn count likely drives most of it.",
@@ -814,7 +762,7 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
       source: "H11",
       category: "token-economy",
       component: costComponentOf(a.dispatchRole),
-      stake: stakeOf(a.cost),
+      stake: costValueOf(a.cost),
       evidence: evidenceOf(`${a.dispatchRole} agent ${a.id}`, a.cost),
       impact:
         "One agent dominates the run's priced spend across its stages; its brief or exploration scope likely drives most of it.",
@@ -883,7 +831,7 @@ const h13CacheRebuilds = ({ total, rebuild }: CostContext, add: AddFinding) => {
     source: "H13",
     category: "token-economy",
     component: "references/templates/dispatch-rules.md",
-    stake: stakeOf(rebuild.cost),
+    stake: costValueOf(rebuild.cost),
     evidence: `Cache rebuilds: ${formatCost(rebuild.cost)} of ${formatCost(total)} priced run cost (${pct(share)}); most in ${agent.dispatchRole} agent ${agent.id}: ${formatCost(agent.cost)}, ${plural(agent.count, "rebuild")}, longest wait ${formatDuration(agent.longestWaitMs)}.`,
     impact:
       "Prompt content that was already cached is written again at the cache-write price.",

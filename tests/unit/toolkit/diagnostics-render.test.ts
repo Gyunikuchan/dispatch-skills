@@ -1484,36 +1484,38 @@ test("subagent-1 alias numbers the first subagent independently of the host alia
 
   try {
     const markdown = fs.readFileSync(
-      writeDiagnosticsPair(f.session, {
-        outcome: "complete",
-        phases: [],
-        invocations: [],
-        reviews: [],
-        hostUsages: [
-          {
-            platform: "claude",
-            rows: [],
-            responses: [
-              {
-                stage: "plan",
-                role: "host",
-                agent: "host-1",
-                basis: "claude-assistant-message",
-                coverage: "complete",
-                observed: 1,
-              },
-              {
-                stage: "plan",
-                role: "subagent",
-                agent: "subagent-1",
-                basis: "claude-assistant-message",
-                coverage: "complete",
-                observed: 2,
-              },
-            ],
-          },
-        ],
-      }).path,
+      writeDiagnosticsPair(f.session, [
+        {
+          outcome: "complete",
+          phases: [],
+          invocations: [],
+          reviews: [],
+          hostUsages: [
+            {
+              platform: "claude",
+              rows: [],
+              responses: [
+                {
+                  stage: "plan",
+                  role: "host",
+                  agent: "host-1",
+                  basis: "claude-assistant-message",
+                  coverage: "complete",
+                  observed: 1,
+                },
+                {
+                  stage: "plan",
+                  role: "subagent",
+                  agent: "subagent-1",
+                  basis: "claude-assistant-message",
+                  coverage: "complete",
+                  observed: 2,
+                },
+              ],
+            },
+          ],
+        },
+      ]).path,
       "utf-8"
     );
 
@@ -1532,29 +1534,31 @@ test("reserve responder renders beside the failed target slot on the critical-pa
 
   try {
     const markdown = fs.readFileSync(
-      writeDiagnosticsPair(f.session, {
-        outcome: "complete",
-        phases: [],
-        invocations: [],
-        reviews: [],
-        roundTiming: [
-          {
-            review: "review-0123456789abcdef",
-            round: 1,
-            slots: [
-              {
-                slot: "codex[0]",
-                responder: "claude[0]",
-                attempts: [{ surface: "cli", startMs: 0, endMs: 30 }],
-              },
-              {
-                slot: "native[0]",
-                attempts: [{ surface: "cli", startMs: 0, endMs: 10 }],
-              },
-            ],
-          },
-        ],
-      }).path,
+      writeDiagnosticsPair(f.session, [
+        {
+          outcome: "complete",
+          phases: [],
+          invocations: [],
+          reviews: [],
+          roundTiming: [
+            {
+              review: "review-0123456789abcdef",
+              round: 1,
+              slots: [
+                {
+                  slot: "codex[0]",
+                  responder: "claude[0]",
+                  attempts: [{ surface: "cli", startMs: 0, endMs: 30 }],
+                },
+                {
+                  slot: "native[0]",
+                  attempts: [{ surface: "cli", startMs: 0, endMs: 10 }],
+                },
+              ],
+            },
+          ],
+        },
+      ]).path,
       "utf-8"
     );
 
@@ -1588,7 +1592,7 @@ const timedRound = (
       roundTiming: [{ review: TIMING_REVIEW, round: 1, slots }],
     };
 
-    const { path: markdown } = writeDiagnosticsPair(f.session, facts);
+    const { path: markdown } = writeDiagnosticsPair(f.session, [facts]);
 
     const json: unknown = JSON.parse(
       fs.readFileSync(path.join(f.session, "diagnostics.json"), "utf-8")
@@ -1984,7 +1988,7 @@ test("Overview lists each zero-invocation phase without folding", () => {
 
     // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
     const text = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 
@@ -2033,7 +2037,7 @@ test("legend defines symbols and units, and empty Grounding is omitted", () => {
 
     // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
     const text = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 
@@ -2191,34 +2195,36 @@ test("round workload render reads each host session once and flags over-budget t
     try {
       // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
       const text = fs.readFileSync(
-        writeDiagnosticsPair(f.session, {
-          outcome: "complete",
-          phases: [],
-          invocations: [],
-          reviews: [],
-          roundWorkload: [
-            {
-              review: "review-aaaaaaaaaaaaaaaa",
-              kind: "plan",
-              round: 1,
-              calls: { total: 6, phases: [] },
-              hostTurns: 26,
-            },
-            {
-              review: "review-bbbbbbbbbbbbbbbb",
-              kind: "design",
-              round: 2,
-              calls: { total: 6, phases: [] },
-            },
-            {
-              review: "review-cccccccccccccccc",
-              kind: "code",
-              round: 3,
-              calls: { total: 7, phases: [] },
-              hostTurns: 30,
-            },
-          ],
-        }).path,
+        writeDiagnosticsPair(f.session, [
+          {
+            outcome: "complete",
+            phases: [],
+            invocations: [],
+            reviews: [],
+            roundWorkload: [
+              {
+                review: "review-aaaaaaaaaaaaaaaa",
+                kind: "plan",
+                round: 1,
+                calls: { total: 6, phases: [] },
+                hostTurns: 26,
+              },
+              {
+                review: "review-bbbbbbbbbbbbbbbb",
+                kind: "design",
+                round: 2,
+                calls: { total: 6, phases: [] },
+              },
+              {
+                review: "review-cccccccccccccccc",
+                kind: "code",
+                round: 3,
+                calls: { total: 7, phases: [] },
+                hostTurns: 30,
+              },
+            ],
+          },
+        ]).path,
         "utf-8"
       );
 
@@ -2250,21 +2256,23 @@ test("round workload render reads each host session once and flags over-budget t
     try {
       // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
       const text = fs.readFileSync(
-        writeDiagnosticsPair(f.session, {
-          outcome: "complete",
-          phases: [],
-          invocations: [],
-          reviews: [],
-          roundWorkload: [
-            {
-              review: "review-cccccccccccccccc",
-              kind: "code",
-              round: 1,
-              calls: { total: 7, phases: [] },
-              hostTurns: 30,
-            },
-          ],
-        }).path,
+        writeDiagnosticsPair(f.session, [
+          {
+            outcome: "complete",
+            phases: [],
+            invocations: [],
+            reviews: [],
+            roundWorkload: [
+              {
+                review: "review-cccccccccccccccc",
+                kind: "code",
+                round: 1,
+                calls: { total: 7, phases: [] },
+                hostTurns: 30,
+              },
+            ],
+          },
+        ]).path,
         "utf-8"
       );
 
@@ -2953,7 +2961,7 @@ test("json write: the pair writer's JSON holds no canary string", () => {
       ...canaryExtras,
     };
 
-    toolkitDiagnostics.writeDiagnosticsPair(f.session, canaryRun, undefined);
+    toolkitDiagnostics.writeDiagnosticsPair(f.session, [canaryRun], undefined);
 
     const written = fs.readFileSync(renderedJsonPath(f.session), "utf-8");
 
@@ -2987,7 +2995,7 @@ test("reconcile: a failed check warns in both files and the pair still writes", 
 
     const written = toolkitDiagnostics.writeDiagnosticsPair(
       f.session,
-      run,
+      [run],
       undefined
     );
 
@@ -3365,7 +3373,7 @@ test("diagnostics render reads every host session and marks a missing transcript
       assert.equal(missing?.hostTokens, undefined);
       assert.equal(third?.hostTokens, 55);
 
-      const written = writeDiagnosticsPair(session, facts);
+      const written = writeDiagnosticsPair(session, [facts]);
       const report = fs.readFileSync(written.path, "utf-8");
       assert.match(report, /host sessions unread 1/u);
       assert.match(report, /\| review-[0-9a-f]{16} \| 1 \| [^|]+ \| — \|/u);
@@ -3523,7 +3531,7 @@ test("multi-host report holds no raw host id", () => {
       );
 
       assert.ok(capture.includes(rawEarlier));
-      writeDiagnosticsPair(session, facts);
+      writeDiagnosticsPair(session, [facts]);
 
       for (const file of ["diagnostics.json", "diagnostics.md"]) {
         const written = fs.readFileSync(path.join(session, file), "utf-8");
