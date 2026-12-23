@@ -11,6 +11,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - With diagnostics on, `diagnostics render` and `report complete` now name each refused retro note with its reason and the accepted form, so your agent can repair it.
 - With diagnostics on, retro notes now name the rule at fault, the counted cost and the smallest fix, are written when the friction happens, and include one measured note per grounding round.
 - With diagnostics on, writers, explorers and verifier leads may report up to two lines of Dispatch friction in their replies.
+- **Breaking:** Finish open sessions on the version that started them. This version refuses a review round that an earlier version left open, and reads diagnostics captures from earlier versions as corrupt.
+- Fixes in review: a renamed file shows both paths to reviewers, a corrupt `findings.json` always stops with `review-corrupt`, and a slot that an interrupted call left open no longer hides the fallback notes of the other slots.
+- Fixes in delivery: a Git process that was killed no longer reads as an answer, a second run after a failed worktree creation reuses its branch, and `report render` works after Git has pruned a reviewed commit.
+- Fixes in plans and designs: a code fence that opens on a list bullet no longer hides the sections after it, a changed code fence in a change note marks the writer launch as out of date, and an edit to a `Review:` line updates the task.
+- Fixes on OpenCode, Copilot and nested hosts: `session init` takes the host's own session ID.
+- Fixes in cost data: token counts are right for resumed, retried and wrapped-up delegates, and a model name that holds a local path no longer reaches a report.
 
 ## [0.9.2] - 2026-12-22
 
