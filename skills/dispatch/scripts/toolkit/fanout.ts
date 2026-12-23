@@ -13,9 +13,8 @@ import {
   resolveRoster,
   nativeFirstRoute,
 } from "../policy/roster.ts";
-import type { Pins, Roster, Underfill } from "../policy/roster.ts";
+import type { Pins, Roster, Underfill, RosterSlot } from "../policy/roster.ts";
 import { parseBlockedReply } from "./domain/blocker.ts";
-import type { RosterSlot } from "./domain/types.ts";
 import {
   attemptOf,
   blockedEntryOf,

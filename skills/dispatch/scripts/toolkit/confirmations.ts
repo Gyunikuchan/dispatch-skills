@@ -25,6 +25,7 @@ import { slotFile } from "./fanout/state.ts";
 import { integrationRecord, openingBases } from "./integration-state.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
+import { latest, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import {
   canonical,
@@ -110,8 +111,8 @@ export const requestAliases = (
 // oxlint-disable-next-line eslint/complexity -- rejection fold branches per round severity, ruling state, and reply confirmation.
 export const rejectionState = (
   rounds: readonly ConfirmationRound[],
-  rulings: readonly LedgerRecord[],
-  escalations: readonly LedgerRecord[]
+  rulings: readonly LedgerRecord<"ruling">[],
+  escalations: readonly LedgerRecord<"escalation">[]
 ) => {
   const states: RejectionState[] = [];
 
@@ -125,7 +126,7 @@ export const rejectionState = (
 
       const ruling = history.findLast((row) => isDecisiveRuling(row.data));
 
-      if (ruling?.data["ruling"] !== "rejected") {
+      if (ruling?.data.ruling !== "rejected") {
         continue;
       }
 
@@ -157,21 +158,20 @@ export const rejectionState = (
         rulingSeq: ruling.seq,
         claim: finding,
         rating: refutedRating(finding, history),
-        rationale: textValue(ruling.data["rationale"]),
+        rationale: ruling.data.rationale,
         target: current.target,
         spec: current.spec,
         sourceSlots,
       });
 
       const accepted =
-        history.findLast((row) => row.data["ruling"] === "accepted")?.seq ?? 0;
+        history.findLast((row) => row.data.ruling === "accepted")?.seq ?? 0;
 
       const resolved =
         escalations.findLast(
           (row) =>
-            row.kind === "escalation" &&
-            row.data["id"] === `rejection:${round.review}:${finding.id}` &&
-            row.data["state"] === "resolved"
+            row.data.id === `rejection:${round.review}:${finding.id}` &&
+            row.data.state === "resolved"
         )?.seq ?? 0;
 
       let disagreements = 0;
@@ -205,7 +205,7 @@ export const rejectionState = (
             reply.rulingSeq <= accepted ||
             !history.some(
               (row) =>
-                row.seq === reply.rulingSeq && row.data["ruling"] === "rejected"
+                row.seq === reply.rulingSeq && row.data.ruling === "rejected"
             ) ||
             !request.sourceSlots.includes(reply.sourceSlot) ||
             !reply.replyRationale?.trim() ||
@@ -309,16 +309,14 @@ export const rejectionState = (
       }
 
       const escalation = escalations.findLast(
-        (row) =>
-          row.kind === "escalation" &&
-          row.data["id"] === `rejection:${round.review}:${finding.id}`
+        (row) => row.data.id === `rejection:${round.review}:${finding.id}`
       );
 
       let state: "confirmed" | "escalated" | "pending" = "pending";
 
       if (confirmed) {
         state = "confirmed";
-      } else if (escalation?.data["state"] === "open") {
+      } else if (escalation?.data.state === "open") {
         state = "escalated";
       }
 
@@ -420,7 +418,7 @@ const isReplyBacked = (
 };
 
 export const applicableReviewIds = (manifest: Manifest, fold: Fold) => {
-  const bind = fold.records.findLast((record) => record.kind === "bind");
+  const bind = latest(fold, "bind");
 
   const selected = new Map<
     string,
@@ -431,15 +429,13 @@ export const applicableReviewIds = (manifest: Manifest, fold: Fold) => {
     return selected;
   }
 
-  const spec = canonical(
-    path.resolve(manifest.repositoryRoot, textValue(bind.data["spec"]))
-  );
+  const spec = canonical(path.resolve(manifest.repositoryRoot, bind.data.spec));
 
   for (const kind of ["plan", "design"] as const) {
-    if (typeof bind.data[kind] === "string") {
-      const artifact = canonical(
-        path.resolve(manifest.repositoryRoot, bind.data[kind])
-      );
+    const file = bind.data[kind];
+
+    if (file !== undefined) {
+      const artifact = canonical(path.resolve(manifest.repositoryRoot, file));
 
       selected.set(
         reviewId(kind, artifact),
@@ -480,6 +476,7 @@ export const loadRejections = (
   selected: readonly string[] | Selection
 ) => {
   const rounds: ConfirmationRound[] = [];
+  const rulings = rowsOf(fold, "ruling");
 
   const entries = isIdList(selected)
     ? selected.map((id) => [id, () => true] as const)
@@ -487,13 +484,10 @@ export const loadRejections = (
 
   for (const [review, applies] of entries) {
     if (
-      !fold.records.some(
+      !rulings.some(
         (row) =>
-          row.kind === "ruling" &&
-          textValue(row.data["subject"]).startsWith(
-            reviewSubjectPrefix(review)
-          ) &&
-          row.data["ruling"] === "rejected"
+          row.data.subject.startsWith(reviewSubjectPrefix(review)) &&
+          row.data.ruling === "rejected"
       )
     ) {
       continue;
@@ -550,7 +544,7 @@ export const loadRejections = (
     }
   }
 
-  return rejectionState(rounds, fold.records, fold.records);
+  return rejectionState(rounds, rulings, rowsOf(fold, "escalation"));
 };
 
 /** The MUST rejection states of every review that the bound artifacts select. */

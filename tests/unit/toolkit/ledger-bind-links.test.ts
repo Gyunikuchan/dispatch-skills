@@ -14,6 +14,7 @@ import {
   appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined, isError, narrow, refusal } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
@@ -146,11 +147,14 @@ test("ledger bind stores the bound file hashes, refuses input hashes and dedupes
       { seq: replay.seq, deduped: replay.deduped },
       { seq: first.seq, deduped: true }
     );
-    assert.deepEqual(foldLedger(f.session).records[0]?.data["hashes"], hashes);
+    assert.deepEqual(
+      rowsOf(foldLedger(f.session), "bind")[0]?.data.hashes,
+      hashes
+    );
 
     // A new bind key stores the hashes of the files as they are then.
     await appendRecords(f.session, { ...bind, key: "rebind" }, f.deps);
-    assert.deepEqual(foldLedger(f.session).records[1]?.data["hashes"], {
+    assert.deepEqual(rowsOf(foldLedger(f.session), "bind")[1]?.data.hashes, {
       spec: hashes.spec,
       plan: artifactHash("plan", "plan edited"),
     });
@@ -255,9 +259,9 @@ test("ledger bind stores one repository-relative path for every contained form a
     const stored = async (spec: string, key: string) => {
       await appendRecords(f.session, [docsBind(spec, key)], f.deps);
 
-      return foldLedger(f.session).records.find((row) => row.key === key)?.data[
-        "spec"
-      ];
+      return rowsOf(foldLedger(f.session), "bind").find(
+        (row) => row.key === key
+      )?.data.spec;
     };
 
     const forms = [

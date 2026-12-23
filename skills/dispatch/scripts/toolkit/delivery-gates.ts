@@ -1,4 +1,3 @@
-import { isRecord } from "../lib/json.ts";
 import { boundRejections, roundApplies } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
 import { INTEGRATION_REVIEW } from "./domain/ids.ts";
@@ -17,7 +16,7 @@ import type { CriterionStatus } from "./evidence.ts";
 import { admission } from "./findings.ts";
 import { owedCodeRound, reviewedSeqOf } from "./fix-review-lite.ts";
 import type { OwedLite } from "./fix-review-lite.ts";
-import { gitOk, headTree, isAncestor, readOnlyEnv, testedTree } from "./git.ts";
+import { gitOk, treeOf, isAncestor, readOnlyEnv, testedTree } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import {
@@ -29,11 +28,11 @@ import {
 } from "./integration-state.ts";
 import { codeReviewOwed } from "./ledger.ts";
 import type { LedgerTransaction } from "./ledger.ts";
-import { present, textValue } from "./narrow.ts";
+import { present } from "./narrow.ts";
 import { ToolError, refuse } from "./output.ts";
 import { checks, loadPlan } from "./plan-view.ts";
 import { focusRefusal, openRechecks } from "./proof-view.ts";
-import { isPhase, openEscalations } from "./records.ts";
+import { openEscalations, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { completedReviewRounds, reviewedRound } from "./review-state.ts";
 import type { CompletedRound } from "./review-state.ts";
@@ -76,18 +75,12 @@ const reportsFinding = (round: CompletedRound, id: string) =>
   );
 
 const namesFinding = (fold: Fold, round: CompletedRound, id: string) =>
-  fold.records.some((row) => {
-    const fix: unknown = row.data["reviewFix"];
-
-    return (
-      row.seq > round.startSeq &&
-      isPhase(row, "integrate", "fix") &&
-      isRecord(fix) &&
-      fix["review"] === INTEGRATION_REVIEW &&
-      Array.isArray(fix["findings"]) &&
-      fix["findings"].includes(id)
-    );
-  });
+  rowsOf(fold, "integrate", "fix").some(
+    ({ seq, data: { reviewFix } }) =>
+      seq > round.startSeq &&
+      reviewFix?.review === INTEGRATION_REVIEW &&
+      reviewFix.findings.includes(id)
+  );
 
 /** The first MUST finding without a settling ruling, if any. */
 const unsettledMust = (
@@ -103,7 +96,7 @@ const unsettledMust = (
   );
 
   const rulingsOf = (id: string) =>
-    findingRulings(fold.records, INTEGRATION_REVIEW, id);
+    findingRulings(rowsOf(fold, "ruling"), INTEGRATION_REVIEW, id);
 
   // Stricter than status `findings-pending`: an acceptance settles a MUST only once a later review of a changed head has not reported it again.
   const settled = (
@@ -118,13 +111,12 @@ const unsettledMust = (
 
     const history = rulingsOf(finding.id);
     const ruling = history.at(-1);
-    const rationale: unknown = ruling?.data["rationale"];
 
-    if (!ruling || typeof rationale !== "string" || !rationale.trim()) {
+    if (!ruling) {
       return false;
     }
 
-    const kind = ruling.data["ruling"];
+    const { ruling: kind, rationale } = ruling.data;
 
     if (kind === "rejected") {
       return (
@@ -162,13 +154,9 @@ const unsettledMust = (
 
 const unrecordedCommit = (fold: Fold, commits: readonly string[]) => {
   const recorded = new Set(
-    fold.records.flatMap((row) => {
-      if (isPhase(row, "integrate", "fix")) {
-        return [row.data["commit"]];
-      }
-
-      return isPhase(row, "integrate", "synced") ? [row.data["merge"]] : [];
-    })
+    rowsOf(fold, "integrate", "fix", "synced").map(({ data }) =>
+      data.phase === "fix" ? data.commit : data.merge
+    )
   );
 
   return commits.find((commit) => !recorded.has(commit));
@@ -249,7 +237,7 @@ const convergence = async (
   if (open.length) {
     return reviewBlock(
       "review-required",
-      `open escalation ${open.map((row) => textValue(row.data["id"])).join(", ")}; record the decision first`
+      `open escalation ${open.map((row) => row.data.id).join(", ")}; record the decision first`
     );
   }
 
@@ -313,7 +301,7 @@ const missingCriteria = async (
   cwd: string
 ) => {
   const current = {
-    headTree: await headTree(ctx.deps, cwd),
+    headTree: await treeOf(ctx.deps, cwd),
     testedTree: await testedTree(ctx.deps, ctx.session, cwd),
   };
 
@@ -471,11 +459,8 @@ export const deliveryReadiness = async (
   }
 
   if (!currentRuntimeVerification(fold, opening)) {
-    const recorded = fold.records.some(
-      (row) =>
-        row.seq > opening &&
-        isPhase(row, "integrate", "verification") &&
-        isIntegrationTarget(row)
+    const recorded = rowsOf(fold, "integrate", "verification").some(
+      (row) => row.seq > opening && isIntegrationTarget(row)
     );
 
     return {

@@ -614,7 +614,7 @@ describe("inspection rulings", () => {
         (row) => row.kind === "ruling"
       );
 
-      assert.equal(defined(stored).data["subject"], "inspection:SC1");
+      assert.equal(defined(stored).data.subject, "inspection:SC1");
     } finally {
       f.cleanup();
     }
@@ -743,7 +743,7 @@ describe("inspection rulings", () => {
         foldLedger(f.session).records.findLast((row) => row.kind === "ruling")
       );
 
-      assert.equal(stored.data["tree"], TREE);
+      assert.equal(stored.data.tree, TREE);
       assert.equal(stored.key, `ruling-3@${TREE}`);
 
       const retry = await append({
@@ -796,7 +796,7 @@ describe("inspection rulings", () => {
       );
 
       assert.deepEqual(
-        rows.map((row) => row.data["tree"]),
+        rows.map((row) => row.data.tree),
         [TREE, tree]
       );
 

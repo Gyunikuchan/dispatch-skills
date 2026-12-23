@@ -28,13 +28,12 @@ import {
   taskIntegrated,
 } from "./integration-state.ts";
 import { withPostFold } from "./ledger.ts";
-import { textValue } from "./narrow.ts";
 import { ToolError, capSummary, result } from "./output.ts";
+import { rowsOf } from "./records.ts";
 import {
   integrationTerminal,
   terminalWorktrees,
   writerLaunches,
-  launchBase,
   candidateRef,
   abandonedRef,
 } from "./writers.ts";
@@ -386,8 +385,8 @@ export const cleanup = async (ctx: HandlerContext) => {
 
       const owned = [
         ...new Set([
-          ...writers.map((w) => textValue(w.record.data["path"])),
-          ...(opened ? [textValue(opened.data["path"])] : []),
+          ...writers.map((w) => w.record.data.path),
+          ...(opened ? [opened.data.path] : []),
         ]),
       ];
 
@@ -486,8 +485,7 @@ export const cleanup = async (ctx: HandlerContext) => {
       const observed: Record<string, { head: string }> = {};
 
       const integrated = ({ finished, record }: (typeof writers)[number]) =>
-        !!finished &&
-        !!taskIntegrated(tx.fold, textValue(record.data["task"]), finished.seq);
+        !!finished && !!taskIntegrated(tx.fold, record.data.task, finished.seq);
 
       const delivered = landedDelivery(tx.fold)?.record;
 
@@ -567,7 +565,7 @@ export const cleanup = async (ctx: HandlerContext) => {
       const missingIntegrationIsSafe = async (relative: string) => {
         const settled = integrationTerminal(tx.fold, writers);
 
-        if (!opened || relative !== opened.data["path"] || !settled) {
+        if (!opened || relative !== opened.data.path || !settled) {
           return false;
         }
 
@@ -582,8 +580,7 @@ export const cleanup = async (ctx: HandlerContext) => {
             "rev-parse",
             "--verify",
             "--quiet",
-            // oxlint-disable-next-line typescript/restrict-template-expressions, typescript/no-base-to-string -- branch is a validated record string field; interpolation renders its scalar text.
-            `refs/heads/${opened.data["branch"]}`,
+            `refs/heads/${opened.data.branch}`,
           ]);
         } catch (error) {
           fail(relative, "registration-check-failed", error);
@@ -750,22 +747,19 @@ export const cleanup = async (ctx: HandlerContext) => {
 
       // Git cannot report a deregistered directory's state (e.g. after an interrupted removal), so only ledger-merged remnants are removed.
       const remnants = deregistered.filter((relative) => {
-        const writer = writers.findLast(
-          (w) => w.record.data["path"] === relative
-        );
+        const writer = writers.findLast((w) => w.record.data.path === relative);
 
         const merged = writer
           ? integrated(writer)
           : !!delivered &&
-            !tx.fold.records.some(
+            !rowsOf(tx.fold, "integrate").some(
               (r) =>
-                r.kind === "integrate" &&
                 r.seq > delivered.seq &&
                 r.data.phase !== "closed" &&
                 r.data.phase !== "committed"
             ) &&
             terminalWorktrees(tx.fold, {
-              [relative]: { head: textValue(delivered.data["source"]) },
+              [relative]: { head: delivered.data.source },
             }).includes(relative);
 
         if (!merged) {
@@ -819,16 +813,13 @@ export const cleanup = async (ctx: HandlerContext) => {
           continue;
         }
 
-        const writer = writers.findLast(
-          (w) => w.record.data["path"] === relative
-        );
+        const writer = writers.findLast((w) => w.record.data.path === relative);
 
         // Merged work already lives in the integration branch or the caller, so its worktree needs no restoration.
         if (
           writer
             ? integrated(writer)
-            : !!delivered &&
-              observed[relative].head === delivered.data["source"]
+            : !!delivered && observed[relative].head === delivered.data.source
         ) {
           ready.push(relative);
           continue;
@@ -847,7 +838,7 @@ export const cleanup = async (ctx: HandlerContext) => {
               "--quiet",
               abandonedRef(
                 ctx.manifest.safeSessionId,
-                textValue(writer.record.data["task"]),
+                writer.record.data.task,
                 writer.launch
               ),
             ];
@@ -856,11 +847,11 @@ export const cleanup = async (ctx: HandlerContext) => {
             const preserved = await git(ctx.deps, root, preservedArgs);
 
             if (writer.finished) {
-              snapshot = textValue(writer.finished.data["candidate"]);
+              snapshot = writer.finished.data.candidate;
             } else if (preserved.exit === 0) {
               snapshot = preserved.stdout.trim();
             } else if (preserved.exit === 1) {
-              snapshot = textValue(launchBase(writer.record)["commit"]);
+              snapshot = writer.record.data.base.commit;
             } else {
               throw gitFault(preservedArgs, root, preserved);
             }
@@ -948,9 +939,7 @@ export const cleanup = async (ctx: HandlerContext) => {
       for (const relative of ready) {
         const cwd = path.resolve(ctx.session, relative);
 
-        const writer = writers.findLast(
-          (w) => w.record.data["path"] === relative
-        );
+        const writer = writers.findLast((w) => w.record.data.path === relative);
 
         const preservedWriter = !!writer && !integrated(writer);
 
@@ -1096,7 +1085,7 @@ export const cleanup = async (ctx: HandlerContext) => {
       }
 
       for (const writer of writers) {
-        const relative = textValue(writer.record.data["path"]);
+        const relative = writer.record.data.path;
 
         if (integrated(writer) && !kept.some((row) => row.path === relative)) {
           try {
@@ -1106,7 +1095,7 @@ export const cleanup = async (ctx: HandlerContext) => {
               "-d",
               candidateRef(
                 ctx.manifest.safeSessionId,
-                textValue(writer.record.data["task"]),
+                writer.record.data.task,
                 writer.launch
               ),
             ]);
@@ -1116,7 +1105,7 @@ export const cleanup = async (ctx: HandlerContext) => {
         }
       }
 
-      const openedPath = opened && textValue(opened.data["path"]);
+      const openedPath = opened?.data.path;
 
       if (
         opened &&
@@ -1131,20 +1120,15 @@ export const cleanup = async (ctx: HandlerContext) => {
             "rev-parse",
             "--verify",
             "--quiet",
-            // oxlint-disable-next-line typescript/restrict-template-expressions, typescript/no-base-to-string -- branch is a validated record string field; interpolation renders its scalar text.
-            `refs/heads/${opened.data["branch"]}`,
+            `refs/heads/${opened.data.branch}`,
           ]);
 
           if (
             branch.exit === 0 &&
-            branch.stdout.trim() === delivered.data["source"]
+            branch.stdout.trim() === delivered.data.source
           ) {
             try {
-              await gitOk(ctx.deps, root, [
-                "branch",
-                "-D",
-                textValue(opened.data["branch"]),
-              ]);
+              await gitOk(ctx.deps, root, ["branch", "-D", opened.data.branch]);
             } catch (error) {
               fail(openedPath, "ref-release-failed", error);
             }

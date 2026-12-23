@@ -405,11 +405,11 @@ test("lane-mode test cleanup launches a wave, recovers a lane that lost its hand
 
     assert.deepEqual(
       [
-        recorded["from"],
-        recorded["to"],
-        recorded["deleted"],
-        recorded["merged"],
-        recorded["reason"],
+        recorded.from,
+        recorded.to,
+        recorded.deleted,
+        recorded.merged,
+        recorded.reason,
       ],
       [before, committed, 4, 1, "test cleanup: deleted 4, merged 1"]
     );

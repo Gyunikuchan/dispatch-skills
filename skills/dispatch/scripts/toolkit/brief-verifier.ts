@@ -3,7 +3,6 @@ import path from "node:path";
 
 import { resolveWriteConcurrency } from "../lib/config.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
-import { DEFAULT_LEVEL, isLevel } from "../lib/level.ts";
 import {
   briefQuality,
   briefShortPath,
@@ -27,7 +26,7 @@ import {
   isCleanupOwned,
   strictEvidence,
 } from "./evidence.ts";
-import { gitOk, gitPaths, headTree, readOnlyEnv, testedTree } from "./git.ts";
+import { gitOk, gitPaths, treeOf, readOnlyEnv, testedTree } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
 import {
@@ -39,11 +38,10 @@ import {
   openingSeq,
   verificationCycles,
 } from "./integration-state.ts";
-import { appendRecords, foldLedger, selectedLevel } from "./ledger.ts";
-import { strings, textValue } from "./narrow.ts";
+import { appendRecords, foldLedger, recordedLevel } from "./ledger.ts";
 import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
-import { isPhase, latest } from "./records.ts";
+import { latest, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { renderTemplate } from "./template-blocks.ts";
 import {
@@ -114,10 +112,9 @@ const cycleState = (fold: Fold) => {
 
   const recheckOpen =
     latestCycle?.record !== undefined &&
-    fold.records.some(
+    rowsOf(fold, "integrate", "verification-recheck").some(
       (row) =>
-        isPhase(row, "integrate", "verification-recheck") &&
-        Number(row.data["cycle"]) === highest &&
+        row.data.cycle === highest &&
         row.seq > (latestCycle.record?.seq ?? 0) &&
         !isRecheckClosed(fold, opening, row)
     );
@@ -211,13 +208,12 @@ const verifierDefaults = (
   fold: Fold
 ): Record<DefaultKey, string | undefined> => {
   const opened = integrationRecord(fold);
-  const bound: unknown = latest(fold, "bind")?.data["spec"];
   let checkoutPath: string | undefined;
 
   if (opened) {
     try {
       checkoutPath = toPosixPath(
-        containedSessionPath(ctx.session, textValue(opened.data["path"]))
+        containedSessionPath(ctx.session, opened.data.path)
       );
     } catch {
       // A removed or escaping checkout supplies no default.
@@ -229,7 +225,7 @@ const verifierDefaults = (
   return {
     checkoutPath,
     base: opened ? currentBase(fold) : undefined,
-    specPath: typeof bound === "string" && bound !== "" ? bound : undefined,
+    specPath: latest(fold, "bind")?.data.spec,
     cycle: opened ? String(recheckOpen ? highest : highest + 1) : undefined,
   };
 };
@@ -292,10 +288,8 @@ const unrecordedClaims = (session: string, fold: Fold, cycle: number) => {
   const folder = cycleRelOf(cycle);
 
   const named = new Set(
-    fold.records.flatMap((row) =>
-      isPhase(row, "integrate", "verification")
-        ? strings(row.data, "claims").map((file) => path.posix.normalize(file))
-        : []
+    rowsOf(fold, "integrate", "verification").flatMap(({ data }) =>
+      (data.claims ?? []).map((file) => path.posix.normalize(file))
     )
   );
 
@@ -363,7 +357,7 @@ const creditedChecks = async (
 
   try {
     const current = {
-      headTree: await headTree(ctx.deps, cwd),
+      headTree: await treeOf(ctx.deps, cwd),
       testedTree: await testedTree(ctx.deps, ctx.session, cwd),
     };
 
@@ -372,7 +366,7 @@ const creditedChecks = async (
     const credited = checks.flatMap((command) => {
       const row = eligibleEvidence(fold, command, current);
 
-      return row ? [`${command} ${textValue(row.data["path"])}`] : [];
+      return row ? [`${command} ${row.data.path}`] : [];
     });
 
     let why = "no passing check evidence is recorded (missing)";
@@ -469,8 +463,6 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const recheck = await recheckTestFiles(ctx, fold, cycle);
   const run = nextRun(cycleDir);
   const dispatchRules = dispatchRulesFor(ctx, "verifier-lead", resolved);
-  const recorded = selectedLevel(fold);
-  const level = isLevel(recorded) ? recorded : DEFAULT_LEVEL;
 
   const template = fs.readFileSync(
     path.join(templatesDir(ctx.deps.skillRoot), "verifier-brief.md"),
@@ -496,7 +488,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
     slots: {
       ...values,
       constraints: constraints ?? "",
-      level,
+      level: recordedLevel(fold),
       contextLimit: resolved.utility
         ? readingBudget(resolved.utility.contextLimit)
         : "",

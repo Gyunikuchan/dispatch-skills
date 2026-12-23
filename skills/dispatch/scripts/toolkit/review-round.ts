@@ -11,7 +11,7 @@ import {
 import { lastSeq } from "../lib/session-db.ts";
 import type { Manifest } from "../lib/session.ts";
 import { resolveWrapUp } from "../policy/roster.ts";
-import type { Pins, Roster } from "../policy/roster.ts";
+import type { Pins, Roster, RosterSlot } from "../policy/roster.ts";
 import { hasCleanupCheckpoint } from "./cleanup-checkpoint.ts";
 import {
   loadRejections,
@@ -40,7 +40,7 @@ import {
   reviewRulings,
   SEVERITIES,
 } from "./domain/severity.ts";
-import type { Finding, ReviewKind, RosterSlot } from "./domain/types.ts";
+import type { Finding, ReviewKind } from "./domain/types.ts";
 import {
   cliWaveState,
   fanOutComplete,
@@ -73,7 +73,7 @@ import type { CliDeps, HandlerContext } from "./handler.ts";
 import { integratedTasks } from "./integration-state.ts";
 import { foldLedger, withLedger } from "./ledger.ts";
 import { assertLintClean } from "./lint.ts";
-import { present, textValue } from "./narrow.ts";
+import { present } from "./narrow.ts";
 import {
   clipBytes,
   refuse,
@@ -88,7 +88,7 @@ import {
   designContextSection,
   reviewPrompt,
 } from "./prompts.ts";
-import { ceilingOptions, latest } from "./records.ts";
+import { ceilingOptions, latest, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import {
   captureReviewTarget,
@@ -191,7 +191,7 @@ const reviewWarning = async (
 ) => {
   if (
     target === "worktree" &&
-    Boolean(latest(fold, "bind")?.data["plan"]) &&
+    latest(fold, "bind")?.data.plan !== undefined &&
     integratedTasks(fold).length > 0
   ) {
     return "implement code review targets integration, not worktree";
@@ -295,7 +295,7 @@ interface RoundView {
   prior: FindingsValue[];
   priorTargets: Record<number, ReviewTarget>;
   confirmationRounds: ConfirmationRound[];
-  settledRulings: LedgerRecord[];
+  settledRulings: LedgerRecord<"ruling">[];
   settled: Settled[];
   contextMapFile: string | undefined;
 }
@@ -328,7 +328,7 @@ const noReviewer = ({ cap, roster, level }: ReviewRoundEnv) =>
     : `Review at ${level} has no reviewers; raise the level to continue`;
 
 const rulingRows = ({ cache, review }: ReviewRoundEnv) =>
-  reviewRulings(cache.fold().records, review);
+  reviewRulings(rowsOf(cache.fold(), "ruling"), review);
 
 const rulingSnapshot = (view: RoundView) =>
   reviewRulingSnapshot(view.env.review, view.prior, rulingRows(view.env));
@@ -337,7 +337,7 @@ const rulingSnapshot = (view: RoundView) =>
 const effective = (
   review: string,
   finding: Finding,
-  rows: readonly LedgerRecord[]
+  rows: readonly LedgerRecord<"ruling">[]
 ) => effectiveSeverity(finding, findingRulings(rows, review, finding.id));
 
 const publicBlocked = (state: BlockedState) =>
@@ -525,8 +525,8 @@ const readRoundView = (
               ...(state && {
                 rejectionConfirmed: state.state === "confirmed",
               }),
-              ruling: textValue(ruling.data["ruling"]),
-              reason: textValue(ruling.data["rationale"]),
+              ruling: ruling.data.ruling,
+              reason: ruling.data.rationale,
             },
           ]
         : [];
@@ -584,8 +584,8 @@ const acceptedSeverities = (
 
   return (value?.findings.findings ?? []).flatMap((finding) =>
     rulings.findLast(
-      (row) => row.data["subject"] === reviewSubject(review, finding.id)
-    )?.data["ruling"] === "accepted"
+      (row) => row.data.subject === reviewSubject(review, finding.id)
+    )?.data.ruling === "accepted"
       ? [effective(review, finding, rulings)]
       : []
   );
@@ -1177,8 +1177,7 @@ const supersede = async (
   if (pending) {
     await withLedger(session, deps, async (tx) => {
       for (const escalation of pending.escalations) {
-        // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-        if (String(escalation.data["id"]).startsWith("rejection:")) {
+        if (escalation.data.id.startsWith("rejection:")) {
           continue;
         }
 
@@ -1186,14 +1185,13 @@ const supersede = async (
           continue;
         }
 
-        const id: unknown = escalation.data["id"];
         // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
         await tx.append({
           kind: "escalation",
           by: "tool",
           key: `${escalation.key}:superseded`,
           data: {
-            id,
+            id: escalation.data.id,
             state: "resolved",
             summary: "superseded: target moved",
           },
@@ -1393,17 +1391,12 @@ const computeUnits = (view: RoundView, round: Round, value: Finalized) => {
         })),
       };
     }),
-    ruling: (id, seq) => {
-      const row = rows.findLast(
+    ruling: (id, seq) =>
+      rows.findLast(
         (candidate) =>
           candidate.seq <= seq &&
-          candidate.data["subject"] === reviewSubject(review, id)
-      );
-
-      const ruling: unknown = row?.data["ruling"];
-
-      return typeof ruling === "string" ? ruling : undefined;
-    },
+          candidate.data.subject === reviewSubject(review, id)
+      )?.data.ruling,
   });
 };
 
@@ -1487,33 +1480,37 @@ const fanOutRound = async (
   const interRound = round.interRound ? { interRound: round.interRound } : {};
 
   // Decisions use the round's own start: a re-entered round keeps the list it first received.
-  const decisions = userDecisions(cache.fold().records, review, round.startSeq);
+  const decisions = userDecisions(
+    rowsOf(cache.fold(), "escalation"),
+    review,
+    round.startSeq
+  );
 
   // A plan or code review attaches the design increment its plan pins; other rounds and unbound plans omit it.
   const read = repositoryReader(manifest.repositoryRoot);
 
-  const boundPlan = bind?.data["plan"];
+  const boundPlan = bind?.data.plan;
 
   let planSource: string | null = null;
 
   if (kind === "plan") {
     planSource = current.source ?? null;
-  } else if (typeof boundPlan === "string") {
+  } else if (boundPlan !== undefined) {
     planSource = read(boundPlan);
   }
 
   const designContext =
     kind === "design"
       ? ""
-      : designContextSection(planSource, read, bind?.data["design"]);
+      : designContextSection(planSource, read, bind?.data.design);
 
   const packet = readTextIfPresent(reviewPacketFile(fanoutDir)) ?? "";
 
   const prompt = (slot: RosterSlot) => {
     const planPath =
-      typeof bind?.data["plan"] === "string" && bind.data["plan"] !== ""
-        ? path.resolve(manifest.repositoryRoot, textValue(bind.data["plan"]))
-        : undefined;
+      boundPlan === undefined
+        ? undefined
+        : path.resolve(manifest.repositoryRoot, boundPlan);
 
     if (confirmationRound) {
       return confirmationPrompt(kind, {
@@ -1868,9 +1865,7 @@ const settleRound = async (
     priorTargets,
     changedSince,
     owners,
-    escalationRecords: view.env.cache
-      .fold()
-      .records.filter((row) => row.kind === "escalation"),
+    escalationRecords: rowsOf(view.env.cache.fold(), "escalation"),
     rulings: rulingRows(view.env),
     kind,
     artifact,

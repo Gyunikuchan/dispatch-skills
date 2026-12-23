@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
-import { isRecord } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { boundRejections } from "./confirmations.ts";
 import type { RejectionState } from "./confirmations.ts";
@@ -27,7 +26,7 @@ import {
   verifiedStage,
 } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
-import { git, gitOk, headTree, splitPaths, testedTree } from "./git.ts";
+import { git, gitOk, treeOf, splitPaths, testedTree } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import {
@@ -36,7 +35,7 @@ import {
   landedDelivery,
 } from "./integration-state.ts";
 import { currentHashes, foldLedger, withLedger } from "./ledger.ts";
-import { present, textValue } from "./narrow.ts";
+import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { checks, loadPlan, ownedPaths } from "./plan-view.ts";
 import {
@@ -46,12 +45,7 @@ import {
   riskOf,
 } from "./proof-view.ts";
 import type { ProofView } from "./proof-view.ts";
-import {
-  isPhase,
-  latest,
-  latestEscalations,
-  validateReviewFix,
-} from "./records.ts";
+import { latest, latestEscalations, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import { reviewRows } from "./review-findings.ts";
 import { completedReviewRounds } from "./review-state.ts";
@@ -71,7 +65,7 @@ interface Current {
 interface Snapshot {
   risk: string;
   fold: Fold;
-  bind: LedgerRecord;
+  bind: LedgerRecord<"bind">;
   plan: ParsedPlan;
   planPath: string;
   planHash: string;
@@ -79,7 +73,7 @@ interface Snapshot {
   specPath: string;
   specHash: string;
   designHash: string | undefined;
-  integration: LedgerRecord | undefined;
+  integration: ReturnType<typeof integrationRecord>;
   integrationPath: string | null;
   head: string | null;
   current: Current | null;
@@ -110,12 +104,6 @@ const isDirectory = (directory: string) => {
   }
 };
 
-const destinationOf = (record: LedgerRecord) => {
-  const dest: unknown = record.data["dest"];
-
-  return isRecord(dest) ? dest : undefined;
-};
-
 /** Heads of completed integration review rounds that reviewed their own target and kept a done slot; a missing or malformed file drops its round. */
 const completedReviewHeads = (session: string) => [
   ...new Set(
@@ -125,18 +113,12 @@ const completedReviewHeads = (session: string) => [
   ),
 ];
 
-const countValue = (value: unknown) => {
-  if (typeof value !== "number") {
-    throw new TypeError(`Expected a number value, received ${typeof value}`);
-  }
-
-  return value;
-};
-
-const testCleanupView = ({ data }: LedgerRecord) => ({
-  from: textValue(data["from"]),
-  deleted: countValue(data["deleted"]),
-  merged: countValue(data["merged"]),
+const testCleanupView = ({
+  data: { from, deleted, merged },
+}: NonNullable<ReturnType<typeof latestCleanup>>) => ({
+  from,
+  deleted,
+  merged,
 });
 
 /** Captures only the plan, ledger and Git facts needed to decide completion. */
@@ -144,11 +126,8 @@ const testCleanupView = ({ data }: LedgerRecord) => ({
 const capture = async (ctx: HandlerContext, fold: Fold) => {
   const plan = loadPlan(fold, ctx.manifest);
   const bind = present(latest(fold, "bind"), "the bind record");
-
-  // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-  const planPath = String(bind.data["plan"]);
-  // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-  const specPath = String(bind.data["spec"]);
+  const planPath = present(bind.data.plan, "the bound plan path");
+  const specPath = bind.data.spec;
   const hashes = currentHashes(ctx.manifest.repositoryRoot, bind);
   const specHash = hashes.spec ?? "unavailable";
   const planHash = hashes.plan ?? "unavailable";
@@ -158,16 +137,12 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
   let current: Current | null = null;
 
   if (integration) {
-    const candidate = path.resolve(
-      ctx.session,
-      // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-      String(integration.data["path"])
-    );
+    const candidate = path.resolve(ctx.session, integration.data.path);
 
     if (isDirectory(candidate)) {
       integrationPath = candidate;
       head = await gitOk(ctx.deps, candidate, ["rev-parse", "HEAD"]);
-      const headTreeValue = await headTree(ctx.deps, candidate);
+      const headTreeValue = await treeOf(ctx.deps, candidate);
 
       const testedTreeValue = await testedTree(
         ctx.deps,
@@ -183,19 +158,15 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
 
   const cleanupRecord = latestCleanup(fold);
 
-  const fixRecords = fold.records.filter(
-    (record) =>
-      isPhase(record, "integrate", "fix") &&
-      typeof record.data["reviewFix"] === "object" &&
-      record.data["reviewFix"] !== null
+  const fixes = rowsOf(fold, "integrate", "fix").flatMap(
+    ({ data: { commit, reason, reviewFix } }) =>
+      reviewFix ? [{ commit, reason, metadata: reviewFix }] : []
   );
 
-  const reviewHeads = fixRecords.length
-    ? completedReviewHeads(ctx.session)
-    : [];
+  const reviewHeads = fixes.length ? completedReviewHeads(ctx.session) : [];
 
   const hasCurrentVerification = Boolean(
-    fixRecords.length &&
+    fixes.length &&
     current &&
     checkRows.length &&
     verifiedStage(fold, checkRows, current)
@@ -204,11 +175,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
   const reviewFixes: ReviewFixReport[] = [];
   const repository = ctx.manifest.repositoryRoot;
 
-  for (const record of fixRecords) {
-    // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-    const commit = String(record.data["commit"]);
-    const metadata = validateReviewFix(record.data["reviewFix"]);
-
+  for (const { commit, reason, metadata } of fixes) {
     const isAncestor = async (target: string) => {
       const ancestry = await git(ctx.deps, repository, [
         "merge-base",
@@ -271,8 +238,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
 
     reviewFixes.push({
       commit,
-      // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-      reason: String(record.data["reason"]),
+      reason,
       metadata,
       status,
       paths: names.exit === 0 ? splitPaths(names.stdout) : [],
@@ -300,18 +266,14 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
     landed !== undefined &&
     typeof head === "string" &&
     head !== "" &&
-    landed.record.data["source"] === head;
+    landed.record.data.source === head;
 
   const planTaskIds = new Set(plan.tasks.map((task) => task.id));
 
   const integrated = new Set(
-    fold.records.flatMap((record) =>
-      isPhase(record, "integrate", "done") &&
-      typeof record.data["task"] === "string" &&
-      planTaskIds.has(record.data["task"])
-        ? [record.data["task"]]
-        : []
-    )
+    rowsOf(fold, "integrate", "done")
+      .map((record) => record.data.task)
+      .filter((task) => planTaskIds.has(task))
   );
 
   const risk = riskOf(plan);
@@ -411,27 +373,6 @@ const userDataSummary = (data: LedgerRecord["data"]) => {
   }
 };
 
-type FocusBullets = { text: string; evidence: string }[];
-
-const isFocusBullets = (value: unknown): value is FocusBullets =>
-  Array.isArray(value) &&
-  value.every(
-    (bullet) =>
-      isRecord(bullet) &&
-      typeof bullet["text"] === "string" &&
-      typeof bullet["evidence"] === "string"
-  );
-
-const focusBulletsOf = (record: LedgerRecord | undefined) => {
-  const bullets: unknown = record?.data["bullets"] ?? [];
-
-  if (!isFocusBullets(bullets)) {
-    throw new TypeError("Expected review focus bullets");
-  }
-
-  return bullets;
-};
-
 const RISK_REASON = /^(?:low|med|high)\s+—\s+(?<reason>.+)$/u;
 
 /** Names each plan command as executed, waived by the user or unrun, from the `contract` row; only a passed command counts as executed, and the rest never read as run. An `inspect` or `review` criterion reads as inspected or declared but unrun. */
@@ -529,86 +470,71 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
   }
 
   const root = ctx.manifest.repositoryRoot;
-  let bindingAtEdit: LedgerRecord | undefined;
+  let bindingAtEdit: LedgerRecord<"bind"> | undefined;
 
-  const edits = snapshot.fold.records
-    .filter((record) => {
-      if (record.kind === "bind") {
-        bindingAtEdit = record;
-      }
+  const edits = snapshot.fold.records.flatMap((record) => {
+    if (record.kind === "bind") {
+      bindingAtEdit = record;
+    }
 
-      if (record.kind !== "edit") {
-        return false;
-      }
+    if (record.kind !== "edit") {
+      return [];
+    }
 
-      const artifact = textValue(record.data["artifact"]);
-      const bound: unknown = bindingAtEdit?.data[artifact];
-      const reported: unknown = snapshot.bind.data[artifact];
+    const {
+      artifact,
+      class: editClass,
+      rationale,
+      diffRef,
+      affects,
+    } = record.data;
 
-      return (
-        typeof bound === "string" &&
-        bound !== "" &&
-        typeof reported === "string" &&
-        reported !== "" &&
-        path.relative(
-          path.resolve(root, textValue(reported)),
-          path.resolve(root, textValue(bound))
-        ) === ""
-      );
-    })
-    .map((record) => ({
-      seq: record.seq,
-      // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-      artifact: String(record.data["artifact"]),
-      // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-      class: String(record.data["class"]),
-      // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-      rationale: String(record.data["rationale"]),
-      // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-      diffRef: String(record.data["diffRef"]),
-      affects: Array.isArray(record.data["affects"])
-        ? record.data["affects"].map(String)
-        : [],
-    }));
+    const bound = bindingAtEdit?.data[artifact];
+    const reported = snapshot.bind.data[artifact];
+
+    return bound !== undefined &&
+      reported !== undefined &&
+      path.relative(path.resolve(root, reported), path.resolve(root, bound)) ===
+        ""
+      ? [
+          {
+            seq: record.seq,
+            artifact,
+            class: editClass,
+            rationale,
+            diffRef,
+            affects,
+          },
+        ]
+      : [];
+  });
 
   const escalations = latestEscalations(snapshot.fold.records);
 
   const openEscalations = [...escalations.values()].flatMap(({ data }) =>
-    data["state"] === "open"
-      ? // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-        [{ id: String(data["id"]), summary: String(data["summary"]) }]
-      : []
+    data.state === "open" ? [{ id: data.id, summary: data.summary }] : []
   );
 
-  const deferredEscalations = [...escalations.values()].flatMap((record) => {
-    // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-    const summary = String(record.data["summary"]);
-    // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-    const id = String(record.data["id"]);
+  const deferredEscalations = [...escalations.values()].flatMap(
+    ({ data: { id, state, summary } }) =>
+      state === "resolved" && CEILING_ID.has(id) && summary.startsWith("defer:")
+        ? [{ id, summary }]
+        : []
+  );
 
-    return record.data["state"] === "resolved" &&
-      CEILING_ID.has(id) &&
-      summary.startsWith("defer:")
-      ? [{ id, summary }]
-      : [];
-  });
-
-  const rulings = new Map<string, LedgerRecord>();
-
-  for (const record of snapshot.fold.records) {
-    if (record.kind === "ruling") {
-      // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-      rulings.set(String(record.data["subject"]), record);
-    }
-  }
+  const rulings = new Map(
+    rowsOf(snapshot.fold, "ruling").map((record) => [
+      record.data.subject,
+      record,
+    ])
+  );
 
   const deferredRulings = [...rulings.values()].flatMap((record) => {
     const match = /^review:(?<cap1>[^:]+):(?<cap2>.+)$/u.exec(
-      // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-      String(record.data["subject"])
+      record.data.subject
     );
 
-    return record.data["ruling"] === "deferred" && match
+    return record.data.ruling === "deferred" && match
       ? [
           {
             review: present(match[1], "the review ID"),
@@ -648,20 +574,12 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     review = { rows: [], rounds: [] };
   }
 
-  const destination =
-    snapshot.integration && destinationOf(snapshot.integration);
-
-  // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-  const destBranch = String(destination?.["branch"] ?? "");
   const { glance } = snapshot.plan;
   const focusRecord = latest(snapshot.fold, "focus");
-  const focusBullets = focusBulletsOf(focusRecord);
-  const visualInput: unknown = focusRecord?.data["visual"];
-  const focusVisual = typeof visualInput === "string" ? visualInput : undefined;
   let visuals = glance?.visuals ?? "";
-  const designPath: unknown = snapshot.bind.data["design"];
+  const { design: designPath } = snapshot.bind.data;
 
-  if (!visuals && typeof designPath === "string") {
+  if (!visuals && designPath !== undefined) {
     const source = readRepositoryFile(ctx.manifest.repositoryRoot, designPath);
 
     if (source !== null) {
@@ -674,8 +592,6 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     "integration",
     snapshot.integration?.seq ?? 0
   );
-
-  const source: unknown = snapshot.landed?.record.data["source"] ?? null;
 
   const riskReason = RISK_REASON.exec(
     snapshot.plan.box["Risk"]?.trim() ?? ""
@@ -698,16 +614,16 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
       ? {
           integrated: snapshot.integrated,
           total: snapshot.plan.tasks.length,
-          source: source === null ? null : textValue(source),
+          source: snapshot.landed?.record.data.source ?? null,
           commit: snapshot.landed?.commit ?? null,
-          noop: snapshot.landed?.record.data["noop"] === true,
-          branch: destBranch,
+          noop: snapshot.landed?.record.data.noop === true,
+          branch: snapshot.integration.data.dest.branch,
           ref: deliveredSourceRef(ctx.manifest.safeSessionId),
         }
       : null,
     glance: glance ? { what: glance.what, visuals: glance.visuals } : null,
     repositoryRoot: ctx.manifest.repositoryRoot,
-    ...(typeof designPath === "string" && {
+    ...(designPath !== undefined && {
       designPath,
       designHash: snapshot.designHash ?? "unavailable",
     }),
@@ -715,9 +631,10 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     visuals,
     focus: focusRecord
       ? {
-          bullets: focusBullets,
-          ...(focusVisual !== undefined &&
-            focusVisual !== "" && { visual: focusVisual }),
+          bullets: focusRecord.data.bullets,
+          ...(focusRecord.data.visual !== undefined && {
+            visual: focusRecord.data.visual,
+          }),
         }
       : null,
     tasks: snapshot.plan.tasks.map((task) => ({
@@ -874,9 +791,8 @@ export const reportRender = async (ctx: HandlerContext) => {
   }
 
   const fold = foldLedger(ctx.session);
-  const plan: unknown = latest(fold, "bind")?.data["plan"];
 
-  if (typeof plan !== "string" || plan === "") {
+  if (latest(fold, "bind")?.data.plan === undefined) {
     return unboundSummary(ctx, fold);
   }
 

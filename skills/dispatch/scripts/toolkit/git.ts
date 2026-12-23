@@ -339,8 +339,8 @@ export const isAncestor = async (
 export const pathsDigest = (paths: readonly string[]) =>
   sha256(JSON.stringify(paths.toSorted())).slice(0, 16);
 
-export const headTree = async (deps: GitDeps, cwd: string) =>
-  await gitOk(deps, cwd, ["rev-parse", "HEAD^{tree}"]);
+// SECTION: Named reads
+// Each takes no optional lock, reports a rename as its two paths, and reads raw NUL-separated paths, so no caller has to know those rules.
 
 export const splitPaths = (text: string) => text.split("\0").filter(Boolean);
 
@@ -350,6 +350,93 @@ export const gitPaths = async (
   args: string[],
   env?: NodeJS.ProcessEnv
 ) => splitPaths(await gitRaw(deps, cwd, args, env));
+
+export const headCommit = async (deps: GitDeps, cwd: string) =>
+  await gitOk(deps, cwd, ["rev-parse", "HEAD"], readOnlyEnv());
+
+export const treeOf = async (deps: GitDeps, cwd: string, revision = "HEAD") =>
+  await gitOk(deps, cwd, ["rev-parse", `${revision}^{tree}`], readOnlyEnv());
+
+export const headMessage = async (deps: GitDeps, cwd: string) =>
+  await gitOk(deps, cwd, ["log", "-1", "--format=%B"], readOnlyEnv());
+
+export const parentsOf = async (deps: GitDeps, cwd: string, commit: string) => {
+  const line = await gitOk(
+    deps,
+    cwd,
+    ["rev-list", "--parents", "-n", "1", commit],
+    readOnlyEnv()
+  );
+
+  return line.split(" ").slice(1);
+};
+
+/** The paths that one commit changed against its parent. */
+export const commitPaths = async (deps: GitDeps, cwd: string, commit: string) =>
+  await gitPaths(
+    deps,
+    cwd,
+    [
+      "diff-tree",
+      "--no-commit-id",
+      "--name-only",
+      "-r",
+      "--no-renames",
+      "-z",
+      commit,
+    ],
+    readOnlyEnv()
+  );
+
+interface DiffRange {
+  /** Absent: the index, or HEAD with `cached`. */
+  from?: string;
+  /** Absent: the working tree, or the index with `cached`. */
+  to?: string;
+  cached?: true;
+  /** Git's `--diff-filter` letters. */
+  filter?: string;
+  /** Limits the result to these paths. */
+  paths?: readonly string[];
+}
+
+/** The paths that differ between two states. */
+export const diffPaths = async (
+  deps: GitDeps,
+  cwd: string,
+  { from, to, cached, filter, paths = [] }: DiffRange = {}
+) =>
+  await gitPaths(
+    deps,
+    cwd,
+    [
+      "diff",
+      ...(cached ? ["--cached"] : []),
+      "--name-only",
+      ...(filter === undefined ? [] : [`--diff-filter=${filter}`]),
+      "--no-renames",
+      "-z",
+      ...[from, to].filter((revision) => revision !== undefined),
+      "--",
+      ...paths,
+    ],
+    readOnlyEnv()
+  );
+
+export const unmergedPaths = async (deps: GitDeps, cwd: string) =>
+  await diffPaths(deps, cwd, { filter: "U" });
+
+/** Whether the checkout holds no staged, unstaged or untracked change. */
+export const isClean = async (deps: GitDeps, cwd: string) => {
+  const status = await gitOk(
+    deps,
+    cwd,
+    ["status", "--porcelain", "--untracked-files=all"],
+    readOnlyEnv()
+  );
+
+  return status === "";
+};
 
 export const testedTree = async (
   deps: GitDeps,
@@ -371,14 +458,7 @@ export const changedPaths = async (
   cwd: string,
   base: string
 ) => {
-  const tracked = await gitPaths(deps, cwd, [
-    "diff",
-    "--name-only",
-    "--no-renames",
-    "-z",
-    base,
-    "--",
-  ]);
+  const tracked = await diffPaths(deps, cwd, { from: base });
 
   const untracked = await gitPaths(deps, cwd, [
     "ls-files",

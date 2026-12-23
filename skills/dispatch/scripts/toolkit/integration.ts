@@ -22,13 +22,13 @@ export const ensureIntegration = async (
   const record = integrationRecord(tx.fold);
 
   const relative = textValue(
-    record?.data["path"] ?? `${SESSION_WORKTREES}/integration`
+    record?.data.path ?? `${SESSION_WORKTREES}/integration`
   );
 
   const cwd = path.resolve(session, relative);
 
   const branch = textValue(
-    record?.data["branch"] ?? `dispatch/${manifest.safeSessionId}/integration`
+    record?.data.branch ?? `dispatch/${manifest.safeSessionId}/integration`
   );
 
   const root = manifest.repositoryRoot;

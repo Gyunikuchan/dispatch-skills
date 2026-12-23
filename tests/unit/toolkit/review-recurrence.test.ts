@@ -406,10 +406,11 @@ test("review recurrence rejects invalid review ruling and keeps other subjects f
       ruling: "fixed",
       rationale: "Fixed",
     });
-    assert.equal(
-      defined(foldLedger(f.session).records.at(-1)).data["ruling"],
-      "fixed"
-    );
+
+    const last = defined(foldLedger(f.session).records.at(-1));
+
+    assert.equal(last.kind, "ruling");
+    assert.equal(last.data.ruling, "fixed");
   } finally {
     f.cleanup();
   }

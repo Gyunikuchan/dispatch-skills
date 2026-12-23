@@ -3,8 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { checkRepo, rowsOf } from "./helpers/check-fixture.ts";
+import {
+  appendRecords,
+  foldLedger,
+} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { checkRepo } from "./helpers/check-fixture.ts";
 
 const DELIVER = ["worktree", "deliver", "--message", "deliver the increment"];
 
@@ -42,8 +46,7 @@ test("a rerun refuses recovery-blocked, records no sync and keeps the caller whe
     assert.equal(blocked.exit, 4, JSON.stringify(blocked));
     assert.equal(blocked.output.reason, "recovery-blocked");
     assert.equal(
-      rowsOf(r, "integrate").filter((row) => row.data.phase === "synced")
-        .length,
+      rowsOf(foldLedger(r.session), "integrate", "synced").length,
       0
     );
   } finally {

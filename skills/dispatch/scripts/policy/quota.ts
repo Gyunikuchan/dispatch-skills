@@ -5,7 +5,7 @@ import type {
   QuotaGeneration,
   QuotaKey,
   QuotaObservation,
-} from "../toolkit/types.ts";
+} from "../lib/quota-record.ts";
 
 export const H = 3_600_000;
 

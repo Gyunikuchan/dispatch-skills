@@ -1,3 +1,4 @@
+import { FAILURE_CLASSES } from "../../lib/failure-class.ts";
 import { priceRebuilds, sumCost } from "../../lib/pricing.ts";
 import type { Cost, CostReason, Pricer } from "../../lib/pricing.ts";
 import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
@@ -21,7 +22,6 @@ import type {
   HostUsageRow,
   ResponseCoverage,
 } from "../../lib/usage/rows.ts";
-import { FAILURE_CLASSES } from "../types.ts";
 import { defined } from "./defined.ts";
 import {
   measured,

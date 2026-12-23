@@ -5,6 +5,7 @@ import { errorMessage } from "../lib/fs-ext.ts";
 import { isRecord, parseJson } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { DEFAULT_LEVEL, isLevel, isUserLevel } from "../lib/level.ts";
+import type { Level } from "../lib/level.ts";
 import {
   insertLedgerRows,
   ledgerRecords,
@@ -21,6 +22,7 @@ import {
   isArtifactKind,
   readSpec,
 } from "./artifacts.ts";
+import type { ArtifactKind } from "./artifacts.ts";
 import { normalizeBindPath } from "./bind-path.ts";
 import { loadRejections, pendingRejectionWarnings } from "./confirmations.ts";
 import { readRepositoryFile, repositoryFile } from "./contained-path.ts";
@@ -48,7 +50,7 @@ import {
 } from "./domain/severity.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { STEP_BACK_OUTCOMES, skipsToolEvidence } from "./domain/types.ts";
-import { headTree, testedTree } from "./git.ts";
+import { treeOf, testedTree } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { integrationCheckout, lateFixes } from "./integration-state.ts";
 import { lintArtifact } from "./lint.ts";
@@ -65,6 +67,7 @@ import {
   KINDS,
   latest,
   openEscalations,
+  rowsOf,
   validateRecord,
   VERIFICATION_APPENDED,
 } from "./records.ts";
@@ -184,19 +187,19 @@ type ApprovalChainResult =
   | { allowed: false; reason: "unrecorded-change" | "intent-change" };
 
 /** Follows recorded non-intent edits from one hash to the hash they end at. */
-const walkEdits = (start: string, rows: readonly LedgerRecord[]) => {
+const walkEdits = (start: string, rows: readonly LedgerRecord<"edit">[]) => {
   let hash = start;
 
   for (const edit of rows) {
-    if (edit.data["before"] !== hash) {
+    if (edit.data.before !== hash) {
       return { allowed: false as const, reason: "unrecorded-change" as const };
     }
 
-    if (edit.data["class"] !== "non-intent") {
+    if (edit.data.class !== "non-intent") {
       return { allowed: false as const, reason: "intent-change" as const };
     }
 
-    hash = textValue(edit.data["after"]);
+    hash = edit.data.after;
   }
 
   return { allowed: true as const, hash };
@@ -209,8 +212,8 @@ export const approvalChain = (
   current: string | null | undefined,
   approvalSeq?: number
 ): ApprovalChainResult => {
-  const edits = fold.records.filter(
-    (row) => row.kind === "edit" && row.data["artifact"] === artifact
+  const edits = rowsOf(fold, "edit").filter(
+    (row) => row.data.artifact === artifact
   );
 
   const before =
@@ -222,7 +225,7 @@ export const approvalChain = (
 
   // Earlier edit history is unrelated when a later recorded edit starts from the approved hash.
   const chainStart = before.findLastIndex(
-    (edit) => edit.data["before"] === approved
+    (edit) => edit.data.before === approved
   );
 
   if (chainStart !== -1) {
@@ -279,11 +282,12 @@ const refuseCorrection: (why: string) => never = (why) => {
 
 /** Refuses a severity correction the stored finding or earlier rulings cannot support; fails closed when the finding is unreadable. */
 // oxlint-disable-next-line eslint/complexity -- correction validation branches per record shape, stored finding, and impact transition.
-const checkCorrection = (session: string, fold: Fold, data: unknown) => {
-  if (
-    !isRecord(data) ||
-    (data["impact"] === undefined && data["trigger"] === undefined)
-  ) {
+const checkCorrection = (
+  session: string,
+  fold: Fold,
+  data: RecordInput<"ruling">["data"]
+) => {
+  if (data.impact === undefined && data.trigger === undefined) {
     return;
   }
 
@@ -331,16 +335,14 @@ const checkCorrection = (session: string, fold: Fold, data: unknown) => {
 
   const current = currentRating(
     { impact, trigger },
-    fold.records.filter(
-      (row) => row.kind === "ruling" && row.data["subject"] === subject
-    )
+    rowsOf(fold, "ruling").filter((row) => row.data.subject === subject)
   );
 
   const currentSummary = `; current: impact=${current.impact}, trigger=${current.trigger}`;
 
   if (
-    (data["impact"] ?? current.impact) === current.impact &&
-    (data["trigger"] ?? current.trigger) === current.trigger
+    (data.impact ?? current.impact) === current.impact &&
+    (data.trigger ?? current.trigger) === current.trigger
   ) {
     refuseCorrection(`the corrected rating is unchanged${currentSummary}`);
   }
@@ -358,8 +360,8 @@ const checkStepBack = (
 
   for (const row of added) {
     const parsed =
-      row.kind === "ruling" && row.data["ruling"] === "accepted"
-        ? parseReviewSubject(row.data["subject"])
+      row.kind === "ruling" && row.data.ruling === "accepted"
+        ? parseReviewSubject(row.data.subject)
         : null;
 
     if (parsed === null) {
@@ -370,9 +372,7 @@ const checkStepBack = (
     const subject = stepBackSubject(review, round);
 
     if (
-      fold.records.some(
-        (other) => other.kind === "ruling" && other.data["subject"] === subject
-      )
+      rowsOf(fold, "ruling").some((other) => other.data.subject === subject)
     ) {
       continue;
     }
@@ -403,13 +403,10 @@ type PreparedRecord =
   | { seq: number; deduped: true };
 
 /** Warnings for a `concern:` ruling: no gate reads it, so the append only reports a dangling subject; the contract already refused an unknown value. */
-const concernWarnings = (fold: Fold, data: RecordInput["data"]) => {
-  const { subject } = data;
-
-  return CONCERN_SUBJECT.has(subject)
+const concernWarnings = (fold: Fold, subject: string) =>
+  CONCERN_SUBJECT.has(subject)
     ? danglingConcernWarning(storedConcernSubjects(fold), subject)
     : [];
-};
 
 const inspectionRefusal = (why: string) =>
   new ToolError(1, "invalid-record", `inspection ruling refused: ${why}`);
@@ -446,17 +443,18 @@ const checkInspection = (session: string, fold: Fold, subject: string) => {
   }
 };
 
-const optionalText = (value: unknown) =>
-  typeof value === "string" ? value : "";
-
 const waiverRefusal = (why: string) =>
   new ToolError(1, "invalid-record", `waiver refused: ${why}`);
 
 /** Refuses a waiver whose subject the bound plan does not hold: a command must be one the plan lists, and a criterion must be an `inspect` or `review` one. A plan that cannot be read stores the waiver with a warning, because a user decision must not vanish with an unreadable file. */
-const checkWaiver = (session: string, fold: Fold, data: JsonObject) => {
-  const command = optionalText(data["command"]);
-  const criterion = optionalText(data["criterion"]);
-  const subject = command === "" ? `criterion ${criterion}` : `\`${command}\``;
+const checkWaiver = (
+  session: string,
+  fold: Fold,
+  { command, criterion = "" }: RecordInput<"waiver">["data"]
+) => {
+  const subject =
+    command === undefined ? `criterion ${criterion}` : `\`${command}\``;
+
   const read = boundPlan(fold, readManifest(session).repositoryRoot);
 
   if (read.state !== "ok") {
@@ -465,7 +463,7 @@ const checkWaiver = (session: string, fold: Fold, data: JsonObject) => {
     ];
   }
 
-  if (command !== "") {
+  if (command !== undefined) {
     if (!read.plan.checks.includes(command)) {
       throw waiverRefusal(
         `the bound plan lists no command \`${command}\`; name one exactly as the plan writes it`
@@ -493,9 +491,9 @@ const checkWaiver = (session: string, fold: Fold, data: JsonObject) => {
 /** Warnings for a `deviation:` ruling: it appends either way, but a REQ that the bound spec cannot confirm is never left silent. */
 const deviationWarnings = (session: string, fold: Fold, subject: string) => {
   const req = DEVIATION_SUBJECT.parse(subject)?.["req"] ?? "";
-  const spec: unknown = latest(fold, "bind")?.data["spec"];
+  const spec = latest(fold, "bind")?.data.spec;
 
-  if (typeof spec !== "string") {
+  if (spec === undefined) {
     return [`deviation ${req} not verified: no spec is bound`];
   }
 
@@ -540,8 +538,8 @@ const prepareFlat = (
     return { data, warnings: [] };
   }
 
-  const subject = textValue(data["subject"]);
-  const warnings = concernWarnings(fold, data);
+  const { subject } = data;
+  const warnings = concernWarnings(fold, subject);
 
   if (DEVIATION_SUBJECT.has(subject)) {
     warnings.push(...deviationWarnings(session, fold, subject));
@@ -601,7 +599,7 @@ const integrationHeadTree = async (
   }
 
   try {
-    const tree = await headTree({ run }, cwd);
+    const tree = await treeOf({ run }, cwd);
 
     return {
       tree,
@@ -647,28 +645,33 @@ const bindPathMessage = (kind: string, root: string) =>
 const normalizedBind = (
   record: RecordInput<"bind">,
   root: string
-): RecordInput<"bind"> => ({
-  ...record,
-  data: Object.fromEntries(
-    Object.entries(record.data).map(([kind, file]) => {
-      const normalized = normalizeBindPath(
-        textValue(file),
-        root,
-        process.platform
+): RecordInput<"bind"> => {
+  const normalize = (kind: ArtifactKind, file: string) => {
+    const normalized = normalizeBindPath(file, root, process.platform);
+
+    if ("reason" in normalized) {
+      throw new ToolError(
+        1,
+        "invalid-record",
+        `${bindPathMessage(kind, root)}: ${normalized.reason}`
       );
+    }
 
-      if ("reason" in normalized) {
-        throw new ToolError(
-          1,
-          "invalid-record",
-          `${bindPathMessage(kind, root)}: ${normalized.reason}`
-        );
-      }
+    return normalized.path;
+  };
 
-      return [kind, normalized.path];
-    })
-  ),
-});
+  const { spec, plan, design } = record.data;
+
+  return {
+    ...record,
+    data: {
+      ...record.data,
+      spec: normalize("spec", spec),
+      ...(plan !== undefined && { plan: normalize("plan", plan) }),
+      ...(design !== undefined && { design: normalize("design", design) }),
+    },
+  };
+};
 
 // SECTION: Delegated approval
 
@@ -709,15 +712,17 @@ const planReviewGap = (
       .map(({ request }) => request.finding)
   );
 
+  const rulings = rowsOf(fold, "ruling");
+
   const open = round.findings.find((finding) => {
-    const history = findingRulings(fold.records, review, finding.id);
+    const history = findingRulings(rulings, review, finding.id);
     const ruling = history.at(-1);
 
     return (
       gatingSeverity(finding, history) === "MUST" &&
       !(
-        ruling?.data["ruling"] === "rejected" &&
-        textValue(ruling.data["rationale"] ?? "").trim() !== "" &&
+        ruling?.data.ruling === "rejected" &&
+        ruling.data.rationale.trim() !== "" &&
         (effectiveSeverity(finding, history) !== "MUST" ||
           confirmed.has(finding.id))
       )
@@ -729,16 +734,21 @@ const planReviewGap = (
     : `MUST finding ${open.id} of plan review round ${round.number} is not settled`;
 };
 
-/** Refuses a delegated child plan approval unless the seeding design session holds the user's `allIncrements` approval with the same quote, the bound plan lints without errors, no escalation is open and a settled plan review covers the plan. */
+/** Judges only an approval with `delegatedFrom`: refuses a delegated child plan approval unless the seeding design session holds the user's `allIncrements` approval with the same quote, the bound plan lints without errors, no escalation is open and a settled plan review covers the plan. */
 const checkDelegatedApproval = (
   session: string,
   root: string,
   fold: Fold,
-  bind: LedgerRecord,
+  bind: LedgerRecord<"bind">,
   approval: RecordInput<"approval">,
   hashes: Hashes
 ) => {
-  const from = textValue(approval.data["delegatedFrom"]);
+  const { delegatedFrom: from } = approval.data;
+
+  if (from === undefined) {
+    return;
+  }
+
   const parentSession = sessionAt(root, from);
 
   if (parentSession === undefined) {
@@ -751,22 +761,18 @@ const checkDelegatedApproval = (
   const child = fs.realpathSync.native(session);
 
   if (
-    !parent.records.some(
-      (row) =>
-        isPhase(row, "increment", "seeded") &&
-        sessionAt(root, textValue(row.data["sessionDir"])) === child
+    !rowsOf(parent, "increment", "seeded").some(
+      (row) => sessionAt(root, row.data.sessionDir) === child
     )
   ) {
     throw delegationRefusal(`${from} never seeded this session`);
   }
 
-  const design = parent.records.findLast(
-    (row) => row.kind === "approval" && Object.hasOwn(row.data, "design")
-  );
+  const design = latestDesignApproval(parent);
 
   if (
     design?.by !== "user" ||
-    design.data["allIncrements"] !== true ||
+    design.data.allIncrements !== true ||
     design.quote !== approval.quote ||
     !designApprovalCurrent(parent, hashes.spec, hashes.design, undefined)
   ) {
@@ -775,7 +781,7 @@ const checkDelegatedApproval = (
     );
   }
 
-  const plan = repositoryFile(root, textValue(bind.data["plan"]));
+  const plan = repositoryFile(root, present(bind.data.plan, "the bound plan"));
 
   if (plan === undefined) {
     throw delegationRefusal("the bound plan is not a repository file");
@@ -793,7 +799,7 @@ const checkDelegatedApproval = (
 
   if (open.length > 0) {
     throw delegationRefusal(
-      `open escalation ${open.map((row) => textValue(row.data["id"])).join(", ")}`
+      `open escalation ${open.map((row) => row.data.id).join(", ")}`
     );
   }
 
@@ -825,7 +831,7 @@ const prepareRecord = (
   const judged =
     manual ||
     (isKind(validated, "ruling") &&
-      INSPECTION_SUBJECT.has(validated.data["subject"]));
+      INSPECTION_SUBJECT.has(validated.data.subject));
 
   if (judged && binding?.dirty === true) {
     refuse(
@@ -842,7 +848,9 @@ const prepareRecord = (
   const existing = fold.records.find((row) => row.key === key);
 
   if (existing) {
-    const keep = record.data["outcome"];
+    const keep = isPhase(record, "integrate", "verification")
+      ? record.data.outcome
+      : undefined;
 
     if (content(existing, keep) !== content(record, keep)) {
       throw new ToolError(
@@ -872,7 +880,7 @@ const prepareRecord = (
 
   const lateFixWarnings =
     isPhase(record, "integrate", "verification") ||
-    (record.kind === "ruling" && LATE_FIX_SUBJECT.has(record.data["subject"]))
+    (record.kind === "ruling" && LATE_FIX_SUBJECT.has(record.data.subject))
       ? addedLateFixWarnings(
           {
             ...fold,
@@ -912,8 +920,10 @@ const prepareRecord = (
     const hashes = currentHashes(root, bind);
     const artifacts = Object.keys(bound).toSorted();
 
+    const approved: JsonObject = record.data;
+
     // `allIncrements` and `delegatedFrom` are fields of the approval, never artifact hashes.
-    const approvedArtifacts = Object.keys(record.data)
+    const approvedArtifacts = Object.keys(approved)
       .filter((field) => field !== "allIncrements" && field !== "delegatedFrom")
       .toSorted();
 
@@ -924,7 +934,7 @@ const prepareRecord = (
           !approvalChain(
             fold,
             artifact,
-            textValue(record.data[artifact]),
+            textValue(approved[artifact]),
             isArtifactKind(artifact) ? hashes[artifact] : undefined
           ).allowed
       )
@@ -942,22 +952,16 @@ const prepareRecord = (
       );
     }
 
-    if (record.data["delegatedFrom"] !== undefined) {
-      checkDelegatedApproval(session, root, fold, bind, record, hashes);
-    }
+    checkDelegatedApproval(session, root, fold, bind, record, hashes);
   }
 
-  if (
-    record.kind === "edit" &&
-    !Object.hasOwn(bound, textValue(record.data["artifact"]))
-  ) {
+  if (record.kind === "edit" && !Object.hasOwn(bound, record.data.artifact)) {
     const boundKinds = Object.keys(bound).toSorted();
     const boundSummary = boundKinds.length ? boundKinds.join(", ") : "none";
     throw new ToolError(
       1,
       "invalid-record",
-      // oxlint-disable-next-line typescript/restrict-template-expressions, typescript/no-base-to-string -- artifact is a validated record string field; interpolation renders its scalar text.
-      `data.artifact "${record.data["artifact"]}" is not bound; append a bind record that includes it first. Currently bound artifact kinds: ${boundSummary}.`
+      `data.artifact "${record.data.artifact}" is not bound; append a bind record that includes it first. Currently bound artifact kinds: ${boundSummary}.`
     );
   }
 
@@ -1074,7 +1078,7 @@ const commitBatch = async (
         );
       }
 
-      if (isExternalSkippedNote(prepared.key, prepared.record.data["text"])) {
+      if (isExternalSkippedNote(prepared.key, prepared.record.data.text)) {
         throw new ToolError(
           1,
           "invalid-input",
@@ -1248,9 +1252,19 @@ type GateResult =
   | { allowed: true; reason?: never; artifact?: never }
   | { allowed: false; reason: string; artifact?: string };
 
-/** The run level: the call's explicit value, else the latest `level` record, else the default. Each caller refuses an unknown value in its own terms. */
-export const selectedLevel = (fold: Fold, explicit?: unknown): unknown =>
-  explicit ?? latest(fold, "level")?.data["level"] ?? DEFAULT_LEVEL;
+/** The run level that the ledger holds: the latest `level` record, else the default. */
+export const recordedLevel = (fold: Fold): Level =>
+  latest(fold, "level")?.data.level ?? DEFAULT_LEVEL;
+
+/** The run level: the call's explicit value, else the recorded level; undefined for an explicit value that names no level, which each caller refuses in its own terms. */
+export const selectedLevel = (
+  fold: Fold,
+  explicit?: unknown
+): Level | undefined => {
+  const level = explicit ?? recordedLevel(fold);
+
+  return isLevel(level) ? level : undefined;
+};
 
 export const levelGate = (fold: Fold, level?: string): GateResult => {
   const selected = latest(fold, "level");
@@ -1258,7 +1272,7 @@ export const levelGate = (fold: Fold, level?: string): GateResult => {
 
   if (
     isUserLevel(resolvedLevel) &&
-    (selected?.by !== "user" || selected.data["level"] !== resolvedLevel)
+    (selected?.by !== "user" || selected.data.level !== resolvedLevel)
   ) {
     return { allowed: false, reason: "level-unapproved" };
   }
@@ -1272,11 +1286,11 @@ export const confirmGate = (
   fold: Fold,
   specHash: string | null | undefined
 ): GateResult => {
-  const confirmed: unknown = latest(fold, "confirm")?.data["spec"];
+  const confirmed = latest(fold, "confirm")?.data.spec;
 
   if (
     typeof specHash !== "string" ||
-    typeof confirmed !== "string" ||
+    confirmed === undefined ||
     !approvalChain(fold, "spec", confirmed, specHash).allowed
   ) {
     return { allowed: false, reason: "missing-confirmation" };
@@ -1293,15 +1307,12 @@ export const planApprovalSkipped = (
 ) => {
   const selected = selectedLevel(fold, level);
 
-  return isLevel(selected) && !planApprovalRequired(policy, selected);
+  return selected !== undefined && !planApprovalRequired(policy, selected);
 };
 
-/** False only when the selected level's `code-review` rounds or targets entry is `0`, the levels where `review run` staffs no round; an unknown level keeps review required. */
-export const codeReviewOwed = (fold: Fold, policy: PhasePolicy | undefined) => {
-  const selected = selectedLevel(fold);
-
-  return !isLevel(selected) || codeReviewRequired(policy, selected);
-};
+/** False only when the selected level's `code-review` rounds or targets entry is `0`, the levels where `review run` staffs no round. */
+export const codeReviewOwed = (fold: Fold, policy: PhasePolicy | undefined) =>
+  codeReviewRequired(policy, recordedLevel(fold));
 
 export const gate = (
   fold: Fold,
@@ -1336,11 +1347,13 @@ export const gate = (
     return { allowed: false, reason: "missing-approval" };
   }
 
+  const approved: JsonObject = approval.data;
+
   for (const artifact of artifacts) {
     const chain = approvalChain(
       fold,
       artifact,
-      textValue(approval.data[artifact]),
+      textValue(approved[artifact]),
       isArtifactKind(artifact) ? current[artifact] : undefined,
       approval.seq
     );
@@ -1352,6 +1365,10 @@ export const gate = (
 
   return { allowed: true };
 };
+
+/** The latest approval that holds a design. */
+export const latestDesignApproval = (fold: Fold) =>
+  rowsOf(fold, "approval").findLast((row) => Object.hasOwn(row.data, "design"));
 
 /** True when the selected level needs no approval, or the latest approval that holds a design carries both spec and design hashes that reach the current ones through recorded non-intent edits only. */
 export const designApprovalCurrent = (
@@ -1365,19 +1382,19 @@ export const designApprovalCurrent = (
     return true;
   }
 
-  const approval = fold.records.findLast(
-    (row) => row.kind === "approval" && Object.hasOwn(row.data, "design")
-  );
+  const approval = latestDesignApproval(fold);
 
-  const holds = (artifact: string, current: string | null | undefined) =>
-    approval !== undefined &&
-    approvalChain(
-      fold,
-      artifact,
-      textValue(approval.data[artifact]),
-      current,
-      approval.seq
-    ).allowed;
+  const holds = (
+    artifact: "spec" | "design",
+    current: string | null | undefined
+  ) => {
+    const approved = approval?.data[artifact];
+
+    return (
+      approved !== undefined &&
+      approvalChain(fold, artifact, approved, current, approval?.seq).allowed
+    );
+  };
 
   return holds("spec", specHash) && holds("design", designHash);
 };

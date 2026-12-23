@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { rowsOf } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import { defined, narrow, text, withFields } from "../helpers/guards.ts";
 import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
@@ -21,20 +22,15 @@ const submitStep = async (
   });
 
 const records = (r: Awaited<ReturnType<typeof toolkitRepo>>) =>
-  foldLedger(r.session).records.filter((record) => record.kind === "writer");
+  rowsOf(foldLedger(r.session), "writer");
 
 const launchPath = (r: Awaited<ReturnType<typeof toolkitRepo>>) =>
   path.resolve(
     r.session,
-    narrow(
-      defined(
-        records(r).findLast((record) => record.data.phase === "launched")?.data[
-          "path"
-        ],
-        "launched writer path"
-      ),
-      text
-    )
+    defined(
+      rowsOf(foldLedger(r.session), "writer", "launched").at(-1),
+      "launched writer"
+    ).data.path
   );
 
 const crash = (point: string) => (at: string) => {
@@ -104,7 +100,7 @@ describe("toolkit writer worktrees", () => {
     assert.equal(finished.data.phase, "finished");
     assert.equal(
       r.git(["rev-parse", "refs/dispatch/test/candidates/T1-1"]),
-      finished.data["candidate"]
+      finished.data.candidate
     );
     assert.equal(r.git(["show", "HEAD:src/untracked.ts"], cwd), "new");
     assert.equal(r.git(["status", "--porcelain"], cwd), "");

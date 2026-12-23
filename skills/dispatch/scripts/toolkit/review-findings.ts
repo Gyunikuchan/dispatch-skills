@@ -37,7 +37,7 @@ import { admission, renderBudget } from "./findings.ts";
 import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import type { Fold } from "./records.ts";
-import { latest } from "./records.ts";
+import { latest, rowsOf } from "./records.ts";
 import {
   reviewDirectory,
   reviewFindingsFile,
@@ -132,6 +132,7 @@ export const reviewRows = (
   const rows: ReviewRow[] = [];
   const selected = reviews ? new Set(reviews) : null;
   const rounds: RoundLink[] = [];
+  const rulings = rowsOf(fold, "ruling");
 
   for (const round of readReviews(session)) {
     if (selected && !selected.has(round.review)) {
@@ -181,12 +182,12 @@ export const reviewRows = (
         trigger?: unknown;
       };
 
-      const history = findingRulings(fold.records, round.review, finding.id);
+      const history = findingRulings(rulings, round.review, finding.id);
       const ruling = history.at(-1);
       const severity = currentSeverity(finding, history);
       const stored = finding.severity;
 
-      const rulingValue: unknown = ruling?.data["ruling"];
+      const rulingValue = ruling?.data.ruling;
 
       const confirmation = confirmations.find(
         (state) =>
@@ -209,10 +210,7 @@ export const reviewRows = (
         rationale:
           (confirmation && confirmation.state !== "confirmed"
             ? `[${confirmation.state} reviewer confirmation] `
-            : "") +
-          (typeof ruling?.data["rationale"] === "string"
-            ? ruling.data["rationale"]
-            : ""),
+            : "") + (ruling?.data.rationale ?? ""),
         ...(typeof finding.recurrence?.of === "string" && {
           recurrence: finding.recurrence.of,
         }),

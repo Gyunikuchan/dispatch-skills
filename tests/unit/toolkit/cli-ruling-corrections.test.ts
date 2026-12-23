@@ -143,10 +143,7 @@ describe("severity corrections through the CLI", () => {
 
       const rulings = h.stored().filter((record) => record.kind === "ruling");
       assert.deepEqual(
-        rulings.map((record) => [
-          record.data["impact"],
-          record.data["trigger"],
-        ]),
+        rulings.map((record) => [record.data.impact, record.data.trigger]),
         [
           ["blocks", "realistic"],
           ["degrades", "realistic"],

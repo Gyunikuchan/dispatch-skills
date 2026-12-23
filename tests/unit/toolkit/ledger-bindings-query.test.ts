@@ -104,7 +104,7 @@ test("ledger bindings preserve rulings queries and input validation", async () =
     }
 
     assert.equal(
-      latest(foldLedger(f.session), "escalation")?.data["state"],
+      latest(foldLedger(f.session), "escalation")?.data.state,
       "open"
     );
     assert.equal(

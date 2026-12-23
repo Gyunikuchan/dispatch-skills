@@ -9,6 +9,7 @@ import {
   owedSyncReview,
   verificationCycles,
 } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
+import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
@@ -431,12 +432,7 @@ const claimed = (outcome: string, cycle: number, extra: JsonObject = {}): Row =>
   });
 
 const recheckRow = (fold: Fold) =>
-  defined(
-    fold.records.findLast(
-      (row) =>
-        row.kind === "integrate" && row.data.phase === "verification-recheck"
-    )
-  );
+  defined(rowsOf(fold, "integrate", "verification-recheck").at(-1));
 
 const spans = (fold: Fold) =>
   verificationCycles(fold).map(({ cycle, span, briefs, verifiers }) => ({
@@ -650,8 +646,8 @@ test("cycle fold leaves the proof gate unchanged by brief records", () => {
     brief(2)
   );
 
-  assert.equal(currentRuntimeVerification(proof, 1)?.data["cycle"], 1);
-  assert.equal(currentRuntimeVerification(withBrief, 1)?.data["cycle"], 1);
+  assert.equal(currentRuntimeVerification(proof, 1)?.data.cycle, 1);
+  assert.equal(currentRuntimeVerification(withBrief, 1)?.data.cycle, 1);
 
   const before = ledger(opened(), brief(1));
   const beforeMore = ledger(opened(), brief(1), brief(2));
@@ -949,9 +945,7 @@ test("a closed re-check stays closed when a later fix lands, and that fix reads 
 // SECTION: current proof and re-check
 test("current proof is blocked while a re-check follows it and returns once a covering verification or rulings close it", () => {
   assert.equal(
-    currentRuntimeVerification(ledger(opened(), proofAt(1, A)), 1)?.data[
-      "cycle"
-    ],
+    currentRuntimeVerification(ledger(opened(), proofAt(1, A)), 1)?.data.cycle,
     1
   );
 
@@ -988,7 +982,7 @@ test("current proof is blocked while a re-check follows it and returns once a co
         proofAt(2, B, { covers: [B] })
       ),
       1
-    )?.data["cycle"],
+    )?.data.cycle,
     2
   );
 
@@ -1002,7 +996,7 @@ test("current proof is blocked while a re-check follows it and returns once a co
         ruling(`late-fix:${B}`, "unaffected")
       ),
       1
-    )?.data["cycle"],
+    )?.data.cycle,
     1
   );
 });
@@ -1012,7 +1006,7 @@ test("current proof ignores a re-check before the latest proof and one before th
     currentRuntimeVerification(
       ledger(opened(), recheck(1, A), proofAt(1, A)),
       1
-    )?.data["cycle"],
+    )?.data.cycle,
     1
   );
 
@@ -1020,7 +1014,7 @@ test("current proof ignores a re-check before the latest proof and one before th
     currentRuntimeVerification(
       ledger(recheck(1, A), opened(), proofAt(1, A)),
       2
-    )?.data["cycle"],
+    )?.data.cycle,
     1
   );
 });
@@ -1035,9 +1029,7 @@ const withRuling = (subject: string) =>
 
 test("current proof reads a ruling on another tree through the verification subject grammar", () => {
   assert.equal(
-    currentRuntimeVerification(withRuling("verification:2:V1"), 1)?.data[
-      "cycle"
-    ],
+    currentRuntimeVerification(withRuling("verification:2:V1"), 1)?.data.cycle,
     1
   );
   assert.equal(

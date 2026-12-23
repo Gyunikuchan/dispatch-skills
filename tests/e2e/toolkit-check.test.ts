@@ -31,18 +31,22 @@ test("binds evidence to the real tree of the integration worktree, ignoring igno
     ).data;
 
     assert.equal(
-      evidence["tree"],
+      evidence.tree,
       f.git(["rev-parse", "HEAD^{tree}"], f.integration)
     );
-    assert.equal(evidence["clean"], true);
+    assert.equal(evidence.clean, true);
 
     fs.writeFileSync(path.join(f.integration, "ignored"), "ignored");
 
     const ignored = await f.run(["check", "run"]);
 
     assert.equal(ignored.exit, 0);
-    assert.equal(defined(rows().at(-1), "row").data["clean"], true);
-    assert.equal(defined(rows().at(-1), "row").data["tree"], evidence["tree"]);
+
+    const last = defined(rows().at(-1), "row");
+
+    assert.equal(last.kind, "evidence");
+    assert.equal(last.data.clean, true);
+    assert.equal(last.data.tree, evidence.tree);
 
     fs.writeFileSync(path.join(f.integration, "new.txt"), "new");
 

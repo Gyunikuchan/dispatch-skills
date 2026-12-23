@@ -7,7 +7,18 @@ import {
   normalizePlatform,
   SANDBOX_PLATFORMS,
 } from "../lib/platform-registry.ts";
-import type { RosterSlot } from "../toolkit/domain/types.ts";
+
+/** One launch slot that the policy, level, host and pins select. */
+export interface RosterSlot {
+  slot: string;
+  platform: string;
+  index: number;
+  model?: string | readonly string[];
+  effort?: string;
+  sandbox?: boolean;
+  native: boolean;
+  reserve: boolean;
+}
 
 // SECTION: Sparse level maps
 

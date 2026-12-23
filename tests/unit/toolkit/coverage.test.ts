@@ -30,6 +30,7 @@ import type { LedgerRecord } from "../../../skills/dispatch/scripts/toolkit/reco
 import type { JsonObject } from "../../helpers/guards.ts";
 import { memoryFs } from "../../helpers/memory-fs.ts";
 import { useMemorySessionDb } from "../../helpers/session-db.ts";
+import { ledgerRow } from "./helpers/ledger-row.ts";
 
 // SECTION: In-memory review tree
 
@@ -262,14 +263,14 @@ const bound: LedgerRecord[] = [
     by: "orchestrator",
     data: { spec: SPEC.path },
   },
-  {
+  ledgerRow({
     seq: 2,
     key: "integrate:opened",
     at: "t",
     kind: "integrate",
     by: "tool",
     data: { phase: "opened", base: "base" },
-  },
+  }),
 ];
 
 const fold = (...records: LedgerRecord[]) => ({

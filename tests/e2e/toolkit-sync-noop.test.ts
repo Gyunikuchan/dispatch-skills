@@ -77,7 +77,7 @@ describe("caller sync into integration, caller already holds the commit", () => 
         assert.equal(head(r), made);
         assert.equal(rows(r, "committed").length, 0);
         assert.equal(
-          defined(rows(r, "delivered").at(-1), "noop record").data["noop"],
+          defined(rows(r, "delivered").at(-1), "noop record").data.noop,
           true
         );
       } finally {

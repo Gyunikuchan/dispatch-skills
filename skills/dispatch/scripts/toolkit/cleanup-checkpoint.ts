@@ -24,10 +24,9 @@ import {
 } from "./integration-state.ts";
 import { addedLateFixWarnings, withLedger } from "./ledger.ts";
 import type { LockDeps } from "./lock.ts";
-import { textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
-import { isPhase } from "./records.ts";
+import { isKind, isPhase } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { TEST_CLEANUP_DATA } from "./review-fix.ts";
 
@@ -61,14 +60,14 @@ export const integrationDelta = async (
   deps: GitDeps
 ) => {
   const opened = integrationRecord(fold);
-  const base: unknown = opened?.data["base"];
   // A recorded checkout that no longer resolves leaves no integration to classify.
   const cwd = integrationCheckout(session, fold);
 
-  if (!opened || !isGitObjectId(base) || cwd === null) {
+  if (!opened || cwd === null) {
     throw new ToolError(4, "nothing-to-review", "No open integration checkout");
   }
 
+  const { base } = opened.data;
   const head = await gitOk(deps, cwd, ["rev-parse", "HEAD"]);
 
   return {
@@ -261,11 +260,7 @@ export const appendCleanupCheckpoint = async (
   return await withLedger(session, deps, async ({ fold, append }) => {
     const opened = integrationRecord(fold);
 
-    if (
-      !opened ||
-      !isGitObjectId(opened.data["base"]) ||
-      integrationClosedOrDelivered(fold)
-    ) {
+    if (!opened || integrationClosedOrDelivered(fold)) {
       throw new ToolError(
         4,
         "nothing-to-review",
@@ -273,7 +268,7 @@ export const appendCleanupCheckpoint = async (
       );
     }
 
-    const cwd = containedSessionPath(session, textValue(opened.data["path"]));
+    const cwd = containedSessionPath(session, opened.data.path);
     const head = await gitOk(deps, cwd, ["rev-parse", "HEAD"]);
 
     if (head !== input["head"]) {
@@ -290,12 +285,7 @@ export const appendCleanupCheckpoint = async (
       throw new ToolError(2, "fault", "Cannot establish the integration tree");
     }
 
-    const paths = await cleanupPaths(
-      deps,
-      cwd,
-      textValue(opened.data["base"]),
-      head
-    );
+    const paths = await cleanupPaths(deps, cwd, opened.data.base, head);
 
     if (
       head !== (await gitOk(deps, cwd, ["rev-parse", "HEAD"])) ||
@@ -361,24 +351,27 @@ export const hasCleanupCheckpoint = async (
   }
 
   try {
-    const row = fold.records.findLast(
-      (candidate) =>
-        candidate.seq > opened.seq &&
-        candidate.by === "tool" &&
-        (isPhase(candidate, "integrate", "test-cleanup") ||
-          (candidate.kind === "note" &&
+    const row = fold.records
+      .filter(
+        (candidate) =>
+          isPhase(candidate, "integrate", "test-cleanup") ||
+          isKind(candidate, "note")
+      )
+      .findLast(
+        (candidate) =>
+          candidate.seq > opened.seq &&
+          candidate.by === "tool" &&
+          (candidate.kind !== "note" ||
             CLEANUP_KEY.parse(candidate.key)?.["openingSeq"] ===
-              String(opened.seq)))
-    );
+              String(opened.seq))
+      );
 
     if (!row) {
       return false;
     }
 
     const checkpoint: unknown =
-      row.kind === "note"
-        ? CLEANUP_KEY.parse(row.key)?.["head"]
-        : row.data["to"];
+      row.kind === "note" ? CLEANUP_KEY.parse(row.key)?.["head"] : row.data.to;
 
     if (
       !isGitObjectId(checkpoint) ||
@@ -403,7 +396,7 @@ export const hasCleanupCheckpoint = async (
       return true;
     }
 
-    const proof: unknown = JSON.parse(textValue(row.data["text"]));
+    const proof: unknown = JSON.parse(row.data.text);
 
     if (
       !isRecord(proof) ||
@@ -416,13 +409,12 @@ export const hasCleanupCheckpoint = async (
       return false;
     }
 
-    const base: unknown = opened.data["base"];
-
     return (
-      isGitObjectId(base) &&
       Array.isArray(proof["paths"]) &&
       JSON.stringify(proof["paths"]) ===
-        JSON.stringify(await cleanupPaths(deps, cwd, base, checkpoint))
+        JSON.stringify(
+          await cleanupPaths(deps, cwd, opened.data.base, checkpoint)
+        )
     );
   } catch {
     return false;

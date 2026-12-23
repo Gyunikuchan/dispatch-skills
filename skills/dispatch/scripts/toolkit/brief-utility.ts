@@ -307,7 +307,7 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
         integrationPath: delta.cwd,
         planPath: path.resolve(
           ctx.manifest.repositoryRoot,
-          textValue(bind.data["plan"])
+          textValue(bind.data.plan)
         ),
         quality: briefQuality(ctx.deps.skillRoot, "cleanup"),
         scratchDir: statePath(ctx.session, "scratch"),

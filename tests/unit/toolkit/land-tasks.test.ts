@@ -7,11 +7,11 @@ import { defined, narrow, text, withFields } from "../../helpers/guards.ts";
 import { checkRepo } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
 import {
+  doneRows,
   summaryOf,
   landValue,
   call,
   exited,
-  rows,
   write,
   independentTasks,
   twoTasks,
@@ -83,11 +83,11 @@ describe("worktree land across tasks", () => {
         await r.gitOut(["rev-parse", "HEAD"], r.integration)
       );
       assert.deepEqual(
-        rows(r, "integrate", "done").map((row) => row.data["task"]),
+        doneRows(r).map((row) => row.data.task),
         ["T1", "T2"]
       );
       assert.deepEqual(
-        ledgerEvidence(r).map((row) => row.data["command"]),
+        ledgerEvidence(r).map((row) => row.data.command),
         PLAN_COMMANDS
       );
     } finally {
@@ -112,7 +112,7 @@ describe("worktree land across tasks", () => {
       assert.equal(first.envelope.step, "integrate");
       assert.match(first.envelope.summary, /\bT2\b/u);
       assert.deepEqual(
-        rows(r, "integrate", "done").map((row) => row.data["task"]),
+        doneRows(r).map((row) => row.data.task),
         ["T1"]
       );
       assert.equal(ledgerEvidence(r).length, 0);

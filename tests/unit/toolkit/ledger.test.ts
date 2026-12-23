@@ -17,7 +17,10 @@ import {
   withLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { validateRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  rowsOf,
+  validateRecord,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,
@@ -198,7 +201,7 @@ test("a stored review ruling with a malformed subject still folds", () => {
     });
 
     assert.deepEqual(
-      foldLedger(f.session).records.map((row) => row.data["subject"]),
+      rowsOf(foldLedger(f.session), "ruling").map((row) => row.data.subject),
       ["review:finding"]
     );
   } finally {

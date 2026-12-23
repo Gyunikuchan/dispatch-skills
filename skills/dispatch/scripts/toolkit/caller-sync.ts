@@ -12,9 +12,9 @@ import type { GitDeps } from "./git.ts";
 import type { CliDeps } from "./handler.ts";
 import { pendingSync } from "./integration-state.ts";
 import type { LedgerTransaction } from "./ledger.ts";
-import { present, stringList, textValue } from "./narrow.ts";
+import { present, textValue } from "./narrow.ts";
 import { capSummary, refuse } from "./output.ts";
-import { isPhase } from "./records.ts";
+import { rowsOf } from "./records.ts";
 
 type SyncDeps = GitDeps & Pick<CliDeps, "hook">;
 
@@ -105,14 +105,9 @@ const resolvedPaths = async (
   started: { seq: number; head: string; to: string },
   merge: string
 ) => {
-  const conflicted = tx.fold.records
-    .filter(
-      (row) =>
-        row.seq > started.seq &&
-        isPhase(row, "integrate", "sync-conflict") &&
-        row.data["to"] === started.to
-    )
-    .flatMap((row) => stringList(row.data["paths"]));
+  const conflicted = rowsOf(tx.fold, "integrate", "sync-conflict")
+    .filter((row) => row.seq > started.seq && row.data.to === started.to)
+    .flatMap((row) => row.data.paths);
 
   const mergeArgs = ["merge-tree", "--write-tree", started.head, started.to];
   const automatic = await git(deps, cwd, mergeArgs, readOnlyEnv());
@@ -246,7 +241,7 @@ const beginSync = async (
   });
 
   return present(
-    tx.fold.records.find((row) => row.seq === seq),
+    rowsOf(tx.fold, "integrate", "sync-started").find((row) => row.seq === seq),
     "the started sync"
   );
 };
@@ -261,12 +256,8 @@ export const syncCaller = async (
   const pending = pendingSync(tx.fold);
   const started = pending ?? (await beginSync(deps, tx, target));
 
-  const recorded = {
-    seq: started.seq,
-    from: textValue(started.data["from"]),
-    to: textValue(started.data["to"]),
-    head: textValue(started.data["head"]),
-  };
+  const { from, to, head } = started.data;
+  const recorded = { seq: started.seq, from, to, head };
 
   let now = await observe(deps, cwd);
 

@@ -4,7 +4,6 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { textValue } from "../../skills/dispatch/scripts/toolkit/narrow.ts";
 import { defined } from "../helpers/guards.ts";
 import {
   rows,
@@ -79,11 +78,8 @@ const inspected = async (r: Repo, key: string) =>
     r.deps
   );
 
-const firstMerge = (r: Repo) => {
-  const { data } = defined(rows(r, "synced")[0], "synced record");
-
-  return textValue(data["merge"]);
-};
+const firstMerge = (r: Repo) =>
+  defined(rows(r, "synced")[0], "synced record").data.merge;
 
 // Each case builds its own repository, so the cases run concurrently.
 describe("delivery after a sync", { concurrency: true }, () => {

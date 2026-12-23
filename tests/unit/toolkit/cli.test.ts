@@ -25,6 +25,7 @@ import {
   ToolError,
   STRUCTURED_SUMMARY_MAX_BYTES,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   reviewFixFromCommit,
   reviewFixTrailers,
@@ -277,9 +278,7 @@ describe("toolkit CLI contract", () => {
         );
         assert.equal(f.output().reason, "invalid-review-fix");
         assert.equal(
-          foldLedger(f.session).records.filter(
-            (row) => row.data.phase === "fix"
-          ).length,
+          rowsOf(foldLedger(f.session), "integrate", "fix").length,
           0
         );
       }
@@ -577,8 +576,7 @@ describe("toolkit CLI contract", () => {
       );
       assert.deepEqual(reviewFixFromCommit(message), reviewFix);
       assert.deepEqual(
-        foldLedger(f.session).records.find((row) => row.data.phase === "fix")
-          ?.data["reviewFix"],
+        rowsOf(foldLedger(f.session), "integrate", "fix")[0]?.data.reviewFix,
         reviewFix
       );
     } finally {
@@ -1497,9 +1495,11 @@ test("cli ledger append names the derived outcome of a verification record that 
       f.output().summary,
       /^seq 1 appended, outcome partial(?:;|$)/u
     );
-    assert.equal(
-      foldLedger(f.session).records.at(-1)?.data["outcome"],
-      "partial"
+    assert.deepEqual(
+      rowsOf(foldLedger(f.session), "integrate", "verification").map(
+        (row) => row.data.outcome
+      ),
+      ["partial"]
     );
   } finally {
     f.cleanup();

@@ -6,7 +6,6 @@ import type { CurrentTree } from "./evidence.ts";
 import { gitOk, gitRaw, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { syncedRecords } from "./integration-state.ts";
-import { stringList, textValue } from "./narrow.ts";
 import type { Check, InspectPaths } from "./plan-view.ts";
 import type { Fold } from "./records.ts";
 
@@ -23,22 +22,19 @@ const syncsOnly = async (
 ) => {
   let cursor = headTree;
 
-  for (const sync of syncs.toReversed()) {
+  for (const { data } of syncs.toReversed()) {
     if (cursor === ruledTree) {
       break;
     }
 
-    if (
-      Object.hasOwn(sync.data, "resolved") &&
-      stringList(sync.data["resolved"]).length > 0
-    ) {
+    if (data.resolved !== undefined && data.resolved.length > 0) {
       return false;
     }
 
     // oxlint-disable-next-line eslint/no-await-in-loop -- each step reads the tree that the newer step left.
     const [merged, before] = await Promise.all([
-      treeOfCommit(deps, cwd, textValue(sync.data["merge"])),
-      treeOfCommit(deps, cwd, textValue(sync.data["head"])),
+      treeOfCommit(deps, cwd, data.merge),
+      treeOfCommit(deps, cwd, data.head),
     ]);
 
     if (merged !== cursor) {
@@ -166,10 +162,10 @@ export const preservedInspections = async (
   const kept = await Promise.all(
     planChecks.map(async (check) => {
       const inspection = inspectionRuling(fold, check, current);
-      const ruled = inspection?.ruling.data["tree"];
+      const ruled = inspection?.ruling.data.tree;
 
       return inspection?.bound === false &&
-        typeof ruled === "string" &&
+        ruled !== undefined &&
         (await holds(deps, cwd, walk, check, {
           ruled,
           head: current.headTree,

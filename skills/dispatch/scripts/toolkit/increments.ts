@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { ParsedDesign } from "./domain/types.ts";
-import { textValue } from "./narrow.ts";
+import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 
 export type IncrementState =
@@ -24,14 +24,9 @@ const isDirectory = (dir: string) => {
   }
 };
 
-/** The latest `increment` record of `id`, or of `id` in `phase`. */
-export const latestIncrement = (fold: Fold, id: string, phase?: string) =>
-  fold.records.findLast(
-    (row) =>
-      row.kind === "increment" &&
-      row.data["increment"] === id &&
-      (phase === undefined || row.data.phase === phase)
-  );
+/** The latest `increment` record of `id`. */
+const latestIncrement = (fold: Fold, id: string) =>
+  rowsOf(fold, "increment").findLast((row) => row.data.increment === id);
 
 /** Each increment's state from its latest `increment` record; `missing` is a `seeded` or `launched` record whose folder is gone. */
 export const incrementStates = (
@@ -39,34 +34,34 @@ export const incrementStates = (
   fold: Fold,
   repositoryRoot: string
 ) => {
-  const recorded = (id: string) => latestIncrement(fold, id);
-
-  const phases = new Map(
-    design.increments.map(({ id }) => [id, recorded(id)?.data.phase])
+  const recorded = new Map(
+    design.increments.map(({ id }) => [id, latestIncrement(fold, id)?.data])
   );
 
   return new Map(
     design.increments.map(({ id, prerequisites }): [string, IncrementState] => {
-      const phase = phases.get(id);
+      const latest = recorded.get(id);
 
-      if (phase === "completed" || phase === "blocked") {
-        return [id, phase];
+      if (latest === undefined) {
+        return [
+          id,
+          prerequisites.every(
+            (prereq) => recorded.get(prereq)?.phase === "completed"
+          )
+            ? "ready"
+            : "waiting",
+        ];
       }
 
-      if (phase === "seeded" || phase === "launched") {
-        const dir = path.resolve(
-          repositoryRoot,
-          textValue(recorded(id)?.data["sessionDir"])
-        );
-
-        return [id, isDirectory(dir) ? phase : "missing"];
-      }
+      const { phase, sessionDir } = latest;
 
       return [
         id,
-        prerequisites.every((prereq) => phases.get(prereq) === "completed")
-          ? "ready"
-          : "waiting",
+        phase === "completed" ||
+        phase === "blocked" ||
+        isDirectory(path.resolve(repositoryRoot, sessionDir))
+          ? phase
+          : "missing",
       ];
     })
   );

@@ -14,6 +14,7 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   both,
   defined,
@@ -797,17 +798,15 @@ const ceilingId = (review: string, ceiling: number) =>
   `ceiling:${review}:${ceiling}`;
 
 const ceilingRows = (f: ReviewFixture, review = PLAN_REVIEW) =>
-  foldLedger(f.session).records.filter(
-    (row) =>
-      row.kind === "escalation" &&
-      narrow(row.data["id"], text).startsWith(`ceiling:${review}:`)
+  rowsOf(foldLedger(f.session), "escalation").filter((row) =>
+    row.data.id.startsWith(`ceiling:${review}:`)
   );
 
 const openCeilingRows = (f: ReviewFixture, review = PLAN_REVIEW) => {
   const latest = new Map<string, string>();
 
   for (const row of ceilingRows(f, review)) {
-    latest.set(narrow(row.data["id"], text), narrow(row.data["state"], text));
+    latest.set(row.data.id, row.data.state);
   }
 
   return [...latest].filter(([, state]) => state === "open");
@@ -1835,8 +1834,8 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
         const escalation = defined(foldLedger(f.session).records.at(-1));
         assert.equal(escalation.kind, "escalation");
         assert.equal(escalation.key, ceilingId(PLAN_REVIEW, 4));
-        assert.equal(escalation.data["id"], ceilingId(PLAN_REVIEW, 4));
-        assert.equal(escalation.data["state"], "open");
+        assert.equal(escalation.data.id, ceilingId(PLAN_REVIEW, 4));
+        assert.equal(escalation.data.state, "open");
       },
     },
     {
@@ -1854,10 +1853,11 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
       check: (f) => {
         assert.equal(f.launches.length, 0);
         assert.equal(fs.existsSync(path.join(f.directory, "round-5")), false);
-        assert.equal(
-          defined(foldLedger(f.session).records.at(-1)).data["state"],
-          "open"
-        );
+
+        const last = defined(foldLedger(f.session).records.at(-1));
+
+        assert.equal(last.kind, "escalation");
+        assert.equal(last.data.state, "open");
       },
     },
     {
@@ -2736,10 +2736,11 @@ test("ceiling resolution grants once through the matching open key", async () =>
       const result = await f.call();
       assert.equal(result.exit, 4);
       assert.equal(result.output.reason, "review-ceiling");
-      assert.equal(
-        defined(foldLedger(f.session).records.at(-1)).data["id"],
-        ceilingId(PLAN_REVIEW, 6)
-      );
+
+      const last = defined(foldLedger(f.session).records.at(-1));
+
+      assert.equal(last.kind, "escalation");
+      assert.equal(last.data.id, ceilingId(PLAN_REVIEW, 6));
     } finally {
       f.cleanup();
     }
@@ -2761,10 +2762,11 @@ test("saved ceiling and round cap ignore subsequent level cap raises", async () 
       const result = await callDefaultLevel(f);
       assert.equal(result.exit, 4);
       assert.equal(result.output.reason, "review-ceiling");
-      assert.equal(
-        defined(foldLedger(f.session).records.at(-1)).data["id"],
-        ceilingId(PLAN_REVIEW, 6)
-      );
+
+      const last = defined(foldLedger(f.session).records.at(-1));
+
+      assert.equal(last.kind, "escalation");
+      assert.equal(last.data.id, ceilingId(PLAN_REVIEW, 6));
     } finally {
       f.cleanup();
     }

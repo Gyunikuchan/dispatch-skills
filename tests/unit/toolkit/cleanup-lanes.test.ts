@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
   cleanupObject,
   currentReports,
@@ -35,6 +36,7 @@ import type {
   LedgerRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { memoryFs } from "../../helpers/memory-fs.ts";
+import { ledgerRow } from "./helpers/ledger-row.ts";
 
 const root = path.join(
   path.parse(os.tmpdir()).root,
@@ -61,17 +63,15 @@ const sha = (digit: string) => digit.repeat(40);
 const BASE = sha("a");
 const HEAD = sha("b");
 
-const record = (
-  seq: number,
-  data: LedgerRecord<"integrate">["data"]
-): LedgerRecord<"integrate"> => ({
-  seq,
-  key: `k${seq}`,
-  at: "t",
-  by: "tool",
-  kind: "integrate",
-  data,
-});
+const record = (seq: number, data: JsonObject) =>
+  ledgerRow({
+    seq,
+    key: `k${seq}`,
+    at: "t",
+    by: "tool",
+    kind: "integrate",
+    data,
+  });
 
 const opened = (seq: number, base = BASE) =>
   record(seq, { phase: "opened", base, path: "w" });
@@ -765,7 +765,7 @@ test("state follows a cleanup commit until its record is written", async () => {
   assert.ok(fs.existsSync(path.join(session, ".state/cleanup/manifest.json")));
 });
 
-const staleCases: [string, LedgerRecord<"integrate">[]][] = [
+const staleCases: [string, LedgerRecord[]][] = [
   [
     "a cleanup record that consumed the manifest head",
     [opened(4), record(5, { phase: "test-cleanup", from: HEAD })],

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
   insertLedgerRows,
   writeDb,
@@ -17,12 +18,12 @@ import {
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   defaultKey,
+  latest,
   validateRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { RecordInput } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { addCriterion, planSource } from "../../e2e/helpers/toolkit-repo.ts";
 import { defined, isError, narrow, toolFailure } from "../../helpers/guards.ts";
-import type { JsonObject } from "../../helpers/guards.ts";
 import { recordInput } from "./helpers/ledger-row.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
@@ -80,13 +81,16 @@ const INCREMENT_COMMIT = "c".repeat(40);
 const keyPart = (value: unknown) => (typeof value === "string" ? value : "?");
 
 // The tool seeds keyless; an orchestrator keys every other phase by its attempt.
-const incrementRecord = (data: RecordInput["data"], attempt = 1) =>
-  data.phase === "seeded"
+const incrementRecord = (
+  data: JsonObject,
+  attempt = 1
+): Parameters<typeof recordInput>[0] =>
+  data["phase"] === "seeded"
     ? { kind: "increment", by: "tool", data }
     : {
         kind: "increment",
         by: "orchestrator",
-        key: `increment:${keyPart(data["increment"])}:${keyPart(data.phase)}:${attempt}`,
+        key: `increment:${keyPart(data["increment"])}:${keyPart(data["phase"])}:${attempt}`,
         data,
       };
 
@@ -661,10 +665,7 @@ test("ledger records validate closed fields and user-only input", async () => {
     assert.equal(userOnly.output.reason, "user-only");
     const accepted = await add("note", { text: "persisted" });
     assert.equal(accepted.exit, 0);
-    assert.equal(
-      foldLedger(f.session).records.at(-1)?.data["text"],
-      "persisted"
-    );
+    assert.equal(latest(foldLedger(f.session), "note")?.data.text, "persisted");
   } finally {
     f.cleanup();
   }
@@ -712,7 +713,7 @@ test("review focus records require link evidence on every bullet", async () => {
     const stored = defined(foldLedger(f.session).records.at(-1));
 
     assert.equal(stored.kind, "focus");
-    assert.deepEqual(stored.data["bullets"], bullets);
+    assert.deepEqual(stored.data.bullets, bullets);
 
     const emptyUser = await append({
       kind: "focus",
@@ -1729,75 +1730,6 @@ test("test-cleanup records hold their two counts and refuse any other field", ()
   }
 });
 
-test("a ruling append with retired `paths` refuses while a stored one folds", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    const input = f.artifact("ruling.json", "");
-
-    const ruling = {
-      subject: "review:code-integration:R3-F001",
-      ruling: "accepted",
-      rationale: "Correct source and test",
-      fix: "proposed",
-    };
-
-    const paths = ["src/file.ts"];
-
-    const append = async (data: JsonObject) => {
-      f.lines.length = 0;
-      fs.writeFileSync(
-        input,
-        JSON.stringify({
-          kind: "ruling",
-          by: "orchestrator",
-          key: "correction",
-          data,
-        })
-      );
-
-      const exit = await main(
-        ["ledger", "append", "--session", f.session, input],
-        f.deps
-      );
-
-      return { exit, output: f.output() };
-    };
-
-    for (const data of [
-      { ...ruling, paths },
-      { ...ruling, ruling: "rejected", paths },
-      { ...ruling, paths: [] },
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const { exit, output } = await append(data);
-      assert.equal(exit, 1, JSON.stringify(data));
-      assert.equal(output.reason, "invalid-record");
-      assert.match(output.summary, /data\.paths.*no such field/u);
-    }
-
-    writeDb(f.session, (tx) => {
-      insertLedgerRows(tx, [
-        {
-          seq: 1,
-          at: "2026-01-01T00:00:00.000Z",
-          kind: "ruling",
-          by: "orchestrator",
-          key: "correction",
-          data: { ...ruling, paths },
-        },
-      ]);
-    });
-
-    const [row] = foldLedger(f.session).records;
-    assert.equal(row?.kind, "ruling");
-    assert.equal(row?.data["subject"], ruling.subject);
-    assert.equal(row?.data["paths"], undefined);
-  } finally {
-    f.cleanup();
-  }
-});
-
 const fixChoice = (data: JsonObject = {}) => ({
   kind: "ruling",
   by: "orchestrator",
@@ -2402,7 +2334,7 @@ test("a manual-complete stores the head tree of the clean integration checkout, 
 
     assert.equal(first.deduped, false);
     assert.deepEqual(
-      stored().map((row) => [row.key, row.data["tree"]]),
+      stored().map((row) => [row.key, row.data.tree]),
       [[`decision@${HEAD_TREE}`, HEAD_TREE]]
     );
 
@@ -2418,7 +2350,7 @@ test("a manual-complete stores the head tree of the clean integration checkout, 
     assert.equal(await deduped("SC1", "decision"), false);
     assert.equal(await deduped("SC2"), false);
     assert.deepEqual(
-      stored().map((row) => row.data["tree"]),
+      stored().map((row) => row.data.tree),
       [HEAD_TREE, HEAD_TREE, scripted.tree, scripted.tree]
     );
   } finally {
@@ -2528,7 +2460,7 @@ test("an inspection ruling refuses a checkout that holds uncommitted work and st
 
     assert.equal(appended.deduped, false);
     assert.deepEqual(
-      rulings().map((row) => row.data["tree"]),
+      rulings().map((row) => row.data.tree),
       [HEAD_TREE]
     );
   } finally {

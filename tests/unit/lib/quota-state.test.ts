@@ -6,6 +6,13 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { renameRetrying } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
+import type {
+  DeadCliEntry,
+  DeadCliKey,
+  DeadCliRecord,
+  EmptyOutputKey,
+  QuotaKey,
+} from "../../../skills/dispatch/scripts/lib/quota-record.ts";
 import {
   publishDeadCli,
   publishQuotaFailure,
@@ -33,13 +40,6 @@ import {
   emptyOutputBreakerOpen,
   quotaSnapshot,
 } from "../../../skills/dispatch/scripts/policy/quota.ts";
-import type {
-  DeadCliEntry,
-  DeadCliKey,
-  DeadCliRecord,
-  EmptyOutputKey,
-  QuotaKey,
-} from "../../../skills/dispatch/scripts/toolkit/types.ts";
 import { defined } from "../../helpers/guards.ts";
 import { memoryFs } from "../../helpers/memory-fs.ts";
 import { memorySessionDbFactory } from "../../helpers/session-db.ts";

@@ -6,6 +6,8 @@ import {
   appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import type { PhaseOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   flag,
   listOf,
@@ -19,10 +21,10 @@ import { DELIVER, planSource, toolkitRepo } from "./toolkit-repo.ts";
 
 export type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
-export const rows = (r: Pick<Repo, "session">, phase: string) =>
-  foldLedger(r.session).records.filter(
-    (record) => record.kind === "integrate" && record.data.phase === phase
-  );
+export const rows = <P extends PhaseOf<"integrate">>(
+  r: Pick<Repo, "session">,
+  phase: P
+) => rowsOf(foldLedger(r.session), "integrate", phase);
 
 export const base = {
   "keep.txt": "keep\n",

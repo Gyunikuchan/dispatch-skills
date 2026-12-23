@@ -12,7 +12,10 @@ import {
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  latest,
+  rowsOf,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   defined,
@@ -25,12 +28,12 @@ import {
 import { checkRepo, planSource } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
 import {
+  doneRows,
   call,
   crashAt,
   independentTasks,
   ledgerEvidence,
   landValue,
-  rows,
   summaryOf,
 } from "./helpers/land-fixture.ts";
 import { skipLowApproval } from "./helpers/session.ts";
@@ -223,7 +226,7 @@ describe("worktree land on the Git model", () => {
       assert.deepEqual(summaryOf(checked.envelope).only.steps, STEPS);
       assert.equal(summaryOf(checked.envelope).check, "2 passed");
       assert.deepEqual(
-        ledgerEvidence(r).map((row) => row.data["command"]),
+        ledgerEvidence(r).map((row) => row.data.command),
         PLAN_COMMANDS
       );
 
@@ -295,8 +298,11 @@ describe("worktree land on the Git model", () => {
       assert.equal(rerun.envelope.reason, "checks-failed");
       assert.equal(rerun.envelope.step, "check");
       assert.equal(ledgerEvidence(r).length, 4);
-      assert.equal(rows(r, "writer", "finished").length, 1);
-      assert.equal(rows(r, "integrate", "done").length, 1);
+      assert.equal(
+        rowsOf(foldLedger(r.session), "writer", "finished").length,
+        1
+      );
+      assert.equal(doneRows(r).length, 1);
     } finally {
       r.cleanup();
     }
@@ -318,7 +324,7 @@ describe("worktree land on the Git model", () => {
         /node -e "process\.exit\(1\)" \(\.state\/evidence\/[0-9a-f]+\.json\)/u
       );
       assert.doesNotMatch(failed.envelope.summary, /process\.exit\(0\)/u);
-      assert.equal(rows(r, "integrate", "done").length, 2);
+      assert.equal(doneRows(r).length, 2);
     } finally {
       r.cleanup();
     }
@@ -349,7 +355,7 @@ describe("worktree land on the Git model", () => {
       assert.deepEqual(
         ledgerEvidence(r)
           .slice(-2)
-          .map((record) => record.data["command"]),
+          .map((record) => record.data.command),
         PLAN_COMMANDS
       );
       assert.equal(ledgerEvidence(r).length, 3);
@@ -435,7 +441,7 @@ describe("worktree land on the Git model", () => {
         stale.envelope.summary.startsWith("integrate: stale-candidate")
       );
       assert.equal(await r.gitOut(["rev-parse", "HEAD"], r.integration), head);
-      assert.equal(rows(r, "ruling").length, 0);
+      assert.equal(rowsOf(foldLedger(r.session), "ruling").length, 0);
 
       const acked = await call(r, [
         "worktree",
@@ -446,9 +452,15 @@ describe("worktree land on the Git model", () => {
       ]);
 
       assert.equal(acked.exit, 0, JSON.stringify(acked));
-      assert.equal(rows(r, "integrate", "done").length, 1);
-      assert.equal(defined(rows(r, "ruling")[0]).data["rationale"], "reviewed");
-      assert.equal(defined(rows(r, "ruling")[0]).data["ruling"], "accepted");
+      assert.equal(doneRows(r).length, 1);
+      assert.equal(
+        defined(rowsOf(foldLedger(r.session), "ruling")[0]).data.rationale,
+        "reviewed"
+      );
+      assert.equal(
+        defined(rowsOf(foldLedger(r.session), "ruling")[0]).data.ruling,
+        "accepted"
+      );
     } finally {
       r.cleanup();
     }

@@ -198,7 +198,7 @@ describe("toolkit delivery and cleanup", () => {
       );
       assert.equal(r.git(["rev-parse", ref]), source);
       assert.equal(
-        defined(rows(r, "delivered")[0], "delivered").data["noop"],
+        defined(rows(r, "delivered")[0], "delivered").data.noop,
         true
       );
 
@@ -296,12 +296,8 @@ const coverageRound = (
   input: { roster: string[]; done: string[]; failed: string[] }
 ) => {
   const dir = path.join(r.session, ".state/reviews/code-integration/round-1");
-  const records = foldLedger(r.session);
-
-  const opener = defined(
-    records.records.find((record) => record.data.phase === "opened"),
-    "opened"
-  );
+  const { lastSeq } = foldLedger(r.session);
+  const opener = defined(rows(r, "opened")[0], "opened");
 
   writeJsonFile(path.join(dir, "round.json"), {
     round: 1,
@@ -315,7 +311,7 @@ const coverageRound = (
       hash: `sha256:${"a".repeat(64)}`,
     },
     target: {
-      base: defined(opener.data["base"], "base"),
+      base: opener.data.base,
       head: r.git(["rev-parse", "HEAD"], r.integration),
     },
     roster: input.roster.map((slot) => ({
@@ -347,7 +343,7 @@ const coverageRound = (
     path.join(dir, "gen-1/attempts.json"),
     input.failed.map((slot) => ({
       slot,
-      seq: records.lastSeq,
+      seq: lastSeq,
       wholeTarget: true,
       outcome: "timeout",
     }))

@@ -27,10 +27,10 @@ import { pendingIntegration, pendingSync } from "./integration-state.ts";
 import { ensureIntegration } from "./integration.ts";
 import { withPostFold, foldLedger, gate, currentHashes } from "./ledger.ts";
 import type { LedgerTransaction } from "./ledger.ts";
-import { present, textValue } from "./narrow.ts";
+import { present } from "./narrow.ts";
 import { result, refuse, ToolError } from "./output.ts";
 import { loadPlan, taskSection } from "./plan-view.ts";
-import { isPhase, latest, validateReviewFix } from "./records.ts";
+import { latest, rowsOf, validateReviewFix } from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
   dataTrailers,
@@ -276,8 +276,8 @@ export const integrate = async (ctx: HandlerContext) => {
     checkGate(ctx, tx.fold);
     const active = pendingIntegration(tx.fold);
 
-    if (active && active.data["task"] !== id) {
-      refuse("integration-pending", textValue(active.data["task"]));
+    if (active && active.data.task !== id) {
+      refuse("integration-pending", active.data.task);
     }
 
     refuseSyncPending(tx.fold);
@@ -288,9 +288,7 @@ export const integrate = async (ctx: HandlerContext) => {
       refuse("no-candidate");
     }
 
-    const hash = textValue(
-      present(launch.finished, "the finished launch").data["candidate"]
-    );
+    const hash = present(launch.finished, "the finished launch").data.candidate;
 
     const integration = await ensureIntegration(tx, ctx);
     const cwd = integration.path;
@@ -385,15 +383,15 @@ export const continueIntegration = async (ctx: HandlerContext) => {
 
     const cherry = await cherryHead(ctx, cwd);
 
-    if (cherry !== undefined && cherry !== "" && active?.data["task"] !== id) {
+    if (cherry !== undefined && cherry !== "" && active?.data.task !== id) {
       refuse("wrong-task");
     }
 
-    if (!active || active.data["task"] !== id) {
+    if (!active || active.data.task !== id) {
       refuse("no-pending-integration");
     }
 
-    const hash = textValue(active.data["candidate"]);
+    const hash = active.data.candidate;
 
     if (cherry !== undefined && cherry !== "") {
       if (cherry !== hash) {
@@ -476,7 +474,7 @@ export const commit = async (ctx: HandlerContext) => {
       const active = pendingIntegration(tx.fold);
 
       if (active) {
-        refuse("integration-pending", textValue(active.data["task"]));
+        refuse("integration-pending", active.data.task);
       }
 
       refuseSyncPending(tx.fold);
@@ -553,7 +551,7 @@ export const commit = async (ctx: HandlerContext) => {
       if (payload !== undefined) {
         // SECTION: test cleanup commit; a clean tree recovers an interrupted commit from its trailer, or with zero counts and no trailer records the head as is
         // A cleanup that covers HEAD is final; a late landing moves HEAD past it and allows a new record.
-        if (latestCleanup(tx.fold)?.data["to"] === hash) {
+        if (latestCleanup(tx.fold)?.data.to === hash) {
           refuse("test-cleanup-recorded");
         }
 
@@ -665,9 +663,8 @@ export const commit = async (ctx: HandlerContext) => {
       } else {
         if (
           cleanupTrailers.length ||
-          tx.fold.records.some(
-            (r) =>
-              isPhase(r, "integrate", "test-cleanup") && r.data["to"] === hash
+          rowsOf(tx.fold, "integrate", "test-cleanup").some(
+            (r) => r.data.to === hash
           )
         ) {
           refuse("no-changes");
@@ -675,8 +672,8 @@ export const commit = async (ctx: HandlerContext) => {
 
         if (
           !isFixMessage(message, why, ctx.manifest.safeSessionId) ||
-          tx.fold.records.some(
-            (r) => isPhase(r, "integrate", "fix") && r.data["commit"] === hash
+          rowsOf(tx.fold, "integrate", "fix").some(
+            (r) => r.data.commit === hash
           )
         ) {
           refuse("no-changes");
@@ -728,7 +725,7 @@ export const abort = async (ctx: HandlerContext) => {
 
     const cherry = await cherryHead(ctx, cwd);
 
-    if (cherry !== undefined && cherry !== "" && active?.data["task"] !== id) {
+    if (cherry !== undefined && cherry !== "" && active?.data.task !== id) {
       refuse("wrong-task");
     }
 
@@ -736,18 +733,13 @@ export const abort = async (ctx: HandlerContext) => {
       refuse("no-candidate");
     }
 
-    const hash = textValue(
-      present(launch.finished, "the finished launch").data["candidate"]
-    );
+    const hash = present(launch.finished, "the finished launch").data.candidate;
 
     if (cherry !== undefined && cherry !== "" && cherry !== hash) {
       refuse("wrong-task");
     }
 
-    if (
-      (cherry === undefined || cherry === "") &&
-      active?.data["task"] === id
-    ) {
+    if ((cherry === undefined || cherry === "") && active?.data.task === id) {
       const picked = await pickedCommit(ctx, cwd, hash);
 
       if (picked !== undefined && picked !== "") {

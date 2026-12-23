@@ -53,19 +53,25 @@ interface Envelope {
   quote?: string;
 }
 
-type DataOf<K extends Kind> = K extends PhasedKind
-  ? JsonObject & { phase: PhaseOf<K> }
-  : JsonObject;
+type InputEnvelope = Omit<Envelope, "seq" | "at" | "key"> & { key?: string };
 
-/** A stored record of kind `K`, or of any kind; a phased kind's `data.phase` is one of its registry phases. */
-export type LedgerRecord<K extends Kind = Kind> = K extends Kind
-  ? Envelope & { kind: K; data: DataOf<K> }
-  : never;
+/** A stored record of kind `K`, or of any kind; its data has the types of the registry rules that the fold ran on it. */
+export type LedgerRecord<K extends Kind = Kind> = K extends PhasedKind
+  ? {
+      [P in PhaseOf<K>]: Envelope & { kind: K; data: StoredPhaseData<K, P> };
+    }[PhaseOf<K>]
+  : K extends FlatKind
+    ? Envelope & { kind: K; data: FieldData<Kinds[K]["fields"]> }
+    : never;
 
-/** An append input: a stored record without `seq` and `at`, and with an optional `key`. */
-export type RecordInput<K extends Kind = Kind> = K extends Kind
-  ? Omit<LedgerRecord<K>, "seq" | "at" | "key"> & { key?: string }
-  : never;
+/** An append input: a stored record without `seq`, `at` and the fields that the append builds, and with an optional `key`. */
+export type RecordInput<K extends Kind = Kind> = K extends PhasedKind
+  ? {
+      [P in PhaseOf<K>]: InputEnvelope & { kind: K; data: PhaseData<K, P> };
+    }[PhaseOf<K>]
+  : K extends FlatKind
+    ? InputEnvelope & { kind: K; data: FieldData<Kinds[K]["fields"]> }
+    : never;
 
 export interface Fold {
   records: LedgerRecord[];
@@ -74,117 +80,136 @@ export interface Fold {
 
 export type Hashes = Partial<Record<ArtifactKind, string | null>>;
 
-export interface ReviewFix {
-  review: string;
-  round: number;
-  generation: number;
-  findings: string[];
-  from: string;
+// SECTION: Field rules
+
+/** What a field holds, in words an agent can correct a record from, and the parser that proves it. */
+interface Rule<T> {
+  readonly shape: string;
+  readonly parse: (value: unknown, field: string) => T;
 }
 
-type Rule = (value: unknown, field: string) => void;
+interface OptionalRule<T> extends Rule<T> {
+  readonly optional: true;
+}
 
-interface FieldRules {
-  [field: string]: Rule;
+type Fields = Readonly<Record<string, Rule<unknown>>>;
+
+type Parsed<R> = R extends Rule<infer T> ? T : never;
+
+type OptionalKey<F> = {
+  [K in keyof F]: F[K] extends OptionalRule<unknown> ? K : never;
+}[keyof F];
+
+/** The data that `fields` accept. */
+type FieldData<F> = {
+  [K in Exclude<keyof F, OptionalKey<F>>]: Parsed<F[K]>;
+} & { [K in OptionalKey<F>]?: Parsed<F[K]> };
+
+class InvalidFieldError extends ToolError {
+  readonly field: string;
+  readonly fault: string;
+
+  constructor(field: string, fault: string) {
+    super(1, "invalid-record", `${field} is ${fault}`);
+    this.name = "InvalidFieldError";
+    this.field = field;
+    this.fault = fault;
+  }
 }
 
 // Naming the expected shape lets the caller correct the record in one turn.
-function invalid(field: string, expected: string): never {
-  throw new ToolError(
-    1,
-    "invalid-record",
-    `${field} is invalid; expected ${expected}`
-  );
+const expectedShape = (shape: string) => `invalid; expected ${shape}`;
+
+function invalid(field: string, shape: string): never {
+  throw new InvalidFieldError(field, expectedShape(shape));
 }
 
-const SHAPES = new WeakMap<Rule, string>();
+const check = <T>(
+  shape: string,
+  ok: (value: unknown) => value is T
+): Rule<T> => ({
+  shape,
+  parse: (value, field) => (ok(value) ? value : invalid(field, shape)),
+});
 
-const shaped = (shape: string, rule: Rule): Rule => {
-  SHAPES.set(rule, shape);
+const optional = <T>(rule: Rule<T>): OptionalRule<T> => ({
+  ...rule,
+  optional: true,
+});
 
-  return rule;
-};
+const isOptional = (rule: Rule<unknown>) => "optional" in rule;
 
-const shapeOf = (rule: Rule) => SHAPES.get(rule) ?? "a valid value";
+const isString = (value: unknown): value is string => typeof value === "string";
 
-const check = (shape: string, ok: (value: unknown) => boolean): Rule =>
-  shaped(shape, (value, field) => {
-    if (!ok(value)) {
-      invalid(field, shape);
-    }
-  });
+const isInteger = (value: unknown): value is number =>
+  Number.isSafeInteger(value);
 
-const text = check("a non-blank string", (value) => isNonBlank(value));
+const text = check("a non-blank string", isNonBlank);
 
 const hash = check(
   "sha256:<64 lowercase hex>",
-  (value) => typeof value === "string" && /^sha256:[a-f0-9]{64}$/u.test(value)
+  (value): value is string =>
+    isString(value) && /^sha256:[a-f0-9]{64}$/u.test(value)
 );
 
 const git = check("a full 40- or 64-hex Git object id", isGitObjectId);
-
-const integer = check("an integer", (value) => Number.isSafeInteger(value));
+const integer = check("an integer", isInteger);
 const bool = check("a boolean", (value) => typeof value === "boolean");
-const string = check("a string", (value) => typeof value === "string");
+const string = check("a string", isString);
 
 const seq = check(
   "a non-negative integer",
-  (value) =>
-    typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+  (value): value is number => isInteger(value) && value >= 0
 );
 
-const isPositiveInteger = (value: unknown) =>
-  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+const isPositiveInteger = (value: unknown): value is number =>
+  isInteger(value) && value > 0;
 
 const launch = check("a positive ledger seq", isPositiveInteger);
 const positive = check("a positive integer", isPositiveInteger);
 
-const choice = (...values: string[]): Rule =>
-  check(
-    `one of ${values.join(", ")}`,
-    (value) => typeof value === "string" && values.includes(value)
+const choice = <const V extends string>(...values: readonly V[]): Rule<V> =>
+  check(`one of ${values.join(", ")}`, (value): value is V =>
+    values.some((allowed) => allowed === value)
   );
 
-const listOf = (item: Rule, shape: string): Rule =>
-  shaped(shape, (value, field) => {
+/** `fits` judges the parsed list as a whole. */
+const listOf = <T>(
+  item: Rule<T>,
+  shape: string,
+  fits: (items: readonly T[]) => boolean = () => true
+): Rule<T[]> => ({
+  shape,
+  parse: (value, field) => {
     if (!Array.isArray(value)) {
       invalid(field, shape);
     }
 
-    // SAFETY: the Array.isArray guard above narrows value to an array; unknown[] adds no element claim.
-    for (const [index, entry] of (value as unknown[]).entries()) {
-      item(entry, `${field}.${index}`);
-    }
-  });
+    const entries: readonly unknown[] = value;
+
+    const items = entries.map((entry, index) =>
+      item.parse(entry, `${field}.${index}`)
+    );
+
+    return fits(items) ? items : invalid(field, shape);
+  },
+});
 
 const array = listOf(text, "an array of non-blank strings");
 
-const FINDING_LIST = "a non-empty array of unique finding IDs";
-const findingList = listOf(text, FINDING_LIST);
+const reviewFindings = listOf(
+  text,
+  "a non-empty array of unique finding IDs",
+  (items) => items.length > 0 && new Set(items).size === items.length
+);
 
-const reviewFindings: Rule = shaped(FINDING_LIST, (value, field) => {
-  findingList(value, field);
+const commandList = listOf(
+  text,
+  "a non-empty array of non-blank command strings",
+  (items) => items.length > 0
+);
 
-  if (
-    !Array.isArray(value) ||
-    value.length === 0 ||
-    new Set<unknown>(value).size !== value.length
-  ) {
-    invalid(field, FINDING_LIST);
-  }
-});
-
-const COMMAND_LIST = "a non-empty array of non-blank command strings";
-
-const commandList: Rule = shaped(COMMAND_LIST, (value, field) => {
-  listOf(text, COMMAND_LIST)(value, field);
-
-  if (Array.isArray(value) && value.length === 0) {
-    invalid(field, COMMAND_LIST);
-  }
-});
-
-const isRepositoryPath = (item: unknown) =>
+const isRepositoryPath = (item: unknown): item is string =>
   isNonBlank(item) &&
   safeRelativePath(item) &&
   !item
@@ -199,22 +224,18 @@ const repositoryPath = check(
 
 const incrementId = check("an increment ID I<nn>", isIncrementId);
 
-const describe = (
-  fields: Record<string, Rule>,
-  optional: readonly string[] = []
-) =>
-  `an object with ${Object.keys(fields)
-    .map((key) => (optional.includes(key) ? `${key}?` : key))
+const describe = (fields: Fields) =>
+  `an object with ${Object.entries(fields)
+    .map(([key, rule]) => (isOptional(rule) ? `${key}?` : key))
     .join(", ")}`;
 
-const object = (
+const assertFields: <F extends Fields>(
   value: unknown,
-  fields: Record<string, Rule>,
-  optional: readonly string[] = [],
-  prefix = "data"
-) => {
+  fields: F,
+  prefix: string
+) => asserts value is FieldData<F> = (value, fields, prefix) => {
   if (!isRecord(value)) {
-    invalid(prefix, describe(fields, optional));
+    invalid(prefix, describe(fields));
   }
 
   for (const key of Object.keys(value)) {
@@ -228,42 +249,41 @@ const object = (
 
   for (const [key, rule] of Object.entries(fields)) {
     if (Object.hasOwn(value, key)) {
-      rule(value[key], `${prefix}.${key}`);
-    } else if (!optional.includes(key)) {
+      rule.parse(value[key], `${prefix}.${key}`);
+    } else if (!isOptional(rule)) {
       // Fields before `key` passed or threw already, so every other absent field follows it; one message lets one retry fix them all.
       const others = Object.entries(fields)
         .filter(
-          ([name]) =>
-            name !== key &&
-            !Object.hasOwn(value, name) &&
-            !optional.includes(name)
+          ([name, other]) =>
+            name !== key && !Object.hasOwn(value, name) && !isOptional(other)
         )
-        .map(([name, other]) => `${prefix}.${name} (${shapeOf(other)})`);
+        .map(([name, other]) => `${prefix}.${name} (${other.shape})`);
 
       invalid(
         `${prefix}.${key}`,
-        `required ${shapeOf(rule)}${others.length > 0 ? `; also missing: ${others.join(", ")}` : ""}`
+        `required ${rule.shape}${others.length > 0 ? `; also missing: ${others.join(", ")}` : ""}`
       );
     }
   }
 };
 
-const nested = (
-  fields: Record<string, Rule>,
-  optional: readonly string[] = []
-): Rule =>
-  shaped(describe(fields, optional), (value, field) => {
-    object(value, fields, optional, field);
-  });
+const nested = <F extends Fields>(fields: F): Rule<FieldData<F>> => ({
+  shape: describe(fields),
+  parse: (value, field) => {
+    assertFields(value, fields, field);
+
+    return value;
+  },
+});
 
 const dest = nested({ branch: text, path: text });
-const artifacts = nested({ spec: hash, plan: hash, design: hash }, ["design"]);
+const artifacts = nested({ spec: hash, plan: hash, design: optional(hash) });
 
-const bindHashes = nested({ spec: hash, plan: hash, design: hash }, [
-  "spec",
-  "plan",
-  "design",
-]);
+const bindHashes = nested({
+  spec: optional(hash),
+  plan: optional(hash),
+  design: optional(hash),
+});
 
 const reviewFix = nested({
   review: text,
@@ -273,9 +293,14 @@ const reviewFix = nested({
   from: git,
 });
 
+export type ReviewFix = Parsed<typeof reviewFix>;
+
+export const validateReviewFix = (input: unknown) =>
+  reviewFix.parse(input, "reviewFix");
+
 const specPath = check(
   "a repository-relative path with forward slashes, no `..` segment and no scheme",
-  (value) => typeof value === "string" && isPlainPath(value)
+  (value): value is string => isString(value) && isPlainPath(value)
 );
 
 const focusEvidence = check(
@@ -285,18 +310,10 @@ const focusEvidence = check(
 
 const focusBullet = nested({ text, evidence: focusEvidence });
 
-const focusBullets: Rule = shaped(
+const focusBullets = listOf(
+  focusBullet,
   "an array of zero to five review focus bullets",
-  (value, field) => {
-    if (!Array.isArray(value) || value.length > 5) {
-      invalid(field, shapeOf(focusBullets));
-    }
-
-    // SAFETY: the Array.isArray guard above narrows value to an array; unknown[] adds no element claim.
-    for (const [index, bullet] of (value as unknown[]).entries()) {
-      focusBullet(bullet, `${field}.${index}`);
-    }
-  }
+  (items) => items.length <= 5
 );
 
 // SECTION: Coverage decisions
@@ -326,22 +343,19 @@ export const coverageDecision = (
 // SECTION: Verification stored fields
 // Stored rows validate by shape only: a carried `failed` row keeps the issue ID of its own earlier cycle.
 const storedRows = listOf(
-  nested(
-    {
-      id: text,
-      req: text,
-      claim: text,
-      grade: choice(...GRADES),
-      cycle: positive,
-      evidence: array,
-      source: array,
-      action: text,
-      observed: text,
-      reason: text,
-      issue: text,
-    },
-    ["action", "observed", "reason", "issue"]
-  ),
+  nested({
+    id: text,
+    req: text,
+    claim: text,
+    grade: choice(...GRADES),
+    cycle: positive,
+    evidence: array,
+    source: array,
+    action: optional(text),
+    observed: optional(text),
+    reason: optional(text),
+    issue: optional(text),
+  }),
   "an array of claim rows"
 );
 
@@ -351,31 +365,28 @@ const storedLimits = listOf(
 );
 
 const storedConcerns = listOf(
-  nested(
-    {
-      id: check(
-        "a concern ID C<n>",
-        (value) => typeof value === "string" && CONCERN_ID.test(value)
-      ),
-      cycle: positive,
-      questions: text,
-      evidence: text,
-      alternative: text,
-      reported: text,
-    },
-    ["reported"]
-  ),
+  nested({
+    id: check(
+      "a concern ID C<n>",
+      (value): value is string => isString(value) && CONCERN_ID.test(value)
+    ),
+    cycle: positive,
+    questions: text,
+    evidence: text,
+    alternative: text,
+    reported: optional(text),
+  }),
   "an array of concerns"
 );
 
 /** The stored-only fields of a verification record: the append builds them, input never holds them. */
 const VERIFICATION_STORED = {
-  rows: storedRows,
-  limits: storedLimits,
-  specHash: hash,
-  gaps: array,
-  concerns: storedConcerns,
-  retired: array,
+  rows: optional(storedRows),
+  limits: optional(storedLimits),
+  specHash: optional(hash),
+  gaps: optional(array),
+  concerns: optional(storedConcerns),
+  retired: optional(array),
 };
 
 /** The `open`-empty and `report` rules; stored records keep them in `validateRecord`, appends run them after the outcome check. */
@@ -396,22 +407,21 @@ const assertEnvelope: (
   input: unknown,
   stored: boolean
 ) => asserts input is LedgerRecord = (input, stored) => {
-  const envelope: FieldRules = {
-    kind: choice(...KINDS),
-    by: choice(...AUTHORS),
-    quote: string,
-    key: text,
-    data: shaped("an object", () => {
-      void 0;
-    }),
+  const position = {
+    seq: launch,
+    at: text,
   };
 
-  if (stored) {
-    envelope["seq"] = launch;
-    envelope["at"] = text;
-  }
+  const envelope = {
+    kind: choice(...KINDS),
+    by: choice(...AUTHORS),
+    quote: optional(string),
+    key: stored ? text : optional(text),
+    data: { shape: "an object", parse: (value) => value },
+    ...(stored && position),
+  } satisfies Fields;
 
-  object(input, envelope, stored ? ["quote"] : ["quote", "key"], "record");
+  assertFields(input, envelope, "record");
 };
 
 /** The one classifier of a ruling's `fix` choice; `validateRecord` alone checks its grammar. */
@@ -453,10 +463,9 @@ const checkBind = (data: JsonObject, stored: boolean) => {
   requirePlanOrDesign(data);
 
   if (!stored && Object.hasOwn(data, "hashes")) {
-    throw new ToolError(
-      1,
-      "invalid-record",
-      "data.hashes is stored-only; the append records it"
+    throw new InvalidFieldError(
+      "data.hashes",
+      "stored-only; the append records it"
     );
   }
 };
@@ -548,7 +557,7 @@ const checkRuling = (data: JsonObject, stored: boolean) => {
 
   // A stored `concern:` row with another value folds and keeps its proof-view warning; only an append refuses it.
   if (review || verification || (!stored && CONCERN_SUBJECT.has(subject))) {
-    choice(...RULINGS)(data["ruling"], "data.ruling");
+    choice(...RULINGS).parse(data["ruling"], "data.ruling");
   }
 
   if (STEP_BACK_SUBJECT.has(subject)) {
@@ -556,7 +565,7 @@ const checkRuling = (data: JsonObject, stored: boolean) => {
       invalid("data.subject", STEP_BACK_SUBJECT.grammar);
     }
 
-    choice(...STEP_BACK_OUTCOMES)(data["ruling"], "data.ruling");
+    choice(...STEP_BACK_OUTCOMES).parse(data["ruling"], "data.ruling");
   }
 
   for (const { subject: form, outcome } of ORCHESTRATOR_RULINGS) {
@@ -565,7 +574,7 @@ const checkRuling = (data: JsonObject, stored: boolean) => {
         invalid("data.subject", form.grammar);
       }
 
-      choice(outcome)(data["ruling"], "data.ruling");
+      choice(outcome).parse(data["ruling"], "data.ruling");
     }
   }
 
@@ -693,10 +702,7 @@ type Author = (typeof AUTHORS)[number];
 type PhaseAuthor = "agent" | "tool-only";
 
 interface DataContract {
-  readonly fields: Readonly<Record<string, Rule>>;
-  readonly optional?: readonly string[];
-  /** Fields that an older toolkit stored: a stored row drops them before validation, so the ledger still folds; an append naming one refuses as an unknown field. */
-  readonly retired?: readonly string[];
+  readonly fields: Fields;
   /** Cross-field rules on data that passed its field rules; `stored` marks a row read back from the ledger. */
   readonly check?: (data: JsonObject, stored: boolean) => void;
 }
@@ -704,7 +710,15 @@ interface DataContract {
 interface PhaseContract extends DataContract {
   readonly author?: PhaseAuthor;
   /** Fields that the append builds; only a stored record may hold them. */
-  readonly appended?: Readonly<Record<string, Rule>>;
+  readonly appended?: Fields;
+}
+
+/** How an `integrate` phase bears on the integration tree and the reviewed head; the required fact makes a new phase fail the type check until classed. */
+interface IntegratePhase extends PhaseContract {
+  /** Whether the phase can change the integration tree. A user decision on a tree lapses after one that does. */
+  readonly movesTree: boolean;
+  /** The field that holds the commit the phase moved the integration head to. */
+  readonly head?: string;
 }
 
 /** The envelope that authorship and key rules read; it names no kind, so the registry type does not refer to itself. */
@@ -735,6 +749,10 @@ interface PhasedContract extends Authorship {
   readonly phases: Readonly<Record<string, PhaseContract>>;
 }
 
+interface IntegrateContract extends PhasedContract {
+  readonly phases: Readonly<Record<string, IntegratePhase>>;
+}
+
 const incrementIdentity = {
   increment: incrementId,
   sessionDir: repositoryPath,
@@ -742,20 +760,23 @@ const incrementIdentity = {
 
 const LEDGER_KINDS = {
   bind: {
-    fields: { spec: text, plan: text, design: text, hashes: bindHashes },
-    optional: ["plan", "design", "hashes"],
+    fields: {
+      spec: text,
+      plan: optional(text),
+      design: optional(text),
+      hashes: optional(bindHashes),
+    },
     check: checkBind,
     key: "required",
   },
   approval: {
     fields: {
       spec: hash,
-      plan: hash,
-      design: hash,
-      allIncrements: bool,
-      delegatedFrom: repositoryPath,
+      plan: optional(hash),
+      design: optional(hash),
+      allIncrements: optional(bool),
+      delegatedFrom: optional(repositoryPath),
     },
-    optional: ["plan", "design", "allIncrements", "delegatedFrom"],
     check: requirePlanOrDesign,
     userOnly: ({ data }) =>
       data["delegatedFrom"] === undefined ? "record" : undefined,
@@ -768,14 +789,16 @@ const LEDGER_KINDS = {
     key: "required",
   },
   waiver: {
-    fields: { command: text, criterion: text, reason: text },
-    optional: ["command", "criterion"],
+    fields: {
+      command: optional(text),
+      criterion: optional(text),
+      reason: text,
+    },
     check: checkWaiver,
     userOnly: true,
   },
   "manual-complete": {
-    fields: { criterion: text, evidence: text, tree: text },
-    optional: ["tree"],
+    fields: { criterion: text, evidence: text, tree: optional(text) },
     check: checkManualComplete,
     userOnly: true,
   },
@@ -802,13 +825,11 @@ const LEDGER_KINDS = {
       subject: text,
       ruling: text,
       rationale: text,
-      impact: choice(...IMPACTS),
-      trigger: choice(...TRIGGERS),
-      fix: string,
-      tree: text,
+      impact: optional(choice(...IMPACTS)),
+      trigger: optional(choice(...TRIGGERS)),
+      fix: optional(string),
+      tree: optional(text),
     },
-    optional: ["impact", "trigger", "fix", "tree"],
-    retired: ["paths"],
     check: (data, stored) => {
       checkRuling(data, stored);
     },
@@ -849,9 +870,8 @@ const LEDGER_KINDS = {
       after: git,
       exit: integer,
       path: text,
-      artifacts,
+      artifacts: optional(artifacts),
     },
-    optional: ["artifacts"],
   },
   writer: {
     phases: {
@@ -860,9 +880,8 @@ const LEDGER_KINDS = {
           task: text,
           path: text,
           base: nested({ commit: git, taskSection: hash, seq }),
-          tier: choice("utility", "coding"),
+          tier: optional(choice("utility", "coding")),
         },
-        optional: ["tier"],
       },
       finished: { fields: { task: text, launch, candidate: git } },
       abandoned: { fields: { task: text, launch, reason: text } },
@@ -870,51 +889,54 @@ const LEDGER_KINDS = {
   },
   integrate: {
     phases: {
-      opened: { fields: { path: text, branch: text, base: git, dest } },
+      opened: {
+        movesTree: false,
+        fields: { path: text, branch: text, base: git, dest },
+      },
       verification: {
+        movesTree: false,
+
         fields: {
           cycle: positive,
-          outcome: choice("proved", "partial", "no-op"),
+          outcome: optional(choice("proved", "partial", "no-op")),
           head: git,
           reason: text,
           open: array,
-          report: focusEvidence,
-          reports: listOf(focusEvidence, "an array of evidence paths"),
-          artifacts: listOf(focusEvidence, "an array of evidence paths"),
-          dirty: bool,
-          target: choice("integration", "other"),
-          spec: specPath,
-          claims: array,
-          corrections: text,
-          covers: listOf(git, "an array of full Git object ids"),
+          report: optional(focusEvidence),
+          reports: optional(
+            listOf(focusEvidence, "an array of evidence paths")
+          ),
+          artifacts: optional(
+            listOf(focusEvidence, "an array of evidence paths")
+          ),
+          dirty: optional(bool),
+          target: optional(choice("integration", "other")),
+          spec: optional(specPath),
+          claims: optional(array),
+          corrections: optional(text),
+          covers: optional(listOf(git, "an array of full Git object ids")),
         },
-        optional: [
-          "outcome",
-          "report",
-          "reports",
-          "artifacts",
-          "dirty",
-          "target",
-          "spec",
-          "claims",
-          "corrections",
-          "covers",
-        ],
         check: checkVerification,
         author: "agent",
         appended: VERIFICATION_STORED,
       },
       "verification-brief": {
+        movesTree: false,
+
         fields: {
           cycle: positive,
           briefs: listOf(text, "an array of brief paths"),
         },
       },
       "verification-recheck": {
+        movesTree: false,
+
         fields: { cycle: positive, head: git, reason: text },
         author: "agent",
       },
       "final-integration": {
+        movesTree: false,
+
         fields: {
           head: git,
           checks: commandList,
@@ -923,46 +945,91 @@ const LEDGER_KINDS = {
         author: "agent",
       },
       "helper-cleanup": {
+        movesTree: true,
+        head: "commit",
+
         fields: { commit: git, reason: text },
         author: "tool-only",
       },
       "test-cleanup": {
+        movesTree: true,
+        head: "to",
+
         fields: {
           from: git,
           fromTree: git,
           to: git,
           deleted: seq,
           merged: seq,
-          reason: text,
+          reason: optional(text),
         },
-        optional: ["reason"],
       },
-      started: { fields: { task: text, candidate: git } },
-      conflict: { fields: { task: text, paths: array } },
-      done: { fields: { task: text, commit: git } },
-      abandoned: { fields: { task: text, candidate: git, reason: text } },
+      started: {
+        movesTree: true,
+        fields: { task: text, candidate: git },
+      },
+      conflict: {
+        movesTree: true,
+        fields: { task: text, paths: array },
+      },
+      done: {
+        movesTree: true,
+        head: "commit",
+        fields: { task: text, commit: git },
+      },
+      abandoned: {
+        movesTree: false,
+        fields: { task: text, candidate: git, reason: text },
+      },
       fix: {
-        fields: { commit: git, reason: text, reviewFix },
-        optional: ["reviewFix"],
+        movesTree: true,
+        head: "commit",
+
+        fields: { commit: git, reason: text, reviewFix: optional(reviewFix) },
       },
-      "sync-started": { fields: { from: git, to: git, head: git } },
-      "sync-conflict": { fields: { to: git, paths: array } },
+      "sync-started": {
+        movesTree: true,
+        fields: { from: git, to: git, head: git },
+      },
+      "sync-conflict": {
+        movesTree: true,
+        fields: { to: git, paths: array },
+      },
       synced: {
-        fields: { from: git, to: git, head: git, merge: git, resolved: array },
-        optional: ["resolved"],
+        movesTree: true,
+        head: "merge",
+
+        fields: {
+          from: git,
+          to: git,
+          head: git,
+          merge: git,
+          resolved: optional(array),
+        },
       },
-      "deliver-started": { fields: { dest, from: git, source: git } },
+      "deliver-started": {
+        movesTree: true,
+        fields: { dest, from: git, source: git },
+      },
       delivered: {
-        fields: { dest, from: git, source: git, noop: bool },
-        optional: ["noop"],
+        movesTree: true,
+
+        fields: { dest, from: git, source: git, noop: optional(bool) },
       },
-      withdrawn: { fields: { dest, from: git, source: git } },
+      withdrawn: {
+        movesTree: true,
+        fields: { dest, from: git, source: git },
+      },
       committed: {
-        fields: { commit: git, source: git, differing: array },
-        optional: ["differing"],
+        movesTree: true,
+
+        fields: { commit: git, source: git, differing: optional(array) },
         author: "tool-only",
       },
-      closed: { fields: { reason: text } },
+      closed: {
+        movesTree: false,
+        fields: { reason: text },
+      },
     },
   },
   increment: {
@@ -985,13 +1052,17 @@ const LEDGER_KINDS = {
     key: checkIncrementKey,
   },
   focus: {
-    fields: { bullets: focusBullets, visual: text },
-    optional: ["visual"],
+    fields: { bullets: focusBullets, visual: optional(text) },
     authors: ["user", "orchestrator"],
     key: "required",
   },
   confirm: { fields: { spec: hash }, userOnly: true, key: "required" },
-} satisfies Record<string, FlatContract | PhasedContract>;
+} satisfies Record<
+  string,
+  FlatContract | PhasedContract | IntegrateContract
+> & {
+  integrate: IntegrateContract;
+};
 
 type Kinds = typeof LEDGER_KINDS;
 
@@ -1001,7 +1072,26 @@ type PhasedKind = {
   [K in Kind]: Kinds[K] extends PhasedContract ? K : never;
 }[Kind];
 
+type FlatKind = Exclude<Kind, PhasedKind>;
+
 export type PhaseOf<K extends PhasedKind> = keyof Kinds[K]["phases"] & string;
+
+type PhaseEntry<
+  K extends PhasedKind,
+  P extends PhaseOf<K>,
+> = Kinds[K]["phases"][P];
+
+/** The data an append of phase `P` holds. */
+type PhaseData<K extends PhasedKind, P extends PhaseOf<K>> = {
+  phase: P;
+} & (PhaseEntry<K, P> extends { fields: infer F } ? FieldData<F> : never);
+
+/** The data a stored record of phase `P` holds: the input, and the fields that the append built. */
+type StoredPhaseData<K extends PhasedKind, P extends PhaseOf<K>> = PhaseData<
+  K,
+  P
+> &
+  (PhaseEntry<K, P> extends { appended: infer A } ? FieldData<A> : unknown);
 
 /** Narrows a record to kind `K`. */
 export const isKind = <R extends { kind: Kind }, K extends Kind>(
@@ -1018,38 +1108,47 @@ export const isPhase = <
   row: R,
   kind: K,
   ...phases: readonly P[]
-): row is Extract<R, { kind: K }> & { data: { phase: P } } =>
+): row is Extract<R, { kind: K; data: { phase: P } }> =>
   row.kind === kind && phases.some((phase) => phase === row.data["phase"]);
 
-/** Whether an `integrate` phase can change the integration tree. A user decision on a tree lapses after one that does; every phase needs an entry, so a new phase fails the type check until classed. */
-const TREE_MOVING_PHASE: Readonly<Record<PhaseOf<"integrate">, boolean>> = {
-  opened: false,
-  verification: false,
-  "verification-brief": false,
-  "verification-recheck": false,
-  "final-integration": false,
-  abandoned: false,
-  closed: false,
-  started: true,
-  conflict: true,
-  done: true,
-  fix: true,
-  "test-cleanup": true,
-  "helper-cleanup": true,
-  synced: true,
-  "sync-started": true,
-  "sync-conflict": true,
-  committed: true,
-  "deliver-started": true,
-  delivered: true,
-  withdrawn: true,
+const INTEGRATE_PHASES: Readonly<Record<PhaseOf<"integrate">, IntegratePhase>> =
+  LEDGER_KINDS.integrate.phases;
+
+/** Whether an `integrate` record moved, or may have moved, the integration tree. */
+export const movesTree = ({ data }: LedgerRecord<"integrate">) =>
+  INTEGRATE_PHASES[data.phase].movesTree;
+
+/** The commit that an `integrate` record moved the integration head to; undefined for a phase that moves none. */
+export const recordedHead = ({ data }: LedgerRecord<"integrate">) => {
+  const { head } = INTEGRATE_PHASES[data.phase];
+  const fields: JsonObject = data;
+
+  return head === undefined ? undefined : fields[head];
 };
 
-/** Whether `phase` moves the integration tree; a phase outside the table (a newer toolkit's) counts as moving, so no decision outlives a step that the toolkit cannot classify. */
-export const movesTree = (phase: unknown) =>
-  !Object.entries(TREE_MOVING_PHASE).some(
-    ([name, moves]) => !moves && name === phase
+type RowOf<K extends Kind> = Extract<LedgerRecord, { kind: K }>;
+
+/** The records of kind `K`, oldest first; for a phased kind, only those in `phases` when any is named. */
+export function rowsOf<K extends PhasedKind, P extends PhaseOf<K>>(
+  fold: Pick<Fold, "records">,
+  kind: K,
+  ...phases: readonly [P, ...P[]]
+): Extract<LedgerRecord, { kind: K; data: { phase: P } }>[];
+export function rowsOf<K extends Kind>(
+  fold: Pick<Fold, "records">,
+  kind: K
+): RowOf<K>[];
+export function rowsOf(
+  { records }: Pick<Fold, "records">,
+  kind: Kind,
+  ...phases: readonly string[]
+): LedgerRecord[] {
+  return records.filter(
+    ({ kind: found, data }) =>
+      found === kind &&
+      (phases.length === 0 || ("phase" in data && phases.includes(data.phase)))
   );
+}
 
 /** The newest record of kind `K` in the fold. */
 export const latest = <K extends Kind>(fold: Fold, kind: K) =>
@@ -1057,12 +1156,11 @@ export const latest = <K extends Kind>(fold: Fold, kind: K) =>
 
 /** The newest escalation record per id, in first-seen id order. */
 export const latestEscalations = (records: readonly LedgerRecord[]) => {
-  const byId = new Map<string, LedgerRecord>();
+  const byId = new Map<string, LedgerRecord<"escalation">>();
 
   for (const record of records) {
     if (record.kind === "escalation") {
-      // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-      byId.set(String(record.data["id"]), record);
+      byId.set(record.data.id, record);
     }
   }
 
@@ -1072,7 +1170,7 @@ export const latestEscalations = (records: readonly LedgerRecord[]) => {
 /** Escalations whose newest record is `open`. */
 export const openEscalations = (fold: Fold) =>
   [...latestEscalations(fold.records).values()].filter(
-    (record) => record.data["state"] === "open"
+    (record) => record.data.state === "open"
   );
 
 // SAFETY: `Object.keys` of the registry literal lists exactly its kinds, in declaration order.
@@ -1116,13 +1214,13 @@ interface PhasedRecordSchema {
 
 export type RecordSchema = FlatRecordSchema | PhasedRecordSchema;
 
-const splitFields = ({ fields, optional = [] }: DataContract) => {
-  const keys = Object.keys(fields);
+const splitFields = ({ fields }: DataContract) => {
+  const named = (wanted: boolean) =>
+    Object.entries(fields)
+      .filter(([, rule]) => isOptional(rule) === wanted)
+      .map(([key]) => key);
 
-  return {
-    required: keys.filter((key) => !optional.includes(key)),
-    optional: keys.filter((key) => optional.includes(key)),
-  };
+  return { required: named(false), optional: named(true) };
 };
 
 /** Returns the data fields, authorship and key rule of every ledger record kind and phase. */
@@ -1169,21 +1267,17 @@ export function validateRecord(
 
   const contract = CONTRACTS[value.kind];
   const data = contract.phases ? phaseData(value, contract, stored) : contract;
-  const { fields } = data;
-  const optional = data.optional ?? [];
-  const shape = describe(fields, optional);
-  const record = stored ? withoutRetired(value, data.retired) : value;
+  const shape = describe(data.fields);
 
   try {
-    object(record.data, fields, optional);
-    data.check?.(record.data, stored);
-    authorize(contract, record);
+    assertFields(value.data, data.fields, "data");
+    data.check?.(value.data, stored);
+    authorize(contract, value);
   } catch (error) {
     if (
-      error instanceof ToolError &&
-      error.reason === "invalid-record" &&
-      error.message.startsWith("data") &&
-      error.message !== `data is invalid; expected ${shape}`
+      error instanceof InvalidFieldError &&
+      error.field.startsWith("data") &&
+      error.fault !== expectedShape(shape)
     ) {
       const suffix = `; allowed for ${value.kind}: ${shape}`;
       const maxHead = SUMMARY_MAX_BYTES - Buffer.byteLength(suffix, "utf-8");
@@ -1199,29 +1293,13 @@ export function validateRecord(
     contract.onAppend?.(value);
   }
 
-  return record;
+  return value;
 }
-
-const withoutRetired = <T extends { data: unknown }>(
-  value: T,
-  retired: readonly string[] = []
-): T => {
-  const { data } = value;
-
-  return isRecord(data) && retired.some((key) => Object.hasOwn(data, key))
-    ? {
-        ...value,
-        data: Object.fromEntries(
-          Object.entries(data).filter(([key]) => !retired.includes(key))
-        ),
-      }
-    : value;
-};
 
 /** The authorship rules of a kind: its allowed authors, the user-only gate, then the rules that follow the gate. */
 const authorize = (contract: Authorship, value: Authored) => {
   if (contract.authors) {
-    choice(...contract.authors)(value.by, "record.by");
+    choice(...contract.authors).parse(value.by, "record.by");
   }
 
   const userOnly =
@@ -1257,13 +1335,12 @@ const phaseData = (
   stored: boolean
 ): DataContract => {
   const phaseSummary = Object.entries(phases)
-    .map(([phase, entry]) => {
-      const opt = entry.optional ?? [];
-
-      return `${phase}(${Object.keys(entry.fields)
-        .map((k) => (opt.includes(k) ? `${k}?` : k))
-        .join(",")})`;
-    })
+    .map(
+      ([phase, { fields }]) =>
+        `${phase}(${Object.entries(fields)
+          .map(([key, rule]) => (isOptional(rule) ? `${key}?` : key))
+          .join(",")})`
+    )
     .join(", ");
 
   const phaseShape = `an object with phase: ${phaseSummary}`;
@@ -1272,7 +1349,7 @@ const phaseData = (
     invalid("data", `an object; allowed for ${value.kind}: ${phaseShape}`);
   }
 
-  const phase: unknown = value.data.phase;
+  const { phase }: JsonObject = value.data;
 
   const entry =
     typeof phase === "string" && Object.hasOwn(phases, phase)
@@ -1286,26 +1363,16 @@ const phaseData = (
     );
   }
 
-  const { fields, optional = [], check: rule, appended = {} } = entry;
-  const built = stored ? appended : {};
+  const { fields, check: rule, appended = {} } = entry;
 
   return {
-    fields: { phase: choice(...Object.keys(phases)), ...fields, ...built },
-    optional: [...optional, ...Object.keys(built)],
+    fields: {
+      phase: choice(...Object.keys(phases)),
+      ...fields,
+      ...(stored && appended),
+    },
     ...(rule && { check: rule }),
   };
-};
-
-const assertReviewFix: (input: unknown) => asserts input is ReviewFix = (
-  input
-) => {
-  reviewFix(input, "reviewFix");
-};
-
-export const validateReviewFix = (input: unknown): ReviewFix => {
-  assertReviewFix(input);
-
-  return input;
 };
 
 export const defaultKey = (record: RecordInput): string =>

@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord } from "../lib/json.ts";
 import { statePath } from "../lib/session-paths.ts";
 import { syncCaller } from "./caller-sync.ts";
 import { deleteLaneState } from "./cleanup-lanes.ts";
@@ -30,12 +29,12 @@ import {
   pendingSync,
   unlandedWrite,
 } from "./integration-state.ts";
+import type { IntegrateRow } from "./integration-state.ts";
 import { withPostFold } from "./ledger.ts";
 import type { LedgerTransaction } from "./ledger.ts";
 import { withLockFile } from "./lock.ts";
-import { present, textValue } from "./narrow.ts";
+import { present } from "./narrow.ts";
 import { ToolError, capSummary, result, refuse } from "./output.ts";
-import type { LedgerRecord } from "./records.ts";
 import { deliveredSourceRef } from "./writers.ts";
 
 /** How long `worktree deliver` waits for the repository delivery lock. */
@@ -43,24 +42,6 @@ export const DELIVER_LOCK_WAIT_MS = 10_000;
 
 const overlaps = (p: string, q: string) =>
   p === q || p.startsWith(`${q}/`) || q.startsWith(`${p}/`);
-
-interface Destination {
-  path: string;
-  branch: string;
-}
-
-const isDestination = (value: unknown): value is Destination =>
-  isRecord(value) &&
-  typeof value["path"] === "string" &&
-  typeof value["branch"] === "string";
-
-const destinationOf = (value: unknown) => {
-  if (!isDestination(value)) {
-    throw new TypeError("Missing the delivery destination");
-  }
-
-  return value;
-};
 
 const settledValue = <T>(row: PromiseSettledResult<T>) => {
   if (row.status === "rejected") {
@@ -197,7 +178,7 @@ const deliverOnce = async (
   const active = pendingIntegration(tx.fold);
 
   if (active) {
-    refuse("integration-pending", textValue(active.data["task"]));
+    refuse("integration-pending", active.data.task);
   }
 
   const opened = integrationRecord(tx.fold);
@@ -206,8 +187,8 @@ const deliverOnce = async (
     refuse("no-integration");
   }
 
-  const cwd = path.resolve(ctx.session, textValue(opened.data["path"]));
-  const dest = destinationOf(opened.data["dest"]);
+  const cwd = path.resolve(ctx.session, opened.data.path);
+  const { dest } = opened.data;
 
   const read = async (root: string, args: string[]) =>
     await gitOk(deps, root, args, readOnlyEnv());
@@ -234,14 +215,14 @@ const deliverOnce = async (
   const landed = landedDelivery(tx.fold);
 
   if (landed) {
-    const recorded = textValue(landed.record.data["source"]);
+    const recorded = landed.record.data.source;
 
     if (source !== undefined && recorded !== source) {
       blockedRecovery("Integration source changed after completed delivery");
     }
 
-    const landedFrom = textValue(landed.record.data["from"]);
-    const differing: unknown = landed.committed?.data["differing"];
+    const landedFrom = landed.record.data.from;
+    const differing = landed.committed?.data.differing;
 
     const landedEntries = await entriesBetween(
       deps,
@@ -258,8 +239,8 @@ const deliverOnce = async (
       ref,
       paths: landedEntries.map((e) => e.path),
       committed: false,
-      ...(landed.record.data["noop"] === true && { noop: true }),
-      ...(Boolean(differing) && { differing }),
+      ...(landed.record.data.noop === true && { noop: true }),
+      ...(differing && { differing }),
     });
   }
 
@@ -300,7 +281,7 @@ const deliverOnce = async (
     }
 
     if (pending) {
-      return textValue(pending.data["to"]);
+      return pending.data.to;
     }
 
     return head === from ? undefined : head;
@@ -319,8 +300,7 @@ const deliverOnce = async (
   const write = unlandedWrite(tx.fold);
 
   // A rerun of the same write recovers under existing rules and skips the gates that its first call passed.
-  const resuming =
-    write?.data["source"] === source && write.data["from"] === from;
+  const resuming = write?.data.source === source && write.data.from === from;
 
   if (
     boundRejections(ctx, tx.fold).some((state) => state.state !== "confirmed")
@@ -396,10 +376,9 @@ const deliverOnce = async (
       const paths = entries.map((e) => e.path);
 
       // An unlanded write of another source or base: its own paths return to the caller HEAD before this one is written.
-      const describeStale = async (record: LedgerRecord) => {
-        const staleFrom = textValue(record.data["from"]);
-        const staleSource = textValue(record.data["source"]);
-
+      const describeStale = async ({
+        data: { from: staleFrom, source: staleSource },
+      }: IntegrateRow<"deliver-started" | "delivered">) => {
         const staleNames = await names(dest.path, [
           "diff",
           "--name-only",

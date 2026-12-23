@@ -12,11 +12,15 @@ import {
   openingSeq,
   verificationCycles,
 } from "./integration-state.ts";
-import type { LateFix, VerificationCycle } from "./integration-state.ts";
-import { stringList, strings, textValue } from "./narrow.ts";
+import type {
+  LateFix,
+  VerificationCycle,
+  VerificationRow,
+} from "./integration-state.ts";
+import { textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { isPhase, latest } from "./records.ts";
-import type { Fold, LedgerRecord } from "./records.ts";
+import { latest, rowsOf } from "./records.ts";
+import type { Fold } from "./records.ts";
 
 // SECTION: Proof view shape
 
@@ -72,10 +76,9 @@ export const riskOf = (plan: ParsedPlan) => {
 
 /** The `focus-required` refusal for a med- or high-risk plan whose latest `focus` record holds fewer than three bullets. */
 export const focusRefusal = (fold: Fold, plan: ParsedPlan) => {
-  const bullets: unknown = latest(fold, "focus")?.data["bullets"];
+  const bullets = latest(fold, "focus")?.data.bullets ?? [];
 
-  return riskOf(plan) !== "low" &&
-    (!Array.isArray(bullets) || bullets.length < 3)
+  return riskOf(plan) !== "low" && bullets.length < 3
     ? new ToolError(
         4,
         "focus-required",
@@ -88,24 +91,19 @@ export type ProofKind = "integration" | "other";
 
 /** The `verification-recheck` records of the opening that no verification or ruling has closed. */
 export const openRechecks = (fold: Fold, opening: number) =>
-  fold.records.filter(
-    (record) =>
-      record.seq > opening &&
-      isPhase(record, "integrate", "verification-recheck") &&
-      !isRecheckClosed(fold, opening, record)
+  rowsOf(fold, "integrate", "verification-recheck").filter(
+    (record) => record.seq > opening && !isRecheckClosed(fold, opening, record)
   );
 
-const storedConcerns = (list: readonly LedgerRecord[]) =>
+const storedConcerns = (list: readonly VerificationRow[]) =>
   list.flatMap((record) => storedTable(record.data).concerns);
 
 /** The `concern:` subjects of every concern stored in a verification record of the fold. */
 export const storedConcernSubjects = (fold: Fold) =>
   new Set(
-    storedConcerns(
-      fold.records.filter((record) =>
-        isPhase(record, "integrate", "verification")
-      )
-    ).map(concernSubject)
+    storedConcerns(rowsOf(fold, "integrate", "verification")).map(
+      concernSubject
+    )
   );
 
 const RULING_CHOICES = `${RULINGS.slice(0, -1).join(", ")} or ${RULINGS.at(-1)}`;
@@ -120,37 +118,37 @@ export const danglingConcernWarning = (
     : [`concern subject ${subject} matches no stored concern`];
 
 /** The warning for a stored `concern:` ruling whose value is outside `RULINGS`; an append refuses that value, so only a stored row reaches it. */
-const invalidConcernRulingWarning = (subject: string, ruling: unknown) =>
-  typeof ruling === "string" && !isRuling(ruling)
-    ? `concern ruling ${ruling} on ${subject} is not ${RULING_CHOICES}`
-    : null;
+const invalidConcernRulingWarning = (subject: string, ruling: string) =>
+  isRuling(ruling)
+    ? null
+    : `concern ruling ${ruling} on ${subject} is not ${RULING_CHOICES}`;
 
 /** Spec, REQ gap, cycle-row, renumbered-concern and concern-ruling warnings, re-derived from stored fields. */
 const proofWarnings = (
   fold: Fold,
-  records: readonly LedgerRecord[],
-  proof: LedgerRecord
+  records: readonly VerificationRow[],
+  proof: VerificationRow
 ) => {
   const warnings: string[] = [];
   const { spec, specHash, gaps } = proof.data;
 
-  if (typeof spec !== "string") {
+  if (spec === undefined) {
     warnings.push("no spec named; REQ gaps not computed");
-  } else if (typeof specHash !== "string") {
+  } else if (specHash === undefined) {
     warnings.push(`spec ${spec} cannot be read; REQ gaps not computed`);
-  } else if (Array.isArray(gaps)) {
-    warnings.push(...stringList(gaps).map((gap) => `${gap} has no row (gap)`));
-  } else if (proof.data["outcome"] !== "no-op") {
+  } else if (gaps !== undefined) {
+    warnings.push(...gaps.map((gap) => `${gap} has no row (gap)`));
+  } else if (proof.data.outcome !== "no-op") {
     warnings.push(
       `spec ${spec} has no readable REQ list; REQ gaps not computed`
     );
   }
 
   for (const record of records) {
-    const cycle = Number(record.data["cycle"]);
+    const { cycle } = record.data;
 
     if (
-      record.data["outcome"] !== "no-op" &&
+      record.data.outcome !== "no-op" &&
       !storedTable(record.data).rows.some((row) => row.cycle === cycle)
     ) {
       warnings.push(`cycle ${cycle} holds no claim row of its own`);
@@ -168,15 +166,15 @@ const proofWarnings = (
   const ofKind = new Set(storedConcerns(records).map(concernSubject));
   const ofAny = storedConcernSubjects(fold);
 
-  for (const ruling of fold.records) {
-    const subject = ruling.kind === "ruling" ? ruling.data["subject"] : "";
+  for (const { data } of rowsOf(fold, "ruling")) {
+    const { subject, ruling } = data;
 
     if (!CONCERN_SUBJECT.has(subject)) {
       continue;
     }
 
     const [unmatched] = danglingConcernWarning(ofAny, subject);
-    const invalid = invalidConcernRulingWarning(subject, ruling.data["ruling"]);
+    const invalid = invalidConcernRulingWarning(subject, ruling);
 
     if (unmatched !== undefined) {
       warnings.push(unmatched);
@@ -200,10 +198,8 @@ export const pendingBriefWarnings = (
   return verificationCycles(fold)
     .filter((entry) => !entry.record)
     .filter((entry) => {
-      const first = fold.records.find(
-        (row) =>
-          isPhase(row, "integrate", "verification-brief") &&
-          Number(row.data["cycle"]) === entry.cycle
+      const first = rowsOf(fold, "integrate", "verification-brief").find(
+        (row) => row.data.cycle === entry.cycle
       );
 
       return (
@@ -219,16 +215,14 @@ export const proofView = (
   kind: ProofKind,
   opening: number
 ): ProofView | undefined => {
-  const records = fold.records.filter(
-    (record) =>
-      isPhase(record, "integrate", "verification") &&
-      (kind === "integration"
-        ? record.seq > opening && isIntegrationTarget(record)
-        : !isIntegrationTarget(record))
+  const records = rowsOf(fold, "integrate", "verification").filter((record) =>
+    kind === "integration"
+      ? record.seq > opening && isIntegrationTarget(record)
+      : !isIntegrationTarget(record)
   );
 
   const proof =
-    records.findLast((record) => record.data["outcome"] !== "no-op") ??
+    records.findLast((record) => record.data.outcome !== "no-op") ??
     records.at(-1);
 
   if (!proof) {
@@ -238,6 +232,7 @@ export const proofView = (
   const viewSeqs = new Set(records.map((record) => record.seq));
 
   const { spec, specHash, report, dirty, artifacts } = proof.data;
+
   const table = storedTable(proof.data);
 
   const late = lateFixes(fold);
@@ -246,52 +241,52 @@ export const proofView = (
   const reports = [
     ...new Set(
       records
-        .filter((record) => record.data["outcome"] !== "no-op")
-        .flatMap(({ data }) => [data["report"], ...strings(data, "reports")])
-        .filter((entry) => typeof entry === "string")
+        .filter((record) => record.data.outcome !== "no-op")
+        .flatMap(({ data }) => [data.report, ...(data.reports ?? [])])
+        .filter((entry) => entry !== undefined)
     ),
   ].filter((entry) => entry !== report);
 
-  const rulings = fold.records.filter((record) => record.kind === "ruling");
+  const rulings = rowsOf(fold, "ruling");
 
   return {
-    outcome: textValue(proof.data["outcome"]),
-    cycle: Number(proof.data["cycle"]),
-    head: textValue(proof.data["head"]),
-    reason: textValue(proof.data["reason"]),
+    outcome: textValue(proof.data.outcome),
+    cycle: proof.data.cycle,
+    head: proof.data.head,
+    reason: proof.data.reason,
     ...(dirty === true && { dirty }),
-    ...(typeof spec === "string" && {
+    ...(spec !== undefined && {
       spec: {
         path: spec,
-        ...(typeof specHash === "string" && { hash: specHash }),
+        ...(specHash !== undefined && { hash: specHash }),
       },
     }),
-    ...(typeof report === "string" && { report }),
+    ...(report !== undefined && { report }),
     reports,
     rechecks:
       kind === "integration"
         ? openRechecks(fold, opening).map(({ data }) => ({
-            cycle: Number(data["cycle"]),
-            head: textValue(data["head"]),
-            reason: textValue(data["reason"]),
+            cycle: data.cycle,
+            head: data.head,
+            reason: data.reason,
           }))
         : [],
-    artifacts: Array.isArray(artifacts) ? stringList(artifacts) : [],
+    artifacts: artifacts ?? [],
     rows: table.rows,
     limits: table.limits,
     concerns: table.concerns.map((concern) => {
       const ruling = rulings.findLast(
         (record) =>
-          record.data["subject"] === concernSubject(concern) &&
-          isRuling(record.data["ruling"])
+          record.data.subject === concernSubject(concern) &&
+          isRuling(record.data.ruling)
       );
 
       return {
         ...concern,
         ...(ruling && {
           disposition: {
-            ruling: textValue(ruling.data["ruling"]),
-            rationale: textValue(ruling.data["rationale"]),
+            ruling: ruling.data.ruling,
+            rationale: ruling.data.rationale,
           },
         }),
       };
@@ -316,8 +311,8 @@ export const proofView = (
     laterNoOps: records
       .filter((record) => record.seq > proof.seq)
       .map((record) => ({
-        cycle: Number(record.data["cycle"]),
-        reason: textValue(record.data["reason"]),
+        cycle: record.data.cycle,
+        reason: record.data.reason,
       })),
     fixes:
       kind === "integration"

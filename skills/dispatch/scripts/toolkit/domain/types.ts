@@ -199,19 +199,6 @@ export interface ParsedDesign {
   governedText: string;
 }
 
-// SECTION: Roster
-
-export interface RosterSlot {
-  slot: string;
-  platform: string;
-  index: number;
-  model?: string | readonly string[];
-  effort?: string;
-  sandbox?: boolean;
-  native: boolean;
-  reserve: boolean;
-}
-
 // SECTION: Review recovery
 
 /** The integration review round and generation a resume route selected for one target. */

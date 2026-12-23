@@ -2,6 +2,7 @@ import path from "node:path";
 
 import { strictlyWithin } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
+import type { Level } from "../lib/level.ts";
 import type { Manifest } from "../lib/session.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import { commandStates } from "./evidence.ts";
@@ -16,7 +17,7 @@ import { confirmGate, gate, levelGate } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
 import { loadPlan, taskSection } from "./plan-view.ts";
-import { isPhase, latest, openEscalations } from "./records.ts";
+import { isPhase, latest, openEscalations, rowsOf } from "./records.ts";
 import type { Fold, Hashes, LedgerRecord } from "./records.ts";
 import { candidate, isStale } from "./writers.ts";
 
@@ -31,7 +32,7 @@ export interface StepHintInput {
   manifest?: Manifest;
   phases: Phases;
   /** The host's `coding` launch line at a level; absent or undefined omits the level-change hint. */
-  codingLaunch?: (level: unknown) => string | undefined;
+  codingLaunch?: (level: Level) => string | undefined;
 }
 
 const formatHint = (text: string) =>
@@ -124,12 +125,6 @@ const worktreeCreateHint = (value: unknown, session: string | undefined) => {
       );
 };
 
-const bindHolds = (bind: LedgerRecord, key: string) => {
-  const value = bind.data?.[key];
-
-  return typeof value === "string" && value !== "";
-};
-
 const FIX_VALUES = "(fix: proposed | alternative: <reason> if accepted)";
 
 // A malformed owed value names no round.
@@ -162,7 +157,7 @@ const withOwedClause = (
 };
 
 // Review rows: a completed round names its rulings file or its clean next step.
-const reviewRunHint = (value: unknown, bind: LedgerRecord) => {
+const reviewRunHint = (value: unknown, bind: LedgerRecord<"bind">) => {
   if (!isRecord(value) || value["skipped"] === true) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
     return undefined;
@@ -212,14 +207,14 @@ const reviewRunHint = (value: unknown, bind: LedgerRecord) => {
     );
   }
 
-  if (bindHolds(bind, "plan")) {
+  if (bind.data.plan !== undefined) {
     return "Review clean — help status show — status show --resume --session <session>";
   }
 
-  return bindHolds(bind, "design")
-    ? "Review clean — help approval — present the design for user approval"
-    : // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-      undefined;
+  return bind.data.design === undefined
+    ? // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
+      undefined
+    : "Review clean — help approval — present the design for user approval";
 };
 
 /** Derives a bounded one-line advisory next-step hint from the post-write fold and current hashes. */
@@ -260,16 +255,15 @@ export const stepHint = ({
   if (action === "ledger append" && !deduped && last?.kind === "level") {
     const { level } = last.data;
 
-    const previous = fold.records.findLast(
-      (record) => record.kind === "level" && record.seq < last.seq
+    const previous = rowsOf(fold, "level").findLast(
+      (record) => record.seq < last.seq
     );
 
     const launch =
-      previous?.data["level"] === level ? undefined : codingLaunch?.(level);
+      previous?.data.level === level ? undefined : codingLaunch?.(level);
 
     if (launch !== undefined) {
-      // oxlint-disable-next-line typescript/no-base-to-string -- the level record data is a schema-validated scalar.
-      return formatHint(`Coding tier at ${String(level)} — ${launch}`);
+      return formatHint(`Coding tier at ${level} — ${launch}`);
     }
   }
 
@@ -310,7 +304,7 @@ export const stepHint = ({
   const boundTarget: unknown =
     last?.kind === "bind"
       ? // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- an empty plan path falls through to the design path.
-        last.data?.["plan"] || last.data?.["design"]
+        last.data?.plan || last.data?.design
       : undefined;
 
   if (
@@ -337,11 +331,11 @@ export const stepHint = ({
 
   // Row 8b: a fresh approval starts the writer for a bound plan, or the increment seeding for a design-only bind.
   if (action === "ledger append" && last?.kind === "approval") {
-    if (bindHolds(bind, "plan")) {
+    if (bind.data.plan !== undefined) {
       return "Start writer — help worktree create — worktree create <task> --brief --host <platform> --session <session>";
     }
 
-    if (bindHolds(bind, "design")) {
+    if (bind.data.design !== undefined) {
       return "Seed increments — help status show — status show --resume --session <session>";
     }
   }
@@ -349,19 +343,13 @@ export const stepHint = ({
   // Row 9: bound plan and opened integration worktree precede implementation hints.
   const integration = integrationRecord(fold);
 
-  if (
-    typeof bind?.data?.["plan"] !== "string" ||
-    bind.data["plan"] === "" ||
-    integration === undefined
-  ) {
+  if (bind?.data.plan === undefined || integration === undefined) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
     return undefined;
   }
 
   // Row 10: closed integration emits no hint.
-  const integratePhase: unknown = latest(fold, "integrate")?.data?.phase;
-
-  if (integratePhase === "closed") {
+  if (latest(fold, "integrate")?.data.phase === "closed") {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
     return undefined;
   }
@@ -398,12 +386,7 @@ export const stepHint = ({
 
   // Row 14: non-stale finished candidate ready after every plan check has a pass on the live tree or a waiver by name, the pass later than the last integrated task's done record and any fix or test-cleanup.
   const tasks = [
-    ...new Set(
-      fold.records
-        .filter((record) => record.kind === "writer")
-        // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-        .map((record) => String(record.data["task"]))
-    ),
+    ...new Set(rowsOf(fold, "writer").map((record) => record.data.task)),
   ];
 
   const candidates = tasks.flatMap((task) => {
@@ -467,28 +450,19 @@ export const stepHint = ({
       }
 
       const hasPlanOrTaskEdit = (baseSeq: number, task: string) =>
-        fold.records.some(
+        rowsOf(fold, "edit").some(
           (record) =>
-            record.kind === "edit" &&
             record.seq > baseSeq &&
-            (record.data["artifact"] === "plan" ||
-              (Array.isArray(record.data["affects"]) &&
-                record.data["affects"].includes(task)))
+            (record.data.artifact === "plan" ||
+              record.data.affects.includes(task))
         );
 
       const nonStale = candidates
-        .filter(({ task, launch }) => {
-          if (isStale(fold, launch.record, taskSection(plan, task))) {
-            return false;
-          }
-
-          const base: unknown = launch.record.data["base"];
-
-          return !hasPlanOrTaskEdit(
-            Number(isRecord(base) ? base["seq"] : undefined),
-            task
-          );
-        })
+        .filter(
+          ({ task, launch }) =>
+            !isStale(fold, launch.record, taskSection(plan, task)) &&
+            !hasPlanOrTaskEdit(launch.record.data.base.seq, task)
+        )
         .toSorted(
           (left, right) =>
             present(left.launch.finished, "finished record").seq -

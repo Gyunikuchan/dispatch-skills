@@ -843,7 +843,7 @@ test("a design-only approval binds spec and design, takes allIncrements either w
     }
 
     const approved = latest(foldLedger(f.session), "approval");
-    assert.equal(approved?.data["allIncrements"], false);
+    assert.equal(approved?.data.allIncrements, false);
 
     await assert.rejects(
       add("approval", { ...hashes(), plan: defined(spec) }, user),
@@ -1368,7 +1368,7 @@ test("a delegated approval is stored only after every DEC-4 check holds", async 
     const approval = defined(latest(foldLedger(d.child), "approval"));
     assert.equal(approval.by, "orchestrator");
     assert.equal(approval.quote, DELEGATION_QUOTE);
-    assert.equal(approval.data["delegatedFrom"], d.relative(d.parent));
+    assert.equal(approval.data.delegatedFrom, d.relative(d.parent));
     assert.equal(
       gate(foldLedger(d.child), d.hashes(), undefined, "medium").allowed,
       true

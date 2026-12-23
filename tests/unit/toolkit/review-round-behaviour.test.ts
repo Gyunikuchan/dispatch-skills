@@ -2119,7 +2119,7 @@ test("a round whose target moves while it publishes appends no escalation", asyn
       const opened = foldLedger(f.session).records.filter(
         (row) =>
           row.kind === "escalation" &&
-          row.data["id"] === "rejection:plan-work.plan:R1-F001"
+          row.data.id === "rejection:plan-work.plan:R1-F001"
       );
 
       if (move) {

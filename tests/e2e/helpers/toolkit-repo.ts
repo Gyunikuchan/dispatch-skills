@@ -31,10 +31,12 @@ import {
 import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import { STRUCTURED_SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  latest,
+  rowsOf,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
 import {
-  defined,
   flag,
   narrow,
   nullable,
@@ -717,12 +719,8 @@ export const ruleFixesUnaffected = async (
 ) => {
   await recordPassingChecks(r);
 
-  const fixes = foldLedger(r.session).records.filter(
-    (record) => record.kind === "integrate" && record.data.phase === "fix"
-  );
-
-  const commits = fixes.map(({ data }) =>
-    narrow(defined(data["commit"]), text)
+  const commits = rowsOf(foldLedger(r.session), "integrate", "fix").map(
+    ({ data }) => data.commit
   );
 
   if (commits.length > 0) {
@@ -777,9 +775,7 @@ export const captureIntegrationReview = (
   fs.mkdirSync(path.join(dir, "gen-1/slots"), { recursive: true });
   const hashes = currentHashes(r.root, latest(foldLedger(r.session), "bind"));
 
-  const opened = foldLedger(r.session).records.find(
-    (x) => x.data.phase === "opened"
-  );
+  const [opened] = rowsOf(foldLedger(r.session), "integrate", "opened");
 
   assert.ok(opened, "opened integrate record");
 

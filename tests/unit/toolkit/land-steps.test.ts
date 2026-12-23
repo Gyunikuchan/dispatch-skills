@@ -13,11 +13,11 @@ import {
 } from "../../helpers/guards.ts";
 import { checkRepo } from "./helpers/check-fixture.ts";
 import {
+  doneRows,
   summaryOf,
   call,
   exited,
   shape,
-  rows,
   write,
   crashAt,
   conflictInIntegration,
@@ -103,7 +103,7 @@ describe("worktree land", () => {
         PLAN_COMMANDS
       );
       assert.deepEqual(
-        ledgerEvidence(landed).map((row) => row.data["command"]),
+        ledgerEvidence(landed).map((row) => row.data.command),
         PLAN_COMMANDS
       );
 
@@ -126,7 +126,7 @@ describe("worktree land", () => {
         submit: "done",
         integrate: "done",
       });
-      assert.equal(rows(landed, "integrate", "done").length, 2);
+      assert.equal(doneRows(landed).length, 2);
     } finally {
       landed.cleanup();
     }
@@ -181,7 +181,7 @@ describe("worktree land", () => {
         submit: "skipped",
         integrate: "skipped",
       });
-      assert.equal(rows(landed, "integrate", "done").length, 1);
+      assert.equal(doneRows(landed).length, 1);
     } finally {
       landed.cleanup();
     }
@@ -205,7 +205,7 @@ describe("worktree land", () => {
       assert.equal(crashed.envelope.reason, "fault");
       assert.equal(crashed.envelope.step, "integrate");
       assert.equal(crashed.envelope.help, "worktree land");
-      assert.equal(rows(landed, "integrate", "done").length, 0);
+      assert.equal(doneRows(landed).length, 0);
 
       const head = await landed.gitOut(
         ["rev-parse", "HEAD"],
@@ -236,7 +236,7 @@ describe("worktree land", () => {
         submit: "skipped",
         integrate: "skipped",
       });
-      assert.equal(rows(landed, "integrate", "done").length, 1);
+      assert.equal(doneRows(landed).length, 1);
       assert.equal(ledgerEvidence(landed).length, 4);
     } finally {
       landed.cleanup();

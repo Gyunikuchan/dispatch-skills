@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import type { FailureClass } from "../../../skills/dispatch/scripts/lib/failure-class.ts";
 import {
   listDocs,
   readDb,
@@ -14,13 +15,13 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { rejectionState } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import type { LedgerRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { hotUnitsNotice } from "../../../skills/dispatch/scripts/toolkit/review-notices.ts";
 import {
   completedReviewRounds,
   reviewedRound,
   reviewRulingSnapshot,
 } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
-import type { FailureClass } from "../../../skills/dispatch/scripts/toolkit/types.ts";
 import {
   defined,
   dictionaryOf,
@@ -842,8 +843,10 @@ const refutedFinding = {
   proposedFix: "Fix",
 };
 
+type RulingStep = Omit<LedgerRecord<"ruling">["data"], "subject">;
+
 const refutedRulings = (
-  ...steps: readonly Record<string, string>[]
+  ...steps: readonly RulingStep[]
 ): Parameters<typeof rejectionState>[1] =>
   steps.map((data, index) => ({
     kind: "ruling",
@@ -884,11 +887,11 @@ const refutedRound = (): Parameters<typeof rejectionState>[0][number] => ({
   },
 });
 
-const requestFor = (...steps: Record<string, string>[]) =>
+const requestFor = (...steps: RulingStep[]) =>
   defined(rejectionState([refutedRound()], refutedRulings(...steps), [])[0])
     .request;
 
-const snapshot = (...steps: Record<string, string>[]) =>
+const snapshot = (...steps: RulingStep[]) =>
   reviewRulingSnapshot(
     "plan-work.plan",
     [refutedRound().findings],

@@ -222,7 +222,7 @@ describe("integrate steps on the Git model", () => {
         "ruling record"
       );
 
-      assert.equal(ruling.data["rationale"], "reviewed");
+      assert.equal(ruling.data.rationale, "reviewed");
     } finally {
       r.cleanup();
     }

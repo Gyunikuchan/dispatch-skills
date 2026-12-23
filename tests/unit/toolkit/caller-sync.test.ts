@@ -8,6 +8,7 @@ import {
   appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { isPhase } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const BASE = "a".repeat(40);
@@ -174,7 +175,9 @@ const opened = async () => {
   };
 
   const phases = () =>
-    foldLedger(f.session).records.map((row) => row.data.phase);
+    foldLedger(f.session).records.map(({ data }) =>
+      "phase" in data ? data.phase : undefined
+    );
 
   return { f, calls, script, deliver, phases };
 };
@@ -261,7 +264,7 @@ test("deliver records the caller HEAD without a merge or a version probe when in
     assert.equal(refused.output.reason, "checks-required");
     assert.deepEqual(
       foldLedger(s.f.session)
-        .records.filter((row) => row.data.phase !== "opened")
+        .records.filter((row) => !isPhase(row, "integrate", "opened"))
         .map((row) => row.data),
       [
         {

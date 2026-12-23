@@ -30,7 +30,8 @@ const observed = (r: Repo) => {
     status: trees.map((tree) => r.git(["status", "--porcelain"], tree)),
     heads: trees.map((tree) => r.git(["rev-parse", "HEAD^{tree}"], tree)),
     ledger: foldLedger(r.session).records.map(
-      (record) => `${record.kind}:${JSON.stringify(record.data.phase ?? null)}`
+      ({ kind, data }) =>
+        `${kind}:${JSON.stringify("phase" in data ? data.phase : null)}`
     ),
   };
 };

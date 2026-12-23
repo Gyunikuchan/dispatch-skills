@@ -1,6 +1,7 @@
 // Platform contracts (spec §6.1–§6.3). Specs are declarative data, pure `argv`/`parse` and the `prepare`/`resolveLaunch`
 // launch hooks; the runner owns process I/O through `ProcessPort` (core `SpawnPort` cannot stream, cap, or kill a tree).
 
+import type { FailureClass } from "../lib/failure-class.ts";
 import type { JsonValue } from "../lib/json.ts";
 import type {
   PlatformId,
@@ -15,7 +16,6 @@ import type {
   HostUsageFs,
   ReadBudget,
 } from "../lib/usage/rows.ts";
-import type { FailureClass } from "../toolkit/types.ts";
 
 export type { OsEnv } from "../lib/platform.ts";
 

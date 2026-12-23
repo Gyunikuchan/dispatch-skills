@@ -9,7 +9,11 @@ import {
   currentHashes,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { latest } from "../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  isPhase,
+  latest,
+  rowsOf,
+} from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   defined,
@@ -51,9 +55,7 @@ const twoFilePlan = planSource
   );
 
 const conflictRecords = (session: string) =>
-  foldLedger(session).records.filter(
-    (record) => record.kind === "integrate" && record.data.phase === "conflict"
-  );
+  rowsOf(foldLedger(session), "integrate", "conflict");
 
 // Runs only the submit step of `worktree land`, so the T1 candidate stays unintegrated.
 const submitOnly = async (f: Repo) =>
@@ -190,9 +192,8 @@ describe("toolkit status sections", () => {
       );
       assert.equal(await reasonOf(f, ["worktree", "land", "T1"]), "conflict");
       assert.deepEqual(
-        defined(conflictRecords(f.session).at(-1), "conflict record").data[
-          "paths"
-        ],
+        defined(conflictRecords(f.session).at(-1), "conflict record").data
+          .paths,
         ["src/file.ts", "src/other.ts"]
       );
 
@@ -203,9 +204,8 @@ describe("toolkit status sections", () => {
 
       assert.equal(rerun.output.reason, "conflict");
       assert.deepEqual(
-        defined(conflictRecords(f.session).at(-1), "conflict record").data[
-          "paths"
-        ],
+        defined(conflictRecords(f.session).at(-1), "conflict record").data
+          .paths,
         ["src/other.ts"]
       );
     } finally {
@@ -392,13 +392,15 @@ describe("toolkit session flow", () => {
       const editSeq = narrow(edit.value, withFields({ seq: numeric })).seq;
 
       const recorded = defined(
-        foldLedger(f.session).records.find((record) => record.seq === editSeq),
+        rowsOf(foldLedger(f.session), "edit").find(
+          (row) => row.seq === editSeq
+        ),
         "edit record"
       );
 
       assert.equal(recorded.key, "clarify");
-      assert.equal(recorded.data["before"], after.plan);
-      assert.equal(recorded.data["after"], after.plan);
+      assert.equal(recorded.data.before, after.plan);
+      assert.equal(recorded.data.after, after.plan);
 
       // A submitted candidate makes land skip its submit step, so the integrate step meets the intent gate.
       fs.writeFileSync(
@@ -525,7 +527,7 @@ describe("toolkit session flow", () => {
       );
       assert.ok(
         defined(
-          rows.find((row) => row.data.phase === "finished"),
+          rows.find((row) => isPhase(row, "writer", "finished")),
           "finished record"
         ).seq <
           defined(

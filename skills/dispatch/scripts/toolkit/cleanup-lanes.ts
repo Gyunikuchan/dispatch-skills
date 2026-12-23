@@ -13,10 +13,10 @@ import type { NativeFailure } from "./handler.ts";
 import {
   integrationClosedOrDelivered,
   integrationRecord,
+  openingRows,
 } from "./integration-state.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { isPhase } from "./records.ts";
 import type { Fold } from "./records.ts";
 
 // Pure lane rules for `brief test-cleanup` and `worktree commit`: they plan file-disjoint lanes, keep lane state under `.state/cleanup/`, validate worker reports and fold them into one cleanup object. They run no Git; callers pass Git facts in.
@@ -336,18 +336,15 @@ export const readLaneState = async (
     !opening ||
     !fs.existsSync(manifestFile(session)) ||
     integrationClosedOrDelivered(fold) ||
-    fold.records.some(
-      (row) =>
-        row.seq > opening.seq &&
-        isPhase(row, "integrate", "test-cleanup") &&
-        manifest?.head === row.data["from"]
+    openingRows(fold, "test-cleanup").some(
+      (row) => manifest?.head === row.data.from
     ) ||
     (manifest && manifest.openingSeq !== opening.seq)
   ) {
     return { kind: "stale" };
   }
 
-  if (!manifest || manifest.base !== opening.data["base"]) {
+  if (!manifest || manifest.base !== opening.data.base) {
     return { kind: "fault" };
   }
 

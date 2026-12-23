@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 
+import type { FailureClass } from "../../lib/failure-class.ts";
 import { errorMessage } from "../../lib/fs-ext.ts";
 import { normalizePlatform } from "../../lib/platform-registry.ts";
 import type { LaunchRole } from "../../lib/usage/dispatch-role.ts";
@@ -10,6 +11,7 @@ import {
   sessionScope,
 } from "../../platforms/sensitive-paths.ts";
 import { failureDisposition } from "../../policy/cascade.ts";
+import type { RosterSlot } from "../../policy/roster.ts";
 import {
   BLOCKED_MARKER,
   failureReasonDisplay,
@@ -17,9 +19,7 @@ import {
   isBlockedReply,
   parseBlockedReply,
 } from "../domain/blocker.ts";
-import type { RosterSlot } from "../domain/types.ts";
 import type { CliDeps, NativeFailure } from "../handler.ts";
-import type { FailureClass } from "../types.ts";
 import {
   atomic,
   attemptId,

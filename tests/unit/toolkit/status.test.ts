@@ -132,7 +132,7 @@ test("status report exposes bindings approval gate open escalations without a le
     const report = await run();
     assert.equal(report.level, "high");
     // The stored bind holds hashes, yet `bound` lists the paths only.
-    assert.deepEqual(latest(foldLedger(f.session), "bind")?.data["hashes"], {
+    assert.deepEqual(latest(foldLedger(f.session), "bind")?.data.hashes, {
       spec: hashes.spec,
       plan: hashes.plan,
     });
@@ -1215,7 +1215,7 @@ test("cleanup checkpoints bind to their opening and require a clean descendant a
     await checkpoint("skip", { head: first });
     const skip = defined(latest(foldLedger(f.session), "note"));
     assert.equal(skip.key, `test-cleanup:skip:${opening.seq}:${first}`);
-    assert.deepEqual(parseJson(narrow(skip.data["text"], text), jsonObject), {
+    assert.deepEqual(parseJson(narrow(skip.data.text, text), jsonObject), {
       openingSeq: opening.seq,
       head: first,
       tree,
@@ -1265,10 +1265,7 @@ test("cleanup checkpoints bind to their opening and require a clean descendant a
     await checkpoint("skip", { head: base });
     assert.deepEqual(
       parseJson(
-        narrow(
-          defined(latest(foldLedger(f.session), "note")).data["text"],
-          text
-        ),
+        narrow(defined(latest(foldLedger(f.session), "note")).data.text, text),
         withFields({ paths: listOf(text) })
       ).paths,
       []

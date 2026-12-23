@@ -10,7 +10,10 @@ import {
   currentHashes,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { latest } from "../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  latest,
+  rowsOf,
+} from "../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,
   flag,
@@ -444,15 +447,8 @@ const stoppedIntegrationReview = async (historicalRounds = 0) => {
       };
 
       const target = {
-        base: defined(
-          defined(
-            fold.records.findLast(
-              (row) => row.kind === "integrate" && row.data.phase === "opened"
-            ),
-            "integrate"
-          ).data["base"],
-          "base"
-        ),
+        base: defined(rowsOf(fold, "integrate", "opened").at(-1), "opened").data
+          .base,
         head: head(),
       };
 

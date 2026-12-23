@@ -60,7 +60,7 @@ import {
   withBindHashes,
 } from "./ledger.ts";
 import { ToolError, toolFailure } from "./output.ts";
-import { isKind, isPhase, latest } from "./records.ts";
+import { isPhase, latest, rowsOf } from "./records.ts";
 import type { Hashes, RecordInput } from "./records.ts";
 import { resumeStatus } from "./status.ts";
 
@@ -137,8 +137,8 @@ const readSeedSource = (
   const bind = latest(fold, "bind");
   const level = latest(fold, "level");
   const confirm = latest(fold, "confirm");
-  const spec = bind?.data["spec"];
-  const designPath = bind?.data["design"];
+  const spec = bind?.data.spec;
+  const designPath = bind?.data.design;
 
   if (
     bind === undefined ||
@@ -244,24 +244,24 @@ const readSeedSource = (
       key: level.key,
       by: level.by,
       ...(level.quote !== undefined && { quote: level.quote }),
-      data: { level: level.data["level"] ?? null },
+      data: { level: level.data.level ?? null },
     },
     {
       kind: "confirm",
       key: confirm.key,
       by: confirm.by,
       ...(confirm.quote !== undefined && { quote: confirm.quote }),
-      data: { spec: confirm.data["spec"] ?? null },
+      data: { spec: confirm.data.spec ?? null },
     },
   ];
 
   // The child gate follows the same chain: recorded spec edits from the last one that starts at the confirmed hash.
-  const specEdits = fold.records.filter(
-    (row) => isKind(row, "edit") && row.data["artifact"] === "spec"
+  const specEdits = rowsOf(fold, "edit").filter(
+    (row) => row.data.artifact === "spec"
   );
 
   const chainStart = specEdits.findLastIndex(
-    (row) => row.data["before"] === confirm.data["spec"]
+    (row) => row.data.before === confirm.data.spec
   );
 
   const edits: RecordInput[] =
@@ -364,7 +364,7 @@ export const seedIncrement = async ({
   const recorded = foldLedger(design).records.some(
     (item) =>
       isPhase(item, "increment", "seeded") &&
-      item.data["sessionDir"] === sessionDir
+      item.data.sessionDir === sessionDir
   );
 
   if (!recorded) {

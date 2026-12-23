@@ -9,6 +9,7 @@ import {
   appendRecords,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { rowsOf } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,
   narrow,
@@ -198,9 +199,7 @@ describe("status show --resume across implementation phases", () => {
       }
 
       const stored = defined(
-        foldLedger(r.session).records.findLast(
-          (row) => row.data.phase === "verification"
-        )
+        rowsOf(foldLedger(r.session), "integrate", "verification").at(-1)
       );
 
       assert.deepEqual(

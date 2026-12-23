@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { FailureClass } from "../../../skills/dispatch/scripts/lib/failure-class.ts";
 import {
   failureDisposition,
   next as nextVoice,
 } from "../../../skills/dispatch/scripts/policy/cascade.ts";
 import type { Voice } from "../../../skills/dispatch/scripts/policy/cascade.ts";
-import type { FailureClass } from "../../../skills/dispatch/scripts/toolkit/types.ts";
 
 const agy: Voice = {
   slot: "agy[0]",

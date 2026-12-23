@@ -39,7 +39,7 @@ import type {
 import type { SlotOutcome } from "./fanout.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { CEILING_GRANTS, latestEscalations } from "./records.ts";
+import { CEILING_GRANTS, latestEscalations, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord, RecordInput } from "./records.ts";
 import {
   checkoutReportAttempt,
@@ -63,7 +63,9 @@ import type {
   RoundFinding,
 } from "./review-state.ts";
 
-export type Finalized = FindingsValue & { escalations: RecordInput[] };
+export type Finalized = FindingsValue & {
+  escalations: RecordInput<"escalation">[];
+};
 
 const isDuplicate = ({ dupOf }: Finding) => dupOf !== undefined && dupOf !== "";
 
@@ -80,8 +82,8 @@ export const finalizeRound = (input: {
   priorTargets: Record<number, ReviewTarget>;
   changedSince?: Record<number, readonly string[]>;
   owners?: Record<string, readonly string[]>;
-  escalationRecords?: readonly LedgerRecord[];
-  rulings: readonly LedgerRecord[];
+  escalationRecords?: readonly LedgerRecord<"escalation">[];
+  rulings: readonly LedgerRecord<"ruling">[];
   kind: ReviewKind;
   artifact: string;
   target: ReviewTarget;
@@ -159,7 +161,7 @@ export const finalizeRound = (input: {
     keptGroups.has(id)
   );
 
-  const escalations: RecordInput[] = [];
+  const escalations: RecordInput<"escalation">[] = [];
 
   if (input.spec && input.roster) {
     const current: ConfirmationRound = {
@@ -241,7 +243,7 @@ export const finalizeRound = (input: {
     const ruling = input.rulings.findLast(
       (row) =>
         row.seq <= input.startSeq &&
-        row.data["subject"] === reviewSubject(input.review, previous.value.id)
+        row.data.subject === reviewSubject(input.review, previous.value.id)
     );
 
     const priorTarget = input.priorTargets[previous.round];
@@ -264,7 +266,7 @@ export const finalizeRound = (input: {
       );
     }
 
-    if (changed && ruling?.data["ruling"] === "accepted") {
+    if (changed && ruling?.data.ruling === "accepted") {
       finding.recurrence = { of: previous.value.id };
     } else {
       finding.unresolved = { of: previous.value.id };
@@ -648,7 +650,7 @@ const CEILING_GRANT = new RegExp(`^(?:${CEILING_GRANTS.join("|")}):`, "u");
  * Close and defer grant nothing and apply only to the current ceiling id.
  */
 const ceilingState = (
-  records: readonly LedgerRecord[],
+  records: readonly LedgerRecord<"escalation">[],
   review: string,
   cap1: number
 ) => {
@@ -659,32 +661,25 @@ const ceilingState = (
   const defers = new Set<string>();
 
   for (const row of records) {
-    if (row.kind !== "escalation") {
+    const { id, summary } = row.data;
+
+    if (!id.startsWith(prefix)) {
       continue;
     }
 
-    const id: unknown = row.data["id"];
-
-    if (typeof id !== "string" || !id.startsWith(prefix)) {
-      continue;
-    }
-
-    if (row.by === "tool" && row.data["state"] === "open" && !opened.has(id)) {
+    if (row.by === "tool" && row.data.state === "open" && !opened.has(id)) {
       opened.set(id, row.seq);
     }
 
     if (
       row.by !== "user" ||
-      row.data["state"] !== "resolved" ||
+      row.data.state !== "resolved" ||
       row.quote?.trim() === undefined ||
       row.quote.trim() === "" ||
       row.seq <= (opened.get(id) ?? Infinity)
     ) {
       continue;
     }
-
-    // oxlint-disable-next-line typescript/no-base-to-string -- summary is an unvalidated JSON field; String coerces nullish to text.
-    const summary = String(row.data["summary"] ?? "");
 
     if (CEILING_GRANT.test(summary)) {
       grants.add(id);
@@ -700,7 +695,7 @@ const ceilingState = (
     deferred: defers.has(prefix + ceiling),
     // The id of the open ceiling escalation, if any.
     open: [...latestEscalations(records)].find(
-      ([id, row]) => id.startsWith(prefix) && row.data["state"] === "open"
+      ([id, row]) => id.startsWith(prefix) && row.data.state === "open"
     )?.[0],
   };
 };
@@ -1001,9 +996,9 @@ export const admission = (
 
   const cap1 = readRound(roundDir(1))?.cap ?? cap;
 
-  const ceiling = ceilingState(fold.records, review, cap1);
+  const ceiling = ceilingState(rowsOf(fold, "escalation"), review, cap1);
 
-  const rulings = fold.records.filter((row) => row.kind === "ruling");
+  const rulings = rowsOf(fold, "ruling");
 
   const startSeq = readRound(roundDir(n - 1))?.startSeq ?? 0;
 
@@ -1021,7 +1016,7 @@ export const admission = (
 
         return (
           gatingSeverity(finding, history) === "MUST" &&
-          ruling?.data["ruling"] === "accepted" &&
+          ruling?.data.ruling === "accepted" &&
           (number === n - 1 || ruling.seq > startSeq)
         );
       }) === true

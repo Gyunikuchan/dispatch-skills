@@ -19,8 +19,8 @@ import { git, gitPaths, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { present, strings, textValue } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
-import { isAlternativeFix } from "./records.ts";
-import type { Fold } from "./records.ts";
+import { isAlternativeFix, rowsOf } from "./records.ts";
+import type { Fold, LedgerRecord } from "./records.ts";
 
 // Reviewer and path text must not add placeholders or relative links, which renderTemplate refuses.
 export const safeText = (value: string) =>
@@ -297,7 +297,7 @@ export const sensitiveScan = (
 
 /** The findings whose latest ruling accepts them, with that ruling and its history; `since` keeps only rulings recorded after that ledger seq. */
 export const acceptedFindings = <Finding extends object>(
-  rows: Fold["records"],
+  rulings: readonly LedgerRecord<"ruling">[],
   review: string,
   findings: readonly Finding[],
   since?: number
@@ -309,10 +309,10 @@ export const acceptedFindings = <Finding extends object>(
 
     const { id } = finding;
 
-    const history = findingRulings(rows, review, id);
+    const history = findingRulings(rulings, review, id);
     const ruling = history.at(-1);
 
-    return ruling?.data["ruling"] === "accepted" &&
+    return ruling?.data.ruling === "accepted" &&
       (since === undefined || ruling.seq > since)
       ? [{ finding, id, history, ruling }]
       : [];
@@ -328,12 +328,12 @@ export const acceptedFixes = (
   const questions: string[] = [];
 
   for (const { finding, id, history, ruling } of acceptedFindings(
-    fold.records,
+    rowsOf(fold, "ruling"),
     review,
     findings
   )) {
     // An accepted ruling always records its fix choice; only an alternative choice adds the whole defect.
-    const choice = textValue(ruling.data["fix"]);
+    const choice = textValue(ruling.data.fix);
     const alternative = isAlternativeFix(choice);
     const choiceLine = subLine(`  - Fix choice: ${line(choice)}`, 400);
 
@@ -369,7 +369,7 @@ export const acceptedFixes = (
       clipBytes(
         safeText(
           `- ${line(id)} ${line(severity)} ${line(finding["locus"])}: ${line(finding["defect"])}` +
-            ` — Proposed fix: ${line(finding["proposedFix"])} — ruling: ${line(ruling.data["rationale"])}`
+            ` — Proposed fix: ${line(finding["proposedFix"])} — ruling: ${line(ruling.data.rationale)}`
         ),
         400
       ) +

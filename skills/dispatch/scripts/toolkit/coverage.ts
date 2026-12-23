@@ -10,7 +10,7 @@ import type { SlotOutcome } from "./fanout.ts";
 import { atomic, slotFile } from "./fanout/state.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { coverageDecision } from "./records.ts";
+import { coverageDecision, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
   isWholeTargetRound,
@@ -225,18 +225,16 @@ export const coverageState = (session: string, fold: Fold, review: string) => {
     }
   }
 
-  const decisions = fold.records
+  const decisions = rowsOf(fold, "escalation")
     .filter(
       (row) =>
-        row.kind === "escalation" &&
         row.by === "user" &&
-        row.data["state"] === "resolved" &&
+        row.data.state === "resolved" &&
         row.quote !== undefined &&
         row.quote.trim() !== "" &&
-        // oxlint-disable-next-line typescript/no-base-to-string -- escalation ids are JSON scalars; String() renders their text identically.
-        String(row.data["id"]).startsWith(coverageIdPrefix(review))
+        row.data.id.startsWith(coverageIdPrefix(review))
     )
-    .map((row) => ({ row, decision: coverageDecision(row.data["summary"]) }));
+    .map((row) => ({ row, decision: coverageDecision(row.data.summary) }));
 
   const open: string[] = [];
   const overridden: CoverageState["overridden"] = [];

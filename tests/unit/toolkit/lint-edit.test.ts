@@ -299,7 +299,7 @@ test("lint edits record the explicit baseline and derive the next edit", async (
     assert.deepEqual(
       edits()
         .slice(1)
-        .map((row) => [row.data["before"], row.data["after"]]),
+        .map((row) => [row.data.before, row.data.after]),
       [
         [approved, after],
         [after, current],
@@ -344,11 +344,7 @@ test("lint run takes the edit fields as stdin - or inline --json and refuses an 
 
   assert.equal(inline.exit, 0, inline.summary);
   assert.deepEqual(
-    edits().map((row) => [
-      row.data["rationale"],
-      row.data["before"],
-      row.data["after"],
-    ]),
+    edits().map((row) => [row.data.rationale, row.data.before, row.data.after]),
     [
       ["via stdin", before, viaStdin],
       ["via inline", viaStdin, viaInline],
@@ -439,8 +435,8 @@ test("retry and rebound edits preserve seq, baseline and approval", async (t) =>
     const approvalBased = await run(FIELDS, file);
     assert.equal(approvalBased.exit, 0, approvalBased.summary);
     assert.equal(edits().length, 2);
-    assert.equal(defined(edits()[1]).data["before"], baseline);
-    assert.equal(defined(edits()[1]).data["after"], oldAfter);
+    assert.equal(defined(edits()[1]).data.before, baseline);
+    assert.equal(defined(edits()[1]).data.after, oldAfter);
     assert.equal(defined(edits()[1]).key, "lint-edit:plan:2");
     const after = write("Rebound plan edited", name);
 
@@ -658,8 +654,8 @@ test("lint edits derive before from the latest of edit, approval and confirmatio
 
     const derived = await run(FIELDS, spec);
     assert.equal(derived.exit, 0, derived.summary);
-    assert.equal(defined(edits()[0]).data["artifact"], "spec");
-    assert.equal(defined(edits()[0]).data["before"], confirmed);
+    assert.equal(defined(edits()[0]).data.artifact, "spec");
+    assert.equal(defined(edits()[0]).data.before, confirmed);
   }
 
   // a re-approval after an edit becomes the head of the next edit
@@ -673,8 +669,8 @@ test("lint edits derive before from the latest of edit, approval and confirmatio
     const current = write("Edit after re-approval");
     const derived = await run(FIELDS);
     assert.equal(derived.exit, 0, derived.summary);
-    assert.equal(defined(edits()[1]).data["before"], reapproved);
-    assert.equal(defined(edits()[1]).data["after"], current);
+    assert.equal(defined(edits()[1]).data.before, reapproved);
+    assert.equal(defined(edits()[1]).data.after, current);
   }
 });
 
@@ -694,7 +690,7 @@ test("lint edit refuses an explicit before that differs from the chain head", as
 
   const derived = await run(FIELDS);
   assert.equal(derived.exit, 0, derived.summary);
-  assert.equal(defined(edits()[1]).data["before"], afterFirst);
+  assert.equal(defined(edits()[1]).data.before, afterFirst);
 
   // an exact retry that repeats its original before still deduplicates once a newer head exists
   await approve(current);
@@ -720,8 +716,8 @@ test("lint edit derives before from the latest completed review round", async (t
     const after = write("Edit after review");
     const derived = await run(FIELDS);
     assert.equal(derived.exit, 0, derived.summary);
-    assert.equal(defined(edits()[0]).data["before"], latest);
-    assert.equal(defined(edits()[0]).data["after"], after);
+    assert.equal(defined(edits()[0]).data.before, latest);
+    assert.equal(defined(edits()[0]).data.after, after);
   }
 
   // the chain head wins over the reviewed target once an edit exists
@@ -738,8 +734,8 @@ test("lint edit derives before from the latest completed review round", async (t
     const current = write("Second change");
     const second = await run(FIELDS);
     assert.equal(second.exit, 0, second.summary);
-    assert.equal(defined(edits()[1]).data["before"], afterFirst);
-    assert.equal(defined(edits()[1]).data["after"], current);
+    assert.equal(defined(edits()[1]).data.before, afterFirst);
+    assert.equal(defined(edits()[1]).data.after, current);
   }
 
   // an explicit before that equals the chain head passes after the head moved past the snapshot
@@ -752,7 +748,7 @@ test("lint edit derives before from the latest completed review round", async (t
     write("Second change");
     const explicit = await run({ ...FIELDS, before: afterFirst });
     assert.equal(explicit.exit, 0, explicit.summary);
-    assert.equal(defined(edits()[1]).data["before"], afterFirst);
+    assert.equal(defined(edits()[1]).data.before, afterFirst);
   }
 
   // an explicit before that equals the reviewed target passes when no edit exists
@@ -763,7 +759,7 @@ test("lint edit derives before from the latest completed review round", async (t
     write("First change");
     const explicit = await run({ ...FIELDS, before: reviewed });
     assert.equal(explicit.exit, 0, explicit.summary);
-    assert.equal(defined(edits()[0]).data["before"], reviewed);
+    assert.equal(defined(edits()[0]).data.before, reviewed);
   }
 });
 
@@ -852,7 +848,7 @@ test("lint edit derives the first before from the bind hashes", async (t) => {
     write("First change");
     const explicit = await run({ ...FIELDS, before: bound });
     assert.equal(explicit.exit, 0, explicit.summary);
-    assert.equal(defined(edits()[0]).data["before"], bound);
+    assert.equal(defined(edits()[0]).data.before, bound);
   }
 });
 

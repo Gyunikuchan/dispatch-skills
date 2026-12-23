@@ -22,7 +22,10 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  latest,
+  rowsOf,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   listCommand,
   listSessions,
@@ -228,11 +231,7 @@ const snapshot = (r: SeedRepo) => ({
 });
 
 const seededRecords = (r: SeedRepo) =>
-  r
-    .records(r.design)
-    .filter(
-      (record) => record.kind === "increment" && record.data.phase === "seeded"
-    );
+  rowsOf(foldLedger(r.design), "increment", "seeded");
 
 const refusal = (reason: string) => (error: unknown) =>
   toolFailure(error) && error.reason === reason;
@@ -266,10 +265,13 @@ test("seeding creates the increment session with verbatim bind, level and confir
 
     // The child bind records the file hashes of the seed time.
     const bound = currentHashes(r.root, source);
-    assert.deepEqual(stored.data["hashes"], {
-      spec: bound.spec,
-      design: bound.design,
-    });
+    assert.deepEqual(
+      defined(latest(foldLedger(seeded.path), "bind")).data.hashes,
+      {
+        spec: bound.spec,
+        design: bound.design,
+      }
+    );
     assert.deepEqual(level, design[1]);
     assert.deepEqual(confirm, design[2]);
 
@@ -742,7 +744,7 @@ test("a missing increment is reseeded into a new folder and the new directory is
     assert.equal(reseeded.reused, false);
     assert.equal(path.basename(reseeded.path), "20261208T1007Z-i01-work");
     assert.deepEqual(
-      seededRecords(r).map((record) => record.data["sessionDir"]),
+      seededRecords(r).map((record) => record.data.sessionDir),
       [
         ".scratch/dispatch-skills/missing-i01",
         ".scratch/dispatch-skills/20261208T1007Z-i01-work",

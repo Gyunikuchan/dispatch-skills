@@ -127,8 +127,8 @@ describe("worktree deliver commit hooks", () => {
 
       const record = defined(rows(r, "committed")[0], "committed record");
 
-      assert.deepEqual(record.data["differing"], ["src/file.ts"]);
-      assert.equal(record.data["source"], source);
+      assert.deepEqual(record.data.differing, ["src/file.ts"]);
+      assert.equal(record.data.source, source);
     } finally {
       r.cleanup();
     }

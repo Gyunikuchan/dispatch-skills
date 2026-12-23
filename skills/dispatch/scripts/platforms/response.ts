@@ -1,4 +1,4 @@
-import type { FailureClass } from "../toolkit/types.ts";
+import type { FailureClass } from "../lib/failure-class.ts";
 import type { RunOutcome } from "./types.ts";
 
 /** An adapter's failure detail: the exit status and its diagnostics, trimmed and capped at 300 characters. */

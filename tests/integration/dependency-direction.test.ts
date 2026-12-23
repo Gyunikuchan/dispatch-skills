@@ -35,6 +35,7 @@ const PURE = new Set<Layer>(["policy"]);
 const POLICY_SHARED = new Set([
   `${SCRIPTS}lib/platform-registry.ts`,
   `${SCRIPTS}lib/level.ts`,
+  `${SCRIPTS}lib/failure-class.ts`,
   `${SCRIPTS}lib/quota-record.ts`,
 ]);
 
@@ -147,7 +148,7 @@ export const checkDependencies = (files: FileTable) => {
       continue;
     }
 
-    for (const { specifier, typeOnly } of extractImports(text)) {
+    for (const { specifier } of extractImports(text)) {
       if (
         isPure(layer, file) &&
         IMPURE_MODULES.some(
@@ -169,27 +170,6 @@ export const checkDependencies = (files: FileTable) => {
       if (hasTarget && !targetLayer) {
         errors.push(
           `dependency rule: ${file} imports ${specifier} outside the shipped layers; use a surviving owner`
-        );
-        continue;
-      }
-
-      if (
-        targetLayer === "toolkit" &&
-        layer !== "toolkit" &&
-        layer !== "dispatch"
-      ) {
-        if (
-          typeOnly &&
-          [
-            `${SCRIPTS}toolkit/types.ts`,
-            `${SCRIPTS}toolkit/domain/types.ts`,
-          ].includes(defined(target))
-        ) {
-          continue;
-        }
-
-        errors.push(
-          `dependency rule: ${file} imports ${specifier}; shared layers may only type-import toolkit/types.ts or toolkit/domain/types.ts`
         );
         continue;
       }
@@ -345,39 +325,17 @@ describe("toolkit import boundary", () => {
     }
 
     for (const layer of ["policy", "platforms", "lib"]) {
-      for (const specifier of [
-        "../toolkit/types.ts",
-        "../toolkit/domain/types.ts",
-      ]) {
-        assert.deepEqual(
-          checkDependencies([
-            file(
-              `${SCRIPTS + layer}/example.ts`,
-              `${IMPORT} type { X } from ${JSON.stringify(specifier)};`
-            ),
-          ]),
-          []
-        );
+      for (const type of ["", "type "]) {
         assert.equal(
           checkDependencies([
             file(
               `${SCRIPTS + layer}/example.ts`,
-              `${IMPORT} { X } from ${JSON.stringify(specifier)};`
+              `${IMPORT} ${type}{ X } from "../toolkit/domain/types.ts";`
             ),
           ]).length,
           1
         );
       }
-
-      assert.equal(
-        checkDependencies([
-          file(
-            `${SCRIPTS + layer}/example.ts`,
-            `${IMPORT} type { X } from "../toolkit/cli.ts";`
-          ),
-        ]).length,
-        1
-      );
     }
   });
 });

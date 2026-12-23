@@ -9,7 +9,6 @@ import { atomic, readFanoutState } from "./fanout/state.ts";
 import { git, splitPaths } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { foldLedger } from "./ledger.ts";
-import { textValue } from "./narrow.ts";
 import type { CodeTarget } from "./review-capture.ts";
 import {
   checkoutReportFile,
@@ -593,7 +592,7 @@ const taskWorktreeOf = (session: string, task: string) => {
     (entry) => entry.finished
   );
 
-  return launch?.finished ? textValue(launch.record.data["path"]) : undefined;
+  return launch?.record.data.path;
 };
 
 export const comparedDirsFor = (

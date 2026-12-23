@@ -5,10 +5,10 @@ import { skipsToolEvidence } from "./domain/types.ts";
 import type { PlanCriterion, PlanTask } from "./domain/types.ts";
 import { gitPaths, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
-import { lateFixes, openingSeq } from "./integration-state.ts";
+import { lateFixes, openingRows } from "./integration-state.ts";
 import type { Check } from "./plan-view.ts";
-import { isPhase, movesTree } from "./records.ts";
-import type { Fold } from "./records.ts";
+import { movesTree, rowsOf } from "./records.ts";
+import type { Fold, LedgerRecord } from "./records.ts";
 
 export interface CurrentTree {
   headTree: string;
@@ -62,25 +62,20 @@ export const inspectionSubjects = (
 
 /** The latest run of `command` when it proves a pass: exit 0, clean, tree unchanged. */
 export const strictEvidence = (fold: Fold, command: string) => {
-  const row = fold.records.findLast(
-    (r) => r.kind === "evidence" && r.data["command"] === command
+  const row = rowsOf(fold, "evidence").findLast(
+    ({ data }) => data.command === command
   );
 
-  return row &&
-    row.data["exit"] === 0 &&
-    row.data["clean"] === true &&
-    row.data["before"] === row.data["after"] &&
-    typeof row.data["tree"] === "string" &&
-    row.data["tree"]
+  return row?.data.exit === 0 &&
+    row.data.clean &&
+    row.data.before === row.data.after
     ? row
     : undefined;
 };
 
 /** The latest user waiver of exactly this plan command; it binds no tree, and a changed command text is another command. */
 const commandWaiver = (fold: Fold, command: string) =>
-  fold.records.findLast(
-    (record) => record.kind === "waiver" && record.data["command"] === command
-  );
+  rowsOf(fold, "waiver").findLast(({ data }) => data.command === command);
 
 const normalizePath = (value: string) =>
   toPosixPath(value).replace(/^\.\//u, "").replace(/\/+$/u, "");
@@ -227,7 +222,7 @@ export const eligibleEvidence = (
 
   const row = strictEvidence(fold, command);
 
-  return row && row.data["tree"] === current.headTree ? row : undefined;
+  return row?.data.tree === current.headTree ? row : undefined;
 };
 
 /** Splits `commands` into those that passed on `current`, those waived by name and those with neither; every consumer of check state reads this split. A pass outranks a waiver, and `null` (no readable checkout) passes nothing. */
@@ -236,9 +231,7 @@ export const commandStates = (
   commands: readonly string[],
   current: CurrentTree | null
 ) => {
-  const passed: { command: string; seq: number; path: string | undefined }[] =
-    [];
-
+  const passed: { command: string; seq: number; path: string }[] = [];
   const waived: WaivedCommand[] = [];
   const missing: string[] = [];
 
@@ -246,14 +239,7 @@ export const commandStates = (
     const row = current && eligibleEvidence(fold, command, current);
 
     if (row) {
-      const rowPath = row.data["path"];
-
-      passed.push({
-        command,
-        seq: row.seq,
-        path: typeof rowPath === "string" ? rowPath : undefined,
-      });
-
+      passed.push({ command, seq: row.seq, path: row.data.path });
       continue;
     }
 
@@ -263,10 +249,8 @@ export const commandStates = (
       waived.push({
         command,
         seq: waiver.seq,
-        ...(typeof waiver.quote === "string" && { quote: waiver.quote }),
-        ...(typeof waiver.data["reason"] === "string" && {
-          reason: waiver.data["reason"],
-        }),
+        ...(waiver.quote !== undefined && { quote: waiver.quote }),
+        reason: waiver.data.reason,
       });
     } else {
       missing.push(command);
@@ -276,16 +260,9 @@ export const commandStates = (
   return { passed, waived, missing };
 };
 
-/** The cleanup records of the current opening, oldest first; a record of an earlier opening binds nothing. */
-const openingCleanups = (fold: Fold) => {
-  const opening = openingSeq(fold);
-
-  return fold.records.filter(
-    (row) => row.seq > opening && isPhase(row, "integrate", "test-cleanup")
-  );
-};
-
-export const latestCleanup = (fold: Fold) => openingCleanups(fold).at(-1);
+/** The latest cleanup record of the current opening; a record of an earlier opening binds nothing. */
+export const latestCleanup = (fold: Fold) =>
+  openingRows(fold, "test-cleanup").at(-1);
 
 /** True when every command of every automated row has a pass on `current`; a waived command is excused, never verified. */
 export const verifiedStage = (
@@ -311,20 +288,20 @@ export const inspectionRuling = (
     return null;
   }
 
-  const met = (record: Fold["records"][number]) =>
-    record.kind === "ruling" &&
-    record.data["subject"] === inspectionSubject(check.criterion) &&
-    record.data["ruling"] === "met";
+  const met = rowsOf(fold, "ruling").filter(
+    ({ data }) =>
+      data.subject === inspectionSubject(check.criterion) &&
+      data.ruling === "met"
+  );
 
   const tree =
     current?.testedTree === current?.headTree ? current?.headTree : undefined;
 
-  const bound = fold.records.findLast(
-    (record) =>
-      tree !== undefined && met(record) && record.data["tree"] === tree
+  const bound = met.findLast(
+    ({ data }) => tree !== undefined && data.tree === tree
   );
 
-  const ruling = bound ?? fold.records.findLast(met);
+  const ruling = bound ?? met.at(-1);
 
   return ruling === undefined ? null : { ruling, bound: bound !== undefined };
 };
@@ -335,32 +312,26 @@ const manualComplete = (
   check: Check,
   current: CurrentTree | null
 ) =>
-  fold.records.findLast(
+  rowsOf(fold, "manual-complete").findLast(
     (record) =>
-      record.kind === "manual-complete" &&
-      record.data["criterion"] === check.criterion &&
+      record.data.criterion === check.criterion &&
       (current
         ? current.testedTree === current.headTree &&
-          record.data["tree"] === current.headTree
-        : !fold.records.some(
-            (row) =>
-              row.seq > record.seq &&
-              row.kind === "integrate" &&
-              movesTree(row.data.phase)
+          record.data.tree === current.headTree
+        : !rowsOf(fold, "integrate").some(
+            (row) => row.seq > record.seq && movesTree(row)
           ))
   );
 
 const manualStatus = (
   check: Check,
-  manual: Fold["records"][number]
+  manual: LedgerRecord<"manual-complete">
 ): CriterionStatus => ({
   criterion: check.criterion,
   state: "manual",
   seq: manual.seq,
-  ...(typeof manual.quote === "string" && { quote: manual.quote }),
-  ...(typeof manual.data["evidence"] === "string" && {
-    evidence: manual.data["evidence"],
-  }),
+  ...(manual.quote !== undefined && { quote: manual.quote }),
+  evidence: manual.data.evidence,
 });
 
 /** The status of an automated row (the `contract` row or a `check` criterion): verified when every command passed, waived when every one passed or is waived, and otherwise a bound `manual-complete` of a `check` criterion, else missing with the commands that lack both. */
@@ -376,9 +347,7 @@ const automatedStatus = (
   );
 
   if (missing.length === 0) {
-    const paths = passed.flatMap(({ path }) =>
-      path === undefined ? [] : [path]
-    );
+    const paths = passed.map(({ path }) => path);
 
     return waived.length > 0
       ? { criterion: check.criterion, state: "waived", waived }
@@ -426,9 +395,7 @@ export const criterionStatuses = (
         criterion: check.criterion,
         state: "inspected",
         seq: inspection.ruling.seq,
-        ...(typeof inspection.ruling.data["rationale"] === "string" && {
-          evidence: inspection.ruling.data["rationale"],
-        }),
+        evidence: inspection.ruling.data.rationale,
       };
     }
 
@@ -439,9 +406,8 @@ export const criterionStatuses = (
     }
 
     // An `inspect` or `review` criterion reads waivers by criterion only; a plan command takes its own.
-    const waiver = fold.records.findLast(
-      (record) =>
-        record.kind === "waiver" && record.data["criterion"] === check.criterion
+    const waiver = rowsOf(fold, "waiver").findLast(
+      ({ data }) => data.criterion === check.criterion
     );
 
     if (waiver) {
@@ -449,10 +415,8 @@ export const criterionStatuses = (
         criterion: check.criterion,
         state: "waived",
         seq: waiver.seq,
-        ...(typeof waiver.quote === "string" && { quote: waiver.quote }),
-        ...(typeof waiver.data["reason"] === "string" && {
-          reason: waiver.data["reason"],
-        }),
+        ...(waiver.quote !== undefined && { quote: waiver.quote }),
+        reason: waiver.data.reason,
       };
     }
 

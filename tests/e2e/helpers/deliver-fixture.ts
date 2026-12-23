@@ -4,6 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import type { PhaseOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   flag,
   listOf,
@@ -49,10 +51,10 @@ export const cleanupGuard = withFields({
   ),
 });
 
-export const rows = (r: Pick<Repo, "session">, phase: string) =>
-  foldLedger(r.session).records.filter(
-    (record) => record.kind === "integrate" && record.data.phase === phase
-  );
+export const rows = <P extends PhaseOf<"integrate">>(
+  r: Pick<Repo, "session">,
+  phase: P
+) => rowsOf(foldLedger(r.session), "integrate", phase);
 
 export const ref = "refs/dispatch/test/delivered-source";
 

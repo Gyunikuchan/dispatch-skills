@@ -14,7 +14,11 @@ import {
   currentHashes,
   foldLedger,
 } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { latest } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  latest,
+  rowsOf as foldedRows,
+} from "../../../../skills/dispatch/scripts/toolkit/records.ts";
+import type { Kind } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   contextMapSource,
   planSource,
@@ -304,8 +308,10 @@ export const checkRepo = async (
 export type CheckRepo = Awaited<ReturnType<typeof checkRepo>>;
 
 /** The ledger rows of one kind. */
-export const rowsOf = (r: Pick<CheckRepo, "session">, kind: string) =>
-  foldLedger(r.session).records.filter((row) => row.kind === kind);
+export const rowsOf = <K extends Kind>(
+  r: Pick<CheckRepo, "session">,
+  kind: K
+) => foldedRows(foldLedger(r.session), kind);
 
 /**
  * Commands that wait for each other: `wait(me, other)` names a command that marks `me` and then holds until `other`

@@ -99,12 +99,12 @@ describe("worktree deliver caller index", () => {
         ""
       );
       assert.deepEqual(
-        rows(r, "withdrawn").map((record) => record.data["source"]),
+        rows(r, "withdrawn").map((record) => record.data.source),
         [source]
       );
       assert.equal(rows(r, "deliver-started").length, 2);
       assert.deepEqual(
-        rows(r, "committed").map((record) => record.data["source"]),
+        rows(r, "committed").map((record) => record.data.source),
         [next]
       );
       assert.equal(

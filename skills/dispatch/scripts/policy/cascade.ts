@@ -1,7 +1,7 @@
 // Delegate failure cascade (spec §6.4, ADR 0001): model array inside one voice, platform-declared mode cascade,
 // sandbox-unsupported skip, reserves once per fan-out directory.
 
-import type { FailureClass } from "../toolkit/types.ts";
+import type { FailureClass } from "../lib/failure-class.ts";
 
 export interface Voice {
   slot: string;

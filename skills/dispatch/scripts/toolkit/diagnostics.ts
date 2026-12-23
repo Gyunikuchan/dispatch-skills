@@ -89,9 +89,9 @@ import type { SlotOutcome } from "./fanout/state.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { verificationCycles } from "./integration-state.ts";
 import { foldLedger } from "./ledger.ts";
-import { present, textValue } from "./narrow.ts";
+import { present } from "./narrow.ts";
 import { resultFilePattern, ToolError } from "./output.ts";
-import { isAlternativeFix, isPhase, latest } from "./records.ts";
+import { isAlternativeFix, isPhase, latest, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
   entriesOrEmpty,
@@ -217,12 +217,12 @@ const reviewFacts = (round: ReviewRound, fold: Fold) => {
   let recurring = 0;
   let fixInduced = 0;
 
+  const rulings = rowsOf(fold, "ruling");
+
   const rulingOf = (id: string) =>
-    fold.records.findLast(
-      (record) =>
-        record.kind === "ruling" &&
-        record.data["subject"] === reviewSubject(round.review, id)
-    )?.data["ruling"];
+    rulings.findLast(
+      (record) => record.data.subject === reviewSubject(round.review, id)
+    )?.data.ruling;
 
   for (const finding of findings) {
     const ruling = rulingOf(finding.id);
@@ -278,23 +278,22 @@ const reviewChoiceFacts = (
 ): ReviewChoiceFacts[] => {
   const reviews = new Map<
     string,
-    { fixes: Map<string, unknown>; stepBacks: ReviewChoiceFacts["stepBacks"] }
+    {
+      fixes: Map<string, string | undefined>;
+      stepBacks: ReviewChoiceFacts["stepBacks"];
+    }
   >();
 
-  for (const record of fold.records) {
-    const subject = record.kind === "ruling" ? record.data["subject"] : null;
-
+  for (const { data } of rowsOf(fold, "ruling")) {
     const { kind, review, tail } =
-      (typeof subject === "string"
-        ? CHOICE_SUBJECT.exec(subject)?.groups
-        : undefined) ?? {};
+      CHOICE_SUBJECT.exec(data.subject)?.groups ?? {};
 
     if (kind === undefined || review === undefined || tail === undefined) {
       continue;
     }
 
     const entry = reviews.get(review) ?? {
-      fixes: new Map<string, unknown>(),
+      fixes: new Map<string, string | undefined>(),
       stepBacks: [],
     };
 
@@ -302,14 +301,9 @@ const reviewChoiceFacts = (
 
     if (kind === "review") {
       // NOTE: the latest ruling per finding wins, as in the accepted and rejected counts; a later non-accepted ruling clears the choice.
-      entry.fixes.set(
-        tail,
-        record.data["ruling"] === "accepted" ? record.data["fix"] : undefined
-      );
+      entry.fixes.set(tail, data.ruling === "accepted" ? data.fix : undefined);
     } else {
-      const outcome = STEP_BACK_OUTCOMES.find(
-        (name) => name === record.data["ruling"]
-      );
+      const outcome = STEP_BACK_OUTCOMES.find((name) => name === data.ruling);
 
       if (outcome !== undefined) {
         entry.stepBacks.push({ round: Number(tail), outcome });
@@ -541,6 +535,7 @@ const reviewYieldFacts = (
 
   const issues: IssueDraft[] = [];
   const current = new Map<string, IssueDraft>();
+  const rulings = rowsOf(fold, "ruling");
   const duplicates: { issue: IssueDraft; original: string | undefined }[] = [];
 
   for (const round of rounds) {
@@ -548,7 +543,7 @@ const reviewYieldFacts = (
     const kind = reviewKindOf(round.review);
     const newer: IssueDraft[] = [];
 
-    const rowsOf = (
+    const voiceRows = (
       generation: YieldRound["generations"][number],
       sources: readonly string[]
     ) =>
@@ -574,18 +569,17 @@ const reviewYieldFacts = (
 
           const subject = reviewSubject(round.review, item.id);
 
-          const ruled = fold.records.findLast(
-            (record) =>
-              record.kind === "ruling" && record.data["subject"] === subject
+          const ruled = rulings.findLast(
+            (record) => record.data.subject === subject
           )?.data;
 
-          const verdict = ruled?.["ruling"];
-          const rationale = ruled?.["rationale"];
+          const verdict = ruled?.ruling;
+          const rationale = ruled?.rationale;
 
           const issue: IssueDraft = {
             key: keyOf(item.id),
             severity,
-            rows: rowsOf(generation, item.sources ?? []),
+            rows: voiceRows(generation, item.sources ?? []),
             ...((verdict === "accepted" || verdict === "rejected") && {
               ruling: verdict,
             }),
@@ -606,9 +600,7 @@ const reviewYieldFacts = (
           };
 
           if (verdict === "duplicate") {
-            const original = RATIONALE_FINDING.exec(
-              typeof rationale === "string" ? rationale : ""
-            )?.[0];
+            const original = RATIONALE_FINDING.exec(rationale ?? "")?.[0];
 
             duplicates.push({
               issue,
@@ -656,7 +648,7 @@ const reviewYieldFacts = (
             key: keyOf(f.id),
             severity: f.severity,
             identity,
-            rows: rowsOf(generation, f.sources),
+            rows: voiceRows(generation, f.sources),
             ...(next && { next }),
           };
         });
@@ -741,8 +733,7 @@ const baseMilestones = (
         c.phases.some((p) => p.name === name) && c.capture?.start !== undefined
     );
 
-  const [confirm] = fold.records
-    .filter((r) => r.kind === "confirm")
+  const [confirm] = rowsOf(fold, "confirm")
     .map((r) => Date.parse(r.at))
     .filter(Number.isFinite)
     .toSorted((a, b) => a - b);
@@ -784,9 +775,7 @@ const baseMilestones = (
   if (
     designs.length &&
     (plans.length ||
-      fold.records.some(
-        (r) => r.kind === "bind" && typeof r.data["plan"] === "string"
-      ))
+      rowsOf(fold, "bind").some((r) => r.data.plan !== undefined))
   ) {
     const ends = designs.flatMap((c) =>
       c.capture?.end === undefined ? [] : [c.capture.end]
@@ -971,12 +960,9 @@ const roundTimeline = (
         continue;
       }
 
-      const subject: unknown = record.data["subject"];
-
       if (
         (record.kind === "ruling" &&
-          typeof subject === "string" &&
-          subject.startsWith(reviewSubjectPrefix(round.review))) ||
+          record.data.subject.startsWith(reviewSubjectPrefix(round.review))) ||
         (record.kind === "note" &&
           record.key.startsWith(liteNoteKeyPrefix(round.review, round.round)))
       ) {
@@ -1722,7 +1708,7 @@ const verbOf = (
   const bind = latest(fold, "bind")?.data;
 
   const bound = (kind: "spec" | "plan" | "design") =>
-    typeof bind?.[kind] === "string" && bind[kind] !== "";
+    bind?.[kind] !== undefined;
 
   // A plan session binds spec, plan and design together, so plan precedes design.
   if (bound("plan")) {
@@ -1886,9 +1872,9 @@ const designScopeOf = (
   fold: Fold,
   { manifest }: HostRenderContext
 ): LaunchScope | undefined => {
-  const bound = latest(fold, "bind")?.data["design"];
+  const bound = latest(fold, "bind")?.data.design;
 
-  if (manifest.increment === undefined || typeof bound !== "string" || !bound) {
+  if (manifest.increment === undefined || bound === undefined) {
     return undefined;
   }
 
@@ -2458,13 +2444,7 @@ export const sessionFacts = (
   }
 
   const tasks = [
-    ...new Set(
-      fold.records.flatMap((r) => {
-        const task: unknown = r.data["task"];
-
-        return r.kind === "writer" && typeof task === "string" ? [task] : [];
-      })
-    ),
+    ...new Set(rowsOf(fold, "writer").map((record) => record.data.task)),
   ];
 
   const relaunches = tasks.reduce(
@@ -2488,7 +2468,7 @@ export const sessionFacts = (
       collection.incomplete +
       collection.storageFailed
   );
-  const level: unknown = latest(fold, "level")?.data["level"];
+  const level = latest(fold, "level")?.data.level;
 
   const host = measured.find(
     (row) => row.host !== undefined && row.host !== ""
@@ -2711,7 +2691,7 @@ export const sessionFacts = (
   );
 
   return {
-    ...(typeof level === "string" && { level }),
+    ...(level !== undefined && { level }),
     ...(verb !== undefined && { verb }),
     outcome,
     timingScope: "tool-calls",
@@ -2918,22 +2898,20 @@ export const retroWarning = (session: string) => {
 
 /** The facts of each completed increment of a design session, in ledger order; a session that cannot be read adds one warning naming its increment. */
 const incrementRuns = (fold: Fold, { manifest, deps }: HostRenderContext) => {
-  const bound = latest(fold, "bind")?.data["design"];
+  const bound = latest(fold, "bind")?.data.design;
 
-  if (manifest.increment !== undefined || typeof bound !== "string" || !bound) {
+  if (manifest.increment !== undefined || bound === undefined) {
     return { runs: [], logs: [], windows: [], warnings: [] };
   }
 
   // A repeated `completed` record replaces the session of its increment and keeps the increment's place.
   const dirs = new Map<string, string>();
 
-  for (const row of fold.records) {
-    if (isPhase(row, "increment", "completed")) {
-      dirs.set(
-        textValue(row.data["increment"]),
-        path.resolve(manifest.repositoryRoot, textValue(row.data["sessionDir"]))
-      );
-    }
+  for (const { data } of rowsOf(fold, "increment", "completed")) {
+    dirs.set(
+      data.increment,
+      path.resolve(manifest.repositoryRoot, data.sessionDir)
+    );
   }
 
   const runs: RunFacts[] = [];

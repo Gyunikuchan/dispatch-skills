@@ -19,10 +19,12 @@ import type {
   ModeId,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { resolveRoster } from "../../../skills/dispatch/scripts/policy/roster.ts";
-import type { PhasePolicy } from "../../../skills/dispatch/scripts/policy/roster.ts";
+import type {
+  PhasePolicy,
+  RosterSlot,
+} from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type { DiagnosticEvent } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import { parseReport } from "../../../skills/dispatch/scripts/toolkit/domain/report.ts";
-import type { RosterSlot } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import {
   cliWaveState,
   fallbackNote,

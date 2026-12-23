@@ -7,6 +7,7 @@ import { main } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../../skills/dispatch/scripts/toolkit/output.ts";
+import { rowsOf } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import { addCriterion, planSource } from "../../../e2e/helpers/toolkit-repo.ts";
 import {
   defined,
@@ -106,21 +107,8 @@ export const exited = async (r: CheckRepo, args: string[]) => {
 };
 
 export const shape = (r: Pick<CheckRepo, "session">) =>
-  foldLedger(r.session).records.map((record) => {
-    const { phase } = record.data;
-
-    return `${record.kind}:${typeof phase === "string" ? phase : ""}`;
-  });
-
-export const rows = (
-  r: Pick<CheckRepo, "session">,
-  kind: string,
-  phase?: string
-) =>
-  foldLedger(r.session).records.filter(
-    (record) =>
-      record.kind === kind &&
-      (phase === undefined || record.data.phase === phase)
+  foldLedger(r.session).records.map(
+    ({ kind, data }) => `${kind}:${"phase" in data ? data.phase : ""}`
   );
 
 export const write = async (
@@ -187,5 +175,9 @@ export const independentTasks = twoTasks.replace(
 
 assert.notEqual(independentTasks, twoTasks, "the T2 entry is in the plan");
 
+/** The tasks that landed on the integration, oldest first. */
+export const doneRows = (r: Pick<CheckRepo, "session">) =>
+  rowsOf(foldLedger(r.session), "integrate", "done");
+
 export const ledgerEvidence = (r: Pick<CheckRepo, "session">) =>
-  rows(r, "evidence");
+  rowsOf(foldLedger(r.session), "evidence");

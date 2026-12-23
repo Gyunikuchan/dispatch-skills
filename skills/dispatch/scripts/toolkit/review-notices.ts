@@ -209,51 +209,40 @@ export const hotUnitsNotice = (
 
 // Ids are `<kind>:<review>:<tail>`; only a later open record of the same id reopens a decision, so tool resolutions neither list nor remove one.
 export const userDecisions = (
-  records: readonly LedgerRecord[],
+  records: readonly LedgerRecord<"escalation">[],
   review: string,
   startSeq: number
 ) => {
   const ofReview = records.filter(
-    (row) =>
-      row.kind === "escalation" &&
-      row.seq <= startSeq &&
-      // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-      String(row.data["id"]).split(":")[1] === review
+    (row) => row.seq <= startSeq && row.data.id.split(":")[1] === review
   );
 
-  // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-  return [...new Set(ofReview.map((row) => String(row.data["id"])))].flatMap(
-    (id) => {
-      // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-      const rows = ofReview.filter((row) => String(row.data["id"]) === id);
+  return [...new Set(ofReview.map((row) => row.data.id))].flatMap((id) => {
+    const rows = ofReview.filter((row) => row.data.id === id);
 
-      const decision = rows.findLast(
-        (row) =>
-          row.by === "user" &&
-          row.data["state"] === "resolved" &&
-          row.quote?.trim() !== undefined &&
-          row.quote.trim() !== ""
-      );
+    const decision = rows.findLast(
+      (row) =>
+        row.by === "user" &&
+        row.data.state === "resolved" &&
+        row.quote?.trim() !== undefined &&
+        row.quote.trim() !== ""
+    );
 
-      if (
-        !decision ||
-        rows.some(
-          (row) => row.seq > decision.seq && row.data["state"] === "open"
-        )
-      ) {
-        return [];
-      }
-
-      return [
-        {
-          id,
-          // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-          summary: String(decision.data["summary"]),
-          quote: present(decision.quote, "the user quote"),
-        },
-      ];
+    if (
+      !decision ||
+      rows.some((row) => row.seq > decision.seq && row.data.state === "open")
+    ) {
+      return [];
     }
-  );
+
+    return [
+      {
+        id,
+        summary: decision.data.summary,
+        quote: present(decision.quote, "the user quote"),
+      },
+    ];
+  });
 };
 
 export const blockedStateFor = (directory: string, number: number) => {

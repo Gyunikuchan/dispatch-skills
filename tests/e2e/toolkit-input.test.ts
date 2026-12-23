@@ -14,7 +14,10 @@ import {
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/node-deps.ts";
-import { latest } from "../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  latest,
+  rowsOf,
+} from "../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,
   flag,
@@ -186,8 +189,9 @@ describe("CLI payload matrix and shell quoting", () => {
           defined(psAppend.stderr ?? psAppend.stdout, "ps output")
         );
         assert.equal(
-          foldLedger(r.session).records.find((row) => row.key === "ps-stdin")
-            ?.data["text"],
+          rowsOf(foldLedger(r.session), "note").find(
+            (row) => row.key === "ps-stdin"
+          )?.data.text,
           utf8Msg
         );
       } finally {
@@ -326,7 +330,7 @@ describe("CLI payload matrix and shell quoting", () => {
           "last edit"
         );
 
-        assert.equal(lastEdit.data["rationale"], 'PowerShell "quoted" edit');
+        assert.equal(lastEdit.data.rationale, 'PowerShell "quoted" edit');
       } finally {
         f.cleanup();
         r.cleanup();
@@ -385,7 +389,7 @@ describe("CLI payload matrix and shell quoting", () => {
           "last edit"
         );
 
-        assert.equal(lastEdit.data["rationale"], "POSIX 'quoted' & spaced");
+        assert.equal(lastEdit.data.rationale, "POSIX 'quoted' & spaced");
       } finally {
         r.cleanup();
       }
@@ -410,7 +414,7 @@ const bindSpec = async (
   );
 
 const storedSpec = (r: Awaited<ReturnType<typeof toolkitRepo>>) =>
-  latest(foldLedger(r.session), "bind")?.data["spec"];
+  latest(foldLedger(r.session), "bind")?.data.spec;
 
 const swapDriveCase = (file: string) =>
   (/^[A-Z]/u.test(file)

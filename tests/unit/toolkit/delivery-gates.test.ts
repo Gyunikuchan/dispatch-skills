@@ -18,12 +18,12 @@ import {
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import {
-  present,
-  textValue,
-} from "../../../skills/dispatch/scripts/toolkit/narrow.ts";
+import { present } from "../../../skills/dispatch/scripts/toolkit/narrow.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  latest,
+  rowsOf,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { confirmRejection, rejectMust } from "./helpers/rejection.ts";
@@ -428,10 +428,10 @@ const build = async (plan = PLAN) => {
       }
 
       if (row.data.phase === "fix") {
-        return [textValue(row.data["commit"])];
+        return [row.data.commit];
       }
 
-      return row.data.phase === "synced" ? [textValue(row.data["merge"])] : [];
+      return row.data.phase === "synced" ? [row.data.merge] : [];
     });
 
     await append(
@@ -1541,7 +1541,7 @@ const afterInspection = async (
     // Verification and sync review precede the inspection rows, so the case settles both to reach them.
     for (const row of s.fold().records) {
       if (row.kind === "integrate" && row.data.phase === "fix") {
-        const commit = text(row.data["commit"]);
+        const commit = text(row.data.commit);
 
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
         await s.append(
@@ -2316,8 +2316,7 @@ const riskPlan = (risk: string) =>
     ].join("\n")
   );
 
-const openedSeq = (s: Gates) =>
-  s.fold().records.find((record) => record.data.phase === "opened")?.seq;
+const openedSeq = (s: Gates) => rowsOf(s.fold(), "integrate", "opened")[0]?.seq;
 
 // The deliver gates: the readiness predicate, then the focus rule.
 const gates = async (s: Gates) => {

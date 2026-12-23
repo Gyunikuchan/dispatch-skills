@@ -2,6 +2,10 @@ import crypto from "node:crypto";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
+import { isSlotSkipClass } from "./failure-class.ts";
+import { nodeErrorCode } from "./fs-ext.ts";
+import { sha256 } from "./hash.ts";
+import { isNonBlank, isRecord } from "./json.ts";
 import type {
   DeadCliEntry,
   DeadCliKey,
@@ -11,15 +15,11 @@ import type {
   QuotaGeneration,
   QuotaKey,
   QuotaObservation,
-} from "../toolkit/types.ts";
-import { nodeErrorCode } from "./fs-ext.ts";
-import { sha256 } from "./hash.ts";
-import { isNonBlank, isRecord } from "./json.ts";
+} from "./quota-record.ts";
 import {
   isGenerationId,
   isQuotaGeneration,
   isQuotaObservation,
-  isSlotSkipClass,
   keyTuple,
   RECORD_LIMIT,
   quotaKeyTuple,

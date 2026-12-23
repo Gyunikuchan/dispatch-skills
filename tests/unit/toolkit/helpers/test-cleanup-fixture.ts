@@ -5,6 +5,7 @@ import path from "node:path";
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { hasCleanupCheckpoint } from "../../../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
 import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { rowsOf } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import { narrow, text, withFields } from "../../../helpers/guards.ts";
 import { checkRepo, planSource } from "./check-fixture.ts";
 import type { CheckRepo } from "./check-fixture.ts";
@@ -68,9 +69,7 @@ export const commit = async (
   );
 
 export const cleanups = (r: CheckRepo) =>
-  foldLedger(r.session).records.filter(
-    (row) => row.data.phase === "test-cleanup"
-  );
+  rowsOf(foldLedger(r.session), "integrate", "test-cleanup");
 
 export const removal = { deleted: 2, merged: 1 };
 

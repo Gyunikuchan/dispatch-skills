@@ -71,9 +71,9 @@ export const ledgerAppend = async ({
 
   const appended = await appendRecords(session, input, deps, {
     checkBind: (bind) => {
-      const bound: unknown = bind.data["plan"] ?? bind.data["design"];
+      const bound = bind.data.plan ?? bind.data.design;
 
-      if (typeof bound === "string") {
+      if (bound !== undefined) {
         const { repositoryRoot } = manifest;
 
         lintWarnings.push(
@@ -175,7 +175,7 @@ export const ledgerAppend = async ({
 
   const stored =
     last?.kind === "integrate" && last.data.phase === "verification"
-      ? `, outcome ${textValue(last.data["outcome"])}`
+      ? `, outcome ${textValue(last.data.outcome)}`
       : "";
 
   const summary = warnedSummary(`${outcome}${stored}`, [

@@ -17,7 +17,10 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  latest,
+  rowsOf,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { TEST_CLEANUP_DATA } from "../../../skills/dispatch/scripts/toolkit/review-fix.ts";
 import {
   defined,
@@ -367,9 +370,7 @@ const withCleanup = async () => {
     });
 
   const cleanups = () =>
-    foldLedger(f.session).records.filter(
-      (row) => row.kind === "integrate" && row.data.phase === "test-cleanup"
-    );
+    rowsOf(foldLedger(f.session), "integrate", "test-cleanup");
 
   /** A task landed after the cleanup: HEAD moves to `digit` and the worktree is clean. */
   const land = (digit: string) => {
@@ -399,7 +400,7 @@ test("a second test cleanup refuses while the latest cleanup covers HEAD and rec
     await run({ "test-cleanup-json": ZERO_COUNTS });
 
     assert.deepEqual(
-      cleanups().map(({ data }) => [data["from"], data["to"]]),
+      cleanups().map(({ data }) => [data.from, data.to]),
       [
         [commitOf("a"), commitOf("a")],
         [commitOf("c"), commitOf("c")],
@@ -549,9 +550,9 @@ test("a second cleanup in lane mode commits its report array after a late landin
     assert.deepEqual(
       [
         cleanups().length,
-        cleanups().at(-1)?.data["from"],
-        cleanups().at(-1)?.data["deleted"],
-        cleanups().at(-1)?.data["merged"],
+        cleanups().at(-1)?.data.from,
+        cleanups().at(-1)?.data.deleted,
+        cleanups().at(-1)?.data.merged,
       ],
       [2, commitOf("c"), 3, 5]
     );
@@ -595,7 +596,7 @@ test("a cleanup commit with a capped lane records only its two counts and return
       [CAPPED_WARNING]
     );
     assert.deepEqual(
-      [cleanups()[0]?.data["deleted"], cleanups()[0]?.data["merged"]],
+      [cleanups()[0]?.data.deleted, cleanups()[0]?.data.merged],
       [2, 5]
     );
   } finally {
@@ -644,7 +645,7 @@ test("a cleanup commit refuses a lane that is still open and commits once its re
 
     assert.equal(done.ok, true);
     assert.deepEqual(
-      [cleanups()[0]?.data["deleted"], cleanups()[0]?.data["merged"]],
+      [cleanups()[0]?.data.deleted, cleanups()[0]?.data.merged],
       [3, 5]
     );
   } finally {
@@ -770,7 +771,7 @@ test("the trailer of an interrupted capped-lane commit holds the counts only and
     assert.equal(recovered.ok, true);
     assert.equal(repo.messages.length, 1);
     assert.deepEqual(
-      [cleanups()[0]?.data["from"], cleanups()[0]?.data["to"]],
+      [cleanups()[0]?.data.from, cleanups()[0]?.data.to],
       [commitOf("a"), commitOf("b")]
     );
   } finally {

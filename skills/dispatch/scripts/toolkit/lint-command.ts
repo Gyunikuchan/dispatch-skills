@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { isRecord } from "../lib/json.ts";
-import type { JsonObject } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { readManifest } from "../lib/session.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
@@ -23,10 +22,9 @@ import {
   lintContextMapFile,
 } from "./lint.ts";
 import type { LockDeps } from "./lock.ts";
-import { textValue } from "./narrow.ts";
 import { inStep, stepPrefix, summaryWithItems, ToolError } from "./output.ts";
-import { latest, validateRecord } from "./records.ts";
-import type { Fold, Kind, LedgerRecord } from "./records.ts";
+import { latest, rowsOf, validateRecord } from "./records.ts";
+import type { Fold, LedgerRecord } from "./records.ts";
 import {
   listRounds,
   readRound,
@@ -108,9 +106,10 @@ const appendLintEdit = async (
     }
 
     const { kind: artifact, hash: after } = value;
-    const bound: unknown = bind?.data[artifact];
 
-    if (typeof bound !== "string" || bound === "") {
+    const bound = artifact === "context" ? undefined : bind?.data[artifact];
+
+    if (artifact === "context" || bound === undefined) {
       throw new ToolError(
         1,
         "invalid-record",
@@ -130,19 +129,19 @@ const appendLintEdit = async (
 
     let matchingBinding = false;
     let editCount = 0;
-    let previous: LedgerRecord | undefined;
+    let previous: LedgerRecord<"edit"> | undefined;
 
     for (const row of tx.fold.records) {
       if (row.kind === "bind") {
         // Compare stored paths because an earlier target may have moved or been removed.
-        const boundAtEdit: unknown = row.data[artifact];
+        const boundAtEdit = row.data[artifact];
         matchingBinding =
-          Boolean(boundAtEdit) &&
+          boundAtEdit !== undefined &&
           path.relative(
             boundPath,
-            path.resolve(repositoryRoot, textValue(boundAtEdit))
+            path.resolve(repositoryRoot, boundAtEdit)
           ) === "";
-      } else if (row.kind === "edit" && row.data["artifact"] === artifact) {
+      } else if (row.kind === "edit" && row.data.artifact === artifact) {
         editCount += 1;
 
         if (matchingBinding) {
@@ -154,7 +153,7 @@ const appendLintEdit = async (
     const { before: explicitBefore, ...details } = fields;
 
     if (previous) {
-      const earlierBefore = textValue(previous.data["before"]);
+      const earlierBefore = previous.data.before;
 
       const candidate = {
         artifact,
@@ -177,17 +176,23 @@ const appendLintEdit = async (
     }
 
     // The latest-sequenced of the previous edit, an approval and a confirmation starts the next edit.
-    const headRow = tx.fold.records.findLast(
-      (row) =>
-        row === previous ||
-        ((row.kind === "approval" || row.kind === "confirm") &&
-          typeof row.data[artifact] === "string")
-    );
+    const headOf = (row: LedgerRecord) => {
+      if (row.kind === "edit") {
+        return row === previous ? row.data.after : undefined;
+      }
 
-    const head =
-      headRow === undefined
-        ? undefined
-        : textValue(headRow.data[headRow === previous ? "after" : artifact]);
+      if (row.kind === "approval") {
+        return row.data[artifact];
+      }
+
+      return row.kind === "confirm" && artifact === "spec"
+        ? row.data.spec
+        : undefined;
+    };
+
+    const head = tx.fold.records
+      .map(headOf)
+      .findLast((hash) => hash !== undefined);
 
     // The first source that exists decides `before`: the chain head, else what the latest completed review round saw, else the hash stored when the path was bound.
     const review = reviewId(artifact, boundPath);
@@ -195,12 +200,7 @@ const appendLintEdit = async (
     const snapshot =
       head === undefined ? reviewedTarget(session, review) : undefined;
 
-    const stored: unknown = bind?.data["hashes"];
-
-    const bindHash =
-      isRecord(stored) && typeof stored[artifact] === "string"
-        ? stored[artifact]
-        : undefined;
+    const bindHash = bind?.data.hashes?.[artifact];
 
     const source = [
       { hash: head, label: `the ${artifact} chain head ${head}` },
@@ -300,11 +300,7 @@ const planReviewed = (session: string, plan: string) => {
 
 /** Why `lint run --fix` must not move the plan: an approval or a completed review round binds its bytes. */
 const planLock = (fold: Fold, session: string, plan: string) => {
-  if (
-    fold.records.some(
-      (row) => row.kind === "approval" && Object.hasOwn(row.data, "plan")
-    )
-  ) {
+  if (rowsOf(fold, "approval").some((row) => Object.hasOwn(row.data, "plan"))) {
     return "the session holds a plan approval";
   }
 
@@ -335,17 +331,23 @@ const refuse = (message: string) =>
   new ToolError(1, "invalid-input", `--confirm ${message}`);
 
 // A user gate covers only recorded text: the newest bind hash, edit `after` or approval since the bind (a confirm repeats one of them); a bind with none refuses.
-const SPEC_HASH: Partial<Record<Kind, (data: JsonObject) => unknown>> = {
-  bind: ({ hashes }) => isRecord(hashes) && hashes["spec"],
-  edit: ({ artifact, after }) => artifact === "spec" && after,
-  approval: ({ spec }) => spec,
+const specHashOf = (row: LedgerRecord) => {
+  if (row.kind === "bind") {
+    return row.data.hashes?.spec;
+  }
+
+  if (row.kind === "edit") {
+    return row.data.artifact === "spec" ? row.data.after : undefined;
+  }
+
+  return row.kind === "approval" ? row.data.spec : undefined;
 };
 
 const recordedSpecHash = (fold: Fold) =>
   fold.records
     .filter((row) => row.seq >= (latest(fold, "bind")?.seq ?? Infinity))
-    .map((row) => SPEC_HASH[row.kind]?.(row.data))
-    .findLast((hash) => typeof hash === "string");
+    .map(specHashOf)
+    .findLast((hash) => hash !== undefined);
 
 // NOTE: the ledger append comes first, so a crash before the stamp leaves the ledger authoritative and a rerun with the same quote completes the stamp. The first confirm precedes any bind, since a bind needs a plan or design.
 const confirmSpec = async (
@@ -361,7 +363,7 @@ const confirmSpec = async (
 
   return await withLedger(ctx.session, ctx.deps, async (tx) => {
     const bind = latest(tx.fold, "bind");
-    const bound = bind?.data["spec"];
+    const bound = bind?.data.spec;
 
     if (
       bind === undefined

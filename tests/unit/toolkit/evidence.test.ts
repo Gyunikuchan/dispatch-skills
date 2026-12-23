@@ -19,19 +19,24 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/git.ts";
 import type { GitDeps } from "../../../skills/dispatch/scripts/toolkit/git.ts";
 import type { Check } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { movesTree } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  isKind,
+  movesTree,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
 
 const toolFold = (data: JsonObject[]) => ({
-  records: data.map((entry, index) => ({
-    seq: index + 1,
-    key: `ev-${index}`,
-    at: "",
-    kind: "evidence" as const,
-    by: "tool",
-    data: entry,
-  })),
+  records: data.map((entry, index) =>
+    ledgerRow({
+      seq: index + 1,
+      key: `ev-${index}`,
+      at: "",
+      kind: "evidence",
+      by: "tool",
+      data: entry,
+    })
+  ),
   lastSeq: data.length,
 });
 
@@ -61,15 +66,17 @@ const ledgerFold = (
     quote?: string;
   }[]
 ) => ({
-  records: input.map((record, index) => ({
-    seq: index + 1,
-    key: `key-${index}`,
-    at: "",
-    by: record.by ?? "tool",
-    kind: record.kind,
-    data: record.data,
-    ...(record.quote !== undefined && { quote: record.quote }),
-  })),
+  records: input.map((record, index) =>
+    ledgerRow({
+      seq: index + 1,
+      key: `key-${index}`,
+      at: "",
+      by: record.by ?? "tool",
+      kind: record.kind,
+      data: record.data,
+      ...(record.quote !== undefined && { quote: record.quote }),
+    })
+  ),
   lastSeq: input.length,
 });
 
@@ -476,8 +483,8 @@ const manualRow = (seq: number, tree?: string) =>
     },
   });
 
-const integrateRow = (seq: number, phase: string) =>
-  ledgerRow({
+const integrateRow = (seq: number, phase: string) => {
+  const row = ledgerRow({
     seq,
     key: `integrate-${seq}`,
     at: "",
@@ -485,6 +492,11 @@ const integrateRow = (seq: number, phase: string) =>
     kind: "integrate",
     data: { phase },
   });
+
+  assert.ok(isKind(row, "integrate"));
+
+  return row;
+};
 
 const reviewStatus = (
   records: ReturnType<typeof ledgerRow>[],
@@ -561,7 +573,7 @@ describe("manual-complete tree binding", () => {
     assert.equal(reviewStatus(records, null).state, "manual");
   });
 
-  test("without a checkout a manual-complete loses its credit after a tree-moving step or a phase of unknown class", () => {
+  test("without a checkout a manual-complete loses its credit after a tree-moving step", () => {
     for (const phase of [
       "started",
       "conflict",
@@ -576,9 +588,7 @@ describe("manual-complete tree binding", () => {
       );
     }
 
-    // A phase that the toolkit cannot class counts as moving.
-    assert.equal(movesTree("a-later-phase"), true);
-    assert.equal(movesTree("verification"), false);
+    assert.equal(movesTree(integrateRow(1, "verification")), false);
   });
 });
 

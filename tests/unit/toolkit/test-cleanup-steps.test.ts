@@ -173,8 +173,8 @@ for (const { title, payload, args, edit, recorded, header } of [
 
       const { data } = defined(cleanups(r)[0], "cleanup record");
 
-      assert.equal(data["from"], before);
-      assert.equal(data["reason"], recorded);
+      assert.equal(data.from, before);
+      assert.equal(data.reason, recorded);
       assert.equal(await hasCheckpoint(r), true);
     } finally {
       r.cleanup();

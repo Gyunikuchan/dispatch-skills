@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { isRecord } from "../lib/json.ts";
-import { DEFAULT_LEVEL, isLevel } from "../lib/level.ts";
 import { statePath } from "../lib/session-paths.ts";
 import {
   briefQuality,
@@ -31,7 +30,7 @@ import {
 import { safeRelativePath } from "./domain/relative-path.ts";
 import type { PlanTask } from "./domain/types.ts";
 import type { HandlerContext } from "./handler.ts";
-import { currentSnapshot, gate, selectedLevel, withLedger } from "./ledger.ts";
+import { currentSnapshot, gate, recordedLevel, withLedger } from "./ledger.ts";
 import { assertLintClean } from "./lint.ts";
 import { textValue } from "./narrow.ts";
 import { capSummary, summaryWithItems, ToolError } from "./output.ts";
@@ -190,6 +189,7 @@ const addedContext = ({
 /** The launch-independent gates of `brief render`; `worktree create --brief` runs them before it creates anything. */
 const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
   const bind = latest(fold, "bind");
+  const planFile = bind?.data.plan;
   const snapshot = currentSnapshot(ctx.manifest.repositoryRoot, bind);
   const decision = gate(fold, snapshot.hashes, ctx.phases["plan-review"]);
 
@@ -201,6 +201,7 @@ const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
 
   if (
     !bind ||
+    planFile === undefined ||
     source === null ||
     source === undefined ||
     (snapshot.bytes.spec ?? null) === null
@@ -221,10 +222,11 @@ const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
   const { repositoryRoot } = ctx.manifest;
 
   // The caller checkout, never the integration worktree: landed tasks move the lines that the plan cites.
-  const lintWarnings = assertLintClean(
-    path.resolve(repositoryRoot, textValue(bind.data["plan"])),
-    { repositoryRoot, fold, bind }
-  );
+  const lintWarnings = assertLintClean(path.resolve(repositoryRoot, planFile), {
+    repositoryRoot,
+    fold,
+    bind,
+  });
 
   const selected = selectTaskBrief(parsed.plan, task);
 
@@ -232,7 +234,15 @@ const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
     throw new ToolError(1, "invalid-input", `Unknown task ${task}`);
   }
 
-  return { bind, snapshot, source, parsed, selected, lintWarnings };
+  return {
+    bind,
+    planFile,
+    snapshot,
+    source,
+    parsed,
+    selected,
+    lintWarnings,
+  };
 };
 
 /** Resolves the host and refuses a `utility` launch when the host has no utility entry, so no worktree, launch record or brief exists for a launch that cannot resolve. */
@@ -259,8 +269,7 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
   }
 
   const gated = await withLedger(ctx.session, ctx.deps, async (tx) => {
-    const { bind, snapshot, source, parsed, selected, lintWarnings } =
-      writerBriefGates(tx.fold, ctx, task);
+    const gates = writerBriefGates(tx.fold, ctx, task);
 
     const launch = launches(tx.fold, task).at(-1);
 
@@ -269,24 +278,14 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
     }
 
     await ctx.deps.hook?.("brief:after-gate");
-    const recorded = selectedLevel(tx.fold);
-    const level = isLevel(recorded) ? recorded : DEFAULT_LEVEL;
+    const level = recordedLevel(tx.fold);
 
-    return {
-      bind,
-      snapshot,
-      launch,
-      source,
-      parsed,
-      selected,
-      lintWarnings,
-      level,
-      postFold: tx.fold,
-    };
+    return { ...gates, launch, level, postFold: tx.fold };
   });
 
   const {
     bind,
+    planFile,
     snapshot,
     launch,
     source,
@@ -302,19 +301,13 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
   const resolved = resolveWriterHost(ctx, task, tier);
   const { section, criteria } = taskParts(source, selected);
 
-  const worktree = path.resolve(
-    ctx.session,
-    textValue(launch.record.data["path"])
-  );
+  const worktree = path.resolve(ctx.session, launch.record.data.path);
 
   const reportPath = writerReportFile(ctx.session, task, launch.launch);
 
   const templates = templatesDir(ctx.deps.skillRoot);
 
-  const specPath = path.resolve(
-    ctx.manifest.repositoryRoot,
-    textValue(bind.data["spec"])
-  );
+  const specPath = path.resolve(ctx.manifest.repositoryRoot, bind.data.spec);
 
   const specBytes = fs.statSync(specPath).size;
 
@@ -323,18 +316,15 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
     worktree,
     specPath,
     specHash: textValue(snapshot.hashes.spec),
-    planPath: path.resolve(
-      ctx.manifest.repositoryRoot,
-      textValue(bind.data["plan"])
-    ),
+    planPath: path.resolve(ctx.manifest.repositoryRoot, planFile),
     planHash: textValue(snapshot.hashes.plan),
     design:
-      typeof bind.data["design"] === "string" && bind.data["design"] !== ""
-        ? `Governing design: \`${path.resolve(
+      bind.data.design === undefined
+        ? ""
+        : `Governing design: \`${path.resolve(
             ctx.manifest.repositoryRoot,
-            textValue(bind.data["design"])
-          )}\` (governed hash ${snapshot.hashes.design}).`
-        : "",
+            bind.data.design
+          )}\` (governed hash ${snapshot.hashes.design}).`,
     shared: writerPlanContext(parsed.plan, selected.task.id),
     section,
     criteria,
@@ -342,7 +332,7 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
     excerpts: addedContext({
       root: ctx.manifest.repositoryRoot,
       session: ctx.session,
-      planFile: textValue(bind.data["plan"]),
+      planFile,
       spec: textValue(snapshot.bytes.spec),
       specBytes,
       task: selected.task,

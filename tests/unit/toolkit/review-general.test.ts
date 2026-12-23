@@ -425,7 +425,7 @@ test("rejected MUST disagreement escalates and explicit resolution re-arms retai
     const id = "rejection:plan-work.plan:R1-F001";
     assert.equal(
       foldLedger(f.session).records.findLast((row) => row.kind === "escalation")
-        ?.data["id"],
+        ?.data.id,
       id
     );
     fs.appendFileSync(
@@ -450,7 +450,7 @@ test("rejected MUST disagreement escalates and explicit resolution re-arms retai
     assert.equal(callResult10.exit, 0);
     assert.equal(
       foldLedger(f.session).records.findLast((row) => row.kind === "escalation")
-        ?.data["state"],
+        ?.data.state,
       "open"
     );
     const callResult11 = await f.call();
@@ -562,7 +562,7 @@ test("unanswered source in past-cap rejection rounds escalate across edits and r
     const id = "rejection:plan-work.plan:R1-F001";
     assert.equal(
       foldLedger(f.session).records.some(
-        (row) => row.kind === "escalation" && row.data["id"] === id
+        (row) => row.kind === "escalation" && row.data.id === id
       ),
       false
     );
@@ -577,7 +577,7 @@ test("unanswered source in past-cap rejection rounds escalate across edits and r
     assert.equal(callResult17.exit, 0);
     assert.equal(
       foldLedger(f.session).records.findLast((row) => row.kind === "escalation")
-        ?.data["id"],
+        ?.data.id,
       id
     );
 
@@ -606,7 +606,7 @@ test("unanswered source in past-cap rejection rounds escalate across edits and r
     assert.equal(callResult21.exit, 0);
     assert.equal(
       foldLedger(f.session).records.findLast((row) => row.kind === "escalation")
-        ?.data["state"],
+        ?.data.state,
       "resolved"
     );
     const callResult22 = await f.call();
@@ -614,7 +614,7 @@ test("unanswered source in past-cap rejection rounds escalate across edits and r
     assert.equal(callResult22.exit, 0);
     assert.equal(
       foldLedger(f.session).records.findLast((row) => row.kind === "escalation")
-        ?.data["state"],
+        ?.data.state,
       "open"
     );
     await f.add("ruling", {

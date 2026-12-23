@@ -16,18 +16,18 @@ import {
 } from "./domain/design.ts";
 import { incrementKeyPrefix } from "./domain/ids.ts";
 import type { HandlerContext } from "./handler.ts";
-import { incrementStates, latestIncrement } from "./increments.ts";
+import { incrementStates } from "./increments.ts";
 import {
   currentSnapshot,
   designApprovalCurrent,
   foldLedger,
+  latestDesignApproval,
   planApprovalSkipped,
-  selectedLevel,
+  recordedLevel,
 } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
 import { capSummary, summaryWithItems, ToolError } from "./output.ts";
-import { latest } from "./records.ts";
-import type { LedgerRecord } from "./records.ts";
+import { latest, rowsOf } from "./records.ts";
 import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
 
 /** Hosts whose child orchestrator inherits the parent's model and effort, so the brief needs no `--parent-model-effort`. */
@@ -60,6 +60,7 @@ const incrementBriefSource = (ctx: HandlerContext, id: string) => {
   const { repositoryRoot } = ctx.manifest;
   const fold = foldLedger(ctx.session);
   const bind = latest(fold, "bind");
+  const designFile = bind?.data.design;
   const { hashes, bytes } = currentSnapshot(repositoryRoot, bind);
 
   const parsed =
@@ -67,6 +68,7 @@ const incrementBriefSource = (ctx: HandlerContext, id: string) => {
 
   if (
     bind === undefined ||
+    designFile === undefined ||
     typeof bytes.spec !== "string" ||
     parsed === null ||
     !parsed.ok
@@ -105,7 +107,9 @@ const incrementBriefSource = (ctx: HandlerContext, id: string) => {
     );
   }
 
-  const seeded = latestIncrement(fold, id, "seeded");
+  const seeded = rowsOf(fold, "increment", "seeded").findLast(
+    (item) => item.data.increment === id
+  );
 
   if (seeded === undefined) {
     throw new ToolError(
@@ -135,17 +139,29 @@ const incrementBriefSource = (ctx: HandlerContext, id: string) => {
     );
   }
 
-  return { fold, bind, design, row, seeded, states, hashes };
+  return {
+    fold,
+    specFile: bind.data.spec,
+    designFile,
+    design,
+    row,
+    seeded,
+    states,
+    hashes,
+  };
 };
 
 type IncrementBriefSource = ReturnType<typeof incrementBriefSource>;
 
 /** The context maps of the bound spec and design that exist in the design session, as brief text. */
-const designContextMaps = (ctx: HandlerContext, bind: LedgerRecord) => {
-  const maps = ["spec", "design"].flatMap((kind) => {
+const designContextMaps = (
+  ctx: HandlerContext,
+  { specFile, designFile }: IncrementBriefSource
+) => {
+  const maps = [specFile, designFile].flatMap((file) => {
     const map = path.join(
       ctx.session,
-      path.basename(textValue(bind.data[kind])).replace(/\.md$/u, ".context.md")
+      path.basename(file).replace(/\.md$/u, ".context.md")
     );
 
     return isReadableFile(map) ? [`\`${map}\``] : [];
@@ -166,13 +182,12 @@ const priorWalkthroughs = (
     const done =
       item.id === id || states.get(item.id) !== "completed"
         ? undefined
-        : latestIncrement(fold, item.id, "completed");
+        : rowsOf(fold, "increment", "completed").findLast(
+            (row) => row.data.increment === item.id
+          );
 
     if (done !== undefined) {
-      const file = path.resolve(
-        repositoryRoot,
-        textValue(done.data["walkthrough"])
-      );
+      const file = path.resolve(repositoryRoot, done.data.walkthrough);
 
       if (!isReadableFile(file)) {
         throw new ToolError(
@@ -220,37 +235,30 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
       : flagText(ctx, "parent-model-effort");
 
   const source = incrementBriefSource(ctx, id);
-  const { fold, bind, design, row, seeded, hashes } = source;
+  const { fold, specFile, designFile, design, row, seeded, hashes } = source;
   const { repositoryRoot } = ctx.manifest;
   const walkthroughs = priorWalkthroughs(source, id, repositoryRoot);
   const resolved = resolveHost(ctx);
   const templates = templatesDir(ctx.deps.skillRoot);
-  const levelText = textValue(selectedLevel(fold));
+  const level = recordedLevel(fold);
 
-  // The latest approval that holds a design is the one `designApprovalCurrent` judged.
-  const optIn =
-    fold.records.findLast(
-      (item) => item.kind === "approval" && Object.hasOwn(item.data, "design")
-    )?.data["allIncrements"] === true;
+  const optIn = latestDesignApproval(fold)?.data.allIncrements === true;
 
   const facts = [
     `- Summary: ${row.summary}`,
     `- Paths: ${row.paths.join(", ")}`,
     `- Design revision: ${textValue(hashes.design)}`,
     `- Inherited requirements: ${incrementRequirements(design, id).join(", ") || "none"}`,
-    `- Design context maps: ${designContextMaps(ctx, bind)}`,
+    `- Design context maps: ${designContextMaps(ctx, source)}`,
     ...(row.behaviour.length > 0
       ? [`- Behaviour: ${row.behaviour.join(" ")}`]
       : []),
     ...Object.entries(design.details[id] ?? {}).map(
       ([field, value]) => `- ${field}: ${value}`
     ),
-    ...fold.records
-      .filter(
-        (item) =>
-          item.kind === "note" && item.key.startsWith(incrementKeyPrefix(id))
-      )
-      .map((item) => `- Note: ${textValue(item.data["text"])}`),
+    ...rowsOf(fold, "note")
+      .filter((item) => item.key.startsWith(incrementKeyPrefix(id)))
+      .map((item) => `- Note: ${item.data.text}`),
   ];
 
   const text = renderTemplate(
@@ -262,13 +270,13 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
     {
       slots: {
         controllerPaths: `\`${repositoryRoot}\` (repository), \`${ctx.deps.skillRoot}\` (controller)`,
-        designSession: `\`${ctx.session}\` with \`${path.resolve(repositoryRoot, textValue(bind.data["design"]))}\``,
-        specPath: path.resolve(repositoryRoot, textValue(bind.data["spec"])),
-        incrementSession: `\`${path.resolve(repositoryRoot, textValue(seeded.data["sessionDir"]))}\` (increment \`${id}\`)`,
-        level: levelText,
+        designSession: `\`${ctx.session}\` with \`${path.resolve(repositoryRoot, designFile)}\``,
+        specPath: path.resolve(repositoryRoot, specFile),
+        incrementSession: `\`${path.resolve(repositoryRoot, seeded.data.sessionDir)}\` (increment \`${id}\`)`,
+        level,
         parentModelEffort,
         priorWalkthroughs: walkthroughs,
-        launchAuthority: `Level ${levelText}: ${launchAuthority(
+        launchAuthority: `Level ${level}: ${launchAuthority(
           !planApprovalSkipped(fold, ctx.phases["plan-review"]),
           optIn
         )}.`,

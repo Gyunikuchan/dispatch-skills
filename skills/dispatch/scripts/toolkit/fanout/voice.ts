@@ -1,12 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { isSlotSkipClass } from "../../lib/failure-class.ts";
+import type { SlotSkipClass, FailureClass } from "../../lib/failure-class.ts";
 import { errorMessage, nodeErrorCode } from "../../lib/fs-ext.ts";
 import { isRecord } from "../../lib/json.ts";
 import { configEnv, isPlatformId } from "../../lib/platform-registry.ts";
 import type { PlatformId } from "../../lib/platform-registry.ts";
-import { isSlotSkipClass } from "../../lib/quota-record.ts";
-import type { SlotSkipClass } from "../../lib/quota-record.ts";
 import {
   readDeadCliBreaker,
   readEmptyOutputBreaker,
@@ -37,11 +37,10 @@ import {
   emptyOutputBreakerOpen,
   quotaSnapshot,
 } from "../../policy/quota.ts";
+import type { RosterSlot } from "../../policy/roster.ts";
 import { failureReasonDisplay } from "../domain/blocker.ts";
-import type { RosterSlot } from "../domain/types.ts";
 import type { CliDeps } from "../handler.ts";
 import { present } from "../narrow.ts";
-import type { FailureClass } from "../types.ts";
 import { atomic, mergeBlocked } from "./state.ts";
 import type {
   BlockedAttempt,

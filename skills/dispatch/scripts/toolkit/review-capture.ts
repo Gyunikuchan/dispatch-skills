@@ -21,10 +21,9 @@ import {
   openingSeq,
 } from "./integration-state.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";
-import { textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { artifactSections } from "./prompts.ts";
-import { isPhase, latest } from "./records.ts";
+import { latest, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
   reviewerInputPath,
@@ -32,7 +31,7 @@ import {
   targetSnapshotFile,
 } from "./review-state.ts";
 import type { ReviewSnapshot } from "./review-state.ts";
-import { launchBase, launches } from "./writers.ts";
+import { launches } from "./writers.ts";
 
 // NOTE: shared by every target rejection so the host can correct its target in one turn.
 export const CODE_TARGETS =
@@ -123,7 +122,7 @@ export const resolveSpec = (
   fold: Fold,
   root: string
 ) => {
-  const input: unknown = values?.["spec"] ?? latest(fold, "bind")?.data["spec"];
+  const input: unknown = values?.["spec"] ?? latest(fold, "bind")?.data.spec;
 
   if (typeof input !== "string") {
     throw new ToolError(
@@ -267,7 +266,7 @@ export const captureReviewTarget = async (
   const revision = async (ref: string) => await resolveRevision(deps, cwd, ref);
 
   if (target === "integration") {
-    if (typeof bind?.data["plan"] !== "string" || bind.data["plan"] === "") {
+    if (bind?.data.plan === undefined) {
       throw new ToolError(
         4,
         "lint-errors",
@@ -287,24 +286,22 @@ export const captureReviewTarget = async (
       );
     }
 
-    cwd = path.resolve(session, textValue(integration.data["path"]));
+    cwd = path.resolve(session, integration.data.path);
     base = currentBase(current);
     head = await gitOk(deps, cwd, ["rev-parse", "HEAD"]);
     summary = `Integrated tasks: ${tasks.join(", ")}`;
 
     // NOTE: reviewers judge each test the current cleanup removed, so the summary names its commit; a zero-count cleanup made none.
-    const cleanup = current.records.findLast(
-      (row) =>
-        row.seq > openingSeq(current) &&
-        isPhase(row, "integrate", "test-cleanup")
+    const cleanup = rowsOf(current, "integrate", "test-cleanup").findLast(
+      (row) => row.seq > openingSeq(current)
     );
 
-    if (cleanup && cleanup.data["to"] !== cleanup.data["from"]) {
-      const short = textValue(cleanup.data["to"]).slice(0, 12);
+    if (cleanup && cleanup.data.to !== cleanup.data.from) {
+      const short = cleanup.data.to.slice(0, 12);
       summary += `\n\nTest cleanup commit ${short}: judge each test it deletes, merges or downgrades against the testing bar (\`git show ${short}\`).`;
     }
   } else if (target === "task") {
-    if (typeof bind?.data["plan"] !== "string" || bind.data["plan"] === "") {
+    if (bind?.data.plan === undefined) {
       throw new ToolError(
         4,
         "lint-errors",
@@ -324,13 +321,10 @@ export const captureReviewTarget = async (
       );
     }
 
-    base = textValue(launchBase(launch.record)["commit"]);
-    head = textValue(launch.finished.data["candidate"]);
+    base = launch.record.data.base.commit;
+    head = launch.finished.data.candidate;
 
-    const planPath = path.resolve(
-      manifest.repositoryRoot,
-      textValue(bind.data["plan"])
-    );
+    const planPath = path.resolve(manifest.repositoryRoot, bind.data.plan);
 
     const planText = fs.readFileSync(planPath, "utf-8");
     const plan = parsePlan(planText);

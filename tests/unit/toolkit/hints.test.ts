@@ -395,17 +395,6 @@ describe("stepHint review run rows", () => {
     assert.equal(reviewHint(planBind, { owedLite, skipped: true }), undefined);
   });
 
-  test("a clean round with neither plan nor design bound gets no hint", () => {
-    assert.equal(
-      reviewHint(rec(1, "bind", { spec: "s.spec.md" }), {}),
-      undefined
-    );
-    assert.equal(
-      reviewHint(rec(1, "bind", { spec: "s.spec.md", plan: "" }), {}),
-      undefined
-    );
-  });
-
   test("skipped, failed and native-pending review results get no hint", () => {
     const value = {
       findingsCount: 2,

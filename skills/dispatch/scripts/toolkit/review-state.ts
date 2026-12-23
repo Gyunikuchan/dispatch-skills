@@ -10,7 +10,7 @@ import type { Level } from "../lib/level.ts";
 import { readTextIfPresent } from "../lib/node-fs-ext.ts";
 import { statePath } from "../lib/session-paths.ts";
 import { validSessionId } from "../lib/session.ts";
-import type { Underfill } from "../policy/roster.ts";
+import type { Underfill, RosterSlot } from "../policy/roster.ts";
 import {
   INTEGRATION_REVIEW,
   isGitObjectId,
@@ -29,7 +29,6 @@ import {
 import type { refutedRating } from "./domain/severity.ts";
 import type {
   Finding,
-  RosterSlot,
   RoundCause,
   Severity,
   StepBack,
@@ -280,7 +279,7 @@ export const roundMoved = (
 export const reviewRulingSnapshot = (
   review: string,
   prior: FindingsValue[],
-  rows: readonly LedgerRecord[]
+  rows: readonly LedgerRecord<"ruling">[]
 ) =>
   JSON.stringify(
     prior.flatMap((value) =>

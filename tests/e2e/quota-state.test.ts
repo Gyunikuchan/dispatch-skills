@@ -9,6 +9,10 @@ import { describe, test } from "node:test";
 
 import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
+import type {
+  EmptyOutputKey,
+  QuotaKey,
+} from "../../skills/dispatch/scripts/lib/quota-record.ts";
 import {
   publishQuotaFailure,
   readEmptyOutputBreaker,
@@ -23,10 +27,6 @@ import {
   H,
   quotaSnapshot,
 } from "../../skills/dispatch/scripts/policy/quota.ts";
-import type {
-  EmptyOutputKey,
-  QuotaKey,
-} from "../../skills/dispatch/scripts/toolkit/types.ts";
 import { defined, flag, narrow, text, withFields } from "../helpers/guards.ts";
 
 const execute = async (

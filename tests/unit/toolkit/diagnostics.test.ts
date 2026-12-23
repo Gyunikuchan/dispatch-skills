@@ -56,6 +56,7 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   readReviews,
@@ -2830,14 +2831,14 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
   {
     const basic: Fold = {
       records: [
-        {
+        ledgerRow({
           seq: 1,
           key: "confirm",
           by: "user",
           kind: "confirm",
           at: isoTime(1),
           data: {},
-        },
+        }),
       ],
       lastSeq: 1,
     };
@@ -2849,30 +2850,30 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
 
     const fold: Fold = {
       records: [
-        {
+        ledgerRow({
           seq: 1,
           key: "confirm",
           by: "user",
           kind: "confirm",
           at: isoTime(2),
           data: {},
-        },
-        {
+        }),
+        ledgerRow({
           seq: 2,
           key: "writer",
           by: "tool",
           kind: "writer",
           at: isoTime(9),
           data: { phase: "launched" },
-        },
-        {
+        }),
+        ledgerRow({
           seq: 3,
           key: "approval",
           by: "user",
           kind: "approval",
           at: isoTime(10),
           data: {},
-        },
+        }),
       ],
       lastSeq: 3,
     };
@@ -3614,14 +3615,14 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       };
 
       const records: Fold["records"] = [
-        {
+        ledgerRow({
           seq: 1,
           by: "tool",
           kind: "note",
           key: "fix-review-lite:plan-a:1:1",
           at: new Date(1600).toISOString(),
           data: {},
-        },
+        }),
       ];
 
       const facts = sessionFacts(
@@ -3691,32 +3692,32 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
         createdAt: new Date(100).toISOString(),
       };
 
-      const ruling = {
+      const ruling = ledgerRow({
         seq: 1,
         key: "ruling",
         by: "orchestrator",
-        kind: "ruling" as const,
+        kind: "ruling",
         data: { subject: "review:plan-a:earlier-finding" },
         at: isoTime(1250),
-      };
+      });
 
-      const note = {
+      const note = ledgerRow({
         seq: 2,
         by: "tool",
-        kind: "note" as const,
+        kind: "note",
         key: "fix-review-lite:plan-a:2:1",
         at: isoTime(1500),
         data: {},
-      };
+      });
 
-      const unrelated = {
+      const unrelated = ledgerRow({
         seq: 3,
         by: "tool",
-        kind: "note" as const,
+        kind: "note",
         key: "unrelated",
         at: isoTime(1800),
         data: {},
-      };
+      });
 
       const late = { ...ruling, at: isoTime(2300) };
 
@@ -5729,9 +5730,7 @@ test("verification stage names a brief verifier capture and collects nothing whe
       const output = f.lines.join("\n");
 
       assert.equal(
-        foldLedger(f.session).records.filter(
-          (row) => row.data.phase === "verification-brief"
-        ).length,
+        rowsOf(foldLedger(f.session), "integrate", "verification-brief").length,
         1
       );
 

@@ -1,28 +1,69 @@
-// Quota record guards and size limits. Pure on purpose: `policy` imports it, under the same rule as `platform-registry.ts`.
+// Quota and breaker records, their guards and size limits. Pure on purpose: `policy` imports it, under the same rule as `platform-registry.ts`.
 
-import type {
-  FailureClass,
-  QuotaGeneration,
-  QuotaKey,
-  QuotaObservation,
-} from "../toolkit/types.ts";
+import type { SlotSkipClass } from "./failure-class.ts";
 import { isRecord } from "./json.ts";
+
+export interface QuotaKey {
+  platform: string;
+  model: string | null;
+  mode: string;
+}
+
+export interface QuotaGeneration {
+  schemaVersion: 2;
+  key: QuotaKey;
+  generation: string;
+}
+
+export type QuotaObservation = QuotaGeneration & {
+  bucket: number;
+  observedAt: number;
+};
+
+// SECTION: Empty-output breaker
+
+export interface EmptyOutputKey {
+  platform: string;
+  model: string | null;
+}
+
+export interface EmptyOutputRecord {
+  schemaVersion: 2;
+  kind: "empty-output-failure" | "empty-output-reset";
+  platform: string;
+  model: string | null;
+  seq: number;
+  observedAt: number;
+}
+
+// SECTION: Dead-CLI breaker
+
+export interface DeadCliKey {
+  platform: string;
+  slot: string;
+}
+
+export type DeadCliEntry =
+  | {
+      kind: "round-failure";
+      review: string;
+      round: number;
+      cls: SlotSkipClass;
+    }
+  | {
+      kind: "round-reset";
+      review?: string;
+      round?: number;
+      reason: "settled" | "reprobe";
+    };
+
+export type DeadCliRecord = DeadCliKey &
+  DeadCliEntry & { schemaVersion: 2; seq: number; observedAt: number };
+
+// SECTION: Guards
 
 export const GENERATION_LIMIT = 8192;
 export const RECORD_LIMIT = 4096;
-
-/** The classes that send a slot to its reserve after two rounds: it returns nothing, has no launchable binary or model, or stays silent until its window ends. `auth` stays out so a slot recovers once its login works. */
-export const SLOT_SKIP_CLASSES = [
-  "empty-output",
-  "not-found",
-  "model-not-found",
-  "timeout",
-] as const satisfies readonly FailureClass[];
-
-export type SlotSkipClass = (typeof SLOT_SKIP_CLASSES)[number];
-
-export const isSlotSkipClass = (value: unknown): value is SlotSkipClass =>
-  SLOT_SKIP_CLASSES.some((cls) => cls === value);
 
 const bounded = (value: unknown, limit: number) => {
   try {

@@ -110,7 +110,7 @@ describe("sync conflict in integration", { concurrency: true }, () => {
 
       const resynced = defined(rows(r, "synced").at(-1), "second sync").data;
 
-      assert.deepEqual([resynced["from"], resynced["to"]], [to, later]);
+      assert.deepEqual([resynced.from, resynced.to], [to, later]);
       assert.deepEqual(parentsOf(r, integrationHead(r)).slice(2), [later]);
 
       await checked(r);
@@ -171,7 +171,7 @@ describe("sync conflict in integration", { concurrency: true }, () => {
             resolveInIntegration(r, { "src/file.ts": "resolved\n" });
             refused(await deliver(r), "sync-conflict");
             assert.deepEqual(
-              rows(r, "sync-conflict").map((row) => row.data["paths"]),
+              rows(r, "sync-conflict").map((row) => row.data.paths),
               [["keep.txt", "src/file.ts"], ["keep.txt"]]
             );
             resolveInIntegration(r, { "keep.txt": "resolved\n" });
@@ -198,7 +198,7 @@ describe("sync conflict in integration", { concurrency: true }, () => {
             "modify-delete": ["src/file.ts"],
           }[mode];
 
-          assert.deepEqual(synced.data["resolved"], expected);
+          assert.deepEqual(synced.data.resolved, expected);
 
           if (mode.endsWith("-edit")) {
             assert.equal(
@@ -239,7 +239,7 @@ describe("sync conflict in integration", { concurrency: true }, () => {
             refused(await deliver(r), "checks-required");
             assert.equal(integrationHead(r), merged);
             assert.equal(
-              defined(rows(r, "synced")[0], "synced").data["merge"],
+              defined(rows(r, "synced")[0], "synced").data.merge,
               merged
             );
           }
@@ -300,7 +300,7 @@ describe("sync conflict in integration", { concurrency: true }, () => {
 
           assert.deepEqual(callerState(r), caller);
           assert.equal(
-            defined(rows(r, "synced").at(-1), "synced").data["from"],
+            defined(rows(r, "synced").at(-1), "synced").data.from,
             start
           );
         } finally {

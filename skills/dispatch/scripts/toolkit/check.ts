@@ -10,13 +10,14 @@ import { statePath } from "../lib/session-paths.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { strictEvidence } from "./evidence.ts";
-import { headTree, testedTree } from "./git.ts";
+import { treeOf, testedTree } from "./git.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { ensureIntegration } from "./integration.ts";
 import { appendRecords, withLedger, foldLedger } from "./ledger.ts";
-import { present, textValue } from "./narrow.ts";
+import { present } from "./narrow.ts";
 import { refuse, summaryWithItems, ToolError } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
+import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 
 // cmd.exe must receive the plan command without Node's argument quoting.
@@ -42,27 +43,13 @@ const evidenceIndexFile = (session: string) =>
 /** The tree and session-relative evidence path of each command's latest run, sorted by command; a command whose latest run failed, ran dirty or changed the tree has no entry, so only a run that can prove a pass is indexed. */
 const evidenceIndex = (fold: Fold) =>
   Object.fromEntries(
-    [
-      ...new Set(
-        fold.records.flatMap((row) =>
-          row.kind === "evidence" ? [textValue(row.data["command"])] : []
-        )
-      ),
-    ]
+    [...new Set(rowsOf(fold, "evidence").map((row) => row.data.command))]
       .toSorted((left, right) => (left < right ? -1 : 1))
       .flatMap((command) => {
         const row = strictEvidence(fold, command);
 
         return row
-          ? [
-              [
-                command,
-                {
-                  tree: textValue(row.data["tree"]),
-                  path: textValue(row.data["path"]),
-                },
-              ] as const,
-            ]
+          ? [[command, { tree: row.data.tree, path: row.data.path }] as const]
           : [];
       })
   );
@@ -132,12 +119,12 @@ const reusablePass = (
 ) => {
   const row = strictEvidence(fold, command);
 
-  if (row?.data["tree"] !== tree) {
+  if (row?.data.tree !== tree) {
     return null;
   }
 
   try {
-    const relative = textValue(row.data["path"]);
+    const relative = row.data.path;
     const file = path.resolve(session, relative);
 
     const evidence: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
@@ -175,7 +162,7 @@ interface CommandOutcome {
 const runCommand = async (env: RunEnv, state: RunState, command: string) => {
   const { session, deps, cwd, runId } = env;
   const before = await testedTree(deps, session, cwd);
-  const clean = before === (await headTree(deps, cwd));
+  const clean = before === (await treeOf(deps, cwd));
 
   const reuse =
     env.reuseFrom && clean
@@ -373,7 +360,7 @@ export const checkRun = async (ctx: HandlerContext) => {
   // A dirty start gives every command evidence that `dirty` rejects, so the run refuses before it spends the time.
   if (
     (await testedTree(deps, session, integration.path)) !==
-    (await headTree(deps, integration.path))
+    (await treeOf(deps, integration.path))
   ) {
     refuse(
       "integration-dirty",

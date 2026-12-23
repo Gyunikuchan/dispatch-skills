@@ -17,11 +17,16 @@ import { repositoryReader, sessionRegularFile } from "./contained-path.ts";
 import { resolveIncrement } from "./domain/design.ts";
 import { HTTPS_LINK, isEvidencePath } from "./domain/relative-path.ts";
 import { openingSeq } from "./integration-state.ts";
-import { present, strings } from "./narrow.ts";
+import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { assertVerificationClosure, isPhase, latest } from "./records.ts";
+import { assertVerificationClosure, latest, rowsOf } from "./records.ts";
 import type { Fold, RecordInput } from "./records.ts";
 import { cycleFiles, cycleRel } from "./verification-layout.ts";
+
+type VerificationInput = Extract<
+  RecordInput,
+  { kind: "integrate"; data: { phase: "verification" } }
+>;
 
 const refuseRecord = (message: string): never => {
   throw new ToolError(1, "invalid-record", message);
@@ -58,9 +63,9 @@ export const verifiedReqScope = (
   }
 
   const unapplied = `increment ${increment} REQ scope not applied: `;
-  const designPath = latest(fold, "bind")?.data["design"];
+  const designPath = latest(fold, "bind")?.data.design;
 
-  if (typeof designPath !== "string" || designPath === "") {
+  if (designPath === undefined) {
     return { warning: `${unapplied}the session binds no design` };
   }
 
@@ -121,10 +126,10 @@ const specIdentity = (
   const read = readSpec(readManifest(session).repositoryRoot, spec);
 
   if (read === null) {
-    const bound = latest(fold, "bind")?.data["spec"];
+    const bound = latest(fold, "bind")?.data.spec;
 
     return refuseRecord(
-      `data.spec ${spec} cannot be read; ${isNonBlank(bound) ? `the bound spec is ${bound}` : "no spec is bound"}`
+      `data.spec ${spec} cannot be read; ${bound === undefined ? "no spec is bound" : `the bound spec is ${bound}`}`
     );
   }
 
@@ -245,31 +250,29 @@ export const claimDocument = (
 /** Existence of the named paths, then the parsed claims and corrections files. */
 const readVerificationFiles = (
   session: string,
-  data: RecordInput["data"],
+  data: VerificationInput["data"],
   cycle: number
 ) => {
-  const { report, corrections } = data;
+  const { report, corrections, claims: claimPaths = [] } = data;
 
-  if (typeof report === "string") {
+  if (report !== undefined) {
     checkReference(session, "data.report", report);
   }
 
-  for (const field of ["reports", "artifacts"]) {
-    for (const [index, entry] of strings(data, field).entries()) {
+  for (const field of ["reports", "artifacts"] as const) {
+    for (const [index, entry] of (data[field] ?? []).entries()) {
       checkReference(session, `data.${field}.${index}`, entry);
     }
   }
-
-  const claimPaths = strings(data, "claims");
 
   const claimFiles = claimPaths.map((relative, index) =>
     sessionFile(session, `data.claims.${index}`, relative)
   );
 
   const correctionsFile =
-    typeof corrections === "string"
-      ? sessionFile(session, "data.corrections", corrections)
-      : undefined;
+    corrections === undefined
+      ? undefined
+      : sessionFile(session, "data.corrections", corrections);
 
   const gaps: string[] = [];
 
@@ -286,7 +289,7 @@ const readVerificationFiles = (
   );
 
   const correctionsDocument =
-    typeof corrections === "string" && correctionsFile !== undefined
+    corrections !== undefined && correctionsFile !== undefined
       ? claimDocument(
           session,
           "corrections",
@@ -309,7 +312,7 @@ const readVerificationFiles = (
 const recordReports = (
   session: string,
   cycle: number,
-  data: RecordInput["data"]
+  data: VerificationInput["data"]
 ) => {
   const folder = cycleRel(cycle);
 
@@ -318,7 +321,7 @@ const recordReports = (
       ...cycleFiles(path.join(session, folder), "report")
         .map((name) => `${folder}/${name}`)
         .filter((file) => sessionRegularFile(session, file) !== undefined),
-      ...strings(data, "reports"),
+      ...(data.reports ?? []),
     ]),
   ];
 };
@@ -348,18 +351,17 @@ const appendedFields = (
 /** The latest earlier verification record of the same target and spec that is not no-op; an integration record also lies after the opening, like the current-proof predicate reads it. */
 export const verificationCarrySource = (
   fold: Fold,
-  { target, spec }: { target?: unknown; spec?: unknown }
+  { target, spec }: Pick<VerificationInput["data"], "target" | "spec">
 ) => {
   const other = target === "other";
   const opening = openingSeq(fold);
 
-  return fold.records.findLast(
+  return rowsOf(fold, "integrate", "verification").findLast(
     (row) =>
-      isPhase(row, "integrate", "verification") &&
-      (row.data["target"] === "other") === other &&
+      (row.data.target === "other") === other &&
       (other || row.seq > opening) &&
-      row.data["spec"] === spec &&
-      row.data["outcome"] !== "no-op"
+      row.data.spec === spec &&
+      row.data.outcome !== "no-op"
   );
 };
 
@@ -367,7 +369,7 @@ export const verificationCarrySource = (
 const carryAndMerge = (
   session: string,
   fold: Fold,
-  data: RecordInput["data"],
+  data: VerificationInput["data"],
   { documents, correctionsDocument }: ReturnType<typeof readVerificationFiles>,
   { cycle, named, open }: { cycle: number; named: boolean; open: string[] }
 ) => {
@@ -375,12 +377,7 @@ const carryAndMerge = (
 
   const scope = carries ? verifiedReqScope(session, fold) : {};
 
-  const source = carries
-    ? verificationCarrySource(fold, {
-        target: data["target"],
-        spec: data["spec"],
-      })
-    : undefined;
+  const source = carries ? verificationCarrySource(fold, data) : undefined;
 
   const carried = source
     ? storedTable(source.data)
@@ -406,10 +403,9 @@ const carryAndMerge = (
 export const prepareVerification = (
   session: string,
   fold: Fold,
-  record: RecordInput
+  { data }: VerificationInput
 ) => {
-  const { data } = record;
-  const cycle = Number(data["cycle"]);
+  const { cycle, open, spec } = data;
 
   const { documents, correctionsDocument } = readVerificationFiles(
     session,
@@ -418,9 +414,8 @@ export const prepareVerification = (
   );
 
   const named = documents.length > 0 || correctionsDocument !== undefined;
-  const open = strings(data, "open");
 
-  if (data["outcome"] === "no-op" && named) {
+  if (data.outcome === "no-op" && named) {
     refuseRecord("no-op names no claims file and holds no rows");
   }
 
@@ -465,17 +460,15 @@ export const prepareVerification = (
     );
   }
 
-  const { spec } = data;
-
   const identity: SpecIdentity =
-    typeof spec === "string"
-      ? specIdentity(session, fold, spec, scoped)
-      : { notes: [] };
+    spec === undefined
+      ? { notes: [] }
+      : specIdentity(session, fold, spec, scoped);
 
   const gaps = identity.gaps ?? [];
   const derived = deriveOutcome(scopedOpen, named, scoped.rows, gaps);
 
-  if (data["outcome"] !== undefined && data["outcome"] !== derived) {
+  if (data.outcome !== undefined && data.outcome !== derived) {
     refuseRecord(
       `data.outcome is invalid; expected "${derived}" (derived from the open issues, the claim grades and the REQ gaps)`
     );

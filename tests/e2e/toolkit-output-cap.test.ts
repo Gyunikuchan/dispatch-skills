@@ -7,6 +7,7 @@ import { describe, test } from "node:test";
 
 import { stripGeneratedMarkers } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { rowsOf } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,
   listOf,
@@ -55,15 +56,15 @@ describe("summary byte cap", () => {
         defined(results[1]).output.path
       );
 
-      const { records: rows } = foldLedger(f.session);
+      const notes = rowsOf(foldLedger(f.session), "note");
 
       assert.deepEqual(
         results.map(
           (r) =>
-            rows.find(
+            notes.find(
               (row) =>
                 row.seq === narrow(r.value, withFields({ seq: numeric })).seq
-            )?.data?.["text"]
+            )?.data.text
         ),
         ["first", "second"]
       );

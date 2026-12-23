@@ -10,6 +10,10 @@ import {
   appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import {
+  isPhase,
+  rowsOf,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
 import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
 import {
@@ -43,21 +47,15 @@ const isMessage = withFields({ message: text });
 const submitStep = async (r: CheckRepo, hook?: CliDeps["hook"]) =>
   await r.run(["worktree", "land", "T1"], hook, { handler: submit });
 
-const records = (r: CheckRepo) =>
-  foldLedger(r.session).records.filter((record) => record.kind === "writer");
+const records = (r: CheckRepo) => rowsOf(foldLedger(r.session), "writer");
+
+const launchRows = (r: CheckRepo) =>
+  rowsOf(foldLedger(r.session), "writer", "launched");
 
 const launchPath = (r: CheckRepo) =>
   path.resolve(
     r.session,
-    narrow(
-      defined(
-        records(r).findLast((record) => record.data.phase === "launched")?.data[
-          "path"
-        ],
-        "launched writer path"
-      ),
-      text
-    )
+    defined(launchRows(r).at(-1), "launched writer").data.path
   );
 
 const crash = (point: string) => (at: string) => {
@@ -123,10 +121,7 @@ describe("writer worktrees on the Git model", () => {
     assert.equal(launchPath(r), cwd);
     assert.equal(records(r).length, 2);
     assert.equal(
-      narrow(
-        defined(records(r)[1]?.data["base"], "second launch base"),
-        withFields({ commit: text })
-      ).commit,
+      defined(launchRows(r)[1], "second launch").data.base.commit,
       base
     );
     assert.equal(
@@ -219,18 +214,16 @@ describe("writer worktrees on the Git model", () => {
     assert.equal(adopted.exit, 0);
     assert.equal(launchPath(r), predicted);
     assert.equal(
-      records(r).filter(
-        (record) => record.data["path"] === ".state/worktrees/T1-2"
+      launchRows(r).filter(
+        (record) => record.data.path === ".state/worktrees/T1-2"
       ).length,
       1
     );
-    assert.equal(
-      narrow(
-        defined(records(r).at(-1)?.data["base"], "adopted base"),
-        withFields({ commit: text })
-      ).commit,
-      head
-    );
+
+    const last = defined(records(r).at(-1), "adopted writer record");
+
+    assert.ok(isPhase(last, "writer", "launched"));
+    assert.equal(last.data.base.commit, head);
   });
 });
 
@@ -542,10 +535,11 @@ describe("toolkit writer worktrees with a brief", () => {
 
     assert.equal(recovered.exit, 0, JSON.stringify(recovered));
     assert.equal(await r.gitOut(["rev-parse", "HEAD"], cwd), committed);
-    assert.equal(
-      defined(records(r).at(-1), "recovered writer record").data["candidate"],
-      committed
-    );
+
+    const last = defined(records(r).at(-1), "recovered writer record");
+
+    assert.ok(isPhase(last, "writer", "finished"));
+    assert.equal(last.data.candidate, committed);
     assert.equal(
       fs.readFileSync(path.join(cwd, "src/file.ts"), "utf-8"),
       "later"
@@ -628,10 +622,7 @@ const utilityPlan = planSource.replace(
   "### T1 — File\n- Tier: utility\n"
 );
 
-const launchRows = (r: CheckRepo) =>
-  records(r).filter((record) => record.data.phase === "launched");
-
-const lastTier = (r: CheckRepo) => launchRows(r).at(-1)?.data["tier"];
+const lastTier = (r: CheckRepo) => launchRows(r).at(-1)?.data.tier;
 
 const created = withFields({ launch: numeric });
 

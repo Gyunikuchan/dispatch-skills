@@ -2,14 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { samePath } from "../lib/fs-ext.ts";
-import { isRecord } from "../lib/json.ts";
 import { SESSION_WORKTREES, statePath } from "../lib/session-paths.ts";
 import {
   gitOk,
   gitPaths,
   changedPaths,
   testedTree,
-  headTree,
+  treeOf,
   listWorktrees,
 } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
@@ -26,25 +25,32 @@ import type { LedgerTransaction } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { result, refuse, ToolError } from "./output.ts";
 import { loadPlan, ownedPaths, taskSection } from "./plan-view.ts";
-import type { Fold, LedgerRecord } from "./records.ts";
+import { isPhase, rowsOf } from "./records.ts";
+import type { Fold, LedgerRecord, PhaseOf } from "./records.ts";
+
+/** A stored `writer` record in phase `P`. */
+type WriterRow<P extends PhaseOf<"writer">> = Extract<
+  LedgerRecord,
+  { kind: "writer"; data: { phase: P } }
+>;
 
 interface Launch {
   launch: number;
-  record: LedgerRecord;
-  finished?: LedgerRecord;
-  abandoned?: LedgerRecord;
+  record: WriterRow<"launched">;
+  finished?: WriterRow<"finished">;
+  abandoned?: WriterRow<"abandoned">;
   superseded: boolean;
 }
 
 export const launches = (fold: Fold, task: string) => {
   const rows: Launch[] = [];
 
-  for (const record of fold.records) {
-    if (record.kind !== "writer" || record.data["task"] !== task) {
+  for (const record of rowsOf(fold, "writer")) {
+    if (record.data.task !== task) {
       continue;
     }
 
-    if (record.data.phase === "launched") {
+    if (isPhase(record, "writer", "launched")) {
       const previous = rows.at(-1);
 
       if (previous && !previous.finished && !previous.abandoned) {
@@ -53,13 +59,11 @@ export const launches = (fold: Fold, task: string) => {
 
       rows.push({ launch: rows.length + 1, record, superseded: false });
     } else {
-      const launch = rows.find((r) => r.launch === record.data["launch"]);
+      const launch = rows.find((r) => r.launch === record.data.launch);
 
-      if (launch && record.data.phase === "finished") {
+      if (launch && isPhase(record, "writer", "finished")) {
         launch.finished = record;
-      }
-
-      if (launch && record.data.phase === "abandoned") {
+      } else if (launch && isPhase(record, "writer", "abandoned")) {
         launch.abandoned = record;
       }
     }
@@ -77,7 +81,7 @@ export const effectiveTier = (
 ) =>
   textValue(
     flag ??
-      launches(fold, task).at(-1)?.record.data["tier"] ??
+      launches(fold, task).at(-1)?.record.data.tier ??
       planTier ??
       "coding"
   );
@@ -98,32 +102,15 @@ export const candidate = (fold: Fold, id: string) => {
   return launch;
 };
 
-/** The commit, task section and seq a writer launch recorded. */
-export const launchBase = (record: LedgerRecord) => {
-  const base: unknown = record.data["base"];
-
-  if (!isRecord(base)) {
-    throw new TypeError("Missing the writer launch base");
-  }
-
-  return base;
-};
-
 export const isStale = (
   fold: Fold,
-  launch: LedgerRecord,
+  { data: { base, task } }: WriterRow<"launched">,
   currentTaskSection: string
 ) =>
-  launchBase(launch)["taskSection"] !== currentTaskSection ||
-  fold.records.some((r) => {
-    if (r.kind !== "edit" || r.seq <= Number(launchBase(launch)["seq"])) {
-      return false;
-    }
-
-    const affects: unknown = r.data["affects"];
-
-    return Array.isArray(affects) && affects.includes(launch.data["task"]);
-  });
+  base.taskSection !== currentTaskSection ||
+  rowsOf(fold, "edit").some(
+    (r) => r.seq > base.seq && r.data.affects.includes(task)
+  );
 
 const open = (launch: Launch | undefined): launch is Launch =>
   !!launch && !launch.finished && !launch.abandoned && !launch.superseded;
@@ -133,14 +120,12 @@ export const completion = (fold: Fold, launch: Launch) => {
 
   return (
     finished &&
-    fold.records.findLast(
+    rowsOf(fold, "integrate", "done", "abandoned").findLast(
       (r) =>
-        r.kind === "integrate" &&
         r.seq > finished.seq &&
-        r.data["task"] === launch.record.data["task"] &&
+        r.data.task === launch.record.data.task &&
         (r.data.phase === "done" ||
-          (r.data.phase === "abandoned" &&
-            r.data["candidate"] === finished.data["candidate"]))
+          r.data.candidate === finished.data.candidate)
     )
   );
 };
@@ -179,17 +164,13 @@ export const writerStates = (
       } else if (finished) {
         state = "candidate-unintegrated";
       } else {
-        const observed = observe(
-          textValue(record.data["path"]),
-          task,
-          launch.launch
-        );
+        const observed = observe(record.data.path, task, launch.launch);
 
         if (!observed.exists) {
           state = "missing-worktree";
         } else if (
           observed.dirty ||
-          observed.head !== launchBase(record)["commit"]
+          observed.head !== record.data.base.commit
         ) {
           state = "ready-to-submit";
         } else {
@@ -201,9 +182,9 @@ export const writerStates = (
       return {
         task,
         state,
-        path: textValue(record.data["path"]),
+        path: record.data.path,
         launch: launch.launch,
-        ...(finished && { candidate: textValue(finished.data["candidate"]) }),
+        ...(finished && { candidate: finished.data.candidate }),
         ...(untouched && { untouched: true as const }),
         liveness: "unknown",
       };
@@ -212,13 +193,9 @@ export const writerStates = (
 
 /** Every writer launch of the session, task by task in first-launch order. */
 export const writerLaunches = (fold: Fold) =>
-  [
-    ...new Set(
-      fold.records
-        .filter((r) => r.kind === "writer")
-        .map((r) => textValue(r.data["task"]))
-    ),
-  ].flatMap((task) => launches(fold, task));
+  [...new Set(rowsOf(fold, "writer").map((r) => r.data.task))].flatMap((task) =>
+    launches(fold, task)
+  );
 
 /**
  * What makes the integration worktree terminal. `closed`: a `closed` record follows the opening. `source`: no launch is open, every finished launch has a `done` record or an `abandoned` record of its candidate, and a delivery landed, so the checkout is terminal once it holds this delivered source. Undefined: not terminal.
@@ -242,7 +219,7 @@ export const integrationTerminal = (
     return undefined;
   }
 
-  return { source: textValue(delivered.data["source"]) };
+  return { source: delivered.data.source };
 };
 
 export const terminalWorktrees = (
@@ -250,11 +227,11 @@ export const terminalWorktrees = (
   observed: Record<string, { head: string }>
 ) => {
   const all = writerLaunches(fold);
-  const paths = [...new Set(all.map((r) => textValue(r.record.data["path"])))];
+  const paths = [...new Set(all.map((r) => r.record.data.path))];
 
   const terminal = paths.filter((p) => {
     const launch = present(
-      all.findLast((r) => r.record.data["path"] === p),
+      all.findLast((r) => r.record.data.path === p),
       "the launch of a writer worktree"
     );
 
@@ -264,7 +241,7 @@ export const terminalWorktrees = (
   const integration = integrationRecord(fold);
 
   if (integration) {
-    const integrationPath = textValue(integration.data["path"]);
+    const integrationPath = integration.data.path;
     const settled = integrationTerminal(fold, all);
 
     if (
@@ -340,7 +317,7 @@ interface CreateInput {
   previous: Launch | undefined;
   withBrief: boolean;
   /** The tier that a new launch record stores; none leaves the plan in charge. */
-  tier: unknown;
+  tier: Launch["record"]["data"]["tier"];
   /** Whether `--tier` changes the effective tier of the open launch. */
   escalates: boolean;
 }
@@ -364,9 +341,9 @@ const supersede = async (input: CreateInput, previous: Launch) => {
     data: {
       phase: "launched",
       task: id,
-      path: textValue(previous.record.data["path"]),
+      path: previous.record.data.path,
       base: {
-        ...launchBase(previous.record),
+        ...previous.record.data.base,
         taskSection: section,
         seq: tx.fold.lastSeq,
       },
@@ -379,7 +356,7 @@ const supersede = async (input: CreateInput, previous: Launch) => {
 
 const relaunch = async (input: CreateInput, previous: Launch) => {
   const { ctx, id } = input;
-  const worktreePath = textValue(previous.record.data["path"]);
+  const worktreePath = previous.record.data.path;
   const cwd = path.resolve(ctx.session, worktreePath);
 
   if (!fs.existsSync(cwd)) {
@@ -388,7 +365,7 @@ const relaunch = async (input: CreateInput, previous: Launch) => {
 
   if (
     (await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"])) !==
-    launchBase(previous.record)["commit"]
+    previous.record.data.base.commit
   ) {
     refuse("submit-pending");
   }
@@ -405,7 +382,7 @@ const relaunch = async (input: CreateInput, previous: Launch) => {
 
 const reopen = async (input: CreateInput, previous: Launch) => {
   const { ctx, id, withBrief, escalates } = input;
-  const worktreePath = textValue(previous.record.data["path"]);
+  const worktreePath = previous.record.data.path;
   const cwd = path.resolve(ctx.session, worktreePath);
 
   if (fs.existsSync(cwd)) {
@@ -414,7 +391,7 @@ const reopen = async (input: CreateInput, previous: Launch) => {
       !withBrief ||
       !(await isRegisteredWorktree(ctx, cwd)) ||
       (await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"])) !==
-        launchBase(previous.record)["commit"]
+        previous.record.data.base.commit
     ) {
       refuse("writer-open");
     }
@@ -440,7 +417,7 @@ const reopen = async (input: CreateInput, previous: Launch) => {
     "add",
     "--detach",
     cwd,
-    textValue(launchBase(previous.record)["commit"]),
+    previous.record.data.base.commit,
   ]);
 
   return {
@@ -467,24 +444,16 @@ const launchFresh = async (
 
   if (
     (await isRegisteredWorktree(ctx, cwd)) &&
-    !tx.fold.records.some(
-      (r) => r.kind === "writer" && r.data["path"] === relative
-    )
+    !rowsOf(tx.fold, "writer", "launched").some((r) => r.data.path === relative)
   ) {
     base = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
 
-    for (const r of tx.fold.records) {
-      if (r.kind !== "integrate" || r.data.phase !== "done") {
-        continue;
-      }
-
-      const prerequisite = textValue(r.data["task"]);
+    for (const { data } of rowsOf(tx.fold, "integrate", "done")) {
+      const { task: prerequisite, commit } = data;
 
       if (!prerequisites.includes(prerequisite)) {
         continue;
       }
-
-      const commit = textValue(r.data["commit"]);
 
       if (
         // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
@@ -561,7 +530,7 @@ export const create = async (
         rows,
         previous,
         withBrief,
-        tier: flag ?? previous?.record.data["tier"],
+        tier: flag ?? previous?.record.data.tier,
         escalates:
           flag !== undefined && flag !== effectiveTier(tx.fold, id, planTier),
       };
@@ -619,12 +588,9 @@ export const submit = async (ctx: HandlerContext) => {
       refuse("no-open-launch");
     }
 
-    const cwd = path.resolve(
-      ctx.session,
-      textValue(launch.record.data["path"])
-    );
+    const cwd = path.resolve(ctx.session, launch.record.data.path);
 
-    const base = textValue(launchBase(launch.record)["commit"]);
+    const base = launch.record.data.base.commit;
     let head = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
 
     if (head === base) {
@@ -719,14 +685,14 @@ export const abandon = async (ctx: HandlerContext) => {
       refuse("no-open-launch");
     }
 
-    const worktreePath = textValue(launch.record.data["path"]);
+    const worktreePath = launch.record.data.path;
     const cwd = path.resolve(ctx.session, worktreePath);
     const head = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
 
     const tree = await testedTree(ctx.deps, ctx.session, cwd);
 
     const snapshot =
-      tree === (await headTree(ctx.deps, cwd))
+      tree === (await treeOf(ctx.deps, cwd))
         ? head
         : await gitOk(ctx.deps, cwd, [
             "commit-tree",
@@ -737,7 +703,7 @@ export const abandon = async (ctx: HandlerContext) => {
             `dispatch abandoned: ${id}`,
           ]);
 
-    if (snapshot !== launchBase(launch.record)["commit"]) {
+    if (snapshot !== launch.record.data.base.commit) {
       await gitOk(ctx.deps, cwd, [
         "update-ref",
         abandonedRef(ctx.manifest.safeSessionId, id, launch.launch),

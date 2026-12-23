@@ -7,10 +7,7 @@ import {
   isRecord,
   parseJson,
 } from "../../../skills/dispatch/scripts/lib/json.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
 import {
   defined,
@@ -73,9 +70,7 @@ const sharedPlan = (target: string) =>
   );
 
 const evidenceCommands = (r: Pick<CheckRepo, "session">) =>
-  rowsOf(r, "evidence").map((row) =>
-    narrow(defined(row.data["command"], "command"), text)
-  );
+  rowsOf(r, "evidence").map((row) => row.data.command);
 
 const indexFile = (r: Pick<CheckRepo, "session">) =>
   path.join(r.session, ".state/evidence/index.json");
@@ -84,13 +79,10 @@ const readIndex = (r: Pick<CheckRepo, "session">) =>
   narrow(parseJson(fs.readFileSync(indexFile(r), "utf-8")), isIndex);
 
 const evidencePath = (r: CheckRepo, command: string) =>
-  narrow(
-    defined(
-      rowsOf(r, "evidence").findLast((row) => row.data["command"] === command),
-      command
-    ).data["path"],
-    text
-  );
+  defined(
+    rowsOf(r, "evidence").findLast((row) => row.data.command === command),
+    command
+  ).data.path;
 
 const refuseIndexFile = (file: unknown) => {
   if (path.basename(String(file)) === "index.json") {
@@ -163,9 +155,7 @@ describe("check run on the Git model", () => {
       assert.deepEqual(evidenceCommands(r), [PASS, CONTRACT]);
 
       const opened = () =>
-        foldLedger(r.session).records.filter(
-          (row) => row.data.phase === "opened"
-        );
+        rowsOf(r, "integrate").filter((row) => row.data.phase === "opened");
 
       assert.equal(opened().length, 1);
 
@@ -184,9 +174,9 @@ describe("check run on the Git model", () => {
         "path",
         "tree",
       ]);
-      assert.equal(firstEvidence["tree"], head.stdout.trim());
-      assert.equal(firstEvidence["clean"], true);
-      assert.equal(firstEvidence["exit"], 0);
+      assert.equal(firstEvidence.tree, head.stdout.trim());
+      assert.equal(firstEvidence.clean, true);
+      assert.equal(firstEvidence.exit, 0);
 
       const rerun = await r.run(["check", "run"]);
 
@@ -201,7 +191,7 @@ describe("check run on the Git model", () => {
       assert.equal(ignored.output.ok, true);
       assert.equal(rowsOf(r, "evidence").length, 6);
       assert.equal(
-        defined(rowsOf(r, "evidence").at(-1), "row").data["clean"],
+        defined(rowsOf(r, "evidence").at(-1), "row").data.clean,
         true
       );
     } finally {
@@ -383,7 +373,7 @@ describe("check run on the Git model", () => {
       assert.deepEqual(narrow(run.value, isCheckRun).failed, [failing]);
       assert.deepEqual(evidenceCommands(r), [failing, CONTRACT]);
       assert.deepEqual(
-        rowsOf(r, "evidence").map((row) => row.data["exit"]),
+        rowsOf(r, "evidence").map((row) => row.data.exit),
         [7, 0]
       );
       assert.deepEqual(
@@ -411,8 +401,8 @@ describe("check run on the Git model", () => {
 
       const { data } = defined(rowsOf(r, "evidence")[0], "evidence");
 
-      assert.equal(data["exit"], 0);
-      assert.notEqual(data["before"], data["after"]);
+      assert.equal(data.exit, 0);
+      assert.notEqual(data.before, data.after);
       assert.equal(Object.hasOwn(readIndex(r), mutating), false);
     } finally {
       r.cleanup();
@@ -475,7 +465,7 @@ describe("check run on the Git model", () => {
 
       assert.equal(evidence.length, 4, JSON.stringify({ recovered, repeated }));
       assert.equal(new Set(evidence.map((row) => row.key)).size, 4);
-      assert.equal(new Set(evidence.map((row) => row.data["path"])).size, 4);
+      assert.equal(new Set(evidence.map((row) => row.data.path)).size, 4);
     } finally {
       r.cleanup();
     }

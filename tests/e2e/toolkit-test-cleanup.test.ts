@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { rowsOf } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined, narrow, text, withFields } from "../helpers/guards.ts";
 import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
@@ -84,16 +85,14 @@ test("an interrupted test cleanup commit with an overlong explicit reason record
     assert.equal(retried.output.ok, true, JSON.stringify(retried));
     assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head);
 
-    const recorded = foldLedger(r.session).records.filter(
-      (row) => row.data.phase === "test-cleanup"
-    );
+    const recorded = rowsOf(foldLedger(r.session), "integrate", "test-cleanup");
 
     assert.equal(recorded.length, 1);
 
     const { data } = defined(recorded[0], "cleanup record");
 
-    assert.equal(data["from"], before);
-    assert.equal(data["reason"], `remove step tests ${"x".repeat(67)}`);
+    assert.equal(data.from, before);
+    assert.equal(data.reason, `remove step tests ${"x".repeat(67)}`);
   } finally {
     r.cleanup();
   }

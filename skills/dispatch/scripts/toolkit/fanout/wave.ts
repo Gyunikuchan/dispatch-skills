@@ -1,8 +1,8 @@
 import fs from "node:fs";
 
 import { publishExclusive } from "../../lib/node-fs-ext.ts";
+import type { RosterSlot } from "../../policy/roster.ts";
 import { parseBlockedReply } from "../domain/blocker.ts";
-import type { RosterSlot } from "../domain/types.ts";
 import type { NativeFailure } from "../handler.ts";
 import {
   attemptOf,

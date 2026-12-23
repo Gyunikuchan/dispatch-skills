@@ -58,9 +58,9 @@ import {
 import type { ReviewBudget } from "./findings.ts";
 import { owedLite, owedLiteRound } from "./fix-review-lite.ts";
 import type { OwedRound } from "./fix-review-lite.ts";
-import { gitOk, headTree, testedTree } from "./git.ts";
+import { gitOk, treeOf, testedTree } from "./git.ts";
 import type { CliDeps, HandlerContext, SessionScope } from "./handler.ts";
-import { incrementStates, latestIncrement } from "./increments.ts";
+import { incrementStates } from "./increments.ts";
 import type { IncrementState } from "./increments.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import {
@@ -89,7 +89,7 @@ import {
   foldLedger,
   gate,
   levelGate,
-  selectedLevel,
+  recordedLevel,
 } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
@@ -100,7 +100,7 @@ import {
   pendingBriefWarnings,
   proofView,
 } from "./proof-view.ts";
-import { isPhase, latest, openEscalations } from "./records.ts";
+import { latest, openEscalations, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import { captureReviewTarget } from "./review-capture.ts";
 import {
@@ -133,13 +133,16 @@ interface Unavailable {
 }
 
 interface IntegrationView {
-  source: unknown;
+  source: string | null;
   to: null;
-  path: unknown;
-  branch: unknown;
+  path: string;
+  branch: string;
   head: string | null;
   state: string;
-  pendingConflict: unknown;
+  pendingConflict: Extract<
+    LedgerRecord<"integrate">["data"],
+    { phase: "conflict" }
+  > | null;
   undelivered: boolean;
   closed: boolean;
 }
@@ -299,12 +302,8 @@ const deriveStatusSections = async (
   const checkedWriters = new Map<string, StoredPathCheck>();
   let rejectedWriterReason: string | undefined;
 
-  for (const record of fold.records) {
-    if (record.kind !== "writer" || record.data.phase !== "launched") {
-      continue;
-    }
-
-    const relative = textValue(record.data["path"]);
+  for (const record of rowsOf(fold, "writer", "launched")) {
+    const { path: relative } = record.data;
 
     if (checkedWriters.has(relative)) {
       continue;
@@ -368,10 +367,7 @@ const deriveStatusSections = async (
   });
 
   if (opened) {
-    const checkedIntegration = inspectStoredPath(
-      session,
-      textValue(opened.data["path"])
-    );
+    const checkedIntegration = inspectStoredPath(session, opened.data.path);
 
     if (checkedIntegration.ok) {
       const { cwd, exists } = checkedIntegration;
@@ -383,26 +379,24 @@ const deriveStatusSections = async (
       const pending = pendingIntegration(fold);
 
       const conflict = pending
-        ? (fold.records.findLast(
-            (record) =>
-              isPhase(record, "integrate", "conflict") &&
-              record.seq > pending.seq
+        ? (rowsOf(fold, "integrate", "conflict").findLast(
+            (record) => record.seq > pending.seq
           )?.data ?? null)
         : null;
 
       const delivered = landedDelivery(fold)?.record;
 
       integration = {
-        source: delivered?.data["source"] ?? null,
+        source: delivered?.data.source ?? null,
         to: null,
-        path: opened.data["path"],
-        branch: opened.data["branch"],
+        path: opened.data.path,
+        branch: opened.data.branch,
         head,
         state: exists ? "present" : "missing",
         pendingConflict: conflict,
         undelivered:
           head !== null &&
-          head !== (delivered?.data["source"] ?? currentBase(fold)),
+          head !== (delivered?.data.source ?? currentBase(fold)),
         closed: integrationClosed(fold),
       };
 
@@ -413,7 +407,7 @@ const deriveStatusSections = async (
 
           try {
             tree = {
-              headTree: await headTree(deps, cwd),
+              headTree: await treeOf(deps, cwd),
               testedTree: await testedTree(deps, session, cwd),
             };
           } catch {
@@ -520,8 +514,9 @@ export const statusReport = async (
   policy: PhasePolicy | undefined,
   fold: Fold = foldLedger(session)
 ) => {
-  const level = textValue(selectedLevel(fold));
-  const bound = bindPaths(latest(fold, "bind")?.data ?? {});
+  const level = recordedLevel(fold);
+  const bind = latest(fold, "bind");
+  const bound = bindPaths(bind?.data ?? {});
   const { hashes: current, bytes } = currentSnapshot(repositoryRoot, bound);
   const opening = integrationRecord(fold);
   const late = opening && lateFixView(fold, opening.seq);
@@ -707,13 +702,13 @@ export const statusReport = async (
 
   // A crash between the `confirm` append and the stamp leaves the Status line without the quote.
   const confirm = latest(fold, "confirm");
-  const specPath = bound["spec"];
+  const specPath = bind?.data.spec;
 
   const warnings = [
     lite.warning,
-    typeof specPath === "string" &&
+    specPath !== undefined &&
       confirm?.quote !== undefined &&
-      confirm.data["spec"] === current.spec &&
+      confirm.data.spec === current.spec &&
       specStatusLine(bytes.spec ?? "")?.includes(
         specApproval(confirm.quote)
       ) !== true &&
@@ -738,9 +733,9 @@ export const statusReport = async (
     ...(openRepositoryChanges.length && { openRepositoryChanges }),
     testCleanup: cleanup
       ? {
-          from: cleanup.data["from"],
-          deleted: cleanup.data["deleted"],
-          merged: cleanup.data["merged"],
+          from: cleanup.data.from,
+          deleted: cleanup.data.deleted,
+          merged: cleanup.data.merged,
         }
       : null,
     ...(late && { lateFixes: { ...late.counts, fixes: late.fixes } }),
@@ -907,7 +902,12 @@ const incrementEntry = (
       action,
       ...(waits && { blockedBy: waits }),
       ...(state === "blocked" && {
-        reason: textValue(latestIncrement(fold, id)?.data["reason"]),
+        reason: present(
+          rowsOf(fold, "increment", "blocked").findLast(
+            (row) => row.data.increment === id
+          ),
+          "the blocked increment record"
+        ).data.reason,
       }),
     },
   ];
@@ -917,7 +917,7 @@ const incrementEntry = (
 const designResume = (
   ctx: SessionScope,
   fold: Fold,
-  bind: LedgerRecord
+  bind: LedgerRecord<"bind">
 ): DesignView => {
   const { manifest } = ctx;
   const { repositoryRoot } = manifest;
@@ -1035,10 +1035,8 @@ const completedDesign = async (
     "HEAD",
   ]);
 
-  const integrated = fold.records.some(
-    (row) =>
-      isPhase(row, "integrate", "final-integration") &&
-      row.data["head"] === head
+  const integrated = rowsOf(fold, "integrate", "final-integration").some(
+    (row) => row.data.head === head
   );
 
   if (!integrated) {
@@ -1103,7 +1101,7 @@ const readOptional = <T>(
 
 /** Unlike the delivery gate's `settled` (delivery-gates.ts), this asks only whether the orchestrator owes a ruling or, with `fixOwed`, a fix: an accepted finding at MUST or SHOULD waits until the target moves. */
 const awaitsAdjudication = (
-  rows: readonly LedgerRecord[],
+  rows: readonly LedgerRecord<"ruling">[],
   review: string,
   finding: { id: string } & Parameters<typeof currentSeverity>[0],
   fixOwed: boolean
@@ -1111,13 +1109,13 @@ const awaitsAdjudication = (
   const history = findingRulings(rows, review, finding.id);
   const ruling = history.at(-1);
 
-  if (!ruling || !textValue(ruling.data["rationale"] ?? "").trim()) {
+  if (!ruling) {
     return true;
   }
 
   return (
     fixOwed &&
-    ruling.data["ruling"] === "accepted" &&
+    ruling.data.ruling === "accepted" &&
     (finding.severity !== "CONSIDER" ||
       currentSeverity(finding, history) !== "CONSIDER")
   );
@@ -1258,13 +1256,14 @@ const designReview = (
 
     if (
       openEscalations(fold).some(({ data }) =>
-        textValue(data["id"]).startsWith(ceilingIdPrefix(review))
+        data.id.startsWith(ceilingIdPrefix(review))
       )
     ) {
       return designBlock("gate-blocked", "escalation-open");
     }
 
     const moved = metadata.target !== artifact;
+    const rulings = rowsOf(fold, "ruling");
 
     if (!findings) {
       if (moved) {
@@ -1281,12 +1280,7 @@ const designReview = (
     const unruled = rounds.findLast(
       (entry) =>
         entry.findings?.findings.some((finding) =>
-          awaitsAdjudication(
-            fold.records,
-            review,
-            finding,
-            entry === last && !moved
-          )
+          awaitsAdjudication(rulings, review, finding, entry === last && !moved)
         ) === true
     );
 
@@ -1303,8 +1297,7 @@ const designReview = (
 
     const accepted = findings.findings.some(
       ({ id }) =>
-        findingRulings(fold.records, review, id).at(-1)?.data["ruling"] ===
-        "accepted"
+        findingRulings(rulings, review, id).at(-1)?.data.ruling === "accepted"
     );
 
     return moved &&
@@ -1348,9 +1341,7 @@ const taskPhaseReason = (
     return undefined;
   }
 
-  const conflictTask = isRecord(integration.pendingConflict)
-    ? textValue(integration.pendingConflict["task"])
-    : "";
+  const conflictTask = integration.pendingConflict?.task;
 
   for (const task of plan.tasks) {
     if (conflictTask === task.id) {
@@ -1407,18 +1398,17 @@ const syncHasConflict = async (
   ctx: SessionScope,
   fold: Fold,
   started: LedgerRecord,
-  opened: LedgerRecord
+  opened: NonNullable<ReturnType<typeof integrationRecord>>
 ) => {
   if (
-    fold.records.some(
-      (row) =>
-        row.seq > started.seq && isPhase(row, "integrate", "sync-conflict")
+    rowsOf(fold, "integrate", "sync-conflict").some(
+      (row) => row.seq > started.seq
     )
   ) {
     return true;
   }
 
-  const cwd = path.resolve(ctx.session, textValue(opened.data["path"]));
+  const cwd = path.resolve(ctx.session, opened.data.path);
 
   if (!fs.existsSync(cwd)) {
     return false;
@@ -1509,10 +1499,8 @@ export const resumeStatus = async (ctx: SessionScope) => {
 
       if (boundPlanPath(fold) === undefined) {
         if (
-          bind !== undefined &&
           manifest.increment === undefined &&
-          typeof bind.data["design"] === "string" &&
-          bind.data["design"] !== ""
+          bind?.data.design !== undefined
         ) {
           const { reason, ...rest } = await completedDesign(
             ctx,
@@ -1601,7 +1589,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
     const synced = syncedRecords(fold).length > 0;
 
     // A write that an earlier base produced is stale after a sync; its checks and review come first.
-    if (write && !(synced && write.data["from"] !== currentBase(fold))) {
+    if (write && !(synced && write.data.from !== currentBase(fold))) {
       return result("delivery-pending");
     }
 
@@ -1631,7 +1619,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
       return result("state-unreadable");
     }
 
-    const cwd = path.resolve(session, textValue(opened.data["path"]));
+    const cwd = path.resolve(session, opened.data.path);
 
     if (await hasCleanupCheckpoint(fold, deps, cwd, head)) {
       cleanup = "checkpoint";
@@ -1843,7 +1831,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
         return value && metadata ? [{ value, metadata, pointer }] : [];
       });
 
-    const rulingRows = reviewRulings(fold.records, REVIEW);
+    const rulingRows = reviewRulings(rowsOf(fold, "ruling"), REVIEW);
 
     // A finalized round's rulings do not move it; only an open round restarts on a ruling change.
     const moved =

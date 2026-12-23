@@ -3,7 +3,7 @@ import { checkRun } from "./check.ts";
 import type { HandlerContext, HandlerResult } from "./handler.ts";
 import { integrate } from "./integrate.ts";
 import { foldLedger } from "./ledger.ts";
-import { present, strings, textValue } from "./narrow.ts";
+import { present, strings } from "./narrow.ts";
 import { inStep, stepPrefix, summaryWithItems, ToolError } from "./output.ts";
 import { loadPlan, ownedPaths } from "./plan-view.ts";
 import { completion, launches, submit } from "./writers.ts";
@@ -110,9 +110,7 @@ const landTask = async (
   const ended = completion(fold, launch);
 
   if (ended?.data.phase === "abandoned") {
-    const candidate = textValue(
-      present(launch.finished, "the finished launch").data["candidate"]
-    );
+    const { candidate } = ended.data;
 
     return {
       failure: {
@@ -147,7 +145,7 @@ const landTask = async (
     fold = foldLedger(ctx.session);
   }
 
-  const done = present(completion(fold, launch), "the integrate done record");
+  const done = completion(fold, launch)?.data;
 
   return {
     landed: {
@@ -157,7 +155,10 @@ const landTask = async (
         submit: needsSubmit ? "done" : "skipped",
         integrate: ended === undefined ? "done" : "skipped",
       },
-      commit: textValue(done.data["commit"]),
+      commit: present(
+        done?.phase === "done" ? done.commit : undefined,
+        "the integrate done record"
+      ),
     },
   };
 };

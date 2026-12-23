@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import {
-  H,
-  deadCliBreakerOpen,
-  emptyOutputBreakerOpen,
-  quotaSnapshot,
-} from "../../../skills/dispatch/scripts/policy/quota.ts";
 import type {
   DeadCliRecord,
   EmptyOutputRecord,
   QuotaGeneration,
   QuotaKey,
   QuotaObservation,
-} from "../../../skills/dispatch/scripts/toolkit/types.ts";
+} from "../../../skills/dispatch/scripts/lib/quota-record.ts";
+import {
+  H,
+  deadCliBreakerOpen,
+  emptyOutputBreakerOpen,
+  quotaSnapshot,
+} from "../../../skills/dispatch/scripts/policy/quota.ts";
 import { defined } from "../../helpers/guards.ts";
 
 // SECTION: Quota cooldown eligibility

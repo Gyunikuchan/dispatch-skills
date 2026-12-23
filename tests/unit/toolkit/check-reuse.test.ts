@@ -50,15 +50,10 @@ const sc1State = async (r: CheckRepo) => {
 const evidenceFile = (r: CheckRepo, command: string) =>
   path.join(
     r.session,
-    narrow(
-      defined(
-        rowsOf(r, "evidence").findLast(
-          (row) => row.data["command"] === command
-        ),
-        command
-      ).data["path"],
-      text
-    )
+    defined(
+      rowsOf(r, "evidence").findLast((row) => row.data.command === command),
+      command
+    ).data.path
   );
 
 const readEvidence = (file: string) => {

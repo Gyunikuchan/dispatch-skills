@@ -52,12 +52,11 @@ import {
   syncedRecords,
 } from "./integration-state.ts";
 import { foldLedger, withLedger } from "./ledger.ts";
-import { stringList, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
 import { artifactSections } from "./prompts.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
-import { isPhase, latest } from "./records.ts";
+import { latest, rowsOf } from "./records.ts";
 import { worktreeSnapshot } from "./review-capture.ts";
 import {
   acceptedFixes,
@@ -154,15 +153,12 @@ export interface OwedLiteResult {
 
 /** The bound plan, else the bound design, as an absolute path with its review kind; undefined when the latest bind names neither. */
 const boundArtifact = (session: string, fold: Fold) => {
-  const bound = latest(fold, "bind")?.data;
-  const plan = bound?.["plan"];
-  const design = bound?.["design"];
-  const planned = typeof plan === "string" && plan !== "";
-  const target = planned ? plan : design;
+  const { plan, design } = latest(fold, "bind")?.data ?? {};
+  const target = plan ?? design;
 
-  if (typeof target === "string" && target !== "") {
+  if (target !== undefined) {
     return {
-      kind: planned ? "plan" : "design",
+      kind: plan === undefined ? "design" : "plan",
       artifact: path.resolve(readManifest(session).repositoryRoot, target),
     } as const;
   }
@@ -200,11 +196,9 @@ const liteNoteClears = (
   const key = liteNoteKey(review, round, last);
 
   const note =
-    last > 0
-      ? fold.records.find((row) => row.kind === "note" && row.key === key)
-      : undefined;
+    last > 0 ? rowsOf(fold, "note").find((row) => row.key === key) : undefined;
 
-  const parsed = note ? parseLiteNote(note.data["text"]) : null;
+  const parsed = note ? parseLiteNote(note.data.text) : null;
 
   return (
     parsed?.hash === current &&
@@ -269,19 +263,14 @@ export const owedLiteRound = (session: string, fold: Fold): OwedRoundResult => {
 // SECTION: code lite debt
 
 /** One recorded fix commit: its reason, and the review findings it names; a plain fix names none. */
-const fixOf = (row: LedgerRecord) => {
-  const fix: unknown = row.data["reviewFix"];
-
-  return {
-    commit: textValue(row.data["commit"]),
-    reason: textValue(row.data["reason"]),
-    plain: fix === undefined,
-    findings:
-      isRecord(fix) && Array.isArray(fix["findings"])
-        ? stringList(fix["findings"])
-        : [],
-  };
-};
+const fixOf = ({
+  data: { commit, reason, reviewFix },
+}: Extract<LedgerRecord<"integrate">, { data: { phase: "fix" } }>) => ({
+  commit,
+  reason,
+  plain: reviewFix === undefined,
+  findings: reviewFix?.findings ?? [],
+});
 
 type Fix = ReturnType<typeof fixOf>;
 
@@ -289,11 +278,10 @@ type Fix = ReturnType<typeof fixOf>;
 const codeFixes = (fold: Fold, reviewedSeq: number) => {
   const firstSync = syncedRecords(fold)[0]?.seq ?? Number.POSITIVE_INFINITY;
 
-  return fold.records
+  return rowsOf(fold, "integrate", "fix")
     .filter(
       (row) =>
         row.seq > Math.max(openingSeq(fold), reviewedSeq) &&
-        isPhase(row, "integrate", "fix") &&
         !(row.seq > firstSync && isSyncRepair(row))
     )
     .map((row) => fixOf(row));
@@ -688,23 +676,22 @@ const oneLine = (text: string) => safeText(text.replaceAll(/[\r\n]+/gu, " "));
 
 /** The issues of one verification cycle whose latest ruling accepts them, with its rationale. */
 const acceptedIssues = (fold: Fold, cycle: number) => {
-  const latestRulings = new Map<string, LedgerRecord>();
+  const latestRulings = new Map<string, LedgerRecord<"ruling">>();
 
-  for (const row of fold.records) {
-    const subject: unknown = row.data["subject"];
+  for (const row of rowsOf(fold, "ruling")) {
+    const { subject } = row.data;
 
     if (
       row.seq > openingSeq(fold) &&
-      row.kind === "ruling" &&
       Number(VERIFICATION_SUBJECT.parse(subject)?.["cycle"]) === cycle
     ) {
-      latestRulings.set(textValue(subject), row);
+      latestRulings.set(subject, row);
     }
   }
 
   return [...latestRulings].flatMap(([subject, row]) =>
-    row.data["ruling"] === "accepted"
-      ? [`- ${subject}: ${oneLine(textValue(row.data["rationale"]))}`]
+    row.data.ruling === "accepted"
+      ? [`- ${subject}: ${oneLine(row.data.rationale)}`]
       : []
   );
 };
@@ -845,12 +832,8 @@ const syncCollector = (
 ): LiteCollector<{ merge: string }, { [key: string]: never }> => {
   const prefix = syncReviewKeyPrefix(owed.merge);
 
-  const repairs = fold.records
-    .filter(
-      (row) =>
-        isPhase(row, "integrate", "fix") &&
-        owed.repairs.includes(textValue(row.data["commit"]))
-    )
+  const repairs = rowsOf(fold, "integrate", "fix")
+    .filter((row) => owed.repairs.includes(row.data.commit))
     .map((row) => fixOf(row));
 
   return {

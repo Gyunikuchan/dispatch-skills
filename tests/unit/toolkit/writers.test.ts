@@ -55,7 +55,8 @@ const observe = () => seenAs();
 
 describe("writer records", () => {
   it("detects task edits after the launch boundary only", () => {
-    assert.equal(isStale(fold(launch), launch, "changed"), true);
+    const { record } = defined(launches(fold(launch), "T1")[0]);
+    assert.equal(isStale(fold(launch), record, "changed"), true);
 
     for (const [seq, affects, expected] of [
       [3, ["T1"], true],
@@ -66,7 +67,7 @@ describe("writer records", () => {
       assert.equal(
         isStale(
           fold(row(seq, "edit", { affects: [...affects] }), launch),
-          launch,
+          record,
           "section"
         ),
         expected

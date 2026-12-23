@@ -32,7 +32,10 @@ import {
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  latest,
+  rowsOf,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { isRelativeLinkTarget } from "../../../skills/dispatch/scripts/toolkit/template-blocks.ts";
 import {
   anything,
@@ -534,7 +537,7 @@ describe("writer brief", () => {
       assert.equal(note.kind, "note");
       assert.equal(note.by, "tool");
       assert.equal(
-        note.data["text"],
+        note.data.text,
         `Broke stale lock from pid 99 on ${f.deps.host}`
       );
     } finally {
@@ -4426,9 +4429,7 @@ const seedVerification = async (
   );
 
 const briefRecords = (f: Fixture) =>
-  foldLedger(f.session).records.filter(
-    (row) => row.data.phase === "verification-brief"
-  );
+  rowsOf(foldLedger(f.session), "integrate", "verification-brief");
 
 test("brief record: the cycle value renders the cycle directory, the claims path and the cycle in every identifier", async () => {
   const f = sessionFixture({ memory: true });
@@ -4577,7 +4578,7 @@ test("brief record: a ledger write failure after the brief write keeps the brief
     assert.equal(retry.exit, 0, retry.out.summary);
 
     assert.deepEqual(
-      briefRecords(f).map((row) => [row.key, row.data["briefs"]]),
+      briefRecords(f).map((row) => [row.key, row.data.briefs]),
       [["verification-brief:2:verifier-2.md", [".state/briefs/verifier-2.md"]]]
     );
   } finally {
@@ -5805,7 +5806,7 @@ test("verifier values: an omitted value comes from the open integration and the 
     assert.ok(brief.includes(INTEGRATION_BASE), brief);
     assert.ok(brief.includes(BOUND_SPEC), brief);
     assert.ok(brief.includes(slash(path.join(f.session, "verification", "1"))));
-    assert.equal(briefRecords(f).at(-1)?.data["cycle"], 1);
+    assert.equal(briefRecords(f).at(-1)?.data.cycle, 1);
 
     const given = await runDefaultedVerifier(f, {
       base: "d".repeat(40),
@@ -5815,7 +5816,7 @@ test("verifier values: an omitted value comes from the open integration and the 
     const givenBrief = fs.readFileSync(defined(given.value).briefPath, "utf-8");
     assert.ok(givenBrief.includes("d".repeat(40)));
     assert.equal(givenBrief.includes(INTEGRATION_BASE), false);
-    assert.equal(briefRecords(f).at(-1)?.data["cycle"], 4);
+    assert.equal(briefRecords(f).at(-1)?.data.cycle, 4);
   } finally {
     f.cleanup();
   }
@@ -5833,7 +5834,7 @@ test("verifier values: a call with no input renders on the session defaults and 
     const brief = fs.readFileSync(defined(bare.value).briefPath, "utf-8");
     assert.ok(brief.includes(BOUND_SPEC), brief);
     assert.doesNotMatch(brief, /Constraints:/u);
-    assert.equal(briefRecords(f).at(-1)?.data["cycle"], 1);
+    assert.equal(briefRecords(f).at(-1)?.data.cycle, 1);
   } finally {
     f.cleanup();
   }
@@ -5850,7 +5851,7 @@ test("verifier values: the default cycle follows the latest recorded cycle and a
       assert.equal(run.exit, 0, run.out.summary);
       assert.deepEqual(defined(run.value).warnings, [NO_CREDIT]);
 
-      return briefRecords(f).at(-1)?.data["cycle"];
+      return briefRecords(f).at(-1)?.data.cycle;
     };
 
     assert.equal(await cycleOf(), 1);
@@ -5919,7 +5920,7 @@ test("verifier flags render the same brief as the JSON values, and flags beside 
     ]);
 
     assert.equal(all.exit, 0, all.out.summary);
-    assert.equal(briefRecords(f).at(-1)?.data["cycle"], 4);
+    assert.equal(briefRecords(f).at(-1)?.data.cycle, 4);
     assert.ok(
       fs
         .readFileSync(defined(all.value).briefPath, "utf-8")

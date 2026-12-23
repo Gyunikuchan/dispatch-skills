@@ -8,6 +8,7 @@ import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
 import { artifactHash } from "../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../skills/dispatch/scripts/toolkit/output.ts";
+import { rowsOf } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,
   flag,
@@ -235,13 +236,8 @@ test("one caller commit through public entry preserves standalone review", async
 
     await tool(["check", "run"]);
 
-    const toolEvidence = foldLedger(session).records.filter(
-      (record) => record.kind === "evidence"
-    );
-
-    const commands = toolEvidence.map((record) =>
-      narrow(defined(record.data["command"]), text)
-    );
+    const toolEvidence = rowsOf(foldLedger(session), "evidence");
+    const commands = toolEvidence.map((record) => record.data.command);
 
     // The land check step and the plan-wide run each record the same two commands, and the review criterion adds none.
     assert.equal(commands.length, 4);
@@ -256,7 +252,7 @@ test("one caller commit through public entry preserves standalone review", async
     const proofFile = path.join(f.dir, "proof.json");
 
     const openedRecord = defined(
-      foldLedger(session).records.find((r) => r.data.phase === "opened"),
+      rowsOf(foldLedger(session), "integrate", "opened")[0],
       "opened integrate record"
     );
 
@@ -269,7 +265,7 @@ test("one caller commit through public entry preserves standalone review", async
           phase: "verification",
           cycle: 1,
           outcome: "no-op",
-          head: defined(openedRecord.data["base"], "opened base"),
+          head: openedRecord.data.base,
           reason: "fixture",
           open: [],
         },

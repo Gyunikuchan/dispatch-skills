@@ -10,7 +10,7 @@ import { stableValue } from "./domain/stable-value.ts";
 import { skipsToolEvidence } from "./domain/types.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import { ToolError } from "./output.ts";
-import { isKind } from "./records.ts";
+import { latest } from "./records.ts";
 import type { Fold } from "./records.ts";
 
 type CheckEvidenceClass =
@@ -33,13 +33,7 @@ export interface InspectPaths {
 }
 
 /** The plan path of the latest `bind` record; undefined when it names none. */
-export const boundPlanPath = (fold: Fold) => {
-  const plan = fold.records.findLast((row) => isKind(row, "bind"))?.data[
-    "plan"
-  ];
-
-  return typeof plan === "string" && plan !== "" ? plan : undefined;
-};
+export const boundPlanPath = (fold: Fold) => latest(fold, "bind")?.data.plan;
 
 const UNBOUND = "No bound plan";
 

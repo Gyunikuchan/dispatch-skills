@@ -19,6 +19,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
+import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   anything,
   defined,
@@ -722,11 +723,8 @@ describe("unified payload input reader and handlers", () => {
 
       assert.equal(inlineFix.ok, true);
       assert.equal(
-        narrow(
-          foldLedger(f.session).records.findLast((r) => r.data.phase === "fix")
-            ?.data["reviewFix"],
-          withFields({ review: text })
-        ).review,
+        rowsOf(foldLedger(f.session), "integrate", "fix").at(-1)?.data.reviewFix
+          ?.review,
         "code-integration"
       );
 
@@ -739,9 +737,8 @@ describe("unified payload input reader and handlers", () => {
 
       assert.equal(stdinCleanup.ok, true);
       assert.equal(
-        foldLedger(f.session).records.findLast(
-          (r) => r.data.phase === "test-cleanup"
-        )?.data["deleted"],
+        rowsOf(foldLedger(f.session), "integrate", "test-cleanup").at(-1)?.data
+          .deleted,
         1
       );
 
@@ -860,9 +857,8 @@ describe("unified payload input reader and handlers", () => {
 
         assert.equal(done.ok, true, label);
         assert.equal(
-          foldLedger(f.session).records.findLast(
-            (r) => r.data.phase === "test-cleanup"
-          )?.data["reason"],
+          rowsOf(foldLedger(f.session), "integrate", "test-cleanup").at(-1)
+            ?.data.reason,
           expected,
           label
         );
@@ -1328,8 +1324,7 @@ describe("CLI payload forms", () => {
 
       const fixFile = f.artifact("fix.json", reviewFix);
 
-      const fixes = () =>
-        foldLedger(f.session).records.filter((row) => row.data.phase === "fix");
+      const fixes = () => rowsOf(foldLedger(f.session), "integrate", "fix");
 
       for (const [form, args, stdin] of payloadForms(
         "review-fix",
@@ -1348,10 +1343,7 @@ describe("CLI payload forms", () => {
         assert.equal(committed.exit, 0, `${form}: ${committed.output.summary}`);
         assert.equal(fixes().length, before + 1, form);
         assert.equal(
-          narrow(
-            fixes().at(-1)?.data["reviewFix"],
-            withFields({ review: text })
-          ).review,
+          fixes().at(-1)?.data.reviewFix?.review,
           "code-integration",
           form
         );

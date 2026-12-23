@@ -52,7 +52,7 @@ const readLedgerLevel = (session: string, requested: unknown) => {
     const fold = foldLedger(session);
 
     return {
-      recorded: latest(fold, "level")?.data["level"],
+      recorded: latest(fold, "level")?.data.level,
       ledger: { status: "ok" },
       fold,
     } as const;

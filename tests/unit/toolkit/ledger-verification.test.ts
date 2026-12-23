@@ -30,6 +30,11 @@ import {
   appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import {
+  isKind,
+  latest,
+  rowsOf,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined, narrow, refusal } from "../../helpers/guards.ts";
 import { patchManifest, sessionFixture } from "./helpers/session.ts";
 
@@ -134,9 +139,7 @@ const append = async (f: Fixture, data: JsonObject = {}) =>
   await appendRecords(f.session, verification(data), f.deps);
 
 const verifications = (f: Fixture) =>
-  foldLedger(f.session).records.filter(
-    (row) => row.kind === "integrate" && row.data.phase === "verification"
-  );
+  rowsOf(foldLedger(f.session), "integrate", "verification");
 
 const lastRecord = (f: Fixture) => defined(verifications(f).at(-1));
 
@@ -220,10 +223,8 @@ test("row contract accepts each grade and stores the record cycle", async () => 
       evidence: [],
       source: ["docs/a.md"],
     });
-    assert.deepEqual(data["limits"], [
-      { cycle: 1, text: "no browser available" },
-    ]);
-    assert.deepEqual(data["claims"], ["verification/1/claims.json"]);
+    assert.deepEqual(data.limits, [{ cycle: 1, text: "no browser available" }]);
+    assert.deepEqual(data.claims, ["verification/1/claims.json"]);
   });
 });
 
@@ -429,7 +430,7 @@ test("continuation run: a later claims file keeps observed over tested, let a no
       ),
       ["A1:observed", "A2:inspected", "A3:observed", "A4:failed"]
     );
-    assert.equal(lastRecord(f).data["outcome"], "partial");
+    assert.equal(lastRecord(f).data.outcome, "partial");
     assert.deepEqual(result.warnings, [
       "row A1 keeps its observed grade over a later tested report",
     ]);
@@ -651,8 +652,8 @@ test("an append lists every report of its cycle folder in run order, then each e
     });
 
     const { data } = lastRecord(f);
-    assert.equal(data["report"], "verification/1/report.txt");
-    assert.deepEqual(data["reports"], [
+    assert.equal(data.report, "verification/1/report.txt");
+    assert.deepEqual(data.reports, [
       "verification/1/report.txt",
       "verification/1/report-2.txt",
       "verification/1/report-10.txt",
@@ -672,7 +673,7 @@ test("a no-op record stores no reports although its cycle folder holds one", asy
     });
 
     const { data } = lastRecord(f);
-    assert.equal(data["outcome"], "no-op");
+    assert.equal(data.outcome, "no-op");
     assert.equal(Object.hasOwn(data, "reports"), false);
   });
 });
@@ -721,8 +722,8 @@ test("session path accepts HTTPS links and source citations without a file read"
     });
 
     const { data } = lastRecord(f);
-    assert.equal(data["report"], "https://example.test/report.txt");
-    assert.deepEqual(data["artifacts"], [
+    assert.equal(data.report, "https://example.test/report.txt");
+    assert.deepEqual(data.artifacts, [
       "https://example.test/a.png",
       "verification/1/login.png",
     ]);
@@ -760,9 +761,9 @@ test("a cycle stores the rows of three claims files in one table", async () => {
     });
 
     const { data } = lastRecord(f);
-    assert.equal(data["outcome"], "proved");
-    assert.equal(data["report"], "verification/3/part-1/report.txt");
-    assert.deepEqual(data["artifacts"], [
+    assert.equal(data.outcome, "proved");
+    assert.equal(data.report, "verification/3/part-1/report.txt");
+    assert.deepEqual(data.artifacts, [
       "verification/3/part-2/report.txt",
       "verification/3/part-3/report.txt",
     ]);
@@ -805,7 +806,7 @@ test("carried table keeps earlier rows with their cycle and replaces by id", asy
       rows.map(({ id, grade, cycle }) => `${id}:${grade}:${cycle}`),
       ["C1:tested:2", "C4:not proved:1", "C9:inspected:2"]
     );
-    assert.deepEqual(data["limits"], [
+    assert.deepEqual(data.limits, [
       { cycle: 1, text: "no browser available" },
       { cycle: 2, text: "no browser available" },
       { cycle: 2, text: "no database" },
@@ -849,14 +850,14 @@ test("carried table applies a corrections file and warns on an unmatched retire"
     assert.deepEqual(result.warnings, ["retire id C99 matches no row"]);
 
     const { data } = lastRecord(f);
-    assert.equal(data["outcome"], "partial");
+    assert.equal(data.outcome, "partial");
     assert.deepEqual(
       storedTable(data).rows.map(
         ({ id, grade, cycle }) => `${id}:${grade}:${cycle}`
       ),
       ["C1:not proved:2", "C4:not proved:1", "C10:not proved:2"]
     );
-    assert.deepEqual(data["limits"], [{ cycle: 2, text: "declined re-check" }]);
+    assert.deepEqual(data.limits, [{ cycle: 2, text: "declined re-check" }]);
   });
 });
 
@@ -871,8 +872,8 @@ test("carried table skips no-op records and records of another target", async ()
       claims: undefined,
       report: undefined,
     });
-    assert.equal(lastRecord(f).data["rows"], undefined);
-    assert.equal(lastRecord(f).data["limits"], undefined);
+    assert.equal(lastRecord(f).data.rows, undefined);
+    assert.equal(lastRecord(f).data.limits, undefined);
 
     put(f, "verification/3/claims.json", claims(SAMPLE.notProved));
     await append(f, {
@@ -903,7 +904,7 @@ test("carried table skips no-op records and records of another target", async ()
       claims: [],
       report: undefined,
     });
-    assert.equal(lastRecord(f).data["rows"], undefined);
+    assert.equal(lastRecord(f).data.rows, undefined);
   });
 });
 
@@ -950,7 +951,7 @@ test("carried table stores empty rows for an empty file or full retirement", asy
   await withFixture(async (f) => {
     put(f, "verification/1/claims.json", claims());
     await append(f);
-    assert.deepEqual(lastRecord(f).data["rows"], []);
+    assert.deepEqual(lastRecord(f).data.rows, []);
 
     put(f, "verification/2/claims.json", claims(SAMPLE.notProved));
     await append(f, { cycle: 2, claims: ["verification/2/claims.json"] });
@@ -962,9 +963,9 @@ test("carried table stores empty rows for an empty file or full retirement", asy
       corrections: "verification/3/corrections.json",
       report: "verification/3/corrections.json",
     });
-    assert.deepEqual(lastRecord(f).data["rows"], []);
-    assert.deepEqual(lastRecord(f).data["retired"], ["C4"]);
-    assert.equal(lastRecord(f).data["outcome"], "partial");
+    assert.deepEqual(lastRecord(f).data.rows, []);
+    assert.deepEqual(lastRecord(f).data.retired, ["C4"]);
+    assert.equal(lastRecord(f).data.outcome, "partial");
   });
 });
 
@@ -1106,7 +1107,7 @@ test("derived outcome accepts the derived value and refuses the others", async (
 
         if (outcome === derived) {
           await append(f, input);
-          assert.equal(lastRecord(f).data["outcome"], derived, label);
+          assert.equal(lastRecord(f).data.outcome, derived, label);
         } else if (outcome === "no-op" && file !== undefined) {
           await refused(
             f,
@@ -1270,9 +1271,9 @@ const specFields = (f: Fixture) => {
   const { data } = lastRecord(f);
 
   return {
-    spec: data["spec"],
-    specHash: data["specHash"],
-    gaps: data["gaps"],
+    spec: data.spec,
+    specHash: data.specHash,
+    gaps: data.gaps,
   };
 };
 
@@ -1420,7 +1421,7 @@ test("spec identity stores the hash and no gaps or table for a no-op record", as
       specHash: artifactHash("spec", specSource(3)),
       gaps: undefined,
     });
-    assert.equal(lastRecord(f).data["rows"], undefined);
+    assert.equal(lastRecord(f).data.rows, undefined);
   });
 });
 
@@ -1485,7 +1486,7 @@ test("spec identity dedupes an exact retry although the stored record holds the 
     const retry = await append(f, { spec: SPEC_PATH });
 
     assert.deepEqual(retry, { seq: first.seq, deduped: true });
-    assert.deepEqual(lastRecord(f).data["gaps"], ["REQ-2", "REQ-3"]);
+    assert.deepEqual(lastRecord(f).data.gaps, ["REQ-2", "REQ-3"]);
     assert.equal(verifications(f).length, 1);
   });
 });
@@ -1505,7 +1506,7 @@ const storedGaps = async (f: Fixture, reqs: string[]) => {
   );
   await append(f, { spec: SPEC_PATH });
 
-  return lastRecord(f).data["gaps"];
+  return lastRecord(f).data.gaps;
 };
 
 test("REQ gaps match whole identifiers only", async () => {
@@ -1544,8 +1545,8 @@ test("REQ gaps are warned with the derived outcome and never refuse the append",
     );
 
     assert.deepEqual(await warned(f, { spec: SPEC_PATH }), ["REQ gaps: REQ-3"]);
-    assert.equal(lastRecord(f).data["outcome"], "partial");
-    assert.deepEqual(lastRecord(f).data["gaps"], ["REQ-3"]);
+    assert.equal(lastRecord(f).data.outcome, "partial");
+    assert.deepEqual(lastRecord(f).data.gaps, ["REQ-3"]);
   });
 });
 
@@ -1568,7 +1569,7 @@ test("REQ gaps close with a not proved corrections row", async () => {
       }),
       undefined
     );
-    assert.deepEqual(lastRecord(f).data["gaps"], []);
+    assert.deepEqual(lastRecord(f).data.gaps, []);
   });
 });
 
@@ -1586,8 +1587,8 @@ test("REQ gaps close with observed rows and keep the proved outcome", async () =
       )
     );
     await append(f, { spec: SPEC_PATH, outcome: "proved" });
-    assert.deepEqual(lastRecord(f).data["gaps"], []);
-    assert.equal(lastRecord(f).data["outcome"], "proved");
+    assert.deepEqual(lastRecord(f).data.gaps, []);
+    assert.equal(lastRecord(f).data.outcome, "proved");
   });
 });
 
@@ -1602,7 +1603,7 @@ test("REQ gaps count a carried row of an earlier cycle and read the placeholder 
     put(f, "verification/2/claims.json", claims(claim("A3", "REQ-3")));
 
     await append(f, { spec: SPEC_PATH });
-    assert.deepEqual(lastRecord(f).data["gaps"], ["REQ-3"]);
+    assert.deepEqual(lastRecord(f).data.gaps, ["REQ-3"]);
 
     // A placeholder: partial, one open issue, the spec and no file.
     await append(f, {
@@ -1612,7 +1613,7 @@ test("REQ gaps count a carried row of an earlier cycle and read the placeholder 
       claims: undefined,
       spec: SPEC_PATH,
     });
-    assert.deepEqual(lastRecord(f).data["gaps"], ["REQ-3"]);
+    assert.deepEqual(lastRecord(f).data.gaps, ["REQ-3"]);
     assert.equal(storedTable(lastRecord(f).data).rows.length, 2);
 
     await append(f, {
@@ -1620,7 +1621,7 @@ test("REQ gaps count a carried row of an earlier cycle and read the placeholder 
       spec: SPEC_PATH,
       claims: ["verification/2/claims.json"],
     });
-    assert.deepEqual(lastRecord(f).data["gaps"], []);
+    assert.deepEqual(lastRecord(f).data.gaps, []);
     assert.equal(storedTable(lastRecord(f).data).rows.length, 3);
   });
 });
@@ -1917,7 +1918,7 @@ test("derived outcome is stored when the record omits it and an identical retry 
 
       const input = { ...data, outcome: undefined };
       const first = await append(f, input);
-      assert.equal(lastRecord(f).data["outcome"], derived, label);
+      assert.equal(lastRecord(f).data.outcome, derived, label);
 
       const retry = await append(f, input);
       assert.deepEqual(retry, { seq: first.seq, deduped: true }, label);
@@ -1952,7 +1953,7 @@ test("concern contract stores concerns with the record cycle in file order", asy
     });
     await append(f);
 
-    assert.deepEqual(lastRecord(f).data["concerns"], [
+    assert.deepEqual(lastRecord(f).data.concerns, [
       { ...CONCERN, cycle: 1 },
       { ...second, cycle: 1 },
     ]);
@@ -1962,10 +1963,8 @@ test("concern contract stores concerns with the record cycle in file order", asy
     put(f, "verification/1/claims.json", { concerns: [CONCERN] });
     await append(f);
 
-    assert.deepEqual(lastRecord(f).data["rows"], []);
-    assert.deepEqual(lastRecord(f).data["concerns"], [
-      { ...CONCERN, cycle: 1 },
-    ]);
+    assert.deepEqual(lastRecord(f).data.rows, []);
+    assert.deepEqual(lastRecord(f).data.concerns, [{ ...CONCERN, cycle: 1 }]);
   });
 });
 
@@ -2053,7 +2052,7 @@ test("concern carry keeps earlier concerns unchanged before the record's own", a
       await warned(f, { cycle: 2, claims: ["verification/2/claims.json"] }),
       undefined
     );
-    assert.deepEqual(lastRecord(f).data["concerns"], [
+    assert.deepEqual(lastRecord(f).data.concerns, [
       { ...CONCERN, cycle: 1 },
       { ...CONCERN, cycle: 2, questions: "the cycle 2 question" },
     ]);
@@ -2065,7 +2064,7 @@ test("concern carry keeps earlier concerns unchanged before the record's own", a
       target: "other",
       claims: ["verification/3/claims.json"],
     });
-    assert.equal(lastRecord(f).data["concerns"], undefined);
+    assert.equal(lastRecord(f).data.concerns, undefined);
   });
 });
 
@@ -2211,7 +2210,7 @@ test("concern ruling with a value outside the rulings refuses at append; a store
 
     const fold = foldLedger(f.session);
     assert.equal(fold.lastSeq, before + 1);
-    assert.equal(fold.records.at(-1)?.data["ruling"], "accept");
+    assert.equal(latest(fold, "ruling")?.data.ruling, "accept");
   });
 });
 
@@ -2305,7 +2304,7 @@ test("covers validation stores full object IDs as given and reads an empty list 
       covers: [FIX_A, long],
     });
 
-    assert.deepEqual(lastRecord(f).data["covers"], [FIX_A, long]);
+    assert.deepEqual(lastRecord(f).data.covers, [FIX_A, long]);
     assert.deepEqual(result.warnings, [
       `covers ${FIX_A} in cycle 1 matches no late fix`,
       `covers ${long} in cycle 1 matches no late fix`,
@@ -2316,7 +2315,7 @@ test("covers validation stores full object IDs as given and reads an empty list 
     put(f, "verification/1/claims.json", { rows: [SAMPLE.tested] });
     const result = await append(f, { outcome: "proved", covers: [] });
 
-    assert.deepEqual(lastRecord(f).data["covers"], []);
+    assert.deepEqual(lastRecord(f).data.covers, []);
     assert.equal(result.warnings, undefined);
   });
 });
@@ -2586,8 +2585,8 @@ test("REQ gaps keep tested rows partial until a later cycle names the REQ", asyn
       'expected "partial"'
     );
     assert.deepEqual(await warned(f, { spec: SPEC_PATH }), ["REQ gaps: REQ-3"]);
-    assert.equal(lastRecord(f).data["outcome"], "partial");
-    assert.deepEqual(lastRecord(f).data["gaps"], ["REQ-3"]);
+    assert.equal(lastRecord(f).data.outcome, "partial");
+    assert.deepEqual(lastRecord(f).data.gaps, ["REQ-3"]);
 
     put(f, "verification/2/claims.json", claims(tested("A3", "REQ-3")));
     assert.equal(
@@ -2599,8 +2598,8 @@ test("REQ gaps keep tested rows partial until a later cycle names the REQ", asyn
       }),
       undefined
     );
-    assert.equal(lastRecord(f).data["outcome"], "proved");
-    assert.deepEqual(lastRecord(f).data["gaps"], []);
+    assert.equal(lastRecord(f).data.outcome, "proved");
+    assert.deepEqual(lastRecord(f).data.gaps, []);
   });
 });
 
@@ -2620,7 +2619,7 @@ test("a retired claim stays retired across later cycles", async () => {
       };
     };
 
-    const retired = () => lastRecord(f).data["retired"];
+    const retired = () => lastRecord(f).data.retired;
 
     put(f, "verification/1/claims.json", observed("A1", "A2", "A3"));
     await append(f, { outcome: "proved" });
@@ -2661,7 +2660,7 @@ test("a retired claim stays retired across later cycles", async () => {
       }),
       ["row A3 is retired; its row is dropped"]
     );
-    assert.equal(lastRecord(f).data["outcome"], "proved");
+    assert.equal(lastRecord(f).data.outcome, "proved");
     assert.deepEqual(retired(), ["A3"]);
   });
 });
@@ -2794,8 +2793,8 @@ test("increment scope: an out-of-increment not proved row keeps the verification
     );
 
     assert.equal(await warned(f, PROVED), undefined);
-    assert.equal(lastRecord(f).data["outcome"], "proved");
-    assert.deepEqual(lastRecord(f).data["gaps"], []);
+    assert.equal(lastRecord(f).data.outcome, "proved");
+    assert.deepEqual(lastRecord(f).data.gaps, []);
     assert.deepEqual(
       storedRows(f).map(({ id, grade }) => `${id}:${grade}`),
       ["A1:observed", "A2:observed", "A3:not proved"]
@@ -2814,7 +2813,7 @@ test("increment scope: a standalone session derives partial from the same rows",
 
     await refused(f, PROVED, "invalid-record", 'expected "partial"');
     assert.equal(await warned(f, { spec: SPEC_PATH }), undefined);
-    assert.equal(lastRecord(f).data["outcome"], "partial");
+    assert.equal(lastRecord(f).data.outcome, "partial");
   });
 });
 
@@ -2828,7 +2827,7 @@ test("increment scope: an inspected in-scope row still derives partial", async (
     );
 
     assert.equal(await warned(f, { spec: SPEC_PATH }), undefined);
-    assert.equal(lastRecord(f).data["outcome"], "partial");
+    assert.equal(lastRecord(f).data.outcome, "partial");
   });
 });
 
@@ -2845,7 +2844,7 @@ test("increment scope: an out-of-increment REQ without a row raises no gap and a
     );
 
     assert.equal(await warned(f, PROVED), undefined);
-    assert.deepEqual(lastRecord(f).data["gaps"], []);
+    assert.deepEqual(lastRecord(f).data.gaps, []);
     assert.deepEqual(
       storedRows(f).map(({ id }) => id),
       ["A1", "A2"]
@@ -2865,8 +2864,8 @@ test("increment scope: an issue that only out-of-increment rows name leaves the 
     const warnings = await warned(f, { ...PROVED, open: ["1:V1"] });
     assert.equal(warnings?.length, 1);
     assert.match(warnings?.[0] ?? "", /1:V1/u);
-    assert.equal(lastRecord(f).data["outcome"], "proved");
-    assert.deepEqual(lastRecord(f).data["open"], []);
+    assert.equal(lastRecord(f).data.outcome, "proved");
+    assert.deepEqual(lastRecord(f).data.open, []);
 
     // An exact retry dedupes against the scoped stored copy.
     const before = foldLedger(f.session).lastSeq;
@@ -2891,8 +2890,8 @@ test("increment scope: an issue that no row names or an in-scope row names stays
       'expected "partial"'
     );
     await warned(f, { spec: SPEC_PATH, open: ["1:V1", "1:V2"] });
-    assert.equal(lastRecord(f).data["outcome"], "partial");
-    assert.deepEqual(lastRecord(f).data["open"], ["1:V2"]);
+    assert.equal(lastRecord(f).data.outcome, "partial");
+    assert.deepEqual(lastRecord(f).data.open, ["1:V2"]);
   });
 });
 
@@ -2909,7 +2908,7 @@ test("increment scope: an unreadable bound design falls back to every spec REQ w
     assert.deepEqual(await warned(f, { spec: SPEC_PATH }), [
       `increment I02 REQ scope not applied: bound design ${DESIGN_PATH} is missing or unreadable`,
     ]);
-    assert.equal(lastRecord(f).data["outcome"], "partial");
+    assert.equal(lastRecord(f).data.outcome, "partial");
   });
 });
 
@@ -2925,7 +2924,7 @@ test("increment scope: an increment that resolves no REQ falls back to every spe
     assert.deepEqual(await warned(f, { spec: SPEC_PATH }), [
       `increment I03 REQ scope not applied: ${DESIGN_PATH} has no REQ in its Approach or Scope line`,
     ]);
-    assert.equal(lastRecord(f).data["outcome"], "partial");
+    assert.equal(lastRecord(f).data.outcome, "partial");
   });
 });
 
@@ -2984,7 +2983,9 @@ test("verification-recheck and helper-cleanup append with their own fields and n
     assert.equal(cleanup.warnings, undefined);
 
     assert.deepEqual(
-      foldLedger(f.session).records.map(({ data }) => data.phase),
+      foldLedger(f.session).records.map((row) =>
+        isKind(row, "integrate") ? row.data.phase : row.kind
+      ),
       ["verification-recheck", "helper-cleanup"]
     );
   });
