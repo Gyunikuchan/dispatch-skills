@@ -19,11 +19,11 @@ const decode = (data: string) =>
 
 const digestOf = (value: ReviewFix) => `sha256:${sha256(sortedJson(value))}`;
 
-/** The header text of `why`: whitespace collapses and the text clips to 85 characters. */
 const headerReason = (why: string) =>
   why
     .replaceAll(/\s+/gu, " ")
     .slice(0, 85)
+    // The clip can split a surrogate pair.
     .replace(/[\uD800-\uDBFF]$/u, "")
     .trimEnd();
 
@@ -131,7 +131,6 @@ export const parseFixCommit = (message: string): FixCommit | undefined => {
   };
 };
 
-/** Whether `commit` is this session's fix for `why`. */
 export const isFixFor = (
   commit: FixCommit | undefined,
   session: string,

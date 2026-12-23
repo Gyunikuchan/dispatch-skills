@@ -27,15 +27,16 @@ import type { Fold } from "./records.ts";
 // cmd.exe must receive the plan command without Node's argument quoting.
 const runShell = async (deps: CliDeps, command: string, cwd: string) =>
   await (hostOsOf(deps) === "win32"
-    ? deps.run(["cmd.exe", "/d", "/s", "/c", command], { cwd, verbatim: true })
+    ? deps.run(["cmd.exe", "/d", "/s", "/c", command], {
+        cwd,
+        windowsVerbatimArguments: true,
+      })
     : deps.run(["sh", "-c", command], { cwd }));
 
 const toRelPath = (base: string, target: string) =>
   toPosixPath(path.relative(base, target));
 
 // SECTION: Evidence layout
-// The check run stores its evidence here.
-
 const CHECK_EVIDENCE = "evidence";
 
 const checkEvidenceDir = (session: string) =>
@@ -348,10 +349,10 @@ export const checkRun = async (ctx: HandlerContext) => {
     return checkRunResult(state);
   }
 
-  const integration = await openIntegration(ctx);
+  const cwd = await openIntegration(ctx);
 
   // A dirty start gives every command evidence that `dirty` rejects, so the run refuses before it spends the time.
-  if (!isCleanTree(await currentTree(deps, session, integration.path))) {
+  if (!isCleanTree(await currentTree(deps, session, cwd))) {
     refuse(
       "integration-dirty",
       "check run refused: the integration checkout holds uncommitted work; commit or discard it, then rerun"
@@ -361,7 +362,7 @@ export const checkRun = async (ctx: HandlerContext) => {
   const env: RunEnv = {
     session,
     deps,
-    cwd: integration.path,
+    cwd,
     runId: crypto.randomUUID(),
     reuseFrom: values["no-reuse"] === true ? undefined : fold,
   };

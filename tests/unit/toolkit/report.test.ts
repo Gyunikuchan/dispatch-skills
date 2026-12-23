@@ -1780,10 +1780,20 @@ for (const roundKind of [
 
         // A reviewed commit that Git pruned proves no review, and the report still renders.
         const git = f.deps.run;
-        f.deps.run = async (argv, options) =>
-          argv[1] === "merge-base"
-            ? { exit: 128, stdout: "", stderr: "fatal: Not a valid commit" }
+        f.deps.run = async (argv, options) => {
+          if (argv[1] === "merge-base") {
+            return {
+              exit: 128,
+              stdout: "",
+              stderr: "fatal: Not a valid commit",
+            };
+          }
+
+          return argv[1] === "rev-parse" && argv.includes("--verify")
+            ? { exit: 1, stdout: "", stderr: "" }
             : await git(argv, options);
+        };
+
         assert.equal(await status(), "not verified");
       }
     } finally {

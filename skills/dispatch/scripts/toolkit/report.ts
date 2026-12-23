@@ -30,7 +30,7 @@ import {
   verifiedStage,
 } from "./evidence.ts";
 import type { CriterionStatus, CurrentTree } from "./evidence.ts";
-import { commitPaths, git, headCommit, provesAncestor } from "./git.ts";
+import { commitPaths, git, headCommit, isAncestor } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import {
@@ -182,7 +182,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
 
     for (const target of reviewHeads) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-      if (await provesAncestor(ctx.deps, repository, commit, target)) {
+      if (await isAncestor(ctx.deps, repository, commit, target)) {
         reviewed = true;
         break;
       }
@@ -194,7 +194,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
       head !== "" &&
       hasCurrentVerification &&
       // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-      (await provesAncestor(ctx.deps, repository, commit, head))
+      (await isAncestor(ctx.deps, repository, commit, head))
         ? {
             tree: present(current, "the current integration trees").headTree,
             criteria: checkRows
