@@ -4,7 +4,9 @@ import { boundModels } from "../../lib/usage/bands.ts";
 import { LAUNCH_ROLES } from "../../lib/usage/dispatch-role.ts";
 import { baseCounters } from "../../lib/usage/read.ts";
 import {
+  ACTIVITY_KEYS,
   addCounters,
+  BANDS,
   BASE_OPTIONAL_COUNTER_KEYS,
   HOST_NOTES,
   HOST_RESPONSE_BASES,
@@ -16,6 +18,7 @@ import {
   RESPONSE_STAGES,
   splitUsageKey,
   STAGE_ORDER,
+  withoutActivity,
 } from "../../lib/usage/rows.ts";
 import type {
   Bands,
@@ -55,11 +58,50 @@ import {
   someOf,
 } from "./gate.ts";
 import type { FieldsOf, Gate, Infer } from "./gate.ts";
-import { isBand, mergeModelUsage } from "./usage-math.ts";
 
 export type ModelUsage = DiagnosticModelUsage;
 
 // SECTION: Counters
+
+const isBand = (key: string): key is keyof Bands =>
+  BANDS.some((band) => band === key);
+
+export const mergeModelUsage = (a: ModelUsage, b: ModelUsage) => {
+  const merged: ModelUsage = addCounters(withoutActivity(a), b);
+
+  for (const key of ACTIVITY_KEYS) {
+    const aValue = a[key];
+    const bValue = b[key];
+
+    if (
+      aValue !== undefined &&
+      bValue !== undefined &&
+      Number.isSafeInteger(aValue + bValue)
+    ) {
+      merged[key] = aValue + bValue;
+    }
+  }
+
+  if (a.bands && b.bands) {
+    const bands: Bands = { ...a.bands };
+
+    const added = Object.entries(b.bands).filter(
+      (entry): entry is [keyof Bands, Counters] => isBand(entry[0])
+    );
+
+    for (const [band, bv] of added) {
+      bands[band] = bands[band]
+        ? addCounters({ ...bands[band] }, bv)
+        : { ...bv };
+    }
+
+    merged.bands = bands;
+  } else {
+    delete merged.bands;
+  }
+
+  return merged;
+};
 
 /** All bands or none, so one bad band never skews a sum. */
 const bandMap: Gate<Bands> = (raw) => {

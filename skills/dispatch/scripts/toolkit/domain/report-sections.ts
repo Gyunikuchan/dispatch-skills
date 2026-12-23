@@ -15,7 +15,6 @@ import type {
   PhaseFacts,
   RoundWorkload,
   RunFacts,
-  SeverityCounts,
   YieldIssueFacts,
   YieldRowFacts,
 } from "./diagnostics-facts.ts";
@@ -54,6 +53,7 @@ import type { ResponseEvidence } from "./response-rows.ts";
 import { responseTableGroups } from "./response-rows.ts";
 import { roundSpanOf, timingSlotsOf } from "./round-timing.ts";
 import type { RoundTiming } from "./round-timing.ts";
+import type { SeverityCounts } from "./severity.ts";
 import {
   billedTokens,
   measured,

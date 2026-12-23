@@ -73,7 +73,6 @@ import {
   TIERS,
   TIER_GAP_ROLES,
   TIER_LABELS,
-  sourcesOf,
   tierOf,
 } from "./report-vocabulary.ts";
 import {
@@ -92,6 +91,7 @@ import {
   groupDispatchRole,
   roleLabelOf,
   runPrefixOf,
+  sourcesOf,
   turnRowsOf,
   unitGroupsOf,
   usageCountsOf,

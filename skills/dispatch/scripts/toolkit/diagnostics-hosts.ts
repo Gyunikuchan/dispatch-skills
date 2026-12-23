@@ -27,7 +27,8 @@ import type { StoredCapture } from "./capture-store.ts";
 import { hostThreadOf } from "./diagnostics-capture.ts";
 import type { RoundWorkload } from "./domain/diagnostics-facts.ts";
 import type { ModelUsage } from "./domain/diagnostics-usage.ts";
-import { mergeModelUsage, billedTokens } from "./domain/usage-math.ts";
+import { mergeModelUsage } from "./domain/diagnostics-usage.ts";
+import { billedTokens } from "./domain/usage-math.ts";
 import type { CliDeps } from "./handler.ts";
 import { present } from "./narrow.ts";
 

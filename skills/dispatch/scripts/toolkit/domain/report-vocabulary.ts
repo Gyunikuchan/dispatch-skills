@@ -1,9 +1,6 @@
 import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import { STAGE_ORDER } from "../../lib/usage/rows.ts";
-import type { CoverageReason } from "../../lib/usage/rows.ts";
 import { keysOf } from "./defined.ts";
-import type { InvocationFacts } from "./diagnostics-facts.ts";
-import type { ModelUsage } from "./diagnostics-usage.ts";
 
 export const ROLE_LABELS = {
   host: "Host",
@@ -81,45 +78,4 @@ export const stageRank = (stage: string) => {
   const rank = STAGE_NAMES.indexOf(stage);
 
   return rank === -1 ? 99 : rank;
-};
-
-interface UsageEvidence {
-  usage?: ModelUsage | undefined;
-  usageSource?: InvocationFacts["usageSource"];
-  coverage?: readonly CoverageReason[];
-}
-
-export const sourceOfUsage = (item: UsageEvidence) => {
-  if (!item.usage) {
-    return "unmeasured";
-  }
-
-  if (
-    item.usageSource === "stdout" &&
-    item.coverage?.some(
-      (reason) =>
-        reason === "transcript unavailable" || reason === "unrecorded steps"
-    ) === true
-  ) {
-    return "stdout fallback";
-  }
-
-  return item.usageSource ?? "legacy source unknown";
-};
-
-/** Launches by usage source, in the order the report prints them. */
-export const sourcesOf = (items: readonly UsageEvidence[]) => {
-  const counts = {
-    session: 0,
-    stdout: 0,
-    "stdout fallback": 0,
-    "legacy source unknown": 0,
-    unmeasured: 0,
-  };
-
-  for (const item of items) {
-    counts[sourceOfUsage(item)] += 1;
-  }
-
-  return counts;
 };

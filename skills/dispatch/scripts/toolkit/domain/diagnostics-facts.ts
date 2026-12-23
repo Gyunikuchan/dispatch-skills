@@ -63,6 +63,7 @@ import {
 import type { FieldsOf, Gate, Infer } from "./gate.ts";
 import { INTEGRATION_REVIEW, REVIEW_KINDS } from "./ids.ts";
 import { SEVERITIES } from "./severity.ts";
+import type { SeverityCounts } from "./severity.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./types.ts";
 import type { RecoverySelection } from "./types.ts";
 
@@ -446,8 +447,6 @@ const roundWorkload = object({
 export type RoundWorkload = Infer<typeof roundWorkload>;
 
 // SECTION: Reviewer yield
-
-export type SeverityCounts = Record<(typeof SEVERITIES)[number], number>;
 
 const severityCounts: (raw: unknown) => SeverityCounts = orElse(
   object({

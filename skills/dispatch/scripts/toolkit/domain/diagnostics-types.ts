@@ -1,7 +1,7 @@
 import type { CostParts, CostRange, PricedCost } from "../../lib/pricing.ts";
 import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
-import type { SeverityCounts } from "./diagnostics-facts.ts";
 import type { DispatchTier } from "./report-vocabulary.ts";
+import type { SeverityCounts } from "./severity.ts";
 
 /** Key order is severity order. Hosts send the keys; the report renders the labels. */
 export const CATEGORIES = {

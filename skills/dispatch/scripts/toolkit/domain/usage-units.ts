@@ -640,3 +640,44 @@ export const costBasisOf = (units: readonly SpendRow[]) => ({
   tokens: tokensOf(units),
   hasUsage: units.some((u) => u.usage),
 });
+
+interface UsageEvidence {
+  usage?: ModelUsage | undefined;
+  usageSource?: InvocationFacts["usageSource"];
+  coverage?: readonly CoverageReason[];
+}
+
+export const sourceOfUsage = (item: UsageEvidence) => {
+  if (!item.usage) {
+    return "unmeasured";
+  }
+
+  if (
+    item.usageSource === "stdout" &&
+    item.coverage?.some(
+      (reason) =>
+        reason === "transcript unavailable" || reason === "unrecorded steps"
+    ) === true
+  ) {
+    return "stdout fallback";
+  }
+
+  return item.usageSource ?? "legacy source unknown";
+};
+
+/** Launches by usage source, in the order the report prints them. */
+export const sourcesOf = (items: readonly UsageEvidence[]) => {
+  const counts = {
+    session: 0,
+    stdout: 0,
+    "stdout fallback": 0,
+    "legacy source unknown": 0,
+    unmeasured: 0,
+  };
+
+  for (const item of items) {
+    counts[sourceOfUsage(item)] += 1;
+  }
+
+  return counts;
+};
