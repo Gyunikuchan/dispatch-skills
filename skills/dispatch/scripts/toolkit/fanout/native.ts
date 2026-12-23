@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 
+import { FAILURE_RULES } from "../../lib/failure-class.ts";
 import type { FailureClass } from "../../lib/failure-class.ts";
 import { errorMessage } from "../../lib/fs-ext.ts";
 import { normalizePlatform } from "../../lib/platform-registry.ts";
@@ -10,7 +11,6 @@ import {
   formatSafetyPrompt,
   sessionScope,
 } from "../../platforms/sensitive-paths.ts";
-import { failureDisposition } from "../../policy/cascade.ts";
 import type { RosterSlot } from "../../policy/roster.ts";
 import {
   BLOCKED_MARKER,
@@ -567,7 +567,7 @@ export const nativeVoice = (
   };
 
   const reserveAllowed = (logical: string, cls: FailureClass) => {
-    if (failureDisposition(cls) === "terminal-run") {
+    if (FAILURE_RULES[cls].disposition === "terminal-run") {
       return false;
     }
 

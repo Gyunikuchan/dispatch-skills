@@ -6,6 +6,8 @@ import path from "node:path";
 import { isRecord } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import type { PlatformId } from "../../../../skills/dispatch/scripts/lib/platform-registry.ts";
+import type { QuotaKey } from "../../../../skills/dispatch/scripts/lib/quota-record.ts";
+import { quotaStore } from "../../../../skills/dispatch/scripts/lib/quota-store.ts";
 import {
   createSessionDb,
   listDocs,
@@ -23,6 +25,7 @@ import type {
   ModeId,
   RunOutcome,
 } from "../../../../skills/dispatch/scripts/platforms/types.ts";
+import { cliHealth } from "../../../../skills/dispatch/scripts/toolkit/cli-health.ts";
 import type {
   CliDeps,
   Phases,
@@ -34,6 +37,16 @@ import { useMemorySessionDb } from "../../../helpers/session-db.ts";
 export const writeJson = (file: string, value: unknown) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${JSON.stringify(value)}\n`);
+};
+
+/** Records a quota failure of `key` now, so its next launch is skipped for cooldown. */
+export const coolQuota = (
+  f: { session: string; deps: Pick<CliDeps, "clock"> },
+  key: QuotaKey
+) => {
+  cliHealth(
+    quotaStore(f.session, readManifest(f.session).repositoryRoot)
+  ).quotaFailed(key, f.deps.clock());
 };
 
 const CAPTURE_PREFIX = ".state/diagnostics/";

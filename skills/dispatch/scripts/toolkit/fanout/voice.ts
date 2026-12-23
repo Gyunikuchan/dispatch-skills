@@ -1,21 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isSlotSkipClass } from "../../lib/failure-class.ts";
-import type { SlotSkipClass, FailureClass } from "../../lib/failure-class.ts";
+import {
+  isSlotSkipClass,
+  retriesAfterResume,
+} from "../../lib/failure-class.ts";
+import type { FailureClass } from "../../lib/failure-class.ts";
 import { errorMessage, nodeErrorCode } from "../../lib/fs-ext.ts";
 import { isRecord } from "../../lib/json.ts";
 import { configEnv, isPlatformId } from "../../lib/platform-registry.ts";
-import type { PlatformId } from "../../lib/platform-registry.ts";
-import {
-  readDeadCliBreaker,
-  readEmptyOutputBreaker,
-  readQuotaState,
-  publishQuotaFailure,
-  publishDeadCli,
-  recordEmptyOutputFailure,
-  resetEmptyOutputBreaker,
-} from "../../lib/quota-store.ts";
 import { validSessionId } from "../../lib/session.ts";
 import type { DiagnosticUsage } from "../../lib/usage/rows.ts";
 import { SPECS } from "../../platforms/index.ts";
@@ -31,13 +24,10 @@ import type {
   LaunchStart,
   UsageBaseline,
 } from "../../platforms/types.ts";
-import { next as nextCascade } from "../../policy/cascade.ts";
-import {
-  deadCliBreakerOpen,
-  emptyOutputBreakerOpen,
-  quotaSnapshot,
-} from "../../policy/quota.ts";
+import { nextPosition } from "../../policy/cascade.ts";
+import { deadCliBreakerOpen } from "../../policy/quota.ts";
 import type { RosterSlot } from "../../policy/roster.ts";
+import type { cliHealth } from "../cli-health.ts";
 import { failureReasonDisplay } from "../domain/blocker.ts";
 import type { CliDeps } from "../handler.ts";
 import { present } from "../narrow.ts";
@@ -56,18 +46,6 @@ import type {
 type WrapUpSlot = ReturnType<ReturnType<typeof wrapUpCoordinator>>;
 
 export const VOICE_DEADLINE_MS = 30 * 60 * 1000;
-
-// The classes a dead CLI shows: it returns nothing, is not launchable, stays silent until its window ends, or offers none of its configured models.
-const dead = (cls: FailureClass): cls is SlotSkipClass => isSlotSkipClass(cls);
-
-// A resume that fails this way may only mean the session is gone, so the slot asks once more in a fresh one.
-const RESUME_RETRY: ReadonlySet<FailureClass> = new Set([
-  "not-found",
-  "empty-output",
-  "context-overflow",
-  "launch-error",
-  "refusal",
-]);
 
 const hasUsageCounters = (part: unknown) =>
   isRecord(part) &&
@@ -162,7 +140,6 @@ export const cliVoice = (
   input: Pick<
     FanOutInput,
     | "dir"
-    | "quota"
     | "sessionRoot"
     | "spillDir"
     | "validate"
@@ -173,7 +150,7 @@ export const cliVoice = (
   deps: Pick<CliDeps, "clock" | "modes" | "delegate" | "env">,
   ports: {
     cwd: string;
-    store: Parameters<typeof readQuotaState>[0];
+    health: ReturnType<typeof cliHealth>;
     deadline: number;
     rerun: boolean;
     files: Pick<ReturnType<typeof slotFiles>, "name" | "readSaved">;
@@ -188,7 +165,7 @@ export const cliVoice = (
 ) => {
   const {
     cwd,
-    store,
+    health,
     deadline,
     rerun,
     files: { name, readSaved },
@@ -196,45 +173,6 @@ export const cliVoice = (
     beginAttempt,
     setFailures,
   } = ports;
-
-  // Reused outcomes need no quota reads; each launched key keeps one frozen decision.
-  const decisions = new Map<
-    string,
-    ReturnType<typeof quotaSnapshot>["decisions"][number]
-  >();
-
-  const quotaFor = (
-    platform: PlatformId,
-    model: string | null,
-    mode: string
-  ) => {
-    const key = { platform, model, mode };
-    const id = JSON.stringify(key);
-
-    if (input.quota) {
-      return input.quota.decisions.find(
-        (row) =>
-          row.key.platform === platform &&
-          row.key.model === model &&
-          row.key.mode === mode
-      );
-    }
-
-    if (!decisions.has(id)) {
-      const state = readQuotaState(store, [key], deps.clock());
-
-      const [decided] = quotaSnapshot(
-        [key],
-        state.generations,
-        state.observations,
-        deps.clock()
-      ).decisions;
-
-      decisions.set(id, present(decided, "quota decision"));
-    }
-
-    return decisions.get(id);
-  };
 
   // oxlint-disable-next-line eslint/complexity -- voice launch branches per platform id, model shape, and mode availability.
   const runVoice = async (
@@ -312,8 +250,8 @@ export const cliVoice = (
     // A deadline that passes before the first launch says nothing about the CLI.
     let attemptBegun = false;
 
-    const deadRecords =
-      round === undefined ? [] : readDeadCliBreaker(store, deadKey).records;
+    const deadRounds =
+      round === undefined ? [] : health.deadCliFailures(deadKey);
 
     // A cascade settles once: all-dead exhaustion fails the round, success or a mixed cascade resets.
     const settleRound = (exhausted?: FailureClass) => {
@@ -321,41 +259,33 @@ export const cliVoice = (
         return;
       }
 
-      const failing =
-        exhausted !== undefined && dead(exhausted) && allDead === true;
+      const failing = isSlotSkipClass(exhausted) && allDead === true;
 
       // A reset goes only over a failure since the latest reset, so healthy slots write no files.
       if (
         round === undefined ||
         (exhausted !== undefined && allDead === undefined) ||
-        (!failing && !deadRecords.some((row) => row.kind === "round-failure"))
+        (!failing && !deadRounds.length)
       ) {
         return;
       }
 
-      try {
-        publishDeadCli(
-          store,
-          deadKey,
-          failing
-            ? { kind: "round-failure", ...round, cls: exhausted }
-            : { kind: "round-reset", ...round, reason: "settled" },
-          deps.clock()
-        );
-      } catch {
-        void 0;
-        // Fail open: a store fault never fails a launch.
-      }
+      health.settleDeadCli(
+        deadKey,
+        failing
+          ? { kind: "round-failure", ...round, cls: exhausted }
+          : { kind: "round-reset", ...round, reason: "settled" },
+        deps.clock()
+      );
     };
 
     if (
       round !== undefined &&
       input.pinsBypass !== true &&
-      deadCliBreakerOpen({ records: deadRecords }, round)
+      deadCliBreakerOpen(deadRounds, round)
     ) {
       return unlaunched(
-        deadRecords.findLast((row) => row.kind === "round-failure")?.cls ??
-          "empty-output",
+        deadRounds[0]?.cls ?? "empty-output",
         "dead-cli-breaker"
       );
     }
@@ -367,14 +297,6 @@ export const cliVoice = (
     }
 
     let blocked: BlockedAttempt[] = [];
-
-    const config = {
-      slot: physical.slot,
-      platform,
-      models,
-      modes,
-      modeCascadeOn: SPECS[platform].modeCascadeOn,
-    };
 
     let position = { model: 0, mode: 0 };
     const targetForEmit: RosterSlot = { ...physical, slot: logicalSlot };
@@ -662,28 +584,21 @@ export const cliVoice = (
     // Any open (platform, model) breaker ends the voice before an alias launches, so the wave reserves directly.
     const tripped = models.filter(
       (model) =>
-        round === undefined &&
-        emptyOutputBreakerOpen(
-          readEmptyOutputBreaker(store, { platform, model })
-        )
+        round === undefined && health.emptyOutputOpen({ platform, model })
     );
 
     if (tripped.length) {
       return unlaunched("empty-output", "empty-output-breaker", tripped);
     }
 
-    // Each settled attempt group counts once: empty-output extends the streak, any other outcome resets it. Store faults fail open.
+    // Each settled attempt group counts once: empty-output extends the streak, any other outcome resets it.
     const settleAttempt = (model: string | null, emptyOutput: boolean) => {
-      if (round !== undefined) {
-        return;
-      }
-
-      const key = { platform, model };
-
-      if (emptyOutput) {
-        recordEmptyOutputFailure(store, key, deps.clock());
-      } else {
-        resetEmptyOutputBreaker(store, key, deps.clock());
+      if (round === undefined) {
+        health.settleEmptyOutput(
+          { platform, model },
+          emptyOutput,
+          deps.clock()
+        );
       }
     };
 
@@ -692,9 +607,9 @@ export const cliVoice = (
     }
 
     for (;;) {
-      const remaining = voiceDeadline - deps.clock();
+      const now = deps.clock();
 
-      if (remaining <= 0) {
+      if (now >= voiceDeadline) {
         settleRound("timeout");
 
         return failed("timeout", "Fan-out deadline passed", blocked);
@@ -703,12 +618,12 @@ export const cliVoice = (
       const model = models[position.model] ?? null;
       const mode = present(modes[position.mode], "platform mode");
 
-      const decision = quotaFor(platform, model, mode);
+      const quotaKey = { platform, model, mode };
       let failure: Extract<Validation, { ok: false }>;
       // The signal of this cascade attempt's latest fresh launch.
       let early: ReturnType<WrapUpSlot["attempt"]> | undefined;
 
-      if (decision?.skipped === true) {
+      if (health.quotaCooling(quotaKey, now)) {
         failure = {
           ok: false,
           cls: "quota",
@@ -1009,7 +924,7 @@ export const cliVoice = (
               deps.clock() < voiceDeadline
             ) {
               // A reply without a report is a live CLI; the resume skips the settle below.
-              allDead &&= dead(checked.cls);
+              allDead &&= isSlotSkipClass(checked.cls);
               reportResumes += 1;
               pending = "report";
 
@@ -1034,19 +949,8 @@ export const cliVoice = (
               reason: result.outcome.detail,
             };
 
-            const generation = decision?.generation;
-
-            if (
-              failure.cls === "quota" &&
-              typeof generation === "string" &&
-              generation !== ""
-            ) {
-              publishQuotaFailure(
-                store,
-                { platform, model, mode },
-                generation,
-                deps.clock()
-              );
+            if (failure.cls === "quota") {
+              health.quotaFailed(quotaKey, deps.clock());
             }
           }
 
@@ -1059,7 +963,7 @@ export const cliVoice = (
         openLaunch = undefined;
         resetSession();
 
-        if (RESUME_RETRY.has(failure.cls)) {
+        if (retriesAfterResume(failure.cls)) {
           restart = `failed confirmation resume: ${failure.cls}`;
           position = { model: 0, mode: 0 };
           allDead = true;
@@ -1072,22 +976,30 @@ export const cliVoice = (
         allDead = false;
       } else {
         settleAttempt(model, failure.cls === "empty-output");
-        allDead &&= dead(failure.cls);
+        allDead &&= isSlotSkipClass(failure.cls);
       }
 
       noteFailure(model, failure.cls, failure.reason);
 
-      const cascade = nextCascade(failure.cls, position, config);
+      const next = nextPosition(position, failure.cls, {
+        models,
+        modes,
+        modeCascadeOn: SPECS[platform].modeCascadeOn,
+      });
+
+      const sameMode = next?.mode === position.mode;
+      const move = sameMode ? "next-model" : "next-mode";
+
       emit(targetForEmit, {
         kind: "routing",
-        state: cascade.kind === "terminal" ? "stop" : cascade.kind,
+        state: next === null ? "stop" : move,
         cls: failure.cls,
       });
 
-      if (cascade.kind === "next-model" || cascade.kind === "next-mode") {
-        ({ position } = cascade);
+      if (next !== null) {
+        position = next;
 
-        if (cascade.kind === "next-model" && resumeSessionId !== null) {
+        if (sameMode && resumeSessionId !== null) {
           resumesUsed = 0;
           reportResumes = 0;
           pending = "stall";

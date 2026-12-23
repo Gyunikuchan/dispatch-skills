@@ -73,6 +73,7 @@ import {
 import { query, usageFs } from "../../helpers/usage-fs.ts";
 import { ledgerRow, seedRows } from "./helpers/ledger-row.ts";
 import {
+  coolQuota,
   captureRuns,
   clearCaptures,
   dropDocs,
@@ -1280,27 +1281,13 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
       observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
+    coolQuota(f, { platform: "copilot", model: "model-a", mode: "cli" });
     await fanOut(
       {
         dir: path.join(f.session, "cooldown"),
         slots: [rosterSlot("copilot[0]", "copilot")],
         prompt: "question",
         validate: () => ({ ok: true }),
-        quota: {
-          schemaVersion: 1,
-          policyVersion: 1,
-          decidedAt: 0,
-          decisions: [
-            {
-              key: { platform: "copilot", model: "model-a", mode: "cli" },
-              generation: null,
-              skipped: true,
-              reason: "quota-cooldown",
-              observedAt: 0,
-              expiresAt: 3_600_000,
-            },
-          ],
-        },
       },
       cooldown.deps
     );

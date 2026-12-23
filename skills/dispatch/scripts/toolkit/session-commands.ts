@@ -9,12 +9,8 @@ import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { isPlatformId, normalizePlatform } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { hostOsOf, orchestratorFor } from "../lib/platform.ts";
-import {
-  isQuotaScopeError,
-  reprobeDeadCliBreaker,
-  reprobeEmptyOutputBreaker,
-  reprobeQuota,
-} from "../lib/quota-store.ts";
+import type { QuotaKey } from "../lib/quota-record.ts";
+import { isQuotaScopeError, quotaStore } from "../lib/quota-store.ts";
 import { statePath } from "../lib/session-paths.ts";
 import {
   canonicalRepositoryRoot,
@@ -36,8 +32,8 @@ import {
   withSessionClaim,
   workspaceSessionRoot,
 } from "../lib/session.ts";
-import { H } from "../policy/quota.ts";
 import { renderOrchestratorBrief } from "./brief-orchestrator.ts";
+import { reprobeCli } from "./cli-health.ts";
 import { captureController } from "./controller-capture.ts";
 import { diagnosticsOn, observeTool } from "./diagnostics-capture.ts";
 import { renderDispatchRules } from "./dispatch-rules.ts";
@@ -616,7 +612,7 @@ export type SessionReply =
   | {
       v: 1;
       action: "quota-reprobe";
-      key: ReturnType<typeof reprobeQuota>["key"];
+      key: QuotaKey;
       appliesTo: "future-waves";
     }
   | {
@@ -656,19 +652,10 @@ export const quotaReprobe = ({ command, repo }: SessionInput): SessionReply => {
   const platform = sessionPlatform(command, "platform");
   const mode = sessionFlag(command, "mode");
   const key = { platform, model: command.flags["model"] ?? null, mode };
-  let result;
-
-  const store = {
-    sessionDir: path.resolve(sessionFlag(command, "session-dir")),
-    repositoryRoot: repo,
-    bucketWidth: H,
-  };
+  const store = quotaStore(sessionFlag(command, "session-dir"), repo);
 
   try {
-    const now = Date.now();
-    result = reprobeQuota(store, key);
-    reprobeEmptyOutputBreaker(store, { platform, model: key.model }, now);
-    reprobeDeadCliBreaker(store, platform, now);
+    reprobeCli(store, key, Date.now());
   } catch (error) {
     throw reprobeUsage(error);
   }
@@ -676,7 +663,7 @@ export const quotaReprobe = ({ command, repo }: SessionInput): SessionReply => {
   return {
     v: 1,
     action: "quota-reprobe",
-    key: result.key,
+    key,
     appliesTo: "future-waves",
   };
 };

@@ -1,111 +1,77 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { FailureClass } from "../../../skills/dispatch/scripts/lib/failure-class.ts";
 import {
-  failureDisposition,
-  next as nextVoice,
-} from "../../../skills/dispatch/scripts/policy/cascade.ts";
-import type { Voice } from "../../../skills/dispatch/scripts/policy/cascade.ts";
+  FAILURE_RULES,
+  isFailureClass,
+  isSlotSkipClass,
+  retriesAfterResume,
+} from "../../../skills/dispatch/scripts/lib/failure-class.ts";
+import { nextPosition } from "../../../skills/dispatch/scripts/policy/cascade.ts";
 
-const agy: Voice = {
-  slot: "agy[0]",
-  platform: "agy",
+const agy = {
   models: ["gemini-pro", "gemini-flash"],
   modes: ["direct", "sandboxed"],
   modeCascadeOn: ["quota", "context-overflow"],
-};
+} as const;
 
+const first = { model: 0, mode: 0 };
 const lastModel = { model: 1, mode: 0 };
 
-// SECTION: Failure dispositions
+const classes = Object.keys(FAILURE_RULES).filter(isFailureClass);
 
-test("delegates-failure-classes: every class has a disposition; integrity and config end the run", () => {
-  const classes: FailureClass[] = [
-    "quota",
-    "context-overflow",
-    "auth",
+// SECTION: Failure rules
+
+test("delegates-failure-classes: all but the sandbox gap, integrity and config cascade", () => {
+  assert.deepEqual(
+    classes
+      .filter((cls) => FAILURE_RULES[cls].disposition !== "cascade")
+      .map((cls) => [cls, FAILURE_RULES[cls].disposition]),
+    [
+      ["sandbox-unsupported", "skip-voice"],
+      ["integrity", "terminal-run"],
+      ["config", "terminal-run"],
+    ]
+  );
+  assert.equal(classes.length, 19);
+});
+
+test("a dead CLI's classes skip the slot, and a lost session's classes retry in a fresh one", () => {
+  assert.deepEqual(classes.filter(isSlotSkipClass), [
     "model-not-found",
-    "cli-outdated",
-    "model-not-loaded",
-    "sandbox-unsupported",
     "not-found",
     "timeout",
-    "buffer",
     "empty-output",
-    "capacity",
+  ]);
+  assert.deepEqual(classes.filter(retriesAfterResume), [
+    "context-overflow",
+    "not-found",
+    "empty-output",
     "refusal",
-    "no-report",
-    "blocked",
-    "truncated",
     "launch-error",
-    "integrity",
-    "config",
-  ];
-
-  const dispositions = Object.fromEntries(
-    classes.map((cls) => [cls, failureDisposition(cls)])
-  );
-
-  assert.equal(dispositions["sandbox-unsupported"], "skip-voice");
-  assert.equal(dispositions["integrity"], "terminal-run");
-  assert.equal(dispositions["config"], "terminal-run");
-  assert.equal(
-    classes.filter((cls) => dispositions[cls] === "cascade").length,
-    16
-  );
-  assert.deepEqual(nextVoice("config", { model: 0, mode: 0 }, agy), {
-    kind: "terminal",
-    scope: "run",
-    reason: "config is terminal for the run",
-  });
+  ]);
+  assert.equal(isSlotSkipClass("toString"), false);
 });
 
 // SECTION: Model and mode cascade
 
 test("delegates-model-array-cascade: cascade classes advance to the next model", () => {
   // One ordinary representative plus auth/quota, which ADR 0001 explicitly keeps cascading;
-  // cascade membership for the remaining classes is pinned by the dispositions test above.
+  // cascade membership for the remaining classes is pinned by the rules test above.
   for (const cls of ["auth", "timeout", "quota"] as const) {
-    assert.deepEqual(
-      nextVoice(cls, { model: 0, mode: 0 }, agy),
-      { kind: "next-model", position: { model: 1, mode: 0 } },
-      cls
-    );
+    assert.deepEqual(nextPosition(first, cls, agy), lastModel, cls);
   }
 
-  assert.deepEqual(
-    nextVoice("sandbox-unsupported", { model: 0, mode: 0 }, agy),
-    {
-      kind: "terminal",
-      scope: "slot",
-      reason: "agy[0] failed: sandbox-unsupported",
-    }
-  );
+  for (const cls of ["sandbox-unsupported", "config"] as const) {
+    assert.equal(nextPosition(first, cls, agy), null, cls);
+  }
 });
 
 test("delegates-mode-cascade: only platform-declared classes advance the mode, resetting the model", () => {
-  assert.deepEqual(nextVoice("quota", lastModel, agy), {
-    kind: "next-mode",
-    position: { model: 0, mode: 1 },
+  assert.deepEqual(nextPosition(lastModel, "quota", agy), {
+    model: 0,
+    mode: 1,
   });
-  assert.deepEqual(nextVoice("timeout", lastModel, agy), {
-    kind: "terminal",
-    scope: "slot",
-    reason: "agy[0] failed: timeout",
-  });
-  assert.equal(nextVoice("quota", { model: 1, mode: 1 }, agy).kind, "terminal");
-});
-
-// SECTION: Reserves and substitution pool
-
-test("delegates-reserves: exhausted voices prefer reserves then stop", () => {
-  assert.deepEqual(
-    nextVoice("timeout", lastModel, agy, { reserveAvailable: true }),
-    { kind: "reserve" }
-  );
-  assert.equal(
-    nextVoice("timeout", lastModel, agy, { reserveAvailable: false }).kind,
-    "terminal"
-  );
+  assert.equal(nextPosition(lastModel, "timeout", agy), null);
+  assert.equal(nextPosition({ model: 1, mode: 1 }, "quota", agy), null);
 });

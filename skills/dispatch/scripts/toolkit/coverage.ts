@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { readDeadCliBreaker } from "../lib/quota-store.ts";
+import { quotaStore } from "../lib/quota-store.ts";
 import { readManifest } from "../lib/session.ts";
-import { deadCliBreakerOpen, H } from "../policy/quota.ts";
+import { deadCliBreakerOpen } from "../policy/quota.ts";
+import { cliHealth } from "./cli-health.ts";
 import { roundApplies } from "./confirmations.ts";
 import { coverageIdPrefix } from "./domain/ids.ts";
 import type { SlotOutcome } from "./fanout.ts";
@@ -341,11 +342,9 @@ export const liveCoverageSlots = (
     return unchanged;
   }
 
-  const store = {
-    sessionDir: session,
-    repositoryRoot: readManifest(session).repositoryRoot,
-    bucketWidth: H,
-  };
+  const health = cliHealth(
+    quotaStore(session, readManifest(session).repositoryRoot)
+  );
 
   const skipped = candidates.filter((slot) => {
     const platform = rosters
@@ -354,7 +353,7 @@ export const liveCoverageSlots = (
 
     return (
       platform !== undefined &&
-      deadCliBreakerOpen(readDeadCliBreaker(store, { platform, slot }), {
+      deadCliBreakerOpen(health.deadCliFailures({ platform, slot }), {
         review,
         round,
       })

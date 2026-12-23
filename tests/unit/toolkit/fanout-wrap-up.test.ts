@@ -3,16 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import {
-  readDeadCliBreaker,
-  readEmptyOutputBreaker,
-} from "../../../skills/dispatch/scripts/lib/quota-store.ts";
+import { quotaStore } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import type {
   DelegateRequest,
   RunOutcome,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { H } from "../../../skills/dispatch/scripts/policy/quota.ts";
 import { fanOut } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
 import { wrapUpsOf } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
 import type { FanOutInput } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
@@ -104,12 +100,6 @@ const harness = () => {
     prompt: "question",
     validate: (text) => ({ ok: true, text }),
     sessionRoot: f.session,
-    quota: {
-      schemaVersion: 1,
-      policyVersion: 1,
-      decidedAt: 0,
-      decisions: [],
-    },
     wrapUp: POLICY,
     ...extra,
   });
@@ -124,11 +114,8 @@ const harness = () => {
     return found;
   };
 
-  const store = () => ({
-    sessionDir: f.session,
-    repositoryRoot: readManifest(f.session).repositoryRoot,
-    bucketWidth: H,
-  });
+  const store = () =>
+    quotaStore(f.session, readManifest(f.session).repositoryRoot);
 
   return { f, clock, calls, call, dir, input, store };
 };
@@ -322,10 +309,7 @@ test("an attempt that fails after its early wrap-up is not counted by the round 
       await run;
 
       assert.equal(
-        readDeadCliBreaker(h.store(), {
-          platform: "codex",
-          slot: "codex[0]",
-        }).records.length,
+        h.store().deadClis({ platform: "codex", slot: "codex[0]" }).length,
         early ? 0 : 1
       );
     } finally {
@@ -371,10 +355,7 @@ test("a native slot's CLI fallback that fails after its early wrap-up is not cou
       await run;
 
       assert.equal(
-        readEmptyOutputBreaker(h.store(), {
-          platform: "codex",
-          model: "good",
-        }).records.length,
+        h.store().emptyOutputs({ platform: "codex", model: "good" }).length,
         early ? 0 : 1
       );
     } finally {

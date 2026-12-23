@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { publishDeadCli } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
+import { quotaStore } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
 import {
   createSessionDb,
   listDocs,
@@ -17,7 +17,6 @@ import {
   canonicalRepositoryRoot,
   safePathId,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { H } from "../../../skills/dispatch/scripts/policy/quota.ts";
 import {
   coverageState,
   liveCoverageSlots,
@@ -635,7 +634,7 @@ test("reran lists the open slots that already count a whole-target rerun", () =>
 });
 
 // The quota store checks the manifest's repository root against the canonical root.
-const quotaStore = (t: ReturnType<typeof tree>) => {
+const breakerStore = (t: ReturnType<typeof tree>) => {
   const manifest = {
     schemaVersion: 1,
     folderName: path.basename(t.session),
@@ -648,19 +647,13 @@ const quotaStore = (t: ReturnType<typeof tree>) => {
     writeManifestBody(tx, manifest);
   });
 
-  const options = {
-    sessionDir: t.session,
-    repositoryRoot: canonicalRepositoryRoot(t.root),
-    bucketWidth: H,
-  };
+  const store = quotaStore(t.session, canonicalRepositoryRoot(t.root));
 
   return {
-    options,
     // The failed rounds that trip the breaker of `slot` for any round after them.
     trip: (slot: string, ...rounds: number[]) => {
       for (const round of rounds) {
-        publishDeadCli(
-          options,
+        store.appendDeadCli(
           { platform: "codex", slot },
           { kind: "round-failure", review: REVIEW, round, cls: "timeout" },
           0
@@ -676,7 +669,7 @@ const deadSlotTree = (
   run: (t: ReturnType<typeof tree>) => void
 ) => {
   withTree((t) => {
-    const store = quotaStore(t);
+    const store = breakerStore(t);
 
     t.put({ n: 1, roster: [A, B, C], done: [B, C], failed: [A], reserve });
     t.put({
@@ -731,7 +724,7 @@ test("liveCoverageSlots keeps a dead slot that a saved reserve can replace", () 
 
 test("liveCoverageSlots reads the latest saved roster for the reserve", () => {
   withTree((t) => {
-    const store = quotaStore(t);
+    const store = breakerStore(t);
 
     // An earlier round had a reserve; the latest roster has none.
     t.put({ n: 1, roster: [A, B, C], done: [B, C], failed: [A] });
@@ -754,7 +747,7 @@ test("liveCoverageSlots reads the latest saved roster for the reserve", () => {
 
 test("liveCoverageSlots keeps a dead slot without a whole-target rerun", () => {
   withTree((t) => {
-    const store = quotaStore(t);
+    const store = breakerStore(t);
 
     t.put({
       n: 1,

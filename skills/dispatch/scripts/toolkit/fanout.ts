@@ -6,14 +6,15 @@ import { errorMessage } from "../lib/fs-ext.ts";
 import type { Level } from "../lib/level.ts";
 import { normalizePlatform } from "../lib/platform-registry.ts";
 import { hostSandboxed } from "../lib/platform.ts";
+import { quotaStore } from "../lib/quota-store.ts";
 import { readManifest } from "../lib/session.ts";
-import { H } from "../policy/quota.ts";
 import {
   parsePins,
   resolveRoster,
   nativeFirstRoute,
 } from "../policy/roster.ts";
 import type { Pins, Roster, Underfill, RosterSlot } from "../policy/roster.ts";
+import { cliHealth } from "./cli-health.ts";
 import { parseBlockedReply } from "./domain/blocker.ts";
 import {
   attemptOf,
@@ -367,12 +368,6 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
 
   const cwd = input.cwd ?? manifest.repositoryRoot;
 
-  const store = {
-    sessionDir: session,
-    repositoryRoot: manifest.repositoryRoot,
-    bucketWidth: H,
-  };
-
   const deadline = deps.clock() + VOICE_DEADLINE_MS;
   const rerun = fs.existsSync(path.join(input.dir, "logs"));
 
@@ -408,7 +403,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
   const runCliVoice = cliVoice(input, deps, {
     ...(wrapUp && { wrapUp }),
     cwd,
-    store,
+    health: cliHealth(quotaStore(session, manifest.repositoryRoot)),
     deadline,
     rerun,
     files,
