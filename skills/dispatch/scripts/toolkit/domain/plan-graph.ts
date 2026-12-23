@@ -5,6 +5,7 @@ import { CRITERION_ID_SOURCE, isCriterionId } from "./ids.ts";
 import type { AuthoredTaskRow, Criterion, DraftTask } from "./plan-draft.ts";
 import { planPathKey, PROSE_PLACEHOLDER } from "./plan-lint.ts";
 import { lint } from "./plan-schema.ts";
+import { prerequisiteGraph } from "./prerequisite-graph.ts";
 import { toPosixPath } from "./relative-path.ts";
 import type {
   LintDefect,
@@ -166,9 +167,37 @@ export const lintTasks = (
     }
   }
 
-  const ancestors = taskAncestors(byId, out);
-  lintTaskCriteria(tasks, criteria, out);
+  const { ancestors, cycles } = prerequisiteGraph(
+    new Map(
+      [...byId].map(([id, task]) => [
+        id,
+        task.prerequisites.filter((prerequisite) => prerequisite !== id),
+      ])
+    )
+  );
 
+  for (const id of cycles) {
+    out.push(
+      lint(
+        "cycle",
+        byId.get(id)?.line ?? null,
+        `Task ${id} is part of a prerequisite cycle in the Task Map.`
+      )
+    );
+  }
+
+  lintTaskCriteria(tasks, criteria, out);
+  lintGeneratedInputs(tasks, changes, ancestors, out);
+
+  return lintOverlaps(tasks, ancestors, out);
+};
+
+const lintGeneratedInputs = (
+  tasks: readonly DraftTask[],
+  changes: readonly PlanChange[],
+  ancestors: ReadonlyMap<string, ReadonlySet<string>>,
+  out: LintDefect[]
+) => {
   for (const task of tasks) {
     for (const { path, inputs } of task.generated) {
       for (const input of inputs) {
@@ -210,8 +239,6 @@ export const lintTasks = (
       }
     }
   }
-
-  return lintOverlaps(tasks, ancestors, out);
 };
 
 /** Write paths shared by tasks with no transitive Task Map prerequisite path warn unless either task justifies them with Overlap:. */
@@ -299,63 +326,6 @@ const lintOverlaps = (
   lintUnjustifiedOverlaps(tasks, owned, out);
 
   return lintSharedPaths(tasks, ancestors, owned, justified, out);
-};
-
-/** Transitive prerequisites per task; reports each cycle entry point once. */
-const taskAncestors = (
-  byId: ReadonlyMap<string, DraftTask>,
-  out: LintDefect[]
-) => {
-  const result = new Map<string, Set<string>>();
-  const visiting = new Set<string>();
-
-  const visit: (task: DraftTask) => Set<string> = (task) => {
-    const known = result.get(task.id);
-
-    if (known) {
-      return known;
-    }
-
-    if (visiting.has(task.id)) {
-      out.push(
-        lint(
-          "cycle",
-          task.line,
-          `Task ${task.id} is part of a prerequisite cycle in the Task Map.`
-        )
-      );
-
-      return new Set();
-    }
-
-    visiting.add(task.id);
-    const set = new Set<string>();
-
-    for (const id of task.prerequisites) {
-      const parent = byId.get(id);
-
-      if (!parent || parent === task) {
-        continue;
-      }
-
-      set.add(id);
-
-      for (const ancestor of visit(parent)) {
-        set.add(ancestor);
-      }
-    }
-
-    visiting.delete(task.id);
-    result.set(task.id, set);
-
-    return set;
-  };
-
-  for (const task of byId.values()) {
-    visit(task);
-  }
-
-  return result;
 };
 
 const lintTaskCriteria = (

@@ -20,6 +20,7 @@ import {
   structuralLines,
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
+import { prerequisiteGraph } from "./prerequisite-graph.ts";
 import type { DesignIncrement, LintDefect, ParsedDesign } from "./types.ts";
 
 const REQUIREMENT_REF = new RegExp(String.raw`\b${REQ_ID_SOURCE}\b`, "gu");
@@ -226,8 +227,6 @@ export const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
     );
   }
 
-  const edges = new Map(increments.map((row) => [row.id, row.prerequisites]));
-
   for (const row of increments) {
     for (const prerequisite of row.prerequisites) {
       if (!ids.has(prerequisite)) {
@@ -242,34 +241,14 @@ export const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
     }
   }
 
-  const visiting = new Set<string>();
-  const visited = new Set<string>();
+  const { cycles } = prerequisiteGraph(
+    new Map(increments.map((row) => [row.id, row.prerequisites]))
+  );
 
-  const visit = (id: string) => {
-    if (visiting.has(id)) {
-      defects.push(
-        lint("cycle", null, `Increment ${id} is part of a prerequisite cycle.`)
-      );
-
-      return;
-    }
-
-    if (visited.has(id) || !edges.has(id)) {
-      return;
-    }
-
-    visiting.add(id);
-
-    for (const dependency of edges.get(id) ?? []) {
-      visit(dependency);
-    }
-
-    visiting.delete(id);
-    visited.add(id);
-  };
-
-  for (const row of increments) {
-    visit(row.id);
+  for (const id of cycles) {
+    defects.push(
+      lint("cycle", null, `Increment ${id} is part of a prerequisite cycle.`)
+    );
   }
 
   return { increments, defects };
