@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
+import { canonicalRepositoryRoot } from "../../skills/dispatch/scripts/lib/session.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   defined,
@@ -21,6 +22,10 @@ import { copySkill } from "../helpers/skill-copy.ts";
 import { taskStep } from "../helpers/task-step.ts";
 import { CLEAN } from "./helpers/e2e.ts";
 import { toolkitRepo as createToolkitRepo } from "./helpers/toolkit-repo.ts";
+
+// A report names a checkout by its stored path, which folds case on Windows.
+const isSameCheckout = (left: string, right: string) =>
+  canonicalRepositoryRoot(left) === canonicalRepositoryRoot(right);
 
 const RepoChangeEntryGuard = withFields({
   cwd: text,
@@ -262,14 +267,14 @@ test("a native-round review lists each class of repository change and a task wor
     const dump = JSON.stringify(changes);
 
     // Each checkout reports under its own directory, so the worktree edit cannot stand in for a root change.
-    const listedUnder = (directory: string) =>
+    const listedUnder = (checkout: string) =>
       new Set(
         narrow(changes, listOf(RepoChangeEntryGuard))
-          .filter((row) => path.resolve(row.cwd) === directory)
+          .filter((row) => isSameCheckout(row.cwd, checkout))
           .flatMap((row) => row.paths)
       );
 
-    const listed = listedUnder(path.resolve(f.root));
+    const listed = listedUnder(f.root);
 
     assert.deepEqual([...listedUnder(worktree)], ["src/file.ts"], dump);
 
@@ -354,7 +359,7 @@ test("integration-root changes list an edit made during a native round", async (
     const entry = narrow(
       defined(reviewResult(done).repositoryChanges, "changes"),
       listOf(RepoChangeEntryGuard)
-    ).find((row) => path.resolve(row.cwd) === path.resolve(f.integration));
+    ).find((row) => isSameCheckout(row.cwd, f.integration));
 
     assert.ok(
       defined(entry, "integration entry").paths.includes("src/file.ts"),
