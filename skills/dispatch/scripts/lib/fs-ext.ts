@@ -64,3 +64,6 @@ export const isSharingRefusal = (
 /** Removes one leading UTF-8 BOM so agent-authored JSON parses; a second BOM still fails the parser. */
 export const stripBom = (text: string) =>
   text.startsWith("\uFEFF") ? text.slice(1) : text;
+
+/** A path with every backslash turned to `/`: tool output reads the same on every OS, and authored plan paths may use `\` on any OS. */
+export const toPosixPath = (value: string) => value.replaceAll("\\", "/");

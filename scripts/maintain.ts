@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { errorMessage } from "../skills/dispatch/scripts/lib/fs-ext.ts";
 import { generateSkillHashes } from "../skills/dispatch/scripts/lib/integrity.ts";
 import { isEntry } from "../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import {
@@ -476,9 +477,7 @@ const main = async (args: readonly string[]) => {
 
     return errors.length ? 1 : 0;
   } catch (error) {
-    process.stderr.write(
-      `${error instanceof Error ? error.message : String(error)}\n`
-    );
+    process.stderr.write(`${errorMessage(error)}\n`);
 
     return 1;
   }

@@ -5,6 +5,10 @@ import { parseArgs } from "node:util";
 
 import { TEST_IMPORTS } from "../../../../scripts/run-tests.ts";
 import { FILE_BUDGET_MS } from "../../../../scripts/test-reporter.ts";
+import {
+  errorMessage,
+  toPosixPath,
+} from "../../../../skills/dispatch/scripts/lib/fs-ext.ts";
 import { isEntry } from "../../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import type { EventLine, TestLine } from "./timing-reporter.ts";
 
@@ -93,8 +97,6 @@ const SCRIPT_DIR = import.meta.dirname;
 
 export const REPO_ROOT = path.resolve(SCRIPT_DIR, "../../../..");
 
-const toPosix = (file: string) => file.replaceAll("\\", "/");
-
 const lexicalCompare = (left: string, right: string) => {
   if (left < right) {
     return -1;
@@ -125,13 +127,13 @@ export const discoverTestFiles = (root: string, paths?: readonly string[]) => {
 
         walk(path.join(dir, entry.name));
       } else if (entry.name.endsWith(".test.ts")) {
-        out.add(toPosix(path.relative(root, path.join(dir, entry.name))));
+        out.add(toPosixPath(path.relative(root, path.join(dir, entry.name))));
       }
     }
   };
 
   for (const raw of targets) {
-    const clean = toPosix(raw.trim()).replace(/\/+$/u, "");
+    const clean = toPosixPath(raw.trim()).replace(/\/+$/u, "");
 
     if (clean === "") {
       continue;
@@ -148,7 +150,7 @@ export const discoverTestFiles = (root: string, paths?: readonly string[]) => {
     if (stat.isDirectory()) {
       walk(resolved);
     } else if (stat.isFile() && resolved.endsWith(".test.ts")) {
-      const rel = toPosix(path.relative(root, resolved));
+      const rel = toPosixPath(path.relative(root, resolved));
 
       if (!rel.startsWith("..")) {
         out.add(rel);
@@ -330,7 +332,7 @@ export const productionImports = (file: string, text: string) => {
     }
 
     const resolved = path.posix.normalize(
-      path.posix.join(path.posix.dirname(toPosix(file)), specifier)
+      path.posix.join(path.posix.dirname(toPosixPath(file)), specifier)
     );
 
     if (!resolved.startsWith("tests/") && !resolved.startsWith("../")) {
@@ -344,7 +346,7 @@ export const productionImports = (file: string, text: string) => {
 /** Failed leaf tests, plus failed suites with no failed descendant leaf (e.g. a suite hook that fails after its tests pass). */
 export const collectFailures = (
   tests: readonly TestLine[],
-  rel: (file: string) => string = toPosix
+  rel: (file: string) => string = toPosixPath
 ) => {
   const failed = tests.filter((event, index) => {
     if (event.status !== "fail") {
@@ -405,7 +407,7 @@ export const buildInventory = (
   events: readonly EventLine[]
 ) => {
   const rel = (file: string) =>
-    toPosix(path.isAbsolute(file) ? path.relative(root, file) : file);
+    toPosixPath(path.isAbsolute(file) ? path.relative(root, file) : file);
 
   const tests = events.filter(
     (event): event is TestLine => event.kind === "test"
@@ -641,9 +643,7 @@ export const main = (argv: string[]) => {
       strict: true,
     }));
   } catch (error) {
-    process.stderr.write(
-      `${error instanceof Error ? error.message : String(error)}\n${USAGE}\n`
-    );
+    process.stderr.write(`${errorMessage(error)}\n${USAGE}\n`);
 
     return 1;
   }
@@ -669,7 +669,7 @@ export const main = (argv: string[]) => {
       beforeInventory = saved;
     } catch (error) {
       process.stderr.write(
-        `unreadable --compare ${values.compare}: ${error instanceof Error ? error.message : String(error)}\n`
+        `unreadable --compare ${values.compare}: ${errorMessage(error)}\n`
       );
 
       return 1;
@@ -702,7 +702,7 @@ export const main = (argv: string[]) => {
     "--test",
     "--test-concurrency=8",
     ...TEST_IMPORTS,
-    `--test-reporter=./${toPosix(path.relative(REPO_ROOT, path.join(SCRIPT_DIR, "timing-reporter.ts")))}`,
+    `--test-reporter=./${toPosixPath(path.relative(REPO_ROOT, path.join(SCRIPT_DIR, "timing-reporter.ts")))}`,
     ...(values.coverage === true
       ? [
           "--experimental-test-coverage",
@@ -750,7 +750,7 @@ export const main = (argv: string[]) => {
 
   process.stdout.write(
     `inventory: ${inventory.totals.files} files, ${inventory.totals.tests} tests, ${inventory.failures.length} failures, ` +
-      `${Object.keys(inventory.coverage).length} covered files -> ${toPosix(path.relative(process.cwd(), out)) || "."}\n`
+      `${Object.keys(inventory.coverage).length} covered files -> ${toPosixPath(path.relative(process.cwd(), out)) || "."}\n`
   );
 
   if (beforeInventory !== undefined) {
@@ -762,7 +762,7 @@ export const main = (argv: string[]) => {
       `delta: files ${cell(beforeInventory.totals.files, inventory.totals.files)}, ` +
         `tests ${cell(beforeInventory.totals.tests, inventory.totals.tests)}, ` +
         `duration ${cell(Math.round(beforeInventory.totals.durationMs), Math.round(inventory.totals.durationMs))} ms, ` +
-        `failures ${cell(beforeInventory.failures.length, inventory.failures.length)} -> ${toPosix(path.relative(process.cwd(), deltaPath))}\n`
+        `failures ${cell(beforeInventory.failures.length, inventory.failures.length)} -> ${toPosixPath(path.relative(process.cwd(), deltaPath))}\n`
     );
   }
 

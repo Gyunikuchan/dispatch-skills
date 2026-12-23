@@ -12,7 +12,11 @@ import {
 } from "../lib/usage/claude.ts";
 import { cacheSplit, mapCounters, row } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";
-import { addCounters, soleModelUsage } from "../lib/usage/rows.ts";
+import {
+  addCounters,
+  MAX_ACTUAL_MODELS,
+  soleModelUsage,
+} from "../lib/usage/rows.ts";
 import type { MeasuredUsage } from "../lib/usage/rows.ts";
 import { osJoin } from "./os-path.ts";
 import {
@@ -131,7 +135,7 @@ const sessionUsage = (
     output: 0,
     cacheRead: 0,
     cacheWrite: 0,
-    actualModels: names.slice(0, 8),
+    actualModels: names.slice(0, MAX_ACTUAL_MODELS),
   };
 
   for (const { part } of parts) {

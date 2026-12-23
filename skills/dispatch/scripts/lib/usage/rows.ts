@@ -1,6 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
 
-import { PLATFORMS, responseBasis } from "../platform-registry.ts";
+import {
+  hasLimitedResponses,
+  PLATFORMS,
+  responseBasis,
+} from "../platform-registry.ts";
 import type { PlatformId } from "../platform-registry.ts";
 import type { DispatchRole } from "./dispatch-role.ts";
 
@@ -114,8 +118,9 @@ export const HOST_RESPONSE_BASES = PLATFORMS.map(responseBasis);
 type HostResponseBasis = (typeof HOST_RESPONSE_BASES)[number];
 
 /** The bases whose store cannot vouch for every response that it counts. */
-export const LIMITED_RESPONSE_BASES: ReadonlySet<string> =
-  new Set<HostResponseBasis>(["codex-token-count"]);
+export const LIMITED_RESPONSE_BASES: ReadonlySet<string> = new Set(
+  PLATFORMS.filter(hasLimitedResponses).map(responseBasis)
+);
 
 export type ResponseStage = (typeof RESPONSE_STAGES)[number];
 
@@ -165,6 +170,9 @@ export type DiagnosticModelUsage = Counters & {
   toolCalls?: number;
   toolTurns?: number;
 };
+
+/** The most models one launch names; a stored capture that names more reads as ambiguous. */
+export const MAX_ACTUAL_MODELS = 8;
 
 /** Counters of one launch or session with the models they belong to. */
 export type MeasuredUsage = Counters & {

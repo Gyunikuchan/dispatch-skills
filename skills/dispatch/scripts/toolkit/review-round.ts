@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { errorMessage } from "../lib/fs-ext.ts";
+import { errorMessage, toPosixPath } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import type { Level } from "../lib/level.ts";
 import {
@@ -31,7 +31,6 @@ import {
 } from "./domain/ids.ts";
 import { changedHeadings } from "./domain/markdown-structure.ts";
 import type { Settled } from "./domain/prompt.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import {
   isUnresolvedLocus,
   parseCodeLocus,

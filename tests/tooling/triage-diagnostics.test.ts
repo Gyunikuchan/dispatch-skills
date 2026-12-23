@@ -547,7 +547,7 @@ test("triage --section exits non-zero for an unknown key and lists the keys", ()
   assert.equal(main(["--dir", "root", "--section", "nope"], ports), 2);
   assert.match(
     err.join(""),
-    /section keys: yield, drivers, timing, reconcile; top-level keys: .*costDrivers/u
+    /section keys: yield, drivers, timing; top-level keys: .*costDrivers.*reconcile/u
   );
 });
 

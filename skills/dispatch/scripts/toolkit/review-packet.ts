@@ -1,7 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { errorMessage, strictlyWithin, within } from "../lib/fs-ext.ts";
+import {
+  errorMessage,
+  strictlyWithin,
+  toPosixPath,
+  within,
+} from "../lib/fs-ext.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { STATE_DIR } from "../lib/session-paths.ts";
 import { findSensitiveMatch } from "../platforms/sensitive-paths.ts";
@@ -12,7 +17,7 @@ import {
 } from "./domain/fix-review-lite.ts";
 import { parsePlan } from "./domain/plan-parse.ts";
 import type { AcceptedFix, InterRound } from "./domain/prompt.ts";
-import { safeRelativePath, toPosixPath } from "./domain/relative-path.ts";
+import { safeRelativePath } from "./domain/relative-path.ts";
 import type { FileRef } from "./domain/relative-path.ts";
 import { line } from "./domain/sanitize.ts";
 import { acceptedFindings, currentSeverity } from "./domain/severity.ts";

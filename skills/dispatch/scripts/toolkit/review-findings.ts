@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { errorMessage } from "../lib/fs-ext.ts";
+import { errorMessage, toPosixPath } from "../lib/fs-ext.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import type { Manifest } from "../lib/session.ts";
 import { loadRejections } from "./confirmations.ts";
@@ -18,7 +18,6 @@ import {
   sectionRanges,
   structuralLines,
 } from "./domain/markdown-structure.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import { isFindingOrigin } from "./domain/report.ts";
 import { cell, line, plural } from "./domain/sanitize.ts";
 import {

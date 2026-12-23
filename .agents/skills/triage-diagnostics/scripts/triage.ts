@@ -3,7 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
-import { errorMessage } from "../../../../skills/dispatch/scripts/lib/fs-ext.ts";
+import {
+  errorMessage,
+  toPosixPath,
+} from "../../../../skills/dispatch/scripts/lib/fs-ext.ts";
 import { isRecord } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import type {
   JsonObject,
@@ -106,7 +109,7 @@ const COMPONENT_ROOT = "skills/dispatch";
 const EVIDENCE_PER_GROUP = 3;
 const SESSIONS_SHOWN = 3;
 
-/** Section keys that name more than one stored value; any other key names the top-level `reportData` key of the same name. */
+/** Section keys whose name differs from the stored key; any other key names the top-level `reportData` key of the same name. */
 const SECTION_MAP = new Map<string, (report: JsonObject) => JsonValue>([
   [
     "yield",
@@ -123,7 +126,6 @@ const SECTION_MAP = new Map<string, (report: JsonObject) => JsonValue>([
   ],
   ["drivers", (report) => report["costDrivers"] ?? null],
   ["timing", (report) => report["roundTiming"] ?? null],
-  ["reconcile", (report) => report["reconcile"] ?? null],
 ]);
 
 const FOLDER_TIME_RE =
@@ -300,7 +302,7 @@ const targetsOf = (
     return sessionTargets(ports, dir, name);
   }
 
-  const folder = session.replaceAll("\\", "/").replace(/\/+$/u, "");
+  const folder = toPosixPath(session).replace(/\/+$/u, "");
 
   return [
     {

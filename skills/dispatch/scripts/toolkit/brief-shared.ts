@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { LaunchEntry } from "../lib/config-types.ts";
+import { toPosixPath } from "../lib/fs-ext.ts";
 import type { Level } from "../lib/level.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
@@ -12,7 +13,6 @@ import { renderDispatchRules } from "./dispatch-rules.ts";
 import type { DispatchRulesRole } from "./dispatch-rules.ts";
 import { qualityCriteria, slotText } from "./domain/prompt.ts";
 import type { QualityConsumer } from "./domain/prompt.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readHostConfig, summaryLaunch, withLaunch } from "./host-config.ts";
 import {

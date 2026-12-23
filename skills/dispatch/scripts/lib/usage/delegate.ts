@@ -18,6 +18,7 @@ import type {
 import {
   ACTIVITY_KEYS,
   mergeEvidence,
+  MAX_ACTUAL_MODELS,
   MAX_RESPONSE_AGENTS,
   tallyRow,
   toolTally,
@@ -371,7 +372,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
       ...activity,
       models,
       ...(actualModels.length > 0 && {
-        actualModels: actualModels.slice(0, 8),
+        actualModels: actualModels.slice(0, MAX_ACTUAL_MODELS),
       }),
       actualEffort,
       ...(evidence && { evidence, actors: actorUsages(rows, models) }),

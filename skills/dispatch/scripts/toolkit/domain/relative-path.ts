@@ -84,6 +84,3 @@ export const lineRangeFits = ({ start, end }: LineRef, content: string) =>
   start >= 1 &&
   start <= end &&
   end <= lineCount(content);
-
-/** A path with every backslash turned to `/`: tool output reads the same on every OS, and authored plan paths may use `\` on any OS. */
-export const toPosixPath = (value: string) => value.replaceAll("\\", "/");

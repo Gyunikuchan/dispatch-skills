@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { toPosixPath } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import { isNonBlank, isPositiveInteger, isRecord } from "../lib/json.ts";
 import { isLevel } from "../lib/level.ts";
@@ -15,7 +16,6 @@ import {
   reviewId,
 } from "./domain/ids.ts";
 import type { InterRound } from "./domain/prompt.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import type { ConfirmationDecision } from "./domain/report.ts";
 import {
   findingRulings,

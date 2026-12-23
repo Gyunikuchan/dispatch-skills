@@ -1,13 +1,13 @@
-// The one table of platform ids, aliases, sandbox support and platform env names. Pure on purpose: `policy` imports it
-// (`tests/integration/dependency-direction.test.ts` admits it and `level.ts` as its only `lib` imports), so it holds no
-// I/O, clock or environment reads. `platforms/index.ts` `SPECS` stays the runtime registry of runners.
+// The one table of platform facts. Pure on purpose: `policy` imports it, so it holds no I/O, clock or environment reads.
+// `platforms/index.ts` `SPECS` stays the runtime registry of runners.
 // Per id: `aliases` (spellings that map to it), `sandbox` (the runner accepts the `sandbox` setting, so the adapter must
 // declare one), `sessionEnv` and `modelEnv` (variables naming the host session and the host model, in precedence order),
 // `inheritsModelEffort` (a child orchestrator runs on its parent's model and effort), `hostSandbox` (a host sandbox that
 // blocks platform delegates: the variables whose value, or any nonempty value for `null`, marks it, and the way out),
 // `configEnv` (config-home variables a delegate inherits from the host), `storeEnv` (the variable that moves the host-side
 // usage store, or `null`; not inherited, because the adapter fixes the delegate store), `responseBasis` (the record that its
-// usage store counts as one model response). Key order is every printed list's order.
+// usage store counts as one model response), `limitedResponses` (that store cannot vouch for every response that it counts).
+// Key order is every printed list's order.
 const REGISTRY = {
   claude: {
     aliases: ["claudecode", "claude-code"],
@@ -25,6 +25,7 @@ const REGISTRY = {
     configEnv: ["CLAUDE_CONFIG_DIR"],
     storeEnv: "CLAUDE_CONFIG_DIR",
     responseBasis: "claude-assistant-message",
+    limitedResponses: false,
   },
   agy: {
     aliases: ["antigravity"],
@@ -36,6 +37,7 @@ const REGISTRY = {
     configEnv: ["JETSKI_APP_DATA_DIR"],
     storeEnv: "ANTIGRAVITY_APP_DATA_DIR",
     responseBasis: "agy-planner-response",
+    limitedResponses: false,
   },
   copilot: {
     aliases: ["github-copilot"],
@@ -47,6 +49,7 @@ const REGISTRY = {
     configEnv: [],
     storeEnv: null,
     responseBasis: "copilot-usage-record",
+    limitedResponses: false,
   },
   opencode: {
     aliases: [],
@@ -58,6 +61,7 @@ const REGISTRY = {
     configEnv: ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"],
     storeEnv: null,
     responseBasis: "opencode-assistant-message",
+    limitedResponses: false,
   },
   codex: {
     aliases: ["openai-codex"],
@@ -69,6 +73,7 @@ const REGISTRY = {
     configEnv: ["CODEX_HOME"],
     storeEnv: "CODEX_HOME",
     responseBasis: "codex-token-count",
+    limitedResponses: true,
   },
 } as const;
 
@@ -122,6 +127,9 @@ export const configEnv = <K extends PlatformId>(
 export const storeEnv = <K extends PlatformId>(
   id: K
 ): (typeof REGISTRY)[K]["storeEnv"] => REGISTRY[id].storeEnv;
+
+export const hasLimitedResponses = (id: PlatformId) =>
+  REGISTRY[id].limitedResponses;
 
 export const responseBasis = <K extends PlatformId>(
   id: K

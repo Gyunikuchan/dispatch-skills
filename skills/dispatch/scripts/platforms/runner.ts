@@ -1,7 +1,7 @@
 // The one delegate runner: credential stripping, sensitive-file guardrail, argv spill, timeout with tree kill, output cap,
 // then `spec.report`.
 
-import { nodeErrorCode } from "../lib/fs-ext.ts";
+import { nodeErrorCode, toPosixPath } from "../lib/fs-ext.ts";
 import { hasText } from "../lib/json.ts";
 import { validSessionId } from "../lib/session.ts";
 import type { SessionRead } from "../lib/usage/delegate.ts";
@@ -927,7 +927,7 @@ const bytes = (text: string) => Buffer.byteLength(text, "utf-8");
 /** Single line with no `%`: the pointer itself must survive a batch launcher. */
 const spillPointer = (briefFile: string) =>
   "Your full task brief was written to a file to keep it off the command line. " +
-  `FIRST ACTION: read this file in full, then carry out the instructions it contains. Brief file: ${briefFile.replaceAll("\\", "/")}`;
+  `FIRST ACTION: read this file in full, then carry out the instructions it contains. Brief file: ${toPosixPath(briefFile)}`;
 
 // SECTION: runDelegate
 

@@ -4,6 +4,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 
 import {
+  errorMessage,
   nodeErrorCode,
   stripBom,
   within,
@@ -432,10 +433,7 @@ const folderOf = (given: string, where: string) => {
     }
   } catch (error) {
     if (!isMissing(error)) {
-      throw new Error(
-        `${where}: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error }
-      );
+      throw new Error(`${where}: ${errorMessage(error)}`, { cause: error });
     }
   }
 
@@ -456,10 +454,7 @@ const manifestOf = (folder: string, where: string) => {
       throw error;
     }
 
-    throw new Error(
-      `${where}: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error }
-    );
+    throw new Error(`${where}: ${errorMessage(error)}`, { cause: error });
   }
 };
 
@@ -467,9 +462,7 @@ const foldOf = (folder: string, unavailable: string[]) => {
   try {
     return foldLedger(folder);
   } catch (error) {
-    unavailable.push(
-      `ledger: ${error instanceof Error ? error.message : String(error)}`
-    );
+    unavailable.push(`ledger: ${errorMessage(error)}`);
 
     return { records: [], lastSeq: 0 };
   }
@@ -1840,9 +1833,7 @@ export const runMeasureRuns = (argv: readonly string[], io: RunIo) => {
 
     return 0;
   } catch (error) {
-    io.stderr(
-      `measure-runs: ${error instanceof Error ? error.message : String(error)}\n`
-    );
+    io.stderr(`measure-runs: ${errorMessage(error)}\n`);
 
     return 1;
   }

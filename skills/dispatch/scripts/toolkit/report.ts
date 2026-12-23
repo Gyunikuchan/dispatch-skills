@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { toPosixPath } from "../lib/fs-ext.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { boundRejections } from "./confirmations.ts";
 import type { RejectionState } from "./confirmations.ts";
@@ -19,7 +20,6 @@ import {
 } from "./domain/ids.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
 import { parseGlance } from "./domain/plan-parse.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import {
   criterionStatusCounts,

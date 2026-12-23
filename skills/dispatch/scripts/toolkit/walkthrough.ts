@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { toPosixPath } from "../lib/fs-ext.ts";
 import { GRADES } from "./claim-table.ts";
 import type { ClaimRow } from "./claim-table.ts";
 import type { CoverageState } from "./coverage.ts";
@@ -9,7 +10,6 @@ import {
 } from "./domain/document-lint.ts";
 import { formatDuration } from "./domain/format.ts";
 import { foldDetails, headingSlug } from "./domain/markdown-structure.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import {
   cell,
   line,

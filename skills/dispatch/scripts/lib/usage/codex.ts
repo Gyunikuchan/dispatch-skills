@@ -1,7 +1,7 @@
 import path from "node:path";
 
 import { hasText } from "../json.ts";
-import { storeEnv } from "../platform-registry.ts";
+import { responseBasis, storeEnv } from "../platform-registry.ts";
 import {
   MAX_DESCENDANTS,
   counter,
@@ -39,7 +39,7 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
 
   const result: StoreRead = {
     calls,
-    response: { basis: "codex-token-count" },
+    response: { basis: responseBasis("codex") },
     notes,
   };
 

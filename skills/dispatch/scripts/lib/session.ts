@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isEexist, nodeErrorCode, samePath } from "./fs-ext.ts";
+import { isEexist, nodeErrorCode, samePath, toPosixPath } from "./fs-ext.ts";
 import { sha256 } from "./hash.ts";
 import { isRecord, parseJson } from "./json.ts";
 import { sessionEnv } from "./platform-registry.ts";
@@ -121,7 +121,7 @@ export const findRepoRoot = (
 };
 
 export const canonicalRepositoryRoot = (root: string) => {
-  const real = fs.realpathSync(root).normalize("NFC").replaceAll("\\", "/");
+  const real = toPosixPath(fs.realpathSync(root).normalize("NFC"));
 
   return WIN ? real.toLowerCase() : real;
 };
