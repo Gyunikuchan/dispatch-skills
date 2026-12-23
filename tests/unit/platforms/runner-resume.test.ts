@@ -1007,8 +1007,6 @@ test("diagnostics usage parsing stays off unless collection is enabled", async (
         return {
           input: 3,
           output: 2,
-          inputSemantics: "uncached" as const,
-          scope: "invocation" as const,
           provenance: "fixture",
         };
       },
@@ -1058,8 +1056,6 @@ test("diagnostics usage parsing records measured usage and never throws", async 
         return {
           input: 3,
           output: 2,
-          inputSemantics: "uncached" as const,
-          scope: "invocation" as const,
           provenance: "fixture",
         };
       },
@@ -1106,8 +1102,6 @@ test("diagnostics usage parsing on effort retry and resume stays result-neutral"
     usage: () => ({
       input: 3,
       output: 2,
-      inputSemantics: "uncached" as const,
-      scope: "invocation" as const,
       provenance: "fixture",
     }),
   };

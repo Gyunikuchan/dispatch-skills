@@ -1132,12 +1132,7 @@ export const agyUsage = (
 ): DiagnosticUsage | undefined => {
   const envelope = row(tryJson(raw));
 
-  const out = counters(
-    envelope?.["usage"],
-    AGY_FIELDS,
-    "agy.usage",
-    "uncached"
-  );
+  const out = counters(envelope?.["usage"], AGY_FIELDS, "agy.usage");
 
   if (out === undefined) {
     return undefined;
@@ -1294,7 +1289,7 @@ export const agyUsage = (
       const modelEffort = normalizeAgyModelEffort(mName);
       const normalizedName = modelEffort.model ?? mName.toLowerCase();
 
-      const mCounters = counters(mRow, AGY_FIELDS, "agy.usage", "uncached");
+      const mCounters = counters(mRow, AGY_FIELDS, "agy.usage");
 
       if (mCounters) {
         if (

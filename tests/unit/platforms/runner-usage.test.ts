@@ -67,8 +67,6 @@ test("resumed launch usage follows proven per-launch semantics", async () => {
     const usage = {
       input: 3,
       output: 2,
-      inputSemantics: "uncached" as const,
-      scope: "invocation" as const,
       provenance: "fixture",
     };
 
@@ -132,9 +130,7 @@ test("OpenCode invocation rows attribute measured or launch model, effort, and w
   const usage = {
     input: 12,
     output: 4,
-    scope: "invocation" as const,
     provenance: "opencode.db.messages",
-    inputSemantics: "uncached" as const,
     actualModels: ["measured/model"],
     actualEffort: "max",
     models: { "measured/model#max": { input: 12, output: 4 } },
@@ -176,9 +172,7 @@ test("OpenCode invocation rows attribute measured or launch model, effort, and w
     const fallbackUsage = {
       input: 3,
       output: 1,
-      scope: "invocation" as const,
       provenance: "opencode.step.finish",
-      inputSemantics: "uncached" as const,
     };
 
     const fallbackPending = runDelegate(
@@ -315,9 +309,7 @@ test("Claude resume records per-launch fallback usage alongside cumulative model
   const priorUsage = {
     input: 10,
     output: 5,
-    scope: "invocation" as const,
     provenance: "claude.result.modelUsage",
-    inputSemantics: "uncached" as const,
   };
 
   const pending = runDelegate(
@@ -343,9 +335,7 @@ test("Claude resume records per-launch fallback usage alongside cumulative model
   assert.deepEqual(usage, {
     input: 2,
     output: 3,
-    scope: "invocation",
     provenance: "stdout",
-    inputSemantics: "uncached",
   });
 });
 
@@ -355,9 +345,7 @@ test("resumed launch subtracts usage already recorded for its session", async ()
   const prior = {
     input: 10,
     output: 5,
-    scope: "invocation" as const,
     provenance: "fixture",
-    inputSemantics: "uncached" as const,
     models: { m: { input: 10, output: 5 } },
   };
 
@@ -386,7 +374,6 @@ test("resumed launch subtracts usage already recorded for its session", async ()
   const usage = (await pending).invocations[0]?.usage;
   assert.equal(usage?.input, 4);
   assert.equal(usage?.output, 3);
-  assert.equal(usage?.scope, "invocation");
   assert.deepEqual({ ...usage?.models }, { m: { input: 4, output: 3 } });
 
   const rows = [prior, usage].map((value) => ({
@@ -396,7 +383,7 @@ test("resumed launch subtracts usage already recorded for its session", async ()
     surface: "cli" as const,
     launched: true,
     outcome: "ok",
-    usage: defined(normalizeUsage(value, value.inputSemantics)),
+    usage: defined(normalizeUsage(value)),
   }));
 
   const report = renderDiagnostics([
@@ -427,9 +414,7 @@ test("session usage sums optional counters once and preserves model keys safely"
     cacheRead: 3,
     cacheWrite: 4,
     reasoning: 5,
-    scope: "invocation" as const,
     provenance: "fixture",
-    inputSemantics: "uncached" as const,
     models,
   };
 
@@ -471,9 +456,7 @@ test("failed cumulative normalization never records the raw total", async () => 
     usage: () => ({
       input: 9,
       output: 3,
-      scope: "invocation" as const,
       provenance: "fixture",
-      inputSemantics: "uncached" as const,
       models: new Proxy(
         {},
         {
@@ -508,9 +491,7 @@ test("cumulative resumes subtract prior usage and earlier deltas in the same ses
     cacheRead: 20,
     cacheWrite: 30,
     reasoning: 4,
-    scope: "invocation" as const,
     provenance: "fixture",
-    inputSemantics: "uncached" as const,
   };
 
   const values = [
@@ -640,9 +621,7 @@ test("cumulative session usage reaches the observer without diagnostics", async 
     usage: () => ({
       input: 9,
       output: 3,
-      scope: "invocation" as const,
       provenance: "fixture",
-      inputSemantics: "uncached" as const,
     }),
   };
 
@@ -669,9 +648,7 @@ test("cumulative session usage reaches the observer without diagnostics", async 
 const usageRow = (model: string, effort: string | null) => ({
   input: 100,
   output: 10,
-  scope: "invocation" as const,
   provenance: "fixture",
-  inputSemantics: "uncached" as const,
   actualModels: [model],
   actualEffort: effort,
   models: { [model]: { input: 100, output: 10 } },
@@ -743,9 +720,7 @@ async function runAgyResumed(
 
 test("agy resumed delta attributes only the newly observed model and effort", async () => {
   const base = {
-    scope: "invocation" as const,
     provenance: "fixture",
-    inputSemantics: "uncached" as const,
   };
 
   const u1 = {
@@ -818,9 +793,7 @@ test("agy resumed delta attributes only the newly observed model and effort", as
 
 test("agy resumed effort distinguishes Tag 1.21 null from Tag 1.19 missing", async () => {
   const base = {
-    scope: "invocation" as const,
     provenance: "fixture",
-    inputSemantics: "uncached" as const,
   };
 
   const u1 = {
@@ -867,10 +840,7 @@ test("agy resumed effort distinguishes Tag 1.21 null from Tag 1.19 missing", asy
 });
 
 test("agy resumed envelope keeps explicit attribution and drops it without a DB", async () => {
-  const base = {
-    scope: "invocation" as const,
-    inputSemantics: "uncached" as const,
-  };
+  const base = {};
 
   const envelope = {
     ...base,
@@ -885,9 +855,7 @@ test("agy resumed envelope keeps explicit attribution and drops it without a DB"
   const prior = {
     input: 20,
     output: 5,
-    scope: "invocation" as const,
     provenance: "agy.usage",
-    inputSemantics: "uncached" as const,
   };
 
   const kept = await runAgyResumed([envelope], {
@@ -1131,9 +1099,7 @@ const opencodeReporting = (input: number) => ({
   usage: (): DiagnosticUsage => ({
     input,
     output: 0,
-    scope: "invocation",
     provenance: "unobserved",
-    inputSemantics: "uncached",
   }),
 });
 
@@ -1779,9 +1745,7 @@ test("Valid fallback survives an invalid transcript", async () => {
       usage: {
         input: 1.5,
         output: 3,
-        scope: "invocation",
         provenance: "session",
-        inputSemantics: "uncached",
       } as const,
     }),
   };
@@ -1914,9 +1878,7 @@ test("an unchanged cumulative report retains its resume baseline without proving
   const usage = {
     input: 9,
     output: 3,
-    scope: "invocation",
     provenance: "fixture",
-    inputSemantics: "uncached",
   } as const;
 
   const spec = {
@@ -1979,8 +1941,6 @@ const CLAUDE_CUMULATIVE_STDOUT = claudeResult({
 const PRIOR_USAGE: DiagnosticUsage = {
   input: 50,
   output: 5,
-  inputSemantics: "uncached",
-  scope: "invocation",
   provenance: "session",
 };
 
@@ -1991,8 +1951,6 @@ const cumulativeClaude: PlatformSpec = {
   usage: () => ({
     input: 300,
     output: 30,
-    inputSemantics: "uncached",
-    scope: "invocation",
     provenance: "stdout",
   }),
 };
@@ -2666,9 +2624,7 @@ test("Codex resumed stdout fallback records the delta of the cumulative thread t
   const priorUsage = {
     input: 100,
     output: 10,
-    scope: "invocation" as const,
     provenance: "stdout",
-    inputSemantics: "uncached" as const,
   };
 
   const pending = runDelegate(
@@ -2724,9 +2680,7 @@ test("a cut launch takes its usage from the session, never from the cut output",
       usage: () => ({
         input: 900,
         output: 90,
-        scope: "invocation" as const,
         provenance: "cut output",
-        inputSemantics: "uncached" as const,
       }),
     };
 

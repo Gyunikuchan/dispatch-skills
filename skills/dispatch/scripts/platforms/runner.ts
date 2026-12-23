@@ -1239,7 +1239,7 @@ const usageDelta = (
   previous: DiagnosticUsage | undefined,
   retainAttribution: boolean
 ) => {
-  const result: DiagnosticUsage = { ...usage, scope: "invocation" };
+  const result: DiagnosticUsage = { ...usage };
 
   for (const key of COUNTER_KEYS) {
     if (usage[key] !== undefined) {

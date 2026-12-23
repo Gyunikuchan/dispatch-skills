@@ -371,9 +371,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
     usage: {
       ...folded.total,
       ...activity,
-      scope: "invocation",
       provenance: "session",
-      inputSemantics: "uncached",
       models,
       ...(actualModels.length > 0 && {
         actualModels: actualModels.slice(0, 8),

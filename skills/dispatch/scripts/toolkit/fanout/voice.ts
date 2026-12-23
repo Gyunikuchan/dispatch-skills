@@ -93,9 +93,7 @@ const isSavedUsage = (value: unknown): value is DiagnosticUsage => {
 
   if (
     !hasUsageCounters(value) ||
-    value["scope"] !== "invocation" ||
-    (value["provenance"] !== "session" && value["provenance"] !== "stdout") ||
-    value["inputSemantics"] !== "uncached"
+    (value["provenance"] !== "session" && value["provenance"] !== "stdout")
   ) {
     return false;
   }

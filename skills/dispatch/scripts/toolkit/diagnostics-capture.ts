@@ -334,9 +334,7 @@ export const observeTool = (
           attempts.set(key, attempt);
 
           const usage =
-            i.usage && i.launched && i.usage.scope !== "session-cumulative"
-              ? normalizeUsage(i.usage, i.usage.inputSemantics)
-              : undefined;
+            i.usage && i.launched ? normalizeUsage(i.usage) : undefined;
 
           const source = i.usage?.provenance;
 

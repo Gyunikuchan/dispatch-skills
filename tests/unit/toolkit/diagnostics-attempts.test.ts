@@ -1122,8 +1122,6 @@ test("capture reread retains selected usage sources and rejects legacy failed ze
     const usage = {
       input: 0,
       output: 0,
-      scope: "invocation",
-      inputSemantics: "uncached",
     } as const;
 
     const rows = [

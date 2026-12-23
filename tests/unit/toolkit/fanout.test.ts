@@ -8717,9 +8717,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
         usage: {
           input: 10,
           output: 2,
-          scope: "invocation" as const,
           provenance: "test",
-          inputSemantics: "uncached" as const,
         },
       };
 
@@ -9106,9 +9104,7 @@ test("saved session usage: new-layer record resumes without counting saved sessi
       const usage = {
         input: 10,
         output: 2,
-        scope: "invocation" as const,
         provenance,
-        inputSemantics: "uncached" as const,
       };
 
       fs.writeFileSync(
@@ -9204,7 +9200,7 @@ test("saved session usage: new-layer record resumes without counting saved sessi
   }
 });
 
-test("saved session usage: pre-change, includes-cache, and missing-baseline slots take stale restart", async () => {
+test("saved session usage: pre-change and missing-baseline slots take stale restart", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -9224,30 +9220,7 @@ test("saved session usage: pre-change, includes-cache, and missing-baseline slot
           sessionUsage: {
             input: 10,
             output: 2,
-            scope: "invocation",
             provenance: "test",
-            inputSemantics: "uncached",
-          },
-        },
-      },
-      {
-        name: "codex-includes-cache",
-        state: {
-          physicalSlot: "codex[0]",
-          platform: "codex",
-          model: "good",
-          position: { model: 0, mode: 0 },
-          pending: "stall",
-          resumesUsed: 0,
-          reportResumes: 0,
-          sessionId: "thread_ic",
-          usageBaseline: "cumulative",
-          sessionUsage: {
-            input: 10,
-            output: 2,
-            scope: "invocation",
-            provenance: "stdout",
-            inputSemantics: "includes-cache",
           },
         },
       },
@@ -9265,9 +9238,7 @@ test("saved session usage: pre-change, includes-cache, and missing-baseline slot
           sessionUsage: {
             input: 10,
             output: 2,
-            scope: "invocation",
             provenance: "stdout",
-            inputSemantics: "uncached",
           },
         },
       },
@@ -11083,9 +11054,7 @@ const handoffRun = async (
       usage: {
         input,
         output: 1,
-        scope: "invocation",
         provenance: "stdout",
-        inputSemantics: "uncached",
       },
       usageBaseline: "cumulative",
     });

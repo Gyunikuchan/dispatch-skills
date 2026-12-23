@@ -129,7 +129,7 @@ const copilotCalls = (model: string) => {
     launched: true,
     outcome: "ok",
     usageSource: "session" as const,
-    usage: defined(normalizeUsage(read.usage, "uncached")),
+    usage: defined(normalizeUsage(read.usage)),
     reportedModels: read.usage.actualModels,
     responses: read.responses.map((r, i) => ({
       ...r,

@@ -595,8 +595,7 @@ export const codexUsage = (raw: string): DiagnosticUsage | undefined => {
     const usage = counters(
       event["usage"],
       { ...CODEX_FIELDS, cacheWrite: "cache_write_input_tokens" },
-      CODEX_COMPLETION_USAGE,
-      "uncached"
+      CODEX_COMPLETION_USAGE
     );
 
     if (!usage) {

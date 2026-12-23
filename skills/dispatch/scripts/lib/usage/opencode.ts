@@ -268,9 +268,7 @@ export const opencodeUsage = (raw: string): DiagnosticUsage | undefined => {
     const usage: DiagnosticUsage = {
       input: rawInput,
       output: rawOutput,
-      scope: "invocation",
       provenance: OPENCODE_COMPLETION_USAGE,
-      inputSemantics: "uncached",
       reasoningInOutput: REASONING_IN_OUTPUT,
     };
 

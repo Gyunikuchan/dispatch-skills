@@ -510,10 +510,7 @@ const collectCopilotActors = (
 };
 
 /** Per-`model#effort` counters of a saved map; all or none, so one bad entry never skews the sums. */
-const keyedModels = (
-  raw: unknown,
-  canonical: (u: ModelUsage) => ModelUsage
-) => {
+const keyedModels = (raw: unknown) => {
   const entries = record(raw) ? Object.entries(raw) : [];
 
   // A `<model>#<effort>` key keeps its own effort; an empty or gate-failing part renders `—` but keeps its counters.
@@ -542,7 +539,7 @@ const keyedModels = (
 
   for (const { key, part } of valid ? parts : []) {
     const name = defined(key);
-    const usage = canonical(defined(part));
+    const usage = defined(part);
     const current = grouped.get(name);
     grouped.set(name, current ? mergeModelUsage(current, usage) : usage);
   }
@@ -550,31 +547,9 @@ const keyedModels = (
   return valid ? boundModels(Object.fromEntries(grouped)) : undefined;
 };
 
-const usageDetails = (
-  v: JsonObject,
-  base: Counters,
-  subtractCache: boolean
-) => {
-  const canonicalCounters = (u: Counters) =>
-    subtractCache
-      ? { ...u, input: Math.max(0, u.input - (u.cacheRead ?? 0)) }
-      : u;
-
-  const canonical = (u: ModelUsage) => {
-    const c = canonicalCounters(u);
-
-    return u.bands
-      ? {
-          ...c,
-          bands: Object.fromEntries(
-            Object.entries(u.bands).map(([b, bv]) => [b, canonicalCounters(bv)])
-          ),
-        }
-      : c;
-  };
-
+const usageDetails = (v: JsonObject, base: ModelUsage) => {
   const out: Usage = {
-    ...canonical(base),
+    ...base,
     ...(typeof v["reasoningInOutput"] === "boolean" && {
       reasoningInOutput: v["reasoningInOutput"],
     }),
@@ -592,7 +567,7 @@ const usageDetails = (
     out.actors = actors;
   }
 
-  const models = keyedModels(v["models"], canonical);
+  const models = keyedModels(v["models"]);
 
   if (models !== undefined) {
     out.models = models;
@@ -601,19 +576,12 @@ const usageDetails = (
   return out;
 };
 
-const usageOf = (v: unknown, subtractCache: boolean) => {
+/** Saved usage whose counters validate; `input` excludes cache reads on every platform. */
+export const normalizeUsage = (v: unknown) => {
   const base = counters(v);
 
-  return base === undefined || !record(v)
-    ? undefined
-    : usageDetails(v, base, subtractCache);
+  return base === undefined || !record(v) ? undefined : usageDetails(v, base);
 };
-
-/** Canonical counters: `input` excludes cache reads, so platforms that count them inside input (Codex) compare equally. */
-export const normalizeUsage = (
-  raw: unknown,
-  inputSemantics: "includes-cache" | "uncached"
-) => usageOf(raw, inputSemantics === "includes-cache");
 
 /** Input, cache writes and output; reasoning adds only where the platform counts it apart from output. */
 export const uncached = (
@@ -1088,7 +1056,7 @@ const invocationUsageOf = (
     surface === "cli" ? usageSourceOf(v["usageSource"]) : undefined;
 
   const coverage = new Set(coverageOf(v["coverage"]));
-  let usage = usageOf(v["usage"], false);
+  let usage = normalizeUsage(v["usage"]);
 
   if (surface === "cli" && launched) {
     if (usage === undefined && v["usage"] !== undefined) {
@@ -1425,7 +1393,7 @@ const yieldIssueKey = match(
 const yieldAttemptsOf = (value: unknown) =>
   Array.isArray(value)
     ? value.filter(record).map((a) => {
-        const usage = usageOf(a["usage"], false);
+        const usage = normalizeUsage(a["usage"]);
 
         return {
           ...opt("usage", usage),
@@ -1951,10 +1919,7 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
                     total === undefined ? undefined : { total, phases }
                   ),
                   ...opt("hostTokens", count(v["hostTokens"])),
-                  ...opt(
-                    "hostModels",
-                    keyedModels(v["hostModels"], (u) => u)
-                  ),
+                  ...opt("hostModels", keyedModels(v["hostModels"])),
                   ...opt(
                     "hostReasoningInOutput",
                     typeof v["hostReasoningInOutput"] === "boolean"

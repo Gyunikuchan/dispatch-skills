@@ -20,9 +20,7 @@ type Outcome = RunResult["outcome"];
 const PRIOR = "prior-session";
 
 const USAGE = {
-  scope: "invocation",
   provenance: "stdout",
-  inputSemantics: "uncached",
   input: 100,
   output: 10,
 } as const;

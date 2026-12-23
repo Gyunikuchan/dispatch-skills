@@ -83,8 +83,7 @@ export const mapCounters = (
 export const counters = (
   value: unknown,
   names: FieldMap,
-  provenance: string,
-  inputSemantics: DiagnosticUsage["inputSemantics"]
+  provenance: string
 ): DiagnosticUsage | undefined => {
   const mapped = mapCounters(value, names);
 
@@ -92,16 +91,7 @@ export const counters = (
     return undefined;
   }
 
-  const { input, output, ...optional } = mapped;
-
-  return {
-    input,
-    output,
-    scope: "invocation",
-    provenance,
-    inputSemantics,
-    ...optional,
-  };
+  return { ...mapped, provenance };
 };
 
 /** Sets the 5m/1h cache-write split; an invalid split, or one above `cacheWrite`, leaves the total alone. */

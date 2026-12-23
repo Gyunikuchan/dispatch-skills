@@ -171,9 +171,7 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
               usage: {
                 input: 10,
                 output: 2,
-                scope: "invocation",
                 provenance: "session",
-                inputSemantics: "uncached",
                 copilot: {
                   tokenCoverage: "complete",
                   lineageCoverage: "unknown",
@@ -2490,12 +2488,10 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
             durationMs: 1200,
             outcome: outcome.status === "ok" ? "ok" : "auth",
             usage: {
-              input: 100,
+              input: 60,
               cacheRead: 40,
               output: 10,
-              scope: "invocation",
               provenance: "private provenance",
-              inputSemantics: "includes-cache",
               actualModels: ["actual-model"],
             },
           },
@@ -2656,9 +2652,7 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
             usage: {
               input: 90,
               output: 10,
-              scope: "invocation",
               provenance: "test",
-              inputSemantics: "uncached",
             },
           },
           {
@@ -2669,13 +2663,6 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
             launched: true,
             outcome: "ok",
             durationMs: 1500,
-            usage: {
-              input: 90,
-              output: 10,
-              scope: "session-cumulative",
-              provenance: "test",
-              inputSemantics: "uncached",
-            },
           },
         ],
       };
@@ -3798,9 +3785,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
               turns: 3,
               toolCalls: 5,
               toolTurns: 2,
-              scope: "invocation",
               provenance: "session",
-              inputSemantics: "uncached",
               models: {
                 "m#high": {
                   input: 100,
@@ -3862,32 +3847,29 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       assert.ok(resp);
       assert.deepEqual([resp.toolCalls, resp.toolTurns], [5, 2]);
 
-      const normalized = normalizeUsage(
-        {
-          input: 30,
-          output: 6,
-          turns: 2,
-          toolCalls: 4,
-          toolTurns: 2,
-          models: {
-            "m#bad effort": {
-              input: 10,
-              output: 2,
-              turns: 1,
-              toolCalls: 2,
-              toolTurns: 1,
-            },
-            "m#": {
-              input: 20,
-              output: 4,
-              turns: 1,
-              toolCalls: 2,
-              toolTurns: 1,
-            },
+      const normalized = normalizeUsage({
+        input: 30,
+        output: 6,
+        turns: 2,
+        toolCalls: 4,
+        toolTurns: 2,
+        models: {
+          "m#bad effort": {
+            input: 10,
+            output: 2,
+            turns: 1,
+            toolCalls: 2,
+            toolTurns: 1,
+          },
+          "m#": {
+            input: 20,
+            output: 4,
+            turns: 1,
+            toolCalls: 2,
+            toolTurns: 1,
           },
         },
-        "uncached"
-      );
+      });
 
       assert.ok(normalized);
       assert.deepEqual(
@@ -3901,17 +3883,14 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
         [2, 4, 2]
       );
 
-      const partialMerged = normalizeUsage(
-        {
-          input: 30,
-          output: 6,
-          models: {
-            "m#bad effort": { input: 10, output: 2, turns: 1 },
-            "m#": { input: 20, output: 4 },
-          },
+      const partialMerged = normalizeUsage({
+        input: 30,
+        output: 6,
+        models: {
+          "m#bad effort": { input: 10, output: 2, turns: 1 },
+          "m#": { input: 20, output: 4 },
         },
-        "uncached"
-      );
+      });
 
       const partialModel = partialMerged?.models?.["m#"];
       assert.ok(partialModel);

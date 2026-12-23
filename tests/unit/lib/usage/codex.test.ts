@@ -1066,9 +1066,7 @@ test("codex stdout usage subtracts cached tokens into uncached input", () => {
     output: 10,
     cacheRead: 40,
     reasoning: 3,
-    scope: "invocation",
     provenance: "codex.turn.completed",
-    inputSemantics: "uncached",
   });
 });
 

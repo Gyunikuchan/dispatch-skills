@@ -749,9 +749,7 @@ test("claude cache split carries 5m and 1h counters in host transcripts, stdout,
     cacheWrite: 25,
     cacheWrite5m: 5,
     cacheWrite1h: 20,
-    scope: "invocation",
     provenance: "claude.result.usage",
-    inputSemantics: "uncached",
   });
 });
 

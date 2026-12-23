@@ -659,8 +659,7 @@ export const claudeUsage = (raw: string): DiagnosticUsage | undefined => {
           cacheWrite: "cacheCreationInputTokens",
           reasoning: "thinkingTokens",
         },
-        "claude.result.modelUsage",
-        "uncached"
+        "claude.result.modelUsage"
       );
 
       if (part) {
@@ -696,9 +695,7 @@ export const claudeUsage = (raw: string): DiagnosticUsage | undefined => {
       output: 0,
       cacheRead: 0,
       cacheWrite: 0,
-      scope: "invocation",
       provenance: "claude.result.modelUsage",
-      inputSemantics: "uncached",
       actualModels: Object.keys(models).slice(0, 8),
     };
 
@@ -739,12 +736,7 @@ export const claudeUsage = (raw: string): DiagnosticUsage | undefined => {
       : out;
   }
 
-  const out = counters(
-    event["usage"],
-    CLAUDE_FIELDS,
-    CLAUDE_INVOCATION_USAGE,
-    "uncached"
-  );
+  const out = counters(event["usage"], CLAUDE_FIELDS, CLAUDE_INVOCATION_USAGE);
 
   if (out) {
     claudeCacheSplit(out, event["usage"], count);

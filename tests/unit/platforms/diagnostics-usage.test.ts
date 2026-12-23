@@ -131,9 +131,7 @@ test("Codex completed turn maps token usage to uncached input", () => {
   assert.deepEqual(result, {
     input: 54_559,
     output: 1468,
-    scope: "invocation",
     provenance: "codex.turn.completed",
-    inputSemantics: "uncached",
     cacheRead: 221_056,
     cacheWrite: 0,
     reasoning: 70,
@@ -188,7 +186,6 @@ test("Claude modelUsage keeps per-model counters beside the aggregate; Codex rep
 
   assert.equal(base?.input, 2759);
   assert.equal(base?.actualModels?.[0], "claude-haiku-4-5-20251001");
-  assert.equal(base?.inputSemantics, "uncached");
 
   // eslint-disable-next-line typescript/no-unsafe-assignment -- fixture/mock boundary: values are validated by helpers before use.
   const event = JSON.parse(f.stdout);
@@ -239,9 +236,7 @@ test("agy usage maps the print JSON usage block to uncached counters", () => {
     output: 45,
     cacheRead: 7824,
     reasoning: 39,
-    scope: "invocation",
     provenance: "agy.usage",
-    inputSemantics: "uncached",
     reasoningInOutput: true,
   });
 
@@ -268,9 +263,7 @@ test("opencode json usage parses probe fixture", () => {
     reasoning: 40,
     cacheRead: 70,
     cacheWrite: 0,
-    scope: "invocation",
     provenance: "opencode.step.finish",
-    inputSemantics: "uncached",
     reasoningInOutput: false,
   });
 });
@@ -305,9 +298,7 @@ test("codex sums distinct turns with uncached input", () => {
     cacheRead: 0,
     cacheWrite: 0,
     reasoning: 0,
-    scope: "invocation",
     provenance: "codex.turn.completed",
-    inputSemantics: "uncached",
   });
 
   const equalTurns = defined(codex.usage)(
@@ -542,9 +533,7 @@ test("agy model and effort normalization and gen_metadata attribution", () => {
       cacheRead: 7824,
       reasoning: 39,
       reasoningInOutput: true,
-      scope: "invocation",
       provenance: "agy.usage",
-      inputSemantics: "uncached",
       actualModels: ["gemini-4-argon"],
       models: {
         "gemini-4-argon": {
@@ -609,9 +598,7 @@ test("agy model and effort normalization and gen_metadata attribution", () => {
     assert.deepEqual(parsedEnv, {
       input: 20,
       output: 5,
-      scope: "invocation",
       provenance: "agy.usage.envelope",
-      inputSemantics: "uncached",
       reasoningInOutput: true,
       actualModels: ["gemini-3.8-flash"],
       actualEffort: "high",

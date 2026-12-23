@@ -13,7 +13,6 @@ import type {
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { TOOL_ACTIONS } from "../../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import {
-  normalizeUsage,
   retroObservations,
   sanitizeFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
@@ -598,12 +597,12 @@ test("diagnostics report: renders duration, token, and estimate columns with una
 });
 
 test("elapsed waits and partial usage remain explicit", () => {
-  const usage = normalizeUsage(
-    { input: 3000, cacheRead: 2000, output: 40, reasoning: 20 },
-    "includes-cache"
-  );
-
-  assert.ok(usage);
+  const usage = {
+    input: 1000,
+    cacheRead: 2000,
+    output: 40,
+    reasoning: 20,
+  };
 
   const run = facts({
     invocations: [
@@ -850,27 +849,11 @@ const measuredLine = (text: string) =>
   /^- Platform CLI measured tokens: .*$/mu.exec(text)?.[0];
 
 test("diagnostics report: equivalent codex and claude usage yield equal totals and heuristics", () => {
-  const codex = normalizeUsage(
-    { input: 1000, cacheRead: 300, cacheWrite: 0, output: 50 },
-    "includes-cache"
-  );
-
-  const claude = normalizeUsage(
-    { input: 700, cacheRead: 300, cacheWrite: 0, output: 50 },
-    "uncached"
-  );
-
-  assert.deepEqual(codex, {
-    input: 700,
-    cacheRead: 300,
-    cacheWrite: 0,
-    output: 50,
-  });
-  assert.deepEqual(codex, claude);
+  const usage = { input: 700, cacheRead: 300, cacheWrite: 0, output: 50 };
 
   const [a, b] = [
-    heuristics(run("codex", codex)),
-    heuristics(run("claude", claude)),
+    heuristics(run("codex", usage)),
+    heuristics(run("claude", usage)),
   ];
 
   assert.deepEqual(
@@ -883,13 +866,8 @@ test("diagnostics report: equivalent codex and claude usage yield equal totals a
   );
 
   assert.equal(
-    measuredLine(render([run("codex", codex)])),
-    measuredLine(render([run("claude", claude)]))
-  );
-  assert.equal(
-    normalizeUsage({ input: 100, cacheRead: 300, output: 1 }, "includes-cache")
-      ?.input,
-    0
+    measuredLine(render([run("codex", usage)])),
+    measuredLine(render([run("claude", usage)]))
   );
 });
 

@@ -77,7 +77,6 @@ test("Copilot delegate windows deduplicate replayed receipts", () => {
   assert.equal(usageOf(result)?.input, 100);
   assert.equal(usageOf(result)?.output, 20);
   assert.equal(usageOf(result)?.actualEffort, null);
-  assert.equal(usageOf(result)?.inputSemantics, "uncached");
 });
 
 test("Copilot actor projections retain model-cap subtotals without exposing dropped configuration", () => {
@@ -186,8 +185,6 @@ test("claude delegate reads encoded cwd path, nested subagents, and window bound
   assert.ok(baseFs.reads.every((r) => !r.includes("other-proj")));
   assert.equal(res.complete, true);
   assert.equal(usageOf(res)?.provenance, "session");
-  assert.equal(usageOf(res)?.scope, "invocation");
-  assert.equal(usageOf(res)?.inputSemantics, "uncached");
   assert.equal(usageOf(res)?.input, 121_500);
   assert.deepEqual(res.responses, [
     {

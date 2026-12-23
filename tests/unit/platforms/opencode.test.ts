@@ -766,9 +766,7 @@ test("opencode large tool events keep usage", () => {
     reasoning: 0,
     cacheRead: 5,
     cacheWrite: 1,
-    scope: "invocation",
     provenance: "opencode.step.finish",
-    inputSemantics: "uncached",
     reasoningInOutput: false,
   });
 });
@@ -955,9 +953,7 @@ test("opencode sessionUsage reports incomplete when DB attribution is unavailabl
     reasoning: 0,
     cacheRead: 1,
     cacheWrite: 0,
-    scope: "invocation" as const,
     provenance: "opencode.step.finish",
-    inputSemantics: "uncached" as const,
     reasoningInOutput: false,
   };
 

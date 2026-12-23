@@ -984,8 +984,7 @@ test("token table groups by effort and persists reasoning tokens", () => {
 
   try {
     assert.equal(
-      normalizeUsage({ input: 100, output: 10, reasoning: 7 }, "uncached")
-        ?.reasoning,
+      normalizeUsage({ input: 100, output: 10, reasoning: 7 })?.reasoning,
       7
     );
     captureRuns(f.session, [
@@ -1041,9 +1040,7 @@ test("token table groups by effort and persists reasoning tokens", () => {
           cacheRead: 20,
           cacheWrite: 3,
           reasoning: 7,
-          scope: "invocation",
           provenance: "test",
-          inputSemantics: "uncached",
         },
       },
     ]);

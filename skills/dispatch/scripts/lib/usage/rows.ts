@@ -170,9 +170,7 @@ export type DiagnosticModelUsage = Counters & {
 export type DiagnosticUsage = Counters & {
   copilot?: CopilotEvidence;
   actors?: CopilotActor[];
-  scope: "invocation" | "turn-delta" | "session-cumulative";
   provenance: string;
-  inputSemantics: "includes-cache" | "uncached";
   actualModels?: string[];
   models?: Record<string, DiagnosticModelUsage>;
   actualEffort?: string | null;
