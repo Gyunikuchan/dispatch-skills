@@ -59,8 +59,7 @@ import {
 import type { JsonObject } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
 import { missingDb, lines, usageFs, query } from "../../helpers/usage-fs.ts";
-import { fakeGit } from "./helpers/fake-git.ts";
-import type { FakeGitState } from "./helpers/fake-git.ts";
+import { integrationGit } from "./helpers/integration-git.ts";
 import {
   captureRuns,
   dropDocs,
@@ -520,9 +519,6 @@ test("renders host lists from one and several hosts", () => {
   );
 });
 
-const hostTest_HEAD = "a".repeat(40);
-const hostTest_TREE = "b".repeat(40);
-
 const hostTest_planSource = () =>
   [
     "# Report fixture",
@@ -622,30 +618,34 @@ const hostTest_invoke = async (
   };
 };
 
-const hostTest_integrate = async (
-  f: ReturnType<typeof sessionFixture>,
-  state: FakeGitState,
-  dest?: { path: string; branch: string }
-) => {
-  const target = dest ?? { path: f.root, branch: "main" };
-  const worktree = path.join(f.session, ".state", "worktrees", "integration");
-  fs.mkdirSync(worktree, { recursive: true });
-  state.session = f.session;
-  f.deps.run = fakeGit(state);
+/** Opens an integration checkout with a passed check run and a delivery to the caller. */
+const hostTest_deliver = async (f: ReturnType<typeof sessionFixture>) => {
+  const { base, head, tree } = await integrationGit(f);
+  const dest = { path: f.root, branch: "main" };
+
   await hostTest_append(f, {
     kind: "integrate",
     by: "tool",
-    key: `integrate:opened:${(hostTest_eventNumber += 1)}`,
     data: {
       phase: "opened",
       path: ".state/worktrees/integration",
       branch: "dispatch/test/integration",
-      base: "f".repeat(40),
-      dest: target,
+      base,
+      dest,
     },
   });
 
-  return worktree;
+  for (const command of loadPlan(foldLedger(f.session), readManifest(f.session))
+    .checks) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one ledger keeps one append order
+    await hostTest_evidence(f, command, tree);
+  }
+
+  await hostTest_append(f, {
+    kind: "integrate",
+    by: "tool",
+    data: { phase: "delivered", dest, from: head, source: head, noop: true },
+  });
 };
 
 const hostTest_evidence = async (
@@ -679,45 +679,6 @@ const hostTest_evidence = async (
   });
 
   return evidencePath;
-};
-
-const hostTest_evidenceForPlan = async (
-  f: ReturnType<typeof sessionFixture>,
-  tree: string
-) => {
-  const plan = loadPlan(foldLedger(f.session), readManifest(f.session));
-
-  for (const command of plan.checks) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-    await hostTest_evidence(f, command, tree);
-  }
-};
-
-const hostTest_gitState = (
-  session: string,
-  head = hostTest_HEAD,
-  tree = hostTest_TREE,
-  testedTree = tree
-) => ({ session, head, tree, testedTree, changes: [], calls: [] });
-
-const hostTest_deliver = async (
-  f: ReturnType<typeof sessionFixture>,
-  head: string,
-  dest?: { path: string; branch: string }
-) => {
-  const target = dest ?? { path: f.root, branch: "main" };
-  await hostTest_append(f, {
-    kind: "integrate",
-    by: "tool",
-    key: `integrate:delivered:${(hostTest_eventNumber += 1)}`,
-    data: {
-      phase: "delivered",
-      dest: target,
-      from: head,
-      source: head,
-      noop: true,
-    },
-  });
 };
 
 // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
@@ -1107,9 +1068,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
         decompress: null,
         readDb: missingDb,
       };
-      await hostTest_integrate(f, hostTest_gitState(f.session));
-      await hostTest_evidenceForPlan(f, hostTest_TREE);
-      await hostTest_deliver(f, hostTest_HEAD);
+      await hostTest_deliver(f);
       fs.writeFileSync(
         path.join(f.skillRoot, "config.local.jsonc"),
         '{"diagnostics":false}'
