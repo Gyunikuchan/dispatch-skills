@@ -158,6 +158,8 @@ export interface DelegateResponse {
   cacheWrite?: number;
   toolCalls?: number;
   toolTurns?: number;
+  /** The platform's raw agent id; in memory only, so a writer drops it. */
+  actor?: string;
 }
 
 export type DiagnosticModelUsage = Counters & {
@@ -167,10 +169,10 @@ export type DiagnosticModelUsage = Counters & {
   toolTurns?: number;
 };
 
-export type DiagnosticUsage = Counters & {
+/** Counters of one launch or session with the models they belong to. */
+export type MeasuredUsage = Counters & {
   copilot?: CopilotEvidence;
   actors?: CopilotActor[];
-  provenance: string;
   actualModels?: string[];
   models?: Record<string, DiagnosticModelUsage>;
   actualEffort?: string | null;
@@ -179,6 +181,9 @@ export type DiagnosticUsage = Counters & {
   toolCalls?: number;
   toolTurns?: number;
 };
+
+/** Usage with its source: the platform's session store, or the CLI's own report on stdout. */
+export type DiagnosticUsage = MeasuredUsage & { provenance: UsageSource };
 
 /** Why a launched CLI invocation has no or incomplete measured usage; fixed enum so exception text never renders. */
 export const COVERAGE_REASONS = [
@@ -282,6 +287,14 @@ export interface PhaseMilestone {
   atMs: number;
 }
 
+/** One model call that a platform's store records apart from its transcript. */
+export interface Generation {
+  model: string | null;
+  /** Null when the store names a model without an effort; absent when it does not tell. */
+  effort?: string | null;
+  counters?: Counters;
+}
+
 export interface ReadBudget {
   remaining: number;
 }
@@ -314,7 +327,6 @@ export interface HostWindow {
 }
 
 export interface DelegateQuery {
-  collectResponses?: true;
   platform: PlatformId;
   sessionId: string;
   startMs: number;
@@ -344,6 +356,8 @@ export interface HostUsageResult {
   /** Per host subagent whose first prompt names launched prompt files: those files' digests and the subagent's first and last message time; in memory only, so a native slot can take its wall span. */
   subagentSpans?: { files: string[]; startMs: number; endMs: number }[];
   response?: { basis: HostResponseBasis; limited?: true };
+  /** The model calls of the root session of a delegate read, also when its transcript gives no rows. */
+  generations?: Generation[];
   userTurns?: number;
   userTurnsByStage?: Partial<Record<HostStage, number>>;
   unavailable?: HostUnavailable;
@@ -360,10 +374,7 @@ export interface HostUsageAdapter {
   read: (
     query: HostUsageQuery,
     fs: HostUsageFs,
-    delegate?: Pick<
-      DelegateQuery,
-      "cwd" | "appDataDir" | "startMs" | "collectResponses"
-    >
+    delegate?: Pick<DelegateQuery, "cwd" | "appDataDir" | "startMs">
   ) => HostUsageResult;
 }
 

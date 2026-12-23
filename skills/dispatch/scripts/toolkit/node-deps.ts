@@ -9,6 +9,9 @@ import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { PLATFORMS } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { currentOs } from "../lib/platform.ts";
+import { readDelegateSession } from "../lib/usage/delegate.ts";
+import { nodeHostUsageFs } from "../lib/usage/index.ts";
+import { MAX_TOTAL_BYTES } from "../lib/usage/read.ts";
 import { createNodeDiscovery } from "../platforms/discovery.ts";
 import { SPECS } from "../platforms/index.ts";
 import { nodeProcess, nodeRunnerFs } from "../platforms/node-process.ts";
@@ -181,6 +184,12 @@ export const nodeDeps = (): CliDeps => {
             },
           },
           prepare: nodePreparePorts(deadline),
+          readSession: (query) =>
+            readDelegateSession({
+              ...query,
+              fs: nodeHostUsageFs,
+              budget: { remaining: MAX_TOTAL_BYTES },
+            }),
         });
 
         attach(run.invocations);

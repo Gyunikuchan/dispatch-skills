@@ -8,13 +8,11 @@ import type {
   SandboxPlatformId,
 } from "../lib/platform-registry.ts";
 import type { OsEnv } from "../lib/platform.ts";
-import type { SessionRead } from "../lib/usage/delegate.ts";
 import type {
   CoverageReason,
   DelegateResponse,
   DiagnosticUsage,
-  HostUsageFs,
-  ReadBudget,
+  MeasuredUsage,
 } from "../lib/usage/rows.ts";
 
 export type { OsEnv } from "../lib/platform.ts";
@@ -31,7 +29,16 @@ interface ModeSpec {
   candidates: (env: OsEnv) => readonly string[];
 }
 
-export type UsageBaseline = "cumulative" | "none";
+/** What the next launch of a session subtracts from a session-wide report, and the time its window starts after. Callers store it and hand it back unread. */
+export interface SessionBaseline {
+  /** False once a launch left the counted total unknown, so a session-wide report no longer gives a launch's own usage. */
+  known: boolean;
+  /** Usage of the session that earlier launches already counted. */
+  counted?: MeasuredUsage;
+  endMs?: number;
+}
+
+export const NEW_SESSION: SessionBaseline = { known: true };
 
 /** The marks a launch and its invocation row carry: `nudge` on every launch with a resume id (idle stop, empty answer, capacity failure or missing report), `wrapUp` on the wrap-up resume launch. */
 export const LAUNCH_MARKS = ["nudge", "wrapUp"] as const;
@@ -61,9 +68,8 @@ export interface DelegateRequest {
   /** Start of a launch an earlier process began without recording; the resume records it first. */
   openLaunch?: LaunchStart;
   collectUsage?: boolean;
-  priorUsage?: DiagnosticUsage;
-  usageWindowEndMs?: number;
-  usageBaseline?: UsageBaseline;
+  /** The baseline that the resumed session's last invocation row carried. */
+  baseline?: SessionBaseline;
   /** Set only by the diagnostics observer; a spec with `ownedTreeLabel` or `resolveLaunch` then records bounded lifecycle steps. */
   collectLifecycle?: boolean;
   promptPath: string;
@@ -200,9 +206,11 @@ export interface Invocation extends LaunchMarks {
   outcome: string;
   usage?: DiagnosticUsage;
   responses?: DelegateResponse[];
+  /** More agents answered than the responses can name. */
+  agentsDropped?: true;
   coverage?: CoverageReason[];
-  usageBaseline?: UsageBaseline;
-  usageWindowEndMs?: number;
+  /** What the next launch of this session starts from. */
+  baseline?: SessionBaseline;
   lifecycleSteps?: LifecycleStep[];
 }
 
@@ -254,52 +262,42 @@ export interface ProbeOutput {
   timedOut?: boolean;
 }
 
-/** What a usage parser receives; DB-backed platforms count only rows created inside the launch window. */
-export interface PlatformUsageContext {
-  mode: ModeId;
-  osEnv: OsEnv;
-  env: Readonly<Record<string, string | undefined>>;
-  /** Epoch ms immediately before the launch and after its teardown. */
-  launchStartMs?: number;
-  launchEndMs?: number;
-  cwd?: string;
-  resumed?: boolean;
-  sessionId?: string | undefined;
-  collectResponses?: true;
-  transcripts?: { fs: HostUsageFs; budget: ReadBudget };
+/** The tokens that one launch's stdout reports. */
+export interface StdoutUsage {
+  counters: MeasuredUsage;
+  /** Whether the counters hold this launch alone or the whole session so far. */
+  covers: "launch" | "session";
+  /** A completed event proves the response, so zero tokens are a measurement. */
+  observed?: true;
+  /** The report itself names its model, so a session total keeps it without a per-model baseline. */
+  attributed?: true;
+}
+
+/** One launch's stdout, parsed once into what the runner needs; the vendor's own fields stay behind the two functions. */
+export interface StdoutReport {
+  usage?: StdoutUsage | undefined;
+  /** The launch's session id when stdout or `ids` show that the session exists; null otherwise. */
+  session: (ids: AttemptIds) => string | null;
+  outcome: (out: ProcessResult, req: LaunchRequest) => RunOutcome;
 }
 
 export interface PlatformSpec {
   id: PlatformId;
   modes: readonly ModeSpec[];
   argv: (req: LaunchRequest, mode: ModeId) => Launch;
-  parse: (out: ProcessResult, req: LaunchRequest) => RunOutcome;
+  /** Reads the stdout of one launch, whole or cut; the runner calls it once per launch. */
+  report: (stdout: string) => StdoutReport;
   /** Process-tree ownership requires bounded settlement and optional lifecycle evidence. */
   ownedTreeLabel?: string;
   stepEvent?: (line: string) => "step-start" | "step-end" | null;
-  usage?: (
-    raw: string,
-    context?: PlatformUsageContext
-  ) => DiagnosticUsage | undefined;
-  sessionUsage?: (
-    raw: string,
-    context: PlatformUsageContext
-  ) => SessionRead | undefined;
-  /** An attempt can identify a session even when stdout has no session ID. */
-  sessionUsageFromAttempt?: true;
-  resumeUsage?: "per-launch" | "cumulative" | undefined;
-  /** A stdout record kind that reports only the current launch inside a cumulative session. */
-  perLaunchUsageProvenance?: string;
-  /** A completed event that proves a zero-token response was observed. */
-  zeroUsageProvenance?: string;
+  /** The session store of a delegate in `mode`, where it differs from the host's. */
+  storeDir?: (osEnv: OsEnv, mode: ModeId) => string;
   invocationAttribution?: {
     normalize?: (
       model: string | null,
       effort: string | null
     ) => { model: string | null; effort: string | null };
     measured: "prefer-measured" | "measured-only";
-    /** A report kind that establishes model attribution even when per-model baselines are missing. */
-    retainWithoutBaselineProvenance?: string;
   };
   /** Marks a launched invocation whose platform has no machine-readable usage output. */
   usageUnavailable?: CoverageReason;
@@ -320,8 +318,6 @@ export interface PlatformSpec {
   modeCascadeOn: readonly FailureClass[];
   /** True when argv sets `--session-id <sessionPreset>` on a fresh launch. */
   presetsSession?: true;
-  /** Session id of a finished or killed attempt when its stdout or ids show the session exists; null otherwise. */
-  attemptSession?: (stdout: string, ids: AttemptIds) => string | null;
   /** The CLI writes nothing until exit (single JSON envelope), so silence is not idleness; only the deadline applies. */
   silentUntilExit?: true;
   prepare?: (req: LaunchRequest, ports: PreparePorts) => Promise<Prelaunch>;

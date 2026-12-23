@@ -3,10 +3,7 @@ import crypto from "node:crypto";
 import { test } from "node:test";
 
 import { foldRows } from "../../../../skills/dispatch/scripts/lib/usage/bands.ts";
-import {
-  claudeCode,
-  claudeUsage,
-} from "../../../../skills/dispatch/scripts/lib/usage/claude.ts";
+import { claudeCode } from "../../../../skills/dispatch/scripts/lib/usage/claude.ts";
 import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
@@ -565,76 +562,6 @@ test("claude reports selected host and child files that vanish before read", () 
   );
 });
 
-test("claude usage keeps per-model counters and aggregate totals", () => {
-  const usage = claudeUsage(
-    JSON.stringify({
-      type: "result",
-      modelUsage: {
-        "claude-sonnet-4-5": {
-          inputTokens: 100,
-          outputTokens: 20,
-          cacheReadInputTokens: 300,
-          cacheCreationInputTokens: 40,
-        },
-        "claude-haiku-4-5": { inputTokens: 5, outputTokens: 1 },
-      },
-    })
-  );
-
-  assert.deepEqual(usage?.models, {
-    "claude-sonnet-4-5": {
-      input: 100,
-      output: 20,
-      cacheRead: 300,
-      cacheWrite: 40,
-    },
-    "claude-haiku-4-5": { input: 5, output: 1 },
-  });
-  assert.deepEqual(
-    [usage?.input, usage?.output, usage?.cacheRead, usage?.cacheWrite],
-    [105, 21, 300, 40]
-  );
-  assert.deepEqual(usage?.actualModels, [
-    "claude-sonnet-4-5",
-    "claude-haiku-4-5",
-  ]);
-});
-
-test("key bound: claude usage keeps 9 models and bounds 40 models to 32 plus other", () => {
-  const nineModels = Object.fromEntries(
-    Array.from({ length: 9 }, (_, i) => [
-      `m${i}`,
-      { inputTokens: (i + 1) * 10, outputTokens: 1 },
-    ])
-  );
-
-  const nine = claudeUsage(
-    JSON.stringify({ type: "result", modelUsage: nineModels })
-  );
-
-  assert.equal(nine?.provenance, "claude.result.modelUsage");
-  assert.equal(Object.keys(nine?.models ?? {}).length, 9);
-
-  const fortyModels = Object.fromEntries(
-    Array.from({ length: 40 }, (_, i) => [
-      `m${String(i).padStart(2, "0")}`,
-      { inputTokens: (i + 1) * 100, outputTokens: 1 },
-    ])
-  );
-
-  const forty = claudeUsage(
-    JSON.stringify({ type: "result", modelUsage: fortyModels })
-  );
-
-  assert.equal(forty?.provenance, "claude.result.modelUsage");
-  const keys = Object.keys(forty?.models ?? {});
-  assert.equal(keys.length, 33);
-  assert.ok(keys.includes("other"));
-  assert.equal("m00" in (forty?.models ?? {}), false);
-  assert.equal("m07" in (forty?.models ?? {}), false);
-  assert.equal("m08" in (forty?.models ?? {}), true);
-});
-
 const sonnetMessage = (id: string, input: number) => ({
   type: "assistant",
   timestamp: new Date(3000).toISOString(),
@@ -724,32 +651,6 @@ test("claude cache split carries 5m and 1h counters in host transcripts, stdout,
     cacheWrite: 23,
     cacheWrite5m: 5,
     cacheWrite1h: 10,
-  });
-
-  const stdoutUsage = claudeUsage(
-    JSON.stringify({
-      type: "result",
-      usage: {
-        input_tokens: 12,
-        output_tokens: 3,
-        cache_read_input_tokens: 4,
-        cache_creation_input_tokens: 25,
-        cache_creation: {
-          ephemeral_5m_input_tokens: 5,
-          ephemeral_1h_input_tokens: 20,
-        },
-      },
-    })
-  );
-
-  assert.deepEqual(stdoutUsage, {
-    input: 12,
-    output: 3,
-    cacheRead: 4,
-    cacheWrite: 25,
-    cacheWrite5m: 5,
-    cacheWrite1h: 20,
-    provenance: "claude.result.usage",
   });
 });
 

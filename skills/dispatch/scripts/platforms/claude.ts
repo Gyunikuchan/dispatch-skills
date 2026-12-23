@@ -4,7 +4,16 @@
 import { isRecord, parseJson } from "../lib/json.ts";
 import type { JsonObject, JsonValue } from "../lib/json.ts";
 import { validSessionId } from "../lib/session.ts";
-import { CLAUDE_INVOCATION_USAGE, claudeUsage } from "../lib/usage/claude.ts";
+import { boundModels } from "../lib/usage/bands.ts";
+import {
+  CLAUDE_FIELDS,
+  claudeCacheSplit,
+  ownCacheSplit,
+} from "../lib/usage/claude.ts";
+import { cacheSplit, count, mapCounters, row } from "../lib/usage/read.ts";
+import type { FieldMap } from "../lib/usage/read.ts";
+import { addCounters, soleModelUsage } from "../lib/usage/rows.ts";
+import type { MeasuredUsage } from "../lib/usage/rows.ts";
 import { osJoin } from "./os-path.ts";
 import {
   classifyFailure,
@@ -14,8 +23,13 @@ import {
   failOutcome,
   isSandboxUnsupported,
 } from "./response.ts";
-import { sessionUsageReader } from "./session-usage.ts";
-import type { OsEnv, ProcessResult, RunOutcome, SpecOf } from "./types.ts";
+import type {
+  OsEnv,
+  ProcessResult,
+  RunOutcome,
+  SpecOf,
+  StdoutUsage,
+} from "./types.ts";
 
 const SANDBOX_SETTINGS = JSON.stringify({ sandbox: { enabled: true } });
 
@@ -65,6 +79,97 @@ const claudeDesktopCandidates = (env: OsEnv) => {
   return [];
 };
 
+const MODEL_USAGE_FIELDS: FieldMap = {
+  input: "inputTokens",
+  output: "outputTokens",
+  cacheRead: "cacheReadInputTokens",
+  cacheWrite: "cacheCreationInputTokens",
+  reasoning: "thinkingTokens",
+};
+
+/** The session so far by model; undefined when a model's counters are malformed. */
+const sessionUsage = (
+  models: JsonObject,
+  usage: unknown
+): MeasuredUsage | undefined => {
+  const names = Object.keys(models);
+
+  const parts = Object.entries(models).flatMap(([name, value]) => {
+    const part = mapCounters(value, MODEL_USAGE_FIELDS);
+
+    if (!part) {
+      return [];
+    }
+
+    const split = row(row(value)?.["cacheCreation"]);
+
+    if (split) {
+      cacheSplit(
+        part,
+        split["ephemeral5mInputTokens"],
+        split["ephemeral1hInputTokens"]
+      );
+    }
+
+    claudeCacheSplit(part, value, count);
+
+    return [{ name, part }];
+  });
+
+  if (parts.length !== names.length) {
+    return undefined;
+  }
+
+  // A lone model owns the whole `usage`, so its per-TTL split applies when the totals agree.
+  const [lone, ...others] = parts;
+
+  if (lone && others.length === 0) {
+    ownCacheSplit(lone.part, usage);
+  }
+
+  const total: MeasuredUsage = {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    actualModels: names.slice(0, 8),
+  };
+
+  for (const { part } of parts) {
+    addCounters(total, part);
+  }
+
+  total.models = boundModels(
+    Object.fromEntries(
+      parts.map(({ name, part }) => [name, soleModelUsage(part)])
+    )
+  );
+
+  return Object.values(total).some((v) => typeof v === "number" && !count(v))
+    ? undefined
+    : total;
+};
+
+const stdoutUsage = (result: JsonObject): StdoutUsage | undefined => {
+  const models = row(result["modelUsage"]);
+
+  if (models && Object.keys(models).length > 0) {
+    const counters = sessionUsage(models, result["usage"]);
+
+    return counters && { counters, covers: "session" };
+  }
+
+  const counters = mapCounters(result["usage"], CLAUDE_FIELDS);
+
+  if (!counters) {
+    return undefined;
+  }
+
+  claudeCacheSplit(counters, result["usage"], count);
+
+  return { counters, covers: "launch" };
+};
+
 const parseEnvelope = (stdout: string) => {
   const trimmed = stdout.trim();
 
@@ -100,6 +205,7 @@ const parseEnvelope = (stdout: string) => {
   }
 
   return {
+    usage: record["type"] === "result" ? stdoutUsage(record) : undefined,
     text: text.trim(),
     sessionId:
       typeof record["session_id"] === "string" ? record["session_id"] : null,
@@ -147,15 +253,43 @@ const claudeSuccess = (
   };
 };
 
+const claudeOutcome = (
+  out: ProcessResult,
+  envelope: ReturnType<typeof parseEnvelope>
+): RunOutcome => {
+  const diagnostics = out.stderrTail.replaceAll(ADVISORY, "");
+  const both = `${out.stderrTail}\n${out.stdout}`;
+
+  if (out.exit === 0 && envelope?.isError !== true) {
+    return claudeSuccess(out, envelope);
+  }
+
+  const detailText =
+    envelope?.text !== undefined && envelope.text !== ""
+      ? envelope.text
+      : out.stderrTail;
+
+  const detail = exitDetail("claude", out.exit, detailText);
+
+  if (isSandboxUnsupported(diagnostics, { includeSettings: true })) {
+    return failOutcome("sandbox-unsupported", detail);
+  }
+
+  if (
+    envelope?.code === "claude_code_version_too_old" ||
+    CLI_OUTDATED.test(both)
+  ) {
+    return failOutcome("cli-outdated", detail);
+  }
+
+  if (envelope?.status === 404 || MODEL_NOT_FOUND.test(both)) {
+    return failOutcome("model-not-found", detail);
+  }
+
+  return failOutcome(classifyFailure(both) ?? "empty-output", detail);
+};
+
 export const claude: SpecOf<"claude"> = {
-  usage: claudeUsage,
-  sessionUsage: sessionUsageReader(
-    "claude",
-    (raw) => parseEnvelope(raw)?.sessionId ?? null,
-    (context) => (context.cwd === undefined ? {} : { cwd: context.cwd })
-  ),
-  perLaunchUsageProvenance: CLAUDE_INVOCATION_USAGE,
-  resumeUsage: "cumulative",
   id: "claude",
   modes: [
     {
@@ -202,9 +336,6 @@ export const claude: SpecOf<"claude"> = {
 
   // NOTE: claude never idle-stops, so a stopped launch resumes the preset session id.
   presetsSession: true,
-  attemptSession: (stdout, ids) =>
-    validSessionId(parseEnvelope(stdout)?.sessionId ?? null) ??
-    (ids.wrapUpStop ? validSessionId(ids.sessionPreset) : null),
   argv(req) {
     const argv = [
       req.binary,
@@ -244,37 +375,15 @@ export const claude: SpecOf<"claude"> = {
 
     return { argv, stdin: null, env: {}, cwd: req.cwd };
   },
-  parse(out) {
-    const envelope = parseEnvelope(out.stdout);
-    const diagnostics = out.stderrTail.replaceAll(ADVISORY, "");
-    const both = `${out.stderrTail}\n${out.stdout}`;
+  report(stdout) {
+    const envelope = parseEnvelope(stdout);
 
-    if (out.exit === 0 && envelope?.isError !== true) {
-      return claudeSuccess(out, envelope);
-    }
-
-    const detailText =
-      envelope?.text !== undefined && envelope.text !== ""
-        ? envelope.text
-        : out.stderrTail;
-
-    const detail = exitDetail("claude", out.exit, detailText);
-
-    if (isSandboxUnsupported(diagnostics, { includeSettings: true })) {
-      return failOutcome("sandbox-unsupported", detail);
-    }
-
-    if (
-      envelope?.code === "claude_code_version_too_old" ||
-      CLI_OUTDATED.test(both)
-    ) {
-      return failOutcome("cli-outdated", detail);
-    }
-
-    if (envelope?.status === 404 || MODEL_NOT_FOUND.test(both)) {
-      return failOutcome("model-not-found", detail);
-    }
-
-    return failOutcome(classifyFailure(both) ?? "empty-output", detail);
+    return {
+      usage: envelope?.usage,
+      session: (ids) =>
+        validSessionId(envelope?.sessionId ?? null) ??
+        (ids.wrapUpStop ? validSessionId(ids.sessionPreset) : null),
+      outcome: (out) => claudeOutcome(out, envelope),
+    };
   },
 };

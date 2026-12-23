@@ -19,10 +19,6 @@ import {
 } from "../lib/session-db.ts";
 import { STATE_DIR } from "../lib/session-paths.ts";
 import { hostSessionId } from "../lib/session.ts";
-import {
-  delegateAgentsDropped,
-  delegateResponseActor,
-} from "../lib/usage/delegate.ts";
 import type {
   DispatchRole,
   LaunchRecord,
@@ -345,8 +341,7 @@ export const observeTool = (
 
           const responses =
             i.launched && Array.isArray(i.responses)
-              ? i.responses.map((response) => {
-                  const actor = delegateResponseActor(response);
+              ? i.responses.map(({ actor, ...response }) => {
                   const { role } = response;
 
                   const agent =
@@ -399,7 +394,7 @@ export const observeTool = (
             ...(invocationRole !== undefined && {
               dispatchRole: invocationRole,
             }),
-            agentsDropped: delegateAgentsDropped(i.responses),
+            agentsDropped: i.agentsDropped === true,
             ...(slot !== undefined && slot !== "" && { slot }),
             ...(request.targetSlot !== undefined &&
               request.targetSlot !== "" && { targetSlot: request.targetSlot }),

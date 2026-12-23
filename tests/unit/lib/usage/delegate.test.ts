@@ -9,11 +9,10 @@ import type {
   OpencodeReadOptions,
 } from "../../../../skills/dispatch/scripts/lib/opencode-db.ts";
 import { loadPricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
-import * as delegateModule from "../../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import { readDelegateSession } from "../../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import type {
   DelegateQuery,
-  DiagnosticUsage,
+  MeasuredUsage,
   HostUsageFs,
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { billedTokens } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
@@ -23,7 +22,7 @@ import { lines, usageFs } from "../../../helpers/usage-fs.ts";
 
 type DelegateResult = ReturnType<typeof readDelegateSession>;
 
-type DelegateUsage = DiagnosticUsage;
+type DelegateUsage = MeasuredUsage;
 
 const usageOf = (result: DelegateResult): DelegateUsage | undefined =>
   "usage" in result ? result.usage : undefined;
@@ -33,7 +32,6 @@ function baseQuery(
 ): DelegateQuery {
   return {
     platform: "claude",
-    collectResponses: true,
     sessionId: "sess-1",
     startMs: 10_000,
     endMs: 20_000,
@@ -184,11 +182,11 @@ test("claude delegate reads encoded cwd path, nested subagents, and window bound
   assert.equal(listRootCalls, 0);
   assert.ok(baseFs.reads.every((r) => !r.includes("other-proj")));
   assert.equal(res.complete, true);
-  assert.equal(usageOf(res)?.provenance, "session");
   assert.equal(usageOf(res)?.input, 121_500);
   assert.deepEqual(res.responses, [
     {
       role: "delegate",
+      actor: "sess-1",
       basis: "claude-assistant-message",
       coverage: "complete",
       observed: 2,
@@ -199,6 +197,7 @@ test("claude delegate reads encoded cwd path, nested subagents, and window bound
     },
     {
       role: "subagent",
+      actor: path.normalize(nestedSubagent),
       basis: "claude-assistant-message",
       coverage: "complete",
       observed: 1,
@@ -758,6 +757,7 @@ test("readDelegateSession keeps delegate turns and tools separate from children 
   assert.deepEqual(shared.responses, [
     {
       role: "delegate",
+      actor: "sess-1",
       basis: "claude-assistant-message",
       coverage: "complete",
       observed: 2,
@@ -767,6 +767,7 @@ test("readDelegateSession keeps delegate turns and tools separate from children 
     },
     {
       role: "subagent",
+      actor: path.normalize(childFile),
       basis: "claude-assistant-message",
       coverage: "complete",
       observed: 1,
@@ -802,6 +803,7 @@ test("readDelegateSession keeps delegate turns and tools separate from children 
   assert.deepEqual(split.responses, [
     {
       role: "delegate",
+      actor: "sess-1",
       basis: "claude-assistant-message",
       coverage: "complete",
       observed: 1,
@@ -811,6 +813,7 @@ test("readDelegateSession keeps delegate turns and tools separate from children 
     },
     {
       role: "subagent",
+      actor: path.normalize(childFile),
       basis: "claude-assistant-message",
       coverage: "complete",
       observed: 1,
@@ -879,7 +882,6 @@ const delegateRead = (count: number) =>
     startMs: 0,
     endMs: 10_000,
     resumed: false,
-    collectResponses: true,
     home: "/home",
     env: () => {},
     cwd: "p",
@@ -888,14 +890,8 @@ const delegateRead = (count: number) =>
   });
 
 test("agents dropped: a delegate read whose root and 32 subagents exceed the label cap reports the drop, 31 subagents do not", () => {
-  assert.equal(
-    delegateModule.delegateAgentsDropped(delegateRead(32).responses),
-    true
-  );
-  assert.equal(
-    delegateModule.delegateAgentsDropped(delegateRead(31).responses),
-    false
-  );
+  assert.equal(delegateRead(32).agentsDropped, true);
+  assert.equal(delegateRead(31).agentsDropped, undefined);
 });
 
 const tokens = (input: number, output: number) => ({
@@ -974,6 +970,7 @@ test("readDelegateSession counts a Claude advisor call as its own model without 
   assert.deepEqual(result.responses, [
     {
       role: "delegate",
+      actor: "sess-1",
       basis: "claude-assistant-message",
       coverage: "complete",
       observed: 2,

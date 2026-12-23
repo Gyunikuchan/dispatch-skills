@@ -1,16 +1,8 @@
 import { opencodeDataDir, opencodeDbPath } from "../opencode-db.ts";
 import type { OpencodeMessage, OpencodeRead } from "../opencode-db.ts";
 import { dispatchRoleOf } from "./dispatch-role.ts";
-import {
-  count,
-  jsonLines,
-  note,
-  readErrorReason,
-  row,
-  stageAt,
-} from "./read.ts";
+import { note, readErrorReason, stageAt } from "./read.ts";
 import type {
-  DiagnosticUsage,
   HostNotes,
   HostStage,
   HostUsageAdapter,
@@ -19,7 +11,6 @@ import type {
   HostUsageResult,
   UsageRow,
 } from "./rows.ts";
-import { addCounters } from "./rows.ts";
 
 /** OpenCode counts reasoning tokens apart from output. */
 const REASONING_IN_OUTPUT = false;
@@ -236,64 +227,4 @@ export const opencode: HostUsageAdapter = {
       fs,
       delegate ? { rootRole: "delegate" } : undefined
     ),
-};
-
-export const OPENCODE_COMPLETION_USAGE = "opencode.step.finish";
-
-/** OpenCode `run --format json`: one `step_finish` per turn carries usage; `tokens.input` already excludes cache reads. */
-export const opencodeUsage = (raw: string): DiagnosticUsage | undefined => {
-  let total: DiagnosticUsage | undefined;
-  const events = jsonLines(raw);
-
-  if (!events) {
-    return undefined;
-  }
-
-  for (const event of events) {
-    if (event?.["type"] !== "step_finish") {
-      continue;
-    }
-
-    const tokens = row(row(event["part"])?.["tokens"]);
-
-    const rawInput = tokens?.["input"];
-    const rawOutput = tokens?.["output"];
-
-    if (!tokens || !count(rawInput) || !count(rawOutput)) {
-      return undefined;
-    }
-
-    const cache = row(tokens["cache"]);
-
-    const usage: DiagnosticUsage = {
-      input: rawInput,
-      output: rawOutput,
-      provenance: OPENCODE_COMPLETION_USAGE,
-      reasoningInOutput: REASONING_IN_OUTPUT,
-    };
-
-    for (const [key, value] of [
-      ["reasoning", tokens["reasoning"]],
-      ["cacheRead", cache?.["read"]],
-      ["cacheWrite", cache?.["write"]],
-    ] as const) {
-      if (value === undefined) {
-        continue;
-      }
-
-      if (!count(value)) {
-        return undefined;
-      }
-
-      usage[key] = value;
-    }
-
-    if (total) {
-      addCounters(total, usage);
-    } else {
-      total = usage;
-    }
-  }
-
-  return total;
 };

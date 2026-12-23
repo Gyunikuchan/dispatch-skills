@@ -716,9 +716,7 @@ export const priorSlotSession = (
         platform,
         model,
         mode,
-        sessionUsage: state.value["sessionUsage"],
-        usageBaseline: state.value["usageBaseline"],
-        usageWindowEndMs: state.value["usageWindowEndMs"],
+        baseline: state.value["baseline"],
       }
     : undefined;
 };

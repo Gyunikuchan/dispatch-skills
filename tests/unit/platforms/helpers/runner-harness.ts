@@ -1,3 +1,5 @@
+import { readDelegateSession } from "../../../../skills/dispatch/scripts/lib/usage/delegate.ts";
+import { MAX_TOTAL_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
 import type { HostUsageFs } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { claude } from "../../../../skills/dispatch/scripts/platforms/claude.ts";
 import type { RunnerPorts } from "../../../../skills/dispatch/scripts/platforms/runner.ts";
@@ -5,7 +7,10 @@ import type {
   DelegateRequest,
   Launch,
   OsEnv,
+  PlatformSpec,
   ProcessResult,
+  StdoutReport,
+  StdoutUsage,
 } from "../../../../skills/dispatch/scripts/platforms/types.ts";
 import { usageFs } from "../../../helpers/usage-fs.ts";
 
@@ -34,6 +39,35 @@ export const memUsageFs = (
   };
 };
 
+/** The production session read over a fake store. */
+export const storeOf =
+  (fs: HostUsageFs): RunnerPorts["readSession"] =>
+  (query) =>
+    readDelegateSession({
+      ...query,
+      fs,
+      budget: { remaining: MAX_TOTAL_BYTES },
+    });
+
+/** `spec` with parts of its stdout report replaced. */
+export const withReport = (
+  spec: PlatformSpec,
+  over: Partial<Pick<StdoutReport, "session" | "outcome">> & {
+    usage?: (stdout: string) => StdoutUsage | undefined;
+  }
+): PlatformSpec => {
+  const { usage, ...rest } = over;
+
+  return {
+    ...spec,
+    report: (stdout) => ({
+      ...spec.report(stdout),
+      ...rest,
+      ...(usage && { usage: usage(stdout) }),
+    }),
+  };
+};
+
 export const posix: OsEnv = {
   os: "linux",
   arch: "x64",
@@ -43,6 +77,40 @@ export const posix: OsEnv = {
   home: "/h",
   path: [],
   pathExt: [],
+};
+
+/** The runner's session read for the session that `stdout` names; undefined when it names none. */
+export const sessionReadOf = (
+  spec: PlatformSpec,
+  stdout: string,
+  over: {
+    fs: HostUsageFs;
+    startMs: number;
+    endMs: number;
+    env?: Record<string, string>;
+    sessionId?: string;
+    resumed?: boolean;
+  }
+) => {
+  const sessionId =
+    over.sessionId ??
+    spec.report(stdout).session({ stderrTail: "", resume: null });
+
+  return sessionId === null
+    ? undefined
+    : storeOf(over.fs)({
+        platform: spec.id,
+        sessionId,
+        startMs: over.startMs,
+        endMs: over.endMs,
+        home: "/home",
+        env: (name) => over.env?.[name],
+        cwd: "/repo",
+        resumed: over.resumed ?? false,
+        ...(spec.storeDir && {
+          appDataDir: spec.storeDir({ ...posix, home: "/home" }, "cli"),
+        }),
+      });
 };
 
 export const windows: OsEnv = {
@@ -184,7 +252,7 @@ export const harness = (
     },
     clock,
     fs,
-    usageFs: memUsageFs({}),
+    readSession: storeOf(memUsageFs({})),
     osEnv,
     binary: "claude",
     nonce: () => "N0NCE",
@@ -226,29 +294,34 @@ export const flush = async () => {
 
 const { silentUntilExit: _silent, ...nudgeBase } = claude;
 
-export const makeNudgeSpec = (sessionId: string | null) => ({
-  ...nudgeBase,
-  id: "codex" as const,
-  attemptSession: () => sessionId,
-  parse: (out: ProcessResult) =>
-    out.stdout.includes("FINAL")
-      ? {
-          status: "ok" as const,
-          text: "FINAL",
-          sessionId: "sess1",
-        }
-      : {
-          status: "fail" as const,
-          cls: "empty-output" as const,
-          detail: "empty",
-        },
-  // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-  argv: (r: any) => ({
-    // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
-    argv: ["bin", r.resume ? `resume:${r.resume}` : "fresh", r.prompt],
-    stdin: null,
-    env: {},
-    // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
-    cwd: r.cwd,
-  }),
-});
+export const nudgeOutcome = (out: ProcessResult) =>
+  out.stdout.includes("FINAL")
+    ? {
+        status: "ok" as const,
+        text: "FINAL",
+        sessionId: "sess1",
+      }
+    : {
+        status: "fail" as const,
+        cls: "empty-output" as const,
+        detail: "empty",
+      };
+
+export const makeNudgeSpec = (sessionId: string | null) =>
+  withReport(
+    {
+      ...nudgeBase,
+      id: "codex" as const,
+      argv: (r) => ({
+        argv: [
+          "bin",
+          r.resume !== null && r.resume !== "" ? `resume:${r.resume}` : "fresh",
+          r.prompt,
+        ],
+        stdin: null,
+        env: {},
+        cwd: r.cwd,
+      }),
+    },
+    { session: () => sessionId, outcome: nudgeOutcome }
+  );

@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import {
-  jsonLines,
-  transcriptRows,
-} from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
+import { transcriptRows } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
 import {
   ACTIVITY_KEYS,
   addCounters,
@@ -157,6 +154,4 @@ test("transcript rows skip blank lines and yield undefined for a bad line, one l
 
   assert.deepEqual(rows.next(), { done: false, value: { a: 1 } });
   assert.deepEqual(rows.next(), { done: false, value: undefined });
-  assert.equal(jsonLines(text), undefined);
-  assert.deepEqual(jsonLines('{"a":1}\n\n[2]\n'), [{ a: 1 }, null]);
 });

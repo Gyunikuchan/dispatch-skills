@@ -2,13 +2,11 @@ import path from "node:path";
 
 import { hasText } from "../json.ts";
 import { storeEnv } from "../platform-registry.ts";
-import { boundModels } from "./bands.ts";
 import { dispatchRoleOf, launchesIn } from "./dispatch-role.ts";
 import {
   cacheSplit,
   count,
   counter,
-  counters,
   mapCounters,
   note,
   readErrorReason,
@@ -17,12 +15,9 @@ import {
   row,
   stageAt,
   transcriptRows,
-  tryJson,
 } from "./read.ts";
 import type { FieldMap } from "./read.ts";
 import type {
-  DiagnosticModelUsage,
-  DiagnosticUsage,
   Counters,
   HostNotes,
   HostRole,
@@ -489,14 +484,14 @@ export const collectClaudeUsage = (
 };
 
 /** The Claude API `usage` record, shared by transcript messages and the `result` event. */
-const CLAUDE_FIELDS: FieldMap = {
+export const CLAUDE_FIELDS: FieldMap = {
   input: "input_tokens",
   output: "output_tokens",
   cacheRead: "cache_read_input_tokens",
   cacheWrite: "cache_creation_input_tokens",
 };
 
-const claudeCacheSplit = (
+export const claudeCacheSplit = (
   target: Counters,
   usage: unknown,
   valid: (v: unknown) => v is number
@@ -514,7 +509,7 @@ const claudeCacheSplit = (
 };
 
 /** Keeps a cache-write split that adds up to the entry's own total; a split of another total is not its own. */
-const ownCacheSplit = (part: Counters, usage: unknown) => {
+export const ownCacheSplit = (part: Counters, usage: unknown) => {
   const probe = { ...part };
   claudeCacheSplit(probe, usage, count);
 
@@ -626,121 +621,7 @@ export const claudeCode: HostUsageAdapter = {
     return collectClaudeUsage(query, fs, {
       projectDir: delegate.cwd.replaceAll(/[^A-Za-z0-9]/gu, "-"),
       rootRole: "delegate",
-      ...(delegate.collectResponses && { responseStartMs: delegate.startMs }),
+      responseStartMs: delegate.startMs,
     });
   },
-};
-
-export const CLAUDE_INVOCATION_USAGE = "claude.result.usage";
-
-export const claudeUsage = (raw: string): DiagnosticUsage | undefined => {
-  const parsed = tryJson(raw);
-
-  const event = row(
-    Array.isArray(parsed)
-      ? parsed.findLast((v: unknown) => row(v)?.["type"] === "result")
-      : parsed
-  );
-
-  if (event?.["type"] !== "result") {
-    return undefined;
-  }
-
-  const models = row(event["modelUsage"]);
-
-  if (models && Object.keys(models).length > 0) {
-    const parts = Object.entries(models).flatMap(([name, value]) => {
-      const part = counters(
-        value,
-        {
-          input: "inputTokens",
-          output: "outputTokens",
-          cacheRead: "cacheReadInputTokens",
-          cacheWrite: "cacheCreationInputTokens",
-          reasoning: "thinkingTokens",
-        },
-        "claude.result.modelUsage"
-      );
-
-      if (part) {
-        const split = row(row(value)?.["cacheCreation"]);
-
-        if (split) {
-          cacheSplit(
-            part,
-            split["ephemeral5mInputTokens"],
-            split["ephemeral1hInputTokens"]
-          );
-        }
-
-        claudeCacheSplit(part, value, count);
-      }
-
-      return part ? [{ name, part }] : [];
-    });
-
-    // A lone model owns the whole `usage`, so its per-TTL split applies when the totals agree.
-    const [lone] = parts;
-
-    if (lone && parts.length === 1) {
-      ownCacheSplit(lone.part, event["usage"]);
-    }
-
-    if (parts.length !== Object.keys(models).length) {
-      return undefined;
-    }
-
-    const out: DiagnosticUsage = {
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-      provenance: "claude.result.modelUsage",
-      actualModels: Object.keys(models).slice(0, 8),
-    };
-
-    for (const { part } of parts) {
-      addCounters(out, part);
-    }
-
-    // Per-model counters let the report split a cascade's cost by the model that actually ran.
-    const rawModels: Record<string, DiagnosticModelUsage> = Object.fromEntries(
-      parts.map(({ name, part }) => [
-        name,
-        {
-          input: part.input,
-          output: part.output,
-          ...(!(part.cacheRead === undefined) && {
-            cacheRead: part.cacheRead,
-          }),
-          ...(!(part.cacheWrite === undefined) && {
-            cacheWrite: part.cacheWrite,
-          }),
-          ...(!(part.cacheWrite5m === undefined) && {
-            cacheWrite5m: part.cacheWrite5m,
-          }),
-          ...(!(part.cacheWrite1h === undefined) && {
-            cacheWrite1h: part.cacheWrite1h,
-          }),
-          ...(!(part.reasoning === undefined) && {
-            reasoning: part.reasoning,
-          }),
-        },
-      ])
-    );
-
-    out.models = boundModels(rawModels);
-
-    return Object.values(out).some((v) => typeof v === "number" && !count(v))
-      ? undefined
-      : out;
-  }
-
-  const out = counters(event["usage"], CLAUDE_FIELDS, CLAUDE_INVOCATION_USAGE);
-
-  if (out) {
-    claudeCacheSplit(out, event["usage"], count);
-  }
-
-  return out;
 };

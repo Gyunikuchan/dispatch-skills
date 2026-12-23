@@ -17,6 +17,7 @@ import { GUARDRAIL_HEADER } from "../../../skills/dispatch/scripts/platforms/sen
 import type {
   Invocation,
   ModeId,
+  SessionBaseline,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { resolveRoster } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type {
@@ -8001,8 +8002,7 @@ const savedState = (stateFile: string) =>
     withFields({
       openLaunch: optional(anything),
       resumesUsed: numeric,
-      usageBaseline: optional(anything),
-      usageWindowEndMs: optional(numeric),
+      baseline: optional(anything),
     })
   );
 
@@ -8021,6 +8021,7 @@ const seedResumeState = (
       model: "good",
       position: { model: 0, mode: 0 },
       pending: "stall",
+      baseline: { known: true },
       resumesUsed: 0,
       reportResumes: 0,
       sessionId: "ses_abc",
@@ -8240,8 +8241,7 @@ test("interrupted launch: a recovered row updates the saved usage and leaves the
         ...interruptedRow(1000),
         outcome: "timeout",
         endMs: 1600,
-        usageBaseline: "none",
-        usageWindowEndMs: 1600,
+        baseline: { known: false, endMs: 1600 },
       });
 
       const state = savedState(stateFile);
@@ -8249,8 +8249,7 @@ test("interrupted launch: a recovered row updates the saved usage and leaves the
       seen.push({
         openLaunch: state.openLaunch,
         resumesUsed: state.resumesUsed,
-        usageBaseline: state.usageBaseline,
-        usageWindowEndMs: state.usageWindowEndMs,
+        baseline: state.baseline,
       });
 
       return { outcome: answerOutcome, invocations: [] };
@@ -8272,8 +8271,7 @@ test("interrupted launch: a recovered row updates the saved usage and leaves the
       {
         openLaunch: undefined,
         resumesUsed: 2,
-        usageBaseline: "none",
-        usageWindowEndMs: 1600,
+        baseline: { known: false, endMs: 1600 },
       },
     ]);
   } finally {
@@ -8297,6 +8295,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
         model: "good",
         position: { model: 1, mode: 0 },
         pending: "stall",
+        baseline: { known: true },
         resumesUsed: 1,
         reportResumes: 0,
         sessionId: "ses_abc",
@@ -8367,6 +8366,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
         model: "good",
         position: { model: 1, mode: 0 },
         pending: "stall",
+        baseline: { known: true },
         resumesUsed: 0,
         reportResumes: 0,
         sessionId: "ses_abc",
@@ -8449,6 +8449,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
             model: "second",
             position: { model: 1, mode: 0 },
             pending: "stall",
+            baseline: { known: true },
             resumesUsed: 1,
             reportResumes: 0,
             sessionId: "old",
@@ -8514,6 +8515,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
           model: "good",
           position: { model: 0, mode: 0 },
           pending: "stall",
+          baseline: { known: true },
           resumesUsed: 1,
           reportResumes: 0,
           sessionId: "old",
@@ -8582,6 +8584,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
           model: "second",
           position: { model: 1, mode: 0 },
           pending: "stall",
+          baseline: { known: true },
           resumesUsed: 1,
           reportResumes: 0,
           sessionId: null,
@@ -8717,8 +8720,9 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
         usage: {
           input: 10,
           output: 2,
-          provenance: "test",
+          provenance: "stdout" as const,
         },
+        baseline: { known: true, counted: { input: 10, output: 2 } },
       };
 
       for (const platform of ["opencode", "codex"] as const) {
@@ -8748,7 +8752,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
           assert.equal(req.resume, null, platform);
 
           if (platform === "codex") {
-            assert.equal(req.priorUsage, undefined, platform);
+            assert.deepEqual(req.baseline, { known: true }, platform);
           }
 
           return {
@@ -8800,6 +8804,7 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
           model: "good",
           position: { model: 0, mode: 0 },
           pending: "stall",
+          baseline: { known: true },
           resumesUsed: 1,
           reportResumes: 0,
           sessionId: "ses_abc",
@@ -8848,6 +8853,7 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
           model: "good",
           position: { model: 0, mode: 0 },
           pending: "stall",
+          baseline: { known: true },
           resumesUsed: 2,
           reportResumes: 0,
           sessionId: null,
@@ -8910,6 +8916,7 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
           model: "good",
           position: { model: 0, mode: 0 },
           pending: "report",
+          baseline: { known: true },
           resumesUsed: 1,
           reportResumes: 1,
           sessionId: "ses_abc",
@@ -9118,9 +9125,11 @@ test("saved session usage: new-layer record resumes without counting saved sessi
           resumesUsed: 0,
           reportResumes: 0,
           sessionId: "thread_abc",
-          usageBaseline: "cumulative",
-          usageWindowEndMs: 1234,
-          sessionUsage: usage,
+          baseline: {
+            known: true,
+            counted: { input: 10, output: 2 },
+            endMs: 1234,
+          },
         })
       );
 
@@ -9132,14 +9141,21 @@ test("saved session usage: new-layer record resumes without counting saved sessi
         launched: true,
         outcome: "ok",
         usage: { ...usage, input: 3 },
-        usageBaseline: "cumulative" as const,
-        usageWindowEndMs: 2000,
+        baseline: {
+          known: true,
+          counted: { input: 13, output: 4 },
+          endMs: 2000,
+        },
       };
 
       const row2 = {
         ...row1,
         usage: { ...usage, input: 5 },
-        usageWindowEndMs: 2500,
+        baseline: {
+          known: true,
+          counted: { input: 18, output: 6 },
+          endMs: 2500,
+        },
       };
 
       let calls = 0;
@@ -9148,9 +9164,11 @@ test("saved session usage: new-layer record resumes without counting saved sessi
         calls += 1;
 
         if (calls === 1) {
-          assert.equal(req.priorUsage?.input, 10);
-          assert.equal(req.usageBaseline, "cumulative");
-          assert.equal(req.usageWindowEndMs, 1234);
+          assert.deepEqual(req.baseline, {
+            known: true,
+            counted: { input: 10, output: 2 },
+            endMs: 1234,
+          });
           req.onInvocation?.(row1);
           req.onInvocation?.(row2);
 
@@ -9164,8 +9182,7 @@ test("saved session usage: new-layer record resumes without counting saved sessi
           };
         }
 
-        assert.equal(req.priorUsage?.input, 18);
-        assert.equal(req.usageWindowEndMs, 2500);
+        assert.deepEqual(req.baseline, row2.baseline);
 
         return {
           outcome: {
@@ -9200,13 +9217,13 @@ test("saved session usage: new-layer record resumes without counting saved sessi
   }
 });
 
-test("saved session usage: pre-change and missing-baseline slots take stale restart", async () => {
+test("saved session usage: a slot with an invalid or missing baseline takes a stale restart", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
     const cases = [
       {
-        name: "pre-change-provenance",
+        name: "invalid-counters",
         state: {
           physicalSlot: "codex[0]",
           platform: "codex",
@@ -9216,34 +9233,11 @@ test("saved session usage: pre-change and missing-baseline slots take stale rest
           resumesUsed: 0,
           reportResumes: 0,
           sessionId: "thread_old",
-          usageBaseline: "cumulative",
-          sessionUsage: {
-            input: 10,
-            output: 2,
-            provenance: "test",
-          },
+          baseline: { known: true, counted: { input: -1, output: 2 } },
         },
       },
       {
-        name: "missing-baseline-with-counters",
-        state: {
-          physicalSlot: "codex[0]",
-          platform: "codex",
-          model: "good",
-          position: { model: 0, mode: 0 },
-          pending: "stall",
-          resumesUsed: 0,
-          reportResumes: 0,
-          sessionId: "thread_nb1",
-          sessionUsage: {
-            input: 10,
-            output: 2,
-            provenance: "stdout",
-          },
-        },
-      },
-      {
-        name: "missing-baseline-without-counters",
+        name: "missing-baseline",
         state: {
           physicalSlot: "codex[0]",
           platform: "codex",
@@ -9267,13 +9261,7 @@ test("saved session usage: pre-change and missing-baseline slots take stale rest
       f.deps.delegate = async (_p, req) => {
         await Promise.resolve();
         assert.equal(req.resume, null, c.name);
-        assert.equal(req.priorUsage, undefined, c.name);
-        assert.equal(
-          // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-          (req as { usageBaseline?: string }).usageBaseline,
-          "cumulative",
-          c.name
-        );
+        assert.deepEqual(req.baseline, { known: true }, c.name);
 
         return {
           outcome: {
@@ -9302,7 +9290,7 @@ test("saved session usage: pre-change and missing-baseline slots take stale rest
   }
 });
 
-test("saved session usage: usageBaseline none resumes without restart and passes usageWindowEndMs to report resume", async () => {
+test("saved session usage: an unknown baseline resumes without restart and passes its window end to the report resume", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -9322,8 +9310,7 @@ test("saved session usage: usageBaseline none resumes without restart and passes
         resumesUsed: 0,
         reportResumes: 0,
         sessionId: "thread_none",
-        usageBaseline: "none",
-        usageWindowEndMs: 5000,
+        baseline: { known: false, endMs: 5000 },
       })
     );
     let calls = 0;
@@ -9331,12 +9318,9 @@ test("saved session usage: usageBaseline none resumes without restart and passes
       await Promise.resolve();
       calls += 1;
       assert.equal(req.resume, "thread_none");
-      assert.equal(req.priorUsage, undefined);
-      // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-      assert.equal((req as { usageBaseline?: string }).usageBaseline, "none");
 
       if (calls === 1) {
-        assert.equal(req.usageWindowEndMs, 5000);
+        assert.deepEqual(req.baseline, { known: false, endMs: 5000 });
 
         return {
           outcome: {
@@ -9352,14 +9336,13 @@ test("saved session usage: usageBaseline none resumes without restart and passes
               effort: null,
               launched: true,
               outcome: "ok",
-              usageBaseline: "none",
-              usageWindowEndMs: 7777,
+              baseline: { known: false, endMs: 7777 },
             },
           ],
         };
       }
 
-      assert.equal(req.usageWindowEndMs, 7777);
+      assert.deepEqual(req.baseline, { known: false, endMs: 7777 });
 
       return {
         outcome: {
@@ -9392,9 +9375,9 @@ test("saved session usage: usageBaseline none resumes without restart and passes
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.equal(saved.restart, undefined);
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(saved.usageBaseline, "none");
+    assert.equal(saved.baseline?.known, false);
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(saved.usageWindowEndMs, 7777);
+    assert.equal(saved.baseline?.endMs, 7777);
   } finally {
     f.cleanup();
   }
@@ -9855,6 +9838,7 @@ const seedResumedOpencode = (f: Fixture, name: string) => {
       model: "b",
       position: { model: 1, mode: 0 },
       pending: "stall",
+      baseline: { known: true },
       resumesUsed: 0,
       reportResumes: 0,
       sessionId: "ses_abc",
@@ -10515,6 +10499,7 @@ test("stableBriefPath is set only on a fresh launch of a fan-out with a spill di
           model: "good",
           position: { model: 0, mode: 0 },
           pending,
+          baseline: { known: true },
           resumesUsed: 1,
           reportResumes: 1,
           sessionId: "ses_abc",
@@ -11040,8 +11025,7 @@ const handoffRun = async (
       resumesUsed: number;
       prompt: string;
       promptPath: string;
-      priorUsage: number | undefined;
-      usageBaseline: string;
+      baseline: SessionBaseline | undefined;
     }[] = [];
 
     const usageRow = (model: string | null, input: number): Invocation => ({
@@ -11056,7 +11040,7 @@ const handoffRun = async (
         output: 1,
         provenance: "stdout",
       },
-      usageBaseline: "cumulative",
+      baseline: { known: true, counted: { input, output: 1 } },
     });
 
     f.deps.delegate = async (_p, req) => {
@@ -11068,8 +11052,7 @@ const handoffRun = async (
         resumesUsed: req.resumesUsed ?? 0,
         prompt: fs.readFileSync(req.promptPath, "utf-8"),
         promptPath: req.promptPath,
-        priorUsage: req.priorUsage?.input,
-        usageBaseline: req.usageBaseline ?? "",
+        baseline: req.baseline,
       });
       // Each scripted failure fires once; later launches of that model answer.
       const step = steps[req.model ?? ""] ?? "ok";
@@ -11156,8 +11139,10 @@ test("alias handoff: the next alias resumes the failed alias's session with its 
     );
     assert.equal(seen[1]?.resumesUsed, 0);
     assert.equal(seen[1]?.prompt, CONTINUE_PROMPT);
-    assert.equal(seen[1]?.priorUsage, 10);
-    assert.equal(seen[1]?.usageBaseline, "cumulative");
+    assert.deepEqual(seen[1]?.baseline, {
+      known: true,
+      counted: { input: 10, output: 1 },
+    });
     assert.equal(outcomes[0]?.state, "done");
     assert.equal(
       outcomes[0]?.state === "done" && outcomes[0].responder?.model,
@@ -11393,6 +11378,7 @@ test("alias handoff: a restored handoff that is skipped for quota cooldown gives
         model: "b",
         position: { model: 1, mode: 0 },
         pending: "stall",
+        baseline: { known: true },
         resumesUsed: 0,
         reportResumes: 0,
         sessionId: "S",

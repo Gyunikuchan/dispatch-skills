@@ -1,31 +1,13 @@
 // The one delegate runner (spec §6.2):
 // credential stripping, sensitive-file guardrail, argv spill, timeout with tree kill, output cap,
-// then `spec.parse`.
+// then `spec.report`.
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { hasText } from "../lib/json.ts";
 import { validSessionId } from "../lib/session.ts";
 import type { SessionRead } from "../lib/usage/delegate.ts";
-import { nodeHostUsageFs } from "../lib/usage/index.ts";
-import {
-  baseCounters,
-  hasUsageTokens,
-  MAX_TOTAL_BYTES,
-} from "../lib/usage/read.ts";
-import {
-  addCounters,
-  COUNTER_KEYS,
-  emptyModelMap,
-  OPTIONAL_COUNTER_KEYS,
-  soleModelUsage,
-} from "../lib/usage/rows.ts";
-import type {
-  CoverageReason,
-  DelegateResponse,
-  DiagnosticModelUsage,
-  DiagnosticUsage,
-  HostUsageFs,
-} from "../lib/usage/rows.ts";
+import type { DelegateQuery, DiagnosticUsage } from "../lib/usage/rows.ts";
+import { measureLaunch } from "./measure.ts";
 import {
   KILL_ESCALATION_MS,
   mustSpill,
@@ -35,9 +17,8 @@ import {
 } from "./process-policy.ts";
 import { failOutcome } from "./response.ts";
 import { formatSafetyPrompt, sessionScope } from "./sensitive-paths.ts";
-import { launchMarksOf, MAX_RESUMES } from "./types.ts";
+import { launchMarksOf, MAX_RESUMES, NEW_SESSION } from "./types.ts";
 import type {
-  AttemptIds,
   DelegateRequest,
   Invocation,
   Launch,
@@ -46,14 +27,13 @@ import type {
   ModeId,
   OsEnv,
   PlatformSpec,
-  PlatformUsageContext,
   Prelaunch,
   PreparePorts,
   ProcessPort,
   ProcessResult,
   RunOutcome,
   RunnerFs,
-  UsageBaseline,
+  StdoutReport,
 } from "./types.ts";
 
 const invocationAttribution = (
@@ -106,31 +86,11 @@ const recordInvocation = (
   });
 };
 
-/** Runs one session read; a throwing reader counts as an incomplete read. With `ids`, an adapter that names its session from the attempt sets `sessionId`. */
-const readSession = (
-  spec: PlatformSpec,
-  raw: string,
-  context: PlatformUsageContext,
-  ids?: AttemptIds
-): SessionRead | undefined => {
-  try {
-    return spec.sessionUsage?.(raw, {
-      ...context,
-      ...(ids !== undefined &&
-        spec.sessionUsageFromAttempt && {
-          sessionId: spec.attemptSession?.(raw, ids) ?? undefined,
-        }),
-    });
-  } catch {
-    return { complete: false };
-  }
-};
-
-/** The read's usage as `session` usage, only when its counters are valid. */
-const sessionUsageOf = (read: SessionRead | undefined) =>
-  read?.usage !== undefined && baseCounters(read.usage) !== undefined
-    ? { ...read.usage, provenance: "session" }
-    : undefined;
+/** A finished launch and what its stdout reports. */
+interface Ended {
+  result: ProcessResult;
+  report: StdoutReport;
+}
 
 /* oxlint-disable eslint/complexity -- attempt loop enumerates every prepare, launch, resume, and coverage branch; refactor deferred. */
 const runAttempts = async (
@@ -302,7 +262,7 @@ const runAttempts = async (
   let current = preparePrompt(base, guarded, req.stableBriefPath);
   let resumesUsed = req.resumesUsed ?? 0;
   let stalledOutcome: Extract<RunOutcome, { status: "fail" }> | null = null;
-  let stalledResult: ProcessResult | null = null;
+  let stalled: Ended | null = null;
   // NOTE: codex reports a session before an empty exit, so a session id alone does not prove the stall is recoverable.
   const MAX_EMPTY_OUTPUT_RESUMES = 1;
   let emptyOutputStreak = 0;
@@ -310,61 +270,54 @@ const runAttempts = async (
   const CAPACITY_WAIT_CAP_MS = 120_000;
   let lastSessionId = validSessionId(req.resume);
 
-  // A resumed launch reports the session total; its own usage is the total less the launches since the last fresh one.
-  const launchUsage = (total: DiagnosticUsage, launch: LaunchRequest) => {
-    if (!hasText(launch.resume)) {
-      return total;
-    }
-
-    const lastFresh = invocations.findLastIndex((row) => !row.nudge);
-
-    const previousUsage = sumSessionUsage([
-      ...(lastFresh === -1 ? [req.priorUsage] : []),
-      ...invocations.slice(Math.max(0, lastFresh)).map((row) => row.usage),
-    ]);
-
-    return usageDelta(
-      total,
-      previousUsage,
-      total.provenance ===
-        spec.invocationAttribution?.retainWithoutBaselineProvenance
-    );
-  };
-
   let wrapUpUsed = false;
   let pendingWrapUp = false;
-  let wrapUpPrev: ProcessResult | null = null;
+  let wrapUpPrev: Ended | null = null;
   let softState: "triggered" | "skipped" | null = null;
 
-  const finish = (outcome: RunOutcome, result: ProcessResult | null) => ({
-    outcome: withFailedSession(outcome, result),
-    result,
-    attempts,
-    briefFile: current.briefFile,
-    invocations,
-  });
+  /** The session that the current launch shows in its report, its stop and its ids. */
+  const sessionOf = (
+    report: StdoutReport,
+    stop: Pick<ProcessResult, "stderrTail" | "idleMs" | "wrapUpStop">
+  ) =>
+    validSessionId(
+      report.session({
+        stderrTail: stop.stderrTail,
+        idleMs: stop.idleMs,
+        wrapUpStop: stop.wrapUpStop,
+        resume: current.resume,
+        sessionPreset: current.sessionPreset,
+      })
+    );
 
-  // A failed launch names its session so the caller can resume it on another model.
-  const withFailedSession = (
-    outcome: RunOutcome,
-    result: ProcessResult | null
-  ): RunOutcome => {
-    if (outcome.status !== "fail" || result === null) {
-      return outcome;
-    }
+  const wrapUpSession = (...ended: Parameters<typeof sessionOf>) =>
+    sessionOf(...ended) ??
+    (spec.presetsSession === true || spec.silentUntilExit !== true
+      ? validSessionId(current.resume)
+      : null);
 
+  const finish = (outcome: RunOutcome, ended: Ended) => {
+    // A failed launch names its session so the caller can resume it on another model.
     const sessionId =
-      reportedSession(result.stdout, attemptIds(result, current)) ??
-      validSessionId(current.resume);
+      outcome.status === "fail"
+        ? (sessionOf(ended.report, ended.result) ??
+          validSessionId(current.resume))
+        : null;
 
-    return sessionId === null ? outcome : { ...outcome, sessionId };
+    return {
+      outcome: sessionId === null ? outcome : { ...outcome, sessionId },
+      result: ended.result,
+      attempts,
+      briefFile: current.briefFile,
+      invocations,
+    };
   };
 
-  const wrapUpTimeout = (prev: ProcessResult | null) =>
+  const wrapUpTimeout = (prev: Ended) =>
     finish(
       failOutcome(
         "timeout",
-        `wrap-up resume did not complete; partial output at ${prev?.stdoutPath ?? req.logPath}`
+        `wrap-up resume did not complete; partial output at ${prev.result.stdoutPath}`
       ),
       prev
     );
@@ -372,11 +325,11 @@ const runAttempts = async (
   // A launch that cannot start ends a wrap-up as its timeout and a stall resume as the stall; null leaves the fault to the caller.
   const bail = (wrapUpLaunch: boolean, resumed: boolean) => {
     if (wrapUpLaunch) {
-      return wrapUpTimeout(wrapUpPrev);
+      return wrapUpPrev ? wrapUpTimeout(wrapUpPrev) : null;
     }
 
-    return resumed && stalledOutcome && stalledResult
-      ? finish(stalledOutcome, stalledResult)
+    return resumed && stalledOutcome && stalled
+      ? finish(stalledOutcome, stalled)
       : null;
   };
 
@@ -388,28 +341,25 @@ const runAttempts = async (
     });
   };
 
-  let previousEndMs: number | null =
-    typeof req.usageWindowEndMs === "number" &&
-    Number.isFinite(req.usageWindowEndMs)
-      ? req.usageWindowEndMs
-      : null;
+  let baseline = req.baseline ?? NEW_SESSION;
+  let previousEndMs = baseline.endMs ?? null;
 
-  let baseline: UsageBaseline = req.usageBaseline ?? "cumulative";
-
-  // One budget per launch, shared by its stdout and session reads.
-  const transcriptsOf = () => ({
-    fs: ports.usageFs ?? nodeHostUsageFs,
-    budget: { remaining: MAX_TOTAL_BYTES },
-  });
-
-  const reportedSession = (stdout: string, ids: AttemptIds) =>
-    validSessionId(spec.attemptSession?.(stdout, ids));
-
-  const resolveWrapUpSession = (stdout: string, ids: AttemptIds) =>
-    reportedSession(stdout, ids) ??
-    (spec.presetsSession === true || spec.silentUntilExit !== true
-      ? validSessionId(ids.resume)
-      : null);
+  const readSession = (
+    launch: Pick<DelegateQuery, "sessionId" | "startMs" | "endMs" | "resumed">
+  ) => {
+    try {
+      return ports.readSession({
+        ...launch,
+        platform: spec.id,
+        home: ports.osEnv.home,
+        env: (name) => ports.env[name],
+        cwd: req.cwd,
+        ...(spec.storeDir && { appDataDir: spec.storeDir(ports.osEnv, mode) }),
+      });
+    } catch {
+      return { complete: false };
+    }
+  };
 
   // SECTION: interrupted launch. An earlier process began this launch and recorded no row; its window ends where the resume window starts.
   if (
@@ -419,35 +369,27 @@ const runAttempts = async (
   ) {
     const open = req.openLaunch;
     const endMs = ports.clock.now();
-    const coverage: CoverageReason[] = [];
 
     // An empty window cannot hold a record, so the read is skipped as unusable.
-    const read =
-      endMs > open.startMs
-        ? readSession(spec, "", {
-            mode,
-            osEnv: ports.osEnv,
-            env: ports.env,
-            launchStartMs: open.startMs,
-            launchEndMs: endMs,
-            cwd: req.cwd,
-            resumed: open.nudge === true,
-            sessionId: req.resume,
-            transcripts: transcriptsOf(),
-          })
-        : undefined;
+    const measured = measureLaunch({
+      read:
+        endMs > open.startMs
+          ? readSession({
+              sessionId: req.resume,
+              startMs: open.startMs,
+              endMs,
+              resumed: open.nudge === true,
+            })
+          : { complete: false },
+      stdout: undefined,
+      ok: false,
+      baseline,
+    });
 
-    const usage = sessionUsageOf(read);
+    const { usage, coverage } = measured;
 
-    if (usage) {
-      baseline = "none";
-    }
-
-    if (read?.unrecordedSteps) {
-      coverage.push(usage ? "unrecorded steps" : "no usage");
-    } else if (!usage || read?.complete !== true) {
-      coverage.push("transcript unavailable");
-    }
+    // Without a session record this launch keeps the baseline that its stdout report would have moved.
+    baseline = { ...(usage ? measured.baseline : baseline), endMs };
 
     notifyObserver(() => {
       req.onInvocation?.({
@@ -464,8 +406,7 @@ const runAttempts = async (
         startMs: open.startMs,
         endMs,
         outcome: "timeout",
-        usageBaseline: baseline,
-        usageWindowEndMs: endMs,
+        baseline,
         ...launchMarksOf(open),
         ...(usage && { usage }),
         ...(coverage.length > 0 && { coverage }),
@@ -490,6 +431,10 @@ const runAttempts = async (
     };
 
     pendingWrapUp = false;
+
+    if (!isResume) {
+      baseline = NEW_SESSION;
+    }
 
     if (!isResume && spec.presetsSession) {
       current = patchLaunch(current, { sessionPreset: ports.nonce() });
@@ -594,12 +539,10 @@ const runAttempts = async (
 
     // oxlint-disable-next-line eslint/no-loop-func -- the callback intentionally observes the latest `current` launch inside this sequential loop.
     const nameSession = () => {
-      const id = resolveWrapUpSession(ports.fs.readText(current.logPath), {
-        stderrTail: "",
-        wrapUpStop: true,
-        resume: current.resume,
-        sessionPreset: current.sessionPreset,
-      });
+      const id = wrapUpSession(
+        spec.report(ports.fs.readText(current.logPath)),
+        { stderrTail: "", wrapUpStop: true }
+      );
 
       if (hasText(id)) {
         wrapUpSessionForResume = id;
@@ -674,10 +617,9 @@ const runAttempts = async (
       }
     }
 
-    const outcome: RunOutcome = settle(spec, current, result);
-    let usage: DiagnosticUsage | undefined;
-    let responses: DelegateResponse[] | undefined;
-    const coverage: CoverageReason[] = [];
+    const report = spec.report(result.stdout);
+    const ended: Ended = { result, report };
+    const outcome = settle(spec, current, ended);
     let responseOutcome: "timeout" | "ok" | "failed";
 
     if (result.timedOut) {
@@ -695,181 +637,45 @@ const runAttempts = async (
       outcome: responseOutcome,
     });
 
-    // A cut launch reads only its session, and only for diagnostics: its stdout usage is incomplete.
-    const wantUsage =
-      (req.collectUsage === true ||
-        (!result.truncated &&
-          spec.resumeUsage === "cumulative" &&
-          req.onInvocation !== undefined)) &&
-      (!hasText(current.resume) || spec.resumeUsage !== undefined);
+    const reported = sessionOf(report, result);
 
-    if (wantUsage) {
-      const transcripts = transcriptsOf();
+    // Cut output can end before the session id, so the ids the runner holds back it up.
+    const sessionId = result.truncated
+      ? (reported ??
+        validSessionId(current.resume) ??
+        validSessionId(current.sessionPreset))
+      : reported;
 
-      let stdoutUsage: DiagnosticUsage | undefined;
-
-      try {
-        stdoutUsage = result.truncated
-          ? undefined
-          : spec.usage?.(result.stdout, {
-              mode,
-              osEnv: ports.osEnv,
-              env: ports.env,
-              launchStartMs,
-              launchEndMs,
-              transcripts,
-            });
-      } catch {
-        /* A stdout parse error leaves the transcript eligible. */
-      }
-
-      const stdoutCounters = baseCounters(stdoutUsage);
-
-      let sessionRead: SessionRead | undefined;
-
-      if (req.collectUsage === true && spec.sessionUsage) {
-        // Cut output can end before the session id, so the ids the runner holds back it up.
-        const cutSessionId = result.truncated
-          ? (reportedSession(result.stdout, attemptIds(result, current)) ??
-            validSessionId(current.resume) ??
-            validSessionId(current.sessionPreset))
-          : null;
-
-        sessionRead = clockBehind
-          ? { complete: false }
-          : readSession(
-              spec,
-              result.stdout,
-              {
-                mode,
-                osEnv: ports.osEnv,
-                env: ports.env,
-                launchStartMs,
-                launchEndMs,
-                cwd: current.cwd,
-                resumed: isResume,
-                collectResponses: true,
-                transcripts,
-                ...(cutSessionId !== null && { sessionId: cutSessionId }),
-              },
-              // The adapter's attempt id would replace the fallback id of a cut launch.
-              result.truncated ? undefined : attemptIds(result, current)
-            );
-      }
-
-      responses = sessionRead?.responses;
-      const sessionUsage = sessionUsageOf(sessionRead);
-
-      if (sessionUsage) {
-        usage = sessionUsage;
-        baseline = "none";
-
-        if (sessionRead?.complete !== true) {
-          coverage.push(
-            sessionRead?.unrecordedSteps
-              ? "unrecorded steps"
-              : "transcript unavailable"
-          );
-        }
-      } else {
-        if (sessionRead !== undefined && !sessionRead.unrecordedSteps) {
-          coverage.push("transcript unavailable");
-        }
-
-        // Here a session usage is present only with invalid counters.
-        if (
-          sessionRead?.invalidCounters ||
-          sessionRead?.usage !== undefined ||
-          (stdoutUsage && !stdoutCounters)
-        ) {
-          coverage.push("invalid counters");
-        }
-
-        if (!stdoutCounters) {
-          stdoutUsage = undefined;
-        }
-
-        const perLaunchStdout =
-          stdoutUsage !== undefined &&
-          stdoutUsage.provenance === spec.perLaunchUsageProvenance;
-
-        const isCumulativeStdout =
-          spec.resumeUsage === "cumulative" && !perLaunchStdout;
-
-        const observedEvent =
-          stdoutUsage !== undefined &&
-          stdoutUsage.provenance === spec.zeroUsageProvenance;
-
-        if (!isCumulativeStdout) {
-          usage = stdoutUsage
-            ? { ...stdoutUsage, provenance: "stdout" }
-            : undefined;
-          baseline = "none";
-        } else if (baseline === "cumulative" && stdoutUsage !== undefined) {
-          try {
-            usage = {
-              ...launchUsage(stdoutUsage, current),
-              provenance: "stdout",
-            };
-          } catch {
-            // Malformed adapter models fail the delta; the launch keeps its outcome without usage.
-            usage = undefined;
-            baseline = "none";
-          }
-        } else {
-          usage = undefined;
-          baseline = "none";
-        }
-
-        const selected = baseCounters(usage);
-
-        const perLaunchReport =
-          perLaunchStdout || spec.resumeUsage === "per-launch";
-
-        if (
-          stdoutCounters &&
-          !hasUsageTokens(stdoutCounters) &&
-          !observedEvent &&
-          !(outcome.status === "ok" && perLaunchReport)
-        ) {
-          coverage.push("unverified zero");
-          usage = undefined;
-          baseline = "none";
-        } else if (
-          req.collectUsage === true &&
-          hasText(current.resume) &&
-          selected !== undefined &&
-          !hasUsageTokens(selected) &&
-          stdoutCounters &&
-          hasUsageTokens(stdoutCounters)
-        ) {
-          // A zero delta from a nonzero cumulative report preserves the baseline without proving a response.
-          coverage.push("unverified zero");
-          usage = undefined;
-        }
-
-        if (sessionRead?.unrecordedSteps) {
-          coverage.push(usage ? "unrecorded steps" : "no usage");
-        }
-      }
-    } else {
-      baseline = "none";
-    }
+    let read: SessionRead | undefined;
 
     if (req.collectUsage === true) {
-      if (
-        !usage &&
-        spec.usageUnavailable &&
-        !coverage.includes(spec.usageUnavailable)
-      ) {
-        coverage.push(spec.usageUnavailable);
-      }
+      read =
+        clockBehind || sessionId === null
+          ? { complete: false }
+          : readSession({
+              sessionId,
+              startMs: launchStartMs,
+              endMs: launchEndMs,
+              resumed: isResume,
+            });
+    }
 
-      if (spec.sessionUsage !== undefined && (responses?.length ?? 0) === 0) {
-        responses = [
-          { role: "delegate", basis: "unavailable", coverage: "unknown" },
-        ];
-      }
+    const measured = measureLaunch({
+      read,
+      stdout: result.truncated ? undefined : report.usage,
+      ok: outcome.status === "ok",
+      baseline,
+    });
+
+    const { usage, coverage } = measured;
+    baseline = { ...measured.baseline, endMs: launchEndMs };
+
+    if (
+      !usage &&
+      spec.usageUnavailable &&
+      !coverage.includes(spec.usageUnavailable)
+    ) {
+      coverage.push(spec.usageUnavailable);
     }
 
     const attribution = invocationAttribution(
@@ -889,21 +695,25 @@ const runAttempts = async (
       startMs: launchStartMs,
       endMs: launchEndMs,
       outcome: outcome.status === "ok" ? "ok" : outcome.cls,
-      usageBaseline: baseline,
-      usageWindowEndMs: launchEndMs,
+      baseline,
       ...launchMarks,
       ...(steps !== undefined && steps.length > 0 && { lifecycleSteps: steps }),
       ...(usage && { usage }),
-      ...(responses !== undefined && responses.length > 0 && { responses }),
-      ...(req.collectUsage === true && coverage.length > 0 && { coverage }),
+      ...(read && {
+        responses: read.responses ?? [
+          { role: "delegate", basis: "unavailable", coverage: "unknown" },
+        ],
+        ...(read.agentsDropped && { agentsDropped: true }),
+        ...(coverage.length > 0 && { coverage }),
+      }),
     });
 
     if (isWrapUpLaunch) {
       if (outcome.status === "ok") {
-        return finish(outcome, result);
+        return finish(outcome, ended);
       }
 
-      return wrapUpTimeout(result);
+      return wrapUpTimeout(ended);
     }
 
     if (
@@ -924,15 +734,14 @@ const runAttempts = async (
           result.truncated ||
           outcome.cls !== "timeout"
         ) {
-          return finish(outcome, result);
+          return finish(outcome, ended);
         }
 
-        const sessionId =
-          wrapUpSessionForResume ??
-          resolveWrapUpSession(result.stdout, attemptIds(result, current));
+        const wrapUpId =
+          wrapUpSessionForResume ?? wrapUpSession(report, result);
 
-        if (wrapUpUsed || !hasText(sessionId)) {
-          return finish(outcome, result);
+        if (wrapUpUsed || !hasText(wrapUpId)) {
+          return finish(outcome, ended);
         }
 
         copyStalled(result, current.model);
@@ -945,22 +754,22 @@ const runAttempts = async (
         const remainingWrapUp = deadline - ports.clock.now();
 
         if (remainingWrapUp <= 0) {
-          return finish(outcome, result);
+          return finish(outcome, ended);
         }
 
         try {
           current = resumeLaunch(
             current,
-            sessionId,
+            wrapUpId,
             remainingWrapUp,
             WRAP_UP_PROMPT
           );
         } catch {
-          return wrapUpTimeout(result);
+          return wrapUpTimeout(ended);
         }
 
         wrapUpUsed = true;
-        wrapUpPrev = result;
+        wrapUpPrev = ended;
         pendingWrapUp = true;
         continue;
       }
@@ -980,9 +789,7 @@ const runAttempts = async (
         outcome.retryWithoutEffort !== true;
 
       if (resumable) {
-        lastSessionId =
-          reportedSession(result.stdout, attemptIds(result, current)) ??
-          lastSessionId;
+        lastSessionId = reported ?? lastSessionId;
         copyStalled(result, current.model);
 
         if (
@@ -997,7 +804,7 @@ const runAttempts = async (
             );
 
             if (deadline - ports.clock.now() <= waitMs) {
-              return finish(outcome, result);
+              return finish(outcome, ended);
             }
 
             // oxlint-disable-next-line eslint/no-await-in-loop -- nudge backoff is a bounded sequential wait.
@@ -1008,7 +815,7 @@ const runAttempts = async (
 
           if (lastSessionId !== null && remainingNudge > 0) {
             stalledOutcome = outcome;
-            stalledResult = result;
+            stalled = ended;
 
             try {
               const wrapUpAt =
@@ -1027,7 +834,7 @@ const runAttempts = async (
               );
             } catch {
               // An unbuildable resume (spill write, argv) ends the run as the stall it would continue.
-              return finish(stalledOutcome, stalledResult);
+              return finish(stalledOutcome, stalled);
             }
 
             resumesUsed += 1;
@@ -1043,29 +850,17 @@ const runAttempts = async (
       }
     }
 
-    return finish(outcome, result);
+    return finish(outcome, ended);
   }
 };
 /* oxlint-enable eslint/complexity */
-
-/** The session evidence of an attempt beside its stdout: its stop reason, stderr and launch ids. */
-export const attemptIds = (
-  out: ProcessResult,
-  launch: LaunchRequest
-): AttemptIds => ({
-  stderrTail: out.stderrTail,
-  idleMs: out.idleMs,
-  wrapUpStop: out.wrapUpStop,
-  resume: launch.resume,
-  sessionPreset: launch.sessionPreset,
-});
 
 /** Parse, then the runner-owned classes: sandbox inactive, timeout, output cap. Partial output stays at `stdoutPath`. */
 const settle = (
   spec: PlatformSpec,
   req: LaunchRequest,
-  result: ProcessResult
-) => {
+  { result, report }: Ended
+): RunOutcome => {
   if (hasText(result.lifecycleError)) {
     return failOutcome(
       "timeout",
@@ -1101,7 +896,7 @@ const settle = (
     );
   }
 
-  return spec.parse(result, req);
+  return report.outcome(result, req);
 };
 
 const DEFAULT_OUTPUT_CAP_BYTES = 10 * 1024 * 1024;
@@ -1151,174 +946,6 @@ const spillPointer = (briefFile: string) =>
   "Your full task brief was written to a file to keep it off the command line. " +
   `FIRST ACTION: read this file in full, then carry out the instructions it contains. Brief file: ${briefFile.replaceAll("\\", "/")}`;
 
-/** The first row's fields with zero counters and no attribution; a counter the row reports restarts at zero, so adding the row counts it once. */
-const emptyTotalOf = (row: DiagnosticUsage) => {
-  const total: DiagnosticUsage = { ...row, input: 0, output: 0 };
-  delete total.models;
-  delete total.actualModels;
-  delete total.actualEffort;
-
-  for (const key of OPTIONAL_COUNTER_KEYS) {
-    if (total[key] !== undefined) {
-      total[key] = 0;
-    }
-  }
-
-  return total;
-};
-
-/** Combine invocation deltas for a platform session, including per-model attribution. */
-export const sumSessionUsage = (
-  rows: readonly (DiagnosticUsage | undefined)[]
-) => {
-  let total: DiagnosticUsage | undefined;
-  let completeModels = true;
-  const modelList: string[] = [];
-  const efforts: (string | null)[] = [];
-
-  for (const row of rows) {
-    if (!row) {
-      continue;
-    }
-
-    total ??= emptyTotalOf(row);
-
-    if (!row.models) {
-      completeModels = false;
-    }
-
-    addCounters(total, row);
-
-    if (row.actualModels) {
-      for (const m of row.actualModels) {
-        if (!modelList.includes(m)) {
-          modelList.push(m);
-        }
-      }
-    }
-
-    if (row.actualEffort !== undefined) {
-      efforts.push(row.actualEffort);
-    }
-
-    if (row.models) {
-      const models = total.models ?? emptyModelMap<DiagnosticModelUsage>();
-      total.models = models;
-
-      for (const [model, part] of Object.entries(row.models)) {
-        const known = Object.hasOwn(models, model) ? models[model] : undefined;
-        const target = known ?? (models[model] = { input: 0, output: 0 });
-        addCounters(target, part);
-      }
-    }
-  }
-
-  if (total) {
-    if (!completeModels) {
-      delete total.models;
-    }
-
-    if (modelList.length > 0) {
-      total.actualModels = modelList.slice(0, 8);
-    }
-
-    const [first] = efforts;
-
-    if (first !== undefined) {
-      const allAgree = efforts.every((e) => e === first && e !== null);
-      total.actualEffort = allAgree ? first : null;
-    }
-  }
-
-  return total;
-};
-
-// oxlint-disable-next-line eslint/complexity -- usage delta folds every counter and model band; refactor deferred.
-const usageDelta = (
-  usage: DiagnosticUsage,
-  previous: DiagnosticUsage | undefined,
-  retainAttribution: boolean
-) => {
-  const result: DiagnosticUsage = { ...usage };
-
-  for (const key of COUNTER_KEYS) {
-    if (usage[key] !== undefined) {
-      result[key] = Math.max(0, usage[key] - (previous?.[key] ?? 0));
-    }
-  }
-
-  if (previous !== undefined) {
-    if (!previous.models || !usage.models) {
-      if (retainAttribution) {
-        if (usage.models) {
-          const modelKeys = Object.keys(usage.models);
-          const [onlyModel] = modelKeys;
-
-          if (modelKeys.length === 1 && onlyModel !== undefined) {
-            result.models = Object.assign(
-              emptyModelMap<DiagnosticModelUsage>(),
-              { [onlyModel]: soleModelUsage(result) }
-            );
-          } else {
-            delete result.models;
-          }
-        }
-      } else {
-        delete result.models;
-        delete result.actualModels;
-        delete result.actualEffort;
-      }
-    } else {
-      result.models = emptyModelMap<DiagnosticModelUsage>();
-      const activeModels: string[] = [];
-
-      for (const [model, part] of Object.entries(usage.models)) {
-        const prevPart = Object.hasOwn(previous.models, model)
-          ? previous.models[model]
-          : undefined;
-
-        const target = { ...part };
-        let increased = false;
-
-        for (const key of COUNTER_KEYS) {
-          if (part[key] !== undefined) {
-            const delta = Math.max(0, part[key] - (prevPart?.[key] ?? 0));
-            target[key] = delta;
-
-            if (delta > 0) {
-              increased = true;
-            }
-          }
-        }
-
-        if (increased) {
-          result.models[model] = target;
-          activeModels.push(model);
-        }
-      }
-
-      if (activeModels.length > 0) {
-        result.actualModels = activeModels;
-
-        if (usage.actualEffort !== undefined) {
-          result.actualEffort = usage.actualEffort;
-        }
-      } else {
-        delete result.models;
-        delete result.actualModels;
-        delete result.actualEffort;
-      }
-    }
-  } else if (usage.models) {
-    result.models = Object.assign(
-      emptyModelMap<DiagnosticModelUsage>(),
-      usage.models
-    );
-  }
-
-  return result;
-};
-
 // SECTION: runDelegate
 
 interface RunnerClock {
@@ -1333,7 +960,8 @@ export interface RunnerPorts {
   process: ProcessPort;
   clock: RunnerClock;
   fs: RunnerFs;
-  usageFs?: HostUsageFs;
+  /** Reads one launch's own records from the platform's session store. */
+  readSession: (query: Omit<DelegateQuery, "fs" | "budget">) => SessionRead;
   env: Readonly<Record<string, string | undefined>>;
   osEnv: OsEnv;
   /** Resolved executable for the mode (discovery). */

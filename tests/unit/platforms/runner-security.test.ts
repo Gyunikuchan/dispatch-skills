@@ -35,6 +35,7 @@ import {
   posix,
   req,
   windows,
+  withReport,
 } from "./helpers/runner-harness.ts";
 
 test("delegates-credential-stripping: the delegate env keeps the whitelist and drops every credential", async () => {
@@ -852,9 +853,8 @@ test("runner waits for asynchronous lease release before returning", async () =>
 test("runDelegate records one invocation per launch attempt, including the effort retry, and has no observe port", async () => {
   const h = harness(posix);
 
-  const spec = {
-    ...claude,
-    parse: (out: ProcessResult, launch: Parameters<typeof claude.parse>[1]) =>
+  const spec = withReport(claude, {
+    outcome: (out: ProcessResult, launch) =>
       // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
       launch.effort
         ? {
@@ -863,8 +863,8 @@ test("runDelegate records one invocation per launch attempt, including the effor
             detail: "effort unsupported",
             retryWithoutEffort: true,
           }
-        : claude.parse(out, launch),
-  };
+        : claude.report(out.stdout).outcome(out, launch),
+  });
 
   const run = runDelegate(
     spec,
@@ -893,8 +893,7 @@ test("runDelegate records one invocation per launch attempt, including the effor
         startMs: 0,
         endMs: 0,
         outcome: "config",
-        usageBaseline: "none",
-        usageWindowEndMs: 0,
+        baseline: { known: false, endMs: 0 },
       },
       {
         platform: "claude",
@@ -906,8 +905,7 @@ test("runDelegate records one invocation per launch attempt, including the effor
         startMs: 1,
         endMs: 0,
         outcome: "ok",
-        usageBaseline: "none",
-        usageWindowEndMs: 0,
+        baseline: { known: false, endMs: 0 },
       },
     ]
   );

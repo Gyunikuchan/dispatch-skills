@@ -2491,7 +2491,7 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
               input: 60,
               cacheRead: 40,
               output: 10,
-              provenance: "private provenance",
+              provenance: "stdout",
               actualModels: ["actual-model"],
             },
           },
@@ -2652,7 +2652,7 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
             usage: {
               input: 90,
               output: 10,
-              provenance: "test",
+              provenance: "stdout",
             },
           },
           {

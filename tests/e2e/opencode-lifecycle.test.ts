@@ -363,6 +363,7 @@ const runnerPorts = (binary: string, promptPath: string, hold?: Hold) => {
     osEnv: currentOs(),
     binary,
     nonce: () => "lifecycle-test",
+    readSession: () => ({ complete: false }),
   } satisfies RunnerPorts;
 };
 

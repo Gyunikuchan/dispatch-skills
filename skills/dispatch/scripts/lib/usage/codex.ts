@@ -4,8 +4,6 @@ import { hasText } from "../json.ts";
 import { storeEnv } from "../platform-registry.ts";
 import {
   counter,
-  counters,
-  jsonLines,
   mapCounters,
   note,
   readErrorReason,
@@ -18,7 +16,6 @@ import {
 import type { FieldMap, Row } from "./read.ts";
 import type {
   Counters,
-  DiagnosticUsage,
   HostNotes,
   HostRole,
   HostStage,
@@ -28,7 +25,6 @@ import type {
   HostUsageResult,
   UsageRow,
 } from "./rows.ts";
-import { addCounters } from "./rows.ts";
 
 const codexStoreRoot: HostUsageAdapter["storeRoot"] = (home, env) => {
   const codexHome = env(storeEnv("codex"));
@@ -554,7 +550,7 @@ export const codex: HostUsageAdapter = {
 };
 
 /** The Codex token-usage record, shared by rollout `token_count` events and `turn.completed`. */
-const CODEX_FIELDS: FieldMap = {
+export const CODEX_FIELDS: FieldMap = {
   input: "input_tokens",
   output: "output_tokens",
   cacheRead: "cached_input_tokens",
@@ -562,61 +558,10 @@ const CODEX_FIELDS: FieldMap = {
 };
 
 /** Codex counts cached reads inside `input_tokens`; usage rows carry uncached input. */
-const uncachedInput = <T extends Counters>(counts: T) => {
+export const uncachedInput = <T extends Counters>(counts: T) => {
   if (counts.cacheRead !== undefined) {
     counts.input = Math.max(0, counts.input - counts.cacheRead);
   }
 
   return counts;
-};
-
-export const CODEX_COMPLETION_USAGE = "codex.turn.completed";
-
-export const codexUsage = (raw: string): DiagnosticUsage | undefined => {
-  let total: DiagnosticUsage | undefined;
-  let completed = false;
-  let started = false;
-  const events = jsonLines(raw);
-
-  if (!events) {
-    return undefined;
-  }
-
-  for (const event of events) {
-    if (event?.["type"] === "turn.started") {
-      started = true;
-      continue;
-    }
-
-    if (event?.["type"] !== "turn.completed") {
-      continue;
-    }
-
-    const usage = counters(
-      event["usage"],
-      { ...CODEX_FIELDS, cacheWrite: "cache_write_input_tokens" },
-      CODEX_COMPLETION_USAGE
-    );
-
-    if (!usage) {
-      return undefined;
-    }
-
-    uncachedInput(usage);
-
-    // The first completion counts; a later turn counts only when its own `turn.started` arrived after the prior one.
-    if (!completed || started) {
-      if (total) {
-        addCounters(total, usage);
-      } else {
-        total = { ...usage };
-      }
-
-      completed = true;
-    }
-
-    started = false;
-  }
-
-  return total;
 };

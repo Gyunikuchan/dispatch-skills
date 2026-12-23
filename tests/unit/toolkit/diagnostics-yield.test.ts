@@ -1040,7 +1040,7 @@ test("token table groups by effort and persists reasoning tokens", () => {
           cacheRead: 20,
           cacheWrite: 3,
           reasoning: 7,
-          provenance: "test",
+          provenance: "stdout",
         },
       },
     ]);
@@ -1116,7 +1116,8 @@ test("Claude per model reasoning survives the observer capture", async () => {
       },
     });
 
-    const usage = defined(defined(claude.usage)(stdout));
+    const { counters } = defined(claude.report(stdout).usage);
+    const usage = { ...counters, provenance: "stdout" as const };
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
     f.deps.delegate = () =>
       Promise.resolve({
@@ -1177,11 +1178,11 @@ test("Claude per model reasoning survives the observer capture", async () => {
 
     assert.match(
       table,
-      /^\| — \| claude \| delegate \| alpha \| high \| 10 \| — \| — \| 2 \| 3 \| 1\/1 measured \| — \| — \|$/mu
+      /^\| — \| claude \| delegate \| alpha \| high \| 10 \| — \| — \| 2 \| 3 \| 1\/1 measured · stdout \| — \| — \|$/mu
     );
     assert.match(
       table,
-      /^\| — \| claude \| delegate \| beta \| high \| 5 \| — \| — \| 1 \| 4 \| 1\/1 measured \| — \| — \|$/mu
+      /^\| — \| claude \| delegate \| beta \| high \| 5 \| — \| — \| 1 \| 4 \| 1\/1 measured · stdout \| — \| — \|$/mu
     );
     assert.doesNotMatch(table, /^\| — \| claude \| delegate \| aggregate \|/mu);
   } finally {

@@ -302,6 +302,7 @@ function ports(
   const files = new Map([["/r/p.md", "body"]]);
 
   return Object.assign(state, {
+    readSession: () => ({ complete: false }),
     process: {
       start: () => {
         state.launches += 1;

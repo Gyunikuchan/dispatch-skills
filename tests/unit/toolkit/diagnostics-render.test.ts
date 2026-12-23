@@ -114,7 +114,6 @@ const copilotCalls = (model: string) => {
     platform: "copilot",
     fs,
     resumed: false,
-    collectResponses: true,
   });
 
   assert.ok(read.usage);

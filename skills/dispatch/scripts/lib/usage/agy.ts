@@ -11,20 +11,15 @@ import {
   MAX_FILE_BYTES,
   count,
   counter,
-  counters,
   note,
   readErrorReason,
   readRoleTranscript,
   row,
   stageAt,
   transcriptRows,
-  tryJson,
 } from "./read.ts";
-import type { FieldMap } from "./read.ts";
 import type {
-  DiagnosticModelUsage,
-  DiagnosticUsage,
-  Counters,
+  Generation,
   HostNotes,
   HostRole,
   HostStage,
@@ -32,10 +27,8 @@ import type {
   HostUsageFs,
   HostUsageQuery,
   HostUsageResult,
-  ReadBudget,
   UsageRow,
 } from "./rows.ts";
-import { addCounters, emptyModelMap, soleModelUsage } from "./rows.ts";
 
 /** How many steps or rows past a mismatch the resync searches for the next aligned pair. */
 const MAX_LOOKAHEAD = 3;
@@ -84,6 +77,42 @@ const collectAgyUsage: (
 
   const hostTranscriptFile = transcriptPath(root, query.sessionId);
 
+  const readGenerations = (id: string, role: HostRole): GenMetadata[] => {
+    const dbFile = conversationDb(root, id);
+
+    try {
+      const statDb = fsPort.sqliteGenMetadata ? fsPort.stat(dbFile) : null;
+
+      if (!statDb) {
+        return [];
+      }
+
+      const dbSize = statDb.size + (fsPort.stat(`${dbFile}-wal`)?.size ?? 0);
+      const limit = Math.min(MAX_FILE_BYTES, query.budget.remaining);
+
+      if (dbSize > MAX_FILE_BYTES) {
+        note(notes, role, "unreadable files");
+      } else if (dbSize > limit) {
+        query.budget.remaining = 0;
+        note(notes, role, "read budget reached");
+      } else if (limit > 0) {
+        const blobs = fsPort.sqliteGenMetadata?.(dbFile) ?? [];
+
+        query.budget.remaining = Math.max(
+          0,
+          query.budget.remaining -
+            blobs.reduce((sum, blob) => sum + blob.byteLength, 0)
+        );
+
+        return blobs.map(decodeAgyGenMetadata);
+      }
+    } catch {
+      note(notes, role, "unreadable files");
+    }
+
+    return [];
+  };
+
   let hostStat: { size: number; mtimeMs: number } | null = null;
 
   try {
@@ -96,6 +125,9 @@ const collectAgyUsage: (
     return {
       ...result,
       unavailable: result.unavailable ?? "host id file missing",
+      ...(rootRole === "delegate" && {
+        generations: readGenerations(query.sessionId, "host").map(generationOf),
+      }),
     };
   }
 
@@ -196,6 +228,10 @@ const collectAgyUsage: (
     );
 
     if (text === undefined) {
+      if (rootRole === "delegate" && role === "host") {
+        result.generations = readGenerations(id, role).map(generationOf);
+      }
+
       return { steps: [], discoveredChildren };
     }
 
@@ -332,57 +368,15 @@ const collectAgyUsage: (
       }
     }
 
-    const dbFile = conversationDb(root, id);
-    let blobs: readonly Uint8Array[] | null = null;
+    const rows = readGenerations(id, role);
 
-    try {
-      if (fsPort.sqliteGenMetadata) {
-        const statDb = fsPort.stat(dbFile);
-
-        if (statDb) {
-          let dbSize = statDb.size;
-          const statWal = fsPort.stat(`${dbFile}-wal`);
-
-          if (statWal) {
-            dbSize += statWal.size;
-          }
-
-          const limit = Math.min(MAX_FILE_BYTES, query.budget.remaining);
-
-          if (dbSize > limit) {
-            if (dbSize > MAX_FILE_BYTES) {
-              note(notes, role, "unreadable files");
-            } else {
-              query.budget.remaining = 0;
-              note(notes, role, "read budget reached");
-            }
-          } else if (limit > 0) {
-            const rawBlobs = fsPort.sqliteGenMetadata(dbFile);
-
-            if (rawBlobs && rawBlobs.length > 0) {
-              const blobBytes = rawBlobs.reduce(
-                (sum, b) => sum + b.byteLength,
-                0
-              );
-
-              query.budget.remaining = Math.max(
-                0,
-                query.budget.remaining - blobBytes
-              );
-              blobs = rawBlobs;
-            }
-          }
-        }
-      }
-    } catch {
-      note(notes, role, "unreadable files");
+    if (rootRole === "delegate" && role === "host") {
+      result.generations = rows.map(generationOf);
     }
 
-    let rows: GenMetadata[] = [];
     const matched = new Map<number, GenMetadata>();
 
-    if (blobs && blobs.length > 0) {
-      rows = blobs.map(decodeAgyGenMetadata);
+    if (rows.length > 0) {
       let stepIdx = 0;
       let rowIdx = 0;
       let lastMatchedStepIndex: number | undefined;
@@ -885,6 +879,28 @@ export const decodeAgyGenMetadata = (data: Uint8Array) => {
 
 type GenMetadata = ReturnType<typeof decodeAgyGenMetadata>;
 
+const generationOf = ({
+  model,
+  effort,
+  hasDisplayName,
+  input,
+  output,
+  cacheRead,
+  reasoning,
+}: GenMetadata): Generation => ({
+  model,
+  ...((effort !== null || hasDisplayName === true) && { effort }),
+  ...(input !== undefined &&
+    output !== undefined && {
+      counters: {
+        input,
+        output,
+        ...(cacheRead !== undefined && { cacheRead }),
+        ...(reasoning !== undefined && { reasoning }),
+      },
+    }),
+});
+
 interface ParsedStep {
   step_index: number;
   atMs: number;
@@ -1102,254 +1118,4 @@ export const readAgySqliteGenMetadata = (
 
     return null;
   }
-};
-
-interface UsageContext {
-  appDataDir?: string;
-  readSqliteGenMetadata?: (dbPath: string) => readonly Uint8Array[] | null;
-  budget?: ReadBudget;
-}
-
-const hasTurnCounters = (
-  turn: AgyTurnMetadata
-): turn is AgyTurnMetadata & Counters =>
-  turn.input !== undefined && turn.output !== undefined;
-
-/** agy reports cache reads beside input_tokens, so input is uncached; agy has no cache-write counter. */
-const AGY_FIELDS: FieldMap = {
-  input: "input_tokens",
-  output: "output_tokens",
-  cacheRead: "cache_read_tokens",
-  reasoning: "thinking_tokens",
-};
-
-export const AGY_ENVELOPE_USAGE = "agy.usage.envelope";
-
-// oxlint-disable-next-line eslint/complexity -- Agy envelope usage combines transcript, env, and sqlite evidence; refactor deferred.
-export const agyUsage = (
-  raw: string,
-  context?: UsageContext
-): DiagnosticUsage | undefined => {
-  const envelope = row(tryJson(raw));
-
-  const out = counters(envelope?.["usage"], AGY_FIELDS, "agy.usage");
-
-  if (out === undefined) {
-    return undefined;
-  }
-
-  out.reasoningInOutput = REASONING_IN_OUTPUT;
-  const usageRow = row(envelope?.["usage"]);
-
-  let rawModel: string | null = null;
-
-  if (typeof envelope?.["model"] === "string") {
-    rawModel = envelope["model"];
-  } else if (typeof usageRow?.["model"] === "string") {
-    rawModel = usageRow["model"];
-  }
-
-  let rawEffort: string | null = null;
-
-  if (typeof envelope?.["effort"] === "string") {
-    rawEffort = envelope["effort"];
-  } else if (typeof usageRow?.["effort"] === "string") {
-    rawEffort = usageRow["effort"];
-  }
-
-  const convIdRaw =
-    envelope?.["conversation_id"] ?? envelope?.["conversationId"];
-
-  const convId =
-    typeof convIdRaw === "string" && ID_REGEX.test(convIdRaw)
-      ? convIdRaw
-      : null;
-
-  let sqliteBlobs: readonly Uint8Array[] | null = null;
-  const budget = context?.budget;
-
-  const maxBytes =
-    budget === undefined
-      ? MAX_FILE_BYTES
-      : Math.min(MAX_FILE_BYTES, budget.remaining);
-
-  if (
-    hasText(convId) &&
-    maxBytes > 0 &&
-    (hasText(context?.appDataDir) ||
-      context?.readSqliteGenMetadata !== undefined)
-  ) {
-    const dbPath = hasText(context.appDataDir)
-      ? conversationDb(context.appDataDir, convId)
-      : "";
-
-    try {
-      if (context.readSqliteGenMetadata !== undefined) {
-        sqliteBlobs = context.readSqliteGenMetadata(
-          hasText(dbPath) ? dbPath : convId
-        );
-      } else if (hasText(dbPath)) {
-        sqliteBlobs = readAgySqliteGenMetadata(dbPath, { maxBytes });
-      }
-    } catch {
-      // Unreadable generation metadata leaves the envelope as the only evidence.
-    }
-
-    if (budget !== undefined && sqliteBlobs !== null) {
-      let blobBytes = 0;
-
-      for (const blob of sqliteBlobs) {
-        blobBytes += blob.byteLength;
-      }
-
-      budget.remaining = Math.max(0, budget.remaining - blobBytes);
-    }
-  }
-
-  if (sqliteBlobs !== null && sqliteBlobs.length > 0) {
-    const rows = sqliteBlobs.map(decodeAgyGenMetadata);
-    const modelsList: string[] = [];
-
-    for (const r of rows) {
-      if (hasText(r.model) && !modelsList.includes(r.model)) {
-        modelsList.push(r.model);
-      }
-    }
-
-    if (modelsList.length > 0) {
-      out.actualModels = modelsList.slice(0, 8);
-
-      if (rows.every((r) => r.model !== null)) {
-        const [onlyModel] = modelsList;
-
-        if (modelsList.length === 1 && onlyModel !== undefined) {
-          out.models = { [onlyModel]: soleModelUsage(out) };
-        } else {
-          const perModel = emptyModelMap<DiagnosticModelUsage>();
-          const sum: Counters = { input: 0, output: 0 };
-          let canSum = true;
-
-          for (const r of rows) {
-            if (!hasText(r.model) || !hasTurnCounters(r)) {
-              canSum = false;
-              break;
-            }
-
-            const target = perModel[r.model] ?? { input: 0, output: 0 };
-            perModel[r.model] = target;
-            addCounters(target, r);
-            addCounters(sum, r);
-          }
-
-          const matchesEnvelope =
-            canSum &&
-            sum.input === out.input &&
-            sum.output === out.output &&
-            (sum.cacheRead ?? 0) === (out.cacheRead ?? 0) &&
-            (sum.reasoning ?? 0) === (out.reasoning ?? 0);
-
-          if (matchesEnvelope) {
-            out.models = perModel;
-          }
-        }
-      }
-    }
-
-    const lastRow = rows.at(-1);
-
-    const lastEffort =
-      lastRow?.effort ?? (lastRow?.hasDisplayName === true ? null : undefined);
-
-    if (lastEffort !== undefined) {
-      out.actualEffort = lastEffort;
-    }
-
-    return out;
-  }
-
-  const envelopeModelsRaw = row(
-    envelope?.["models"] ??
-      envelope?.["model_usage"] ??
-      envelope?.["modelUsage"] ??
-      usageRow?.["models"]
-  );
-
-  if (envelopeModelsRaw && Object.keys(envelopeModelsRaw).length > 0) {
-    const perModel = emptyModelMap<DiagnosticModelUsage>();
-    const activeModels: string[] = [];
-    const keyEfforts: string[] = [];
-
-    for (const [mName, mVal] of Object.entries(envelopeModelsRaw)) {
-      const mRow = row(mVal);
-
-      if (!mRow) {
-        continue;
-      }
-
-      const modelEffort = normalizeAgyModelEffort(mName);
-      const normalizedName = modelEffort.model ?? mName.toLowerCase();
-
-      const mCounters = counters(mRow, AGY_FIELDS, "agy.usage");
-
-      if (mCounters) {
-        if (
-          modelEffort.effort !== null &&
-          !keyEfforts.includes(modelEffort.effort)
-        ) {
-          keyEfforts.push(modelEffort.effort);
-        }
-
-        const entry = perModel[normalizedName] ?? { input: 0, output: 0 };
-        perModel[normalizedName] = entry;
-        addCounters(entry, mCounters);
-
-        if (!activeModels.includes(normalizedName)) {
-          activeModels.push(normalizedName);
-        }
-      }
-    }
-
-    if (activeModels.length > 0) {
-      out.actualModels = activeModels;
-      out.models = perModel;
-      const norm = normalizeAgyModelEffort(rawModel, rawEffort);
-      const [onlyEffort] = keyEfforts;
-
-      let consensusKeyEffort: string | null | undefined;
-
-      if (keyEfforts.length === 1) {
-        consensusKeyEffort = onlyEffort;
-      } else if (keyEfforts.length > 1) {
-        consensusKeyEffort = null;
-      }
-
-      if (norm.effort !== null) {
-        out.actualEffort = norm.effort;
-      } else if (rawEffort !== null && rawEffort !== undefined) {
-        out.actualEffort = null;
-      } else if (consensusKeyEffort !== undefined) {
-        out.actualEffort = consensusKeyEffort;
-      } else if (hasText(rawModel)) {
-        out.actualEffort = null;
-      }
-
-      out.provenance = AGY_ENVELOPE_USAGE;
-
-      return out;
-    }
-  }
-
-  if (hasText(rawModel) || hasText(rawEffort)) {
-    const norm = normalizeAgyModelEffort(rawModel, rawEffort);
-
-    if (hasText(norm.model)) {
-      out.actualModels = [norm.model];
-      out.models = { [norm.model]: soleModelUsage(out) };
-    }
-
-    out.actualEffort = norm.effort;
-    out.provenance = AGY_ENVELOPE_USAGE;
-  }
-
-  return out;
 };

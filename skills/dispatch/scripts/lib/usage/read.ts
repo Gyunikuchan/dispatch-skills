@@ -4,7 +4,6 @@ import { isRecord, parseJson } from "../json.ts";
 import { BASE_OPTIONAL_COUNTER_KEYS } from "./rows.ts";
 import type {
   Counters,
-  DiagnosticUsage,
   HostNote,
   HostNotes,
   HostRole,
@@ -79,21 +78,6 @@ export const mapCounters = (
   return out;
 };
 
-/** Stdout usage of one invocation, read through the platform field map. */
-export const counters = (
-  value: unknown,
-  names: FieldMap,
-  provenance: string
-): DiagnosticUsage | undefined => {
-  const mapped = mapCounters(value, names);
-
-  if (!mapped) {
-    return undefined;
-  }
-
-  return { ...mapped, provenance };
-};
-
 /** Sets the 5m/1h cache-write split; an invalid split, or one above `cacheWrite`, leaves the total alone. */
 export const cacheSplit = (
   target: Counters,
@@ -145,21 +129,6 @@ export function* transcriptRows(
     yield value === undefined ? undefined : row(value);
   }
 }
-
-/** Strict JSONL: the object (or null) of each non-blank line; undefined when any line is malformed. */
-export const jsonLines = (raw: string): (Row | null)[] | undefined => {
-  const out: (Row | null)[] = [];
-
-  for (const entry of transcriptRows(raw)) {
-    if (entry === undefined) {
-      return undefined;
-    }
-
-    out.push(entry);
-  }
-
-  return out;
-};
 
 export const MAX_FILE_BYTES = 64 * 1024 * 1024;
 export const MAX_TOTAL_BYTES = 256 * 1024 * 1024;

@@ -17,18 +17,19 @@ import {
   resetEmptyOutputBreaker,
 } from "../../lib/quota-store.ts";
 import { validSessionId } from "../../lib/session.ts";
-import type { DiagnosticUsage } from "../../lib/usage/rows.ts";
 import { SPECS } from "../../platforms/index.ts";
-import { CONTINUE_PROMPT, sumSessionUsage } from "../../platforms/runner.ts";
+import { savedBaseline } from "../../platforms/measure.ts";
+import { CONTINUE_PROMPT } from "../../platforms/runner.ts";
 import {
   LAUNCH_MARKS,
   launchMarksOf,
   MAX_RESUMES,
+  NEW_SESSION,
 } from "../../platforms/types.ts";
 import type {
   Invocation,
   LaunchStart,
-  UsageBaseline,
+  SessionBaseline,
 } from "../../platforms/types.ts";
 import { next as nextCascade } from "../../policy/cascade.ts";
 import {
@@ -67,57 +68,6 @@ const RESUME_RETRY: ReadonlySet<FailureClass> = new Set([
   "launch-error",
   "refusal",
 ]);
-
-const hasUsageCounters = (part: unknown) =>
-  isRecord(part) &&
-  [
-    "input",
-    "output",
-    "cacheRead",
-    "cacheWrite",
-    "cacheWrite5m",
-    "cacheWrite1h",
-    "reasoning",
-  ].every((key) => {
-    const field = part[key];
-
-    return field === undefined
-      ? key !== "input" && key !== "output"
-      : typeof field === "number" && Number.isFinite(field) && field >= 0;
-  });
-
-const isSavedUsage = (value: unknown): value is DiagnosticUsage => {
-  if (!isRecord(value)) {
-    return false;
-  }
-
-  if (
-    !hasUsageCounters(value) ||
-    (value["provenance"] !== "session" && value["provenance"] !== "stdout")
-  ) {
-    return false;
-  }
-
-  const { actualModels } = value;
-
-  if (
-    actualModels !== undefined &&
-    (!Array.isArray(actualModels) ||
-      !actualModels.every((item) => typeof item === "string"))
-  ) {
-    return false;
-  }
-
-  const { models } = value;
-
-  return (
-    models === undefined ||
-    (isRecord(models) && Object.values(models).every(hasUsageCounters))
-  );
-};
-
-const savedUsage = (value: unknown) =>
-  isSavedUsage(value) ? value : undefined;
 
 // An invalid saved launch is dropped whole; it never marks the state stale.
 const validOpenLaunch = (value: unknown): LaunchStart | undefined => {
@@ -385,9 +335,7 @@ export const cliVoice = (
     let resumeSessionId: string | null = null;
     let resumesUsed = 0;
 
-    let sessionUsage: DiagnosticUsage | undefined;
-    let usageBaseline: UsageBaseline = "cumulative";
-    let usageWindowEndMs: number | undefined;
+    let baseline = NEW_SESSION;
     const logPath = path.join(input.dir, "logs", `${name(logicalSlot)}.log`);
 
     const statePath = path.join(
@@ -407,14 +355,12 @@ export const cliVoice = (
     let openLaunch: LaunchStart | undefined;
     let pendingOpenLaunch: LaunchStart | undefined;
 
-    // A fresh provider session starts with no resumes, usage window or pending report.
+    // A fresh provider session starts with no resumes, usage baseline or pending report.
     const resetSession = () => {
       resumesUsed = 0;
       reportResumes = 0;
       resumeSessionId = null;
-      sessionUsage = undefined;
-      usageBaseline = "cumulative";
-      usageWindowEndMs = undefined;
+      baseline = NEW_SESSION;
       pending = "stall";
       handoff = false;
       crossRun = false;
@@ -433,9 +379,7 @@ export const cliVoice = (
       handoff?: boolean;
       mode?: string;
       seeded?: boolean;
-      sessionUsage?: DiagnosticUsage;
-      usageBaseline?: UsageBaseline;
-      usageWindowEndMs?: number;
+      baseline?: SessionBaseline;
       openLaunch?: LaunchStart;
     }
 
@@ -483,16 +427,7 @@ export const cliVoice = (
     if (saved) {
       const pos = saved.position;
 
-      const validBaseline: UsageBaseline | undefined =
-        saved.usageBaseline === "cumulative" || saved.usageBaseline === "none"
-          ? saved.usageBaseline
-          : undefined;
-
-      const validWindowEnd =
-        typeof saved.usageWindowEndMs === "number" &&
-        Number.isFinite(saved.usageWindowEndMs)
-          ? saved.usageWindowEndMs
-          : undefined;
+      const savedUsage = savedBaseline(saved.baseline);
 
       if (
         saved.physicalSlot !== physical.slot ||
@@ -509,12 +444,6 @@ export const cliVoice = (
         saved.model !== (models[pos.model] ?? null)
       ) {
         restart = "stale: slot, platform, model or position changed";
-      } else if (
-        SPECS[platform].resumeUsage === "cumulative" &&
-        saved.sessionUsage !== undefined &&
-        !savedUsage(saved.sessionUsage)
-      ) {
-        restart = "stale: invalid session usage";
       } else if (
         saved.pending === "report" &&
         !fs.existsSync(reportResumePromptPath(promptPath))
@@ -536,15 +465,12 @@ export const cliVoice = (
         let id = validSessionId(saved.sessionId);
 
         if (id === null && leftover) {
-          id = validSessionId(SPECS[platform].attemptSession?.(leftover, {}));
+          id = SPECS[platform].report(leftover).session({});
         }
 
         if (id === null) {
           restart = "stale: no valid session ID";
-        } else if (
-          SPECS[platform].resumeUsage === "cumulative" &&
-          validBaseline === undefined
-        ) {
+        } else if (savedUsage === undefined) {
           restart = "stale: invalid session usage";
         } else {
           position = pos;
@@ -552,13 +478,7 @@ export const cliVoice = (
           ({ reportResumes } = saved);
           resumeSessionId = id;
           ({ pending } = saved);
-          sessionUsage =
-            SPECS[platform].resumeUsage === "cumulative"
-              ? savedUsage(saved.sessionUsage)
-              : undefined;
-          // A cumulative platform without a valid baseline restarted above.
-          usageBaseline = validBaseline ?? "none";
-          usageWindowEndMs = validWindowEnd;
+          baseline = savedUsage;
           crossRun = true;
           handoff = saved.handoff === true;
           seeded = saved.seeded === true;
@@ -583,24 +503,12 @@ export const cliVoice = (
       };
 
       if (at.model !== -1 && at.mode !== -1) {
-        const cumulative = SPECS[platform].resumeUsage === "cumulative";
-
         position = at;
         resumeSessionId = prior.sessionId;
         seeded = true;
         restart = undefined;
-        sessionUsage = cumulative ? savedUsage(prior.sessionUsage) : undefined;
-        // Without the prior total a cumulative report has no known baseline.
-        usageBaseline =
-          prior.usageBaseline === "cumulative" &&
-          (!cumulative || sessionUsage !== undefined)
-            ? "cumulative"
-            : "none";
-        usageWindowEndMs =
-          typeof prior.usageWindowEndMs === "number" &&
-          Number.isFinite(prior.usageWindowEndMs)
-            ? prior.usageWindowEndMs
-            : undefined;
+        // Without the prior total a session-wide report has no known baseline.
+        baseline = savedBaseline(prior.baseline) ?? { known: false };
       }
     }
 
@@ -635,12 +543,9 @@ export const cliVoice = (
           sessionId: resumeSessionId,
           ...(handoff && { handoff }),
           ...(seeded && { seeded }),
-          usageBaseline,
-          ...(usageWindowEndMs !== undefined && { usageWindowEndMs }),
+          baseline,
           ...(openLaunch !== undefined && { openLaunch }),
           ...(restart !== undefined && restart !== "" && { restart }),
-          ...(sessionUsage &&
-            SPECS[platform].resumeUsage === "cumulative" && { sessionUsage }),
         });
       } catch {
         disableState();
@@ -729,9 +634,7 @@ export const cliVoice = (
           stateEnabled = logPreserved;
 
           if (resumeSessionId === null) {
-            sessionUsage = undefined;
-            usageBaseline = "cumulative";
-            usageWindowEndMs = undefined;
+            baseline = NEW_SESSION;
 
             // Clear the previous attempt before publishing a fresh session checkpoint.
             try {
@@ -776,20 +679,8 @@ export const cliVoice = (
 
           // oxlint-disable-next-line eslint/no-loop-func -- recordUsage intentionally folds the latest per-model usage inside this sequential model loop.
           const recordUsage = (row: Invocation) => {
-            if (row.usageBaseline !== undefined) {
-              ({ usageBaseline } = row);
-            }
-
-            if (row.usageWindowEndMs !== undefined) {
-              ({ usageWindowEndMs } = row);
-            }
-
-            if (SPECS[platform].resumeUsage === "cumulative" && row.usage) {
-              try {
-                sessionUsage = sumSessionUsage([sessionUsage, row.usage]);
-              } catch {
-                sessionUsage = undefined;
-              }
+            if (row.baseline !== undefined) {
+              ({ baseline } = row);
             }
 
             // A row with the saved start is that launch's record, so the launch is no longer open.
@@ -831,13 +722,10 @@ export const cliVoice = (
                 }),
                 cwd,
                 resumesUsed,
-                ...(resumeSessionId !== null &&
-                  sessionUsage !== undefined && { priorUsage: sessionUsage }),
                 ...(launchToRecover !== undefined && {
                   openLaunch: launchToRecover,
                 }),
-                usageBaseline,
-                ...(usageWindowEndMs !== undefined && { usageWindowEndMs }),
+                baseline,
                 timeoutMs: budget,
                 ...(fresh && { softWrapUp: fresh.softWrapUp }),
                 logPath,

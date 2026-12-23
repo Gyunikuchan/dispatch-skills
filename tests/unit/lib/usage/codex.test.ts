@@ -2,10 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { zstdCompressSync } from "node:zlib";
 
-import {
-  codex,
-  codexUsage,
-} from "../../../../skills/dispatch/scripts/lib/usage/codex.ts";
+import { codex } from "../../../../skills/dispatch/scripts/lib/usage/codex.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import {
   nodeHostUsageFs,
@@ -1045,29 +1042,6 @@ test("codex nested subagents count depth-3 and out-of-order headers without noti
     ]
   );
   assert.equal(result.notes?.subagent, undefined);
-});
-
-test("codex stdout usage subtracts cached tokens into uncached input", () => {
-  const raw = [
-    JSON.stringify({ type: "turn.started" }),
-    JSON.stringify({
-      type: "turn.completed",
-      usage: {
-        input_tokens: 100,
-        cached_input_tokens: 40,
-        output_tokens: 10,
-        reasoning_output_tokens: 3,
-      },
-    }),
-  ].join("\n");
-
-  assert.deepEqual(codexUsage(raw), {
-    input: 60,
-    output: 10,
-    cacheRead: 40,
-    reasoning: 3,
-    provenance: "codex.turn.completed",
-  });
 });
 
 test("codex real-shape rollout extracts tool calls and tool turns while omitting user turns without user_message", () => {

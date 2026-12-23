@@ -133,15 +133,13 @@ const parseSavedOutcome = (text: string) => {
   return parsed;
 };
 
-/** The CLI session a voice left in an earlier round; usage fields are saved values the voice validates. */
+/** The CLI session a voice left in an earlier round; `baseline` is a saved value the voice validates. */
 export interface PriorSession {
   sessionId: string;
   platform: string;
   model: string | null;
   mode: string;
-  sessionUsage?: unknown;
-  usageBaseline?: unknown;
-  usageWindowEndMs?: unknown;
+  baseline?: unknown;
 }
 
 export interface FanOutInput {

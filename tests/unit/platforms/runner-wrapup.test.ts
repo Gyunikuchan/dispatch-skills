@@ -25,6 +25,7 @@ import {
   posix,
   req,
   windows,
+  withReport,
 } from "./helpers/runner-harness.ts";
 
 test("fresh and resumed launches state the same run deadline", async () => {
@@ -135,16 +136,14 @@ test("wrap-up stop: Claude preset launch stops at deadline minus five and resume
 test("deadline notice: continue-resume omits wrap-up time once wrap-up instant has passed", async () => {
   const h = harness(posix);
 
-  const spec = {
-    ...makeNudgeSpec("sess-late"),
-    // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-    attemptSession: (out: any) =>
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
-      String(typeof out === "string" ? out : (out?.stdout ?? "")).includes(
-        "partial"
-      )
-        ? "sess-late"
-        : null,
+  const base = makeNudgeSpec("sess-late");
+
+  const spec: PlatformSpec = {
+    ...base,
+    report: (stdout) => ({
+      ...base.report(stdout),
+      session: () => (stdout.includes("partial") ? "sess-late" : null),
+    }),
   };
 
   const run = runDelegate(
@@ -348,15 +347,22 @@ test("wrap-up stop: a stall-resumed Antigravity run is never stopped for wrap-up
 
   const spec: PlatformSpec = {
     ...agy,
-    attemptSession: () => ((calls += 1) === 1 ? "conv-stall-1" : null),
-    parse: (out: ProcessResult) =>
-      out.stdout.includes("FINAL")
-        ? { status: "ok" as const, text: "FINAL", sessionId: "c", resume: null }
-        : {
-            status: "fail" as const,
-            cls: "empty-output" as const,
-            detail: "empty",
-          },
+    report: withReport(agy, {
+      session: () => ((calls += 1) === 1 ? "conv-stall-1" : null),
+      outcome: (out: ProcessResult) =>
+        out.stdout.includes("FINAL")
+          ? {
+              status: "ok" as const,
+              text: "FINAL",
+              sessionId: "c",
+              resume: null,
+            }
+          : {
+              status: "fail" as const,
+              cls: "empty-output" as const,
+              detail: "empty",
+            },
+    }).report,
     argv: (r: { resume?: string | null; prompt: string; cwd: string }) => ({
       argv: [
         "bin",
@@ -408,19 +414,21 @@ test("wrap-up stop: stall-resumed launch reuses resume id when partial log names
     // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
     const spec: any = {
       ...base,
-      attemptSession: () => ((calls += 1) === 1 ? "sess-stall-1" : null),
-      parse: (out: ProcessResult) =>
-        out.stdout.includes("FINAL")
-          ? {
-              status: "ok" as const,
-              text: "FINAL",
-              sessionId: "s",
-            }
-          : {
-              status: "fail" as const,
-              cls: "empty-output" as const,
-              detail: "empty",
-            },
+      report: withReport(base, {
+        session: () => ((calls += 1) === 1 ? "sess-stall-1" : null),
+        outcome: (out: ProcessResult) =>
+          out.stdout.includes("FINAL")
+            ? {
+                status: "ok" as const,
+                text: "FINAL",
+                sessionId: "s",
+              }
+            : {
+                status: "fail" as const,
+                cls: "empty-output" as const,
+                detail: "empty",
+              },
+      }).report,
       // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
       argv: (r: any) => ({
         // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
@@ -475,7 +483,6 @@ test("wrap-up stop: stall-resumed launch reuses resume id when partial log names
 test("wrap-up budget: wrap-up happens at most once per run", async () => {
   const h = harness(posix);
   const spec = makeNudgeSpec("sess1");
-  spec.attemptSession = () => "sess1";
 
   const run = runDelegate(
     spec,
@@ -573,18 +580,21 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
 
     const spec: PlatformSpec = {
       ...claude,
-      parse: (out: ProcessResult, r: { resume?: string | null }) =>
-        r.resume !== undefined && r.resume !== null && r.resume !== ""
-          ? {
-              status: "fail" as const,
-              cls: "empty-output" as const,
-              detail: "resume empty",
-            }
-          : {
-              status: "fail" as const,
-              cls: "config" as const,
-              detail: "first config",
-            },
+      report: withReport(claude, {
+        session: () => "sess1",
+        outcome: (out: ProcessResult, r: { resume?: string | null }) =>
+          r.resume !== undefined && r.resume !== null && r.resume !== ""
+            ? {
+                status: "fail" as const,
+                cls: "empty-output" as const,
+                detail: "resume empty",
+              }
+            : {
+                status: "fail" as const,
+                cls: "config" as const,
+                detail: "first config",
+              },
+      }).report,
       argv: (r: { resume?: string | null; prompt: string; cwd: string }) => ({
         argv: [
           "bin",
@@ -597,7 +607,6 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
         env: {},
         cwd: r.cwd,
       }),
-      attemptSession: () => "sess1",
     };
 
     const run = runDelegate(
@@ -651,11 +660,14 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
 
   const argvSpec: PlatformSpec = {
     ...claude,
-    parse: () => ({
-      status: "fail" as const,
-      cls: "config" as const,
-      detail: "first config",
-    }),
+    report: withReport(claude, {
+      session: () => "sess1",
+      outcome: () => ({
+        status: "fail" as const,
+        cls: "config" as const,
+        detail: "first config",
+      }),
+    }).report,
     argv: (r: { resume?: string | null; prompt: string; cwd: string }) => {
       if (r.resume !== undefined && r.resume !== null && r.resume !== "") {
         throw new Error("argv boom");
@@ -668,7 +680,6 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
         cwd: r.cwd,
       };
     },
-    attemptSession: () => "sess1",
   };
 
   const argvRun = runDelegate(
@@ -944,10 +955,9 @@ test("deadline notice: effort retry draws a fresh preset id and resumes send non
   h.ports.nonce = () => `preset-${(n += 1)}`;
 
   // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-  const spec: any = {
-    ...claude,
+  const spec: any = withReport(claude, {
     // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-    parse: (out: ProcessResult, launch: any) =>
+    outcome: (out: ProcessResult, launch: any) =>
       // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
       launch.effort
         ? {
@@ -957,8 +967,8 @@ test("deadline notice: effort retry draws a fresh preset id and resumes send non
             retryWithoutEffort: true,
           }
         : // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-          claude.parse(out, launch),
-  };
+          claude.report(out.stdout).outcome(out, launch),
+  });
 
   const run = runDelegate(
     // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
@@ -1300,10 +1310,13 @@ test("early stop: a time already past fires at once", async () => {
 test("early stop: an unnameable Antigravity launch reports a skip and keeps running", async () => {
   const signal = earlyStop();
 
-  const spec: PlatformSpec = {
-    ...agy,
-    parse: () => ({ status: "ok" as const, text: "FINAL", sessionId: null }),
-  };
+  const spec: PlatformSpec = withReport(agy, {
+    outcome: () => ({
+      status: "ok" as const,
+      text: "FINAL",
+      sessionId: null,
+    }),
+  });
 
   const { h, run } = await startEarly(spec, signal);
   h.fs.writeText("/r/log", "");

@@ -2,11 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
+import { validSessionId } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
-import {
-  attemptIds,
-  runDelegate,
-} from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import { runDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   Launch,
@@ -14,7 +12,6 @@ import type {
   ProcessResult,
   RunOutcome,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { defined } from "../../helpers/guards.ts";
 
 const req: LaunchRequest = {
   promptPath: "/p",
@@ -70,7 +67,7 @@ const parse = (
   id: PlatformId,
   result: ProcessResult,
   over: Partial<LaunchRequest> = {}
-) => SPECS[id].parse(result, { ...req, ...over });
+) => SPECS[id].report(result.stdout).outcome(result, { ...req, ...over });
 
 const cls = (outcome: RunOutcome) =>
   outcome.status === "fail" ? outcome.cls : "ok";
@@ -108,6 +105,7 @@ function runnerPorts(
     osEnv: req.osEnv,
     binary: "copilot",
     nonce: () => "n",
+    readSession: () => ({ complete: false }),
   };
 
   return Object.assign(ports, { launches });
@@ -377,9 +375,8 @@ const attempt = (
   result: ProcessResult,
   over: Partial<LaunchRequest> = {}
 ): string | null =>
-  defined(SPECS[id].attemptSession)(
-    result.stdout,
-    attemptIds(result, { ...req, ...over })
+  validSessionId(
+    SPECS[id].report(result.stdout).session({ ...req, ...over, ...result })
   );
 
 const codexStream = (threadId: string | null): string =>

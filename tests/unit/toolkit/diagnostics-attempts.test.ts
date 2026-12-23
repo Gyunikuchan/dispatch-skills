@@ -5,10 +5,12 @@ import path from "node:path";
 import test from "node:test";
 
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { agyUsage } from "../../../skills/dispatch/scripts/lib/usage/agy.ts";
 import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/delegate.ts";
+import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
+import { measureLaunch } from "../../../skills/dispatch/scripts/platforms/measure.ts";
 import { nodeProcess } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
 import type { DelegateRequest } from "../../../skills/dispatch/scripts/platforms/types.ts";
+import { NEW_SESSION } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { observeTool } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import {
@@ -31,6 +33,7 @@ import {
 } from "../../helpers/guards.ts";
 import type { JsonValue } from "../../helpers/guards.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
+import { sessionReadOf } from "../platforms/helpers/runner-harness.ts";
 import {
   captureRuns,
   failCaptureWrites,
@@ -1129,13 +1132,13 @@ test("capture reread retains selected usage sources and rejects legacy failed ze
         ...invocation,
         model: "event-zero",
         outcome: "quota" as const,
-        usage: { ...usage, provenance: "session" },
+        usage: { ...usage, provenance: "session" as const },
       },
       {
         ...invocation,
         model: "fallback",
         outcome: "ok" as const,
-        usage: { ...usage, input: 3, provenance: "stdout" },
+        usage: { ...usage, input: 3, provenance: "stdout" as const },
         // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
         coverage: ["transcript unavailable", "invalid counters"] as (
           | "transcript unavailable"
@@ -1271,7 +1274,6 @@ test("response evidence retains verified aliases across captures and distinguish
 
       const { responses } = readDelegateSession({
         platform: "claude",
-        collectResponses: true,
         sessionId,
         startMs,
         endMs,
@@ -1427,11 +1429,22 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
       lastStepIndex: 5,
     });
 
-    const context = {
-      appDataDir: "/home/.gemini/antigravity-cli",
-      readSqliteGenMetadata: (file: string) =>
+    const agyFs = {
+      ...usageFs({
+        "/home/.gemini/antigravity-cli/conversations/conv-init.db": "sqlite",
+        "/home/.gemini/antigravity-cli/conversations/conv-resume.db": "sqlite",
+      }),
+      sqliteGenMetadata: (file: string) =>
         file.includes("conv-init") ? [turnInit] : [turnInit, turnResume],
     };
+
+    const usageOf = (stdout: string) =>
+      measureLaunch({
+        read: sessionReadOf(agy, stdout, { fs: agyFs, startMs: 0, endMs: 1 }),
+        stdout: agy.report(stdout).usage,
+        ok: true,
+        baseline: NEW_SESSION,
+      }).usage;
 
     const stdoutInit = JSON.stringify({
       conversation_id: "conv-init",
@@ -1453,8 +1466,8 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
       },
     });
 
-    const usageInit = agyUsage(stdoutInit, context);
-    const usageResume = agyUsage(stdoutResume, context);
+    const usageInit = usageOf(stdoutInit);
+    const usageResume = usageOf(stdoutResume);
 
     f.deps.delegate = async (_platform, request) => {
       await Promise.resolve();

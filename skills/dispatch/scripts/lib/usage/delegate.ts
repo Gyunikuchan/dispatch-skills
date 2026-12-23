@@ -6,10 +6,11 @@ import { baseCounters } from "./read.ts";
 import type {
   DelegateResponse,
   DiagnosticModelUsage,
-  DiagnosticUsage,
   DelegateQuery,
+  Generation,
   HostUsageQuery,
   HostUsageResult,
+  MeasuredUsage,
   UsageRow,
   ToolTally,
   ActivityKey,
@@ -91,38 +92,28 @@ const copilotActors = (
 
 export interface SessionRead {
   /** With `complete: false`, set only when the platform's reader accepts partial coverage or with `unrecordedSteps`. */
-  usage?: DiagnosticUsage;
+  usage?: MeasuredUsage;
   complete: boolean;
   /** The read's only defect is steps with no token record, so its usage is a lower bound. */
   unrecordedSteps?: true;
   invalidCounters?: true;
   responses?: DelegateResponse[];
+  /** More agents answered than the responses can name. */
+  agentsDropped?: true;
+  generations?: Generation[];
 }
-
-const actors = new WeakMap<DelegateResponse, string>();
-
-// Responses are returned by identity so that capture can copy the flag without a serialized field on the read.
-const droppedAgents = new WeakSet<object>();
-
-// Keep lineage out of serializable invocation rows.
-export const delegateResponseActor = (response: DelegateResponse) =>
-  actors.get(response);
-
-export const delegateAgentsDropped = (
-  responses: readonly DelegateResponse[] | undefined
-) => responses !== undefined && droppedAgents.has(responses);
 
 // oxlint-disable-next-line eslint/complexity -- response attribution mirrors every row role and coverage state; refactor deferred.
 const responseCounts = (
   query: DelegateQuery,
   result: HostUsageResult,
   incomplete: boolean
-) => {
+): Pick<SessionRead, "responses" | "agentsDropped"> => {
   if (
     !result.response ||
     (query.resumed && result.rows.some((row) => row.wholeSecond))
   ) {
-    return [];
+    return {};
   }
 
   const { basis, limited } = result.response;
@@ -174,11 +165,8 @@ const responseCounts = (
           incomplete || limited || actor === undefined ? "partial" : "complete",
         observed: 0,
         uncachedInput: 0,
+        ...(actor !== undefined && { actor }),
       };
-
-      if (actor !== undefined) {
-        actors.set(response, actor);
-      }
 
       entry = { response, activeCount: 0, tools: toolTally() };
       groups.set(key, entry);
@@ -209,11 +197,10 @@ const responseCounts = (
     }
   }
 
-  if (capped) {
-    droppedAgents.add(out);
-  }
-
-  return out;
+  return {
+    ...(out.length > 0 && { responses: out }),
+    ...(capped && { agentsDropped: true }),
+  };
 };
 
 const activityTotals = (
@@ -252,7 +239,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
       : Math.floor(query.startMs / 1000) * 1000;
 
   const hostQuery: HostUsageQuery = {
-    ...(query.collectResponses && { collectResponses: true }),
+    collectResponses: true,
     sessionId: query.sessionId,
     startMs,
     endMs: query.endMs,
@@ -288,13 +275,17 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
 
   const invalidCounters = !incomplete && rows.some((r) => !baseCounters(r));
 
-  const counts = responseCounts(
-    query,
-    result,
-    incomplete || hasText(result.unavailable) || invalidCounters
-  );
-
-  const evidence = counts.length ? { responses: counts } : {};
+  const evidence: Pick<
+    SessionRead,
+    "responses" | "agentsDropped" | "generations"
+  > = {
+    ...responseCounts(
+      query,
+      result,
+      incomplete || hasText(result.unavailable) || invalidCounters
+    ),
+    ...(result.generations && { generations: result.generations }),
+  };
 
   if (incomplete && (adapter.acceptPartial !== true || !rows.length)) {
     return { complete: false, ...evidence };
@@ -371,7 +362,6 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
     usage: {
       ...folded.total,
       ...activity,
-      provenance: "session",
       models,
       ...(actualModels.length > 0 && {
         actualModels: actualModels.slice(0, 8),

@@ -873,8 +873,7 @@ test("Matched comparisons disclose cost scope and basis", async () => {
                   mode: "cli",
                   launched: true,
                   outcome: "ok",
-                  // eslint-disable-next-line typescript/no-unsafe-assignment -- fixture/mock boundary: values are validated by helpers before use.
-                  usage: defined(parsed.usage),
+                  usage: { ...defined(parsed.usage), provenance: "session" },
                 },
               ],
             };
