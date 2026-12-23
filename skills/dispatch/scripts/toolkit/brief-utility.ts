@@ -27,18 +27,18 @@ import {
 } from "./cleanup-lanes.ts";
 import type { LaneLaunch } from "./cleanup-lanes.ts";
 import {
+  cleanupRequiredPaths,
+  cleanupScope,
+  isDocPath,
+  testTouchedPaths,
+} from "./cleanup-scope.ts";
+import {
   DEFAULT_MAP_BUDGET,
   DEFAULT_RESEARCH_REPLY_LIMIT,
   MAP_HARD_LIMIT,
   readingBudget,
 } from "./domain/context.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
-import {
-  cleanupRequiredPaths,
-  cleanupScope,
-  isDocPath,
-  testTouchedPaths,
-} from "./evidence.ts";
 import { changedPaths, git } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
@@ -238,8 +238,7 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
 
     const { result, fold: postFold } = await appendCleanupCheckpoint(
       ctx.session,
-      "skip",
-      { head },
+      head,
       ctx.manifest,
       ctx.deps
     );

@@ -6,11 +6,11 @@ import path from "node:path";
 import { after, test } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
+import { integrationLaneState } from "../../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
 import {
   cleanupObject,
   currentReports,
   launchWave,
-  nonCleanupPaths,
   openLaneState,
   planLanes,
   readLaneState,
@@ -18,17 +18,14 @@ import {
   resolveCleanup,
   writeLaneManifest,
 } from "../../../skills/dispatch/scripts/toolkit/cleanup-lanes.ts";
-import type {
-  CleanupLane,
-  LaneLaunch,
-  LaneStateRead,
-} from "../../../skills/dispatch/scripts/toolkit/cleanup-lanes.ts";
+import type { LaneLaunch } from "../../../skills/dispatch/scripts/toolkit/cleanup-lanes.ts";
 import {
   cleanupScope,
   isCleanupOwned,
-} from "../../../skills/dispatch/scripts/toolkit/evidence.ts";
+  nonCleanupPaths,
+} from "../../../skills/dispatch/scripts/toolkit/cleanup-scope.ts";
+import { formatFixCommit } from "../../../skills/dispatch/scripts/toolkit/fix-commit.ts";
 import type { NativeFailure } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
-import { cleanupReason } from "../../../skills/dispatch/scripts/toolkit/integrate.ts";
 import { present } from "../../../skills/dispatch/scripts/toolkit/narrow.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import type {
@@ -94,7 +91,9 @@ const plan = async (paths: string[], entries: [string, string, string][]) => ({
   }),
 });
 
-const idsOf = (lanes: CleanupLane[] | null) =>
+type Lanes = NonNullable<Awaited<ReturnType<typeof planLanes>>>;
+
+const idsOf = (lanes: Lanes | null) =>
   lanes?.map(({ id, paths }) => ({ id, paths }));
 
 // SECTION: Lane plan
@@ -286,7 +285,7 @@ const writeReport = (session: string, relative: string, text: string) => {
   fs.writeFileSync(file, text);
 };
 
-const diffLanes = (): CleanupLane[] =>
+const diffLanes = (): Lanes =>
   ["L1", "L2", "L3"].map((id) => ({
     id,
     kind: "diff",
@@ -295,20 +294,10 @@ const diffLanes = (): CleanupLane[] =>
   }));
 
 const openState = (session: string) =>
-  openLaneState(
-    session,
-    { openingSeq: 4, base: BASE, head: HEAD },
-    diffLanes()
-  );
+  openLaneState(session, { base: BASE, head: HEAD }, diffLanes());
 
-const noHead = async (): Promise<never> => {
-  await Promise.resolve();
-
-  throw new Error("HEAD did not move");
-};
-
-const stored = async (session: string) => {
-  const read = await readLaneState(session, foldOf(opened(4)), HEAD, noHead);
+const stored = (session: string) => {
+  const read = readLaneState(session, foldOf(opened(4)), HEAD);
 
   assert.ok("manifest" in read);
 
@@ -325,12 +314,8 @@ const keys = (entries: readonly { id: string; attempt: number }[]) =>
   entries.map(({ id, attempt }) => `${id}@${attempt}`);
 
 /** One brief call over the stored state: the report rule, `--lane-failed`, the wave and the manifest write. */
-const call = async (
-  session: string,
-  width = 5,
-  failures: NativeFailure[] = []
-) => {
-  const read = readLanes(session, await stored(session), failures);
+const call = (session: string, width = 5, failures: NativeFailure[] = []) => {
+  const read = readLanes(session, stored(session), failures);
   const wave = launchWave(session, read.manifest, width, NOW);
 
   writeLaneManifest(session, wave.manifest);
@@ -365,8 +350,8 @@ const answer = (
   return lane;
 };
 
-const attemptsOf = async (session: string, id: string) => {
-  const manifest = await stored(session);
+const attemptsOf = (session: string, id: string) => {
+  const manifest = stored(session);
 
   return present(
     manifest.lanes.find((lane) => lane.id === id),
@@ -374,8 +359,8 @@ const attemptsOf = async (session: string, id: string) => {
   ).attempts;
 };
 
-const statesOf = async (session: string, id: string) => {
-  const attempts = await attemptsOf(session, id);
+const statesOf = (session: string, id: string) => {
+  const attempts = attemptsOf(session, id);
 
   return attempts.map(({ state }) => state);
 };
@@ -383,12 +368,12 @@ const statesOf = async (session: string, id: string) => {
 const relativeReport = (session: string, absolute: string) =>
   path.relative(session, absolute).replaceAll("\\", "/");
 
-test("a wave holds the unfinished diff lanes up to the write limit, waits while an attempt is open and ends with the sweep alone", async () => {
+test("a wave holds the unfinished diff lanes up to the write limit, waits while an attempt is open and ends with the sweep alone", () => {
   const session = newSession();
 
   openState(session);
 
-  const first = await call(session, 2);
+  const first = call(session, 2);
 
   assert.deepEqual(keys(first.lanes), ["L1@1", "L2@2"]);
   assert.deepEqual(
@@ -407,27 +392,27 @@ test("a wave holds the unfinished diff lanes up to the write limit, waits while 
 
   answer(session, at(first.lanes, 0));
 
-  const waiting = await call(session, 2);
+  const waiting = call(session, 2);
 
   assert.deepEqual([waiting.lanes, keys(waiting.open)], [[], ["L2@2"]]);
 
   answer(session, at(first.lanes, 1));
 
-  const second = await call(session, 2);
+  const second = call(session, 2);
 
   assert.deepEqual(keys(second.lanes), ["L3@3"]);
   answer(session, at(second.lanes, 0));
 
-  const sweep = await call(session, 2);
+  const sweep = call(session, 2);
 
   assert.deepEqual(keys(sweep.lanes), ["sweep@4"]);
   assert.equal(at(sweep.lanes, 0).kind, "sweep");
   answer(session, at(sweep.lanes, 0));
 
-  const done = await call(session, 2);
+  const done = call(session, 2);
 
   assert.deepEqual([done.lanes, done.open, done.warnings], [[], [], []]);
-  assert.deepEqual(currentReports(await stored(session)), [
+  assert.deepEqual(currentReports(stored(session)), [
     ".state/cleanup/L1-1.report.md",
     ".state/cleanup/L2-2.report.md",
     ".state/cleanup/L3-3.report.md",
@@ -435,12 +420,12 @@ test("a wave holds the unfinished diff lanes up to the write limit, waits while 
   ]);
 });
 
-test("a limit above the lane count launches every diff lane in one wave and the sweep still waits for the last report", async () => {
+test("a limit above the lane count launches every diff lane in one wave and the sweep still waits for the last report", () => {
   const session = newSession();
 
   openState(session);
 
-  const wave = await call(session, 5);
+  const wave = call(session, 5);
 
   assert.deepEqual(keys(wave.lanes), ["L1@1", "L2@2", "L3@3"]);
 
@@ -448,27 +433,26 @@ test("a limit above the lane count launches every diff lane in one wave and the 
     answer(session, lane);
   }
 
-  const next = await call(session, 5);
+  const next = call(session, 5);
 
   assert.deepEqual([next.lanes, keys(next.open)], [[], ["L3@3"]]);
 });
 
-test("an open attempt launches nothing on any call or age, and a repeated call changes nothing", async () => {
+test("an open attempt launches nothing on any call or age, and a repeated call changes nothing", () => {
   const session = newSession();
 
   openState(session);
-  await call(session);
+  call(session);
 
   const file = path.join(session, ".state/cleanup/manifest.json");
   const before = fs.readFileSync(file, "utf-8");
 
   assert.deepEqual(
-    launchWave(session, await stored(session), 5, "2099-01-01T00:00:00.000Z")
-      .lanes,
+    launchWave(session, stored(session), 5, "2099-01-01T00:00:00.000Z").lanes,
     []
   );
 
-  const again = await call(session);
+  const again = call(session);
 
   assert.deepEqual(
     [again.lanes, keys(again.open)],
@@ -477,18 +461,18 @@ test("an open attempt launches nothing on any call or age, and a repeated call c
   assert.equal(fs.readFileSync(file, "utf-8"), before);
 });
 
-test("a valid report settles its attempt for good, even after the report goes missing", async () => {
+test("a valid report settles its attempt for good, even after the report goes missing", () => {
   const session = newSession();
 
   openState(session);
 
-  const { lanes } = await call(session);
+  const { lanes } = call(session);
 
   for (const lane of lanes) {
     answer(session, lane);
   }
 
-  const swept = await call(session);
+  const swept = call(session);
 
   assert.deepEqual(keys(swept.lanes), ["sweep@4"]);
 
@@ -496,29 +480,29 @@ test("a valid report settles its attempt for good, even after the report goes mi
     fs.rmSync(lane.reportPath);
   }
 
-  const again = await call(session);
+  const again = call(session);
 
   assert.deepEqual([again.lanes, keys(again.open)], [[], ["sweep@4"]]);
-  assert.deepEqual(await statesOf(session, "L1"), ["settled"]);
+  assert.deepEqual(statesOf(session, "L1"), ["settled"]);
 });
 
 for (const status of ["BLOCKED", "NEEDS_CONTEXT"]) {
-  test(`a Status: ${status} report fails its attempt, and the lane launches again with the next attempt number`, async () => {
+  test(`a Status: ${status} report fails its attempt, and the lane launches again with the next attempt number`, () => {
     const session = newSession();
 
     openState(session);
 
-    const { lanes } = await call(session);
+    const { lanes } = call(session);
 
     answer(session, at(lanes, 0), reportText(undefined, `Status: ${status}`));
     answer(session, at(lanes, 1));
     answer(session, at(lanes, 2));
 
-    const next = await call(session);
+    const next = call(session);
 
     assert.deepEqual(keys(next.lanes), ["L1@4"]);
 
-    const [failed] = await attemptsOf(session, "L1");
+    const [failed] = attemptsOf(session, "L1");
 
     assert.equal(failed?.state, "failed");
     assert.match(
@@ -528,38 +512,38 @@ for (const status of ["BLOCKED", "NEEDS_CONTEXT"]) {
   });
 }
 
-test("--lane-failed closes the open attempt it names with its reason, and the lane launches once none is open", async () => {
+test("--lane-failed closes the open attempt it names with its reason, and the lane launches once none is open", () => {
   const session = newSession();
 
   openState(session);
 
-  const { lanes } = await call(session);
+  const { lanes } = call(session);
 
-  const closed = await call(session, 5, [failure("L2@2", "worker stopped")]);
+  const closed = call(session, 5, [failure("L2@2", "worker stopped")]);
 
   assert.deepEqual([closed.lanes, keys(closed.open)], [[], ["L1@1", "L3@3"]]);
-  assert.deepEqual(await statesOf(session, "L2"), ["failed"]);
+  assert.deepEqual(statesOf(session, "L2"), ["failed"]);
 
   answer(session, at(lanes, 0));
   answer(session, at(lanes, 2));
 
-  const retried = await call(session);
+  const retried = call(session);
 
   assert.deepEqual(keys(retried.lanes), ["L2@4"]);
 });
 
-test("--lane-failed refuses a key that names no open attempt and leaves the live attempt launched", async () => {
+test("--lane-failed refuses a key that names no open attempt and leaves the live attempt launched", () => {
   const session = newSession();
 
   openState(session);
 
-  const { lanes } = await call(session);
+  const { lanes } = call(session);
 
   answer(session, at(lanes, 0));
-  await call(session, 5, [failure("L2@2")]);
+  call(session, 5, [failure("L2@2")]);
 
   // L1@1 is settled, L2@2 failed, L3@3 is the only open attempt.
-  const manifest = await stored(session);
+  const manifest = stored(session);
 
   for (const key of ["L1@1", "L2@2", "L9@1", "L3@9"]) {
     assert.match(
@@ -568,28 +552,28 @@ test("--lane-failed refuses a key that names no open attempt and leaves the live
     );
   }
 
-  assert.deepEqual(await statesOf(session, "L3"), ["launched"]);
+  assert.deepEqual(statesOf(session, "L3"), ["launched"]);
 
   const accepted = readLanes(session, manifest, [failure("L3@3")]);
 
   assert.deepEqual(keys(accepted.open), []);
 });
 
-test("a lane whose second attempt also fails is capped: it adds no counts, warns and lets the sweep start", async () => {
+test("a lane whose second attempt also fails is capped: it adds no counts, warns and lets the sweep start", () => {
   const session = newSession();
 
   openState(session);
 
-  const { lanes } = await call(session);
+  const { lanes } = call(session);
 
   answer(session, at(lanes, 1));
   answer(session, at(lanes, 2));
 
-  const second = await call(session, 5, [failure("L1@1", "first stop")]);
+  const second = call(session, 5, [failure("L1@1", "first stop")]);
 
   assert.deepEqual(keys(second.lanes), ["L1@4"]);
 
-  const capped = await call(session, 5, [failure("L1@4", "second stop")]);
+  const capped = call(session, 5, [failure("L1@4", "second stop")]);
 
   assert.deepEqual(keys(capped.lanes), ["sweep@5"]);
   assert.deepEqual(capped.warnings, [
@@ -637,16 +621,16 @@ const DIAGNOSTICS: [string, string, string][] = [
 ];
 
 for (const [name, text, problem] of DIAGNOSTICS) {
-  test(`${name} keeps its attempt open with a diagnostic, in open and in warnings`, async () => {
+  test(`${name} keeps its attempt open with a diagnostic, in open and in warnings`, () => {
     const session = newSession();
 
     openState(session);
 
-    const { lanes } = await call(session);
+    const { lanes } = call(session);
 
     answer(session, at(lanes, 0), text);
 
-    const again = await call(session);
+    const again = call(session);
     const diagnostic = `report .state/cleanup/L1-1.report.md ${problem}`;
 
     assert.deepEqual(again.lanes, []);
@@ -680,19 +664,19 @@ const VALID_REPORTS: [string, string][] = [
 ];
 
 for (const [name, text] of VALID_REPORTS) {
-  test(`a report with ${name} settles its attempt`, async () => {
+  test(`a report with ${name} settles its attempt`, () => {
     const session = newSession();
 
     openState(session);
 
-    const { lanes } = await call(session);
+    const { lanes } = call(session);
 
     answer(session, at(lanes, 0), text);
 
-    const again = await call(session);
+    const again = call(session);
 
     assert.deepEqual(keys(again.open), ["L2@2", "L3@3"]);
-    const [settled] = await attemptsOf(session, "L1");
+    const [settled] = attemptsOf(session, "L1");
 
     assert.deepEqual(settled, {
       n: 1,
@@ -706,62 +690,70 @@ for (const [name, text] of VALID_REPORTS) {
 
 // SECTION: Lane state classes
 
-const movedHead = (parent: string | null, trailer: boolean) => async () => {
-  await Promise.resolve();
-
-  return { parent, trailer };
-};
-
-test("a session without a cleanup folder has no lane state", async () => {
-  const read = await readLaneState(
-    newSession(),
-    foldOf(opened(4)),
-    HEAD,
-    noHead
-  );
+test("a session without a cleanup folder has no lane state", () => {
+  const read = readLaneState(newSession(), foldOf(opened(4)), HEAD);
 
   assert.deepEqual(read, { kind: "none" });
 });
 
-test("state bound to the opening, base and HEAD is active", async () => {
+test("state bound to the opening, base and HEAD is active", () => {
   const session = newSession();
 
   openState(session);
 
-  const read = await readLaneState(session, foldOf(opened(4)), HEAD, noHead);
+  const read = readLaneState(session, foldOf(opened(4)), HEAD);
 
   assert.equal(read.kind, "active");
 });
 
+/** The lane state after HEAD moved to a commit of `message` on `parent`. */
+const movedState = async (session: string, parent: string, message: string) =>
+  await integrationLaneState(
+    session,
+    foldOf(opened(4)),
+    {
+      run: async (argv) => {
+        await Promise.resolve();
+
+        const [, action] = argv;
+
+        assert.ok(action === "rev-list" || action === "log");
+
+        return {
+          exit: 0,
+          stdout: action === "log" ? message : `${sha("c")} ${parent}\n`,
+          stderr: "",
+        };
+      },
+    },
+    root,
+    sha("c")
+  );
+
 test("state follows a cleanup commit until its record is written", async () => {
   const session = newSession();
   const manifest = openState(session);
+  const fix = { session: "s1", why: "drop stale tests" };
 
-  const committed = await readLaneState(
-    session,
-    foldOf(opened(4)),
-    sha("c"),
-    movedHead(HEAD, true)
+  const cleanup = formatFixCommit({ ...fix, cleanup: SAMPLE_COUNTS }).join(
+    "\n\n"
   );
 
-  assert.deepEqual(committed, { kind: "committed", manifest });
-  assert.ok(fs.existsSync(path.join(session, ".state/cleanup/manifest.json")));
+  assert.deepEqual(await movedState(session, HEAD, cleanup), {
+    kind: "committed",
+    manifest,
+  });
 
-  const plain = await readLaneState(
-    session,
-    foldOf(opened(4)),
-    sha("c"),
-    movedHead(HEAD, false)
+  assert.deepEqual(
+    [
+      await movedState(session, HEAD, formatFixCommit(fix).join("\n\n")),
+      await movedState(session, sha("d"), cleanup),
+    ],
+    [
+      { kind: "moved", manifest },
+      { kind: "moved", manifest },
+    ]
   );
-
-  const grandchild = await readLaneState(
-    session,
-    foldOf(opened(4)),
-    sha("c"),
-    movedHead(sha("d"), true)
-  );
-
-  assert.deepEqual([plain.kind, grandchild.kind], ["moved", "moved"]);
   assert.ok(fs.existsSync(path.join(session, ".state/cleanup/manifest.json")));
 });
 
@@ -772,24 +764,23 @@ const staleCases: [string, LedgerRecord[]][] = [
   ],
   ["a closed opening", [opened(4), record(6, { phase: "closed" })]],
   ["a delivered opening", [opened(4), record(6, { phase: "delivered" })]],
-  ["another opening", [opened(4), opened(9)]],
   ["no opening", []],
 ];
 
 for (const [name, records] of staleCases) {
-  test(`${name} makes the state stale and leaves it on disk for the planning caller`, async () => {
+  test(`${name} makes the state stale and leaves it on disk for the planning caller`, () => {
     const session = newSession();
 
     openState(session);
 
-    const read = await readLaneState(session, foldOf(...records), HEAD, noHead);
+    const read = readLaneState(session, foldOf(...records), HEAD);
 
     assert.deepEqual(read, { kind: "stale" });
     assert.ok(fs.existsSync(path.join(session, ".state/cleanup")));
   });
 }
 
-test("an unreadable manifest stays a fault after an earlier cleanup record of the opening and a missing manifest file stays stale", async () => {
+test("an unreadable manifest stays a fault after an earlier cleanup record of the opening and a missing manifest file stays stale", () => {
   const session = newSession();
 
   const records = foldOf(
@@ -801,41 +792,26 @@ test("an unreadable manifest stays a fault after an earlier cleanup record of th
 
   fs.writeFileSync(path.join(session, ".state/cleanup/manifest.json"), "{");
 
-  assert.deepEqual(await readLaneState(session, records, HEAD, noHead), {
+  assert.deepEqual(readLaneState(session, records, HEAD), {
     kind: "fault",
   });
 
   fs.rmSync(path.join(session, ".state/cleanup/manifest.json"));
 
-  assert.deepEqual(await readLaneState(session, records, HEAD, noHead), {
+  assert.deepEqual(readLaneState(session, records, HEAD), {
     kind: "stale",
   });
 });
 
-test("a cleanup record before the current opening does not make the state stale", async () => {
-  const session = newSession();
-
-  openState(session);
-
-  const read = await readLaneState(
-    session,
-    foldOf(record(2, { phase: "test-cleanup", from: HEAD }), opened(4)),
-    HEAD,
-    noHead
-  );
-
-  assert.equal(read.kind, "active");
-});
-
-test("a manifest planned after a recorded cleanup stays active until a cleanup consumes its head", async () => {
+test("a manifest planned after a recorded cleanup stays active until a cleanup consumes its head", () => {
   const session = newSession();
   const earlier = record(5, { phase: "test-cleanup", from: sha("c") });
 
   openState(session);
 
   const twice = [
-    await readLaneState(session, foldOf(opened(4), earlier), HEAD, noHead),
-    await readLaneState(session, foldOf(opened(4), earlier), HEAD, noHead),
+    readLaneState(session, foldOf(opened(4), earlier), HEAD),
+    readLaneState(session, foldOf(opened(4), earlier), HEAD),
   ];
 
   assert.deepEqual(
@@ -846,12 +822,7 @@ test("a manifest planned after a recorded cleanup stays active until a cleanup c
   const consumed = record(6, { phase: "test-cleanup", from: HEAD });
 
   assert.deepEqual(
-    await readLaneState(
-      session,
-      foldOf(opened(4), earlier, consumed),
-      HEAD,
-      noHead
-    ),
+    readLaneState(session, foldOf(opened(4), earlier, consumed), HEAD),
     { kind: "stale" }
   );
   assert.ok(fs.existsSync(path.join(session, ".state/cleanup")));
@@ -872,7 +843,6 @@ interface RawLane {
 }
 
 interface RawManifest {
-  openingSeq: number;
   base: string;
   head: string;
   next: number;
@@ -881,7 +851,6 @@ interface RawManifest {
 
 const manifestOf = (change: (value: RawManifest) => void) => {
   const value: RawManifest = {
-    openingSeq: 4,
     base: BASE,
     head: HEAD,
     next: 1,
@@ -995,58 +964,41 @@ const FAULT_CASES: [string, string][] = [
       laneAt(value, 0).attempts = [{ ...ATTEMPT, state: "failed" }];
     }),
   ],
-  [
-    "a negative opening",
-    manifestOf((value) => {
-      value.openingSeq = -1;
-    }),
-  ],
 ];
 
 for (const [name, text] of FAULT_CASES) {
-  test(`state with ${name} is a fault and stays for the caller`, async () => {
+  test(`state with ${name} is a fault and stays for the caller`, () => {
     const session = newSession();
 
     fs.mkdirSync(path.join(session, ".state/cleanup"), { recursive: true });
     fs.writeFileSync(path.join(session, ".state/cleanup/manifest.json"), text);
 
-    const read = await readLaneState(
-      session,
-      foldOf(opened(4)),
-      HEAD,
-      movedHead(null, false)
-    );
+    const read = readLaneState(session, foldOf(opened(4)), HEAD);
 
     assert.deepEqual(read, { kind: "fault" });
     assert.ok(fs.existsSync(path.join(session, ".state/cleanup")));
   });
 }
 
-test("a moved HEAD that no cleanup commit explains keeps the manifest for the caller", async () => {
+test("a moved HEAD that no cleanup commit explains keeps the manifest for the caller", () => {
   const session = newSession();
   const manifest = openState(session);
 
-  const read = await readLaneState(
-    session,
-    foldOf(opened(4)),
-    sha("c"),
-    movedHead(sha("d"), false)
-  );
+  const read = readLaneState(session, foldOf(opened(4)), sha("c"));
 
   assert.deepEqual(read, { kind: "moved", manifest });
   assert.ok(fs.existsSync(path.join(session, ".state/cleanup/manifest.json")));
 });
 
-test("a folder without a manifest is stale and left for the planning caller", async () => {
+test("a folder without a manifest is stale and left for the planning caller", () => {
   const session = newSession();
 
   fs.mkdirSync(path.join(session, ".state/cleanup"), { recursive: true });
   fs.writeFileSync(path.join(session, ".state/cleanup/L1-1.report.md"), "x");
 
-  assert.deepEqual(
-    await readLaneState(session, foldOf(opened(4)), HEAD, noHead),
-    { kind: "stale" }
-  );
+  assert.deepEqual(readLaneState(session, foldOf(opened(4)), HEAD), {
+    kind: "stale",
+  });
   assert.ok(fs.existsSync(path.join(session, ".state/cleanup")));
 });
 
@@ -1058,12 +1010,12 @@ interface FinishedCounts {
   sweep: { deleted: number; merged: number };
 }
 
-const finishedState = async (counts: FinishedCounts) => {
+const finishedState = (counts: FinishedCounts) => {
   const session = newSession();
 
   openState(session);
 
-  const { lanes } = await call(session);
+  const { lanes } = call(session);
 
   for (const [index, lane] of lanes.entries()) {
     answer(
@@ -1076,12 +1028,12 @@ const finishedState = async (counts: FinishedCounts) => {
     );
   }
 
-  const sweep = await call(session);
+  const sweep = call(session);
 
   answer(session, at(sweep.lanes, 0), reportText(counts.sweep));
 
-  const manifest = await stored(session);
-  const state: LaneStateRead = { kind: "active", manifest };
+  const manifest = stored(session);
+  const state = { kind: "active" as const, manifest };
 
   return { session, manifest, state, reports: currentReports(manifest) };
 };
@@ -1095,8 +1047,8 @@ const COUNTS: FinishedCounts = {
   sweep: { deleted: 7, merged: 8 },
 };
 
-test("lane reports fold to summed counts, in any order, before and after the brief call stored them", async () => {
-  const { session, state, reports } = await finishedState(COUNTS);
+test("lane reports fold to summed counts, in any order, before and after the brief call stored them", () => {
+  const { session, state, reports } = finishedState(COUNTS);
 
   const expected = { deleted: 16, merged: 20 };
 
@@ -1109,14 +1061,13 @@ test("lane reports fold to summed counts, in any order, before and after the bri
 
     assert.deepEqual(counts, expected);
     assert.deepEqual(warnings, []);
-    assert.equal(cleanupReason(counts), "test cleanup: deleted 16, merged 20");
   }
 
-  await call(session);
+  call(session);
   assert.deepEqual(
     resolveCleanup(
       session,
-      { kind: "active", manifest: await stored(session) },
+      { kind: "active", manifest: stored(session) },
       reports,
       HEAD
     ).counts,
@@ -1124,10 +1075,10 @@ test("lane reports fold to summed counts, in any order, before and after the bri
   );
 });
 
-test("a committed state accepts the same reports for its recorded from", async () => {
-  const { session, reports, manifest } = await finishedState(COUNTS);
+test("a committed state accepts the same reports for its recorded from", () => {
+  const { session, reports, manifest } = finishedState(COUNTS);
 
-  const committed: LaneStateRead = { kind: "committed", manifest };
+  const committed = { kind: "committed" as const, manifest };
 
   assert.deepEqual(resolveCleanup(session, committed, reports, HEAD).counts, {
     deleted: 16,
@@ -1135,8 +1086,8 @@ test("a committed state accepts the same reports for its recorded from", async (
   });
 });
 
-test("lane mode refuses a single object, a wrong report set, a moved or unreadable state and another from", async () => {
-  const { session, manifest, state, reports } = await finishedState(COUNTS);
+test("lane mode refuses a single object, a wrong report set, a moved or unreadable state and another from", () => {
+  const { session, manifest, state, reports } = finishedState(COUNTS);
 
   const wrongSet =
     /takes the array of every lane's current report path; rerun `brief test-cleanup`/u;
@@ -1176,8 +1127,8 @@ test("lane mode refuses a single object, a wrong report set, a moved or unreadab
   assert.match(unreadable, /delete that folder/u);
 });
 
-test("lane mode refuses while a lane is open or not yet launched, and accepts once every lane settled", async () => {
-  const { session, state, reports } = await finishedState(COUNTS);
+test("lane mode refuses while a lane is open or not yet launched, and accepts once every lane settled", () => {
+  const { session, state, reports } = finishedState(COUNTS);
   const sweep = reports[3] ?? "";
 
   writeReport(session, sweep, reportText({ deleted: 0, merged: 0, extra: 1 }));
@@ -1205,13 +1156,13 @@ test("lane mode refuses while a lane is open or not yet launched, and accepts on
 
   openState(first);
 
-  const wave = await call(first);
+  const wave = call(first);
 
   for (const lane of wave.lanes) {
     answer(first, lane);
   }
 
-  const manifest = await stored(first);
+  const manifest = stored(first);
 
   assert.match(
     refusal(() =>
@@ -1226,22 +1177,22 @@ test("lane mode refuses while a lane is open or not yet launched, and accepts on
   );
 });
 
-test("a capped diff lane adds no counts and resolves with its warning", async () => {
+test("a capped diff lane adds no counts and resolves with its warning", () => {
   const session = newSession();
 
   openState(session);
 
-  const { lanes } = await call(session);
+  const { lanes } = call(session);
 
   answer(session, at(lanes, 1), reportText({ deleted: 4, merged: 5 }));
   answer(session, at(lanes, 2), reportText({ deleted: 6, merged: 7 }));
-  await call(session, 5, [failure("L1@1", "first stop")]);
+  call(session, 5, [failure("L1@1", "first stop")]);
 
-  const sweep = await call(session, 5, [failure("L1@4", "second stop")]);
+  const sweep = call(session, 5, [failure("L1@4", "second stop")]);
 
   answer(session, at(sweep.lanes, 0), reportText({ deleted: 1, merged: 1 }));
 
-  const manifest = await stored(session);
+  const manifest = stored(session);
 
   assert.deepEqual(
     resolveCleanup(
@@ -1257,22 +1208,22 @@ test("a capped diff lane adds no counts and resolves with its warning", async ()
   );
 });
 
-test("a capped sweep adds no counts and the settled diff lanes' counts stay", async () => {
+test("a capped sweep adds no counts and the settled diff lanes' counts stay", () => {
   const session = newSession();
 
   openState(session);
 
-  const { lanes } = await call(session);
+  const { lanes } = call(session);
 
   for (const lane of lanes) {
     answer(session, lane, reportText({ deleted: 1, merged: 2 }));
   }
 
-  await call(session);
-  await call(session, 5, [failure("sweep@4", "first stop")]);
-  await call(session, 5, [failure("sweep@5", "second stop")]);
+  call(session);
+  call(session, 5, [failure("sweep@4", "first stop")]);
+  call(session, 5, [failure("sweep@5", "second stop")]);
 
-  const manifest = await stored(session);
+  const manifest = stored(session);
 
   assert.deepEqual(
     resolveCleanup(

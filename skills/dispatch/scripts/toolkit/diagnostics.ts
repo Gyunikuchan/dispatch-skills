@@ -87,7 +87,6 @@ import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./domain/types.ts";
 import type { Severity } from "./domain/types.ts";
 import type { SlotOutcome } from "./fanout/state.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
-import { verificationCycles } from "./integration-state.ts";
 import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { resultFilePattern, ToolError } from "./output.ts";
@@ -106,6 +105,7 @@ import {
   scanReviews,
 } from "./review-state.ts";
 import type { ReviewRound, Stored } from "./review-state.ts";
+import { verificationCycles } from "./verification-state.ts";
 import { launches } from "./writers.ts";
 
 // oxlint-disable-next-line eslint/complexity -- responder/model fallback chain spans slot state, roster entry, and configured model.

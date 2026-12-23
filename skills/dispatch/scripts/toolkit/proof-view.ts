@@ -1,26 +1,26 @@
-// Ledger-only gate views that status, delivery and the report share: the plan risk, the focus gate, the verification proof view and the completion note.
+// The verification proof that the report renders and the warnings that status shows with it, from ledger records only.
 
 import { storedTable } from "./claim-table.ts";
 import type { ClaimRow, LimitEntry } from "./claim-table.ts";
 import { CONCERN_SUBJECT, concernSubject } from "./domain/ids.ts";
 import { isRuling, RULINGS } from "./domain/severity.ts";
-import type { ParsedPlan } from "./domain/types.ts";
+import { openingRows } from "./integration-state.ts";
+import { textValue } from "./narrow.ts";
+import { rowsOf } from "./records.ts";
+import type { Fold } from "./records.ts";
 import {
-  isIntegrationTarget,
-  isRecheckClosed,
   lateFixes,
-  openingSeq,
+  openRechecks,
+  proofOf,
   verificationCycles,
-} from "./integration-state.ts";
+  verificationRows,
+} from "./verification-state.ts";
 import type {
   LateFix,
   VerificationCycle,
   VerificationRow,
-} from "./integration-state.ts";
-import { textValue } from "./narrow.ts";
-import { ToolError } from "./output.ts";
-import { latest, rowsOf } from "./records.ts";
-import type { Fold } from "./records.ts";
+  VerificationTarget,
+} from "./verification-state.ts";
 
 // SECTION: Proof view shape
 
@@ -67,34 +67,7 @@ export interface ProofView {
   }[];
 }
 
-/** `med` or `high` from the plan's `Risk` field; any other value reads as `low`. */
-export const riskOf = (plan: ParsedPlan) => {
-  const token = plan.box["Risk"]?.trim().split(/\s+/u, 1)[0];
-
-  return token === "med" || token === "high" ? token : "low";
-};
-
-/** The `focus-required` refusal for a med- or high-risk plan whose latest `focus` record holds fewer than three bullets. */
-export const focusRefusal = (fold: Fold, plan: ParsedPlan) => {
-  const bullets = latest(fold, "focus")?.data.bullets ?? [];
-
-  return riskOf(plan) !== "low" && bullets.length < 3
-    ? new ToolError(
-        4,
-        "focus-required",
-        "At least three review focus bullets are required for med- or high-risk plans"
-      )
-    : undefined;
-};
-
-export type ProofKind = "integration" | "other";
-
-/** The `verification-recheck` records of the opening that no verification or ruling has closed. */
-export const openRechecks = (fold: Fold, opening: number) =>
-  rowsOf(fold, "integrate", "verification-recheck").filter(
-    (record) => record.seq > opening && !isRecheckClosed(fold, opening, record)
-  );
-
+// SECTION: Warnings
 const storedConcerns = (list: readonly VerificationRow[]) =>
   list.flatMap((record) => storedTable(record.data).concerns);
 
@@ -123,8 +96,21 @@ const invalidConcernRulingWarning = (subject: string, ruling: string) =>
     ? null
     : `concern ruling ${ruling} on ${subject} is not ${RULING_CHOICES}`;
 
+/** The warning for a readable spec that lists no REQ. */
+export const noReqListWarning = (spec: string) =>
+  `spec ${spec} has no readable REQ list; REQ gaps not computed`;
+
+/** The warning for a verification whose own cycle adds no row to `rows`; a no-op record holds none. */
+export const noOwnRowWarnings = (
+  { cycle, outcome }: { cycle: number; outcome?: string },
+  rows: readonly ClaimRow[]
+) =>
+  outcome === "no-op" || rows.some((row) => row.cycle === cycle)
+    ? []
+    : [`cycle ${cycle} holds no claim row of its own`];
+
 /** Spec, REQ gap, cycle-row, renumbered-concern and concern-ruling warnings, re-derived from stored fields. */
-const proofWarnings = (
+const recordWarnings = (
   fold: Fold,
   records: readonly VerificationRow[],
   proof: VerificationRow
@@ -139,20 +125,11 @@ const proofWarnings = (
   } else if (gaps !== undefined) {
     warnings.push(...gaps.map((gap) => `${gap} has no row (gap)`));
   } else if (proof.data.outcome !== "no-op") {
-    warnings.push(
-      `spec ${spec} has no readable REQ list; REQ gaps not computed`
-    );
+    warnings.push(noReqListWarning(spec));
   }
 
-  for (const record of records) {
-    const { cycle } = record.data;
-
-    if (
-      record.data.outcome !== "no-op" &&
-      !storedTable(record.data).rows.some((row) => row.cycle === cycle)
-    ) {
-      warnings.push(`cycle ${cycle} holds no claim row of its own`);
-    }
+  for (const { data } of records) {
+    warnings.push(...noOwnRowWarnings(data, storedTable(data).rows));
   }
 
   for (const concern of storedConcerns(records)) {
@@ -186,14 +163,11 @@ const proofWarnings = (
   return [...new Set(warnings)];
 };
 
-/** Warns of each brief cycle with no verification record, in the kind of the integration opening it follows. */
-export const pendingBriefWarnings = (
-  fold: Fold,
-  kind: ProofKind,
-  opening: number
-) => {
-  // The `other` call sites pass no opening, so the opening comes from the fold.
-  const start = kind === "integration" ? opening : openingSeq(fold);
+/** Warns of each brief cycle with no verification record: with the integration when its first brief follows the opening, else with the other trees. */
+const pendingBriefWarnings = (fold: Fold, target: VerificationTarget) => {
+  const opened = new Set(
+    openingRows(fold, "verification-brief").map((row) => row.seq)
+  );
 
   return verificationCycles(fold)
     .filter((entry) => !entry.record)
@@ -203,27 +177,36 @@ export const pendingBriefWarnings = (
       );
 
       return (
-        (start > 0 && (first?.seq ?? 0) > start) === (kind === "integration")
+        (first !== undefined && opened.has(first.seq)) ===
+        (target === "integration")
       );
     })
     .map((entry) => `brief cycle ${entry.cycle} has no verification record`);
 };
 
-/** The proof of one target kind from ledger records only; the latest non-no-op record is the proof, as `currentRuntimeVerification` reads it. */
+/** The warnings of one target: those of its records, of its briefs without a record and of its late fixes. */
+export const proofWarnings = (fold: Fold, target: VerificationTarget) => {
+  const records = verificationRows(fold, target);
+  const proof = proofOf(records);
+
+  return [
+    ...new Set([
+      ...(proof ? recordWarnings(fold, records, proof) : []),
+      ...pendingBriefWarnings(fold, target),
+      ...lateFixes(fold).warnings[target],
+    ]),
+  ];
+};
+
+// SECTION: View
+
+/** The proof of one target; undefined without a verification record. */
 export const proofView = (
   fold: Fold,
-  kind: ProofKind,
-  opening: number
+  target: VerificationTarget
 ): ProofView | undefined => {
-  const records = rowsOf(fold, "integrate", "verification").filter((record) =>
-    kind === "integration"
-      ? record.seq > opening && isIntegrationTarget(record)
-      : !isIntegrationTarget(record)
-  );
-
-  const proof =
-    records.findLast((record) => record.data.outcome !== "no-op") ??
-    records.at(-1);
+  const records = verificationRows(fold, target);
+  const proof = proofOf(records);
 
   if (!proof) {
     return undefined;
@@ -234,8 +217,6 @@ export const proofView = (
   const { spec, specHash, report, dirty, artifacts } = proof.data;
 
   const table = storedTable(proof.data);
-
-  const late = lateFixes(fold);
 
   // Every report that a record of the view names, in record order, besides the one the proof names.
   const reports = [
@@ -264,8 +245,8 @@ export const proofView = (
     ...(report !== undefined && { report }),
     reports,
     rechecks:
-      kind === "integration"
-        ? openRechecks(fold, opening).map(({ data }) => ({
+      target === "integration"
+        ? openRechecks(fold).map(({ data }) => ({
             cycle: data.cycle,
             head: data.head,
             reason: data.reason,
@@ -291,15 +272,7 @@ export const proofView = (
         }),
       };
     }),
-    warnings: [
-      ...new Set([
-        ...proofWarnings(fold, records, proof),
-        ...pendingBriefWarnings(fold, kind, opening),
-        ...(kind === "integration"
-          ? late.warnings.integration
-          : late.warnings.other),
-      ]),
-    ],
+    warnings: proofWarnings(fold, target),
     cycles: verificationCycles(fold)
       .filter((entry) => viewSeqs.has(entry.record?.seq ?? 0))
       .map(({ cycle, span, verifiers, briefs }) => ({
@@ -315,26 +288,16 @@ export const proofView = (
         reason: record.data.reason,
       })),
     fixes:
-      kind === "integration"
-        ? late.fixes.map(({ commit, reason, state, cycle, rationale }) => ({
-            commit,
-            reason,
-            state,
-            ...(cycle !== undefined && { cycle }),
-            ...(rationale !== undefined && { rationale }),
-          }))
+      target === "integration"
+        ? lateFixes(fold).fixes.map(
+            ({ commit, reason, state, cycle, rationale }) => ({
+              commit,
+              reason,
+              state,
+              ...(cycle !== undefined && { cycle }),
+              ...(rationale !== undefined && { rationale }),
+            })
+          )
         : [],
   };
-};
-
-/** The note that marks `report complete` done, keyed by the latest non-note record so any later record reopens the completion. */
-export const completionNote = (fold: Fold) => {
-  const seq = fold.records.findLast((row) => row.kind !== "note")?.seq ?? 0;
-
-  return {
-    kind: "note",
-    by: "tool",
-    key: `report-complete:${seq}`,
-    data: { text: `report complete ${seq}` },
-  } as const;
 };

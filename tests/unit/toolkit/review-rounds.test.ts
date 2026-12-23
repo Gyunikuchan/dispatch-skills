@@ -2055,6 +2055,57 @@ test("packet: a code round 2 lists no files and no entry for a proposed fix choi
   }
 });
 
+// Git folds a rename into its new path unless the call turns renames off.
+const renamed = (argv: string[], old: string, now: string) =>
+  argv.includes("--no-renames") ? `${old}\0${now}\0` : `${now}\0`;
+
+test("a code round lists both paths of a rename in its range and since the previous round", async () => {
+  const f = await fixture();
+
+  try {
+    const state = { feature: "feature-1" };
+
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.run = (argv) => {
+      let stdout = "";
+
+      if (argv[1] === "rev-parse") {
+        stdout = argv.at(-1) === "feature^{commit}" ? state.feature : "main-id";
+      } else if (argv[1] === "diff" && argv.includes("--name-only")) {
+        stdout = argv.includes("main-id")
+          ? renamed(argv, "src/old.ts", "src/new.ts")
+          : renamed(argv, "src/new.ts", "src/newer.ts");
+      }
+
+      return Promise.resolve({ exit: 0, stdout, stderr: "" });
+    };
+
+    const scopeOf = async () => {
+      const result = await f.call("code", "main..feature", "low");
+
+      assert.equal(result.exit, 0, JSON.stringify(result.output));
+
+      const { path: file } = narrow(result.value, withFields({ path: text }));
+
+      return readJson(
+        path.join(path.dirname(file), "round.json"),
+        withFields({ scope: text })
+      ).scope;
+    };
+
+    script(f, () => CLEAN);
+    assert.match(
+      await scopeOf(),
+      /changed paths: src\/old\.ts, src\/new\.ts;/u
+    );
+
+    state.feature = "feature-2";
+    assert.match(await scopeOf(), /src\/new\.ts, src\/newer\.ts/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("packet: round 1 and a confirmation-only round store and render none", async () => {
   const f = await fixture();
 

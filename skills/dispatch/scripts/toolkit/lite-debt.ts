@@ -15,7 +15,7 @@ import {
   integrationRecord,
   isSyncRepair,
   liteCoveredCommits,
-  openingSeq,
+  openingRows,
   syncedRecords,
 } from "./integration-state.ts";
 import { ToolError } from "./output.ts";
@@ -199,11 +199,10 @@ export type Fix = ReturnType<typeof fixOf>;
 export const codeFixes = (fold: Fold, reviewedSeq: number) => {
   const firstSync = syncedRecords(fold)[0]?.seq ?? Number.POSITIVE_INFINITY;
 
-  return rowsOf(fold, "integrate", "fix")
+  return openingRows(fold, "fix")
     .filter(
       (row) =>
-        row.seq > Math.max(openingSeq(fold), reviewedSeq) &&
-        !(row.seq > firstSync && isSyncRepair(row))
+        row.seq > reviewedSeq && !(row.seq > firstSync && isSyncRepair(row))
     )
     .map((row) => fixOf(row));
 };

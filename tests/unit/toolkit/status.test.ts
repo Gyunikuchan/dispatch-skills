@@ -31,8 +31,8 @@ import {
   checks as planChecks,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { completionNote } from "../../../skills/dispatch/scripts/toolkit/proof-view.ts";
 import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { completionNote } from "../../../skills/dispatch/scripts/toolkit/report.ts";
 import {
   defined,
   dictionaryOf,
@@ -1111,7 +1111,7 @@ test("compact status reports plan-pending before binding, including an empty led
   }
 });
 
-test("cleanup checkpoints bind to their opening and require a clean descendant and intact proof", async () => {
+test("cleanup checkpoints require a clean descendant of the integration base and intact proof", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -1139,25 +1139,22 @@ test("cleanup checkpoints bind to their opening and require a clean descendant a
 
     const dest = { path: f.root, branch: "main" };
 
-    const open = async (key: string) =>
-      await appendRecords(
-        f.session,
-        {
-          kind: "integrate",
-          key,
-          by: "tool",
-          data: {
-            phase: "opened",
-            path: relative,
-            branch: "integration",
-            base,
-            dest,
-          },
+    const opening = await appendRecords(
+      f.session,
+      {
+        kind: "integrate",
+        key: "opened",
+        by: "tool",
+        data: {
+          phase: "opened",
+          path: relative,
+          branch: "integration",
+          base,
+          dest,
         },
-        f.deps
-      );
-
-    const opening = await open("opened-first");
+      },
+      f.deps
+    );
 
     let head = first;
     let dirty = false;
@@ -1171,12 +1168,14 @@ test("cleanup checkpoints bind to their opening and require a clean descendant a
       if (args[0] === "rev-parse") {
         stdout = args[1] === "HEAD" ? head : tree;
       } else if (args[0] === "diff") {
-        stdout = args.includes("--no-renames")
+        const renamed = args.includes("--no-renames")
           ? "src/former.ts\0docs/renamed.md\0"
           : "docs/renamed.md\0";
+
+        stdout = args.filter((arg) => arg === base).length > 1 ? "" : renamed;
       } else if (args[0] === "merge-base") {
         exit = diverged ? 1 : 0;
-      } else if (args[0] === "--no-optional-locks") {
+      } else if (args[0] === "status") {
         stdout = dirty ? "?? dirty.md\n" : "";
       } else {
         assert.fail(JSON.stringify(args));
@@ -1263,8 +1262,6 @@ test("cleanup checkpoints bind to their opening and require a clean descendant a
     dirty = true;
     assert.equal(await status(), "unbound");
     dirty = false;
-    await open("opened-next");
-    assert.equal(await status(), "unbound");
     head = base;
     await checkpoint("skip", { head: base });
     assert.deepEqual(
@@ -1856,7 +1853,16 @@ const checkTerminalResumeState = async (
       f.deps
     );
 
-    const unmergedQuery = ["git", "diff", "--name-only", "--diff-filter=U"];
+    const unmergedQuery = [
+      "git",
+      "diff",
+      "--name-only",
+      "--diff-filter=U",
+      "--no-renames",
+      "-z",
+      "--",
+    ];
+
     let expectedCalls: string[][] = [];
 
     if (terminal.startsWith("sync-")) {

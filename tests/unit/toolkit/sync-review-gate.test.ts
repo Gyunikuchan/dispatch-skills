@@ -119,8 +119,7 @@ const gateAfterSync = async (resolved: string[]) => {
         phases: {},
       },
       fold,
-      r.integration,
-      defined(integrationRecord(fold), "opened").seq
+      r.integration
     );
   } finally {
     r.cleanup();

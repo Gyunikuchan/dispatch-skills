@@ -25,6 +25,7 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
+import { taskStep } from "../helpers/task-step.ts";
 import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const isPath = withFields({ path: text });
@@ -60,7 +61,7 @@ const conflictRecords = (session: string) =>
 // Runs only the submit step of `worktree land`, so the T1 candidate stays unintegrated.
 const submitOnly = async (f: Repo) =>
   await f.run(["worktree", "land", "T1"], undefined, true, undefined, {
-    handler: submit,
+    handler: taskStep(submit),
   });
 
 // Submits the T1 writer with `files` (a path-to-text map) and leaves the candidate unintegrated.

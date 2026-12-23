@@ -8,6 +8,7 @@ import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { rowsOf } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import { defined, narrow, text, withFields } from "../helpers/guards.ts";
+import { taskStep } from "../helpers/task-step.ts";
 import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const isMessage = withFields({ message: text });
@@ -18,7 +19,7 @@ const submitStep = async (
   hook?: CliDeps["hook"]
 ) =>
   await r.run(["worktree", "land", "T1"], hook, true, undefined, {
-    handler: submit,
+    handler: taskStep(submit),
   });
 
 const records = (r: Awaited<ReturnType<typeof toolkitRepo>>) =>

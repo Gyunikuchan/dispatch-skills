@@ -20,10 +20,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { present } from "../../../skills/dispatch/scripts/toolkit/narrow.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import {
-  latest,
-  rowsOf,
-} from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { confirmRejection, rejectMust } from "./helpers/rejection.ts";
@@ -304,7 +301,7 @@ const build = async (plan = PLAN) => {
     recursive: true,
   });
 
-  const opened = await append("integrate", "opened", {
+  await append("integrate", "opened", {
     phase: "opened",
     path: ".state/worktrees/integration",
     branch: "integration",
@@ -539,8 +536,7 @@ const build = async (plan = PLAN) => {
         phases,
       },
       foldLedger(f.session),
-      path.join(f.session, ".state/worktrees/integration"),
-      opened.seq
+      path.join(f.session, ".state/worktrees/integration")
     );
   };
 
@@ -2316,8 +2312,6 @@ const riskPlan = (risk: string) =>
     ].join("\n")
   );
 
-const openedSeq = (s: Gates) => rowsOf(s.fold(), "integrate", "opened")[0]?.seq;
-
 // The deliver gates: the readiness predicate, then the focus rule.
 const gates = async (s: Gates) => {
   await deliveryGates(
@@ -2334,8 +2328,7 @@ const gates = async (s: Gates) => {
       append: async () =>
         await Promise.reject(new Error("the gates append nothing")),
     },
-    path.join(s.f.session, ".state/worktrees/integration"),
-    present(openedSeq(s), "the opened record")
+    path.join(s.f.session, ".state/worktrees/integration")
   );
 };
 

@@ -237,7 +237,7 @@ const TOOL_MODULES: ToolModules = {
   "brief orchestrator": "brief-orchestrator",
   "brief test-cleanup": "brief-utility",
   "worktree continue": "integrate",
-  "worktree commit": "integrate",
+  "worktree commit": "commit",
   "worktree abort": "integrate",
   "worktree deliver": "deliver",
   "worktree close": "deliver",

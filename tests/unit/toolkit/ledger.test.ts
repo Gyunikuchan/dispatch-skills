@@ -8,8 +8,8 @@ import {
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { appendCleanupCheckpoint } from "../../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { ledgerAppend } from "../../../skills/dispatch/scripts/toolkit/ledger-command.ts";
 import {
   appendRecords,
   currentHashes,
@@ -708,13 +708,14 @@ test("cleanup checkpoint refusal names the brief that appends the skip", async (
 
   try {
     await assert.rejects(
-      appendCleanupCheckpoint(
-        f.session,
-        "skip",
-        {},
-        readManifest(f.session),
-        f.deps
-      ),
+      ledgerAppend({
+        session: f.session,
+        manifest: readManifest(f.session),
+        args: ["-"],
+        values: { cleanup: "skip" },
+        deps: { ...f.deps, readStdin: () => "{}" },
+        phases: {},
+      }),
       (error) => {
         const failure = narrow(error, refusal);
         assert.equal(failure.reason, "invalid-input");

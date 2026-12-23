@@ -6,8 +6,6 @@ import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
 import { readRepositoryFile } from "./contained-path.ts";
 import { isGitObjectId } from "./domain/ids.ts";
-import { isCleanupOwned } from "./evidence.ts";
-import type { CleanupScope } from "./evidence.ts";
 import { splitPaths } from "./git.ts";
 import type { NativeFailure } from "./handler.ts";
 import {
@@ -20,14 +18,6 @@ import { ToolError } from "./output.ts";
 import type { Fold } from "./records.ts";
 
 // Pure lane rules for `brief test-cleanup` and `worktree commit`: they plan file-disjoint lanes, keep lane state under `.state/cleanup/`, validate worker reports and fold them into one cleanup object. They run no Git; callers pass Git facts in.
-
-// SECTION: Cleanup-owned paths
-
-/** The dirty paths that no cleanup worker may leave behind, so a commit never stages them. */
-export const nonCleanupPaths = (
-  dirty: readonly string[],
-  scope: CleanupScope
-) => dirty.filter((file) => !isCleanupOwned(file, scope));
 
 // SECTION: Lane plan
 
@@ -53,15 +43,14 @@ type Attempt = {
   | { state: "failed"; reason: string }
 );
 
-export interface CleanupLane {
+interface CleanupLane {
   id: string;
   kind: "diff" | "sweep";
   paths: string[];
   attempts: Attempt[];
 }
 
-export interface LaneManifest {
-  openingSeq: number;
+interface LaneManifest {
   base: string;
   head: string;
   /** The next attempt number. */
@@ -245,7 +234,6 @@ const readManifest = (session: string): LaneManifest | null => {
 
   if (
     !isRecord(value) ||
-    !isCount(value["openingSeq"]) ||
     !isGitObjectId(value["base"]) ||
     !isGitObjectId(value["head"]) ||
     !isCount(value["next"]) ||
@@ -266,7 +254,6 @@ const readManifest = (session: string): LaneManifest | null => {
 
   return lanes.every((lane) => lane !== null)
     ? {
-        openingSeq: value["openingSeq"],
         base: value["base"],
         head: value["head"],
         next: value["next"],
@@ -287,7 +274,7 @@ export const deleteLaneState = (session: string) => {
 /** Writes the manifest of a fresh plan: the diff lanes, then the sweep lane, with no attempt yet. */
 export const openLaneState = (
   session: string,
-  binding: Pick<LaneManifest, "openingSeq" | "base" | "head">,
+  binding: Pick<LaneManifest, "base" | "head">,
   diffLanes: readonly CleanupLane[]
 ) => {
   const manifest: LaneManifest = {
@@ -304,27 +291,24 @@ export const openLaneState = (
   return manifest;
 };
 
-export type LaneStateRead =
+type LaneStateRead =
   | { kind: "none" }
   | { kind: "stale" }
   | { kind: "fault" }
-  | { kind: "active" | "committed" | "moved"; manifest: LaneManifest };
+  | { kind: "active" | "moved"; manifest: LaneManifest };
 
 /**
- * Classifies the lane state against the current opening, base and HEAD; the first match wins:
+ * Classifies the lane state against the opening, its base and HEAD; the first match wins:
  * `none` (no folder),
- * `stale` (the caller that plans deletes it: no manifest file, a cleanup record after the opening consumed the readable manifest, meaning its `from` is the manifest head, the opening is closed or delivered, or another opening is current),
+ * `stale` (the caller that plans deletes it: no manifest file, a cleanup record after the opening consumed the readable manifest, meaning its `from` is the manifest head, or the opening is closed or delivered),
  * `fault` (the manifest cannot be read or is bound to another base: it may hide a live worker, so nothing deletes it),
- * `active` (HEAD is the planned head),
- * `committed` (the cleanup commit exists and awaits its record: kept for a commit retry), else `moved` (HEAD left the plan without a cleanup commit).
- * `readHead` runs only when HEAD moved past the manifest head.
+ * `active` (HEAD is the planned head), else `moved`.
  */
-export const readLaneState = async (
+export const readLaneState = (
   session: string,
   fold: Fold,
-  head: string,
-  readHead: () => Promise<{ parent: string | null; trailer: boolean }>
-): Promise<LaneStateRead> => {
+  head: string
+): LaneStateRead => {
   if (!fs.existsSync(cleanupDir(session))) {
     return { kind: "none" };
   }
@@ -338,8 +322,7 @@ export const readLaneState = async (
     integrationClosedOrDelivered(fold) ||
     openingRows(fold, "test-cleanup").some(
       (row) => manifest?.head === row.data.from
-    ) ||
-    (manifest && manifest.openingSeq !== opening.seq)
+    )
   ) {
     return { kind: "stale" };
   }
@@ -348,17 +331,7 @@ export const readLaneState = async (
     return { kind: "fault" };
   }
 
-  if (manifest.head === head) {
-    return { kind: "active", manifest };
-  }
-
-  const moved = await readHead();
-
-  return {
-    kind:
-      moved.trailer && moved.parent === manifest.head ? "committed" : "moved",
-    manifest,
-  };
+  return { kind: manifest.head === head ? "active" : "moved", manifest };
 };
 
 // SECTION: Lane reports
@@ -632,7 +605,7 @@ export const noLaneManifest = () =>
 /** The one cleanup object a commit records, with the warnings that ride only its result. Outside lane mode the payload is the single object; in lane mode it is the array of every lane's current report path, in any order, from a manifest bound to `from`, folded to summed counts by the report rule of `readLanes`. A capped lane adds no counts. */
 export const resolveCleanup = (
   session: string,
-  state: LaneStateRead,
+  state: LaneStateRead | { kind: "committed"; manifest: LaneManifest },
   payload: unknown,
   from: string
 ) => {

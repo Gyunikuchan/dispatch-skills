@@ -16,6 +16,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { taskStep } from "../../helpers/task-step.ts";
 import { checkRepo, planSource } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
 import {
@@ -440,7 +441,7 @@ test("worktree abort keeps the lane state because the opening continues, a commi
     );
 
     const submitted = await r.run(["worktree", "land", "T2"], undefined, {
-      handler: submit,
+      handler: taskStep(submit),
     });
 
     assert.equal(submitted.exit, 0, JSON.stringify(submitted.output));
