@@ -9,12 +9,10 @@ import {
   binary,
   caller,
   change,
-  deliverGuard,
-  each,
   prepared,
   ref,
-  rows,
 } from "./helpers/deliver-fixture.ts";
+import { rows, deliveredGuard, each } from "./helpers/delivery-run.ts";
 import { deliver } from "./helpers/toolkit-repo.ts";
 
 describe("toolkit delivery recovery", () => {
@@ -90,7 +88,7 @@ describe("toolkit delivery recovery", () => {
           const retry = await deliver(r);
 
           assert.equal(retry.exit, 0, boundary + JSON.stringify(retry));
-          assert.equal(narrow(retry.value, deliverGuard).committed, true);
+          assert.equal(narrow(retry.value, deliveredGuard).committed, true);
           assertMatchesSource(r, from, source);
           assert.equal(r.git(["rev-parse", "HEAD^"]), from);
           assert.equal(caller(r).branch, beforeRetry.branch);
@@ -106,7 +104,7 @@ describe("toolkit delivery recovery", () => {
 
           const repeat = await deliver(r);
 
-          assert.equal(narrow(repeat.value, deliverGuard).committed, false);
+          assert.equal(narrow(repeat.value, deliveredGuard).committed, false);
           assert.equal(rows(r, "delivered").length, 1);
           assert.equal(rows(r, "committed").length, 1);
         } finally {

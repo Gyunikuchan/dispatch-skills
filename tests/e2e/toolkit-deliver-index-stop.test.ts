@@ -5,9 +5,8 @@ import {
   deliverCommit,
   deliveredPaths,
   ready,
-  stopAt,
-  tree,
 } from "./helpers/deliver-fixture.ts";
+import { tree, stopAt } from "./helpers/delivery-run.ts";
 
 describe("worktree deliver caller index, stop before the commit", () => {
   it("completes a delivery whose index still holds the staged source after a stop before the commit", async () => {

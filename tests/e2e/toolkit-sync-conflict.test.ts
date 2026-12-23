@@ -9,16 +9,18 @@ import { defined } from "../helpers/guards.ts";
 import { taskStep } from "../helpers/task-step.ts";
 import {
   rows,
-  base,
   each,
-  prepared,
   head,
+  refused,
+  stopAt,
+  gitHook,
+} from "./helpers/delivery-run.ts";
+import {
+  base,
+  prepared,
   integrationHead,
   callerCommit,
   callerState,
-  refused,
-  stopAt,
-  hook,
   resolveInIntegration,
   unmerged,
   parentsOf,
@@ -247,7 +249,7 @@ describe("sync conflict in integration", { concurrency: true }, () => {
             caller = callerState(r);
             refused(await deliver(r), "sync-conflict");
             resolveInIntegration(r, { "src/file.ts": "resolved\n" });
-            hook(r, "commit-msg", "echo refused >&2\nexit 1");
+            gitHook(r, "commit-msg", "echo refused >&2\nexit 1");
 
             const blocked = await deliver(r);
 

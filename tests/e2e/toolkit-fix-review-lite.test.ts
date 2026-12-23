@@ -24,6 +24,15 @@ import {
 } from "../helpers/guards.ts";
 import { saveIntegrationRound } from "../helpers/review-round.ts";
 import { copySkill } from "../helpers/skill-copy.ts";
+import { refused } from "./helpers/delivery-run.ts";
+import {
+  prepared,
+  base,
+  callerCommit,
+  repair,
+  syncBrief,
+  sectionTitles,
+} from "./helpers/sync-fixture.ts";
 import { deliver, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
@@ -166,98 +175,6 @@ const briefFiles = (g: Second) => {
   return fs.existsSync(directory) ? fs.readdirSync(directory) : [];
 };
 
-const SYNC_FILES = {
-  "keep.txt": "keep\n",
-  "other.txt": "other\n",
-  "second.txt": "second\n",
-};
-
-// One integrated increment: the writer changes src/file.ts and the integration holds it.
-const integratedRepo = async (files: Record<string, string> = SYNC_FILES) => {
-  const r = await toolkitRepo(FILE_PLAN, files);
-
-  await r.level();
-
-  const made = await r.run(["worktree", "create", "T1"]);
-
-  const writer = path.join(
-    r.session,
-    narrow(made.value, withFields({ path: text })).path
-  );
-
-  fs.mkdirSync(path.join(writer, "src"), { recursive: true });
-  fs.writeFileSync(path.join(writer, "src/file.ts"), "delivered\n");
-
-  const landed = await r.run(["worktree", "land", "T1"]);
-
-  assert.equal(landed.exit, 0, JSON.stringify(landed));
-
-  return r;
-};
-
-const callerCommit = (r: Repo, files: Record<string, string>) => {
-  for (const [name, content] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(r.root, name)), { recursive: true });
-    fs.writeFileSync(path.join(r.root, name), content);
-  }
-
-  r.git(["add", "--", ...Object.keys(files)]);
-  r.git(["commit", "-q", "-m", "caller change"]);
-
-  return r.git(["rev-parse", "HEAD"]);
-};
-
-const expectRefusal = (
-  result: { exit: number; output: { reason?: string | undefined } },
-  reason: string
-) => {
-  assert.equal(result.exit, 4, JSON.stringify(result));
-  assert.equal(result.output.reason, reason, JSON.stringify(result.output));
-};
-
-// Commits a change in the integration worktree as a repair; a null content removes the file.
-const repair = async (r: Repo, files: Record<string, string | null>) => {
-  for (const [name, content] of Object.entries(files)) {
-    const file = path.join(r.integration, name);
-
-    if (content === null) {
-      fs.rmSync(file);
-    } else {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, content);
-    }
-  }
-
-  const fixed = await r.run(["worktree", "commit", "--reason", "fix"]);
-
-  assert.equal(fixed.exit, 0, JSON.stringify(fixed));
-
-  return r.git(["rev-parse", "HEAD"], r.integration);
-};
-
-// The no-target brief of a session: its result fields, brief text and diff text.
-const syncBrief = async (r: Repo) => {
-  const result = await r.run(["brief", "fix-review-lite"]);
-
-  assert.equal(result.exit, 0, JSON.stringify(result));
-  assert.ok(isRecord(result.value));
-
-  const { briefPath, diffPath } = narrow(
-    result.value,
-    withFields({ briefPath: text, diffPath: text })
-  );
-
-  return {
-    value: result.value,
-    brief: fs.readFileSync(briefPath, "utf-8"),
-    diff: fs.readFileSync(diffPath, "utf-8"),
-  };
-};
-
-// The labelled sections of a sync diff file, one title per section.
-const sectionTitles = (diff: string) =>
-  diff.split("\n").filter((line) => line.startsWith("=== "));
-
 const FIXED_FINDING = {
   id: "R1-F001",
   severity: "SHOULD",
@@ -271,7 +188,7 @@ const FIXED_FINDING = {
 
 // The integration holds a finished round 1 with one accepted finding.
 const reviewedIntegration = async (files?: Record<string, string>) => {
-  const r = await integratedRepo(files);
+  const r = await prepared(files);
 
   saveIntegrationRound(r, r.git(["rev-parse", "HEAD"], r.integration), {
     findings: [FIXED_FINDING],
@@ -674,14 +591,14 @@ test("lint run --fix-review-lite from a repository subdirectory renders the cano
 });
 
 test("brief fix-review-lite omits the content of a sensitive path that a repair adds or deletes, a bracket-named one included, and lists it as withheld", async () => {
-  const r = await integratedRepo({
-    ...SYNC_FILES,
+  const r = await prepared({
+    ...base,
     ".env": "DELETED_SECRET=1\n",
   });
 
   try {
     callerCommit(r, { "other.txt": "changed\n" });
-    expectRefusal(await deliver(r), "checks-required");
+    refused(await deliver(r), "checks-required");
     await repair(r, {
       ".env": null,
       "config/token[1].txt": "ADDED_SECRET\n",
@@ -722,7 +639,7 @@ test("brief fix-review-lite without a target renders owed code debt with the rev
 
     // A clean sync and a repair follow the fixes; the repair is sync debt.
     callerCommit(r, { "other.txt": "changed\n" });
-    expectRefusal(await deliver(r), "checks-required");
+    refused(await deliver(r), "checks-required");
 
     const merge = r.git(["rev-parse", "HEAD"], r.integration);
 
@@ -770,10 +687,7 @@ test("brief fix-review-lite without a target renders owed code debt with the rev
       "fix-review-lite:code-integration:1:1",
       `kind code; commits=${fixed},${plain}`
     );
-    expectRefusal(
-      await r.run(["brief", "fix-review-lite"]),
-      "nothing-to-review"
-    );
+    refused(await r.run(["brief", "fix-review-lite"]), "nothing-to-review");
 
     const again = await r.run(["brief", "fix-review-lite", "code-integration"]);
 

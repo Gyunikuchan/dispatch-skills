@@ -15,13 +15,10 @@ import {
 import {
   deliverCommit,
   deliveredPaths,
-  gitHook,
-  head,
   ready,
-  rows,
   subject,
-  tree,
 } from "./helpers/deliver-fixture.ts";
+import { rows, head, tree, gitHook } from "./helpers/delivery-run.ts";
 
 describe("worktree deliver commit hooks", () => {
   it("commits exactly the delivered paths on the caller branch, runs hooks and records the commit", async () => {

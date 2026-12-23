@@ -3,19 +3,15 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import type { PhaseOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { FILE_PLAN } from "../../helpers/artifacts.ts";
 import {
-  flag,
   listOf,
-  narrow,
   numeric,
   optional,
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { landTask } from "./delivery-run.ts";
 import { snapshot } from "./repo-snapshot.ts";
 import { toolkitRepo } from "./toolkit-repo.ts";
 
@@ -29,16 +25,6 @@ export type Session = Pick<
 export const createdGuard = withFields({
   path: text,
   launch: optional(numeric),
-});
-
-export const deliverGuard = withFields({
-  committed: flag,
-  commit: optional(text),
-  source: optional(text),
-  from: optional(text),
-  ref: optional(text),
-  noop: optional(flag),
-  paths: optional(listOf(text)),
 });
 
 export const cleanupGuard = withFields({
@@ -55,11 +41,6 @@ export const cleanupGuard = withFields({
   ),
 });
 
-export const rows = <P extends PhaseOf<"integrate">>(
-  r: Pick<Repo, "session">,
-  phase: P
-) => rowsOf(foldLedger(r.session), "integrate", phase);
-
 export const ref = "refs/dispatch/test/delivered-source";
 
 export const base = {
@@ -71,51 +52,6 @@ export const base = {
 };
 
 export const binary = Buffer.from([0, 255, 254, 10, 32, 32, 13, 10, 32, 32]);
-
-// Cases use independent repositories, so run them concurrently and name the failing case.
-export const each = async (
-  modes: string[],
-  fn: (mode: string) => Promise<void>
-) =>
-  await Promise.all(
-    modes.map(async (mode) => {
-      try {
-        await fn(mode);
-      } catch (error) {
-        throw Object.assign(new Error(`${mode}: ${String(error)}`), {
-          cause: error,
-        });
-      }
-    })
-  );
-
-/** Creates the T1 writer, edits `src/file.ts` (and `files`) and lands it; returns the writer directory. */
-export const landTask = async (
-  r: Session,
-  files: Record<string, string> = {}
-) => {
-  await r.level();
-
-  const made = await r.run(["worktree", "create", "T1"]);
-
-  const writer = path.join(
-    r.session,
-    narrow(made.value, withFields({ path: text })).path
-  );
-
-  fs.writeFileSync(path.join(writer, "src/file.ts"), "delivered\n");
-
-  for (const [name, content] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(writer, name)), { recursive: true });
-    fs.writeFileSync(path.join(writer, name), content);
-  }
-
-  const landed = await r.run(["worktree", "land", "T1"]);
-
-  assert.equal(landed.exit, 0, JSON.stringify(landed.output));
-
-  return writer;
-};
 
 /** A landed T1 increment; each call gets its own copy of one build. */
 export const prepared = snapshot("deliver-prepared", async () => {
@@ -248,14 +184,6 @@ export const deliverCommit = async (
   return await r.run(["worktree", "deliver", "--commit", message(r)], hook);
 };
 
-export const gitHook = (r: Repo, name: string, body: string) => {
-  fs.writeFileSync(
-    path.join(r.root, ".git/hooks", name),
-    `#!/bin/sh\n${body}\n`,
-    { mode: 0o755 }
-  );
-};
-
 export const deliveredPaths = (
   r: Pick<Repo, "git">,
   from: string,
@@ -266,29 +194,9 @@ export const deliveredPaths = (
     .split("\n")
     .filter(Boolean);
 
-export const head = (r: Pick<Repo, "git">) => r.git(["rev-parse", "HEAD"]);
-
-export const tree = (r: Pick<Repo, "git">, rev: string) =>
-  r.git(["rev-parse", `${rev}^{tree}`]);
-
 export const noCommit = (r: Pick<Repo, "git">) => {
   assert.ok(
     !r.git(["log", "--all", "--format=%s"]).includes(subject),
     "no commit was made"
   );
-};
-
-export const refused = (
-  result: { exit: number; output: { reason: string | undefined } },
-  reason: string
-) => {
-  assert.equal(result.exit, 4, JSON.stringify(result));
-  assert.equal(result.output.reason, reason);
-};
-
-// Hook that stops the run at one point, as a killed process would.
-export const stopAt = (point: string) => (at: string) => {
-  if (at === point) {
-    throw new Error("stop");
-  }
 };

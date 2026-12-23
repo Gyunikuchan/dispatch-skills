@@ -6,12 +6,14 @@ import {
   rows,
   deliveredGuard,
   each,
-  prepared,
   head,
-  integrationHead,
   tree,
   refused,
   stopAt,
+} from "./helpers/delivery-run.ts";
+import {
+  prepared,
+  integrationHead,
   parentsOf,
   checked,
 } from "./helpers/sync-fixture.ts";

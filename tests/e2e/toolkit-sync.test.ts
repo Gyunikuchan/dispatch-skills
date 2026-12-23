@@ -7,13 +7,15 @@ import { narrow } from "../helpers/guards.ts";
 import {
   rows,
   deliveredGuard,
-  prepared,
   head,
-  integrationHead,
   tree,
+  refused,
+} from "./helpers/delivery-run.ts";
+import {
+  prepared,
+  integrationHead,
   callerCommit,
   callerState,
-  refused,
   parentsOf,
   checked,
 } from "./helpers/sync-fixture.ts";

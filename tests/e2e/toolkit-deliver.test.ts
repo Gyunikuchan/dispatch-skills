@@ -16,13 +16,11 @@ import {
   assertMatchesSource,
   caller,
   change,
-  deliverGuard,
-  each,
   prepared,
   ref,
-  rows,
 } from "./helpers/deliver-fixture.ts";
 import type { Repo } from "./helpers/deliver-fixture.ts";
+import { rows, deliveredGuard, each } from "./helpers/delivery-run.ts";
 import { deliver, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 describe("toolkit delivery and cleanup", () => {
@@ -46,7 +44,7 @@ describe("toolkit delivery and cleanup", () => {
 
       assert.equal(first.exit, 0, JSON.stringify(first));
 
-      const firstValue = narrow(first.value, deliverGuard);
+      const firstValue = narrow(first.value, deliveredGuard);
 
       assert.equal(firstValue.source, source);
       assert.equal(firstValue.from, from);
@@ -122,7 +120,7 @@ describe("toolkit delivery and cleanup", () => {
 
       assert.equal(again.exit, 0);
 
-      const againValue = narrow(again.value, deliverGuard);
+      const againValue = narrow(again.value, deliveredGuard);
 
       assert.equal(againValue.committed, false);
       assert.equal(againValue.commit, commit);
@@ -186,7 +184,7 @@ describe("toolkit delivery and cleanup", () => {
 
       assert.equal(first.exit, 0, JSON.stringify(first));
 
-      const firstValue = narrow(first.value, deliverGuard);
+      const firstValue = narrow(first.value, deliveredGuard);
 
       assert.equal(firstValue.noop, true);
       assert.equal(firstValue.committed, false);
@@ -207,7 +205,7 @@ describe("toolkit delivery and cleanup", () => {
 
       const repeat = await deliver(r);
 
-      assert.equal(narrow(repeat.value, deliverGuard).committed, false);
+      assert.equal(narrow(repeat.value, deliveredGuard).committed, false);
       assert.equal(rows(r, "delivered").length, 1);
       assert.equal(rows(r, "committed").length, 0);
 
@@ -368,7 +366,7 @@ describe("deliver coverage gate", () => {
       const retry = await deliver(r);
 
       assert.equal(retry.exit, 0, JSON.stringify(retry));
-      assert.equal(narrow(retry.value, deliverGuard).committed, true);
+      assert.equal(narrow(retry.value, deliveredGuard).committed, true);
     } finally {
       r.cleanup();
     }

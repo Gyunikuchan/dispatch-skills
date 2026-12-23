@@ -5,8 +5,9 @@ import { describe, it } from "node:test";
 
 import { FILE_PLAN } from "../helpers/artifacts.ts";
 import { narrow, text, withFields } from "../helpers/guards.ts";
-import { deliverCommit, head, rows } from "./helpers/deliver-fixture.ts";
+import { deliverCommit } from "./helpers/deliver-fixture.ts";
 import type { Session } from "./helpers/deliver-fixture.ts";
+import { rows, head } from "./helpers/delivery-run.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const open = async (s: Session, render: (current: string) => string) => {

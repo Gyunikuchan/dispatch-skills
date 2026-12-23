@@ -9,14 +9,16 @@ import { defined } from "../helpers/guards.ts";
 import {
   base,
   deliverCommit,
-  gitHook,
-  head,
-  landTask,
   message,
   ready,
-  refused,
-  rows,
 } from "./helpers/deliver-fixture.ts";
+import {
+  rows,
+  head,
+  refused,
+  gitHook,
+  landTask,
+} from "./helpers/delivery-run.ts";
 import { ruleFixesUnaffected, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 describe("worktree deliver landing recovery, refusals", () => {

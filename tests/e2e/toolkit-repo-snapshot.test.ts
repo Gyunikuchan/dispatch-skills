@@ -9,11 +9,10 @@ import {
   base,
   change,
   deliverCommit,
-  deliverGuard,
-  landTask,
   ready,
 } from "./helpers/deliver-fixture.ts";
 import type { Repo } from "./helpers/deliver-fixture.ts";
+import { deliveredGuard, landTask } from "./helpers/delivery-run.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 /** The Git and ledger state a case can observe, with the root factored out so a copy and a fresh build compare equal. */
@@ -61,7 +60,7 @@ it("a restored snapshot matches a fresh build and delivers the same tree", async
         assert.equal(done.exit, 0, JSON.stringify(done));
 
         return {
-          committed: narrow(done.value, deliverGuard).committed,
+          committed: narrow(done.value, deliveredGuard).committed,
           tree: r.git(["rev-parse", "HEAD^{tree}"]),
           status: r.git(["status", "--porcelain"]),
         };

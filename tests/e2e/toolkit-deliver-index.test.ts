@@ -4,16 +4,8 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { defined } from "../helpers/guards.ts";
-import {
-  deliverCommit,
-  each,
-  gitHook,
-  noCommit,
-  ready,
-  refused,
-  rows,
-  tree,
-} from "./helpers/deliver-fixture.ts";
+import { deliverCommit, noCommit, ready } from "./helpers/deliver-fixture.ts";
+import { rows, each, tree, refused, gitHook } from "./helpers/delivery-run.ts";
 import { ruleFixesUnaffected } from "./helpers/toolkit-repo.ts";
 
 describe("worktree deliver caller index", () => {
