@@ -162,6 +162,38 @@ test("lint run unknown edit field names allowed fields", async () => {
   );
 });
 
+test("lint run names a faulty edit field and the values it takes, not the fields that the ledger supplies", async () => {
+  scoped.lines.length = 0;
+
+  const fields = {
+    class: "typo",
+    affects: ["T1"],
+    rationale: "Because.",
+    diffRef: "HEAD",
+  };
+
+  assert.equal(
+    await main(
+      [
+        "lint",
+        "run",
+        "a.plan.md",
+        "--session",
+        scoped.session,
+        "--json",
+        JSON.stringify(fields),
+      ],
+      scoped.deps
+    ),
+    1
+  );
+
+  const output = scoped.output();
+  assert.equal(output.reason, "invalid-input");
+  assert.match(output.summary, /class.*non-intent, intent, dependency/u);
+  assert.doesNotMatch(output.summary, /artifact|after/u);
+});
+
 describe("lint severity", () => {
   test("lint results carry severity, refuse critical defects and preserve structure as warnings", async () => {
     // lint results carry only kind hash errors and warnings

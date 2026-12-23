@@ -297,6 +297,23 @@ export type ReviewFix = Parsed<typeof reviewFix>;
 export const validateReviewFix = (input: unknown) =>
   reviewFix.parse(input, "reviewFix");
 
+// The caller of `lint run --edit` authors these; the append derives the artifact and the hashes, except a first `before`.
+const authoredEdit = {
+  class: choice("non-intent", "intent", "dependency", "discard"),
+  affects: array,
+  rationale: text,
+  diffRef: text,
+};
+
+const editInput = { ...authoredEdit, before: optional(hash) };
+
+export type EditInput = FieldData<typeof editInput>;
+
+export const EDIT_INPUT_FIELDS = Object.keys(editInput);
+
+export const validateEditInput = (input: unknown) =>
+  nested(editInput).parse(input, "data");
+
 const specPath = check(
   "a repository-relative path with forward slashes, no `..` segment and no scheme",
   (value): value is string => isString(value) && isPlainPath(value)
@@ -853,10 +870,7 @@ const LEDGER_KINDS = {
       artifact: choice(...ARTIFACT_KINDS),
       before: hash,
       after: hash,
-      class: choice("non-intent", "intent", "dependency", "discard"),
-      affects: array,
-      rationale: text,
-      diffRef: text,
+      ...authoredEdit,
     },
     key: "required",
   },

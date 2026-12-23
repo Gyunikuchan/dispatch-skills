@@ -12,12 +12,18 @@ import { withSpecApproval } from "./domain/spec.ts";
 import { renderFixReviewLiteBrief } from "./fix-review-lite.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
+import type { DirectFieldSpec } from "./input.ts";
 import { foldLedger, withLedger } from "./ledger.ts";
 import { fixPlan, lintArtifact, lintContextMapFile, lintLine } from "./lint.ts";
 import type { LockDeps } from "./lock.ts";
 import { inStep, stepPrefix, summaryWithItems, ToolError } from "./output.ts";
-import { latest, rowsOf, validateRecord } from "./records.ts";
-import type { Fold, LedgerRecord } from "./records.ts";
+import {
+  EDIT_INPUT_FIELDS,
+  latest,
+  rowsOf,
+  validateEditInput,
+} from "./records.ts";
+import type { EditInput, Fold, LedgerRecord } from "./records.ts";
 import {
   listRounds,
   readRound,
@@ -76,13 +82,7 @@ const lintBound = (fold: Fold, file: string, repositoryRoot: string) =>
 const appendLintEdit = async (
   session: string,
   artifactPath: string,
-  fields: {
-    class: string;
-    affects: string[];
-    rationale: string;
-    diffRef: string;
-    before?: string;
-  },
+  fields: EditInput,
   deps: LockDeps
 ) =>
   // oxlint-disable-next-line eslint/complexity -- lint-run branches per artifact errors, binding match, and prior record.
@@ -245,10 +245,10 @@ const appendLintEdit = async (
 
 // SECTION: Lint modes
 // Each mode bars the flags of the others; a plain artifact lint takes only the edit flags.
-const DIRECT_EDIT = [
+const DIRECT_EDIT: readonly DirectFieldSpec[] = [
   { flag: "class", key: "class" },
   { flag: "rationale", key: "rationale" },
-  { flag: "affects", key: "affects" },
+  { flag: "affects", key: "affects", list: true },
   { flag: "diff-ref", key: "diffRef" },
 ];
 
@@ -408,23 +408,6 @@ const confirmSpec = async (
   });
 };
 
-interface LintEditFields {
-  class: string;
-  affects: string[];
-  rationale: string;
-  diffRef: string;
-  before?: string;
-}
-
-const isLintEditFields = (value: unknown): value is LintEditFields =>
-  isRecord(value) &&
-  typeof value["class"] === "string" &&
-  Array.isArray(value["affects"]) &&
-  value["affects"].every((item) => typeof item === "string") &&
-  typeof value["rationale"] === "string" &&
-  typeof value["diffRef"] === "string" &&
-  (value["before"] === undefined || typeof value["before"] === "string");
-
 const readLintEditFields = (ctx: HandlerContext) => {
   const input = readJsonPayload(ctx, {
     fileFlag: "edit",
@@ -447,55 +430,25 @@ const readLintEditFields = (ctx: HandlerContext) => {
     );
   }
 
-  // A direct flag carries the affected IDs as one comma-separated string.
-  const fields =
-    typeof ctx.values["affects"] === "string"
-      ? {
-          ...input,
-          affects: ctx.values["affects"].split(",").map((id) => id.trim()),
-        }
-      : input;
-
-  const allowed = ["class", "affects", "rationale", "diffRef", "before"];
-  const unknownKey = Object.keys(fields).find((key) => !allowed.includes(key));
+  const unknownKey = Object.keys(input).find(
+    (key) => !EDIT_INPUT_FIELDS.includes(key)
+  );
 
   if (unknownKey !== undefined) {
     throw new ToolError(
       1,
       "invalid-input",
-      `Unknown --edit field: ${unknownKey}. Allowed fields: ${allowed.join(", ")}.`
+      `Unknown --edit field: ${unknownKey}. Allowed fields: ${EDIT_INPUT_FIELDS.join(", ")}.`
     );
   }
 
-  // The ledger supplies these fields under the session lease. Use valid placeholders to check caller fields now.
-  const placeholder = `sha256:${"0".repeat(64)}`;
-
   try {
-    validateRecord({
-      kind: "edit",
-      by: "orchestrator",
-      key: "lint-edit:plan:1",
-      data: {
-        before: placeholder,
-        ...fields,
-        artifact: "plan",
-        after: placeholder,
-      },
-    });
+    return validateEditInput(input);
   } catch (error) {
-    if (error instanceof ToolError) {
-      throw new ToolError(1, "invalid-input", error.message);
-    }
-
-    throw error;
+    throw error instanceof ToolError
+      ? new ToolError(1, "invalid-input", error.message)
+      : error;
   }
-
-  // validateRecord already refused a wrong shape; this carries that proof into the type.
-  if (!isLintEditFields(fields)) {
-    throw new ToolError(1, "invalid-input", "--edit fields are invalid");
-  }
-
-  return fields;
 };
 
 /** The `lint run` grammar; its arity refusal quotes it. */
