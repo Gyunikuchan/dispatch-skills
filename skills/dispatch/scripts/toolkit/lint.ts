@@ -19,6 +19,7 @@ import {
   validateIncrementRequirements,
 } from "./domain/design.ts";
 import { partitionFindings } from "./domain/document-lint.ts";
+import type { LintDefect } from "./domain/document-lint.ts";
 import { parentPin, parsePlan } from "./domain/plan-parse.ts";
 import { lint as lintDefect } from "./domain/plan-schema.ts";
 import { syncTaskMapTitles } from "./domain/plan-task-map.ts";
@@ -29,8 +30,8 @@ import {
 } from "./domain/plan-trace.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import { parseSpec } from "./domain/spec.ts";
-import type { LintDefect, ParsedPlan } from "./domain/types.ts";
-import { diffPaths, git, gitFault, gitPaths, readOnlyEnv } from "./git.ts";
+import type { ParsedPlan } from "./domain/types.ts";
+import { diffPaths, gitPaths, readOnlyEnv, refCommit } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { ToolError } from "./output.ts";
 import type { BoundPaths } from "./records.ts";
@@ -341,20 +342,12 @@ export const lintContextMapFile = async (
     return lintWith(new Map());
   }
 
-  const verify = ["rev-parse", "--verify", "--quiet", `${commit}^{commit}`];
-  const resolved = await git(deps, repositoryRoot, verify, readOnlyEnv());
-
-  if (resolved.exit !== 0 && resolved.exit !== 1) {
-    throw gitFault(verify, repositoryRoot, resolved);
-  }
-
+  const sha = await refCommit(deps, repositoryRoot, `${commit}^{commit}`);
   const cited = citedPaths(source);
 
-  if (resolved.exit === 1 || cited.length === 0) {
-    return lintWith(resolved.exit === 1 ? null : new Map());
+  if (sha === undefined || cited.length === 0) {
+    return lintWith(sha === undefined ? null : new Map());
   }
-
-  const sha = resolved.stdout.trim();
 
   const [entries, differing] = await Promise.all([
     gitPaths(

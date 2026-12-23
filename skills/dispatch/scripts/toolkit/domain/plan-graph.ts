@@ -1,10 +1,10 @@
 import { hasBehaviour, isFillerNote } from "./document-lint.ts";
+import type { LintDefect } from "./document-lint.ts";
 import { planPathKey } from "./plan-paths.ts";
 import { lint, PROSE_PLACEHOLDER } from "./plan-schema.ts";
 import type { AuthoredTaskRow } from "./plan-task-map.ts";
 import { prerequisiteGraph } from "./prerequisite-graph.ts";
 import type {
-  LintDefect,
   PlanChange,
   PlanCriterion,
   PlanTask,

@@ -1,3 +1,4 @@
+import type { LintDefect } from "./document-lint.ts";
 import {
   isDetailOpen,
   isDetailWrapper,
@@ -9,7 +10,6 @@ import { lint, PLAN_HEADINGS, TASK_HEADING } from "./plan-schema.ts";
 import { CHANGE_ACTIONS } from "./types.ts";
 import type {
   ChangeAction,
-  LintDefect,
   PlanChange,
   TaskSection,
   TaskTier,

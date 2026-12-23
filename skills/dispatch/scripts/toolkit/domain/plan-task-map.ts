@@ -1,4 +1,5 @@
 import { defined } from "./defined.ts";
+import type { LintDefect } from "./document-lint.ts";
 import {
   CRITERION_ID_SOURCE,
   isCriterionId,
@@ -13,7 +14,6 @@ import {
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import { lint, PLAN_HEADINGS, TASK_HEADING } from "./plan-schema.ts";
-import type { LintDefect } from "./types.ts";
 
 const COLUMNS = ["ID", "Title", "Outcome", "Prerequisites", "Criteria"];
 
