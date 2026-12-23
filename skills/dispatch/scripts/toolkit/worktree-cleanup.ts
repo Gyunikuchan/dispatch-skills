@@ -67,38 +67,12 @@ export const integrationTerminal = (
     : { source: delivered.data.source };
 };
 
-export const terminalWorktrees = (
-  fold: Fold,
-  observed: Record<string, { head: string }>
-) => {
-  const all = writerLaunches(fold);
-  const byPath = new Map(all.map((row) => [row.record.data.path, row]));
-
-  const terminal = [...byPath].flatMap(([file, { state }]) =>
-    state === "abandoned" ||
-    state === "integrated" ||
-    state === "integration-abandoned"
-      ? [file]
-      : []
-  );
-
-  const integration = integrationRecord(fold);
-
-  if (integration) {
-    const integrationPath = integration.data.path;
-    const settled = integrationTerminal(fold, all);
-
-    if (
-      settled !== undefined &&
-      ("closed" in settled ||
-        observed[integrationPath]?.head === settled.source)
-    ) {
-      terminal.push(integrationPath);
-    }
-  }
-
-  return terminal;
-};
+/** A superseded launch is absent: the launch that took its worktree over decides. */
+const TERMINAL_STATES: ReadonlySet<Launch["state"]> = new Set([
+  "abandoned",
+  "integrated",
+  "integration-abandoned",
+]);
 
 // SECTION: reply rows
 
@@ -228,7 +202,6 @@ const recoveryStep = async (recovery: string, work: Promise<void>) => {
 
 // SECTION: view
 
-/** What one cleanup call knows before it judges a worktree. */
 interface CleanupView {
   deps: CliDeps;
   session: string;
@@ -244,6 +217,7 @@ interface CleanupView {
   opened: ReturnType<typeof integrationRecord>;
   /** The integration source of the landed delivery. */
   delivered: { seq: number; source: string } | undefined;
+  settled: ReturnType<typeof integrationTerminal>;
 }
 
 const registeredPaths = async (deps: CliDeps, root: string) => {
@@ -271,6 +245,7 @@ const cleanupView = async (
     writerAt: new Map(writers.map((w) => [w.record.data.path, w])),
     opened: integrationRecord(fold),
     delivered: landed && { seq: landed.seq, source: landed.data.source },
+    settled: integrationTerminal(fold, writers),
   };
 };
 
@@ -420,7 +395,7 @@ const attempt = async <T>(
 
 /** Git cannot report the state of a deregistered directory, so only the ledger can show that it holds nothing else. */
 const isMergedRemnant = (
-  { fold, writers, writerAt, delivered }: CleanupView,
+  { fold, writerAt, delivered, settled }: CleanupView,
   relative: string
 ) => {
   const writer = writerAt.get(relative);
@@ -431,7 +406,7 @@ const isMergedRemnant = (
 
   return (
     delivered !== undefined &&
-    integrationTerminal(fold, writers) !== undefined &&
+    settled !== undefined &&
     rowsOf(fold, "integrate").every(
       ({ seq, data: { phase } }) =>
         seq <= delivered.seq || phase === "closed" || phase === "committed"
@@ -440,11 +415,10 @@ const isMergedRemnant = (
 };
 
 /** Whether the missing integration checkout lost nothing; its branch stands in for its head. */
-const isSpentIntegration = async (view: CleanupView, relative: string) => {
-  const { opened, fold, writers } = view;
-  const settled = integrationTerminal(fold, writers);
+const isSpentIntegration = async (view: CleanupView) => {
+  const { opened, settled } = view;
 
-  if (!opened || relative !== opened.data.path || !settled) {
+  if (!opened || !settled) {
     return false;
   }
 
@@ -525,12 +499,11 @@ const judgeAbsent = async (
   view: CleanupView,
   relative: string
 ): Promise<Verdict> => {
-  const spent =
-    terminalWorktrees(view.fold, {}).includes(relative) ||
-    (await step(
-      "registration-check-failed",
-      isSpentIntegration(view, relative)
-    ));
+  const writer = view.writerAt.get(relative);
+
+  const spent = writer
+    ? TERMINAL_STATES.has(writer.state)
+    : await step("registration-check-failed", isSpentIntegration(view));
 
   return spent
     ? { verdict: "gone", path: relative }
@@ -542,13 +515,16 @@ const judgeRegistered = async (
   relative: string,
   head: string
 ): Promise<Verdict> => {
-  const { fold, session, writerAt, delivered } = view;
+  const { session, writerAt, delivered, settled } = view;
+  const writer = writerAt.get(relative);
 
-  if (!terminalWorktrees(fold, { [relative]: { head } }).includes(relative)) {
+  const terminal = writer
+    ? TERMINAL_STATES.has(writer.state)
+    : settled !== undefined && ("closed" in settled || head === settled.source);
+
+  if (!terminal) {
     return keep({ path: relative, reason: "non-terminal" });
   }
-
-  const writer = writerAt.get(relative);
 
   if (writer ? writer.state === "integrated" : head === delivered?.source) {
     return { verdict: "merged", path: relative };
