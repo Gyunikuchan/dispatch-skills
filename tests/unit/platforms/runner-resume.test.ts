@@ -547,20 +547,12 @@ test("resume: stall skips resume when unresumable", async () => {
   }
 });
 
-test("resume prompt is one line with the guardrail reminder and continue prompt, without attachments or brief leak", async () => {
-  const h = harness(posix, {
-    "/r/p.md": "Review it",
-    "/r/a.ts": "attachment data",
-  });
+test("resume prompt is one line with the guardrail reminder and continue prompt, without brief leak", async () => {
+  const h = harness(posix);
 
   const spec = makeNudgeSpec("sess1");
 
-  const run = runDelegate(
-    spec,
-    { ...req, attachments: ["/r/a.ts"] },
-    "cli",
-    h.ports
-  );
+  const run = runDelegate(spec, req, "cli", h.ports);
 
   await flush();
   h.finish(ok({ exit: 1, stdout: "empty" }));
@@ -573,17 +565,16 @@ test("resume prompt is one line with the guardrail reminder and continue prompt,
   assert.ok(resumePrompt.includes(GUARDRAIL_REMINDER));
   assert.ok(!resumePrompt.includes(GUARDRAIL_HEADER));
   assert.ok(resumePrompt.includes(CONTINUE_PROMPT));
-  assert.ok(!resumePrompt.includes("/r/a.ts"));
+  assert.ok(!resumePrompt.includes("Review it"));
   {
     // spilled first prompt does not leak brief file into resume
     const spilled = harness(posix, {
-      "/r/p.md": "Review it",
-      "/r/a.ts": `data ${"x".repeat(110_000)}`,
+      "/r/p.md": "x".repeat(110_000),
     });
 
     const spilledRun = runDelegate(
       makeNudgeSpec("sess1"),
-      { ...req, attachments: ["/r/a.ts"] },
+      req,
       "cli",
       spilled.ports
     );

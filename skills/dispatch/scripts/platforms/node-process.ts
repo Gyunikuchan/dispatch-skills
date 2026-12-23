@@ -38,26 +38,6 @@ export const nodeRunnerFs: RunnerFs = {
       throw error;
     }
   },
-  size: (file) => {
-    try {
-      const info = fs.statSync(file);
-
-      return info.isFile() ? info.size : null;
-    } catch {
-      return null;
-    }
-  },
-  readPrefix(file, max) {
-    const fd = fs.openSync(file, "r");
-
-    try {
-      const bytes = Buffer.alloc(max);
-
-      return bytes.subarray(0, fs.readSync(fd, bytes)).toString("utf-8");
-    } finally {
-      fs.closeSync(fd);
-    }
-  },
 };
 
 const STDERR_TAIL = 4000;

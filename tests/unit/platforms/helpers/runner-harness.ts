@@ -57,12 +57,9 @@ export const req: DelegateRequest = {
   model: null,
   effort: null,
   sandbox: false,
-  schemaPath: null,
   resume: null,
   cwd: "/repo",
   timeoutMs: 5000,
-  outputCapBytes: 100,
-  attachments: [],
   logPath: "/r/log",
   briefPath: "/r/brief.md",
 };
@@ -96,15 +93,6 @@ export const memFs = (
     // eslint-disable-next-line typescript/no-unsafe-return, typescript/no-unsafe-member-access, typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
     realpath: (f: string) => links[f] ?? (map.has(f) ? f : null),
     readdir: (_dir: string): string[] => [],
-    // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-    size: (f: string) =>
-      map.has(f) ? Buffer.byteLength(map.get(f) ?? "") : null,
-    readPrefix: (f: string, n: number) =>
-      // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-      Buffer.from(map.get(f) ?? "")
-        // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-        .subarray(0, n)
-        .toString("utf-8"),
   };
 };
 

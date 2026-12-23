@@ -248,15 +248,12 @@ if (args.includes('debug') && ${JSON.stringify(scenario)} === 'hang') {
     model: null,
     effort: null,
     sandbox: false,
-    schemaPath: null,
     resume: null,
     cwd: worktree,
     timeoutMs:
       scenario === "timeout" || scenario === "exit-with-descendant"
         ? FIXTURE_TIMEOUT_MS
         : SETTLE_CEILING_MS,
-    outputCapBytes: scenario === "cap" ? 64 : 1024,
-    attachments: [],
     logPath: path.join(worktree, "delegate.log"),
     briefPath: path.join(worktree, "brief.md"),
   };
@@ -317,20 +314,6 @@ const runnerPorts = (binary: string, promptPath: string, hold?: Hold) => {
       }
     },
     readdir: (dir) => fs.readdirSync(dir),
-    size: (file) => {
-      try {
-        return fs.statSync(file).size;
-      } catch {
-        return null;
-      }
-    },
-    readPrefix: (file, max) => {
-      try {
-        return fs.readFileSync(file).subarray(0, max).toString("utf-8");
-      } catch {
-        return "";
-      }
-    },
   };
 
   return {
@@ -469,7 +452,7 @@ test("OpenCode private runs settle a timeout, an output cap and an exit that lea
           const startedAt = Date.now();
 
           const result = await runDelegate(
-            opencode,
+            { ...opencode, outputCapBytes: scenario === "cap" ? 64 : 1024 },
             fixture.request,
             "cli",
             ports

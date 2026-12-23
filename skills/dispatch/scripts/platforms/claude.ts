@@ -195,7 +195,6 @@ export const claude: SpecOf<"claude"> = {
     // Seatbelt on macOS, Bubblewrap on Linux/WSL2; native Windows has none.
     supported: (env) => env.os !== "win32",
   },
-  schema: true,
   modeCascadeOn: [],
 
   // `--output-format json` prints one envelope at exit.
@@ -237,14 +236,6 @@ export const claude: SpecOf<"claude"> = {
 
     if (req.effort !== undefined && req.effort !== null && req.effort !== "") {
       argv.push("--effort", req.effort);
-    }
-
-    if (
-      req.schemaText !== undefined &&
-      req.schemaText !== null &&
-      req.schemaText !== ""
-    ) {
-      argv.push("--json-schema", req.schemaText);
     }
 
     if (req.sandbox) {

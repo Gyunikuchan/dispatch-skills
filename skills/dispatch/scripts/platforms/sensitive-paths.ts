@@ -2,7 +2,7 @@
 
 import path from "node:path";
 
-import { nodeErrorCode, within } from "../lib/fs-ext.ts";
+import { within } from "../lib/fs-ext.ts";
 import { hasText } from "../lib/json.ts";
 import { SESSION_WORKTREES } from "../lib/session-paths.ts";
 import type { RunnerFs } from "./types.ts";
@@ -107,7 +107,6 @@ export const formatSafetyPrompt = (
   raw: string,
   scope: {
     workspaceRoot?: string;
-    attachedFiles?: readonly string[];
   } & SessionScope = {}
 ) => {
   const lines: string[] = [];
@@ -147,18 +146,12 @@ export const formatSafetyPrompt = (
     ? `[SESSION ARTIFACTS]: a file under ${scope.sessionRoot}${real} whose resolved path is also under ${scope.sessionRealRoot ?? scope.sessionRoot} is exempt from the whole basename words token, secret, and secrets, except a file under ${worktree}${worktreeReal}${checkouts}; every other denied pattern applies; if the path cannot be resolved, no exemption applies.\n`
     : "";
 
-  // Per-launch text follows the body so the guard and body keep a stable prefix.
-  const attached =
-    scope.attachedFiles !== undefined && scope.attachedFiles.length > 0
-      ? `\n\n[ATTACHED FILES]: ${scope.attachedFiles.join(", ")}`
-      : "";
-
   return (
     `${GUARDRAIL_HEADER}\n` +
     `- You may read files from the workspace, attached paths, and tool/runtime directories.\n` +
     `- You MUST NOT read files or directories matching the denied patterns below.\n${
       lines.length ? `${lines.join("\n")}\n` : ""
-    }${DENYLIST_BLOCK}\n${sessionExemption}--------------------------------------------------\n\n${raw}${attached}`
+    }${DENYLIST_BLOCK}\n${sessionExemption}--------------------------------------------------\n\n${raw}`
   );
 };
 
@@ -266,12 +259,8 @@ export const sessionScope = (sessionRoot: string | undefined, fs: RunnerFs) => {
 
       return real !== child && !within(lexical, real) ? [real] : [];
     });
-  } catch (error) {
-    if (nodeErrorCode(error) !== "ENOENT") {
-      return {};
-    }
-
-    worktreeRoots = [];
+  } catch {
+    return {};
   }
 
   const sessionRealRoot = fs.realpath(sessionRoot);

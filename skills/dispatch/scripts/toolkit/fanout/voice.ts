@@ -5,7 +5,7 @@ import { isSlotSkipClass } from "../../lib/failure-class.ts";
 import type { SlotSkipClass, FailureClass } from "../../lib/failure-class.ts";
 import { errorMessage, nodeErrorCode } from "../../lib/fs-ext.ts";
 import { isRecord } from "../../lib/json.ts";
-import { configEnv, isPlatformId } from "../../lib/platform-registry.ts";
+import { isPlatformId } from "../../lib/platform-registry.ts";
 import type { PlatformId } from "../../lib/platform-registry.ts";
 import {
   readDeadCliBreaker,
@@ -21,7 +21,6 @@ import type { DiagnosticUsage } from "../../lib/usage/rows.ts";
 import { SPECS } from "../../platforms/index.ts";
 import { CONTINUE_PROMPT, sumSessionUsage } from "../../platforms/runner.ts";
 import {
-  DEFAULT_OUTPUT_CAP_BYTES,
   LAUNCH_MARKS,
   launchMarksOf,
   MAX_RESUMES,
@@ -828,7 +827,6 @@ export const cliVoice = (
                 model,
                 effort: physical.effort ?? null,
                 sandbox: physical.sandbox ?? true,
-                schemaPath: null,
                 resume: resumeSessionId,
                 ...(activePromptPath !== promptPath && {
                   inlineNudge: true as const,
@@ -844,9 +842,6 @@ export const cliVoice = (
                 ...(usageWindowEndMs !== undefined && { usageWindowEndMs }),
                 timeoutMs: budget,
                 ...(fresh && { softWrapUp: fresh.softWrapUp }),
-                outputCapBytes:
-                  SPECS[platform].outputCapBytes ?? DEFAULT_OUTPUT_CAP_BYTES,
-                attachments: [],
                 logPath,
                 briefPath: `${logPath}.spill.md`,
                 // Fresh launches only: a resume keeps its per-attempt spill file.
@@ -878,11 +873,6 @@ export const cliVoice = (
                     recordUsage(row);
                   }
                 },
-                configSelectors: Object.fromEntries(
-                  configEnv("opencode").flatMap((key) =>
-                    deps.env[key] === undefined ? [] : [[key, deps.env[key]]]
-                  )
-                ),
                 ...(!(input.sessionRoot === undefined) && {
                   sessionRoot: input.sessionRoot,
                 }),

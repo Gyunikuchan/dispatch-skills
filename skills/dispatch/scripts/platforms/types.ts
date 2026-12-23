@@ -26,9 +26,6 @@ export type ModeId = (typeof MODE_IDS)[number];
 /** Stall resumes one delegate run may spend; saved fan-out state past it is stale. */
 export const MAX_RESUMES = 3;
 
-/** The stdout cap of a platform without its own `outputCapBytes`. */
-export const DEFAULT_OUTPUT_CAP_BYTES = 10 * 1024 * 1024;
-
 interface ModeSpec {
   id: ModeId;
   candidates: (env: OsEnv) => readonly string[];
@@ -73,7 +70,6 @@ export interface DelegateRequest {
   model: string | null;
   effort: string | null;
   sandbox: boolean;
-  schemaPath: string | null;
   resume: string | null;
   /** The prompt file holds only a nudge for the resumed session, so the runner sends it as one line; it never marks a resume with the original brief. */
   inlineNudge?: true;
@@ -96,8 +92,6 @@ export interface DelegateRequest {
   /** Logical slot this reserve attempt substitutes for; set only on reserve attempts. */
   targetSlot?: string;
   timeoutMs: number;
-  outputCapBytes: number;
-  attachments: readonly string[];
   /** Slot log (stdout stream); the spill brief is written beside it. */
   logPath: string;
   /** Spill target when the prompt cannot ride on argv. */
@@ -106,7 +100,6 @@ export interface DelegateRequest {
   stableBriefPath?: string;
   /** OpenCode endpoint base URL (e.g. `http://127.0.0.1:1234/v1`); null for a remote or default model provider. */
   endpoint?: string | null;
-  configSelectors?: Readonly<Record<string, string>>;
 }
 
 /** What `argv` receives: the request plus the runner-prepared prompt and resolved binary. */
@@ -115,7 +108,6 @@ export type LaunchRequest = DelegateRequest & {
   /** Prompt text for argv: the guarded prompt, or a pointer to the spilled brief. */
   prompt: string;
   briefFile: string | null;
-  schemaText: string | null;
   osEnv: OsEnv;
   /** Pre-assigned session id for a fresh launch; only emitted when the spec presets sessions. */
   sessionPreset?: string | null;
@@ -311,7 +303,7 @@ export interface PlatformSpec {
   };
   /** Marks a launched invocation whose platform has no machine-readable usage output. */
   usageUnavailable?: CoverageReason;
-  /** Platform-specific stdout cap; launches default to `DEFAULT_OUTPUT_CAP_BYTES`. */
+  /** Platform-specific stdout cap; absent takes the runner's default. */
   outputCapBytes?: number;
   sandbox?: SandboxSpec;
   /** Readiness commands the probe runs after `--version`, in order; without them the platform is `unprobeable`. */
@@ -324,7 +316,6 @@ export interface PlatformSpec {
     /** The way out of `unsupported-version`. */
     upgrade: string;
   };
-  schema?: true;
   /** Classes that advance to the next mode (spec §6.4). */
   modeCascadeOn: readonly FailureClass[];
   /** True when argv sets `--session-id <sessionPreset>` on a fresh launch. */
@@ -371,10 +362,6 @@ export interface RunnerFs {
   writeText: (file: string, text: string) => void;
   /** Resolved real path, or null when missing. */
   realpath: (file: string) => string | null;
-  /** Directory entry names; throws when the directory cannot be read. */
+  /** Directory entry names, none for a missing directory; throws when it cannot be read. */
   readdir: (directory: string) => readonly string[];
-  /** Regular-file size, or null when absent or not a file. */
-  size: (file: string) => number | null;
-  /** First `maxBytes` bytes decoded as UTF-8. */
-  readPrefix: (file: string, maxBytes: number) => string;
 }
