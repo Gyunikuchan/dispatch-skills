@@ -1,5 +1,5 @@
 // Platform contracts. Specs are declarative data, pure `argv`/`report` and the `prepare`/`resolveLaunch`
-// launch hooks; the runner owns process I/O through `ProcessPort` (core `SpawnPort` cannot stream, cap, or kill a tree).
+// launch hooks; the runner owns process I/O through `ProcessPort`.
 
 import type { FailureClass } from "../lib/failure-class.ts";
 import type { JsonValue } from "../lib/json.ts";

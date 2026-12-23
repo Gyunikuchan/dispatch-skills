@@ -35,7 +35,6 @@ const REASONING_IN_OUTPUT = true;
 
 const ID_REGEX = /^[A-Za-z0-9-]+$/u;
 
-/** The generated-files directory of one Agy conversation. */
 const conversationDir = (root: string, id: string) =>
   path.join(root, "brain", id, ".system_generated");
 
@@ -52,7 +51,6 @@ const generationBlobs = (db: DatabaseSync) =>
     .all()
     .map(({ data }) => (types.isUint8Array(data) ? data : new Uint8Array(0)));
 
-/** One agy profile's store under the user's home. */
 export const agyProfileRoot = (home: string, profile: string) =>
   path.join(home, ".gemini", profile);
 

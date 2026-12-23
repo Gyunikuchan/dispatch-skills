@@ -109,7 +109,6 @@ export const skillFingerprint = (skillDir: string) =>
     ].join("\n")
   );
 
-/** Compares the manifest with a fresh hash of the skill; run before any dispatch. */
 export const checkIntegrity = (skillDir: string) => {
   const manifestPath = path.join(skillDir, MANIFEST_NAME);
 

@@ -45,7 +45,6 @@ export const bandOf = (row: Counters) => {
   return "gt272k";
 };
 
-/** Adds one tally into `total`. */
 export const addRebuilds = (total: CacheRebuilds, part: CacheRebuilds) => {
   total.count += part.count;
   total.longestWaitMs = Math.max(total.longestWaitMs, part.longestWaitMs);

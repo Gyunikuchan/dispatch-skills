@@ -74,7 +74,6 @@ const REGISTRY = {
 
 export type PlatformId = keyof typeof REGISTRY;
 
-/** Ids whose row declares `sandbox: true`. */
 export type SandboxPlatformId = {
   [K in PlatformId]: (typeof REGISTRY)[K]["sandbox"] extends true ? K : never;
 }[PlatformId];
@@ -91,20 +90,16 @@ const PLATFORM_ALIASES: ReadonlyMap<string, PlatformId> = new Map(
   )
 );
 
-/** Platforms whose runner accepts the optional `sandbox` setting. */
 export const SANDBOX_PLATFORMS: ReadonlySet<string> = new Set(
   PLATFORMS.filter((id) => REGISTRY[id].sandbox)
 );
 
-/** Environment variables naming the host session, in precedence order. */
 export const sessionEnv = (id: PlatformId): readonly string[] =>
   REGISTRY[id].sessionEnv;
 
-/** True when a child orchestrator needs no `--parent-model-effort` on this host. */
 export const inheritsModelEffort = (id: string) =>
   isPlatformId(id) && REGISTRY[id].inheritsModelEffort;
 
-/** Environment variables naming the host model, in precedence order. */
 export const modelEnv = (id: PlatformId): readonly string[] =>
   REGISTRY[id].modelEnv;
 
@@ -120,12 +115,10 @@ export const hostSandbox = (id: PlatformId): HostSandbox | null =>
 export const normalizePlatform = (key: string): string =>
   PLATFORM_ALIASES.get(key.toLowerCase()) ?? key;
 
-/** Config-home variables a delegate inherits from the host; `process-policy.ts` adds them to its whitelist. */
 export const configEnv = <K extends PlatformId>(
   id: K
 ): (typeof REGISTRY)[K]["configEnv"] => REGISTRY[id].configEnv;
 
-/** The variable that moves the host-side usage store root, or `null`. */
 export const storeEnv = <K extends PlatformId>(
   id: K
 ): (typeof REGISTRY)[K]["storeEnv"] => REGISTRY[id].storeEnv;

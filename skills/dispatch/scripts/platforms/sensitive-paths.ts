@@ -84,7 +84,6 @@ const DENYLIST_BLOCK =
   `[DENIED BASENAME WORDS] (tested on the file name; any character other than ASCII letters and digits separates words, e.g. api_token.txt and client-secrets.json): ${regexLiterals(SENSITIVE_BASENAME_PATTERNS)}\n` +
   `[DENIED DIRECTORIES]: ${regexLiterals(SENSITIVE_DIR_PATTERNS)}`;
 
-/** The canonical denylist arrays and the prompt block rendered from them. */
 export const denylist = () => ({
   block: DENYLIST_BLOCK,
   extensions: DENIED_EXTENSIONS,
@@ -268,8 +267,8 @@ export const sessionScope = (sessionRoot: string | undefined, fs: RunnerFs) => {
 
   return {
     sessionRoot,
-    ...(!(sessionRealRoot === null) && { sessionRealRoot }),
-    ...(!(worktreeRealRoot === null) && { worktreeRealRoot }),
+    ...(sessionRealRoot !== null && { sessionRealRoot }),
+    ...(worktreeRealRoot !== null && { worktreeRealRoot }),
     ...(worktreeRoots.length && { worktreeRoots }),
   };
 };

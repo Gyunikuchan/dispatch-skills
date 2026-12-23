@@ -471,7 +471,7 @@ interface HostUsageInput {
   roundPhases?: readonly PhaseMilestone[];
 }
 
-export type HostSessionRead = HostUsageFacts & {
+type HostSessionRead = HostUsageFacts & {
   /** The label counts after this read; the next session's `aliasStart`. */
   aliasNext: AliasSerials;
   roundRows?: HostUsageRow[];

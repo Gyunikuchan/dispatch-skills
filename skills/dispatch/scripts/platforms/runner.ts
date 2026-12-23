@@ -64,7 +64,6 @@ const invocationAttribution = (
   };
 };
 
-// An observer failure must not change the run: rows and launches are kept either way.
 const notifyObserver = (notify: () => void) => {
   try {
     notify();
@@ -84,7 +83,6 @@ const recordInvocation = (
   });
 };
 
-/** A finished launch and what its stdout reports. */
 interface Ended {
   result: ProcessResult;
   report: StdoutReport;
@@ -941,7 +939,6 @@ export interface RunnerPorts {
   readSession: (query: Omit<DelegateQuery, "fs" | "budget">) => SessionRead;
   env: Readonly<Record<string, string | undefined>>;
   osEnv: OsEnv;
-  /** Resolved executable for the mode (discovery). */
   binary: string;
   nonce: () => string;
 }
@@ -1046,7 +1043,7 @@ const launchOnce = async (
     try {
       owned.stop();
     } catch {
-      /* a failed stop leaves today's deadline kill */
+      /* the deadline still kills a launch whose stop failed */
       return null;
     }
 

@@ -42,7 +42,6 @@ export const PROXY_TRAP = "http://127.0.0.1:0";
 const VARIANT_UNAVAILABLE = /Variant unavailable/iu;
 const MODEL_UNAVAILABLE = /Model unavailable/iu;
 
-/** OpenCode model value: `P/M#E` with effort, otherwise `P/M`. */
 const modelValue = (model: string, effort?: string | null) =>
   hasText(effort) ? `${model}#${effort}` : model;
 

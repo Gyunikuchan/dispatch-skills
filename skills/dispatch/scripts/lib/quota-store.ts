@@ -202,7 +202,6 @@ export const quotaStore = (sessionDir: string, repositoryRoot: string) => {
       return generation;
     },
 
-    /** The well-formed observations of `marker` in `buckets`. */
     observations: (marker: QuotaGeneration, buckets: readonly number[]) => {
       const base = quotaBase(marker.key);
 

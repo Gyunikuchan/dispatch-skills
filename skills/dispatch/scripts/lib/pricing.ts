@@ -356,7 +356,6 @@ const periodsProblem = (periods: unknown): string | undefined => {
   return undefined;
 };
 
-/** The first reason an entry is invalid, or undefined when it is valid. */
 const entryProblem = (entry: unknown) => {
   if (!isRecord(entry)) {
     return "not an object";
@@ -380,7 +379,6 @@ const entryProblem = (entry: unknown) => {
 const isPriceEntry = (entry: unknown): entry is PriceEntry =>
   entryProblem(entry) === undefined;
 
-/** One message per malformed override entry, naming the key and the reason. */
 export const pricingProblems = (override: unknown) => {
   if (override === undefined) {
     return [];

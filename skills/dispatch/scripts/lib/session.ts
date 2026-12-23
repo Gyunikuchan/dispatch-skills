@@ -58,7 +58,7 @@ const waitForClaim = (
 
 /** Names the files of the retired session layout; only the legacy check reads them. */
 export const MANIFEST = "manifest.json";
-export const LEDGER_FILE = "ledger.jsonl";
+const LEDGER_FILE = "ledger.jsonl";
 export const SESSION_ROOT = ".scratch/dispatch-skills";
 export const CLAIM_WAIT_MS = 5000;
 const SLUG_MAX = 40;
@@ -143,7 +143,6 @@ export const safeTitle = (value: string) => {
   return title || "session";
 };
 
-/** `<YYYYMMDDTHHMMZ>-<title>`. */
 export const folderName = (now: Date, title: string) =>
   `${now.toISOString().slice(0, 16).replaceAll(/[-:]/gu, "")}Z-${safeTitle(title)}`;
 
@@ -173,7 +172,6 @@ const ensureDir = (dir: string) => {
   return fs.realpathSync(dir);
 };
 
-/** The session root of a repository; it is not created. */
 export const sessionRootPath = (repositoryRoot: string) =>
   path.join(fs.realpathSync(repositoryRoot), SESSION_ROOT);
 
@@ -207,7 +205,7 @@ const legacyError = (dir: string) =>
   );
 
 /** A legacy file is present and the factory reports no `session.db`; file presence only, so it opens nothing. */
-export const isLegacySession = (dir: string) =>
+const isLegacySession = (dir: string) =>
   !sessionDbExists(dir) &&
   [MANIFEST, LEDGER_FILE].some((file) => fs.existsSync(path.join(dir, file)));
 
@@ -253,7 +251,7 @@ export const readManifest = (dir: string) => {
   );
 };
 
-export type SessionScan =
+type SessionScan =
   | { kind: "current"; manifest: Manifest }
   | { kind: "legacy"; manifest: Manifest | null }
   | { kind: "unreadable"; error: unknown };
