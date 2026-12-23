@@ -50,17 +50,19 @@ const contained = <T>(body: () => T | undefined): T | undefined => {
 export const diagnosticSubject = (directory: string) =>
   sha256(directory).slice(0, 16);
 
-/** Keyed hash of a host id: stable per session path, and it reveals nothing of the id. */
+/** Keyed hash of a platform id: stable per session path, and it reveals nothing of the id. */
+const hiddenId = (sessionPath: string, parts: readonly string[]) =>
+  crypto
+    .createHmac("sha256", path.resolve(sessionPath))
+    .update(JSON.stringify(parts))
+    .digest("hex")
+    .slice(0, 16);
+
 export const hostThreadOf = (
   platform: PlatformId,
   id: string,
   sessionPath: string
-) =>
-  crypto
-    .createHmac("sha256", path.resolve(sessionPath))
-    .update(JSON.stringify([platform, id]))
-    .digest("hex")
-    .slice(0, 16);
+) => hiddenId(sessionPath, [platform, id]);
 
 // One config load yields the flag and the captured config; no config file means disabled with an empty config.
 const readDiagnosticsConfig = (skillRoot: string) => {
@@ -164,11 +166,7 @@ const responsesOf = (row: Invocation, launch: Launch) =>
             ? undefined
             : delegateAgentId(
                 role === "subagent",
-                crypto
-                  .createHmac("sha256", path.resolve(launch.session))
-                  .update(JSON.stringify([row.platform, role, actor]))
-                  .digest("hex")
-                  .slice(0, 16)
+                hiddenId(launch.session, [row.platform, role, actor])
               );
 
         const dispatchRole: DispatchRole =

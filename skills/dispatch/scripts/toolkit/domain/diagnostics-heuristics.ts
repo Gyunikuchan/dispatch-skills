@@ -23,7 +23,13 @@ import type {
 import { DASH, formatDuration, pct, num } from "./format.ts";
 import { costValueOf, midOf } from "./report-values.ts";
 import { plural } from "./sanitize.ts";
-import { measured, uncached, sum, isLaunchedCli } from "./usage-math.ts";
+import {
+  cacheReadsOf,
+  measured,
+  uncached,
+  sum,
+  isLaunchedCli,
+} from "./usage-math.ts";
 
 // Share heuristics need `minSamples`, so one or two data points never read as a pattern.
 const DIAGNOSTIC_THRESHOLDS = {
@@ -37,20 +43,6 @@ const DIAGNOSTIC_THRESHOLDS = {
   hotspotMinUsd: 1,
   rebuildShare: 0.1,
 } as const;
-
-// NOTE: the total matches the report's `Cache hit` denominator: input, cache reads and cache writes.
-const cacheReadMetrics = (
-  items: readonly { input: number; cacheRead?: number; cacheWrite?: number }[]
-) => {
-  const cacheRead = sum(items.map((item) => item.cacheRead)) ?? 0;
-
-  const total =
-    cacheRead +
-    (sum(items.map((item) => item.input)) ?? 0) +
-    (sum(items.map((item) => item.cacheWrite)) ?? 0);
-
-  return { cacheRead, total, share: total > 0 ? cacheRead / total : undefined };
-};
 
 // SECTION: Heuristics
 
@@ -426,7 +418,7 @@ const h4PlatformCache = (
       cacheRead,
       total: input,
       share,
-    } = cacheReadMetrics(reporting.map((i) => i.usage));
+    } = cacheReadsOf(reporting.map((i) => i.usage));
 
     if (!reporting.length || share === undefined || share >= T.cacheReadShare) {
       continue;
@@ -488,7 +480,7 @@ const h10RecordCache = (
 
   for (const [role, rows] of Map.groupBy(record.rows, (r) => r.role)) {
     const reporting = rows.filter((r) => r.cacheRead !== undefined);
-    const { cacheRead, total, share } = cacheReadMetrics(reporting);
+    const { cacheRead, total, share } = cacheReadsOf(reporting);
 
     if (
       !reporting.length ||

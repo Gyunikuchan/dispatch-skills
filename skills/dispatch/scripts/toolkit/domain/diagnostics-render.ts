@@ -45,6 +45,7 @@ import { foldDetails } from "./markdown-structure.ts";
 import { printedSourcesOf } from "./report-findings.ts";
 import type { PrintedFinding } from "./report-findings.ts";
 import {
+  ADVISORY_BUDGET,
   configuredModelOf,
   FOLD_ORDER,
   mergePhases,
@@ -967,7 +968,7 @@ const sectionText = (
           : []),
         ...(eligible.length
           ? [
-              `Advisory budget (lightweight fix review): <=10 toolkit calls, <=25 host turns; over: ${
+              `Advisory budget (lightweight fix review): <=${ADVISORY_BUDGET.calls} toolkit calls, <=${ADVISORY_BUDGET.hostTurns} host turns; over: ${
                 overText === "" ? "none" : overText
               }`,
             ]

@@ -35,7 +35,12 @@ import {
   exactOf,
   midOrNone,
 } from "./report-values.ts";
-import { billedTokens, measured, isLaunchedCli } from "./usage-math.ts";
+import {
+  billedTokens,
+  cacheReadsOf,
+  isLaunchedCli,
+  measured,
+} from "./usage-math.ts";
 import type { UsageSample } from "./usage-math.ts";
 
 export const unrecordedOf = (rows: readonly { unrecorded?: object }[]) =>
@@ -97,18 +102,15 @@ export const cacheHitOf = (
     return UNAVAILABLE_RATIO;
   }
 
-  const inp = reporting.reduce((n, usage) => n + usage.input, 0);
-  const cr = reporting.reduce((n, usage) => n + (usage.cacheRead ?? 0), 0);
-  const cw = reporting.reduce((n, usage) => n + (usage.cacheWrite ?? 0), 0);
-  const d = inp + cr + cw;
+  const { share } = cacheReadsOf(reporting);
 
-  if (d === 0) {
+  if (share === undefined) {
     return NOT_APPLICABLE_RATIO;
   }
 
   return {
     state: "exact",
-    value: cr / d,
+    value: share,
     partial: cacheMissing(units, scopePartial),
   };
 };

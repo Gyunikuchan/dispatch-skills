@@ -295,6 +295,9 @@ const timingValuesOf = (
       : NOT_APPLICABLE_TEXT,
   }));
 
+/** The calls and host turns a lightweight fix review should stay within. */
+export const ADVISORY_BUDGET = { calls: 10, hostTurns: 25 } as const;
+
 /** A workload row with what only the text prints: the calls per phase, and the advisory budget that a lightweight fix review has. */
 const workloadRowOf = (round: RoundWorkload, run: number) => ({
   value: {
@@ -309,7 +312,9 @@ const workloadRowOf = (round: RoundWorkload, run: number) => ({
   } satisfies RoundWorkloadRowValues,
   callsByPhase: round.calls?.phases ?? [],
   budgeted: isArtifactReviewKind(round.kind),
-  overBudget: (round.calls?.total ?? 0) > 10 || (round.hostTurns ?? 0) > 25,
+  overBudget:
+    (round.calls?.total ?? 0) > ADVISORY_BUDGET.calls ||
+    (round.hostTurns ?? 0) > ADVISORY_BUDGET.hostTurns,
 });
 
 /** The rows and list cuts of the sections below the Summary; `diagnostics-render.ts` formats them per fold. */

@@ -8,6 +8,20 @@ export const sum = (values: readonly (number | undefined)[]) =>
     ? values.reduce<number>((a, v) => a + (v ?? 0), 0)
     : undefined;
 
+/** The cache reads of the items and the input they are a share of: input, cache reads and cache writes. */
+export const cacheReadsOf = (
+  items: readonly { input: number; cacheRead?: number; cacheWrite?: number }[]
+) => {
+  const cacheRead = items.reduce((n, item) => n + (item.cacheRead ?? 0), 0);
+
+  const total = items.reduce(
+    (n, item) => n + item.input + (item.cacheWrite ?? 0),
+    cacheRead
+  );
+
+  return { cacheRead, total, share: total > 0 ? cacheRead / total : undefined };
+};
+
 /** Input, cache writes and output; reasoning adds only where the platform counts it apart from output. */
 export const uncached = (
   u: ModelUsage,
