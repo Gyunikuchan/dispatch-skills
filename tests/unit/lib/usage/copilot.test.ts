@@ -161,9 +161,9 @@ test("Copilot rejects corrupt receipts but retains measured partial tokens and b
 
   assert.equal(result.rows.length, 1);
   assert.equal(result.rows[0]?.input, 100);
-  assert.equal(result.rows[0]?.copilot?.billing.coverage, "partial");
-  assert.equal(result.rows[0]?.copilot?.billing.totalNanoAiu, 0);
-  assert.equal(result.rows[0]?.copilot?.tokenCoverage, "partial");
+  assert.equal(result.rows[0]?.evidence?.billing.coverage, "partial");
+  assert.equal(result.rows[0]?.evidence?.billing.totalNanoAiu, 0);
+  assert.equal(result.rows[0]?.evidence?.tokens, "partial");
   assert.ok(
     result.notes?.host?.["unparsed lines"] !== undefined &&
       result.notes?.host?.["unparsed lines"] !== null &&
@@ -206,10 +206,10 @@ test("Copilot orphan, cyclic and conflicting links never become root work", () =
       (r) =>
         r.role === "subagent" &&
         r.depth === undefined &&
-        r.copilot?.lineageCoverage === "unknown"
+        r.evidence?.lineage === "unknown"
     )
   );
-  assert.ok(result.rows.every((r) => r.copilot?.tokenCoverage === "complete"));
+  assert.ok(result.rows.every((r) => r.evidence?.tokens === "complete"));
 });
 
 test("Copilot bounded storage failures avoid reads and never enumerate sessions", () => {
@@ -295,9 +295,9 @@ test("Copilot live copies and root spawning tasks preserve mixed configuration",
       ["other/model", "max", 1],
     ]
   );
-  assert.equal(result.rows[0]?.copilot?.billing.coverage, "complete");
-  assert.equal(result.rows[1]?.copilot?.billing.coverage, "unknown");
-  assert.equal(result.rows[1]?.copilot?.billing.totalNanoAiu, undefined);
+  assert.equal(result.rows[0]?.evidence?.billing.coverage, "complete");
+  assert.equal(result.rows[1]?.evidence?.billing.coverage, "unknown");
+  assert.equal(result.rows[1]?.evidence?.billing.totalNanoAiu, undefined);
   assert.equal(result.notes, undefined);
 });
 
@@ -390,8 +390,8 @@ test("Copilot conflicting accounting identities for one source receipt remain un
     assert.equal(result.rows.length, 1, name);
     assert.equal(result.rows[0]?.input, 100, name);
     assert.equal(result.rows[0]?.output, 30, name);
-    assert.equal(result.rows[0]?.copilot?.tokenCoverage, "partial", name);
-    assert.equal(result.rows[0]?.copilot?.billing.coverage, "partial", name);
+    assert.equal(result.rows[0]?.evidence?.tokens, "partial", name);
+    assert.equal(result.rows[0]?.evidence?.billing.coverage, "partial", name);
     assert.notEqual(
       result.notes?.host?.["unverified candidates"] ?? 0,
       0,
@@ -427,8 +427,7 @@ test("Copilot malformed envelope actors retain unnamed partial subagent usage", 
   assert.ok(
     unnamed.every(
       (row) =>
-        row.copilot?.actorCoverage === "unknown" &&
-        row.copilot?.lineageCoverage === "unknown"
+        row.evidence?.actor === "unknown" && row.evidence?.lineage === "unknown"
     )
   );
   assert.equal(result.notes?.subagent?.["unverified candidates"], 2);
@@ -450,8 +449,8 @@ test("Copilot malformed envelope actors retain unnamed partial subagent usage", 
   assert.equal(unnamedFact.agent, undefined);
   assert.equal(unnamedFact.parent, undefined);
   assert.equal(unnamedFact.maxDepth, undefined);
-  assert.equal(unnamedFact.copilot?.actorCoverage, "partial");
-  assert.equal(unnamedFact.copilot?.lineageCoverage, "unknown");
+  assert.equal(unnamedFact.evidence?.actor, "partial");
+  assert.equal(unnamedFact.evidence?.lineage, "unknown");
   assert.doesNotMatch(JSON.stringify(facts), /424242|bad actor/u);
 });
 

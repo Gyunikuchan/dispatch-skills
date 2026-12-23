@@ -122,10 +122,11 @@ export type ResponseStage = (typeof RESPONSE_STAGES)[number];
 
 export type ResponseCoverage = (typeof RESPONSE_COVERAGES)[number];
 
-export interface CopilotEvidence {
-  tokenCoverage: ResponseCoverage;
-  lineageCoverage: ResponseCoverage;
-  actorCoverage: ResponseCoverage;
+/** What the store itself proves about a call: its tokens, its place in the agent tree, its agent, and what it billed. */
+export interface CallEvidence {
+  tokens: ResponseCoverage;
+  lineage: ResponseCoverage;
+  actor: ResponseCoverage;
   billing: {
     coverage: ResponseCoverage;
     totalNanoAiu?: number;
@@ -134,7 +135,7 @@ export interface CopilotEvidence {
   };
 }
 
-export type CopilotActor = BandedCounters & {
+export type ActorUsage = BandedCounters & {
   turns?: number;
   agent?: string;
   parent?: string;
@@ -142,7 +143,7 @@ export type CopilotActor = BandedCounters & {
   model: string;
   effort: string | null;
   depth?: number;
-  copilot: CopilotEvidence;
+  evidence: CallEvidence;
 };
 
 export interface DelegateResponse {
@@ -168,8 +169,8 @@ export type DiagnosticModelUsage = Counters & {
 
 /** Counters of one launch or session with the models they belong to. */
 export type MeasuredUsage = Counters & {
-  copilot?: CopilotEvidence;
-  actors?: CopilotActor[];
+  evidence?: CallEvidence;
+  actors?: ActorUsage[];
   actualModels?: string[];
   models?: Record<string, DiagnosticModelUsage>;
   actualEffort?: string | null;
@@ -229,7 +230,7 @@ export type ModelCall = Counters & {
   // Adapter-local identity, projected to an alias before returning facts.
   responseActor?: string;
   parentActor?: string;
-  copilot?: CopilotEvidence;
+  evidence?: CallEvidence;
   /** Its tokens count, but it is no response of its agent. A call of another context has 0 turns; a repeated record of one response has none. */
   skipResponse?: true;
   /** A call of the advisor model that the main model made inside its own turn. */
@@ -254,7 +255,7 @@ export type HostUsageRow = {
     maxDepth?: number;
     agent?: string;
     parent?: string;
-    copilot?: CopilotEvidence;
+    evidence?: CallEvidence;
     dispatchRole?: DispatchRole;
     advisor?: true;
     /** Absent when the records cannot show rebuilds. */
@@ -384,8 +385,6 @@ export interface HostUsageAdapter {
   storeRoot: (home: string, env: StoreQuery["env"]) => string;
   /** One file or database holds the whole tree, so a read of it stands also when the root made no call. */
   treeStore?: true;
-  /** A delegate read with rows keeps its usage when transcript coverage is partial. */
-  acceptPartial?: true;
   read: (query: StoreQuery, fs: HostUsageFs) => StoreRead;
 }
 
@@ -441,16 +440,16 @@ export const splitUsageKey = (key: string) => {
     : { model: key.slice(0, at), effort: key.slice(at + 1) };
 };
 
-export const mergeCopilot: (
-  parts: readonly (CopilotEvidence | undefined)[]
-) => CopilotEvidence | undefined = (parts): CopilotEvidence | undefined => {
+/** The evidence of a group; without a label for its agent, the group proves neither one agent nor its place. */
+export const mergeEvidence = (
+  parts: readonly (CallEvidence | undefined)[],
+  labelled: boolean
+): CallEvidence | undefined => {
   if (!parts.some(Boolean)) {
     return undefined;
   }
 
-  const coverage = (
-    key: "tokenCoverage" | "lineageCoverage" | "actorCoverage"
-  ) => {
+  const coverage = (key: "tokens" | "lineage" | "actor") => {
     if (parts.every((part) => part?.[key] === "complete")) {
       return "complete";
     }
@@ -497,9 +496,9 @@ export const mergeCopilot: (
   };
 
   return {
-    tokenCoverage: coverage("tokenCoverage"),
-    lineageCoverage: coverage("lineageCoverage"),
-    actorCoverage: coverage("actorCoverage"),
+    tokens: coverage("tokens"),
+    lineage: labelled ? coverage("lineage") : "unknown",
+    actor: labelled ? coverage("actor") : "partial",
     billing: {
       coverage: billingCoverage(),
       ...(measured.length &&

@@ -110,7 +110,7 @@ test("Copilot actor projections retain model-cap subtotals without exposing drop
   const other = usageOf(result)?.actors?.find((a) => a.model === "other");
   assert.equal(other?.input, 20);
   assert.equal(other?.effort, null);
-  assert.equal(other?.copilot.billing.totalNanoAiu, 20);
+  assert.equal(other?.evidence.billing.totalNanoAiu, 20);
 });
 
 const cacheMessage = (

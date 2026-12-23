@@ -20,7 +20,7 @@ import type { DispatchRole, LaunchScope } from "./dispatch-role.ts";
 import { MAX_TOTAL_BYTES, phaseAt, readErrorReason, stageAt } from "./read.ts";
 import {
   activitySum,
-  mergeCopilot,
+  mergeEvidence,
   HOST_ROLES,
   MAX_RESPONSE_AGENTS,
   splitUsageKey,
@@ -227,15 +227,19 @@ const foldHostRows = (
         ? activitySum(active, "toolTurns")
         : undefined;
 
-      const labelled =
-        !inputs.some((r) => r.copilot) || group.agent !== undefined;
+      const evidence = mergeEvidence(
+        inputs.map((r) => r.evidence),
+        group.agent !== undefined
+      );
+
+      const labelled = !evidence || group.agent !== undefined;
 
       const precise = inputs.every((r) => r.depth !== undefined) && labelled;
 
       let maxDepth: number | undefined;
 
       if (
-        (roleComplete || inputs.every((r) => r.copilot)) &&
+        (roleComplete || inputs.every((r) => r.evidence)) &&
         precise &&
         group.role === "subagent"
       ) {
@@ -244,13 +248,6 @@ const foldHostRows = (
         for (const input of inputs) {
           maxDepth = Math.max(maxDepth, input.depth ?? 0);
         }
-      }
-
-      const copilot = mergeCopilot(inputs.map((r) => r.copilot));
-
-      if (copilot !== undefined && group.agent === undefined) {
-        copilot.actorCoverage = "partial";
-        copilot.lineageCoverage = "unknown";
       }
 
       const parents = new Set(
@@ -273,7 +270,7 @@ const foldHostRows = (
         ...(group.agent !== undefined && { agent: group.agent }),
         ...(group.advisor && { advisor: true as const }),
         ...(parent !== undefined && group.agent !== undefined && { parent }),
-        ...(copilot !== undefined && { copilot }),
+        ...(evidence && { evidence }),
         ...(!(group.phase === undefined) && { phase: group.phase }),
         role: group.role,
         ...(group.role === "subagent" && {

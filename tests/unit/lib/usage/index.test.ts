@@ -83,8 +83,8 @@ test("Copilot host folding preserves bounded actors and unknown effort", () => {
   );
 
   assert.equal(overflow.input, 30);
-  assert.equal(overflow.copilot?.billing.totalNanoAiu, 300);
-  assert.equal(overflow.copilot?.actorCoverage, "partial");
+  assert.equal(overflow.evidence?.billing.totalNanoAiu, 300);
+  assert.equal(overflow.evidence?.actor, "partial");
   assert.ok(
     result.rows.every((r) => r.effort === null && r.maxDepth === undefined)
   );

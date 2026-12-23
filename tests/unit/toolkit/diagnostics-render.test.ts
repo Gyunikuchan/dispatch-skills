@@ -317,10 +317,10 @@ test("Copilot reports separate billing coverage from USD estimates", () => {
           usage: {
             input: 70,
             output: 40,
-            copilot: {
-              tokenCoverage: "complete",
-              lineageCoverage: "unknown",
-              actorCoverage: "complete",
+            evidence: {
+              tokens: "complete",
+              lineage: "unknown",
+              actor: "complete",
               billing: {
                 coverage: "partial",
                 totalNanoAiu: 200,
@@ -352,9 +352,9 @@ test("Copilot reports separate billing coverage from USD estimates", () => {
 
 test("renders copilot actor stages", () => {
   const evidence = {
-    tokenCoverage: "complete",
-    lineageCoverage: "complete",
-    actorCoverage: "complete",
+    tokens: "complete",
+    lineage: "complete",
+    actor: "complete",
     billing: { coverage: "complete", totalNanoAiu: 5 },
   } as const;
 
@@ -374,7 +374,7 @@ test("renders copilot actor stages", () => {
           usage: {
             input: 11,
             output: 6,
-            copilot: evidence,
+            evidence,
             actors: [
               {
                 role: "delegate",
@@ -382,7 +382,7 @@ test("renders copilot actor stages", () => {
                 model: "m",
                 effort: "high",
                 depth: 1,
-                copilot: evidence,
+                evidence,
                 input: 10,
                 output: 5,
               },
@@ -393,7 +393,7 @@ test("renders copilot actor stages", () => {
                 model: "m2",
                 effort: null,
                 depth: 2,
-                copilot: evidence,
+                evidence,
                 input: 1,
                 output: 1,
               },
@@ -404,7 +404,7 @@ test("renders copilot actor stages", () => {
     },
   ]);
 
-  const details = report.slice(report.indexOf("Copilot accounting evidence"));
+  const details = report.slice(report.indexOf("Accounting evidence"));
 
   assert.deepEqual(
     details

@@ -172,10 +172,10 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
                 input: 10,
                 output: 2,
                 provenance: "session",
-                copilot: {
-                  tokenCoverage: "complete",
-                  lineageCoverage: "unknown",
-                  actorCoverage: "complete",
+                evidence: {
+                  tokens: "complete",
+                  lineage: "unknown",
+                  actor: "complete",
                   billing: {
                     coverage: "partial",
                     totalNanoAiu: 50,
@@ -219,7 +219,7 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
 
         assert.equal(facts.invocations[0]?.configuredEffort, "high");
         assert.equal(
-          facts.invocations[0]?.usage?.copilot?.billing.totalNanoAiu,
+          facts.invocations[0]?.usage?.evidence?.billing.totalNanoAiu,
           50
         );
       } else {
@@ -4848,10 +4848,10 @@ test("H4 skips a platform whose invocations are all priced at zero cost", () => 
     "split with one unpriced model"
   );
 
-  const copilot = {
-    tokenCoverage: "complete",
-    lineageCoverage: "complete",
-    actorCoverage: "complete",
+  const evidence = {
+    tokens: "complete",
+    lineage: "complete",
+    actor: "complete",
     billing: { coverage: "complete", totalNanoAiu: 5 },
   } as const;
 
@@ -4860,12 +4860,12 @@ test("H4 skips a platform whose invocations are all priced at zero cost", () => 
     role: "delegate" as const,
     model,
     effort: "high",
-    copilot,
+    evidence,
   });
 
   const actorsUsage = (second: string): Usage => ({
     ...lowCache,
-    copilot,
+    evidence,
     actors: [actor("free"), actor(second)],
   });
 

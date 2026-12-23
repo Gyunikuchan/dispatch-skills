@@ -33,7 +33,8 @@ import {
 import type {
   CacheRebuilds,
   Bands,
-  CopilotActor,
+  ActorUsage,
+  CallEvidence,
   Counters,
   HostResponseAggregate,
   HostUsageFacts,
@@ -243,7 +244,7 @@ const billingCoverageOf = (
   return totalNanoAiu === undefined ? "unknown" : "partial";
 };
 
-const copilotDetails = (value: JsonObject, raw: JsonObject) => {
+const evidenceDetails = (value: JsonObject, raw: JsonObject) => {
   const statuses = list(raw["statuses"])
     .flatMap((v) => {
       const status = token(v);
@@ -262,9 +263,9 @@ const copilotDetails = (value: JsonObject, raw: JsonObject) => {
   const billingCoverage = responseCoverage(raw["coverage"]);
 
   return {
-    tokenCoverage: responseCoverage(value["tokenCoverage"]),
-    lineageCoverage: responseCoverage(value["lineageCoverage"]),
-    actorCoverage: responseCoverage(value["actorCoverage"]),
+    tokens: responseCoverage(value["tokens"]),
+    lineage: responseCoverage(value["lineage"]),
+    actor: responseCoverage(value["actor"]),
     billing: {
       coverage: billingCoverageOf(
         billingCoverage,
@@ -279,9 +280,9 @@ const copilotDetails = (value: JsonObject, raw: JsonObject) => {
   };
 };
 
-const copilotOf = (value: unknown) =>
+const evidenceOf = (value: unknown) =>
   record(value) && record(value["billing"])
-    ? copilotDetails(value, value["billing"])
+    ? evidenceDetails(value, value["billing"])
     : undefined;
 
 const count = (v: unknown) => (safeCount(v) ? v : undefined);
@@ -444,16 +445,16 @@ export const mergeModelUsage = (a: ModelUsage, b: ModelUsage) => {
   return merged;
 };
 
-const collectCopilotActors = (
+const collectActors = (
   raw: unknown,
-  copilot: ReturnType<typeof copilotOf>,
+  evidence: CallEvidence | undefined,
   base: Counters
-): CopilotActor[] | undefined => {
-  if (copilot === undefined || !Array.isArray(raw)) {
+): ActorUsage[] | undefined => {
+  if (evidence === undefined || !Array.isArray(raw)) {
     return undefined;
   }
 
-  const actors: CopilotActor[] = [];
+  const actors: ActorUsage[] = [];
 
   for (const actor of raw) {
     if (!record(actor)) {
@@ -461,7 +462,7 @@ const collectCopilotActors = (
     }
 
     const actorCounters = counters(actor);
-    const evidence = copilotOf(actor["copilot"]);
+    const actorEvidence = evidenceOf(actor["evidence"]);
 
     const role = (["delegate", "subagent"] as const).find(
       (candidate) =>
@@ -469,7 +470,7 @@ const collectCopilotActors = (
         (typeof actor["role"] === "string" ? actor["role"] : undefined)
     );
 
-    if (!actorCounters || !evidence || !role) {
+    if (!actorCounters || !actorEvidence || !role) {
       continue;
     }
 
@@ -480,7 +481,7 @@ const collectCopilotActors = (
       role,
       model: modelName(actor["model"]) ?? DASH,
       effort: token(actor["effort"]) ?? null,
-      copilot: evidence,
+      evidence: actorEvidence,
       ...opt("agent", agent),
       ...opt(
         "parent",
@@ -488,7 +489,7 @@ const collectCopilotActors = (
       ),
       ...opt(
         "depth",
-        agent !== undefined && evidence.lineageCoverage === "complete"
+        agent !== undefined && actorEvidence.lineage === "complete"
           ? count(actor["depth"])
           : undefined
       ),
@@ -555,13 +556,13 @@ const usageDetails = (v: JsonObject, base: ModelUsage) => {
     }),
   };
 
-  const copilot = copilotOf(v["copilot"]);
+  const evidence = evidenceOf(v["evidence"]);
 
-  if (copilot) {
-    out.copilot = copilot;
+  if (evidence) {
+    out.evidence = evidence;
   }
 
-  const actors = collectCopilotActors(v["actors"], copilot, base);
+  const actors = collectActors(v["actors"], evidence, base);
 
   if (actors !== undefined) {
     out.actors = actors;
@@ -1184,7 +1185,7 @@ const hostUsageDetails = (value: JsonObject) => {
         role,
         model: modelName(v["model"]) ?? DASH,
         effort: token(v["effort"]) ?? null,
-        ...opt("copilot", copilotOf(v["copilot"])),
+        ...opt("evidence", evidenceOf(v["evidence"])),
         ...opt("agent", responseAgent(v["agent"])),
         ...(v["advisor"] === true && { advisor: true as const }),
         ...opt("parent", responseAgent(v["parent"])),

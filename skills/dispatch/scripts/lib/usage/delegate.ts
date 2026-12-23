@@ -1,6 +1,6 @@
 import { hasText } from "../json.ts";
 import { validSessionId } from "../session.ts";
-import { readSessionTree, USAGE_ADAPTERS } from "./adapters.ts";
+import { readSessionTree } from "./adapters.ts";
 import { boundModels, foldRows, OTHER_KEY } from "./bands.ts";
 import { baseCounters } from "./read.ts";
 import type {
@@ -17,7 +17,7 @@ import type {
 } from "./rows.ts";
 import {
   ACTIVITY_KEYS,
-  mergeCopilot,
+  mergeEvidence,
   MAX_RESPONSE_AGENTS,
   tallyRow,
   toolTally,
@@ -30,7 +30,7 @@ import {
 const delegateRole = (role: HostRole): DelegateResponse["role"] =>
   role === "host" ? "delegate" : role;
 
-const copilotActors = (
+const actorUsages = (
   rows: readonly ModelCall[],
   models: Record<string, DiagnosticModelUsage>
 ) => {
@@ -62,19 +62,18 @@ const copilotActors = (
 
   return [...groups.values()].flatMap((group) => {
     const [r] = group;
-    const copilot = mergeCopilot(group.map((row) => row.copilot));
+    const agent = aliases.get(r?.responseActor ?? "");
 
-    if (!r || !copilot) {
+    const evidence = mergeEvidence(
+      group.map((row) => row.evidence),
+      agent !== undefined
+    );
+
+    if (!r || !evidence) {
       return [];
     }
 
-    const agent = aliases.get(r.responseActor ?? "");
     const parent = aliases.get(r.parentActor ?? "");
-
-    if (agent === undefined) {
-      copilot.actorCoverage = "partial";
-      copilot.lineageCoverage = "unknown";
-    }
 
     const folded = foldRows(group);
     const { total } = folded;
@@ -90,7 +89,7 @@ const copilotActors = (
       ...(agent !== undefined && { agent }),
       ...(agent !== undefined && parent !== undefined && { parent }),
       ...(agent !== undefined && r.depth !== undefined && { depth: r.depth }),
-      copilot,
+      evidence,
     };
   });
 };
@@ -279,7 +278,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
 
   const invalidCounters = !incomplete && rows.some((r) => !baseCounters(r));
 
-  const evidence: Pick<
+  const attributed: Pick<
     SessionRead,
     "responses" | "agentsDropped" | "generations"
   > = {
@@ -291,28 +290,26 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
     ...(result.generations && { generations: result.generations }),
   };
 
-  if (
-    incomplete &&
-    (USAGE_ADAPTERS[query.platform].acceptPartial !== true || !rows.length)
-  ) {
-    return { complete: false, ...evidence };
+  // Rows with evidence state their own coverage, so a partial read still counts.
+  if (incomplete && !rows.some((r) => r.evidence)) {
+    return { complete: false, ...attributed };
   }
 
   if (invalidCounters) {
-    return { complete: false, invalidCounters: true, ...evidence };
+    return { complete: false, invalidCounters: true, ...attributed };
   }
 
   const gap: Pick<SessionRead, "unrecordedSteps"> =
     unrecorded && !incomplete ? { unrecordedSteps: true } : {};
 
   if (gap.unrecordedSteps === true && rows.length === 0) {
-    return { complete: false, ...gap, ...evidence };
+    return { complete: false, ...gap, ...attributed };
   }
 
   const folded = foldRows(rows);
 
   if (!baseCounters(folded.total)) {
-    return { complete: false, invalidCounters: true, ...evidence };
+    return { complete: false, invalidCounters: true, ...attributed };
   }
 
   const actualModels: string[] = [];
@@ -360,12 +357,15 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
     }
   }
 
-  const copilot = mergeCopilot(rows.map((r) => r.copilot));
+  const evidence = mergeEvidence(
+    rows.map((r) => r.evidence),
+    true
+  );
 
   return {
     complete: !incomplete && !unrecorded,
     ...gap,
-    ...evidence,
+    ...attributed,
     usage: {
       ...folded.total,
       ...activity,
@@ -374,7 +374,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
         actualModels: actualModels.slice(0, 8),
       }),
       actualEffort,
-      ...(copilot && { copilot, actors: copilotActors(rows, models) }),
+      ...(evidence && { evidence, actors: actorUsages(rows, models) }),
       ...(!(folded.reasoningInOutput === undefined) && {
         reasoningInOutput: folded.reasoningInOutput,
       }),

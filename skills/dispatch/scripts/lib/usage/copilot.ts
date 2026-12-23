@@ -13,7 +13,7 @@ import {
 import type { Row } from "./read.ts";
 import { BASE_OPTIONAL_COUNTER_KEYS } from "./rows.ts";
 import type {
-  CopilotEvidence,
+  CallEvidence,
   HostNotes,
   HostRole,
   HostUsageAdapter,
@@ -443,7 +443,7 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       return "unknown";
     };
 
-    const billing: CopilotEvidence["billing"] = {
+    const billing: CallEvidence["billing"] = {
       coverage: billingCoverage(),
       ...(measured && { totalNanoAiu: nano }),
       ...(status !== undefined && status !== "" && { statuses: [status] }),
@@ -464,22 +464,22 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       turns: 1,
       ...responseActorFor(actor, receipt.actorSupplied, query.sessionId),
       ...(hasText(graph.parent) && { parentActor: graph.parent }),
-      copilot: {
-        tokenCoverage: model === "" ? "partial" : "complete",
-        lineageCoverage: graph.depth === undefined ? "unknown" : "complete",
-        actorCoverage:
+      evidence: {
+        tokens: model === "" ? "partial" : "complete",
+        lineage: graph.depth === undefined ? "unknown" : "complete",
+        actor:
           receipt.actorSupplied && !hasText(actor) ? "unknown" : "complete",
         billing,
       },
     });
   }
 
-  for (const { copilot: evidence, role } of calls) {
+  for (const { evidence, role } of calls) {
     if (
       evidence &&
       (notes[role]?.["unparsed lines"] !== undefined || tokenLimited.has(role))
     ) {
-      evidence.tokenCoverage = "partial";
+      evidence.tokens = "partial";
 
       if (evidence.billing.coverage === "complete") {
         evidence.billing.coverage = "partial";
@@ -533,6 +533,5 @@ const TOTAL_KEYS = ["input", "output", ...BASE_OPTIONAL_COUNTER_KEYS] as const;
 export const copilot: HostUsageAdapter = {
   storeRoot: copilotStoreRoot,
   treeStore: true,
-  acceptPartial: true,
   read: readCopilotStore,
 };

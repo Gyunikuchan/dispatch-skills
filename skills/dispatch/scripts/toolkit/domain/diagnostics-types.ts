@@ -7,8 +7,8 @@ import type {
 } from "../../lib/usage/dispatch-role.ts";
 import { MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
 import type {
-  CopilotActor,
-  CopilotEvidence,
+  ActorUsage,
+  CallEvidence,
   CoverageReason,
   DelegateResponse,
   DiagnosticModelUsage,
@@ -68,8 +68,8 @@ export type ModelUsage = DiagnosticModelUsage;
 
 /** `input` is canonical uncached input; `models` holds per-model counters, with `<model>#<effort>` keys when effort varies. */
 export type Usage = ModelUsage & {
-  copilot?: CopilotEvidence;
-  actors?: CopilotActor[];
+  evidence?: CallEvidence;
+  actors?: ActorUsage[];
   models?: Record<string, ModelUsage>;
   reasoningInOutput?: boolean;
 };
@@ -98,7 +98,7 @@ export const reviewKey = (subject: string) => `review-${subject}`;
 export const delegateAgentId = (child: boolean, hash: string) =>
   `${child ? DELEGATE_CHILD_PREFIX : "delegate-"}${hash}`;
 
-/** Whether a value is a Copilot actor alias (`actor-<n>`, numbered up to `MAX_RESPONSE_AGENTS`). */
+/** Whether a value is an actor alias (`actor-<n>`, numbered up to `MAX_RESPONSE_AGENTS`). */
 export const isActorAgent = (value: string) => {
   const serial = /^actor-(?<n>[1-9]\d*)$/u.exec(value)?.groups?.["n"];
 

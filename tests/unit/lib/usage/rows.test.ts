@@ -8,20 +8,20 @@ import {
   splitUsageKey,
   tokenTotal,
   usageKey,
-  mergeCopilot,
+  mergeEvidence,
   withoutActivity,
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import type {
   ActivityKey,
-  CopilotEvidence,
+  CallEvidence,
   Counters,
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { defined } from "../../../helpers/guards.ts";
 
-const evidence = (multiplier: number): CopilotEvidence => ({
-  tokenCoverage: "complete",
-  lineageCoverage: "complete",
-  actorCoverage: "complete",
+const evidence = (multiplier: number): CallEvidence => ({
+  tokens: "complete",
+  lineage: "complete",
+  actor: "complete",
   billing: {
     coverage: "complete",
     totalNanoAiu: 10,
@@ -32,23 +32,29 @@ const evidence = (multiplier: number): CopilotEvidence => ({
 
 test("Copilot billing folds retain partial subtotals without complete missing or capped evidence", () => {
   const missing = defined(
-    mergeCopilot([
-      evidence(1),
-      {
-        ...evidence(2),
-        lineageCoverage: "unknown",
-        billing: { coverage: "unknown" },
-      },
-    ])
+    mergeEvidence(
+      [
+        evidence(1),
+        {
+          ...evidence(2),
+          lineage: "unknown",
+          billing: { coverage: "unknown" },
+        },
+      ],
+      true
+    )
   );
 
   assert.equal(missing.billing.totalNanoAiu, 10);
   assert.equal(missing.billing.coverage, "partial");
-  assert.equal(missing.lineageCoverage, "partial");
-  assert.equal(missing.tokenCoverage, "complete");
+  assert.equal(missing.lineage, "partial");
+  assert.equal(missing.tokens, "complete");
 
   const capped = defined(
-    mergeCopilot(Array.from({ length: 9 }, (_, i) => evidence(i)))
+    mergeEvidence(
+      Array.from({ length: 9 }, (_, i) => evidence(i)),
+      true
+    )
   );
 
   assert.equal(capped.billing.totalNanoAiu, 90);
