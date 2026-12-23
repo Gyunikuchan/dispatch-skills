@@ -45,6 +45,7 @@ import {
   claimsName,
   cycleFiles,
   cycleRel as cycleRelOf,
+  parseCycle,
   reportName,
   VERIFICATION_DIR,
 } from "./verification-layout.ts";
@@ -104,11 +105,11 @@ const nextRun = (dir: string) => {
 
 // SECTION: Cycle value and brief record
 
-/** The cycle number a verifier works in; the value names a directory, so only a plain decimal passes. */
-const parseCycle = (value: string) => {
-  const cycle = Number(value);
+/** The cycle number a verifier works in. */
+const requireCycle = (value: string) => {
+  const cycle = parseCycle(value);
 
-  if (!/^[1-9][0-9]*$/u.test(value) || !Number.isSafeInteger(cycle)) {
+  if (cycle === undefined) {
     throw new ToolError(
       1,
       "invalid-input",
@@ -406,7 +407,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
 
   const fold = foldLedger(ctx.session);
   const values = verifierValues(given, verifierDefaults(ctx, fold));
-  const cycle = parseCycle(values.cycle);
+  const cycle = requireCycle(values.cycle);
   const evidenceDir = path.join(ctx.session, VERIFICATION_DIR);
   const cycleDir = path.join(evidenceDir, values.cycle);
   const cycleRel = cycleRelOf(values.cycle);

@@ -8,6 +8,25 @@ export const VERIFICATION_DIR = "verification";
 export const cycleRel = (cycle: number | string) =>
   `${VERIFICATION_DIR}/${cycle}`;
 
+const POSITIVE = "[1-9][0-9]*";
+const CYCLE = new RegExp(`^${POSITIVE}$`, "u");
+
+const CYCLE_PATH = new RegExp(
+  `(?:^|/)${VERIFICATION_DIR}/(?<cycle>${POSITIVE})/`,
+  "u"
+);
+
+/** The cycle number that `text` writes; it names a directory, so only a plain decimal passes. */
+export const parseCycle = (text: string) => {
+  const cycle = Number(text);
+
+  return CYCLE.test(text) && Number.isSafeInteger(cycle) ? cycle : undefined;
+};
+
+/** The cycle whose directory holds the session-relative path `file`. */
+export const cycleOfPath = (file: string) =>
+  parseCycle(CYCLE_PATH.exec(file)?.groups?.["cycle"] ?? "");
+
 /** The file of each kind in a cycle directory: run 1 has no suffix, a continuation `-<k>` with `k` from 2. */
 const RUN_FILE = {
   claims: /^claims(?:-(?<run>[2-9]|[1-9]\d+))?\.json$/u,
