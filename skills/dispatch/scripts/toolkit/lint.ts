@@ -20,7 +20,7 @@ import {
 import { partitionFindings } from "./domain/document-lint.ts";
 import type { LintDefect } from "./domain/document-lint.ts";
 import { parentPin, parsePlan } from "./domain/plan-parse.ts";
-import { lint as lintDefect } from "./domain/plan-schema.ts";
+import { advisoryLint, lint } from "./domain/plan-schema.ts";
 import { syncTaskMapTitles } from "./domain/plan-task-map.ts";
 import {
   outsideIncrementFindings,
@@ -50,7 +50,6 @@ interface Governing {
   path: string;
   /** Null when the file is missing or unreadable. */
   text: string | null;
-  /** Named by the binding, which fails closed; a `Parent:` pin only warns. */
   bound: boolean;
 }
 
@@ -76,21 +75,13 @@ const governingFile = (
       };
 };
 
-/** A finding about an unusable governing file, which a pin only warns of. */
-const unusable = (
-  { bound }: Governing,
-  code: Parameters<typeof lintDefect>[0],
-  message: string
-): LintDefect => {
-  const finding = lintDefect(code, null, message);
-
-  return bound ? finding : { ...finding, severity: "warning" };
-};
+/** A bound governing file that cannot serve fails closed; a pinned one only warns. */
+const governingLint = ({ bound }: Governing) => (bound ? lint : advisoryLint);
 
 const unreadable = (governing: Governing) =>
-  unusable(
-    governing,
+  governingLint(governing)(
     "governing-missing",
+    null,
     governing.bound
       ? `Bound governing ${governing.kind} ${governing.path} is missing or unreadable.`
       : `Pinned governing ${governing.kind} ${governing.path} cannot be read; requirement traceability is unchecked.`
@@ -114,9 +105,9 @@ const requirementFindings = (
   return parsed.ok
     ? check(parsed.spec.reqIds)
     : [
-        unusable(
-          spec,
+        governingLint(spec)(
           "governing-missing",
+          null,
           `Governing spec ${spec.path} has blocking defects; requirement traceability is unchecked.`
         ),
       ];
@@ -133,7 +124,7 @@ const incrementPlanFindings = (
     return [
       design.bound
         ? unreadable(design)
-        : lintDefect(
+        : lint(
             "outside-increment",
             null,
             `Pinned design increment ${id} in ${design.path} cannot be read; plan paths are unchecked.`
@@ -151,9 +142,9 @@ const incrementPlanFindings = (
 
   if (increment === undefined) {
     return [
-      unusable(
-        design,
+      governingLint(design)(
         "design-traceability",
+        null,
         `Governing design ${design.path} ${resolved.problem}; traceability is unchecked.`
       ),
       ...outside,
@@ -164,7 +155,7 @@ const incrementPlanFindings = (
     ...(increment.requirements.length
       ? validateSpecTraceability(plan, increment.requirements)
       : [
-          lintDefect(
+          lint(
             "scoped-requirement-missing",
             null,
             `Increment ${id} has no REQ in ${design.path} ## Approach or its Scope line; traceability cannot pass vacuously.`
@@ -202,9 +193,9 @@ const planFindings = (
     // NOTE: a warning, not a defect: spec-only pins stay legal for bound designs.
     ...(design && design.text !== null
       ? [
-          unusable(
-            { ...design, bound: false },
+          advisoryLint(
             "design-traceability",
+            null,
             "Bound design plans should pin an increment ID in `Parent:` (for example `design.md · I01`); design traceability is unchecked."
           ),
         ]
