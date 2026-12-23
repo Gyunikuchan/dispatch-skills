@@ -109,13 +109,13 @@ test("a link is required unless its step row, sentence, clause or declared phras
   // A step row decides over the prose around the table.
   assert.deepEqual(
     required(
-      `[one](one.md) and, when needed, [two](two.md).\n\n## Step reads\n\n| Step | Reads |\n| --- | --- |\n| Spec, only when absent | [one](one.md) |\n| Review | [two](two.md) |\n`
+      `[one](one.md) and, when needed, [two](two.md).\n\n## Step reads\n\n| Step | Reads |\n| --- | --- |\n| Setup, only when new | [one](one.md) |\n| Review | [two](two.md) |\n`
     ),
     ["two.md"]
   );
 
-  const phrase = "The [brief](one.md) classifies approvals.";
+  const phrase = "A [chart](one.md) sorts risks.";
   assert.deepEqual(required(phrase), ["one.md"]);
-  assert.deepEqual(required(phrase, { "one.md": "approvals" }), []);
-  assert.deepEqual(required(phrase, { "one.md": "waivers" }), ["one.md"]);
+  assert.deepEqual(required(phrase, { "one.md": "sorts risks" }), []);
+  assert.deepEqual(required(phrase, { "one.md": "sorts costs" }), ["one.md"]);
 });
