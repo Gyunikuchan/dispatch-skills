@@ -481,22 +481,19 @@ test("tool calls take the orchestrator from the recorded host and ignore env pla
     };
 
     setHost("copilot");
-    await call({ ...base, env: { CLAUDECODE: "1", COPILOT_MODEL: "gpt-5" } });
-    assert.deepEqual(seen.pop(), { platform: "copilot", model: "gpt-5" });
+    await call({ ...base, env: { CLAUDECODE: "1" } });
+    assert.deepEqual(seen.pop(), { platform: "copilot" });
 
     // A recorded host replaces an injected orchestrator without mutating the caller's deps.
     const injected = {
       ...base,
-      orchestrator: { platform: "claude" as const, model: null },
+      orchestrator: { platform: "claude" as const },
       env: {},
     };
 
     await call(injected);
-    assert.deepEqual(seen.pop(), { platform: "copilot", model: null });
-    assert.deepEqual(injected.orchestrator, {
-      platform: "claude",
-      model: null,
-    });
+    assert.deepEqual(seen.pop(), { platform: "copilot" });
+    assert.deepEqual(injected.orchestrator, { platform: "claude" });
 
     // Absent or invalid stored hosts mean no host; env platform markers never fill it in.
     for (const host of [undefined, "github-copilot", 3]) {
@@ -507,7 +504,7 @@ test("tool calls take the orchestrator from the recorded host and ignore env pla
     }
 
     await call({ ...injected, env: { CLAUDECODE: "1" } });
-    assert.deepEqual(seen.pop(), { platform: "claude", model: null });
+    assert.deepEqual(seen.pop(), { platform: "claude" });
 
     // The real process wiring starts without a host.
     assert.equal(nodeDeps().orchestrator, null);

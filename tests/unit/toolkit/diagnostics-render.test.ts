@@ -964,7 +964,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       const config = path.join(skill, "config.local.jsonc");
       f.deps.skillRoot = skill;
       patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
-      f.deps.orchestrator = { platform: "claude", model: null };
+      f.deps.orchestrator = { platform: "claude" };
       f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
       f.deps.clock = () => 2000;
 
@@ -1073,7 +1073,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
     try {
       patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
       f.deps.clock = () => 2000;
-      f.deps.orchestrator = { platform: "claude", model: null };
+      f.deps.orchestrator = { platform: "claude" };
       f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
 
       const line = Buffer.from(
@@ -1988,7 +1988,7 @@ test("round workload render reads each host session once and flags over-budget t
         .digest("hex")
         .slice(0, 16);
 
-      f.deps.orchestrator = { platform: "claude", model: null };
+      f.deps.orchestrator = { platform: "claude" };
       f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
       f.deps.clock = () => 4000;
 

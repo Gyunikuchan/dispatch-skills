@@ -444,8 +444,7 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
     {
       ...query,
       sessionId: hostId,
-      env: (name) =>
-        name === "ANTIGRAVITY_MODEL" ? "gemini-2.5-flash" : undefined,
+      hostModel: "gemini-2.5-flash",
     },
     fsMissingDb
   );
@@ -581,7 +580,7 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
     {
       ...query,
       sessionId: hostId,
-      env: (n) => (n === "ANTIGRAVITY_MODEL" ? "fallback-model" : undefined),
+      hostModel: "fallback-model",
     },
     fsMismatch
   );

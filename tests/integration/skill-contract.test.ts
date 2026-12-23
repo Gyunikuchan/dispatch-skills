@@ -1914,7 +1914,6 @@ const ALLOWED_HARNESS_COMPOUNDS = new Set([
   "platformRows",
   "platforms",
   "PLATFORMS",
-  "platformSessionId",
   "PlatformSpec",
   "PlatformUsageContext",
   "platformValues",
@@ -2625,12 +2624,6 @@ const osModuleAllowedRanges = (
     const tok = defined(tokens[i]);
 
     if (
-      tok.text === "interface" &&
-      tokens[i + 1]?.text === "Orchestrator" &&
-      tokens[i + 2]?.text === "{"
-    ) {
-      ranges.push([i + 2, findMatchingClose(tokens, i + 2)]);
-    } else if (
       tok.kind === SyntaxKind.Identifier &&
       tok.text === "orchestratorFor" &&
       tokens[i + 1]?.text === "="
@@ -2816,7 +2809,6 @@ test("OS-vs-harness identifier audit rejects OS-bound platform bindings, unliste
     {
       path: "skills/dispatch/scripts/lib/platform.ts",
       text: [
-        "export interface Orchestrator { platform: PlatformId; }",
         "export const currentOs = () => process.platform;",
         "export const orchestratorFor = (host: PlatformId) => { return { platform: host }; };",
       ].join("\n"),

@@ -170,7 +170,7 @@ test("Copilot native effort follows physical launches and saved replay", async (
     const f = sessionFixture({ memory: true });
 
     try {
-      f.deps.orchestrator = { platform: "copilot", model: null };
+      f.deps.orchestrator = { platform: "copilot" };
       const events: DiagnosticEvent[] = [];
       f.deps.diagnostics = (event) => {
         events.push(event);
@@ -230,7 +230,7 @@ test("Copilot native effort follows physical launches and saved replay", async (
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "copilot", model: null };
+    f.deps.orchestrator = { platform: "copilot" };
     f.script("claude", "logical-model", {
       status: "fail",
       cls: "auth",
@@ -303,7 +303,7 @@ test("rejected MUST validation retains logical source across direct reserve nati
     };
 
     // A native-only slot belongs to the host that runs it.
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     f.script("claude", "good", "direct");
     f.script("opencode", "good", {
       status: "fail",
@@ -601,7 +601,7 @@ test("fallbacks name each failed CLI model and the voice that took its slot", as
       detail: "Model unavailable",
     };
 
-    f.deps.orchestrator = { platform: "copilot", model: null };
+    f.deps.orchestrator = { platform: "copilot" };
     f.script("claude", "bad", missing);
     f.script("claude", "good", "fallback answer");
     f.script("agy", "bad", missing);
@@ -916,7 +916,7 @@ test("fan-out native-only roster remains available on its host", () => {
       })
     );
     f.deps.skillRoot = skillRoot;
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     f.deps.liveness = { codex: false };
     const roster = resolveSlots("plan", "medium", f.deps);
     assert.equal(roster.rounds, 2);
@@ -934,7 +934,7 @@ test("resolveSlots staffs one round for a partial code-review block and for a ze
     const skillRoot = path.join(f.root, "skill");
     fs.mkdirSync(skillRoot);
     f.deps.skillRoot = skillRoot;
-    f.deps.orchestrator = { platform: "opencode", model: null };
+    f.deps.orchestrator = { platform: "opencode" };
 
     const staffed = (level: "low" | "medium", review: PhasePolicy) => {
       fs.writeFileSync(
@@ -987,7 +987,7 @@ test("resolveSlots for delegate ignores phases and forwards model and effort ove
       })
     );
     f.deps.skillRoot = skillRoot;
-    f.deps.orchestrator = { platform: "opencode", model: null };
+    f.deps.orchestrator = { platform: "opencode" };
     assert.equal(resolveSlots("plan", "medium", f.deps).targets.length, 0);
 
     const plain = resolveSlots("delegate", "medium", f.deps);
@@ -1038,7 +1038,7 @@ test("resolveSlots applies pins and maps invalid pin errors to invalid-input", (
       })
     );
     f.deps.skillRoot = skillRoot;
-    f.deps.orchestrator = { platform: "opencode", model: null };
+    f.deps.orchestrator = { platform: "opencode" };
     f.deps.liveness = { claude: true, codex: true, agy: true };
     assert.equal(parsePinsFlag(undefined), null);
     assert.equal(
@@ -1856,7 +1856,7 @@ test("diagnostics observe validation routing and native replay without changing 
     assert.ok(
       events.some((e) => e.kind === "slot" && e.targetSlot === "opencode[0]")
     );
-    f.deps.orchestrator = { platform: "agy", model: null };
+    f.deps.orchestrator = { platform: "agy" };
     f.script("claude", "good", {
       status: "fail",
       cls: "auth",
@@ -2178,7 +2178,7 @@ test("native-first launch defers CLI work and consume replays its saved result",
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("claude", "good", "answer");
     f.script("agy", "good", "cli answer");
     const dir = path.join(f.session, "launch-order");
@@ -2249,7 +2249,7 @@ test("native-first failure on host change runs the cli cascade", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("claude", "good", "cli answer");
     const dir = path.join(f.session, "host-change");
     const slots = [slot("claude")];
@@ -2274,7 +2274,7 @@ test("native-first failure on host change runs the cli cascade", async () => {
       (pending as { replyPath: string }).replyPath,
       "valid answer"
     );
-    f.deps.orchestrator = { platform: "agy", model: null };
+    f.deps.orchestrator = { platform: "agy" };
 
     const second = await fanOut(
       {
@@ -2313,7 +2313,7 @@ test("native descriptor carries cwd model effort and guarded prompt", async () =
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("claude", "a", "answer-a");
     f.script("claude", "b", "answer-b");
     const dir = path.join(f.session, "descriptor");
@@ -2373,7 +2373,7 @@ test("stale and replayed reports are ignored without ending a later launch", asy
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("claude", "good", "cli answer");
     f.script("agy", "good", "cli answer");
     const dir = path.join(f.session, "stale");
@@ -2490,7 +2490,7 @@ test("native-only and native-first rosters skip the empty cli wave call", async 
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("claude", "good", "cli answer");
     f.script("codex", "good", "cli answer");
 
@@ -2606,7 +2606,7 @@ test("launch keeps the cli wave pending when cli work remains", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      f.deps.orchestrator = { platform: "claude", model: null };
+      f.deps.orchestrator = { platform: "claude" };
       f.script("agy", "good", "cli answer");
       const dir = path.join(f.session, "pending-wave");
       seed?.(dir, f);
@@ -2636,7 +2636,7 @@ test("launch keeps the cli wave pending when cli work remains", async () => {
 // A native voice beside a CLI slot: the CLI wave call runs while the native voice answers.
 const waveFixture = (nativeSlots: readonly RosterSlot[]) => {
   const f = sessionFixture({ memory: true });
-  f.deps.orchestrator = { platform: "claude", model: null };
+  f.deps.orchestrator = { platform: "claude" };
   f.script("agy", "good", "cli answer");
   const events: DiagnosticEvent[] = [];
 
@@ -2841,7 +2841,7 @@ test("blocked report shares one identity with a native reply and wins over the f
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("claude", "good", "cli answer");
     const dir = path.join(f.session, "blocked-identity");
     const slots = [slot("claude")];
@@ -2973,7 +2973,7 @@ test("non-host target consumes a host reserve reply under its logical slot", asy
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
     f.script("claude", "good", "reserve cli answer");
     const dir = path.join(f.session, "reserve-consume");
@@ -3057,7 +3057,7 @@ test("host change while a native reserve is pending runs the reserve cli", async
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
     f.script("claude", "good", "reserve cli answer");
     const dir = path.join(f.session, "reserve-host-change");
@@ -3078,7 +3078,7 @@ test("host change while a native reserve is pending runs the reserve cli", async
 
     const pending = first.find((outcome) => outcome.slot === "agy[0]");
     assert.ok(pending?.state === "native");
-    f.deps.orchestrator = { platform: "opencode", model: null };
+    f.deps.orchestrator = { platform: "opencode" };
     f.script("claude", "good", "reserve fallback answer");
     f.script("agy", "good", "target fallback answer");
 
@@ -3429,7 +3429,7 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("claude", "good", {
       status: "fail",
       cls: "auth",
@@ -3546,7 +3546,7 @@ test("underfill names the sandbox gap through resolveSlots and the note", () => 
       })
     );
     f.deps.skillRoot = skillRoot;
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.deps.sandboxSupported = { opencode: false };
     const roster = resolveSlots("plan", "medium", f.deps);
     assert.deepEqual(
@@ -3643,7 +3643,7 @@ test("reply quarantine failure preserves evidence or surfaces instead of silentl
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("claude", "good", "cli answer");
 
     const launch = async (dir: string) => {
@@ -3760,7 +3760,7 @@ test("wave consumes a report for a reserve substitute under a non-first target",
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
     f.script("claude", "good", "substitute cli answer");
     const dir = path.join(f.session, "wave-substitute-report");
@@ -3879,7 +3879,7 @@ test("host change while a native-only reserve is pending saves failed without a 
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     f.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
     const dir = path.join(f.session, "native-only-host-change");
 
@@ -3915,7 +3915,7 @@ test("host change while a native-only reserve is pending saves failed without a 
       { reserveUsedBy, nativeLaunched },
       { reserveUsedBy: "agy[0]", nativeLaunched: true }
     );
-    f.deps.orchestrator = { platform: "opencode", model: null };
+    f.deps.orchestrator = { platform: "opencode" };
     f.launches.length = 0;
 
     const second = await fanOut(
@@ -3948,7 +3948,7 @@ test("reported native-only reserve stays failed across retries", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     f.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
     const dir = path.join(f.session, "native-only-stays-failed");
 
@@ -4102,7 +4102,7 @@ test("consume runs independent fallback cascades concurrently", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "opencode", model: null };
+    f.deps.orchestrator = { platform: "opencode" };
     const dir = path.join(f.session, "consume-concurrent");
     const slots = [slot("claude"), slot("agy")];
     const providers = ["claude", "agy"];
@@ -4202,7 +4202,7 @@ test("last-pending-settles retry carries forward saved blocked evidence", async 
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
 
     const check = (text: string): Validation =>
       text === "BLOCKED"
@@ -4284,7 +4284,7 @@ test("a native-only slot prompt holds the safety scope and one reply file, also 
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     const dir = path.join(f.session, "native-only-wrap");
 
     const [outcome] = await fanOut(
@@ -4316,7 +4316,7 @@ test("the CLI wave rewrites a stale base prompt before its CLI voice reads it", 
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     const seen: string[] = [];
     const { delegate } = f.deps;
     f.deps.delegate = async (platform, request, mode) => {
@@ -4360,7 +4360,7 @@ test("a failed-slot retry rewrites a base prompt modified by a native-only reser
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     f.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
     const seen: string[] = [];
     const { delegate } = f.deps;
@@ -4473,7 +4473,7 @@ test("interrupted fallback with ownership resumes for its owner", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("claude", "good", {
       status: "fail",
       cls: "auth",
@@ -4570,7 +4570,7 @@ test("a saved cli fallback marker with a stale reply fails its native slot witho
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("claude", "good", "cli answer");
     f.script("agy", "good", "cli answer");
     const dir = path.join(f.session, "wave-resume");
@@ -4638,7 +4638,7 @@ test("wave runs fallback cascades alongside cli targets", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("claude", "good", "cli answer");
     f.script("agy", "good", "cli answer");
     f.script("codex", "good", "cli answer");
@@ -4765,7 +4765,7 @@ test("completed substitute does not release the reserve to a second target", asy
   const g = sessionFixture({ memory: true });
 
   try {
-    g.deps.orchestrator = { platform: "claude", model: null };
+    g.deps.orchestrator = { platform: "claude" };
     g.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
     const dir = path.join(g.session, "native-substitute-holds");
     const reserve = { ...slot("claude"), reserve: true };
@@ -4903,7 +4903,7 @@ test("host change to a native-first logical slot runs the physical cli", async (
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
     const dir = path.join(f.session, "host-to-logical");
     const reserve = { ...slot("claude"), reserve: true };
@@ -4924,7 +4924,7 @@ test("host change to a native-first logical slot runs the physical cli", async (
     const pending = first.find((outcome) => outcome.slot === "agy[0]");
     assert.ok(pending?.state === "native");
     assert.ok(pending.attempt.startsWith("claude[0]#"));
-    f.deps.orchestrator = { platform: "agy", model: null };
+    f.deps.orchestrator = { platform: "agy" };
     f.script("claude", "good", "reserve cli answer");
 
     // The launch defers the host-changed fallback instead of running it
@@ -4994,7 +4994,7 @@ test("consume keeps a host native-only reserve substitute pending", async () => 
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     const dir = path.join(f.session, "consume-native-only-route");
     fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
     fs.mkdirSync(path.join(dir, "prompts"), { recursive: true });
@@ -5088,7 +5088,7 @@ test("wave launches a newly native-first target that has no saved slot", async (
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("claude", "good", "cli answer");
     const dir = path.join(f.session, "wave-new-native-first");
     const slots = [slot("claude"), slot("agy")];
@@ -5111,7 +5111,7 @@ test("wave launches a newly native-first target that has no saved slot", async (
     // native-first with no saved slot, while the old native target falls back.
     // The new descriptor returns before the slow fallback settles; the next
     // call resumes the deferred fallback.
-    f.deps.orchestrator = { platform: "agy", model: null };
+    f.deps.orchestrator = { platform: "agy" };
 
     const waved = await fanOut(
       {
@@ -5167,7 +5167,7 @@ test("launch replays every saved outcome when the host changes past a pending re
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("agy", "good", "target answer");
     f.script("codex", "good", {
       status: "fail",
@@ -5203,7 +5203,7 @@ test("launch replays every saved outcome when the host changes past a pending re
     assert.ok(typeof attempt === "string" && attempt.startsWith("claude[0]#"));
     // The session moves to the agy host: agy turns native-first while codex
     // keeps its pending claude reserve attempt with a matching BLOCKED report.
-    f.deps.orchestrator = { platform: "agy", model: null };
+    f.deps.orchestrator = { platform: "agy" };
     const ignored: string[] = [];
 
     const second = await fanOut(
@@ -5310,7 +5310,7 @@ test("native responder keeps the launched model and effort when the roster chang
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     const dir = path.join(f.session, "launch-config-keep");
 
     const launched = [
@@ -5405,7 +5405,7 @@ test("cli wave mints a native descriptor for a host native-only reserve", async 
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     f.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
     f.script("codex", "good", "codex cli answer");
     const dir = path.join(f.session, "wave-native-only-reserve");
@@ -5478,7 +5478,7 @@ test("launch applies a matching failure report to a saved native-only attempt", 
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "agy", model: null };
+    f.deps.orchestrator = { platform: "agy" };
     // A native-only voice saved under the old host; the new host resumes with
     // a matching BLOCKED report for that attempt.
     const dir = path.join(f.session, "launch-native-only-report");
@@ -5548,7 +5548,7 @@ test("wave creates a newly eligible native-only target after a host and roster c
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("claude", "good", "claude cli answer");
     // A cli target keeps the wave pending after launch; a native-only roster
     // would already be marked done there.
@@ -5574,7 +5574,7 @@ test("wave creates a newly eligible native-only target after a host and roster c
     );
     // The session moves to a host whose native-only provider joins the roster
     // with no saved slot while the old native target is still pending.
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     const only = { ...slot("codex"), native: true };
 
     const waved = await fanOut(
@@ -5632,7 +5632,7 @@ test("consume keeps a wave-created native-only reserve pending on blocked and in
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     const dir = path.join(f.session, "consume-native-only-replies");
     fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
     fs.mkdirSync(path.join(dir, "prompts"), { recursive: true });
@@ -5723,7 +5723,7 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("claude", "good", "cli answer");
     const dir = path.join(f.session, "wave-early-report");
 
@@ -5744,7 +5744,7 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
     assert.ok(pending?.state === "native");
     // The host changes: agy becomes native-first with no saved slot while the
     // old claude attempt carries a matching BLOCKED report.
-    f.deps.orchestrator = { platform: "agy", model: null };
+    f.deps.orchestrator = { platform: "agy" };
     const ignored: string[] = [];
     const failed: string[] = [];
 
@@ -5860,7 +5860,7 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("claude", "good", "substitute cli answer");
     const dir = path.join(f.session, "wave-early-substitute");
     fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
@@ -5974,7 +5974,7 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
       0,
       "no host CLI launches for the substitute"
     );
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     const onlyDir = path.join(f.session, "wave-early-native-only");
     fs.mkdirSync(path.join(onlyDir, "slots"), { recursive: true });
     fs.mkdirSync(path.join(onlyDir, "prompts"), { recursive: true });
@@ -6068,7 +6068,7 @@ test("off-host retries keep the failed outcome without launching the wrong reser
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     f.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
     const dir = path.join(f.session, "cli-only-offhost-reserve");
 
@@ -6094,7 +6094,7 @@ test("off-host retries keep the failed outcome without launching the wrong reser
     // The round is interrupted and resumes on another host whose roster adds a
     // native-only reserve for the old host. The retry fails again: the saved
     // old-host reserve must not launch off its host.
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
 
     const reserve = {
       slot: "codex[0]",
@@ -6134,7 +6134,7 @@ test("off-host retries keep the failed outcome without launching the wrong reser
     const g = sessionFixture({ memory: true });
 
     try {
-      g.deps.orchestrator = { platform: "codex", model: null };
+      g.deps.orchestrator = { platform: "codex" };
       g.script("agy", "good", {
         status: "fail",
         cls: "auth",
@@ -6163,7 +6163,7 @@ test("off-host retries keep the failed outcome without launching the wrong reser
       const gpending = gfirst.find((outcome) => outcome.slot === "agy[0]");
       assert.ok(gpending?.state === "native");
       assert.ok(gpending.attempt.startsWith("codex[0]#"));
-      g.deps.orchestrator = { platform: "opencode", model: null };
+      g.deps.orchestrator = { platform: "opencode" };
       g.launches.length = 0;
 
       const gsecond = await fanOut(
@@ -6201,7 +6201,7 @@ test("wave early return omits a saved fallback marker and resumes it next call",
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "agy", model: null };
+    f.deps.orchestrator = { platform: "agy" };
     f.script("claude", "good", "cli answer");
     const dir = path.join(f.session, "wave-early-marker");
     fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
@@ -6305,7 +6305,7 @@ test("deferred fallback persists its marker before quarantining the reply", asyn
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("claude", "good", "cli answer");
     const dir = path.join(f.session, "defer-marker-order");
 
@@ -6327,7 +6327,7 @@ test("deferred fallback persists its marker before quarantining the reply", asyn
     fs.writeFileSync(pending.replyPath, "partial answer");
     // Crash between the two durable operations: the marker write must already
     // persist when quarantining the reply fails.
-    f.deps.orchestrator = { platform: "agy", model: null };
+    f.deps.orchestrator = { platform: "agy" };
     const realRename = fs.renameSync;
     let renames = 0;
 
@@ -6436,7 +6436,7 @@ test("a launch with no launchable native falls through to the cli wave in the sa
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("agy", "good", "cli answer");
     const dir = path.join(f.session, "launch-fallthrough");
     fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
@@ -6495,7 +6495,7 @@ test("a lowercase blocked report for a native-only reserve saves refusal without
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     f.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
     const dir = path.join(f.session, "wave-native-only-lowercase");
 
@@ -6597,7 +6597,7 @@ test("a launchable native returns before the cli wave when a saved orphan waits"
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("agy", "good", "cli answer");
     const dir = path.join(f.session, "complete-orphan-launchable");
     fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
@@ -6665,7 +6665,7 @@ test("a last-pending retry carries saved blocked evidence into the reserve descr
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
     const events: DiagnosticEvent[] = [];
     f.deps.diagnostics = (event) => {
@@ -6794,7 +6794,7 @@ test("off-host native-only reserve stops routing in cli-only and wave paths", as
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
     f.script("codex", "good", "reserve cli answer");
     const events: DiagnosticEvent[] = [];
@@ -6917,7 +6917,7 @@ test("deferred ignores wait for reconciled orphans before reaching the callback"
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("agy", "good", "cli answer");
     const dir = path.join(f.session, "complete-defer-ignored");
     fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
@@ -7099,7 +7099,7 @@ test("a launchable native returns first and defers unrelated orphans while forwa
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("agy", "good", "cli answer");
     const dir = path.join(f.session, "complete-stale-report");
 
@@ -7197,7 +7197,7 @@ test("host voice launches native for every nativeSubagentsOnly value", async () 
     const f = sessionFixture({ memory: true });
 
     try {
-      f.deps.orchestrator = { platform: "claude", model: null };
+      f.deps.orchestrator = { platform: "claude" };
       const dir = path.join(f.session, `host-native-${String(only)}`);
 
       const slotDef =
@@ -7235,7 +7235,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("copilot", "good", "reserve answer");
     const dir = path.join(f.session, "host-failure-reserve");
     const slots = [slot("claude"), { ...slot("copilot"), reserve: true }];
@@ -7355,7 +7355,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
     const f = sessionFixture({ memory: true });
 
     try {
-      f.deps.orchestrator = { platform: "codex", model: null };
+      f.deps.orchestrator = { platform: "codex" };
       f.script("copilot", "good", "reserve answer");
       const only = { ...slot("codex"), native: true };
       const reserve = { ...slot("copilot"), reserve: true };
@@ -7528,7 +7528,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
     const f = sessionFixture({ memory: true });
 
     try {
-      f.deps.orchestrator = { platform: "claude", model: null };
+      f.deps.orchestrator = { platform: "claude" };
       const dir = path.join(f.session, "host-saved-failed-retake");
       const slots = [slot("claude")];
 
@@ -7632,7 +7632,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
         first.find((outcome) => outcome.slot === "claude[0]")?.state,
         "failed"
       );
-      f.deps.orchestrator = { platform: "claude", model: null };
+      f.deps.orchestrator = { platform: "claude" };
       f.launches.length = 0;
       f.script("claude", "good", "should not run");
       f.script("agy", "good", "reserve answer");
@@ -7672,7 +7672,7 @@ test("off-host saved native attempt keeps CLI cascade", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     const dir = path.join(f.session, "offhost-keeps-cli");
     const slots = [slot("agy")];
 
@@ -7691,7 +7691,7 @@ test("off-host saved native attempt keeps CLI cascade", async () => {
 
     const pending = first.find((outcome) => outcome.slot === "agy[0]");
     assert.ok(pending?.state === "native");
-    f.deps.orchestrator = { platform: "opencode", model: null };
+    f.deps.orchestrator = { platform: "opencode" };
     f.launches.length = 0;
     f.script("agy", "good", "cli answer after host change");
 
@@ -7734,7 +7734,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
     const f = sessionFixture({ memory: true });
 
     try {
-      f.deps.orchestrator = { platform: "opencode", model: null };
+      f.deps.orchestrator = { platform: "opencode" };
       const dir = path.join(f.session, "native-only-effort");
 
       const slots = [
@@ -7772,7 +7772,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
     const f = sessionFixture({ memory: true });
 
     try {
-      f.deps.orchestrator = { platform: "opencode", model: null };
+      f.deps.orchestrator = { platform: "opencode" };
       const dir = path.join(f.session, "native-only-plain");
 
       const slots = [
@@ -7839,7 +7839,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
     const f = sessionFixture({ memory: true });
 
     try {
-      f.deps.orchestrator = { platform: "opencode", model: null };
+      f.deps.orchestrator = { platform: "opencode" };
       const dir = path.join(f.session, "native-first-value");
 
       const slots = [
@@ -7883,7 +7883,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
     const f = sessionFixture({ memory: true });
 
     try {
-      f.deps.orchestrator = { platform: "opencode", model: null };
+      f.deps.orchestrator = { platform: "opencode" };
       f.script("agy", "good", {
         status: "fail",
         cls: "auth",
@@ -7932,7 +7932,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
     const f = sessionFixture({ memory: true });
 
     try {
-      f.deps.orchestrator = { platform: "opencode", model: null };
+      f.deps.orchestrator = { platform: "opencode" };
       const dir = path.join(f.session, "native-legacy-replay");
       fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
       fs.mkdirSync(path.join(dir, "prompts"), { recursive: true });
@@ -10312,7 +10312,7 @@ test("mixed native and cli recovery replays a saved failure once across repeated
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("opencode", "good", {
       status: "fail",
       cls: "auth",
@@ -10359,7 +10359,7 @@ test("a replay marker write fault surfaces instead of granting the replay claim"
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.script("opencode", "good", {
       status: "fail",
       cls: "auth",
@@ -10603,7 +10603,7 @@ const mixedNativeOnlyRound = (
   f: ReturnType<typeof sessionFixture>,
   name: string
 ) => {
-  f.deps.orchestrator = { platform: "codex", model: null };
+  f.deps.orchestrator = { platform: "codex" };
   f.script("claude", "good", "cli answer");
 
   const dir = path.join(f.session, name);
@@ -10679,7 +10679,7 @@ test("unmixed native-only and CLI rounds keep their path", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     f.script("claude", "good", "cli answer");
 
     const nativeDir = path.join(f.session, "native-only");
@@ -10850,7 +10850,7 @@ test("a native-only-only round with a saved orphan still retries a reported fail
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
 
     const dir = path.join(f.session, "native-only-orphan");
 
@@ -11487,7 +11487,7 @@ test("a JSON blocked reply from a host native-only slot leaves the round", async
       const f = sessionFixture({ memory: true });
 
       try {
-        f.deps.orchestrator = { platform: "codex", model: null };
+        f.deps.orchestrator = { platform: "codex" };
         f.script("claude", "good", "cli answer");
         f.script("copilot", "good", "reserve answer");
         const validations: string[] = [];

@@ -1366,7 +1366,7 @@ test("comparison and report reject the same malformed host model attribution", (
     const side = measureOne(fx, { session, host: "claude" });
 
     const deps = cliDeps({
-      orchestrator: orchestratorFor("claude", () => {}),
+      orchestrator: orchestratorFor("claude"),
       clock: () => end,
       env: { ...fx.env, CLAUDE_CODE_SESSION_ID: "host-1" },
       hostUsageFs: nodeHostUsageFs,

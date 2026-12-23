@@ -258,7 +258,7 @@ test("a full-roster all-failed coverage round reuses its number and keeps every 
     assert.equal(fs.existsSync(path.join(t.dir(1), "findings.json")), false);
     assert.equal(fs.existsSync(path.join(t.dir(2), "round.json")), false);
 
-    t.f.deps.orchestrator = { platform: "claude", model: "native" };
+    t.f.deps.orchestrator = { platform: "claude" };
 
     const launched = await t.review();
 

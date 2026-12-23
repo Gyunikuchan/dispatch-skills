@@ -229,7 +229,6 @@ const collectOpencodeUsage: (
 };
 
 export const opencode: HostUsageAdapter = {
-  sessionEnv: ["OPENCODE_SESSION_ID"],
   storeRoot: opencodeDataDir,
   read: (query, fs, delegate) =>
     collectOpencodeUsage(

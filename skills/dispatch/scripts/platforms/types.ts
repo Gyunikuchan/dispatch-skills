@@ -239,14 +239,17 @@ interface SandboxSpec {
   /** Output signature meaning the sandbox did not take effect. */
   inactive: RegExp;
   supported: (env: OsEnv) => boolean;
-  /** The OS can run the sandbox but a required tool is missing; the probe reports `unavailable`, not `unsupported`. */
-  unavailable?: (env: OsEnv) => boolean;
-  /** Argv of a command that proves the sandbox starts in `cwd`, or null when it cannot (a bind source is missing). */
-  verify?: (
-    cwd: string,
-    env: OsEnv,
-    exists: (path: string) => boolean
-  ) => readonly string[] | null;
+  /** What the probe checks on an OS that can run the sandbox; a failed check reports `unavailable`, not `unsupported`. */
+  check?: {
+    toolMissing: (env: OsEnv) => boolean;
+    /** Argv of a command that proves the sandbox starts in `cwd`, or null when it cannot (a bind source is missing). */
+    argv: (
+      cwd: string,
+      env: OsEnv,
+      exists: (path: string) => boolean
+    ) => readonly string[] | null;
+    remediation: string;
+  };
 }
 
 /** One probe command's captured output. */
@@ -318,6 +321,8 @@ export interface PlatformSpec {
     failure: (
       output: ProbeOutput
     ) => "probe-error" | "unsupported-version" | "config-error" | null;
+    /** The way out of `unsupported-version`. */
+    upgrade: string;
   };
   schema?: true;
   /** Classes that advance to the next mode (spec §6.4). */

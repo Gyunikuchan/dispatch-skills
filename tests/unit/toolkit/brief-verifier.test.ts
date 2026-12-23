@@ -367,7 +367,7 @@ const configureSkill = (f: Fixture, config: JsonObject) => {
   fs.copyFileSync(path.join(source, "SKILL.md"), path.join(skill, "SKILL.md"));
   fs.writeFileSync(path.join(skill, "config.jsonc"), JSON.stringify(config));
   f.deps.skillRoot = skill;
-  f.deps.orchestrator = { platform: "codex", model: null };
+  f.deps.orchestrator = { platform: "codex" };
 };
 
 const CODING_BY_LEVEL = Object.fromEntries(

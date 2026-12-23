@@ -125,7 +125,7 @@ const nativeRound = async (f: Repo) => {
     },
     phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
   });
-  f.deps.orchestrator = { platform: "claude", model: null };
+  f.deps.orchestrator = { platform: "claude" };
   f.deps.liveness = { claude: true };
   f.deps.delegate = async () => {
     await Promise.resolve();

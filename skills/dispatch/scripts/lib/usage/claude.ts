@@ -613,7 +613,6 @@ const claudeCalls = (usage: unknown, top: Counters): ClaudeCalls => {
 };
 
 export const claudeCode: HostUsageAdapter = {
-  sessionEnv: ["CLAUDE_CODE_SESSION_ID"],
   storeRoot: claudeStoreRoot,
   read(query, fs, delegate) {
     if (!delegate) {

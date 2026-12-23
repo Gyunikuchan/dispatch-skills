@@ -1287,7 +1287,6 @@ test("verifier-lead rows fold into verification in rows and responses, and nothi
     usageFs({}),
     {
       claude: {
-        sessionEnv: ["CLAUDE_CODE_SESSION_ID"],
         read: () => ({
           rows: [
             stagedAgent("v", "implementation", 2000, "verifier-lead"),
@@ -1325,7 +1324,6 @@ test("verifier-lead rows fold into verification in rows and responses, and nothi
 // SECTION: exclusion windows, parent launch scope and advisor rows
 
 const stubAdapter = (rows: AdapterRow[]) => ({
-  sessionEnv: ["CLAUDE_CODE_SESSION_ID"],
   read: () => ({
     rows,
     response: { basis: "claude-assistant-message" as const },

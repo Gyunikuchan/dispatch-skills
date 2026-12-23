@@ -175,7 +175,7 @@ test("a native voice is no peer: the CLI voices of a mixed wave time each other"
       slot("codex"),
     ]);
 
-    h.f.deps.orchestrator = { platform: "claude", model: null };
+    h.f.deps.orchestrator = { platform: "claude" };
     await fanOut(input, h.f.deps);
     const run = fanOut(input, h.f.deps);
     await settle();

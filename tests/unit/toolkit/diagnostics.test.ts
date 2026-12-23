@@ -304,7 +304,7 @@ test("Copilot native replacement clears primary effort in persistence and saved 
     fs.mkdirSync(skill);
     writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
     f.deps.skillRoot = skill;
-    f.deps.orchestrator = { platform: "copilot", model: null };
+    f.deps.orchestrator = { platform: "copilot" };
 
     const primary = {
       ...rosterSlot("copilot[0]", "copilot", {
@@ -574,7 +574,7 @@ test("native failed slots retain captured physical settings after roster changes
       fs.mkdirSync(skill);
       writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
       f.deps.skillRoot = skill;
-      f.deps.orchestrator = { platform: "copilot", model: null };
+      f.deps.orchestrator = { platform: "copilot" };
 
       const primary = {
         ...rosterSlot("copilot[0]", "copilot", {
@@ -727,7 +727,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
     fs.mkdirSync(skill);
     writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
     invalidFixture.deps.skillRoot = skill;
-    invalidFixture.deps.orchestrator = { platform: "copilot", model: null };
+    invalidFixture.deps.orchestrator = { platform: "copilot" };
 
     const primary = {
       ...rosterSlot("copilot[0]", "copilot", {
@@ -886,7 +886,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
     fs.mkdirSync(skill);
     writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
     fallbackFixture.deps.skillRoot = skill;
-    fallbackFixture.deps.orchestrator = { platform: "copilot", model: null };
+    fallbackFixture.deps.orchestrator = { platform: "copilot" };
 
     const original = {
       ...rosterSlot("copilot[0]", "copilot", {
@@ -1321,7 +1321,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
     assert.equal(skipped?.routingOutcome, "stop");
     assert.equal(skipped?.slotState, "failed");
     f.deps.modes = () => ["cli"];
-    f.deps.orchestrator = { platform: "agy", model: null };
+    f.deps.orchestrator = { platform: "agy" };
     // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
     f.deps.delegate = async () => ({
       outcome: { status: "fail", cls: "auth", detail: "private" },
@@ -3025,7 +3025,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
       const customDeps = {
         ...f.deps,
         clock: () => 4000,
-        orchestrator: { platform: "claude" as const, model: "m" },
+        orchestrator: { platform: "claude" as const },
         env: { CLAUDE_CODE_SESSION_ID: "host-1" },
         hostUsageFs: {
           list: (dir: string) => (dir.endsWith("projects") ? ["p"] : []),
@@ -3350,7 +3350,7 @@ const claudeHostDeps = (
   return {
     ...f.deps,
     clock: () => input.clock,
-    orchestrator: { platform: "claude" as const, model: "m" },
+    orchestrator: { platform: "claude" as const },
     env: { CLAUDE_CODE_SESSION_ID: "host-1" },
     hostUsageFs: {
       list: (dir: string) => {
@@ -3391,7 +3391,7 @@ test("capture records the raw host id beside an unchanged host thread", () => {
     fs.mkdirSync(skill, { recursive: true });
     writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
     f.deps.skillRoot = skill;
-    f.deps.orchestrator = { platform: "claude", model: "m" };
+    f.deps.orchestrator = { platform: "claude" };
 
     const captureWith = (env: Record<string, string>) => {
       clearCaptures(f.session);
@@ -3783,7 +3783,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       fs.mkdirSync(skill, { recursive: true });
       writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
       f.deps.skillRoot = skill;
-      f.deps.orchestrator = { platform: "claude", model: "m" };
+      f.deps.orchestrator = { platform: "claude" };
       f.deps.env = { CLAUDE_CODE_SESSION_ID: "host-thread-1" };
       // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
       f.deps.delegate = async () => ({
@@ -6090,7 +6090,7 @@ test("a native slot takes its span from the one host subagent that names its pro
           deps: {
             ...f.deps,
             clock: () => 2000,
-            orchestrator: { platform: "claude" as const, model: "m" },
+            orchestrator: { platform: "claude" as const },
             env: {
               CLAUDE_CODE_SESSION_ID: "host-1",
               HOME: "/home",
@@ -6567,7 +6567,6 @@ test("verifier-lead usage across implementation and code review rolls up to veri
     usageFs({}),
     {
       claude: {
-        sessionEnv: ["CLAUDE_CODE_SESSION_ID"],
         read: () => ({
           rows: [
             verifierLeadRow("implementation"),
@@ -6780,7 +6779,7 @@ const familyFacts = (
     deps: {
       ...f.deps,
       clock: () => 9000,
-      orchestrator: { platform: "claude" as const, model: "m" },
+      orchestrator: { platform: "claude" as const },
       env,
       hostUsageFs: hostFs,
     },

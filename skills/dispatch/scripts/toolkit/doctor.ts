@@ -14,7 +14,7 @@ import {
   normalizePlatform,
   SANDBOX_PLATFORMS,
 } from "../lib/platform-registry.ts";
-import { launchLine, orchestratorFor } from "../lib/platform.ts";
+import { orchestratorFor } from "../lib/platform.ts";
 import { pricingProblems } from "../lib/pricing.ts";
 import { probePlatforms } from "../platforms/probe.ts";
 import type { ProbeDeps } from "../platforms/probe.ts";
@@ -31,7 +31,7 @@ import type {
   SubagentEntry,
 } from "../policy/roster.ts";
 import type { HandlerContext } from "./handler.ts";
-import { utilityEntries } from "./host-config.ts";
+import { launchLine, utilityEntries } from "./host-config.ts";
 import { foldLedger } from "./ledger.ts";
 import { isCodingTable, isReasoningTable, present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
@@ -348,9 +348,7 @@ export const doctorRun = async ({
     session,
     skillRoot: deps.skillRoot,
     level: values["level"],
-    host:
-      orchestratorFor(manifest.host, (name) => deps.env[name])?.platform ??
-      null,
+    host: orchestratorFor(manifest.host)?.platform ?? null,
     liveness: deps.liveness,
     ...(deps.sandboxSupported && { sandboxSupported: deps.sandboxSupported }),
   });

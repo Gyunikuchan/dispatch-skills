@@ -407,18 +407,22 @@ export const opencode: SpecOf<"opencode"> = {
     inactive:
       /bwrap: [^\n]*(?:No permissions|Operation not permitted|setting up uid map)/iu,
     supported: (env) => env.os === "linux" && env.bubblewrap,
-    unavailable: (env) => env.os === "linux",
-    verify(cwd, osEnv, exists) {
-      // The launch binds `cwd` writable, so a missing `cwd` fails the check.
-      const argv = bwrapArgv({ cwd, osEnv, briefFile: null }, ["true"]);
+    check: {
+      toolMissing: (env) => env.os === "linux" && !env.bubblewrap,
+      argv(cwd, osEnv, exists) {
+        // The launch binds `cwd` writable, so a missing `cwd` fails the check.
+        const argv = bwrapArgv({ cwd, osEnv, briefFile: null }, ["true"]);
 
-      return hasAllBindSources(argv.slice(1), exists) ? argv : null;
+        return hasAllBindSources(argv.slice(1), exists) ? argv : null;
+      },
+      remediation: "Check bubblewrap and OpenCode state directories.",
     },
   },
   probe: {
     commands: ["config", "agents"].map((c) => [...STANDALONE_DEBUG, c]),
     stdoutCapBytes: 1024 * 1024,
     failure: standaloneFailure,
+    upgrade: "Upgrade OpenCode to a release with standalone mode.",
   },
   modeCascadeOn: [],
   usage: opencodeUsage,

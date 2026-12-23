@@ -4,7 +4,7 @@ import path from "node:path";
 import { isNonBlank, isRecord } from "../lib/json.ts";
 import type { Level } from "../lib/level.ts";
 import { normalizePlatform } from "../lib/platform-registry.ts";
-import { hostOsOf, launchLine, summaryLaunch } from "../lib/platform.ts";
+import { hostOsOf } from "../lib/platform.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
 import type { LaunchRole } from "../lib/usage/dispatch-role.ts";
 import { resolveLevel, resolveSubagent } from "../policy/roster.ts";
@@ -15,7 +15,12 @@ import type { DispatchRulesRole } from "./dispatch-rules.ts";
 import { qualityCriteria, slotText } from "./domain/prompt.ts";
 import type { QualityConsumer } from "./domain/prompt.ts";
 import type { HandlerContext } from "./handler.ts";
-import { readHostConfig, utilityEntry } from "./host-config.ts";
+import {
+  launchLine,
+  readHostConfig,
+  summaryLaunch,
+  utilityEntry,
+} from "./host-config.ts";
 import { isCodingTable } from "./narrow.ts";
 import {
   capSummary,

@@ -5,7 +5,7 @@ import { goodName, loadConfig } from "../lib/config.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
 import type { Level } from "../lib/level.ts";
 import { normalizePlatform } from "../lib/platform-registry.ts";
-import { hostSandboxed } from "../lib/platform.ts";
+import { hostSandboxHelp } from "../lib/platform.ts";
 import { readManifest } from "../lib/session.ts";
 import { H } from "../policy/quota.ts";
 import {
@@ -256,22 +256,19 @@ export const resolveLaunch = (
   return { pins, overrides, modelPlatform, roster };
 };
 
-/** Refuse CLI fan-out before state writes when a Claude host runs inside Claude Code's sandbox. */
+/** Refuse CLI fan-out before state writes when the host runs in a sandbox that blocks platform delegates. */
 export const assertHostNotSandboxed = (
   deps: Pick<CliDeps, "orchestrator" | "env">,
   roster: Roster & { nativeFirstPlatforms: readonly string[] },
   hasNativeFailed: boolean
 ) => {
-  if (
-    deps.orchestrator &&
-    hostSandboxed(deps.orchestrator.platform, (name) => deps.env[name]) &&
-    (hasCliSlot(roster) || hasNativeFailed)
-  ) {
-    throw new ToolError(
-      4,
-      "host-sandboxed",
-      "Claude Code's sandbox blocks platform delegates; read the sandbox recovery in references/hosts/claude.md from the Dispatch skill root."
-    );
+  const help =
+    deps.orchestrator && (hasCliSlot(roster) || hasNativeFailed)
+      ? hostSandboxHelp(deps.orchestrator.platform, (name) => deps.env[name])
+      : null;
+
+  if (help !== null) {
+    throw new ToolError(4, "host-sandboxed", help);
   }
 };
 

@@ -7,6 +7,7 @@ import {
   normalizePlatform,
   SANDBOX_PLATFORMS,
 } from "../lib/platform-registry.ts";
+import type { PlatformId } from "../lib/platform-registry.ts";
 
 /** One launch slot that the policy, level, host and pins select. */
 export interface RosterSlot {
@@ -242,7 +243,7 @@ interface Overrides {
 }
 
 export interface Orchestrator {
-  platform: string;
+  platform: PlatformId;
 }
 
 export interface RosterInput {
@@ -390,7 +391,7 @@ export const nativeFirstRoute = (
     return false;
   }
 
-  const host = normalizePlatform(orchestrator.platform);
+  const host = orchestrator.platform;
 
   if (normalizePlatform(platform) !== host) {
     return false;
@@ -471,12 +472,7 @@ export const resolveRoster = (input: RosterInput): Roster => {
     return { rounds: 0, targets: [], reserves: [] };
   }
 
-  const orchestrator = input.orchestrator
-    ? {
-        ...input.orchestrator,
-        platform: normalizePlatform(input.orchestrator.platform),
-      }
-    : null;
+  const { orchestrator } = input;
 
   // A native-subagents-only platform serves only as the orchestrator's own native subagents.
   const all = candidates(input);

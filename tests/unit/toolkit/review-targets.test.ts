@@ -129,7 +129,7 @@ const nativeTaskReview = async (rounds: number) => {
   const f = await fixture();
 
   writeConfig(f, ["claude"], "native-model", { targets: 1, rounds });
-  f.deps.orchestrator = { platform: "claude", model: null };
+  f.deps.orchestrator = { platform: "claude" };
   f.deps.liveness = { claude: true };
   cleanDelegate(f);
   await submittedTask(f);

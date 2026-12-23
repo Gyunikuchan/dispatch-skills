@@ -529,12 +529,10 @@ const collectAgyUsage: (
     return { steps, discoveredChildren };
   };
 
-  const agyModel = query.env("ANTIGRAVITY_MODEL");
+  const { hostModel } = query;
 
-  const hostEnvModel = hasText(agyModel) ? agyModel : query.env("GEMINI_MODEL");
-
-  const normalizedHostModel = hasText(hostEnvModel)
-    ? (normalizeAgyModelEffort(hostEnvModel).model ?? hostEnvModel)
+  const normalizedHostModel = hasText(hostModel)
+    ? (normalizeAgyModelEffort(hostModel).model ?? hostModel)
     : "";
 
   const hostFallbackModel = hasText(normalizedHostModel)
@@ -898,7 +896,6 @@ interface ParsedStep {
 }
 
 export const agy: HostUsageAdapter = {
-  sessionEnv: ["ANTIGRAVITY_CONVERSATION_ID"],
   storeRoot: agyStoreRoot,
   read(query, fsPort, delegate) {
     return collectAgyUsage(

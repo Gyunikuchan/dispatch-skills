@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { errorMessage } from "../lib/fs-ext.ts";
+import { hasText } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { isPlatformId, normalizePlatform } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
@@ -21,9 +22,9 @@ import {
   CLAIM_WAIT_MS,
   createSession,
   folderName,
+  hostSessionId,
   initSession,
   isManifestError,
-  platformSessionId,
   reactivateSession,
   readManifest,
   recordHost,
@@ -762,7 +763,7 @@ export const seedCommand = async ({
     },
     deps: {
       ...deps,
-      orchestrator: orchestratorFor(host, (name) => deps.env[name]),
+      orchestrator: orchestratorFor(host),
     },
     phases,
   };
@@ -846,10 +847,13 @@ export const hostSession = ({
   const host = sessionPlatform(command, "host");
   const init = command.action === "init";
 
-  const suppliedId = init
-    ? (command.flags["session-id"] ??
-      platformSessionId((name) => deps.env[name]))
-    : null;
+  const chatId = deps.env["DISPATCH_CHAT_ID"]?.trim();
+
+  const envId = hasText(chatId)
+    ? chatId
+    : hostSessionId(host, (name) => deps.env[name]);
+
+  const suppliedId = init ? (command.flags["session-id"] ?? envId) : undefined;
 
   const session = init
     ? initSession({
@@ -886,8 +890,8 @@ export const hostSession = ({
     doctor,
     hint: sessionInitHint(session.reused),
     ...(init && {
-      sessionIdSource: suppliedId === null ? "generated" : "env",
-      ...(suppliedId === null && { warning: GENERATED_ID_WARNING }),
+      sessionIdSource: suppliedId === undefined ? "generated" : "env",
+      ...(suppliedId === undefined && { warning: GENERATED_ID_WARNING }),
     }),
   };
 };

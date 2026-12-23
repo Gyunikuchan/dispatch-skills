@@ -9,7 +9,6 @@ import { zstdCompressSync } from "node:zlib";
 import type { DispatchRole } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import {
   foldHostUsage,
-  hostSessionId,
   nodeHostUsageFs,
   readHostRaw,
   readHostUsage,
@@ -132,7 +131,6 @@ test("registry requires a registered host and its declared safe session id", () 
 
   const result = readHostUsage("codex", { ...input, env: () => "host" }, fs, {
     codex: {
-      sessionEnv: ["CODEX_THREAD_ID"],
       read: (q) => ({
         rows: [
           {
@@ -275,7 +273,6 @@ test("reader caps growing plain files and decoded compressed data", () => {
 const invoke = (code: string) =>
   readHostUsage("codex", { ...input, env: () => "host" }, usageFs({}), {
     codex: {
-      sessionEnv: ["CODEX_THREAD_ID"],
       read: () => {
         throw Object.assign(new Error("secret"), { code });
       },
@@ -535,7 +532,7 @@ test("index usage row fields project to the persisted HostUsageRow shape", () =>
     { ...input, env: () => "host" },
     usageFs({}),
     {
-      codex: { sessionEnv: ["CODEX_THREAD_ID"], read: () => ({ rows: [row] }) },
+      codex: { read: () => ({ rows: [row] }) },
     }
   );
 
@@ -618,7 +615,7 @@ test("host phase: folds rows per stage, phase, role and key with bands and bound
     },
     usageFs({}),
     {
-      codex: { sessionEnv: ["CODEX_THREAD_ID"], read: () => ({ rows }) },
+      codex: { read: () => ({ rows }) },
     }
   );
 
@@ -667,7 +664,7 @@ test("turns: host rows sum per key only when all inputs for that key carry turns
     { ...input, env: () => "host" },
     usageFs({}),
     {
-      codex: { sessionEnv: ["CODEX_THREAD_ID"], read: () => ({ rows }) },
+      codex: { read: () => ({ rows }) },
     }
   );
 
@@ -725,7 +722,7 @@ test("Response counts retain stage and agent coverage while token totals reconci
       ],
     },
     usageFs({}),
-    { claude: { sessionEnv: ["HOST"], read: () => ({ rows, response }) } }
+    { claude: { read: () => ({ rows, response }) } }
   );
 
   assert.deepEqual(
@@ -776,7 +773,6 @@ test("response overflow keeps the observed count and same-subset input by stage"
     usageFs({}),
     {
       claude: {
-        sessionEnv: ["HOST"],
         read: () => ({ rows, response: { basis: "claude-assistant-message" } }),
       },
     }
@@ -858,7 +854,6 @@ test("readHostUsage computes subagentCount across 40 distinct subagents before 3
     usageFs({}),
     {
       claude: {
-        sessionEnv: ["HOST"],
         read: () => ({
           rows: [hostRow, ...subRows],
           response: { basis: "claude-assistant-message" },
@@ -904,7 +899,6 @@ test("readHostUsage computes subagentCount across 40 distinct subagents before 3
     usageFs({}),
     {
       claude: {
-        sessionEnv: ["HOST"],
         read: () => ({
           rows: [hostRow, subWithoutActor],
           response: { basis: "claude-assistant-message" },
@@ -955,7 +949,6 @@ test("readHostUsage omits subagentCount, maxSubagentDepth, userTurns, and turn/t
     usageFs({}),
     {
       claude: {
-        sessionEnv: ["HOST"],
         read: () => ({
           rows: [hostRow, subRow],
           response: { basis: "claude-assistant-message" },
@@ -985,7 +978,6 @@ test("readHostUsage omits subagentCount, maxSubagentDepth, userTurns, and turn/t
     usageFs({}),
     {
       claude: {
-        sessionEnv: ["HOST"],
         read: () => ({
           rows: [hostRow, subRow],
           response: { basis: "claude-assistant-message" },
@@ -1029,7 +1021,6 @@ test("foldHostRows excludes skipResponse rows from turns and tool sums", () => {
     usageFs({}),
     {
       agy: {
-        sessionEnv: ["ANTIGRAVITY_CONVERSATION_ID"],
         read: () => ({
           rows: [
             { ...base, turns: 1, toolCalls: 2, toolTurns: 1 },
@@ -1045,29 +1036,6 @@ test("foldHostRows excludes skipResponse rows from turns and tool sums", () => {
   assert.equal(result.rows[0]?.turns, 1);
   assert.equal(result.rows[0]?.toolCalls, 2);
   assert.equal(result.rows[0]?.toolTurns, 1);
-});
-
-test("hostSessionId validates env session ids and returns undefined when absent or unsafe", () => {
-  assert.equal(
-    hostSessionId("claude", (n) =>
-      n === "CLAUDE_CODE_SESSION_ID" ? "sess-123" : undefined
-    ),
-    "sess-123"
-  );
-  assert.equal(
-    hostSessionId("claude", (n) =>
-      n === "CLAUDE_CODE_SESSION_ID" ? "../bad" : undefined
-    ),
-    undefined
-  );
-  assert.equal(
-    hostSessionId("copilot", () => "sess-123"),
-    "sess-123"
-  );
-  assert.equal(
-    hostSessionId(null, () => "sess-123"),
-    undefined
-  );
 });
 
 const launches = [{ role: "explorer" as const, file: "9f2c41d07ab3e655" }];
@@ -1102,7 +1070,6 @@ type HostRows = ReturnType<HostUsageAdapter["read"]>["rows"];
 
 const agentAdapter = (rows: HostRows, seen: SeenQuery = {}) => ({
   codex: {
-    sessionEnv: ["CODEX_THREAD_ID"],
     read: (request: HostUsageQuery) => {
       seen.query = request;
 
@@ -1266,7 +1233,6 @@ const namedAdapter = (rows: UsageRow[]) => {
     seen,
     adapters: {
       claude: {
-        sessionEnv: ["HOST"],
         read: (q: HostUsageQuery) => {
           seen.push(q.sessionId);
 
@@ -1367,7 +1333,6 @@ test("readHostUsage reads a named host session and returns aliasStart when no la
 
   const throwing = {
     claude: {
-      sessionEnv: ["HOST"],
       read: (): never => {
         throw new Error("boom");
       },
@@ -1399,7 +1364,6 @@ test("readHostUsage reads a named host session and returns aliasStart when no la
 
   const noResponse = readHostUsage("claude", base, usageFs({}), {
     claude: {
-      sessionEnv: ["HOST"],
       read: () => {
         const { responseActor: _actor, ...unlabelled } = namedRow(
           "host",
@@ -1509,7 +1473,6 @@ test("readHostUsage reports a missing named session as unavailable without throw
     usageFs({}),
     {
       claude: {
-        sessionEnv: ["HOST"],
         read: () => {
           throw Object.assign(new Error("missing"), { code: "ENOENT" });
         },

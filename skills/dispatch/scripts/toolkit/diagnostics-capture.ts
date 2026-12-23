@@ -18,6 +18,7 @@ import {
   writeDb,
 } from "../lib/session-db.ts";
 import { STATE_DIR } from "../lib/session-paths.ts";
+import { hostSessionId } from "../lib/session.ts";
 import {
   delegateAgentsDropped,
   delegateResponseActor,
@@ -28,7 +29,6 @@ import type {
   LaunchRole,
 } from "../lib/usage/dispatch-role.ts";
 import { launchDigest } from "../lib/usage/dispatch-role.ts";
-import { hostSessionId } from "../lib/usage/index.ts";
 import type { HostStage } from "../lib/usage/rows.ts";
 import { SPECS } from "../platforms/index.ts";
 import { launchMarksOf } from "../platforms/types.ts";

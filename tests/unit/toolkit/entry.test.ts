@@ -9,6 +9,10 @@ import {
   main as entryMain,
 } from "../../../skills/dispatch/scripts/dispatch.ts";
 import {
+  PLATFORMS,
+  sessionEnv,
+} from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
+import {
   publishDeadCli,
   publishQuotaFailure,
   readDeadCliBreaker,
@@ -778,6 +782,53 @@ test("session init reports where the session id came from", async () => {
     assert.equal(reactivated.warning, undefined);
   } finally {
     f.cleanup();
+  }
+});
+
+test("session init on each host finds its earlier session through the host's own session variable", async () => {
+  for (const host of PLATFORMS) {
+    const f = sessionFixture();
+
+    try {
+      fs.mkdirSync(path.join(f.root, ".git"));
+      leanSkill(f);
+
+      const init = async (env: Record<string, string>) => {
+        f.lines.length = 0;
+
+        assert.equal(
+          // oxlint-disable-next-line eslint/no-await-in-loop -- each run reads the output of the one before it
+          await entryMain(
+            ["session", "init", "--objective", "origin", "--host", host],
+            { ...f.deps, env, cwd: () => f.root }
+          ),
+          0
+        );
+
+        return parseJson(defined(f.lines[0]), idOriginCheck);
+      };
+
+      // A terminal of another host leaves its own variable behind.
+      const foreign = PLATFORMS.filter((id) => id !== host).map(
+        (id) => [defined(sessionEnv(id)[0]), "foreign"] as const
+      );
+
+      const env = {
+        ...Object.fromEntries(foreign),
+        [defined(sessionEnv(host)[0])]: `chat-${host}`,
+      };
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one host at a time shares no state
+      const first = await init(env);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one host at a time shares no state
+      const second = await init(env);
+
+      assert.equal(first.sessionIdSource, "env", host);
+      assert.equal(readManifest(first.path).sessionId, `chat-${host}`);
+      assert.equal(second.path, first.path, host);
+    } finally {
+      f.cleanup();
+    }
   }
 });
 
@@ -1943,7 +1994,7 @@ test("session seed-increment --brief renders the orchestrator brief for the --ho
   const deps = {
     ...f.deps,
     cwd: () => f.root,
-    orchestrator: { platform: "codex" as const, model: null },
+    orchestrator: { platform: "codex" as const },
   };
 
   const run = async (args: string[], exit = 0) => {

@@ -544,7 +544,6 @@ interface File {
 }
 
 export const codex: HostUsageAdapter = {
-  sessionEnv: ["CODEX_THREAD_ID"],
   storeRoot: codexStoreRoot,
   read: (query, fs, delegate) =>
     collectCodexUsage(

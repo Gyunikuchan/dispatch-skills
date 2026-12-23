@@ -300,6 +300,8 @@ export interface HostUsageQuery {
   endMs: number;
   home: string;
   env: (name: string) => string | undefined;
+  /** The model that a transcript without one ran on. */
+  hostModel?: string | undefined;
   stages: readonly Milestone[];
   phases?: readonly PhaseMilestone[];
   budget: ReadBudget;
@@ -351,7 +353,6 @@ export interface HostUsageResult {
 }
 
 export interface HostUsageAdapter {
-  sessionEnv: readonly string[];
   /** The directory that holds the platform's own session store. */
   storeRoot: (home: string, env: HostUsageQuery["env"]) => string;
   /** Delegate reads keep the exact launch start; others floor it to the second their records carry. */

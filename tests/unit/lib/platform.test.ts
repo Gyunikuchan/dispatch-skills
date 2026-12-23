@@ -4,15 +4,15 @@ import { test } from "node:test";
 import { PLATFORMS } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
-  hostSandboxed,
   currentOs,
   hostOsOf,
-  launchLine,
+  hostModel,
+  hostSandboxHelp,
   orchestratorFor,
   osFacts,
-  summaryLaunch,
 } from "../../../skills/dispatch/scripts/lib/platform.ts";
 import type { OsEnv } from "../../../skills/dispatch/scripts/lib/platform.ts";
+import { defined } from "../../helpers/guards.ts";
 
 const envOf = (values: Record<string, string>) => (name: string) =>
   values[name];
@@ -68,93 +68,40 @@ test("os facts: os, WSL, bubblewrap, argv limit, PATH and PATHEXT", () => {
   assert.ok(["win32", "darwin", "linux"].includes(live.os));
 });
 
-test("orchestrator comes from the recorded host and that platform's model markers only", () => {
-  assert.equal(orchestratorFor(undefined, envOf({ CLAUDECODE: "1" })), null);
-  const copilotHost: PlatformId = "copilot";
+test("orchestratorFor accepts exactly the registry platform ids", () => {
   assert.deepEqual(
-    orchestratorFor(
-      copilotHost,
-      envOf({
-        CLAUDECODE: "1",
-        COPILOT_MODEL: "gpt-5",
-        ANTHROPIC_MODEL: "opus",
-      })
-    ),
-    { platform: "copilot", model: "gpt-5" }
+    PLATFORMS.map((key) => orchestratorFor(key)),
+    PLATFORMS.map((platform) => ({ platform }))
   );
-  assert.deepEqual(
-    orchestratorFor("claude", envOf({ ANTHROPIC_MODEL: "opus" })),
-    {
-      platform: "claude",
-      model: "opus",
-    }
-  );
-  assert.deepEqual(orchestratorFor("codex", envOf({})), {
-    platform: "codex",
-    model: null,
-  });
 
   // A hand-edited manifest never yields a platform outside PlatformId, including inherited object keys.
-  for (const host of ["unknown-x", "github-copilot", "", 7, null, "toString"]) {
-    assert.equal(
-      orchestratorFor(host, envOf({ CODEX_MODEL: "x" })),
-      null,
-      String(host)
-    );
+  for (const host of [undefined, "github-copilot", "", 7, null, "toString"]) {
+    assert.equal(orchestratorFor(host), null, String(host));
   }
 });
 
-test("hostSandboxed detects a Claude host's SANDBOX_RUNTIME or SANDBOX=1 and no other platform's", () => {
-  assert.equal(
-    hostSandboxed("claude", envOf({ SANDBOX_RUNTIME: "seatbelt" })),
-    true
-  );
-  assert.equal(hostSandboxed("claude", envOf({ SANDBOX: "1" })), true);
-  assert.equal(hostSandboxed("claude", envOf({})), false);
-  assert.equal(
-    hostSandboxed("claude", envOf({ SANDBOX: "0", SANDBOX_RUNTIME: "" })),
-    false
-  );
-  assert.equal(hostSandboxed("codex", envOf({ SANDBOX: "1" })), false);
+test("the host model comes from that platform's own markers, first name first", () => {
+  const env = envOf({
+    ANTIGRAVITY_MODEL: "",
+    GEMINI_MODEL: "gemini",
+    ANTHROPIC_MODEL: "opus",
+  });
+
+  assert.equal(hostModel("agy", env), "gemini");
+  assert.equal(hostModel("claude", env), "opus");
+  assert.equal(hostModel("codex", env), undefined);
 });
 
-test("launchLine and summaryLaunch use one host-neutral format", () => {
-  assert.equal(
-    launchLine(["opencode-go/deepseek-v4.1-flash"], "max"),
-    "launch: model opencode-go/deepseek-v4.1-flash, effort max"
-  );
-  assert.equal(
-    launchLine(["prov/a", "prov/b"], null),
-    "launch: model prov/a, no effort set, else prov/b"
-  );
-  assert.equal(
-    launchLine(["gemini-4-hydrogen", "gemini-4-flash"], "medium"),
-    "launch: model gemini-4-hydrogen, effort medium, else gemini-4-flash"
-  );
-  assert.equal(
-    launchLine(["claude-haiku-5-5"], ""),
-    "launch: model claude-haiku-5-5, no effort set"
-  );
-  assert.equal(
-    launchLine([], "low"),
-    "launch: no model configured, effort low"
-  );
-  assert.equal(
-    summaryLaunch(["gpt-6-luna", "gpt-6-mini", "gpt-6-nano"], "medium"),
-    "launch: model gpt-6-luna, effort medium (+2 fallbacks in result)"
-  );
-  assert.equal(
-    summaryLaunch(["claude-haiku-5-5"], "medium"),
-    "launch: model claude-haiku-5-5, effort medium"
-  );
-});
+const help = (host: PlatformId, values: Record<string, string>) =>
+  hostSandboxHelp(host, envOf(values));
 
-test("orchestratorFor accepts exactly the registry platform ids", () => {
-  const keys: readonly PlatformId[] = PLATFORMS;
-
-  assert.deepEqual(
-    keys.map((key) => orchestratorFor(key, envOf({}))?.platform),
-    [...PLATFORMS]
+test("hostSandboxHelp answers for a Claude host's SANDBOX_RUNTIME or SANDBOX=1 and for no other platform's", () => {
+  assert.match(
+    defined(help("claude", { SANDBOX_RUNTIME: "seatbelt" })),
+    /references\/hosts\/claude\.md/u
   );
-  assert.equal(orchestratorFor("antigravity", envOf({})), null);
+  assert.notEqual(help("claude", { SANDBOX: "1" }), null);
+  assert.equal(help("claude", {}), null);
+  assert.equal(help("claude", { SANDBOX: "0", SANDBOX_RUNTIME: "" }), null);
+  assert.equal(help("codex", { SANDBOX: "1" }), null);
 });

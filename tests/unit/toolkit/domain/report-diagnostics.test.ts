@@ -1649,7 +1649,6 @@ test("host platform edges render adapter coverage or explicit unavailability", (
     onlyFs,
     {
       agy: {
-        sessionEnv: ["CUSTOM_THREAD"],
         read: () => ({
           rows: [
             {

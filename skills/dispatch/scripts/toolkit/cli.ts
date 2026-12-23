@@ -278,9 +278,7 @@ export const main = async (argv: string[], deps: CliDeps) => {
   // A recorded host builds the orchestrator; a copy keeps the caller's deps unmodified.
   const resolvedDeps = {
     ...deps,
-    orchestrator:
-      orchestratorFor(manifest.host, (name) => deps.env[name]) ??
-      deps.orchestrator,
+    orchestrator: orchestratorFor(manifest.host) ?? deps.orchestrator,
   };
 
   const observation =

@@ -4,6 +4,7 @@ import zlib from "node:zlib";
 import { nodeErrorCode } from "../fs-ext.ts";
 import { hasText } from "../json.ts";
 import { readOpencodeMessages } from "../opencode-db.ts";
+import { sessionEnv } from "../platform-registry.ts";
 import type { PlatformId } from "../platform-registry.ts";
 import { validSessionId } from "../session.ts";
 import { USAGE_ADAPTERS } from "./adapters.ts";
@@ -465,18 +466,6 @@ const foldHostResponses = (
   return { responses: aggregates, agentsDropped, serial };
 };
 
-export const hostSessionId = (
-  platform: PlatformId | null,
-  env: (name: string) => string | undefined
-) => {
-  const adapter = platform ? USAGE_ADAPTERS[platform] : undefined;
-  const sessionId = adapter?.sessionEnv.map(env).find(Boolean);
-
-  return hasText(sessionId) && validSessionId(sessionId) !== null
-    ? sessionId
-    : undefined;
-};
-
 interface HostUsageInput {
   startMs: number;
   endMs: number;
@@ -492,6 +481,8 @@ interface HostUsageInput {
   excludeWindows?: readonly HostWindow[] | undefined;
   /** Read this host session instead of the one the environment names; the same id checks apply. */
   sessionId?: string;
+  /** The model that a transcript without one ran on; absent for another session than the rendering host's. */
+  hostModel?: string | undefined;
   /** Labels earlier host sessions of the same report already used; this read numbers its labels after them. */
   aliasStart?: AliasSerials;
   /** Also fold the host rows by these phases, from the same read, into `roundRows`. */
@@ -525,12 +516,12 @@ export const readHostRaw = (
 
   const adapter = platform ? adapters[platform] : undefined;
 
-  if (!adapter) {
+  if (platform === null || !adapter) {
     return { rows: [], unavailable: "no adapter" };
   }
 
   const sessionId =
-    namedSession ?? adapter.sessionEnv.map(input.env).find(Boolean);
+    namedSession ?? sessionEnv(platform).map(input.env).find(Boolean);
 
   if (!hasText(sessionId)) {
     return { rows: [], unavailable: "no host id" };

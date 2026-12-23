@@ -250,7 +250,7 @@ export const nativeTask = async (rounds: number, nativeOnly = false) => {
         },
       })
     );
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     f.deps.liveness = {};
     f.deps.delegate = async () => {
       await Promise.resolve();
@@ -259,7 +259,7 @@ export const nativeTask = async (rounds: number, nativeOnly = false) => {
     };
   } else {
     writeConfig(f, ["claude"], "native-model", { targets: 1, rounds });
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.deps.liveness = { claude: true };
     answerWith(f, CLEAN);
   }

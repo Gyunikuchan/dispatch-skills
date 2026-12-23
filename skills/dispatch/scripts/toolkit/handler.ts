@@ -1,13 +1,12 @@
 import type { PlatformId } from "../lib/platform-registry.ts";
 // Handler contract shared by `cli.ts` and every action module: a type-only leaf, so handlers depend on
 // the contract and not on the dispatch hub that imports them.
-import type { Orchestrator } from "../lib/platform.ts";
 import type { Manifest } from "../lib/session.ts";
 import type { LaunchRole } from "../lib/usage/dispatch-role.ts";
 import type { HostUsageFs } from "../lib/usage/rows.ts";
 import type { ProbeDeps } from "../platforms/probe.ts";
 import type { DelegateRequest, ModeId, RunResult } from "../platforms/types.ts";
-import type { PhasePolicy } from "../policy/roster.ts";
+import type { Orchestrator, PhasePolicy } from "../policy/roster.ts";
 import type { DiagnosticEvent } from "./domain/diagnostics-types.ts";
 import type { RecoverySelection } from "./domain/types.ts";
 import type { GitDeps } from "./git.ts";

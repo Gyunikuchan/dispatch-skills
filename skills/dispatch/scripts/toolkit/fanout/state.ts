@@ -5,7 +5,6 @@ import type { FailureClass } from "../../lib/failure-class.ts";
 import { nodeErrorCode } from "../../lib/fs-ext.ts";
 import { isRecord, parseJson } from "../../lib/json.ts";
 import { writeAtomic } from "../../lib/node-fs-ext.ts";
-import { launchLine, summaryLaunch } from "../../lib/platform.ts";
 import { sessionDbExists } from "../../lib/session-db.ts";
 import type { DelegateRequest } from "../../platforms/types.ts";
 import type { quotaSnapshot } from "../../policy/quota.ts";
@@ -13,6 +12,7 @@ import type { Roster, WrapUpPolicy, RosterSlot } from "../../policy/roster.ts";
 import type { DiagnosticEvent } from "../domain/diagnostics-types.ts";
 import { isSlotLabel, SLOT_LABEL_SOURCE } from "../domain/ids.ts";
 import type { CliDeps, NativeFailure } from "../handler.ts";
+import { launchLine, summaryLaunch } from "../host-config.ts";
 
 type SoftWrapUp = NonNullable<DelegateRequest["softWrapUp"]>;
 

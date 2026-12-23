@@ -565,7 +565,6 @@ const configuration = (v: unknown) =>
 const TOTAL_KEYS = ["input", "output", ...BASE_OPTIONAL_COUNTER_KEYS] as const;
 
 export const copilot: HostUsageAdapter = {
-  sessionEnv: ["COPILOT_AGENT_SESSION_ID", "COPILOT_CLI_SESSION_ID"],
   storeRoot: copilotStoreRoot,
   exactStart: true,
   acceptPartial: true,

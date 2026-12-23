@@ -13,6 +13,7 @@ import {
   resolveWrapUp,
 } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type {
+  Orchestrator,
   ReasoningEntry,
   RosterInput,
 } from "../../../skills/dispatch/scripts/policy/roster.ts";
@@ -130,12 +131,8 @@ const slotIds = (r: ReturnType<typeof resolveRoster>) =>
 // SECTION: Ordering and identity
 
 test("config-order: unpinned rosters follow config order with host last regardless of model or effort", () => {
-  // Wider host object, as the toolkit passes at runtime: the model must not affect ordering.
-  const host = { platform: "claude", model: "claude-opus-20260101" };
-
   const roster = resolveRoster({
     ...base,
-    orchestrator: host,
     policy: { rounds: { low: 1 }, targets: { low: "all" } },
   });
 
@@ -342,7 +339,7 @@ test("native-first route runs a host delegate unless it stays native-only", () =
     string,
     string,
     Record<string, ReasoningEntry>,
-    { platform: string } | null,
+    Orchestrator | null,
     boolean,
   ][] = [
     [
@@ -356,7 +353,7 @@ test("native-first route runs a host delegate unless it stays native-only", () =
       "normalized key",
       "claude",
       { "Claude-Code": { targets } },
-      { platform: "Claude-Code" },
+      { platform: "claude" },
       true,
     ],
     [
