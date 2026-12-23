@@ -2,7 +2,7 @@ import { defined } from "./defined.ts";
 import type { RunFacts } from "./diagnostics-facts.ts";
 import type { UnmeasuredReason } from "./diagnostics-types.ts";
 
-type RoundTiming = NonNullable<RunFacts["roundTiming"]>[number];
+export type RoundTiming = NonNullable<RunFacts["roundTiming"]>[number];
 
 /** Why a slot with no valid attempt is unmeasured: a native slot without a matched span, else a killed, unended or unlaunched CLI attempt. */
 const unmeasuredReasonOf = (

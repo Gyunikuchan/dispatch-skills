@@ -42,8 +42,8 @@ export const findingValuesOf = (f: Finding): FindingValues => ({
   code: f.source === "retro" ? (f.id ?? f.source) : f.source,
 });
 
-export const isGrounding = (o: RetroObservation) =>
-  o.id.startsWith("grounding-");
+export const groundingPhaseOf = (o: RetroObservation) =>
+  o.id.startsWith("grounding-") ? o.id.slice("grounding-".length) : undefined;
 
 /** One printed finding: the causes that share a heuristic and component, and their summed stake. */
 export interface PrintedFinding {

@@ -13,6 +13,7 @@ import { yieldRowKey } from "./diagnostics-facts.ts";
 import type {
   InvocationFacts,
   PhaseFacts,
+  RoundWorkload,
   RunFacts,
   SeverityCounts,
   YieldIssueFacts,
@@ -25,7 +26,6 @@ import type {
   GroundingRowValues,
   PastCapRowValues,
   PhaseRowValues,
-  RetroObservation,
   ReviewHealthValues,
   ReviewRoundRowValues,
   ReviewYieldRowValues,
@@ -36,6 +36,7 @@ import type {
   TokenStageRowValues,
 } from "./diagnostics-types.ts";
 import { DASH, NA } from "./format.ts";
+import { isArtifactReviewKind } from "./ids.ts";
 import { reviewLabel, reviewRoundsOf } from "./recovery.ts";
 import {
   NOT_APPLICABLE_TEXT,
@@ -51,6 +52,7 @@ import { ROLE_NAMES, stageRank } from "./report-vocabulary.ts";
 import type { ResponseEvidence } from "./response-rows.ts";
 import { responseTableGroups } from "./response-rows.ts";
 import { roundSpanOf, timingSlotsOf } from "./round-timing.ts";
+import type { RoundTiming } from "./round-timing.ts";
 import {
   billedTokens,
   measured,
@@ -130,7 +132,7 @@ export const foldTable = <R extends Foldable>(
 export const smaller = (rest: readonly unknown[]) =>
   `${rest.length} smaller rows`;
 
-type PhaseRow = Foldable & {
+export type PhaseRow = Foldable & {
   run: number;
   label: string;
   phase: string;
@@ -194,6 +196,18 @@ const tokenRowOf = (g: ReturnType<typeof unitGroupOf>) => ({
 
 export type TokenRow = ReturnType<typeof tokenRowOf> & { coverage?: string };
 
+export const mergePhases = (rest: PhaseRow[]): PhaseRow => ({
+  run: rest[0]?.run ?? 0,
+  label: DASH,
+  phase: smaller(rest),
+  wallMs: sum(rest.map((r) => r.wallMs)),
+  items: rest.flatMap((r) => r.items),
+  units: rest.flatMap((r) => r.units),
+  tokens: 0,
+  key: "",
+  pinned: false,
+});
+
 type PlatformRow = Foldable & {
   platform: string;
   samples: UsageSample[];
@@ -242,12 +256,74 @@ const tokenClassesOf = (samples: UsageSample[]) => {
   };
 };
 
+export const phaseValuesOf = (r: PhaseRow): PhaseRowValues => {
+  const t = tokenClassesOf(unitSamples(r.units));
+
+  return {
+    run: r.run,
+    phase: r.phase,
+    outcome:
+      r.outcome === undefined
+        ? UNAVAILABLE_TEXT
+        : { state: "value", value: r.outcome },
+    wallMs: countCell(r.wallMs),
+    // NOTE: schema version 5 names these three times, which no capture records.
+    driverMs: UNAVAILABLE_COUNT,
+    hostMs: UNAVAILABLE_COUNT,
+    userMs: UNAVAILABLE_COUNT,
+    invocations: r.items.length,
+    input: t.input,
+    cacheRead: t.cacheRead,
+    cacheWrite: t.cacheWrite,
+    output: t.output,
+    coverage: delegateCoverageOf(r.items),
+    cost: costValueOf(sumCost(costsOf(r.units))),
+  };
+};
+
+/** The slots of one timed review round, as the timing table prints them. */
+const timingValuesOf = (
+  round: RoundTiming,
+  run: number
+): RoundTimingRowValues[] =>
+  timingSlotsOf(round).map((slot) => ({
+    run,
+    review: round.review,
+    round: round.round,
+    slot: slot.slot,
+    startOffsetMs: countCell(slot.startOffsetMs),
+    wallMs: countCell(slot.wallMs),
+    slackMs: countCell(slot.slackMs),
+    critical: slot.critical,
+    lowerBound: slot.lowerBound,
+    unmeasured: slot.unmeasured
+      ? { state: "value", value: slot.unmeasured }
+      : NOT_APPLICABLE_TEXT,
+  }));
+
+/** A workload row with what only the text prints: the calls per phase, and the advisory budget that a lightweight fix review has. */
+const workloadRowOf = (round: RoundWorkload, run: number) => ({
+  value: {
+    run,
+    review: round.review,
+    round: round.round,
+    kind: round.kind ?? DASH,
+    callsTotal: countCell(round.calls?.total),
+    hostTokens: countCell(round.calls ? round.hostTokens : undefined),
+    hostTurns: countCell(round.hostTurns),
+    reviewerTurns: reviewerCountOf([round]),
+  } satisfies RoundWorkloadRowValues,
+  callsByPhase: round.calls?.phases ?? [],
+  budgeted: isArtifactReviewKind(round.kind),
+  overBudget: (round.calls?.total ?? 0) > 10 || (round.hostTurns ?? 0) > 25,
+});
+
 /** The rows and list cuts of the sections below the Summary; `diagnostics-render.ts` formats them per fold. */
 // oxlint-disable-next-line eslint/complexity -- section rows branch per run phase shape, review record presence, and unit-row coverage.
 export const sectionsOf = (
   runs: readonly RunFacts[],
   responses: readonly ResponseEvidence[],
-  grounding: readonly (RetroObservation & { run: number })[],
+  grounding: readonly GroundingRowValues[],
   runUnits: readonly (readonly Unit[])[],
   pricer?: Pricer
 ) => {
@@ -316,18 +392,6 @@ export const sectionsOf = (
       );
     }
   }
-
-  const mergePhases = (rest: PhaseRow[]) => ({
-    run: rest[0]?.run ?? 0,
-    label: DASH,
-    phase: smaller(rest),
-    wallMs: sum(rest.map((r) => r.wallMs)),
-    items: rest.flatMap((r) => r.items),
-    units: rest.flatMap((r) => r.units),
-    tokens: 0,
-    key: "",
-    pinned: false,
-  });
 
   const tokenRows: TokenRow[] = unitGroupsOf(allUnits)
     .map(tokenRowOf)
@@ -625,11 +689,11 @@ export const sectionsOf = (
   };
 
   const timing = runs.flatMap((run, idx) =>
-    (run.roundTiming ?? []).map((t) => ({ ...t, run: idx + 1 }))
+    (run.roundTiming ?? []).map((round) => timingValuesOf(round, idx + 1))
   );
 
   const workload = runs.flatMap((run, idx) =>
-    (run.roundWorkload ?? []).map((w) => ({ ...w, run: idx + 1 }))
+    (run.roundWorkload ?? []).map((round) => workloadRowOf(round, idx + 1))
   );
 
   const reviews = runs.flatMap((run) => run.reviews);
@@ -806,22 +870,11 @@ export const sectionsOf = (
   );
 
   return {
-    phaseRows,
-    mergePhases,
-    tokenRows,
-    mergeStages,
-    platformRows,
-    mergePlatforms,
     yieldEntries,
     yieldTotal,
     timing,
     workload,
     hasReviewHealth,
-    pastCapCut,
-    choiceLines,
-    keptChoices,
-    roundRows,
-    reviewHeader,
     reviewHealthValues: (fold: Fold): ReviewHealthValues => ({
       ...reviewHeader,
       roundRows: roundRows.slice(0, fold.health),
@@ -832,14 +885,7 @@ export const sectionsOf = (
         keptChoices.has(line) ? [line.row] : []
       ),
     }),
-    groundingCut,
-    groundingValues: groundingCut.kept.map((g): GroundingRowValues => ({
-      run: g.run,
-      phase: g.id.slice("grounding-".length),
-      evidence: g.evidence,
-      assessment: g.impact,
-      proposedChange: g.proposedFix,
-    })),
+    groundingValues: groundingCut.kept,
     platformValues: (fold: Fold): TokenPlatformRowValues[] =>
       foldTable(platformRows, fold.platform, mergePlatforms).map((r) => ({
         platform: r.platform,
@@ -864,61 +910,8 @@ export const sectionsOf = (
         costNotes: costNotesOf(r),
         cost: costValueOf(sumCost(costsOf(r.units))),
       })),
-    phaseValues: (fold: Fold): PhaseRowValues[] =>
-      foldTable(phaseRows, fold.phase, mergePhases, (r) => r.pinned).map(
-        (r) => {
-          const t = tokenClassesOf(unitSamples(r.units));
-
-          return {
-            run: r.run,
-            phase: r.phase,
-            outcome:
-              r.outcome === undefined
-                ? UNAVAILABLE_TEXT
-                : { state: "value", value: r.outcome },
-            wallMs: countCell(r.wallMs),
-            // NOTE: schema version 5 names these three times, which no capture records.
-            driverMs: UNAVAILABLE_COUNT,
-            hostMs: UNAVAILABLE_COUNT,
-            userMs: UNAVAILABLE_COUNT,
-            invocations: r.items.length,
-            input: t.input,
-            cacheRead: t.cacheRead,
-            cacheWrite: t.cacheWrite,
-            output: t.output,
-            coverage: delegateCoverageOf(r.items),
-            cost: costValueOf(sumCost(costsOf(r.units))),
-          };
-        }
-      ),
-    timingValues: (fold: Fold): RoundTimingRowValues[] =>
-      timing.slice(0, fold.timing).flatMap((round) =>
-        timingSlotsOf(round).map((slot) => ({
-          run: round.run,
-          review: round.review,
-          round: round.round,
-          slot: slot.slot,
-          startOffsetMs: countCell(slot.startOffsetMs),
-          wallMs: countCell(slot.wallMs),
-          slackMs: countCell(slot.slackMs),
-          critical: slot.critical,
-          lowerBound: slot.lowerBound,
-          unmeasured: slot.unmeasured
-            ? { state: "value", value: slot.unmeasured }
-            : NOT_APPLICABLE_TEXT,
-        }))
-      ),
-    workloadValues: (fold: Fold): RoundWorkloadRowValues[] =>
-      workload.slice(0, fold.workload).map((round) => ({
-        run: round.run,
-        review: round.review,
-        round: round.round,
-        kind: round.kind ?? DASH,
-        callsTotal: countCell(round.calls?.total),
-        hostTokens: countCell(round.calls ? round.hostTokens : undefined),
-        hostTurns: countCell(round.hostTurns),
-        reviewerTurns: reviewerCountOf([round]),
-      })),
+    phaseRows: (fold: Fold) =>
+      foldTable(phaseRows, fold.phase, mergePhases, (r) => r.pinned),
     responseAgentRows,
     omitted: {
       groundingRows: groundingCut.omitted,

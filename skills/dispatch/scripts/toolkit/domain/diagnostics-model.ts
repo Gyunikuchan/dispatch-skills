@@ -24,8 +24,8 @@ import { LIST_CAPS } from "./diagnostics-types.ts";
 import type {
   CollectionHealthValues,
   CountValue,
+  GroundingRowValues,
   ProvenanceValues,
-  RatioValue,
   ReconcileId,
   ReconcileValues,
   ReportModel,
@@ -33,17 +33,21 @@ import type {
   SummaryValues,
   TurnRowValues,
 } from "./diagnostics-types.ts";
-import type { NA } from "./format.ts";
 import { DASH, num } from "./format.ts";
 import { invocationRowsOf } from "./invocation-rows.ts";
 import { recoveryOf } from "./recovery.ts";
 import {
   findingValuesOf,
-  isGrounding,
+  groundingPhaseOf,
   printedFindingsOf,
   printedSourcesOf,
 } from "./report-findings.ts";
-import { FOLD_ORDER, copilotRowsOf, sectionsOf } from "./report-sections.ts";
+import {
+  FOLD_ORDER,
+  copilotRowsOf,
+  sectionsOf,
+  phaseValuesOf,
+} from "./report-sections.ts";
 import type { Fold, FoldTable } from "./report-sections.ts";
 import {
   NOT_APPLICABLE_COUNT,
@@ -59,6 +63,7 @@ import {
   textOf,
   unique,
   midOrNone,
+  tokenCountOf,
 } from "./report-values.ts";
 import {
   ROLE_KEYS,
@@ -76,7 +81,6 @@ import {
   agentValuesOf,
   responseEvidence,
 } from "./response-rows.ts";
-import { timingSlotsOf } from "./round-timing.ts";
 import { plural } from "./sanitize.ts";
 import { billedTokens, sum } from "./usage-math.ts";
 import {
@@ -92,31 +96,32 @@ import {
 } from "./usage-units.ts";
 import type { Unit, PricedRun } from "./usage-units.ts";
 
-/** The values of a Role, Tier or Stage row; each field is the value its cell formats. */
-const turnValuesOf = (
-  g: {
-    cost: Cost | undefined;
+/** The rows of a Role, Tier or Stage table: `value` holds the fields that the table and the JSON share; `gaps` and `reasons` only feed the printed Coverage cell. */
+const spendRowsOf = <V extends object>(
+  groups: readonly {
+    cost: Cost;
     tokens: number;
     hasUsage: boolean;
-    cacheHit: RatioValue;
-    userTurns: CountValue;
-    llmTurns: CountValue;
-    toolCalls: CountValue;
-    toolTurns: CountValue;
-  },
-  share: number | typeof NA | null
-): TurnRowValues => ({
-  share: shareValueOf(share),
-  cost: costValueOf(g.cost),
-  tokens: g.hasUsage
-    ? { state: "exact", value: g.tokens }
-    : { state: "unavailable" },
-  cacheHit: g.cacheHit,
-  userTurns: g.userTurns,
-  llmTurns: g.llmTurns,
-  toolCalls: g.toolCalls,
-  toolTurns: g.toolTurns,
-});
+    counts: Omit<TurnRowValues, "share" | "cost" | "tokens">;
+    own: V;
+    gaps: ReadonlySet<string>;
+    reasons: readonly string[];
+  }[]
+) => {
+  const shares = computeShares(groups);
+
+  return groups.map((g, i) => ({
+    value: {
+      share: shareValueOf(shares[i] ?? null),
+      cost: costValueOf(g.cost),
+      tokens: tokenCountOf(g),
+      ...g.counts,
+      ...g.own,
+    },
+    gaps: g.gaps,
+    reasons: g.reasons,
+  }));
+};
 
 /** The hosts a run names: its `hosts` list, else its single non-empty `host`. */
 const hostsOf = (run: RunFacts) =>
@@ -199,9 +204,21 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   );
 
   const grounding = runs.flatMap((_, index) =>
-    (retro[index]?.values ?? [])
-      .filter(isGrounding)
-      .map((o) => ({ ...o, run: index + 1 }))
+    (retro[index]?.values ?? []).flatMap((o): GroundingRowValues[] => {
+      const phase = groundingPhaseOf(o);
+
+      return phase === undefined
+        ? []
+        : [
+            {
+              run: index + 1,
+              phase,
+              evidence: o.evidence,
+              assessment: o.impact,
+              proposedChange: o.proposedFix,
+            },
+          ];
+    })
   );
 
   const priced = pricedRunsOf(runs, pricer);
@@ -263,7 +280,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
         costContextOf(run, index)
       ),
       ...(retro[index]?.values ?? [])
-        .filter((o) => !isGrounding(o))
+        .filter((o) => groundingPhaseOf(o) === undefined)
         .map((o) => ({
           source: "retro",
           run: index + 1,
@@ -340,17 +357,22 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     const rPartial = roleGap(role);
 
     return {
-      role,
-      label: ROLE_LABELS[role],
       cost: meta.cost,
       tokens: meta.tokens ?? 0,
       hasUsage: meta.tokens !== null,
-      cacheHit: cacheHitOf(rUnits, rPartial),
-      userTurns: role === "host" ? userTurnsTotal : NOT_APPLICABLE_COUNT,
-      ...usageCountsOf(tRows, roleGapUnits(role)),
+      counts: {
+        cacheHit: cacheHitOf(rUnits, rPartial),
+        userTurns: role === "host" ? userTurnsTotal : NOT_APPLICABLE_COUNT,
+        ...usageCountsOf(tRows, roleGapUnits(role)),
+      },
+      own: {
+        role,
+        label: ROLE_LABELS[role],
+        coverage: meta.counts,
+        limited: tRows.some((r) => r.limited === true),
+      },
       gaps: meta.gaps,
-      counts: meta.counts,
-      limited: tRows.some((r) => r.limited === true),
+      reasons: cover.delegateReasons,
     };
   });
 
@@ -363,7 +385,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     const delegates = units.filter((u) => u.role === "delegate");
 
     return {
-      counts: {
+      coverage: {
         usageGroups:
           delegates.length === units.length && units.length > 0
             ? NOT_APPLICABLE_COUNT
@@ -433,21 +455,27 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
 
     const stPartial = sUnits.some((u) => roleGap(u.role));
 
+    const { coverage, gaps, reasons } = groupCoverageOf(
+      sUnits,
+      ["host", "subagent"].filter((role) => sUnits.some((u) => u.role === role))
+    );
+
     return {
-      stage,
-      ...groupCoverageOf(
-        sUnits,
-        ["host", "subagent"].filter((role) =>
-          sUnits.some((u) => u.role === role)
-        )
-      ),
       cost: sumCost(costsOf(tRows)),
       tokens,
       hasUsage: obs.length > 0,
-      cacheHit: cacheHitOf(sUnits, stPartial),
-      userTurns,
-      ...usageCountsOf(tRows, stageGapUnits(stage)),
-      limited: tRows.some((r) => r.limited === true),
+      counts: {
+        cacheHit: cacheHitOf(sUnits, stPartial),
+        userTurns,
+        ...usageCountsOf(tRows, stageGapUnits(stage)),
+      },
+      own: {
+        stage,
+        coverage,
+        limited: tRows.some((r) => r.limited === true),
+      },
+      gaps,
+      reasons,
     };
   });
 
@@ -469,25 +497,36 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       0
     );
 
+    const { coverage, gaps, reasons } = groupCoverageOf(
+      tUnits,
+      gapRole === undefined ? [] : [gapRole]
+    );
+
     return [
       {
-        tier,
-        label: TIER_LABELS[tier],
-        ...groupCoverageOf(tUnits, gapRole === undefined ? [] : [gapRole]),
-        userTurns: tier === "host" ? userTurnsTotal : NOT_APPLICABLE_COUNT,
-        roles: [
-          ...new Set(
-            [...tRows, ...tUnits].map((r) =>
-              r.role === "host" ? "host" : (r.dispatchRole ?? "unknown")
-            )
-          ),
-        ].toSorted(),
         cost: sumCost(costsOf(tUnits)),
         tokens,
         hasUsage: observed.length > 0,
-        cacheHit: cacheHitOf(tUnits, tierGaps > 0),
-        ...usageCountsOf(tRows, tierGaps),
-        limited: tRows.some((r) => r.limited === true),
+        counts: {
+          cacheHit: cacheHitOf(tUnits, tierGaps > 0),
+          userTurns: tier === "host" ? userTurnsTotal : NOT_APPLICABLE_COUNT,
+          ...usageCountsOf(tRows, tierGaps),
+        },
+        own: {
+          tier,
+          label: TIER_LABELS[tier],
+          roles: [
+            ...new Set(
+              [...tRows, ...tUnits].map((r) =>
+                r.role === "host" ? "host" : (r.dispatchRole ?? "unknown")
+              )
+            ),
+          ].toSorted(),
+          coverage,
+          limited: tRows.some((r) => r.limited === true),
+        },
+        gaps,
+        reasons,
       },
     ];
   });
@@ -612,13 +651,12 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       sections.yieldTotal.unique,
     ],
     yieldUnresolved: sections.yieldTotal.unresolvedDuplicates,
-    roundsWithoutCritical: sections.timing.filter((round) => {
-      const slots = timingSlotsOf(round);
-
-      return !slots.some(
-        (slot) => slot.critical || slot.unmeasured !== undefined
-      );
-    }).length,
+    roundsWithoutCritical: sections.timing.filter(
+      (slots) =>
+        !slots.some(
+          (slot) => slot.critical || slot.unmeasured.state === "value"
+        )
+    ).length,
   });
 
   // The warning lines print as bullets; the Markdown and the JSON share them.
@@ -730,12 +768,9 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     hostTurnsComplete,
     allHaveCollection,
     workloadCalls,
-    roleGroups,
-    roleShares: computeShares(roleGroups),
-    tierGroups: tiersShown,
-    tierShares: computeShares(tiersShown),
-    stageGroups,
-    stageShares: computeShares(stageGroups),
+    roleRows: spendRowsOf(roleGroups),
+    tierRows: spendRowsOf(tiersShown),
+    stageRows: spendRowsOf(stageGroups),
     summaryValues,
     drivers,
     sections,
@@ -782,35 +817,19 @@ export const reportModel = (
     reconcile: data.reconcile,
     summary: data.summaryValues,
     reviewHealth: sections.reviewHealthValues(fold),
-    roles: data.roleGroups.map((g, i) => ({
-      ...turnValuesOf(g, data.roleShares[i] ?? null),
-      role: g.role,
-      label: g.label,
-      coverage: g.counts,
-      limited: g.limited,
-    })),
-    tiers: data.tierGroups.slice(0, fold.tiers).map((g, i) => ({
-      ...turnValuesOf(g, data.tierShares[i] ?? null),
-      tier: g.tier,
-      label: g.label,
-      roles: g.roles,
-      coverage: g.counts,
-      limited: g.limited,
-    })),
-    stages: data.stageGroups.map((g, i) => ({
-      ...turnValuesOf(g, data.stageShares[i] ?? null),
-      stage: g.stage,
-      coverage: g.counts,
-      limited: g.limited,
-    })),
+    roles: data.roleRows.map((r) => r.value),
+    tiers: data.tierRows.slice(0, fold.tiers).map((r) => r.value),
+    stages: data.stageRows.map((r) => r.value),
     costDrivers: drivers?.drivers ?? [],
     grounding: sections.groundingValues,
     tokensByPlatform: sections.platformValues(fold),
     tokensByStage: sections.stageValues(fold),
-    phases: sections.phaseValues(fold),
+    phases: sections.phaseRows(fold).map(phaseValuesOf),
     recovery: data.recovery.values,
-    roundTiming: sections.timingValues(fold),
-    roundWorkload: sections.workloadValues(fold),
+    roundTiming: sections.timing.slice(0, fold.timing).flat(),
+    roundWorkload: sections.workload
+      .slice(0, fold.workload)
+      .map((round) => round.value),
     agents: {
       // The identities of the agent-table rows the fold kept; a row the fold removed is not an agent row of the report.
       rows: data.agentRows
