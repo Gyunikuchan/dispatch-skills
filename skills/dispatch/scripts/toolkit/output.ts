@@ -136,6 +136,12 @@ export const skeletonSummary = (
 // A combined action names the failing step first; the CLI adds this prefix to the handler summary.
 export const stepPrefix = (step: string) => `${step}: `;
 
+/** `; N warning(s)` for a summary; the warning texts follow through `summaryWithItems`. */
+export const warningCount = (warnings: readonly string[]) =>
+  warnings.length > 0
+    ? `; ${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
+    : "";
+
 /** `reserve` leaves room for text the caller adds before the summary cap applies. */
 export const summaryWithItems = (
   head: string,

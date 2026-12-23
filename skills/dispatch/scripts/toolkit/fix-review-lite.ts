@@ -11,7 +11,6 @@ import {
   renderBriefTemplate,
   resolveHost,
   templatesDir,
-  warningCount,
   writeBrief,
   RESEARCH_REPLY_LIMIT,
 } from "./brief-shared.ts";
@@ -61,7 +60,7 @@ import {
   reviewedSeqOf,
 } from "./lite-debt.ts";
 import type { Fix } from "./lite-debt.ts";
-import { ToolError } from "./output.ts";
+import { ToolError, warningCount } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import { binding, rowsOf } from "./records.ts";

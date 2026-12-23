@@ -9,7 +9,7 @@ import { assertHandWritten, withPostFold } from "./ledger-append.ts";
 import { foldLedger, queryLedger } from "./ledger.ts";
 import { assertLintClean } from "./lint.ts";
 import { present } from "./narrow.ts";
-import { summaryWithItems, ToolError } from "./output.ts";
+import { summaryWithItems, ToolError, warningCount } from "./output.ts";
 import { isPhase } from "./records.ts";
 import type { LedgerRecord } from "./records.ts";
 import { boundReviews } from "./review-binding.ts";
@@ -17,12 +17,7 @@ import { refreshFindingsSection, rulingReview } from "./review-findings.ts";
 import { reviewDirectory } from "./review-state.ts";
 
 const warnedSummary = (outcome: string, warnings: string[]) =>
-  summaryWithItems(
-    warnings.length
-      ? `${outcome}; ${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
-      : outcome,
-    warnings
-  );
+  summaryWithItems(`${outcome}${warningCount(warnings)}`, warnings);
 
 /** The document reviews whose findings section a record changes. */
 const refreshedReviews = (

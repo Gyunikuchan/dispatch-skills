@@ -18,7 +18,7 @@ import type { CliDeps, HandlerContext } from "./handler.ts";
 import { ensureIntegration } from "./integration.ts";
 import { appendRecords, withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
-import { refuse, summaryWithItems } from "./output.ts";
+import { refuse, summaryWithItems, warningCount } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
@@ -297,11 +297,6 @@ const checkRunResult = (state: RunState) => {
 
   const reusedSuffix = reused > 0 ? `; reused ${reused}` : "";
 
-  const warningSuffix =
-    warnings.length > 0
-      ? `; ${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
-      : "";
-
   return {
     ok: reason === undefined,
     exit: 0,
@@ -313,7 +308,7 @@ const checkRunResult = (state: RunState) => {
         failed,
         mutated,
         dirty,
-        tail: `${reusedSuffix}${warningSuffix}`,
+        tail: `${reusedSuffix}${warningCount(warnings)}`,
       }),
       warnings
     ),

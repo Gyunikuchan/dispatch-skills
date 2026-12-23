@@ -20,6 +20,7 @@ import {
   clipBytes,
   SUMMARY_MAX_BYTES,
   summaryWithItems,
+  warningCount,
 } from "./output.ts";
 import { renderTemplate } from "./template-blocks.ts";
 
@@ -103,12 +104,6 @@ export const resolveHost = (ctx: HandlerContext) => {
 };
 
 export type Resolved = ReturnType<typeof resolveHost>;
-
-/** `; N warning(s)` for a render summary; the warning texts follow through `summaryWithItems`. */
-export const warningCount = (warnings: readonly string[]) =>
-  warnings.length > 0
-    ? `; ${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
-    : "";
 
 /** The role's dispatch rules for the host platform; `resolved` carries the config that the render already validated, and a missing utility entry renders the unconfigured line. */
 export const dispatchRulesFor = (

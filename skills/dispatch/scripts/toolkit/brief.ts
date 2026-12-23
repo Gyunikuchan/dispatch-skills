@@ -8,7 +8,6 @@ import {
   frictionRequest,
   resolveHost,
   templatesDir,
-  warningCount,
   writeBrief,
 } from "./brief-shared.ts";
 import { readRepositoryFile } from "./contained-path.ts";
@@ -34,7 +33,12 @@ import { withLedger } from "./ledger-append.ts";
 import { currentSnapshot } from "./ledger.ts";
 import { assertLintClean } from "./lint.ts";
 import { present, textValue } from "./narrow.ts";
-import { capSummary, summaryWithItems, ToolError } from "./output.ts";
+import {
+  capSummary,
+  summaryWithItems,
+  ToolError,
+  warningCount,
+} from "./output.ts";
 import { binding } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { packetScope, safeText, sensitiveScan } from "./review-packet.ts";
