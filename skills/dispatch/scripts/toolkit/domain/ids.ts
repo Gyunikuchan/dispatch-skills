@@ -130,6 +130,11 @@ export const worktreeSeries = (head: string) => `@${head}`;
 
 export const REVIEW_KINDS = ["code", "plan", "design"] as const;
 
+/** The stage and phase name of a review of `kind` in usage and diagnostics. */
+export const reviewStageOf = <K extends (typeof REVIEW_KINDS)[number]>(
+  kind: K
+): `${K} review` => `${kind} review`;
+
 /** The configuration phase that staffs a review. */
 export const reviewPhase = (kind: (typeof REVIEW_KINDS)[number]) =>
   kind === "code" ? "code-review" : "plan-review";

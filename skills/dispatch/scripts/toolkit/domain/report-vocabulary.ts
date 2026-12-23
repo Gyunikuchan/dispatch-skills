@@ -1,6 +1,7 @@
 import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import { STAGE_ORDER } from "../../lib/usage/rows.ts";
 import { keysOf } from "./defined.ts";
+import { REVIEW_KINDS, reviewStageOf } from "./ids.ts";
 
 export const ROLE_LABELS = {
   host: "Host",
@@ -26,12 +27,10 @@ export type DispatchTier = keyof typeof TIER_LABELS;
 
 export const TIERS = keysOf(TIER_LABELS);
 
-// NOTE: distinct from `REVIEW_STAGES` of the toolkit, which also holds `delegate`; a delegate outside a review stage has no tier.
-const TIER_REASONING_STAGES: ReadonlySet<string> = new Set([
-  "plan review",
-  "design review",
-  "code review",
-]);
+// A delegate outside these stages has no tier.
+const TIER_REASONING_STAGES: ReadonlySet<string> = new Set(
+  REVIEW_KINDS.map(reviewStageOf)
+);
 
 const TIER_BY_DISPATCH_ROLE: Partial<Record<DispatchRole, DispatchTier>> = {
   explorer: "utility",

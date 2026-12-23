@@ -44,6 +44,7 @@ import {
   RETRO_REJECTIONS,
 } from "./domain/diagnostics-types.ts";
 import type { RetroRejection } from "./domain/diagnostics-types.ts";
+import { reviewStageOf } from "./domain/ids.ts";
 import { groundingPhaseOf } from "./domain/report-findings.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { foldLedger } from "./ledger.ts";
@@ -312,7 +313,7 @@ const phasesOf = (
   const phases = new Map<string, RunFacts["phases"][number]>(
     rounds.map(({ key, kind }) => [
       key,
-      { key, name: `${kind ?? "code"} review` },
+      { key, name: reviewStageOf(kind ?? "code") },
     ])
   );
 
