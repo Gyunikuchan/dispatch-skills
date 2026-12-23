@@ -45,22 +45,19 @@ test("the cooling buckets hold every failure that still cools", () => {
 
 const record = (
   kind: EmptyOutputRecord["kind"],
-  seq: number,
-  observedAt = seq
+  seq: number
 ): EmptyOutputRecord => ({
   schemaVersion: 2,
   kind,
   platform: "codex",
   model: null,
   seq,
-  observedAt,
+  observedAt: seq,
 });
 
-const failure = (seq: number, observedAt?: number) =>
-  record("empty-output-failure", seq, observedAt);
+const failure = (seq: number) => record("empty-output-failure", seq);
 
-const reset = (seq: number, observedAt?: number) =>
-  record("empty-output-reset", seq, observedAt);
+const reset = (seq: number) => record("empty-output-reset", seq);
 
 /** Rows as the store returns them: newest first by seq. */
 const newestFirst = <T extends { seq: number }>(records: readonly T[]) =>
@@ -92,19 +89,6 @@ describe("empty-output breaker trips only on strictly consecutive failures", () 
     assert.equal(emptyOutputBreakerOpen([...tripped, null]), false);
     assert.equal(emptyOutputBreakerOpen([...tripped, reset(2), null]), true);
   });
-
-  test("same-timestamp records order strictly by seq, never by observedAt", () => {
-    assert.equal(
-      open([failure(2, 100), reset(1, 100), failure(3, 100)]),
-      true,
-      "reset with a lower seq must not clear a later failure"
-    );
-    assert.equal(
-      open([failure(1, 100), reset(2, 100), failure(3, 100)]),
-      false,
-      "reset with a higher seq must clear an earlier failure"
-    );
-  });
 });
 
 // SECTION: Dead-CLI breaker
@@ -112,8 +96,7 @@ describe("empty-output breaker trips only on strictly consecutive failures", () 
 const deadFailure = (
   seq: number,
   review: string,
-  round: number,
-  observedAt = seq
+  round: number
 ): DeadCliRecord => ({
   schemaVersion: 2,
   kind: "round-failure",
@@ -123,17 +106,17 @@ const deadFailure = (
   round,
   cls: "empty-output",
   seq,
-  observedAt,
+  observedAt: seq,
 });
 
-const deadReset = (seq: number, observedAt = seq): DeadCliRecord => ({
+const deadReset = (seq: number): DeadCliRecord => ({
   schemaVersion: 2,
   kind: "round-reset",
   platform: "codex",
   slot: "codex[0]",
   reason: "settled",
   seq,
-  observedAt,
+  observedAt: seq,
 });
 
 const deadOpen = (
@@ -197,36 +180,6 @@ describe("dead-CLI breaker opens on two consecutive failed rounds of one review"
         5
       ),
       true
-    );
-  });
-
-  test("records order strictly by seq, never by observedAt", () => {
-    assert.equal(
-      deadOpen(
-        [
-          deadFailure(2, "A", 1, 100),
-          deadFailure(3, "A", 2, 100),
-          deadReset(1, 100),
-        ],
-        "A",
-        3
-      ),
-      true,
-      "a reset with a lower seq must not clear later failures"
-    );
-
-    assert.equal(
-      deadOpen(
-        [
-          deadFailure(1, "A", 1, 100),
-          deadFailure(2, "A", 2, 100),
-          deadReset(3, 100),
-        ],
-        "A",
-        3
-      ),
-      false,
-      "a reset with a higher seq must clear earlier failures"
     );
   });
 

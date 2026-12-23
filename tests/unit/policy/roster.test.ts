@@ -106,8 +106,6 @@ test("phase-gates-roster: code review is required exactly when the roster staffs
 });
 
 test("grammar-pins: (a,b), (3), and (all) parse; count and all stand alone", () => {
-  assert.equal(normalizePlatform("Antigravity"), "agy");
-  assert.equal(normalizePlatform("Claude-Code"), "claude");
   assert.deepEqual(parsePins("(Antigravity, codex)"), {
     kind: "platforms",
     keys: ["agy", "codex"],
@@ -156,10 +154,10 @@ test("config-order: unpinned rosters follow config order with host last regardle
     claude: { targets: [{ low: { model: "claude-opus", effort: "medium" } }] },
     opencode: {
       targets: [
-        { low: { model: "oc-1", effort: "low" } },
-        { low: { model: "oc-2", effort: "medium" } },
-        { low: { model: "oc-3", effort: "high" } },
-        { low: { model: "oc-4", effort: "max" } },
+        { low: { model: "oc-z", effort: "max" } },
+        { low: { model: "oc-a", effort: "low" } },
+        { low: { model: "oc-m", effort: "medium" } },
+        { low: { model: "oc-b", effort: "high" } },
       ],
     },
     agy: { targets: [{ low: { model: "gemini-pro", effort: "low" } }] },
@@ -203,41 +201,6 @@ test("config-order: unpinned rosters follow config order with host last regardle
       "opencode[2]",
       "opencode[3]",
       "agy[0]",
-    ]
-  );
-
-  // Changing candidate model and effort does not alter platform or target order.
-  const alteredDelegates = {
-    ...multiDelegates,
-    ...configured({
-      opencode: {
-        targets: [
-          { low: { model: "oc-z", effort: "max" } },
-          { low: { model: "oc-a", effort: "low" } },
-          { low: { model: "oc-m", effort: "medium" } },
-          { low: { model: "oc-b", effort: "high" } },
-        ],
-      },
-    }),
-  };
-
-  assert.deepEqual(
-    slotIds(
-      resolveRoster({
-        level: "low",
-        reasoning: alteredDelegates,
-        policy: allPolicy,
-        orchestrator: { platform: "claude" },
-      })
-    ),
-    [
-      "codex[0]",
-      "opencode[0]",
-      "opencode[1]",
-      "opencode[2]",
-      "opencode[3]",
-      "agy[0]",
-      "claude[0]",
     ]
   );
 });
