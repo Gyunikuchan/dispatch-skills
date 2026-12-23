@@ -21,6 +21,7 @@ import {
 } from "./opencode-runtime.ts";
 import type { PreparePorts } from "./opencode-runtime.ts";
 import { osDirname, osJoin } from "./os-path.ts";
+import { PROXY_KEYS } from "./process-policy.ts";
 import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
 import type {
   LaunchRequest,
@@ -37,15 +38,6 @@ interface ProxyEnv {
 }
 
 export const PROXY_TRAP = "http://127.0.0.1:0";
-
-const PROXY_KEYS = [
-  "HTTP_PROXY",
-  "http_proxy",
-  "HTTPS_PROXY",
-  "https_proxy",
-  "ALL_PROXY",
-  "all_proxy",
-];
 
 const VARIANT_UNAVAILABLE = /Variant unavailable/iu;
 const MODEL_UNAVAILABLE = /Model unavailable/iu;
