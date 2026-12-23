@@ -25,7 +25,6 @@ import {
   ceilingId,
   isArtifactReviewKind,
   INTEGRATION_REVIEW,
-  REJECTION_ID,
   reviewPhase,
   worktreeSeries,
 } from "./domain/ids.ts";
@@ -836,28 +835,16 @@ const scopeText = async (
 
 // SECTION: Generation start
 
-// oxlint-disable-next-line eslint/complexity -- generation start branches per rerun state, replacement targets, and coverage narrowing.
-const startGeneration = async (
+/** The round a new generation runs, or the refusal of an unstaffed one; writes nothing. */
+// oxlint-disable-next-line eslint/complexity -- the plan branches per rerun state, replacement targets, and coverage narrowing.
+const planGeneration = async (
   view: RoundView,
   roundState: RoundState,
   generation: number,
   captured: Capture
-) => {
-  const {
-    ctx,
-    kind,
-    level,
-    review,
-    roster,
-    overrides,
-    modelPlatform,
-    directory,
-    cache,
-  } = view.env;
-
-  const { session, manifest, deps } = ctx;
-
-  const { admitted, n, cap1, dir, roundFile, previous, contextMapFile } = view;
+): Promise<Round> => {
+  const { ctx, level, roster, overrides, modelPlatform, cache } = view.env;
+  const { admitted, n, cap1, previous, contextMapFile } = view;
 
   const rerun = isRerunRound(view);
 
@@ -956,6 +943,10 @@ const startGeneration = async (
     return granted;
   });
 
+  if (!slots.some((entry) => !entry.reserve)) {
+    throw new ToolError(4, "level-unapproved", noReviewer(view.env));
+  }
+
   const contextMapPath =
     contextMapFile !== undefined && fs.existsSync(contextMapFile)
       ? contextMapFile
@@ -963,7 +954,7 @@ const startGeneration = async (
 
   const pinsFlag: unknown = ctx.values["pins"];
 
-  const value: Round = {
+  return {
     round: n,
     generation,
     cap: cap1,
@@ -987,10 +978,19 @@ const startGeneration = async (
     ...(admitted.coverage?.state === "readable" &&
       admitted.coverage.use && { coverageUse: admitted.coverage.use }),
   };
+};
 
-  if (!slots.some((entry) => !entry.reserve)) {
-    throw new ToolError(4, "level-unapproved", noReviewer(view.env));
-  }
+/** Saves a planned round with the files its reviewers read, round.json last. */
+const writeGeneration = async (
+  view: RoundView,
+  planned: Round,
+  captured: Capture
+) => {
+  const { ctx, kind, review, directory, cache } = view.env;
+  const { session, manifest, deps } = ctx;
+  const { n, dir, roundFile } = view;
+  const { generation, mode } = planned;
+  const value = { ...planned };
 
   // The reviewer input is governed text only; artifactHash and review identity keep the original artifact.
   if (isArtifactReviewKind(kind) && captured.source !== undefined) {
@@ -1057,68 +1057,23 @@ const supersede = async (
   roundState: RoundState,
   captured: Capture
 ) => {
-  const { session, deps } = view.env.ctx;
-  const { dir, pendingFile, earlier } = view;
   roundState.lintWarnings = assertLint(view.env);
 
-  const staffed =
-    replacement(view, roundState.round).targets.some((slot) => !slot.reserve) ||
-    rejectionStates(view.env)
-      .filter((state) => state.state === "pending")
-      .some((state) =>
-        state.request.sourceSlots.some((source) =>
-          earlier.some(({ metadata }) =>
-            metadata.roster.some((slot) => slot.slot === source)
-          )
-        )
-      );
+  const { generation } = present(roundState.round, "the review round");
 
-  if (!staffed) {
-    throw new ToolError(4, "level-unapproved", noReviewer(view.env));
-  }
-
-  const previousGeneration = present(
-    roundState.round,
-    "the review round"
-  ).generation;
-
-  const pending = readPending(view);
-
-  if (pending) {
-    await withLedger(session, deps, async (tx) => {
-      for (const escalation of pending.escalations) {
-        if (REJECTION_ID.has(escalation.data.id)) {
-          continue;
-        }
-
-        if (!tx.fold.records.some((row) => row.key === escalation.key)) {
-          continue;
-        }
-
-        // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-        await tx.append({
-          kind: "escalation",
-          by: "tool",
-          key: `${escalation.key}:superseded`,
-          data: {
-            id: escalation.data.id,
-            state: "resolved",
-            summary: "superseded: target moved",
-          },
-        });
-      }
-    });
-    fs.rmSync(pendingFile, { force: true });
-  }
-
-  // The carried baseline also lists the target's own change, which the orchestrator explains.
-  carryCheckoutBaseline(dir, previousGeneration);
-  roundState.round = await startGeneration(
+  // A refused plan must leave the saved round and its pending findings as they are.
+  const planned = await planGeneration(
     view,
     roundState,
-    previousGeneration + 1,
+    generation + 1,
     captured
   );
+
+  fs.rmSync(view.pendingFile, { force: true });
+
+  // The carried baseline also lists the target's own change, which the orchestrator explains.
+  carryCheckoutBaseline(view.dir, generation);
+  roundState.round = await writeGeneration(view, planned, captured);
 };
 
 /** Supersedes the round and refuses when the target or a ruling moved since it started; returns the capture that still matches. */
@@ -1158,7 +1113,11 @@ const chooseRound = async (
       roundState.lintWarnings = assertLint(view.env);
     }
 
-    roundState.round = await startGeneration(view, roundState, 1, current);
+    roundState.round = await writeGeneration(
+      view,
+      await planGeneration(view, roundState, 1, current),
+      current
+    );
   } else if (roundMoved(round, current, rulingSnapshot(view))) {
     await supersede(view, roundState, current);
 
