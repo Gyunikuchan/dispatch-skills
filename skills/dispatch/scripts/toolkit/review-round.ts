@@ -1832,7 +1832,7 @@ const settleRound = async (
   }
 
   const changedSince: Record<number, string[]> = {};
-  const owners: Record<string, string[]> = {};
+  const owners: Record<string, readonly string[]> = {};
 
   if (target === "integration") {
     for (const [number, priorTarget] of Object.entries(priorTargets)) {

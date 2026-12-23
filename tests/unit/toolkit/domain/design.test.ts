@@ -13,7 +13,7 @@ import { structuralLines } from "../../../../skills/dispatch/scripts/toolkit/dom
 import {
   validateSpecTraceability,
   validateDesignTraceability,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/plan-graph.ts";
+} from "../../../../skills/dispatch/scripts/toolkit/domain/plan-trace.ts";
 import type {
   LintDefect,
   ParsedPlan,
@@ -368,14 +368,17 @@ const makePlan = (overrides: Partial<ParsedPlan>) => ({
   traceability: null,
   governedText: "",
   sharedContext: "",
+  taskMapHead: "",
   ...overrides,
 });
 
 const change = (file: string) => ({
   action: "MODIFY" as const,
   path: file,
+  task: "T1",
   note: "",
   command: null,
+  inputs: [],
   line: 1,
 });
 
@@ -468,9 +471,10 @@ const tracedPlan = (ids: string[]) =>
         line: 12,
         satisfies: ids,
         evidence: null,
-        review: null,
         reviews: [],
         enforcementInfeasibility: null,
+        integration: null,
+        source: "",
       },
     ],
   });

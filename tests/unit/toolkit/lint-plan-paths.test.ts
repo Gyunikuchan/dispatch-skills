@@ -4,7 +4,7 @@ import path from "node:path";
 import { after, describe, test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { outsideIncrementWarnings } from "../../../skills/dispatch/scripts/toolkit/domain/plan-graph.ts";
+import { outsideIncrementWarnings } from "../../../skills/dispatch/scripts/toolkit/domain/plan-trace.ts";
 import { defined } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
@@ -146,8 +146,10 @@ describe("plan paths outside the pinned increment", () => {
           {
             action: "NEW",
             path: "src/a/../b.ts",
+            task: "T1",
             note: "",
             command: null,
+            inputs: [],
             line: 7,
           },
         ],

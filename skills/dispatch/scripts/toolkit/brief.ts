@@ -19,8 +19,8 @@ import {
   sectionOf,
   structuralLines,
 } from "./domain/markdown-structure.ts";
-import { planPathKey } from "./domain/plan-lint.ts";
 import { parsePlan } from "./domain/plan-parse.ts";
+import { planPathKey } from "./domain/plan-paths.ts";
 import {
   selectTaskBrief,
   taskParts,
@@ -237,7 +237,6 @@ const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
     bind,
     planFile,
     snapshot,
-    source,
     parsed,
     selected,
     lintWarnings,
@@ -287,7 +286,6 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
     planFile,
     snapshot,
     launch,
-    source,
     parsed,
     selected,
     lintWarnings,
@@ -298,7 +296,7 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
   // An invalid config refuses here, before the first brief write or launch.
   const tier = effectiveTier(postFold, task, selected.task.tier);
   const resolved = resolveWriterHost(ctx, task, tier);
-  const { section, criteria } = taskParts(source, selected);
+  const { section, criteria } = taskParts(selected);
 
   const worktree = path.resolve(ctx.session, launch.record.data.path);
 

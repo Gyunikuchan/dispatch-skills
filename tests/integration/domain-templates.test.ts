@@ -587,9 +587,11 @@ test("templates: skeletons parse under layered lint", async (t) => {
         /Invariants:.*keep deprecated flag/u
       );
       assert.equal(brief.task.tier, "utility");
-      assert.deepEqual(brief.task.generated, [
-        { path: "src/generated.ts", inputs: ["src/edit.ts"] },
-      ]);
+      assert.deepEqual(
+        brief.changes.find((change) => change.path === "src/generated.ts")
+          ?.inputs,
+        ["src/edit.ts"]
+      );
     }
   );
 

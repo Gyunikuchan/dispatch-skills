@@ -29,15 +29,15 @@ import {
 } from "./domain/design.ts";
 import { isArtifactReviewKind } from "./domain/ids.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
+import { parentPin, parsePlan } from "./domain/plan-parse.ts";
+import { lint as lintDefect } from "./domain/plan-schema.ts";
+import { syncTaskMapTitles } from "./domain/plan-task-map.ts";
 import {
   validateDesignTraceability,
   outsideIncrementWarnings,
   validateSpecTraceability,
-} from "./domain/plan-graph.ts";
-import type { DesignBinding } from "./domain/plan-graph.ts";
-import { syncTaskMapTitles } from "./domain/plan-lint.ts";
-import { parentPin, parsePlan } from "./domain/plan-parse.ts";
-import { lint as lintDefect } from "./domain/plan-schema.ts";
+} from "./domain/plan-trace.ts";
+import type { DesignBinding } from "./domain/plan-trace.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import { parseSpec } from "./domain/spec.ts";
 import type { LintDefect, ParsedPlan } from "./domain/types.ts";

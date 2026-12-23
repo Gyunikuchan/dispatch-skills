@@ -96,7 +96,7 @@ describe("plan view", () => {
     const selected = defined(selectTaskBrief(plan, "T1"));
 
     assert.equal(
-      taskParts(source, selected).criteria,
+      taskParts(selected).criteria,
       [
         "- [SC1] File works (REQ-1 · check)",
         "- [SC2] Whole suite stays green (REQ-1 · review)",
@@ -235,18 +235,20 @@ describe("plan view", () => {
       }
     });
 
-    test("only inspect criteria carry paths, and task identity does not see the review lines", () => {
+    test("only inspect criteria carry paths", () => {
       assert.equal(defined(checks(parsed())[0]).inspectPaths, undefined);
+    });
 
-      const one = inspectPlan("artifact: src/a.ts; scenario: one; pass: ok");
+    test("an edit to any Review line changes the task identity", () => {
+      const second = "artifact: src/b.ts; scenario: two; pass: ok";
 
-      assert.equal(
-        taskSection(one, "T1"),
+      assert.notEqual(
         taskSection(
-          {
-            ...one,
-            criteria: one.criteria.map((c) => ({ ...c, reviews: [] })),
-          },
+          inspectPlan("artifact: src/a.ts; scenario: one; pass: ok", second),
+          "T1"
+        ),
+        taskSection(
+          inspectPlan("artifact: src/a.ts; scenario: new; pass: ok", second),
           "T1"
         )
       );

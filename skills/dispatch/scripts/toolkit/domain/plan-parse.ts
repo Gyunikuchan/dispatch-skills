@@ -16,7 +16,6 @@ import type { StructuralLine } from "./markdown-structure.ts";
 import { parseChanges } from "./plan-changes.ts";
 import { parseCriteria } from "./plan-criteria.ts";
 import { joinTaskMap, lintTaskSections, lintTasks } from "./plan-graph.ts";
-import { PROSE_PLACEHOLDER, lintGlanceRestatesTaskMap } from "./plan-lint.ts";
 import {
   AGENT_CONSTRAINTS_HEADING,
   CHECKS_HEADING,
@@ -24,16 +23,11 @@ import {
   lint,
   PLAN_HEADINGS,
   PLAN_SCHEMA,
+  PROSE_PLACEHOLDER,
   TRACEABILITY_HEADING,
 } from "./plan-schema.ts";
-import { parseTaskMap } from "./plan-task-map.ts";
-import {
-  agentSubsections,
-  parseSeamDeclarations,
-  parseTestPaths,
-  parseVerification,
-  seamsFromDeclarations,
-} from "./plan-verification.ts";
+import { lintGlanceRestatesTaskMap, parseTaskMap } from "./plan-task-map.ts";
+import { agentSubsections, parseVerification } from "./plan-verification.ts";
 import type { LintDefect, ParsedPlan } from "./types.ts";
 
 // SECTION: Plan parse
@@ -46,32 +40,24 @@ type PlanResult =
 export const parsePlan = (source: string): PlanResult => {
   const lines = structuralLines(source);
   const out: LintDefect[] = [];
-  const { changes, tasks: sections } = parseChanges(lines, out);
-  const taskRows = parseTaskMap(lines, out);
-  const tasks = joinTaskMap(sections, taskRows, out);
-  const { checks, none } = parseVerification(lines, out);
+  const { sections, changes } = parseChanges(lines, out);
+  const taskMap = parseTaskMap(lines, out);
+  const tasks = joinTaskMap(sections, taskMap.rows, out);
+  const { checks, noneLine, seams, testPaths } = parseVerification(lines, out);
   const criteria = parseCriteria(lines, out);
-  const seamDeclarations = parseSeamDeclarations(lines);
-  const seams = seamsFromDeclarations(seamDeclarations);
-  const testPaths = parseTestPaths(lines, out);
-
   const checked = criteria.some(({ evidence }) => evidence === "check");
 
-  if (checked && none !== null) {
+  if (checked && noneLine !== null) {
     out.push(
       lint(
         "checks-command",
-        none.line,
+        noneLine,
         "- None: cannot stand beside a check criterion; list the commands that prove it."
       )
     );
   }
 
-  if (
-    checked &&
-    !seams.length &&
-    !seamDeclarations.some(({ value }) => /^none$/iu.test(value))
-  ) {
+  if (checked && seams?.length === 0) {
     const [range] = [
       ...agentSubsections(lines, CHECKS_HEADING),
       ...sectionRanges(lines, PLAN_HEADINGS.agentDetails),
@@ -95,7 +81,7 @@ export const parsePlan = (source: string): PlanResult => {
     );
   }
 
-  lintGlanceRestatesTaskMap(lines, taskRows, out);
+  lintGlanceRestatesTaskMap(lines, taskMap.rows, out);
 
   for (const entry of lines) {
     if (PROSE_PLACEHOLDER.test(entry.text.replaceAll(/`[^`]*`/gu, ""))) {
@@ -116,24 +102,23 @@ export const parsePlan = (source: string): PlanResult => {
     return { ok: false, defects, warnings };
   }
 
-  const governed = governedText(source);
-
   const plan: ParsedPlan = {
     title: documentTitle(source),
     box: boxValues(source),
     glance: parseGlance(lines),
-    criteria: criteria.map(({ draft, ...criterion }) => criterion),
-    tasks: tasks.map(({ draft, ...task }) => task),
+    criteria,
+    tasks,
     changes,
     checks,
-    seams,
+    seams: seams ?? [],
     ...(testPaths.length > 0 && { testPaths }),
     traceability: keyValues(
       lines,
       agentSubsections(lines, TRACEABILITY_HEADING)
     ),
-    governedText: governed,
-    sharedContext: sharedPlanContext(governed),
+    governedText: governedText(source),
+    sharedContext: sharedPlanContext(lines),
+    taskMapHead: taskMap.head,
   };
 
   return { ok: true, plan, warnings };
@@ -168,9 +153,7 @@ const unfoldedLines = (entries: readonly StructuralLine[]) => {
 };
 
 /** Shared writer context: the sections that bind every task plus `### Constraints` of `## Agent Details`, as authored without fold wrappers. */
-const sharedPlanContext = (text: string) => {
-  const lines = structuralLines(text);
-
+const sharedPlanContext = (lines: readonly StructuralLine[]) => {
   const constraints = agentSubsections(lines, AGENT_CONSTRAINTS_HEADING)
     .slice(0, 1)
     .filter(({ start, end }) =>

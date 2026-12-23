@@ -327,8 +327,7 @@ export const captureReviewTarget = async (
 
     const planPath = path.resolve(manifest.repositoryRoot, bind.data.plan);
 
-    const planText = fs.readFileSync(planPath, "utf-8");
-    const plan = parsePlan(planText);
+    const plan = parsePlan(fs.readFileSync(planPath, "utf-8"));
 
     if (!plan.ok) {
       throw new ToolError(4, "lint-errors", JSON.stringify(plan.defects));
@@ -340,7 +339,7 @@ export const captureReviewTarget = async (
       throw new ToolError(1, "invalid-input", `Unknown task ${requested}`);
     }
 
-    summary = taskMarkdown(planText, brief);
+    summary = taskMarkdown(brief);
   } else {
     if (target === "worktree") {
       ({ base, head } = await worktreeSnapshot(deps, cwd, session));

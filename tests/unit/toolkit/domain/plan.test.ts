@@ -3,18 +3,19 @@ import { test } from "node:test";
 
 import { governedText } from "../../../../skills/dispatch/scripts/toolkit/domain/document-lint.ts";
 import { structuralLines } from "../../../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
-import { validateDesignTraceability } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-graph.ts";
+import { parsePlan } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
 import {
   isTestPath,
   normalizePlanPath,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/plan-lint.ts";
-import { parsePlan } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
+} from "../../../../skills/dispatch/scripts/toolkit/domain/plan-paths.ts";
 import { lint } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-schema.ts";
+import { validateDesignTraceability } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-trace.ts";
 import {
   writerPlanContext,
   selectTaskBrief,
   taskParts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
+import type { PlanTask } from "../../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { defined, jsonValue, parseJson } from "../../../helpers/guards.ts";
 
 const splitMessage = (action: string, text: string) =>
@@ -188,12 +189,17 @@ test("numeric criterion grammar stays shared across headings and task mappings",
 
 // SECTION: Readable plan syntax
 
+const withoutSource = ({ source, ...task }: PlanTask) => task;
+
 test("readable plan syntax: nested and mixed entries preserve executable contracts and source lines", () => {
   const plain = parsed(PLAN);
   const nested = parsed(readable());
 
   assert.deepEqual(nested.changes, plain.changes);
-  assert.deepEqual(nested.tasks, plain.tasks);
+  assert.deepEqual(
+    nested.tasks.map(withoutSource),
+    plain.tasks.map(withoutSource)
+  );
   assert.deepEqual(nested.criteria, plain.criteria);
   assert.equal(nested.governedText, governedText(readable()));
   assert.deepEqual(
@@ -224,9 +230,8 @@ test("readable plan syntax: nested and mixed entries preserve executable contrac
     "add a retry counter to fetchWithRetry."
   );
   assert.equal(generated.changes[1]?.command, "npm run docs");
-  assert.deepEqual(generated.tasks[0]?.generated, [
-    { path: "docs/api.md", inputs: ["src/fetch.ts"] },
-  ]);
+  assert.equal(generated.changes[1]?.path, "docs/api.md");
+  assert.deepEqual(generated.changes[1]?.inputs, ["src/fetch.ts"]);
 });
 
 test("readable plan syntax: owned briefs carry Outcome, Constraints and every labelled invariant once", () => {
@@ -275,7 +280,11 @@ test("readable plan syntax: owned briefs carry Outcome, Constraints and every la
     assert.equal(note.split(text).length - 1, 1);
   }
 
-  assert.ok(!JSON.stringify(first).includes("optional context only"));
+  assert.ok(
+    !JSON.stringify({ ...first, task: withoutSource(first.task) }).includes(
+      "optional context only"
+    )
+  );
   assert.ok(!JSON.stringify(first).includes("Preserve companion withFields"));
   assert.ok(!JSON.stringify(second).includes("Preserve retry ordering"));
   assert.ok(
@@ -762,7 +771,6 @@ test("every Review line of a criterion is kept in order while review keeps the l
   ).criteria;
 
   assert.deepEqual(criterion?.reviews, [first, second]);
-  assert.equal(criterion?.review, second);
   assert.deepEqual(parsed(PLAN).criteria[0]?.reviews, []);
 });
 
@@ -890,12 +898,10 @@ test("task-plan: parses tasks with summary, prerequisites, criteria, owned paths
     "Consumers share one exported withFields so they cannot drift."
   );
   assert.deepEqual(tasks[1]?.constraints, ["Preserve unknown fields."]);
-  assert.deepEqual(tasks[2]?.generated, [
-    {
-      path: "docs/contract.md",
-      inputs: ["src/contract.ts", "src/writer.ts", "README.md"],
-    },
-  ]);
+  assert.deepEqual(
+    result.plan.changes.find(({ path }) => path === "docs/contract.md")?.inputs,
+    ["src/contract.ts", "src/writer.ts", "README.md"]
+  );
   assert.deepEqual(
     result.plan.changes.map((change) => change.path),
     ["src/contract.ts", "src/reader.ts", "src/writer.ts", "docs/contract.md"]
@@ -1576,7 +1582,11 @@ test("cross-task overlap warns only for unjustified shared writes", () => {
     []
   );
   assert.deepEqual(justified.plan.tasks[2]?.overlaps, [
-    { path: "src/shared.ts", reason: "both lookup tables live in one module." },
+    {
+      path: "src/shared.ts",
+      reason: "both lookup tables live in one module.",
+      line: 33,
+    },
   ]);
   assert.equal(
     justified.plan.tasks[2]?.summary,
@@ -2335,7 +2345,7 @@ const opened = (source: string) =>
 const stripLines = (value: unknown) =>
   parseJson(
     JSON.stringify(value, (key, item: unknown) =>
-      key === "line" || key.endsWith("Lines") ? undefined : item
+      key === "line" || key === "source" ? undefined : item
     ),
     jsonValue
   );
@@ -2596,7 +2606,11 @@ test("plan parser handles reordered sections, folded worker specs, manual verifi
   assert.deepEqual(first?.behaviour, ["Fetch stops after three attempts."]);
   assert.deepEqual(first?.constraints, ["Keep the public API."]);
   assert.deepEqual(first?.overlaps, [
-    { path: "src/shared.ts", reason: "T2 also names the cap there." },
+    {
+      path: "src/shared.ts",
+      reason: "T2 also names the cap there.",
+      line: 40,
+    },
   ]);
   assert.deepEqual(first?.paths, ["src/fetch.ts", "src/shared.ts"]);
   assert.deepEqual(second?.constraints, ["Match the shipped cap."]);
@@ -2792,7 +2806,7 @@ test("the writer slice keeps a selected task's notes, heading and criterion line
   assert.ok(result.ok, JSON.stringify(result));
   const selected = selectTaskBrief(result.plan, "T1");
   assert.ok(selected);
-  const { section, criteria } = taskParts(source, selected);
+  const { section, criteria } = taskParts(selected);
 
   for (const note of [
     "- Constraints: keep the public signature.",

@@ -96,48 +96,64 @@ export type EvidenceClass = "check" | "review" | "inspect";
 export const skipsToolEvidence = (evidence: EvidenceClass | null) =>
   evidence === "review" || evidence === "inspect";
 
-export type ChangeAction = "NEW" | "MODIFY" | "DELETE" | "GENERATED";
+export const CHANGE_ACTIONS = ["NEW", "MODIFY", "DELETE", "GENERATED"] as const;
+
+export type ChangeAction = (typeof CHANGE_ACTIONS)[number];
 
 export interface PlanCriterion {
-  satisfies?: readonly string[];
   id: string;
   title: string;
   line: number;
+  satisfies: readonly string[];
   evidence: EvidenceClass | null;
-  review: string | null;
-  /** Every `Review:` line in order; `review` keeps the last. */
-  reviews: string[];
+  /** Every `Review:` line in order. */
+  reviews: readonly string[];
   enforcementInfeasibility: string | null;
+  /** The reason no single task owns the criterion; null when a task does. */
+  integration: string | null;
+  /** The authored criterion line and the fields beneath it. */
+  source: string;
 }
 
 export interface PlanChange {
   action: ChangeAction;
   path: string;
+  /** The task whose section lists the change. */
+  task: string;
   note: string;
+  /** The generator and the paths it reads; only a [GENERATED] change has them. */
   command: string | null;
+  inputs: readonly string[];
   line: number;
 }
 
 /** Launch tier of a task's writer; an undeclared task runs on `coding`. */
 export type TaskTier = "coding" | "utility";
 
-/** One Task Map row joined to an H3 task; `line` remains the H3 source line. */
-export interface PlanTask {
+/** What a `### T<n>` section of `## Proposed Changes` states about its task. */
+export interface TaskSection {
   id: string;
   title: string;
-  summary: string;
+  /** The line of the section heading. */
+  line: number;
   behaviour: readonly string[];
-  /** Task-specific instructions for its writer; absent in older serialized plans. */
-  constraints?: readonly string[];
+  /** Task-specific instructions for its writer. */
+  constraints: readonly string[];
   /** Declared `Tier:`; omitted when the task declares none. */
   tier?: TaskTier;
-  line: number;
+  /** `Overlap: <path> — <reason>` justifications for paths shared with an unordered task. */
+  overlaps: readonly { path: string; reason: string; line: number }[];
+  paths: readonly string[];
+  /** The authored section. */
+  source: string;
+}
+
+/** A task section joined to its Task Map row. */
+export interface PlanTask extends TaskSection {
+  summary: string;
   prerequisites: readonly string[];
   criteria: readonly string[];
-  paths: readonly string[];
-  generated: readonly { path: string; inputs: readonly string[] }[];
-  /** `Overlap: <path> — <reason>` justifications for paths shared with an unordered task. */
-  overlaps: readonly { path: string; reason: string }[];
+  row: { line: number; source: string };
 }
 
 export interface Glance {
@@ -164,6 +180,8 @@ export interface ParsedPlan {
   governedText: string;
   /** The `## At a Glance` and `## Key Interfaces & Data` ranges and the `### Constraints` subsection of `## Agent Details` that every task writer shares; `writerPlanContext` adds the task-map slice. */
   sharedContext: string;
+  /** The authored header and delimiter rows of the Task Map. */
+  taskMapHead: string;
 }
 
 // SECTION: Design

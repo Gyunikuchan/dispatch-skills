@@ -1,123 +1,50 @@
 // Derived views of a parsed plan for its consumers: a task writer slice and task Markdown.
-import { structuralLines } from "./markdown-structure.ts";
-import type { StructuralLine } from "./markdown-structure.ts";
-import { splitTaskMapRow, taskIdCell, taskMapEntries } from "./plan-lint.ts";
 import { PLAN_HEADINGS } from "./plan-schema.ts";
-import type { ParsedPlan, PlanChange } from "./types.ts";
+import type { ParsedPlan } from "./types.ts";
 
 /** The focused selection a task writer receives; the full plan stays read-only context. */
 export const selectTaskBrief = (plan: ParsedPlan, id: string) => {
   const task = plan.tasks.find((item) => item.id === id);
 
-  if (!task) {
-    return null;
-  }
-
-  // An overlapped path has one change entry per owning task; prefer the entry under this task's own heading.
-  const next = Math.min(
-    ...plan.tasks.map((item) => item.line).filter((line) => line > task.line)
-  );
-
-  const inTask = (change: PlanChange) =>
-    change.line > task.line && change.line < next;
-
-  return {
-    task,
-    changes: plan.changes.filter(
-      (change) =>
-        task.paths.includes(change.path) &&
-        (inTask(change) ||
-          !plan.changes.some(
-            (other) => other.path === change.path && inTask(other)
-          ))
-    ),
-    criteria: plan.criteria.filter((criterion) =>
-      task.criteria.includes(criterion.id)
-    ),
-  };
+  return task
+    ? {
+        task,
+        changes: plan.changes.filter((change) => change.task === id),
+        criteria: plan.criteria.filter((criterion) =>
+          task.criteria.includes(criterion.id)
+        ),
+      }
+    : null;
 };
+
+type SelectedTaskBrief = NonNullable<ReturnType<typeof selectTaskBrief>>;
 
 /** Shared context plus the authored Task Map header and the rows of task `id`, its direct prerequisites and its direct dependents, in authored order. */
 export const writerPlanContext = (plan: ParsedPlan, id: string) => {
-  const near = new Set([
-    id,
-    ...(plan.tasks.find((task) => task.id === id)?.prerequisites ?? []),
-    ...plan.tasks
-      .filter((task) => task.prerequisites.includes(id))
-      .map((task) => task.id),
-  ]);
+  const own = plan.tasks.find((task) => task.id === id);
 
-  // A parsed plan has exactly one Task Map; `parseTaskMap` refuses any other count.
-  const entries = taskMapEntries(structuralLines(plan.governedText));
-
-  const rows = entries.slice(2).filter((entry) => {
-    const cell = splitTaskMapRow(entry.text)?.[0] ?? "";
-
-    return near.has(taskIdCell(cell));
-  });
-
-  const table = [...entries.slice(0, 2), ...rows].map(
-    (entry) => entry.original
+  const near = plan.tasks.filter(
+    (task) =>
+      task === own ||
+      own?.prerequisites.includes(task.id) === true ||
+      task.prerequisites.includes(id)
   );
+
+  const table = [plan.taskMapHead, ...near.map(({ row }) => row.source)];
 
   return [plan.sharedContext, [PLAN_HEADINGS.taskMap, "", ...table].join("\n")]
     .filter(Boolean)
     .join("\n\n");
 };
 
-type SelectedTaskBrief = NonNullable<ReturnType<typeof selectTaskBrief>>;
-
-/** Lines after `index` while they are blank or indented: the fields of a criterion line. */
-const fieldsAfter = (
-  structural: readonly StructuralLine[],
-  lines: readonly string[],
-  index: number
-) => {
-  const fields: string[] = [];
-
-  for (let next = index + 1; next < structural.length; next += 1) {
-    const { text, fenced } = structural[next] ?? { text: "", fenced: false };
-
-    if (text.trim() && !/^ {2,}/u.test(text)) {
-      break;
-    }
-
-    if (fenced || text.trim()) {
-      fields.push(lines[next] ?? "");
-    }
-  }
-
-  return fields;
-};
-
 /** The task section and its criteria, as authored: each criterion line followed by its indented fields. */
-export const taskParts = (source: string, selected: SelectedTaskBrief) => {
-  const lines = source.split(/\r?\n/u);
-  const structural = structuralLines(source);
+export const taskParts = ({ task, criteria }: SelectedTaskBrief) => ({
+  section: task.source,
+  criteria: criteria.map(({ source }) => source).join("\n"),
+});
 
-  const taskEnd = structural.findIndex(
-    (entry, i) => i >= selected.task.line && /^#{2,3} /u.test(entry.text)
-  );
-
-  const section = lines
-    .slice(selected.task.line - 1, taskEnd === -1 ? undefined : taskEnd)
-    .join("\n")
-    .trim();
-
-  const criteria = selected.criteria
-    .map((criterion) =>
-      [
-        lines[criterion.line - 1] ?? "",
-        ...fieldsAfter(structural, lines, criterion.line - 1),
-      ].join("\n")
-    )
-    .join("\n");
-
-  return { section, criteria };
-};
-
-export const taskMarkdown = (source: string, brief: SelectedTaskBrief) => {
-  const { section, criteria } = taskParts(source, brief);
+export const taskMarkdown = (brief: SelectedTaskBrief) => {
+  const { section, criteria } = taskParts(brief);
 
   return [section, criteria].filter(Boolean).join("\n\n");
 };
