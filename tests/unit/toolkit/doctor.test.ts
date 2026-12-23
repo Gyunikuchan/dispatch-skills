@@ -16,7 +16,6 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   doctorFault,
   doctorReport,
-  doctorReportWithProbe,
 } from "../../../skills/dispatch/scripts/toolkit/doctor.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { STRUCTURED_SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
@@ -26,7 +25,6 @@ import {
   dictionaryOf,
   flag,
   listOf,
-  narrow,
   nullable,
   numeric,
   optional,
@@ -84,6 +82,31 @@ const doctorRunCheck = withFields({
     )
   ),
 });
+
+const probedDoctorCheck = withFields({
+  ok: flag,
+  reason: optional(text),
+  probes: optional(listOf(withFields({ platform: text }))),
+  probeSummary: optional(dictionaryOf(numeric)),
+});
+
+/** Runs `doctor run --probe` for the codex host and reads the stored report. */
+const probedDoctor = async (
+  f: ReturnType<typeof sessionFixture>,
+  skillRoot: string,
+  probe: ProbeDeps
+) => {
+  f.lines.length = 0;
+  assert.equal(
+    await main(
+      ["doctor", "run", "--session", f.session, "--host", "codex", "--probe"],
+      { ...f.deps, skillRoot, probe }
+    ),
+    0
+  );
+
+  return readJson(defined(f.output().path), probedDoctorCheck);
+};
 
 const readDoctorOutput = (filePath: string | null | undefined) => {
   assert.ok((filePath ?? "") !== "", "doctor output path");
@@ -860,7 +883,7 @@ test("doctor requires an alias-normalized coding entry for the host", async () =
   }
 });
 
-test("doctorReportWithProbe preserves static doctor output and wires sandboxRequired and probe-failed", async () => {
+test("doctor run --probe preserves static doctor output and wires sandboxRequired and probe-failed", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -905,13 +928,12 @@ test("doctorReportWithProbe preserves static doctor output and wires sandboxRequ
     const options = {
       session: f.session,
       skillRoot: skill,
-      level: "low",
       host: "codex",
     } as const;
 
     fs.writeFileSync(config, '{"unknown":true}');
     assert.deepEqual(
-      await doctorReportWithProbe(options, probe),
+      await probedDoctor(f, skill, probe),
       doctorReport(options)
     );
     assert.equal(calls.length, 0);
@@ -926,14 +948,10 @@ test("doctorReportWithProbe preserves static doctor output and wires sandboxRequ
     const staticReport = doctorReport(options);
     assert.equal(staticReport.ok, true);
     assert.equal("probes" in staticReport, false);
-    const passing = await doctorReportWithProbe(options, probe);
+    const passing = await probedDoctor(f, skill, probe);
     assert.deepEqual(calls, ["claude"]);
-    assert.ok("probeSummary" in passing);
     assert.deepEqual(
-      narrow(
-        passing,
-        withFields({ probes: listOf(withFields({ platform: text })) })
-      ).probes.map((item) => item.platform),
+      passing.probes?.map((item) => item.platform),
       ["claude"]
     );
     assert.deepEqual(
@@ -950,7 +968,7 @@ test("doctorReportWithProbe preserves static doctor output and wires sandboxRequ
       })
     );
 
-    const failing = await doctorReportWithProbe(options, {
+    const failing = await probedDoctor(f, skill, {
       ...probe,
       discovery: {
         ...defined(probe.discovery),
@@ -964,12 +982,8 @@ test("doctorReportWithProbe preserves static doctor output and wires sandboxRequ
     });
 
     assert.ok(calls.length > 0 && calls.every((name) => name === "codex"));
-    assert.ok("probeSummary" in failing);
     assert.deepEqual(
-      narrow(
-        failing,
-        withFields({ probes: listOf(withFields({ platform: text })) })
-      ).probes.map((item) => item.platform),
+      failing.probes?.map((item) => item.platform),
       ["codex"]
     );
     assert.deepEqual(
@@ -1359,12 +1373,8 @@ test("a failing probe keeps an earlier doctor reason", async () => {
     };
 
     const probed = async () => {
-      const value = await doctorReportWithProbe(
-        { session: f.session, skillRoot: skill, host: "codex" },
-        probe
-      );
-
-      assert.ok("probeSummary" in value);
+      const value = await probedDoctor(f, skill, probe);
+      assert.ok(value.probeSummary);
 
       return [value.ok, value.reason];
     };

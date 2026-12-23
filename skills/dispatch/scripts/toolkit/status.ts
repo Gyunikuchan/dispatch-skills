@@ -18,7 +18,6 @@ import type {
 } from "./domain/types.ts";
 import {
   currentTree,
-  latestCleanup,
   criterionStatuses,
   skipsCheckEvidence,
 } from "./evidence.ts";
@@ -55,7 +54,7 @@ import {
   rowsOf,
 } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
-import { completionNote } from "./report.ts";
+import { completionNote, testCleanupView } from "./report.ts";
 import { openRepositoryReports } from "./repository-reports.ts";
 import { admission } from "./review-admission.ts";
 import type { ReviewBudget } from "./review-admission.ts";
@@ -96,11 +95,9 @@ interface IntegrationView {
   closed: boolean;
 }
 
-interface StatusSections {
+interface WorktreeSections {
   writers: WriterStatus[] | Unavailable;
   integration: IntegrationView | Unavailable | null;
-  criteria: string[] | Unavailable;
-  criterionStatuses: CriterionStatus[];
 }
 
 interface CriteriaResult {
@@ -110,9 +107,8 @@ interface CriteriaResult {
 
 interface DerivedSections {
   plan: ParsedPlan | undefined;
-  sections: Omit<StatusSections, "criteria" | "criterionStatuses"> | undefined;
+  sections: WorktreeSections | undefined;
   writerPathRejected: boolean;
-  integrationPathRejected: boolean;
   loadCriteria: () => Promise<CriteriaResult> | CriteriaResult;
 }
 
@@ -131,7 +127,6 @@ const deriveStatusSections = async (
       plan: undefined,
       sections: undefined,
       writerPathRejected: false,
-      integrationPathRejected: false,
       loadCriteria: () => ({ criteria: [], criterionStatuses: [] }),
     };
   }
@@ -202,7 +197,6 @@ const deriveStatusSections = async (
   }
 
   let integration: IntegrationView | Unavailable | null = null;
-  let integrationPathRejected = false;
 
   let loadCriteria: () => Promise<CriteriaResult> | CriteriaResult = () => ({
     criteria: plan ? checks(plan).map((check) => check.criterion) : unavailable,
@@ -274,17 +268,15 @@ const deriveStatusSections = async (
         };
       }
     } else {
-      integrationPathRejected = true;
-
-      const unavailableIntegration = {
+      const rejected = {
         state: "unavailable",
         reason: checkedIntegration.reason,
       };
 
-      integration = unavailableIntegration;
+      integration = rejected;
 
       loadCriteria = () => ({
-        criteria: unavailableIntegration,
+        criteria: rejected,
         criterionStatuses: [],
       });
     }
@@ -294,7 +286,6 @@ const deriveStatusSections = async (
     plan,
     sections: { writers, integration },
     writerPathRejected: rejectedWriterReason !== undefined,
-    integrationPathRejected,
     loadCriteria,
   };
 };
@@ -335,7 +326,7 @@ export const statusReport = async (
   repositoryRoot: string,
   deps: CliDeps,
   policy: PhasePolicy | undefined,
-  fold: Fold = foldLedger(session)
+  fold: Fold
 ) => {
   const level = recordedLevel(fold);
   const bound = bindPaths(binding(fold) ?? {});
@@ -386,12 +377,6 @@ export const statusReport = async (
       `spec-status-pending: ${specPath} Status line lacks the confirmed quote; rerun lint run ${specPath} --confirm "${confirm.quote}"`,
   ].filter((warning) => typeof warning === "string");
 
-  const sections: StatusSections | undefined = derived.sections
-    ? { ...derived.sections, ...(await derived.loadCriteria()) }
-    : undefined;
-
-  const cleanup = latestCleanup(fold);
-
   return {
     level,
     bound,
@@ -402,13 +387,7 @@ export const statusReport = async (
     reviews,
     recordCount: fold.records.length,
     ...(openRepositoryChanges.length > 0 && { openRepositoryChanges }),
-    testCleanup: cleanup
-      ? {
-          from: cleanup.data.from,
-          deleted: cleanup.data.deleted,
-          merged: cleanup.data.merged,
-        }
-      : null,
+    testCleanup: testCleanupView(fold),
     ...(late && { lateFixes: { ...late.counts, fixes: late.fixes } }),
     verificationWarnings: {
       integration: proofWarnings(fold, "integration"),
@@ -417,7 +396,10 @@ export const statusReport = async (
     ...(rejectionWarnings.length > 0 && { rejectionWarnings }),
     ...(lite.owed && { owedLite: lite.owed }),
     ...(warnings.length > 0 && { warnings }),
-    ...sections,
+    ...(derived.sections && {
+      ...derived.sections,
+      ...(await derived.loadCriteria()),
+    }),
   };
 };
 
@@ -966,7 +948,6 @@ export const resumeStatus = async (ctx: SessionScope) => {
     const integrationView = derived.sections?.integration;
 
     if (
-      derived.integrationPathRejected ||
       derived.writerPathRejected ||
       !integrationView ||
       !("head" in integrationView) ||

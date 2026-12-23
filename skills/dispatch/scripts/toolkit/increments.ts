@@ -29,7 +29,6 @@ const isDirectory = (dir: string) => {
   }
 };
 
-/** The latest `increment` record of `id`. */
 const latestIncrement = (fold: Fold, id: string) =>
   rowsOf(fold, "increment").findLast((row) => row.data.increment === id);
 

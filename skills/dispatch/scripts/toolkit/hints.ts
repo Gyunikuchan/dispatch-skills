@@ -341,7 +341,6 @@ export const lintRunHint: HintRule = (view) => {
     : landHint(view);
 };
 
-/** The hint of the record that this append added. */
 const freshRecordHint = (view: HintView) => {
   const { fold, codingLaunch } = view;
   const last = fold.records.at(-1);

@@ -88,7 +88,7 @@ interface Snapshot {
   confirmationError: string | undefined;
   coverage: WalkthroughView["coverage"];
   reviewFixes: ReviewFixReport[];
-  testCleanup: WalkthroughView["testCleanup"];
+  testCleanup: ReturnType<typeof testCleanupView>;
 }
 
 type ReportFacts = Snapshot & { view: WalkthroughView; otherProof?: ProofView };
@@ -116,13 +116,24 @@ const completedReviewHeads = (session: string) => [
   ),
 ];
 
-const testCleanupView = ({
-  data: { from, deleted, merged },
-}: NonNullable<ReturnType<typeof latestCleanup>>) => ({
-  from,
-  deleted,
-  merged,
-});
+/** What the latest test cleanup of the current opening removed. */
+export const testCleanupView = (fold: Fold) => {
+  const cleanup = latestCleanup(fold);
+
+  if (!cleanup) {
+    return null;
+  }
+
+  const { from, deleted, merged } = cleanup.data;
+
+  return { from, deleted, merged };
+};
+
+const walkthroughPaths = (session: string, { planStem }: Snapshot) => {
+  const file = path.join(session, `${planStem}.walkthrough.md`);
+
+  return { file, relative: toPosixPath(path.relative(session, file)) };
+};
 
 /** Captures only the plan, ledger and Git facts needed to decide completion. */
 // oxlint-disable-next-line eslint/complexity -- capture branches per bind state, integration presence, and fix-record kind.
@@ -148,8 +159,6 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
       : await currentTree(ctx.deps, ctx.session, integrationPath);
 
   const checkRows = checks(plan);
-
-  const cleanupRecord = latestCleanup(fold);
 
   const fixes = rowsOf(fold, "integrate", "fix").flatMap(
     ({ data: { commit, reason, reviewFix } }) =>
@@ -306,7 +315,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
     confirmationError,
     coverage,
     reviewFixes,
-    testCleanup: cleanupRecord ? testCleanupView(cleanupRecord) : undefined,
+    testCleanup: testCleanupView(fold),
   };
 };
 
@@ -382,17 +391,12 @@ const verificationContextOf = (
   };
 };
 
-/** Joins captured facts with changes and review results to form a rendered report. */
 // oxlint-disable-next-line eslint/complexity -- materialization branches per command exit, name-status action, and ledger kind.
 const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
   const changes: WalkthroughView["changes"][number][] = [];
   const unplannedPaths: string[] = [];
 
-  if (
-    typeof snapshot.integrationPath === "string" &&
-    snapshot.integrationPath !== "" &&
-    snapshot.integration
-  ) {
+  if (snapshot.integrationPath !== null && snapshot.integration) {
     const result = await git(ctx.deps, snapshot.integrationPath, [
       "diff",
       "--name-status",
@@ -519,6 +523,7 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     }));
 
   let review: ReturnType<typeof reviewRows>;
+  let { confirmationError } = snapshot;
 
   try {
     review = reviewRows(
@@ -528,14 +533,13 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     );
   } catch (error) {
     if (
-      snapshot.confirmationError === undefined ||
-      snapshot.confirmationError === "" ||
+      confirmationError === undefined ||
       !(error instanceof ToolError && error.reason === "review-corrupt")
     ) {
       throw error;
     }
 
-    snapshot.confirmationError += `; ${error.message}`;
+    confirmationError += `; ${error.message}`;
     review = { rows: [], rounds: [] };
   }
 
@@ -620,7 +624,12 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
 
   const otherProof = proofView(snapshot.fold, "other");
 
-  return { ...snapshot, view, ...(otherProof && { otherProof }) };
+  return {
+    ...snapshot,
+    confirmationError,
+    view,
+    ...(otherProof && { otherProof }),
+  };
 };
 
 const resultValue = (facts: ReportFacts, relativePath: string) => ({
@@ -647,12 +656,9 @@ const publishReport = (
   outcome: "rendered" | "complete",
   diagnostics: boolean
 ) => {
-  const walkthroughPath = path.join(
-    ctx.session,
-    `${facts.planStem}.walkthrough.md`
-  );
+  const { file, relative } = walkthroughPaths(ctx.session, facts);
 
-  writeAtomic(walkthroughPath, renderWalkthrough(facts.view, ctx.session));
+  writeAtomic(file, renderWalkthrough(facts.view, ctx.session));
 
   // The walkthrough is written first; a failed summary write leaves it in place, and the next run rewrites both from the ledger.
   if (facts.otherProof) {
@@ -669,8 +675,6 @@ const publishReport = (
       })
     : undefined;
 
-  const diagnosticsPath = written?.path;
-
   const complete = outcome === "complete";
 
   const warning = joinWarnings(
@@ -680,15 +684,11 @@ const publishReport = (
 
   const counts = criterionStatusCounts(facts.statuses);
 
-  const relative = toPosixPath(path.relative(ctx.session, walkthroughPath));
-
   const deviations = facts.view.edits.length + facts.view.unplannedPaths.length;
   const summary = `walkthrough ${relative}; SC verified ${counts.verified}${counts.inspected > 0 ? `, inspected ${counts.inspected}` : ""}, manual ${counts.manual}, waived ${counts.waived}, missing ${counts.missing}; deviations ${deviations}; user records ${facts.view.userRecords.length}`;
 
   const confirmation =
-    complete ||
-    facts.confirmationError === undefined ||
-    facts.confirmationError === ""
+    complete || facts.confirmationError === undefined
       ? ""
       : `; confirmation unavailable: ${facts.confirmationError}`;
 
@@ -699,13 +699,12 @@ const publishReport = (
       (complete ? "complete: " : "") +
       summary +
       confirmation +
-      (warning === undefined || warning === "" ? "" : `; ${warning}`),
+      (warning === undefined ? "" : `; ${warning}`),
     value: {
       ...resultValue(facts, relative),
       ...(facts.otherProof && { summaryPath: SUMMARY_FILE }),
-      ...(diagnosticsPath !== undefined &&
-        diagnosticsPath !== "" && { diagnostics: diagnosticsPath }),
-      ...(warning !== undefined && warning !== "" && { warning }),
+      ...(written?.path !== undefined && { diagnostics: written.path }),
+      ...(warning !== undefined && { warning }),
     },
     postFold: facts.fold,
   };
@@ -774,10 +773,7 @@ const nextActions = (plan: ParsedPlan, missing: readonly string[]) => {
 };
 
 const refusal = (snapshot: Snapshot) => {
-  if (
-    snapshot.confirmationError !== undefined &&
-    snapshot.confirmationError !== ""
-  ) {
+  if (snapshot.confirmationError !== undefined) {
     return new ToolError(
       4,
       "review-confirmation-required",
@@ -795,11 +791,7 @@ const refusal = (snapshot: Snapshot) => {
     );
   }
 
-  if (
-    snapshot.integration === undefined ||
-    snapshot.integrationPath === null ||
-    snapshot.integrationPath === ""
-  ) {
+  if (snapshot.integrationPath === null) {
     return new ToolError(
       4,
       "no-integration",
@@ -844,18 +836,13 @@ export const reportComplete = async (ctx: HandlerContext) => {
   if (captured.refusal) {
     const { snapshot } = captured;
 
-    const walkthroughPath = path.join(
-      ctx.session,
-      `${snapshot.planStem}.walkthrough.md`
-    );
-
     return {
       ok: false,
       exit: captured.refusal.exit,
       reason: captured.refusal.reason,
       summary: captured.refusal.message,
       value: {
-        path: toPosixPath(path.relative(ctx.session, walkthroughPath)),
+        path: walkthroughPaths(ctx.session, snapshot).relative,
         statuses: snapshot.statuses,
         reviewFixes: snapshot.reviewFixes,
         reason: captured.refusal.reason,

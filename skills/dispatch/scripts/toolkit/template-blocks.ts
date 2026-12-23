@@ -18,7 +18,6 @@ export const fillSlots = (
 export const isRelativeLinkTarget = (target: string) =>
   !/^(?:#|<|[a-zA-Z][a-zA-Z0-9+.-]*:)/u.test(target);
 
-/** Refuses a relative link in the rendered text. */
 const assertFilled = (label: string, text: string) => {
   if (
     [...text.matchAll(/\[[^\]]+\]\((?<target>[^)]+)\)/gu)].some(

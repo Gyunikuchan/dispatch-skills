@@ -70,7 +70,6 @@ const explorerBlocks = (
     ["solo", solo],
   ] as const;
 
-/** One text or a list of them, which the brief shows one per line. */
 const QUESTIONS = {
   accepts:
     "a non-blank string or a non-empty array of non-blank strings is required",
