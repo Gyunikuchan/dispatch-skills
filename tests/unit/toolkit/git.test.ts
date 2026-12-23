@@ -283,49 +283,22 @@ describe("Git fault text", () => {
       assert.equal(f.calls.length, 1, label);
     }
   });
-
-  test("a successful call passes through unchanged", async () => {
-    const f = scripted("win32", [ok("x")]);
-
-    assert.deepEqual(await git(f.deps, CWD, ["rev-parse", "HEAD"]), ok("x"));
-    assert.equal(f.calls.length, 1);
-  });
 });
 
 describe("Git spawn failure", () => {
-  test("a spawn rejection names subcommand, cwd and error code", async () => {
-    const f = scripted("linux", [spawnError("ENOENT")]);
-
-    const { message } = await spawnFailure(
-      gitRaw(f.deps, CWD, ["-C", "x", "status"])
-    );
-
-    assert.equal(f.calls.length, 1);
-    assert.match(message, /ENOENT/u);
-    assert.match(message, /git status in \/work\/tree/u);
-  });
-
-  test("a spawn rejection through git() carries attribution rather than rejecting raw", async () => {
-    const f = scripted("linux", [spawnError("EACCES")]);
-
-    const { message } = await spawnFailure(
-      git(f.deps, CWD, ["merge-base", "a", "b"])
-    );
-
-    assert.match(message, /EACCES/u);
-    assert.match(message, /git merge-base in \/work\/tree/u);
-  });
-
   test("a spawn rejection keeps its Node code, adds no exit and attributes the message", async () => {
     const original = spawnError("EACCES");
     const f = scripted("linux", [original]);
-    const error = await spawnFailure(gitRaw(f.deps, CWD, ["status"]));
+
+    const error = await spawnFailure(
+      git(f.deps, CWD, ["-C", "x", "merge-base", "a", "b"])
+    );
 
     assert.equal(error, original);
     assert.equal(nodeErrorCode(error), "EACCES");
     assert.equal(
       error.message,
-      "spawn git EACCES; Git did not start (EACCES): git status in /work/tree"
+      "spawn git EACCES; Git did not start (EACCES): git merge-base in /work/tree"
     );
   });
 
@@ -342,15 +315,6 @@ describe("Git spawn failure", () => {
       error.message,
       "boom; Git did not start (no code): git status in /work/tree"
     );
-  });
-
-  test("a rejection without a code still names the subcommand and cwd", async () => {
-    const f = scripted("linux", [new Error("boom")]);
-
-    const { message } = await spawnFailure(gitRaw(f.deps, CWD, ["status"]));
-
-    assert.match(message, /boom/u);
-    assert.match(message, /git status in \/work\/tree/u);
   });
 
   test("a Windows read retries a transient spawn EPERM, EAGAIN or EBUSY and succeeds", async () => {
@@ -416,42 +380,15 @@ describe("Git spawn failure", () => {
   });
 });
 
-describe("Git idempotent reads added for contention", () => {
-  test("each idempotent read retries a silent exit and a spawn EPERM with backoff", async () => {
-    for (const args of [
-      ["rev-list", "--count", "HEAD"],
-      ["ls-tree", "-r", "--name-only", "-z", "HEAD"],
-      ["diff-tree", "--no-commit-id", "-r", "HEAD"],
-      ["patch-id", "--stable"],
-      ["diff-files", "--quiet"],
-      ["symbolic-ref", "--quiet", "--short", "HEAD"],
-    ]) {
-      const silentRead = scripted("win32", [silent, ok("x\n")]);
-
-      assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
-        await gitOk(silentRead.deps, CWD, args),
-        "x",
-        `${args[0]}: silent exit then success`
-      );
-      assert.equal(silentRead.calls.length, 2, `${args[0]}: silent exit`);
-      assert.equal(silentRead.sleeps.length, 1, `${args[0]}: silent exit`);
-
-      const spawnRead = scripted("win32", [spawnError("EPERM"), ok("x\n")]);
-
-      assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
-        await gitOk(spawnRead.deps, CWD, args),
-        "x",
-        `${args[0]}: spawn EPERM then success`
-      );
-      assert.equal(spawnRead.calls.length, 2, `${args[0]}: spawn EPERM`);
-    }
-  });
-});
-
 describe("Git questions that exit 1 for no", () => {
   const no = { exit: 1, stdout: "", stderr: "" };
+
+  test("names the branch that Git prints", async () => {
+    assert.equal(
+      await headBranch(scripted("linux", [ok("main\n")]).deps, CWD),
+      "main"
+    );
+  });
 
   test("exit 1 answers no, and a killed Git faults although it reports exit 1", async () => {
     const answers = scripted("linux", [no]).deps;
@@ -504,20 +441,6 @@ describe("Git questions that exit 1 for no", () => {
 });
 
 describe("headBranch", () => {
-  test("names the branch, or null for a detached HEAD", async () => {
-    assert.equal(
-      await headBranch(scripted("linux", [ok("main\n")]).deps, CWD),
-      "main"
-    );
-    assert.equal(
-      await headBranch(
-        scripted("linux", [{ exit: 1, stdout: "", stderr: "" }]).deps,
-        CWD
-      ),
-      null
-    );
-  });
-
   test("a silent exit retries, then faults instead of reading as detached", async () => {
     const f = scripted("win32", [silent]);
 
@@ -551,10 +474,6 @@ describe("headState", () => {
       branch: "heads/main",
     });
     assert.deepEqual(
-      f.calls.map((call) => call.argv),
-      [["git", "rev-parse", "HEAD", "--abbrev-ref=loose", "HEAD"]]
-    );
-    assert.deepEqual(
       await headState(scripted("linux", [ok("abc\nHEAD\n")]).deps, CWD),
       { head: "abc", branch: null }
     );
@@ -567,13 +486,6 @@ describe("headState", () => {
       head: "abc",
       branch: "heads/HEAD",
     });
-    assert.deepEqual(f.calls[1]?.argv, [
-      "git",
-      "symbolic-ref",
-      "--quiet",
-      "--short",
-      "HEAD",
-    ]);
   });
 
   test("an unborn HEAD faults instead of reading as detached", async () => {

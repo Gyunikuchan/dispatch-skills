@@ -852,6 +852,118 @@ describe("worktree cleanup on the Git model", () => {
     }
   });
 
+  it("removes the other worktrees while a remnant is locked, and the remnant and its refs after the release", async (t) => {
+    const w = await world();
+
+    try {
+      const locked = await w.launch();
+      const candidate = await w.finish(locked);
+
+      await w.integrate(locked, candidate);
+
+      const other = await w.launch();
+
+      await w.integrate(other, await w.finish(other));
+      await w.deliver();
+
+      const outside = path.join(w.root, "outside");
+
+      w.model.worktree(outside, w.base);
+      await w.setRef("refs/dispatch/unrelated", w.base);
+
+      // An interrupted cleanup leaves a directory that Git no longer registers.
+      await w.git(w.root, "worktree", "remove", "--force", locked.dir);
+      fs.mkdirSync(locked.dir);
+      fs.writeFileSync(path.join(locked.dir, "interrupted.tmp"), "left over");
+      w.f.deps.sleep = async () => {};
+
+      const original = fs.rmSync;
+
+      const rm = t.mock.method(
+        fs,
+        "rmSync",
+        (target: fs.PathLike, options?: fs.RmOptions) => {
+          if (same(target.toString(), locked.dir)) {
+            throw Object.assign(new Error("simulated busy directory"), {
+              code: "EBUSY",
+            });
+          }
+
+          original(target, options);
+        }
+      );
+
+      try {
+        const partial = await w.cleanup();
+
+        assert.equal(partial.exit, 2, JSON.stringify(partial));
+        assert.equal(partial.reason, "cleanup-incomplete");
+        assert.deepEqual(
+          partial.value.removed.toSorted(),
+          [other.relative, INTEGRATION].toSorted()
+        );
+
+        const blocked = row(partial.value, locked.relative);
+
+        assert.equal(blocked.reason, "removal-failed");
+        assert.equal(blocked.code, "EBUSY");
+        assert.match(
+          defined(blocked.message, "message"),
+          /simulated busy directory/u
+        );
+        assert.ok(fs.existsSync(locked.dir));
+        assert.equal(await w.ref(candidateRef("test", "T1", 1)), candidate);
+        assert.equal(await w.ref(candidateRef("test", "T1", 2)), undefined);
+        assert.ok(await w.has(`refs/heads/${BRANCH}`));
+      } finally {
+        rm.mock.restore();
+      }
+
+      const retry = await w.cleanup();
+
+      assert.equal(retry.exit, 0, JSON.stringify(retry));
+      assert.ok(!fs.existsSync(locked.dir));
+      assert.equal(await w.ref(candidateRef("test", "T1", 1)), undefined);
+      assert.equal(await w.ref(`refs/heads/${BRANCH}`), undefined);
+      assert.equal(row(retry.value, outside).reason, "unowned");
+      assert.ok(await w.isRegistered(outside));
+      assert.equal(await w.ref("refs/dispatch/unrelated"), w.base);
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
+  it("keeps a writer whose registered control metadata cannot be verified", async () => {
+    const { w, writer, candidate } = await landed();
+
+    try {
+      fs.rmSync(path.join(writer.dir, ".git"));
+      fs.writeFileSync(
+        path.join(
+          w.root,
+          ".git/worktrees",
+          path.basename(writer.dir),
+          "commondir"
+        ),
+        "../missing-common-dir\n"
+      );
+
+      const partial = await w.cleanup();
+
+      assert.equal(partial.exit, 2, JSON.stringify(partial));
+      assert.equal(partial.reason, "cleanup-incomplete");
+      assert.equal(
+        row(partial.value, writer.relative).reason,
+        "control-metadata-unverifiable"
+      );
+      assert.ok(fs.existsSync(path.join(writer.dir, "src/file.ts")));
+      assert.ok(await w.isRegistered(writer.dir));
+      assert.equal(await w.ref(candidateRef("test", "T1", 1)), candidate);
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
   it("reports and recovers a stranded cleanup preflight path", async (t) => {
     const w = await world();
 

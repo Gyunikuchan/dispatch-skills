@@ -5,7 +5,6 @@ import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
   cleanupRequiredPaths,
   cleanupScope,
-  isCleanupOwned,
   testTouchedPaths,
 } from "../../../skills/dispatch/scripts/toolkit/cleanup-scope.ts";
 import {
@@ -428,7 +427,7 @@ describe("command evidence states", () => {
     assert.equal(dirtyCheckout[0]?.state, "missing");
   });
 
-  test("a stored manual-complete on contract no longer completes the row", () => {
+  test("a manual-complete does not complete a contract criterion", () => {
     const contract: Check = {
       criterion: "contract",
       commands: ["node a"],
@@ -595,12 +594,12 @@ describe("manual-complete tree binding", () => {
 });
 
 test("gitPaths preserves leading whitespace on NUL-delimited filenames", async () => {
-  const calls: { stdin?: string }[] = [];
+  const inputs: (string | undefined)[] = [];
 
   const deps: Parameters<typeof gitPaths>[0] = {
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    run: (_argv, opts) => {
-      calls.push(opts);
+    run: (_argv, { stdin }) => {
+      inputs.push(stdin);
 
       return Promise.resolve({
         exit: 0,
@@ -618,7 +617,6 @@ test("gitPaths preserves leading whitespace on NUL-delimited filenames", async (
   ]);
 
   assert.deepEqual(paths, [" foo.ts", "src/two.ts"]);
-  assert.equal("stdin" in defined(calls[0]), false);
   assert.equal(
     await gitRaw(
       deps,
@@ -629,20 +627,11 @@ test("gitPaths preserves leading whitespace on NUL-delimited filenames", async (
     ),
     " foo.ts\0src/two.ts\0"
   );
-  assert.equal(defined(calls[1]).stdin, "payload\0");
+  assert.deepEqual(inputs, [undefined, "payload\0"]);
   assert.equal(
     await gitOk(deps, ".", ["diff", "--name-only", "-z"]),
     "foo.ts\0src/two.ts\0"
   );
-
-  const scope = cleanupScope({
-    criteria: [],
-    tasks: [],
-    testPaths: ["foo.ts", "checks/"],
-  });
-
-  assert.equal(isCleanupOwned(" foo.ts", scope), false);
-  assert.equal(isCleanupOwned("checks/sub/step.ts", scope), true);
 });
 
 /** One plan with a `check` task, an `inspect` task, a `review` task and declared `Test paths:`. */

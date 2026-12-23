@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { isSharingCode } from "../../skills/dispatch/scripts/lib/fs-ext.ts";
 import {
   abandonedRef,
   candidateRef,
@@ -20,10 +22,9 @@ import {
   cleanupGuard,
   createdGuard,
   prepared,
-  ref,
   registered,
 } from "./helpers/deliver-fixture.ts";
-import { DELIVER, toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const holdCwd = async (cwd: string) => {
   const child = spawn(
@@ -54,193 +55,62 @@ const holdCwd = async (cwd: string) => {
   };
 };
 
-describe("toolkit delivery cleanup against OS semantics", () => {
-  it(
-    "cleanup continues after an owned removal fault and retains recovery refs",
-    {
-      skip:
-        process.platform === "win32"
-          ? false
-          : "a held cwd blocks directory removal only on Windows",
-    },
-    async () => {
-      const { r, writer } = await prepared();
+const ONLY_WINDOWS =
+  process.platform === "win32"
+    ? false
+    : "only Windows locks a held working directory";
 
-      let holder: Awaited<ReturnType<typeof holdCwd>> | undefined;
+const isRefusedAsShared = (work: () => void) => {
+  try {
+    work();
+
+    return false;
+  } catch (error) {
+    return isSharingCode(error);
+  }
+};
+
+const keptRow = (value: unknown, relative: string) =>
+  defined(
+    narrow(value, cleanupGuard).kept.find((row) => row.path === relative),
+    `kept row of ${relative}`
+  );
+
+describe("toolkit delivery cleanup against OS semantics", () => {
+  // The unit cleanup tests simulate this refusal with an EBUSY from `rmSync`.
+  it(
+    "a directory that holds a working directory refuses removal and a move with a sharing code",
+    { skip: ONLY_WINDOWS },
+    async () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "held-directory-"));
+      const dir = path.join(root, "held");
+
+      fs.mkdirSync(dir);
+
+      const holder = await holdCwd(dir);
 
       try {
-        const next = await r.run(["worktree", "create", "T1"]);
-
-        const nextPath = narrow(next.value, createdGuard).path;
-
-        const other = path.join(r.session, nextPath);
-
-        fs.writeFileSync(path.join(other, "src/file.ts"), "second delivered\n");
-
-        const landed = await r.run(["worktree", "land", "T1"]);
-
-        assert.equal(landed.exit, 0, JSON.stringify(landed.output));
-
-        const delivered = await r.run(DELIVER);
-
-        assert.equal(delivered.exit, 0, JSON.stringify(delivered));
-
-        const unrelated = path.join(r.root, "outside-worktree");
-
-        const unrelatedRef = "refs/dispatch/unrelated";
-
-        r.git(["worktree", "add", "--detach", unrelated, "HEAD"]);
-        r.git(["update-ref", unrelatedRef, "HEAD"]);
-        // Model Git deregistering the integrated path before a held directory handle blocks cleanup.
-        r.git(["worktree", "remove", "--force", writer]);
-        fs.mkdirSync(writer);
-        fs.writeFileSync(
-          path.join(writer, "interrupted.tmp"),
-          "retained until retry"
-        );
-
-        holder = await holdCwd(writer);
-
-        const partial = await r.run(["worktree", "cleanup"]);
-
-        assert.equal(partial.exit, 2, JSON.stringify(partial));
-        assert.equal(partial.output.ok, false);
-        assert.equal(partial.output.reason, "cleanup-incomplete");
-
-        const partialValue = narrow(partial.value, cleanupGuard);
-
         assert.ok(
-          partialValue.removed.includes(nextPath),
-          JSON.stringify(partialValue)
+          isRefusedAsShared(() => {
+            fs.rmSync(dir, { recursive: true, force: true });
+          })
         );
-
-        const writerRelative = path
-          .relative(r.session, writer)
-          .replaceAll("\\", "/");
-
-        const blocked = defined(
-          partialValue.kept.find((row) => row.path === writerRelative),
-          "blocked"
+        assert.ok(
+          isRefusedAsShared(() => {
+            fs.renameSync(dir, path.join(root, "moved"));
+          })
         );
-
-        assert.equal(blocked.reason, "removal-failed");
-
-        const code = defined(blocked.code, "code");
-
-        assert.ok(code.length > 0);
-
-        const message = defined(blocked.message, "message");
-
-        assert.ok(message.length > 0);
-        assert.ok(Buffer.byteLength(message, "utf-8") <= 1024);
-        assert.match(message, /permission|busy|in use|remove/iu);
-        assert.ok(fs.existsSync(writer));
-
-        const listed = registered(r, writer);
-
-        assert.equal(fs.existsSync(path.join(writer, ".git")), listed);
-        assert.equal(
-          r.git(["rev-parse", candidateRef("test", "T1", 1)]).length,
-          40
-        );
-        assert.notEqual(
-          spawnSync(
-            "git",
-            ["show-ref", "--verify", "--quiet", candidateRef("test", "T1", 2)],
-            { cwd: r.root }
-          ).status,
-          0
-        );
-        assert.ok(r.git(["branch", "--list", "dispatch/test/integration"]));
-        assert.equal(r.git(["rev-parse", ref]).length, 40);
-        assert.ok(fs.existsSync(unrelated));
-        assert.equal(
-          r.git(["rev-parse", unrelatedRef]),
-          r.git(["rev-parse", "HEAD"])
-        );
-
-        await defined(holder, "holder").release();
-
-        const retry = await r.run(["worktree", "cleanup"]);
-
-        assert.equal(retry.exit, 0, JSON.stringify(retry));
-        assert.ok(!fs.existsSync(writer));
-        assert.equal(
-          r.git(["branch", "--list", "dispatch/test/integration"]),
-          ""
-        );
-        assert.notEqual(
-          spawnSync(
-            "git",
-            ["show-ref", "--verify", "--quiet", candidateRef("test", "T1", 1)],
-            { cwd: r.root }
-          ).status,
-          0
-        );
-        assert.equal(r.git(["rev-parse", ref]).length, 40);
-        assert.ok(fs.existsSync(unrelated));
-        assert.equal(
-          r.git(["rev-parse", unrelatedRef]),
-          r.git(["rev-parse", "HEAD"])
-        );
+        assert.ok(fs.existsSync(dir));
       } finally {
-        await holder?.release();
-        r.cleanup();
+        await holder.release();
+        fs.rmSync(root, { recursive: true, force: true });
       }
     }
   );
 
-  it("retains work when registered control metadata cannot be verified", async () => {
-    const { r, writer } = await prepared();
-
-    try {
-      const control = fs.readFileSync(path.join(writer, ".git"), "utf-8");
-
-      const target = defined(
-        /^gitdir:\s*(?<link>.+?)\s*$/mu.exec(control)?.groups?.["link"],
-        "link"
-      );
-
-      const admin = path.resolve(writer, target);
-
-      fs.rmSync(path.join(writer, ".git"));
-      fs.writeFileSync(
-        path.join(admin, "commondir"),
-        "../missing-common-dir\n"
-      );
-
-      const result = await r.run(["worktree", "cleanup"]);
-
-      const relative = path.relative(r.session, writer).replaceAll("\\", "/");
-
-      assert.equal(result.exit, 2, JSON.stringify(result));
-      assert.equal(result.output.reason, "cleanup-incomplete");
-      assert.ok(fs.existsSync(writer));
-      assert.ok(
-        narrow(result.value, cleanupGuard).kept.some(
-          (row) =>
-            row.path === relative &&
-            row.reason === "control-metadata-unverifiable"
-        )
-      );
-      assert.equal(
-        r.git(["rev-parse", candidateRef("test", "T1", 1)]).length,
-        40
-      );
-      assert.ok(registered(r, writer));
-    } finally {
-      r.cleanup();
-    }
-  });
-
   it(
-    "keeps a preserved non-integrated writer registered across a lock and retries after release",
-    {
-      skip:
-        process.platform === "win32"
-          ? false
-          : "a held cwd blocks directory removal only on Windows",
-    },
+    "keeps an abandoned writer registered while it is locked, keeps bytes changed after the release and then removes it",
+    { skip: ONLY_WINDOWS },
     async () => {
       const r = await toolkitRepo();
 
@@ -250,14 +120,11 @@ describe("toolkit delivery cleanup against OS semantics", () => {
         await r.level();
 
         const made = await r.run(["worktree", "create", "T1"]);
-
-        const madeValue = narrow(made.value, createdGuard);
-
-        const relative = madeValue.path;
-
+        const relative = narrow(made.value, createdGuard).path;
         const writer = path.join(r.session, relative);
+        const file = path.join(writer, "src/file.ts");
 
-        fs.writeFileSync(path.join(writer, "src/file.ts"), "preserved\n");
+        fs.writeFileSync(file, "preserved\n");
 
         const abandoned = await r.run([
           "worktree",
@@ -274,26 +141,39 @@ describe("toolkit delivery cleanup against OS semantics", () => {
         assert.equal(closed.exit, 0);
 
         const abandonedRefName = abandonedRef("test", "T1", 1);
-
         const saved = r.git(["rev-parse", abandonedRefName]);
 
-        holder = await holdCwd(writer);
+        // Without the move probe, a removal deletes files before it reaches the held folder.
+        holder = await holdCwd(path.dirname(file));
 
-        const partial = await r.run(["worktree", "cleanup"]);
+        const locked = await r.run(["worktree", "cleanup"]);
 
-        assert.equal(partial.exit, 2, JSON.stringify(partial));
-        assert.equal(partial.output.reason, "cleanup-incomplete");
-        assert.ok(
-          narrow(partial.value, cleanupGuard).kept.some(
-            (row) => row.path === relative && row.reason === "removal-failed"
-          )
-        );
-        assert.ok(fs.existsSync(writer));
+        assert.equal(locked.exit, 2, JSON.stringify(locked));
+        assert.equal(locked.output.reason, "cleanup-incomplete");
+        assert.equal(keptRow(locked.value, relative).reason, "removal-failed");
         assert.ok(fs.existsSync(path.join(writer, ".git")));
+        assert.equal(fs.readFileSync(file, "utf-8"), "preserved\n");
         assert.ok(registered(r, writer));
         assert.equal(r.git(["rev-parse", abandonedRefName]), saved);
 
-        await defined(holder, "holder").release();
+        await holder.release();
+        fs.writeFileSync(file, "changed after interruption\n");
+
+        const changed = await r.run(["worktree", "cleanup"]);
+
+        assert.equal(changed.exit, 0, JSON.stringify(changed));
+
+        const kept = keptRow(changed.value, relative);
+
+        assert.equal(kept.reason, "unpreserved");
+        assert.deepEqual(kept.paths, ["src/file.ts"]);
+        assert.equal(
+          fs.readFileSync(file, "utf-8"),
+          "changed after interruption\n"
+        );
+        assert.ok(registered(r, writer));
+
+        fs.writeFileSync(file, "preserved\n");
 
         const retry = await r.run(["worktree", "cleanup"]);
 
@@ -308,35 +188,11 @@ describe("toolkit delivery cleanup against OS semantics", () => {
     }
   );
 
-  it("refuses a colliding cleanup recovery symlink without following it", async () => {
-    const r = await toolkitRepo();
+  it("refuses a cleanup recovery link, beside the worktree or in its place, without following it", async () => {
+    const { r, writer } = await prepared();
 
     try {
-      await r.level();
-
-      const made = await r.run(["worktree", "create", "T1"]);
-
-      const madeValue = narrow(made.value, createdGuard);
-
-      const relative = madeValue.path;
-
-      const writer = path.join(r.session, relative);
-
-      fs.writeFileSync(path.join(writer, "src/file.ts"), "preserved\n");
-
-      const abandoned = await r.run([
-        "worktree",
-        "abandon",
-        "T1",
-        "--reason",
-        "preserve snapshot",
-      ]);
-
-      assert.equal(abandoned.exit, 0);
-
-      const closed = await r.run(["worktree", "close", "--reason", "stop"]);
-
-      assert.equal(closed.exit, 0);
+      const relative = path.relative(r.session, writer).replaceAll("\\", "/");
 
       const recovery = path.join(
         path.dirname(writer),
@@ -344,155 +200,79 @@ describe("toolkit delivery cleanup against OS semantics", () => {
       );
 
       const outside = path.join(r.root, "outside-recovery-target");
-
       const sentinel = path.join(outside, "keep.txt");
 
       fs.mkdirSync(outside);
       fs.writeFileSync(sentinel, "keep\n");
-      fs.symlinkSync(
-        outside,
-        recovery,
-        process.platform === "win32" ? "junction" : "dir"
-      );
+      fs.symlinkSync(outside, recovery, "junction");
 
-      const abandonedRefName = abandonedRef("test", "T1", 1);
+      const refused = async (code: string) => {
+        const result = await r.run(["worktree", "cleanup"]);
 
-      const saved = r.git(["rev-parse", abandonedRefName]);
+        assert.equal(result.exit, 2, JSON.stringify(result));
+        assert.equal(result.output.reason, "cleanup-incomplete");
 
-      const result = await r.run(["worktree", "cleanup"]);
+        const blocked = keptRow(result.value, relative);
 
-      assert.equal(result.exit, 2, JSON.stringify(result));
-      assert.equal(result.output.reason, "cleanup-incomplete");
+        assert.equal(blocked.reason, "recovery-failed");
+        assert.equal(blocked.code, code);
+        assert.equal(
+          blocked.recoveryPath,
+          path.relative(r.session, recovery).replaceAll("\\", "/")
+        );
+        assert.ok(fs.lstatSync(recovery).isSymbolicLink());
+        assert.equal(fs.readFileSync(sentinel, "utf-8"), "keep\n");
+        assert.ok(registered(r, writer));
+        assert.equal(
+          r.git(["rev-parse", candidateRef("test", "T1", 1)]).length,
+          40
+        );
+      };
 
-      const blocked = defined(
-        narrow(result.value, cleanupGuard).kept.find(
-          (row) => row.path === relative
-        ),
-        "blocked"
-      );
+      await refused("WORKTREE_RECOVERY_PATH_CONFLICT");
+      assert.ok(fs.existsSync(path.join(writer, "src/file.ts")));
 
-      assert.equal(blocked.reason, "recovery-failed");
-      assert.equal(blocked.code, "WORKTREE_RECOVERY_PATH_CONFLICT");
-      assert.equal(
-        blocked.recoveryPath,
-        path.relative(r.session, recovery).replaceAll("\\", "/")
-      );
-      assert.ok(fs.existsSync(writer));
-      assert.equal(fs.lstatSync(recovery).isSymbolicLink(), true);
-      assert.equal(fs.readFileSync(sentinel, "utf-8"), "keep\n");
-      assert.ok(registered(r, writer));
-      assert.equal(r.git(["rev-parse", abandonedRefName]), saved);
+      fs.rmSync(writer, { recursive: true, force: true });
+      await refused("WORKTREE_RECOVERY_UNVERIFIABLE");
+      assert.ok(!fs.existsSync(writer));
     } finally {
       r.cleanup();
     }
   });
 
-  it(
-    "keeps changed writer bytes after a locked cleanup retry",
-    {
-      skip:
-        process.platform === "win32"
-          ? false
-          : "only Windows locks a held working directory",
-    },
-    async () => {
-      const r = await toolkitRepo();
-
-      let holder: Awaited<ReturnType<typeof holdCwd>> | undefined;
-
-      try {
-        await r.level();
-
-        const made = await r.run(["worktree", "create", "T1"]);
-
-        const madeValue = narrow(made.value, createdGuard);
-
-        const relative = madeValue.path;
-
-        const writer = path.join(r.session, relative);
-
-        fs.writeFileSync(path.join(writer, "src/file.ts"), "preserved\n");
-
-        const abandoned = await r.run([
-          "worktree",
-          "abandon",
-          "T1",
-          "--reason",
-          "preserve snapshot",
-        ]);
-
-        assert.equal(abandoned.exit, 0);
-
-        const closed = await r.run(["worktree", "close", "--reason", "stop"]);
-
-        assert.equal(closed.exit, 0);
-
-        const abandonedRefName = abandonedRef("test", "T1", 1);
-
-        const saved = r.git(["rev-parse", abandonedRefName]);
-
-        holder = await holdCwd(writer);
-
-        const locked = await r.run(["worktree", "cleanup"]);
-
-        assert.equal(locked.exit, 2);
-
-        await defined(holder, "holder").release();
-
-        fs.writeFileSync(
-          path.join(writer, "src/file.ts"),
-          "changed after interruption\n"
-        );
-
-        const retry = await r.run(["worktree", "cleanup"]);
-
-        assert.equal(retry.exit, 0, JSON.stringify(retry));
-        assert.ok(fs.existsSync(writer));
-        assert.equal(
-          fs.readFileSync(path.join(writer, "src/file.ts"), "utf-8"),
-          "changed after interruption\n"
-        );
-        assert.ok(
-          narrow(retry.value, cleanupGuard).kept.some(
-            (row) =>
-              row.path === relative &&
-              row.reason === "unpreserved" &&
-              (row.paths ?? []).includes("src/file.ts")
-          )
-        );
-        assert.equal(r.git(["rev-parse", abandonedRefName]), saved);
-        assert.ok(registered(r, writer));
-      } finally {
-        await holder?.release();
-        r.cleanup();
-      }
-    }
-  );
-
-  it("retries removal of a deregistered worktree remnant without following links", async () => {
+  it("removes a merged writer, and then its deregistered remnant, without following an ignored junction", async () => {
     const { r, writer } = await prepared();
 
     try {
       const target = path.join(r.session, "link-target");
+      const relative = path.relative(r.session, writer).replaceAll("\\", "/");
+
+      const removes = async () => {
+        fs.symlinkSync(target, path.join(writer, "ignored"), "junction");
+
+        const cleaned = await r.run(["worktree", "cleanup"]);
+
+        assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
+        assert.deepEqual(narrow(cleaned.value, cleanupGuard).removed, [
+          relative,
+        ]);
+        assert.ok(!fs.existsSync(writer));
+        assert.equal(
+          fs.readFileSync(path.join(target, "keep"), "utf-8"),
+          "keep"
+        );
+      };
 
       fs.mkdirSync(target);
       fs.writeFileSync(path.join(target, "keep"), "keep");
-      // Simulate a cleanup interrupted after Git deregistered the worktree but before the directory was removed.
-      r.git(["worktree", "remove", "--force", writer]);
+      fs.writeFileSync(path.join(writer, "src/file.ts"), "later\n");
+      await removes();
+      assert.ok(!registered(r, writer));
+
+      // An interrupted cleanup leaves a directory that Git no longer registers.
       fs.mkdirSync(writer);
       fs.writeFileSync(path.join(writer, "unlinked.tmp"), "held");
-      fs.symlinkSync(target, path.join(writer, "ignored"), "junction");
-
-      const cleaned = await r.run(["worktree", "cleanup"]);
-
-      assert.equal(cleaned.exit, 0);
-      assert.ok(!fs.existsSync(writer));
-      assert.equal(fs.readFileSync(path.join(target, "keep"), "utf-8"), "keep");
-      assert.ok(
-        JSON.stringify(narrow(cleaned.value, cleanupGuard).removed).includes(
-          path.basename(writer)
-        )
-      );
+      await removes();
     } finally {
       r.cleanup();
     }
