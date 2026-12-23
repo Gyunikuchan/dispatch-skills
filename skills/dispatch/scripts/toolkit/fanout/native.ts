@@ -16,10 +16,11 @@ import {
   failureReasonEvidence,
   parseBlockedReply,
 } from "../domain/blocker.ts";
-import { firstModelOf, replyEvidence } from "./step.ts";
+import { replyEvidence } from "./step.ts";
 import type { NativeReply, Step } from "./step.ts";
 import {
   attemptId,
+  firstModelOf,
   mergeBlocked,
   nativeLaunchAs,
   nativePromptName,
@@ -74,10 +75,7 @@ const invalidateReply = (replyPath: string) => {
   try {
     fs.renameSync(replyPath, target);
   } catch (error) {
-    // A sharing violation or permission error leaves the rejected reply in
-    // place while an unconfirmed native handle may still change it: never
-    // treat quarantine as done. Preserve the evidence under the quarantine
-    // name, then surface when the original cannot be removed.
+    // NOTE: Windows refuses the rename while a native agent holds the file open, and that agent may still write it, so a reply that stays in place must fail.
     fs.copyFileSync(replyPath, target);
 
     try {
@@ -197,7 +195,6 @@ export const nativeVoice = (
 
       return checked.ok ? { ok: true, text: checked.text ?? text } : checked;
     },
-    /** Saves the native reply as the answer. */
     settle: (
       slot: RosterSlot,
       { native, text, reused }: StepFields<"settle">

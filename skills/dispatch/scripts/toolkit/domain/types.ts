@@ -1,5 +1,3 @@
-// Concrete payload shapes produced by toolkit domain modules and policy.
-
 import type { INTEGRATION_REVIEW, REVIEW_KINDS } from "./ids.ts";
 
 // SECTION: Findings
@@ -41,7 +39,6 @@ export interface Finding {
   sourceTag?: string;
 }
 
-/** A parsed finding before the round assigns its id. */
 /** A finding of one reply; the round decides an origin that the reviewer left out. */
 export type DraftFinding = Omit<Finding, "id" | "dupOf" | "origin"> & {
   origin?: FindingOrigin;
@@ -72,7 +69,6 @@ export interface RoundCause {
   };
 }
 
-/** Marks a round whose churn needs a step-back outcome before its accepted rulings; see review-rules.md. */
 /** Step-back outcomes a `step-back:<review>:<round>` ruling may carry. */
 export const STEP_BACK_OUTCOMES = [
   "patch",
@@ -81,6 +77,7 @@ export const STEP_BACK_OUTCOMES = [
   "user",
 ] as const;
 
+/** Marks a round whose churn needs a step-back outcome before its accepted rulings; see review-rules.md. */
 export interface StepBack {
   units: string[];
   fixInduced?: [count: number, total: number];
@@ -108,7 +105,6 @@ export interface PlanCriterion {
   line: number;
   satisfies: readonly string[];
   evidence: EvidenceClass | null;
-  /** Every `Review:` line in order. */
   reviews: readonly string[];
   enforcementInfeasibility: string | null;
   /** The reason no single task owns the criterion; null when a task does. */
@@ -168,7 +164,6 @@ export interface ParsedPlan {
   box: Readonly<Record<string, string>>;
   glance: Glance | null;
   criteria: readonly PlanCriterion[];
-  /** Plan-ordered task graph; `changes` is its flattened aggregate. */
   tasks: readonly PlanTask[];
   changes: readonly PlanChange[];
   /** Every command that `check run` runs, each once, as listed under `### Checks & Seams`. */

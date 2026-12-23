@@ -91,7 +91,6 @@ interface LedgerRow {
   data: Readonly<JsonObject>;
 }
 
-/** Every ruling on a finding of one review. */
 export const reviewRulings = <Row extends LedgerRow>(
   rows: readonly Row[],
   review: string
@@ -109,7 +108,6 @@ export const reviewRulings = <Row extends LedgerRow>(
   });
 };
 
-/** The rulings recorded for one finding of a review, in ledger order. */
 export const findingRulings = <Row extends LedgerRow>(
   rows: readonly Row[],
   review: string,

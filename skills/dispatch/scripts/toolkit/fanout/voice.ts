@@ -28,13 +28,12 @@ import type {
   SlotOutcome,
   VoiceFailure,
 } from "./store.ts";
-import { mergeBlocked, savedOutcome } from "./store.ts";
+import { mergeBlocked } from "./store.ts";
 import {
   freshSession,
   MAX_REPORT_RESUMES,
   openVoiceSession,
 } from "./voice-session.ts";
-import type { VoiceStart } from "./voice-session.ts";
 import type { wrapUpCoordinator } from "./wrap-up.ts";
 
 type VoiceOutcome = Exclude<SlotOutcome, { state: "native" }>;
@@ -43,8 +42,7 @@ type WrapUpSlot = ReturnType<ReturnType<typeof wrapUpCoordinator>>;
 
 export const VOICE_DEADLINE_MS = 30 * 60 * 1000;
 
-// A report resume asks the same session for only the final report. Its prompt
-// sits beside the voice prompt because the runner reads the body from promptPath.
+// The runner reads a prompt only from a file, so the report resume has its own beside the voice prompt.
 const reportResumePromptPath = (promptPath: string) =>
   path.join(
     path.dirname(promptPath),
@@ -62,7 +60,6 @@ export const cliVoice = (
     cwd: string;
     health: ReturnType<typeof cliHealth>;
     deadline: number;
-    rerun: boolean;
     emit: Emit;
     beginAttempt: (logical: string) => void;
     setFailures: (
@@ -72,8 +69,7 @@ export const cliVoice = (
     wrapUp?: ReturnType<typeof wrapUpCoordinator>;
   }
 ) => {
-  const { cwd, health, deadline, rerun, emit, beginAttempt, setFailures } =
-    ports;
+  const { cwd, health, deadline, emit, beginAttempt, setFailures } = ports;
 
   // oxlint-disable-next-line eslint/complexity -- one closure holds the breakers and the cascade, which share the attempt state.
   const runVoice = async (
@@ -208,10 +204,6 @@ export const cliVoice = (
 
     const reportPromptPath = reportResumePromptPath(promptPath);
 
-    const priorState = rerun
-      ? savedOutcome(input.dir, logicalSlot)?.state
-      : undefined;
-
     const files = openVoiceSession(input.dir, logicalSlot, {
       physicalSlot: physical.slot,
       platform,
@@ -221,35 +213,13 @@ export const cliVoice = (
     });
 
     const { logPath } = files;
-    // A saved answer or failure that runs again starts over.
-    const retake = priorState === "done" || priorState === "failed";
-    const interrupted = retake ? undefined : files.load();
-    const priorDir = input.review?.priorDir;
-
-    const prior =
-      retake ||
-      priorDir === undefined ||
-      physical.slot !== logicalSlot ||
-      files.launchedBefore()
-        ? undefined
-        : files.loadPrior(priorDir);
-
-    let {
-      session,
-      position,
-      // The open launch stays in the state file until its row is recorded.
-      openLaunch,
-    }: VoiceStart = interrupted ??
-      prior ?? {
-        session: freshSession(),
-        position: { model: 0, mode: 0 },
-        openLaunch: undefined,
-      };
+    const start = files.start(input.review?.priorDir);
+    let { session, position, openLaunch } = start;
 
     // The first launch hands the interrupted one to the runner, once.
     let launchToRecover = openLaunch;
     // Until the first launch ends, a failure may be the saved session's own fault.
-    let loaded = interrupted !== undefined;
+    let loaded = start.interrupted;
 
     const resetSession = () => {
       session = freshSession();
@@ -477,7 +447,6 @@ export const cliVoice = (
       }
     };
 
-    /** Launches one model in one mode until it answers or fails. */
     const runAttempt = async (target: {
       model: string | null;
       mode: ModeId;

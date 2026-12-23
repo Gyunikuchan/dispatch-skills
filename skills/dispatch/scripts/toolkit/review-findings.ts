@@ -98,13 +98,9 @@ const slotLabel = (round: ReviewRound, id: string) => {
   } else if (
     responder?.native === false &&
     physicalSlot?.platform === responder.platform &&
-    // SAFETY: the platform-equality guard above narrows physicalSlot to a defined roster entry; the assertion only reads its optional native flag.
-    (physicalSlot as { native?: boolean }).native !== true
+    physicalSlot.native !== true
   ) {
-    // SAFETY: the platform-equality guard above narrows physicalSlot to a defined roster entry; the assertion only reads its optional effort field.
-    ({ effort } = physicalSlot as { effort?: string });
-  } else {
-    effort = undefined;
+    ({ effort } = physicalSlot);
   }
 
   return typeof effort === "string" ? `${model}/${effort}` : model;
@@ -141,7 +137,7 @@ export const reviewRows = (
 
     const findings = round.findings?.findings;
 
-    if (!Array.isArray(findings)) {
+    if (!findings) {
       continue;
     }
 
@@ -160,28 +156,7 @@ export const reviewRows = (
       ),
     });
 
-    for (const raw of findings) {
-      if (
-        raw === null ||
-        raw === undefined ||
-        typeof raw !== "object" ||
-        typeof raw.id !== "string"
-      ) {
-        continue;
-      }
-
-      // SAFETY: the object/id guard above narrows raw to a finding-shaped record; the assertion only names its optional finding fields.
-      const finding = raw as {
-        id: string;
-        severity?: unknown;
-        sources?: unknown;
-        recurrence?: { of?: unknown };
-        unresolved?: { of?: unknown };
-        origin?: unknown;
-        impact?: unknown;
-        trigger?: unknown;
-      };
-
+    for (const finding of findings) {
       const history = findingRulings(rulings, round.review, finding.id);
       const ruling = history.at(-1);
       const severity = currentSeverity(finding, history);
@@ -292,7 +267,6 @@ const roundSummary = (
   return `- **Round ${round.round}**${multiReview ? ` (\`${line(round.review)}\`)` : ""}: ${plural(round.findings, "finding")}${breakdown} — [full findings](${link})`;
 };
 
-/** The per-round findings summary: counts, then one line per round with its findings table folded, open only while a finding awaits a ruling. */
 export const renderFindingsSection = (
   rows: readonly ReviewRow[],
   rounds: readonly RoundLink[],
@@ -514,8 +488,8 @@ export const refreshFindingsSection = (
     }
 
     const source = fs.readFileSync(artifact, "utf-8");
-    const confirmations = loadRejections(session, fold, [review]);
-    const current = reviewRows(session, fold, confirmations, [review]);
+    const rejections = loadRejections(session, fold, [review]);
+    const current = reviewRows(session, fold, rejections, [review]);
 
     const resolvedRounds = current.rounds.map((round) => ({
       ...round,
@@ -524,7 +498,7 @@ export const refreshFindingsSection = (
 
     // Recomputed from the current ledger with the launch admission policy; showing it grants nothing.
     const budget = current.rounds.length
-      ? `Budget (${line(review)}): ${renderBudget(admission(session, fold, review).budget)}`
+      ? `Budget (${line(review)}): ${renderBudget(admission(session, fold, review, { rejections }).budget)}`
       : undefined;
 
     const body = renderFindingsSection(

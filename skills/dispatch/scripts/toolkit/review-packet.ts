@@ -337,7 +337,6 @@ const fixRows = ({ choice, defect, alternates }: AcceptedFix) => ({
     .join(""),
 });
 
-/** One question per accepted finding with its alternates and fix choice; an empty list means none accepted. */
 export const acceptedFixes = (
   fold: Fold,
   review: string,

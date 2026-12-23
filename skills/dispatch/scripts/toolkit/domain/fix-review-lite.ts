@@ -1,5 +1,3 @@
-// Pure fix-review-lite helpers: citations from added diff lines, the consumer-search command and the lite note skeleton.
-
 import { defined } from "./defined.ts";
 import { isGitObjectId, parseLiteNoteKey, SYNC_REVIEW_KEY } from "./ids.ts";
 import { structuralLines } from "./markdown-structure.ts";
@@ -55,17 +53,6 @@ const citationOf = (span: string, last: string | null): FileRef | null => {
   return WHOLE_FILE.test(span) ? { path: span, start: null, end: null } : null;
 };
 
-// `-w` only when the first and last characters of the name are word characters, so `foo(` matches literally.
-const wordEdged = (name: string) => /^\w/u.test(name) && /\w$/u.test(name);
-
-const searchFlags = (word: boolean) => [
-  "-n",
-  "-I",
-  "-F",
-  "--untracked",
-  ...(word ? ["-w"] : []),
-];
-
 // Literal for a safe path; otherwise a glob with one `?` per UTF-8 byte outside the safe set, so no shell or pathspec metacharacter survives.
 export const excludeSpec = (value: string) =>
   safePathspec(value)
@@ -78,29 +65,10 @@ export const excludeSpec = (value: string) =>
         )
         .join("")}`;
 
-export const consumerSearchArgs = (
-  excludes: readonly string[],
-  name: string
-) => [
-  "grep",
-  ...searchFlags(wordEdged(name)),
-  "-e",
-  name,
-  "--",
-  ".",
-  ...excludes.map(excludeSpec),
-];
-
-// The rendered command the explorer runs with `<name>` replaced; the explorer adds `-w` by the rule the brief states.
+/** The command that the explorer runs with `<name>` replaced; the brief states when it adds `-w`. */
 export const consumerSearchText = (excludes: readonly string[]) =>
   [
-    "git",
-    "grep",
-    ...searchFlags(false),
-    "-e",
-    "<name>",
-    "--",
-    ".",
+    "git grep -n -I -F --untracked -e <name> -- .",
     ...excludes.map((value) => `"${excludeSpec(value)}"`),
   ].join(" ");
 
