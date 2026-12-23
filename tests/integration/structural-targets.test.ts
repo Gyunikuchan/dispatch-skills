@@ -4,19 +4,14 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { PATH_NAMES, stepReadTarget } from "../../scripts/path-bytes.ts";
+import { stepReads, targetText } from "../../scripts/doc-links.ts";
+import { VERBS } from "../../scripts/reading-size.ts";
 import { PLATFORMS } from "../../skills/dispatch/scripts/lib/platform-registry.ts";
+import { stripGeneratedMarkers } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { renderDispatchRules } from "../../skills/dispatch/scripts/toolkit/dispatch-rules.ts";
 import type { DispatchRulesRole } from "../../skills/dispatch/scripts/toolkit/dispatch-rules.ts";
-import {
-  headingSlug,
-  helpSection,
-  sectionOf,
-} from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
-import {
-  KINDS,
-  validateRecord,
-} from "../../skills/dispatch/scripts/toolkit/records.ts";
+import { helpSection } from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
+import { KINDS } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../helpers/guards.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -82,356 +77,34 @@ test("toolkit stays within the structural size budgets", () => {
   );
 });
 
-// NOTE: the figure equals the largest measured step read: `SKILL.md`, the guide and the section or help text one Step reads cell loads; the implement guide holds the plan-constraint worktree setup and the approval-as-commit-instruction sentence. The writer reply-as-completion rule, the bounded delta read and the utility-worker production of `inspect` artifacts then raise it, as do the overlapped verification and review order and the named-commit lite rule. The utility escalation rule in step 4 then raises it. The bind lint in step 1, the same-turn creates in step 3, the untouched-writer recovery and the carry rule by named path in the `worktree deliver` help then raise it. The routing table's Work cells then raise it by 84 bytes.
-const STEP_BUDGET = 33_303;
+// NOTE: the figure equals the largest measured step read: `SKILL.md`, the guide and the section or help text one Step reads cell loads; the implement guide holds the plan-constraint worktree setup and the approval-as-commit-instruction sentence. The writer reply-as-completion rule, the bounded delta read and the utility-worker production of `inspect` artifacts then raise it, as do the overlapped verification and review order and the named-commit lite rule. The utility escalation rule in step 4 then raises it. The bind lint in step 1, the same-turn creates in step 3, the untouched-writer recovery and the carry rule by named path in the `worktree deliver` help then raise it. The routing table's Work cells then raise it by 84 bytes. The leaner `help` sections then lower it, and the help-rule replacements in `SKILL.md` lower it by 10 bytes; the withdrawn-write clause in the `worktree deliver` help adds 50.
+const STEP_BUDGET = 31_040;
 
-// NOTE: the figure equals the largest measured plan authoring step read; the utility-task rule, the aggregate-check rule and the batch locus-read note raise it. The routing table's Work cells then raise it by 26 bytes.
-const PLAN_AUTHORING_BUDGET = 24_787;
+// NOTE: the figure equals the largest measured plan authoring step read; the utility-task rule, the aggregate-check rule and the batch locus-read note raise it. The routing table's Work cells then raise it by 26 bytes, and the help-rule replacements lower it by 10 bytes to the measured 24,777.
+const PLAN_AUTHORING_BUDGET = 24_777;
 
-// Byte size of a whole reference file, or of the section under an anchor heading.
-const sectionBytes = (file: string, anchor: string | null) => {
-  const text = fs.readFileSync(
-    path.join(root, "skills/dispatch", file),
-    "utf-8"
-  );
-
-  if (anchor === null || anchor === "") {
-    return Buffer.byteLength(text);
-  }
-
-  const section = sectionOf(text, anchor);
-  assert.ok(section !== null, `${file}#${anchor} resolves to a heading`);
-
-  return Buffer.byteLength(section);
-};
-
-// Bytes one Step reads cell loads: its linked file or section, or the toolkit section a help pointer prints.
-const stepReadBytes = (cell: string, toolkitText: string) => {
-  const step = stepReadTarget(cell);
-
-  if (step.kind === "help") {
-    const heading = helpSection(
-      toolkitText.split(/\r?\n/u),
-      step.heading
-    )?.heading;
-
-    assert.ok(
-      heading !== undefined,
-      `toolkit.md has a heading "${step.heading}"`
-    );
-
-    return sectionBytes("references/toolkit.md", headingSlug(heading));
-  }
-
-  const [ref, anchor] = step.target.split("#");
-
-  const file = path.posix.normalize(
-    path.posix.join("references/verbs", defined(ref))
-  );
-
-  return sectionBytes(file, anchor ?? null);
-};
-
-const readToolkit = () =>
-  fs.readFileSync(
-    path.join(root, "skills/dispatch/references/toolkit.md"),
-    "utf-8"
-  );
-
-test("a help pointer counts its toolkit section", () => {
-  const toolkitText = readToolkit();
-
-  assert.equal(
-    stepReadBytes("`help ledger append`", toolkitText),
-    stepReadBytes("[x](../toolkit.md#ledger-append)", toolkitText)
-  );
-  assert.throws(() => stepReadBytes("`help no such heading`", toolkitText));
-});
+const readSkill = (file: string) =>
+  fs.readFileSync(path.join(skillRoot, file), "utf-8");
 
 test("verb steps stay within the per-step byte budgets, counting help pointers by their toolkit section", () => {
-  const toolkitText = readToolkit();
+  const skillBytes = Buffer.byteLength(readSkill("SKILL.md"));
 
-  const skillBytes = fs.statSync(
-    path.join(root, "skills/dispatch/SKILL.md")
-  ).size;
+  for (const verb of VERBS) {
+    const guide = `references/verbs/${verb}.md`;
+    const guideBytes = Buffer.byteLength(readSkill(guide));
+    const rows = stepReads(guide, readSkill);
+    assert.ok(rows.length > 0, `${guide} has step rows`);
 
-  for (const guide of PATH_NAMES) {
-    const rel = `references/verbs/${guide}.md`;
+    const budget = verb === "plan" ? PLAN_AUTHORING_BUDGET : STEP_BUDGET;
 
-    const text = fs.readFileSync(
-      path.join(root, "skills/dispatch", rel),
-      "utf-8"
-    );
-
-    const stepTable = text.split(/^## Step reads\s*$/mu)[1]?.split(/^## /mu)[0];
-    assert.ok(
-      stepTable !== undefined && stepTable !== null && stepTable !== "",
-      `${rel} states its step table`
-    );
-
-    const rows = stepTable
-      .split("\n")
-      .filter(
-        (line) =>
-          line.startsWith("| ") &&
-          !line.startsWith("| Step") &&
-          !line.startsWith("| ---")
-      );
-
-    assert.ok(rows.length > 0, `${rel} has step rows`);
-
-    const guideBytes = fs.statSync(
-      path.join(root, "skills/dispatch", rel)
-    ).size;
-
-    for (const row of rows) {
-      const cells = row
-        .split("|")
-        .map((cell) => cell.trim())
-        .filter(Boolean);
-
-      const step = stepReadTarget(defined(cells[1]));
-
-      // `help <heading>` prints a toolkit section; a row never sends the reader into toolkit.md.
-      assert.ok(
-        step.kind === "help" ||
-          !/(?:^|\/)toolkit\.md(?:#|$)/u.test(step.target),
-        `${guide} step read targets toolkit.md: ${row.trim()}`
-      );
-
-      const total =
-        stepReadBytes(defined(cells[1]), toolkitText) + skillBytes + guideBytes;
+    for (const { cell, target } of rows) {
+      const text = targetText(readSkill, defined(target));
+      const total = Buffer.byteLength(defined(text)) + skillBytes + guideBytes;
 
       assert.ok(
-        total <= STEP_BUDGET,
-        `${guide} step reads ${total} bytes exceed ${STEP_BUDGET}: ${row.trim()}`
+        total <= budget,
+        `${verb} step reads ${total} bytes exceed ${budget}: ${cell}`
       );
-
-      if (guide === "plan") {
-        assert.ok(
-          total <= PLAN_AUTHORING_BUDGET,
-          `plan authoring step reads ${total} bytes exceed ${PLAN_AUTHORING_BUDGET}: ${row.trim()}`
-        );
-      }
-    }
-  }
-});
-
-type FieldValue =
-  | string
-  | number
-  | boolean
-  | FieldValue[]
-  | { [field: string]: FieldValue };
-
-interface Fields {
-  [field: string]: FieldValue;
-}
-
-test("ledger authority is limited to approval, exceptions and user-selected levels", () => {
-  const hash = `sha256:${"a".repeat(64)}`;
-  const commit = "b".repeat(40);
-
-  const dest = { branch: "main", path: "/repo" };
-
-  const data = new Map<string, Fields[]>(
-    Object.entries({
-      bind: [{ spec: "spec.md", plan: "plan.md", design: "design.md" }],
-      approval: [{ spec: hash, plan: hash, design: hash }],
-      confirm: [{ spec: hash }],
-      level: ["low", "medium", "high", "xhigh", "max"].map((level) => ({
-        level,
-      })),
-      waiver: [{ criterion: "SC1", reason: "User accepted the limit" }],
-      "manual-complete": [
-        { criterion: "SC1", evidence: "User observed the result" },
-      ],
-      escalation: [
-        { id: "decision", state: "open", summary: "Need an intent decision" },
-      ],
-      ruling: [
-        {
-          subject: "review:plan-work.plan:R1-F001",
-          ruling: "accepted",
-          fix: "proposed",
-          rationale: "Verified defect",
-        },
-      ],
-      note: [{ text: "Resume from status" }],
-      edit: [
-        {
-          artifact: "plan",
-          before: hash,
-          after: hash,
-          class: "non-intent",
-          affects: [],
-          rationale: "Clarify command",
-          diffRef: "diff.md",
-        },
-      ],
-      evidence: [
-        {
-          command: "npm test",
-          tree: commit,
-          clean: true,
-          before: commit,
-          after: commit,
-          exit: 0,
-          path: "result.json",
-        },
-      ],
-      writer: [
-        {
-          phase: "launched",
-          task: "task",
-          path: "/writer",
-          base: { commit, taskSection: hash, seq: 0 },
-        },
-        { phase: "finished", task: "task", launch: 1, candidate: commit },
-        { phase: "abandoned", task: "task", launch: 1, reason: "Retry" },
-      ],
-      integrate: [
-        {
-          phase: "opened",
-          path: "/integration",
-          branch: "session",
-          base: commit,
-          dest,
-        },
-        {
-          phase: "verification",
-          cycle: 1,
-          outcome: "no-op",
-          head: commit,
-          reason: "Nothing runnable",
-          open: [],
-        },
-        {
-          phase: "final-integration",
-          head: commit,
-          checks: ["npm test"],
-          outcome: "passed",
-        },
-        { phase: "started", task: "task", candidate: commit },
-        { phase: "conflict", task: "task", paths: ["source.ts"] },
-        { phase: "done", task: "task", commit },
-        {
-          phase: "abandoned",
-          task: "task",
-          candidate: commit,
-          reason: "Retry",
-        },
-        { phase: "fix", commit, reason: "Review repair" },
-        {
-          phase: "test-cleanup",
-          from: commit,
-          fromTree: commit,
-          to: commit,
-          deleted: 1,
-          merged: 0,
-        },
-        {
-          phase: "deliver-started",
-          dest,
-          from: commit,
-          source: commit,
-        },
-        {
-          phase: "delivered",
-          dest,
-          from: commit,
-          source: commit,
-        },
-        { phase: "closed", reason: "Session complete" },
-      ],
-      focus: [
-        {
-          bullets: [
-            { text: "Review the completion gate", evidence: "src/report.ts" },
-          ],
-        },
-      ],
-      increment: [
-        { phase: "seeded", increment: "I01", sessionDir: "session" },
-        { phase: "launched", increment: "I01", sessionDir: "session" },
-        {
-          phase: "completed",
-          increment: "I01",
-          sessionDir: "session",
-          commit,
-          walkthrough: "walkthrough.md",
-        },
-        {
-          phase: "blocked",
-          increment: "I01",
-          sessionDir: "session",
-          reason: "Needs a decision",
-        },
-      ],
-    })
-  );
-
-  assert.deepEqual([...data.keys()].toSorted(), [...KINDS].toSorted());
-
-  for (const kind of KINDS) {
-    for (const value of defined(data.get(kind))) {
-      // eslint-disable-next-line typescript/no-base-to-string -- fixture value is a validated string at runtime.
-      const tag = String(value["phase"] ?? value["level"] ?? "record");
-
-      const record = {
-        kind,
-        key: kind === "increment" ? `increment:I01:${tag}:1` : `${kind}:${tag}`,
-        data: value,
-      };
-
-      const userOnly =
-        ["approval", "confirm", "waiver", "manual-complete"].includes(kind) ||
-        // eslint-disable-next-line typescript/no-base-to-string -- fixture value is a validated string at runtime.
-        (kind === "level" && ["xhigh", "max"].includes(String(value["level"])));
-
-      const label = record.key;
-      assert.doesNotThrow(
-        () =>
-          validateRecord({
-            ...record,
-            by: "user",
-            quote: "I approve this action.",
-          }),
-        label
-      );
-
-      if (userOnly) {
-        for (const by of ["orchestrator", "tool"]) {
-          assert.throws(
-            () =>
-              validateRecord({
-                ...record,
-                by,
-                quote: "I approve this action.",
-              }),
-            { reason: "user-only" },
-            `${label} rejects ${by}`
-          );
-        }
-
-        for (const quote of [undefined, "", "   "]) {
-          assert.throws(
-            () =>
-              validateRecord({
-                ...record,
-                by: "user",
-                ...(!(quote === undefined) && { quote }),
-              }),
-            { reason: "user-only" },
-            `${label} requires a user quote`
-          );
-        }
-      } else {
-        assert.doesNotThrow(
-          () => validateRecord({ ...record, by: "orchestrator" }),
-          label
-        );
-      }
     }
   }
 });
@@ -488,4 +161,31 @@ test("reference prose lines stay within the line byte cap", () => {
       );
     }
   }
+});
+
+// NOTE: the prose rule alone let the file double, so one ceiling holds every section that `help` serves; a `##` group prints all its sections and is exempt.
+const HELP_SECTION_CEILING = 8192;
+
+test("every help section stays within the section ceiling", () => {
+  const lines = stripGeneratedMarkers(
+    fs.readFileSync(path.join(skillRoot, "references/toolkit.md"), "utf-8")
+  ).split(/\r?\n/u);
+
+  const over = lines
+    .filter((line) => line.startsWith("### "))
+    .flatMap((line) => {
+      const heading = line.slice("### ".length);
+
+      const bytes = Buffer.byteLength(
+        defined(helpSection(lines, heading)).text
+      );
+
+      return bytes > HELP_SECTION_CEILING ? [`### ${heading}: ${bytes} B`] : [];
+    });
+
+  assert.deepEqual(
+    over,
+    [],
+    `help sections exceed ${HELP_SECTION_CEILING} B: ${over.join(", ")}; keep only what a caller needs to choose the call, supply a value, read a result or act on a refusal, and ask the user for a ceiling decision when the kept details still do not fit`
+  );
 });

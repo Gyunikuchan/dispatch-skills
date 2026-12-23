@@ -274,6 +274,18 @@ test("context lint fails closed on the Commit and each unclean citation", () => 
   assert.deepEqual(codes(lint(all, dirty)), []);
 });
 
+test("a backticked dotted symbol reads as a path citation", () => {
+  for (const [entry, expected] of [
+    ["- `Parser.parse` is dynamic", ["context-ref-missing"]],
+    ["- Parser.parse is dynamic", []],
+  ] as const) {
+    assert.deepEqual(
+      codes(lint(MAP.replace("- Dynamic dispatch", entry))),
+      expected
+    );
+  }
+});
+
 test("a missing file keeps context-ref-missing with or without the marker", () => {
   const gone = MAP.replace(
     "- Parser helper: `src/parser.ts`",

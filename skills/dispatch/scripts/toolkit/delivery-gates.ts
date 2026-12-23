@@ -51,9 +51,22 @@ type DeliveryRoute =
   | "review-settled"
   | "fix-review-lite-pending";
 
+/** Every refusal reason of the gates that `deliveryReadiness` reads. */
+export const DELIVERY_REASONS = [
+  "review-confirmation-required",
+  "review-required",
+  "coverage-required",
+  "checks-required",
+  "sync-review-required",
+  "fix-review-lite-required",
+  "verification-required",
+] as const;
+
+type DeliveryReason = (typeof DELIVERY_REASONS)[number];
+
 export interface DeliveryBlock {
   /** The refusal reason of `worktree deliver`. */
-  reason: string;
+  reason: DeliveryReason;
   route: DeliveryRoute;
   message?: string;
   evidence?: string;
@@ -61,7 +74,10 @@ export interface DeliveryBlock {
   owedLite?: OwedLite;
 }
 
-const reviewBlock = (reason: string, message: string): DeliveryBlock => ({
+const reviewBlock = (
+  reason: DeliveryReason,
+  message: string
+): DeliveryBlock => ({
   reason,
   route: "review",
   message,

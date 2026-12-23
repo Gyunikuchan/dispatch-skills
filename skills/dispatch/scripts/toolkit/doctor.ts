@@ -27,6 +27,18 @@ import { orchestratorFor, withLaunch } from "./host-config.ts";
 import { foldLedger } from "./ledger.ts";
 import { ToolError } from "./output.ts";
 
+/** Every reason of an `ok: false` report, by rank: the first that applies wins. */
+export const DOCTOR_REASONS = [
+  "integrity-fault",
+  "integrity-drift",
+  "ledger-corrupt",
+  "fault",
+  "config-invalid",
+  "probe-failed",
+] as const;
+
+type DoctorReason = (typeof DOCTOR_REASONS)[number];
+
 // The ledger only supplies the recorded level, so a fold failure falls back to `medium` instead of failing the doctor.
 const readLedgerLevel = (session: string, requested: Level | undefined) => {
   if (requested !== undefined) {
@@ -185,7 +197,7 @@ const readDoctor = ({
       ...(sandboxSupported && { sandboxSupported }),
     }).underfill?.sandboxUnsupported ?? [];
 
-  let reason: string | undefined;
+  let reason: DoctorReason | undefined;
 
   if (integrity.status === "fault") {
     reason = "integrity-fault";
@@ -261,7 +273,10 @@ const withProbe = async (
     ...probe,
     // A probe failure ranks below every static doctor reason.
     ...(probe.probeSummary.failed &&
-      report.reason === undefined && { ok: false, reason: "probe-failed" }),
+      report.reason === undefined && {
+        ok: false,
+        reason: "probe-failed" satisfies DoctorReason,
+      }),
   };
 };
 

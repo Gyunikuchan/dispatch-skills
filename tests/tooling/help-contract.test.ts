@@ -9,10 +9,12 @@ import {
   stripGeneratedMarkers,
   TOOL_ACTIONS,
 } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
+import { DELIVERY_REASONS } from "../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
+import { DOCTOR_REASONS } from "../../skills/dispatch/scripts/toolkit/doctor.ts";
 import { helpSection } from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { KINDS } from "../../skills/dispatch/scripts/toolkit/records.ts";
 
-// A caller needs a sentence to choose the call, supply a value, read a result or act on a refusal. A sentence that only restates how the script reaches the result is a cache: the script enforces it and the copy drifts.
+// The inventory pins only tokens that a caller supplies or acts on: to choose the call, supply a value, read a result or act on a refusal. A sentence that restates how the script reaches the result is a cache: the script enforces it and the copy drifts.
 interface CallerContract {
   /** Flags and author-supplied fields that need more than the Arguments line. */
   inputs: readonly string[];
@@ -113,22 +115,20 @@ const CONTRACTS = {
       "orchestrator",
       "fix-review-lite:<review>:<round>:<n>",
       "mode=skipped",
-      'confirmations: [{requestId, decision: "agree"|"disagree", rationale}]',
       "<a>..<b>",
       "<rev>",
       "background command",
       "at least 90 minutes",
     ],
     results: [
+      "lintWarnings",
       "ok: false",
-      "units",
       "configured",
       "resolved",
       "unknown",
       "status",
       "worktree",
       "integration",
-      "test-cleanup",
       "findings",
       "launchAs",
       "findings.json",
@@ -148,20 +148,11 @@ const CONTRACTS = {
       "owedLite",
       "{review, round}",
       "warning",
-      "{units, fixInduced?}",
-      "hotStreak",
-      "mustRecurrence",
-      "fixInduced",
-      "[count, total]",
       "step-back due",
       "step-back:<review>:<round>",
-      // NOTE: parity: served field list, matched by shape.
-      "{unit, findings, hot, hotStreak, mustRecurrence?, bytes?, delta?, growthStreak?}",
       "repositoryChanges",
       "[{cwd, paths}]",
       'repositoryCheck: {state: "unavailable", reason}',
-      "Test cleanup commit <to, 12 hex>",
-      "Integrated tasks: <IDs>",
       "slot",
       "platform",
       "promptPath",
@@ -205,15 +196,7 @@ const CONTRACTS = {
       "sandbox unsupported: <platforms>",
       "<id> <severity>: <defect>",
       "<slot> skipped (dead-cli-breaker)",
-      "sources",
-      "alternateFixes",
-      "alternateTags",
-      "dupOf",
-      "category <x> (alternate tags: <a>, <b>)",
       "locus",
-      "unresolved-locus: <reported locus>",
-      "<n> unresolved loci",
-      "<id> <severity>: <locus> — <defect>",
       "unresolvedLoci",
       "{id, locus}",
       "(full)",
@@ -228,7 +211,6 @@ const CONTRACTS = {
       "origin",
       "original",
       "fix-induced",
-      "<n> fix-induced",
       "value.skeleton",
       "; skeleton <JSON>",
       "MUST",
@@ -248,14 +230,12 @@ const CONTRACTS = {
       "review-ceiling",
       "coverage-decision",
       "coverage-required",
-      "proposedFix",
       "broken-citation",
     ],
     recovery: [
       "ledger append",
       "status show --resume",
       "brief fix-review-lite --skip",
-      "git show",
       "review-failed",
     ],
   }),
@@ -301,7 +281,8 @@ const CONTRACTS = {
   "brief render": contract({
     inputs: ["--host", "--brief"],
     results: [
-      "approval-chain",
+      "lintWarnings",
+      "missing-approval",
       "tier",
       "launchAs",
       "model",
@@ -424,7 +405,6 @@ const CONTRACTS = {
       "--integration-path",
       "--lane-failed",
       "<lane-id>@<attempt>=<reason>",
-      "--native-failed",
       "Test paths:",
     ],
     results: [
@@ -465,7 +445,7 @@ const CONTRACTS = {
     ],
   }),
   "worktree continue": contract({
-    results: ["approval-chain", "completed integration commit"],
+    results: ["missing-approval", "completed integration commit"],
     refusals: [
       "missing-confirmation",
       "wrong-task",
@@ -555,30 +535,10 @@ const CONTRACTS = {
       "covers",
       "code-integration",
     ],
+    // The delivery scripts raise the other codes; a test below reads them from the code.
     refusals: [
-      "invalid-input",
-      "recovery-blocked",
-      "caller-moved",
-      "checks-required",
-      "sync-conflict",
-      "sync-pending",
-      "integration-dirty",
-      "review-confirmation-required",
-      "review-required",
       "review-corrupt",
-      "coverage-required",
-      "sync-review-required",
-      "verification-required",
-      "fix-review-lite-required",
-      "focus-required",
       "lock-held",
-      "caller-dirty",
-      "unsupported-sparse",
-      "unsupported-entry",
-      "staged-changes",
-      "delivered-content-changed",
-      "commit-failed",
-      "commit-differs",
       "integration-pending",
       "no-integration",
     ],
@@ -623,7 +583,7 @@ const CONTRACTS = {
       "--host",
       "--brief --relaunch",
     ],
-    results: ["briefPath", "brief"],
+    results: ["lintWarnings", "briefPath", "brief"],
     refusals: [
       "invalid-input",
       "usage",
@@ -643,7 +603,7 @@ const CONTRACTS = {
     results: [
       "finished",
       "edit",
-      "approval-chain",
+      "missing-approval",
       "{tasks: [{task, launch, steps, commit}], check}",
       "skipped",
       "done",
@@ -840,15 +800,7 @@ const CONTRACTS = {
       "reason: probe-failed",
       'reason: "ledger-corrupt"',
     ],
-    refusals: [
-      "integrity-fault",
-      "integrity-drift",
-      "ledger-corrupt",
-      "fault",
-      "config-invalid",
-      "probe-failed",
-      "missing-manifest",
-    ],
+    refusals: [...DOCTOR_REASONS, "missing-manifest"],
   }),
   "status show": contract({
     inputs: [
@@ -859,16 +811,12 @@ const CONTRACTS = {
       "Conflicts with",
     ],
     results: [
+      "untouched: true",
       "approval",
       "hash",
       "confirm",
-      "Status",
       "complete",
-      "allowed",
-      "verification-recheck",
       "med",
-      "high",
-      "focus",
       "note",
       "bind",
       "design",
@@ -876,9 +824,7 @@ const CONTRACTS = {
       "increment",
       "sessionDir",
       "all",
-      "n+1",
       "<round>+1",
-      "fix-review-lite",
       "reviews",
       "budget",
       "openRepositoryChanges",
@@ -913,41 +859,17 @@ const CONTRACTS = {
       "delivery-blocked",
       "next: inspect",
       "action: status show",
-      "evidence: <reason>: <message>",
-      "review-required",
-      "round-pending",
-      "target-moved",
       "gate-blocked",
-      "escalation-open",
-      "escalated-rejection",
-      "native-pending",
-      "findings-pending",
-      "approvalChain",
-      "verification-pending",
-      "review-settled",
       "-pending",
-      "inspection-pending",
-      "manual-complete-pending",
-      "fix-review-lite-pending",
-      "focus-required",
-      "delivery-pending",
-      "checks-pending",
       "cleanup-pending",
-      "review-pending",
       "checkpoint",
       "unbound",
-      "report-complete:<seq>",
       'next: "done"',
       'reason: "complete"',
       "delivered",
-      "manifest.increment",
       "state-unreadable",
-      "L<line\\|-> <code>: <message>",
       "spec-confirm-pending",
-      "baseline-pending",
       "design-approval-pending",
-      "increment-missing",
-      "increment-ready",
       "increment-active",
       "increment-blocked",
       "final-integration-pending",
@@ -965,9 +887,6 @@ const CONTRACTS = {
       "wait",
       "blockedBy",
       "increment-unsafe",
-      "parallel-contract",
-      'next: "inspect"',
-      'action: "status show"',
       "rerunPending: true",
       "repository-changes",
       "repository-changes:<review>:<round>:<reportSeq>",
@@ -978,15 +897,11 @@ const CONTRACTS = {
       "status show --resume",
       "--brief",
       'lint run <spec> --confirm "<quote>"',
-      "brief verifier",
-      "brief fix-review-lite",
-      "brief orchestrator",
       "session seed-increment",
       "report complete",
       "ledger append",
       "diagnostics render",
       "## Final Integration",
-      "re-check",
     ],
   }),
   "lint run": contract({
@@ -1023,7 +938,6 @@ const CONTRACTS = {
       "- Tier: utility|coding",
     ],
     results: [
-      "Priority",
       "all",
       "path:line",
       "path:start-end",
@@ -1101,7 +1015,8 @@ const CONTRACTS = {
       ".<kind>.md",
       ANY_AUTHOR,
     ],
-    refusals: ["invalid-record"],
+    results: ["lintWarnings"],
+    refusals: ["lint-errors", "invalid-record"],
   }),
   approval: contract({
     inputs: [
@@ -1624,7 +1539,12 @@ const DOC_CONTRACTS = {
       "attempts <ids>",
       "agents <ids>",
       "host usage",
+      "Spend & Turns by Role",
       "Spend & Turns by Tier",
+      "Spend & Turns by Stage",
+      "Turns & context efficiency by agent",
+      "Responder yield",
+      "Review health",
       "New input / turn",
       "<n> failed · <time>",
       "review churn",
@@ -1826,11 +1746,32 @@ const missing = (
     );
   });
 
-const scriptSources = () =>
+const SOURCES = new Map(
   fs
     .globSync("**/*.ts", { cwd: SCRIPTS })
-    .map((file) => fs.readFileSync(path.join(SCRIPTS, file), "utf-8"))
-    .join("\n");
+    .map((file) => [
+      file.replaceAll("\\", "/"),
+      fs.readFileSync(path.join(SCRIPTS, file), "utf-8"),
+    ])
+);
+
+/** The refusal codes that the calls of `refuse` and `ToolError` in one script state as literals; a script's own `refuse` callback takes no code. */
+const raisedCodes = (source: string) => {
+  const shared = /\brefuse\b[^}]*\} from "[^"]*output\.ts"/u.test(source);
+
+  return [
+    ...source.matchAll(
+      /\b(?:(?<call>refuse)\(|new ToolError\([^",]+,)\s*"(?<code>[^"]+)"/gu
+    ),
+  ].flatMap(({ groups }) =>
+    groups?.["code"] !== undefined && (shared || groups["call"] === undefined)
+      ? [groups["code"]]
+      : []
+  );
+};
+
+const namesCode = (text: string, code: string) =>
+  new RegExp(String.raw`(?<![\w-])${code}(?![\w-])`, "u").test(text);
 
 const escapeRegExp = (text: string) =>
   text.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
@@ -1867,8 +1808,33 @@ test("the review run help names no retired ceiling grant", () => {
   assert.ok(!sectionOf("review run").includes("model-effort:"));
 });
 
+test("the toolkit reference names every refusal code that a script raises, and the delivery help every code that delivery raises", () => {
+  const raised = [...SOURCES].flatMap(([file, source]) =>
+    raisedCodes(source).map((code) => ({ file, code }))
+  );
+
+  const delivery = raised.filter(({ file }) =>
+    /\/(?:deliver|delivery-gates|caller-sync)\.ts$/u.test(file)
+  );
+
+  assert.ok(delivery.length > 0, "delivery codes found");
+
+  const reference = toolkitLines().join("\n");
+  const help = sectionOf("worktree deliver");
+
+  assert.deepEqual(
+    [
+      ...raised.filter(({ code }) => !namesCode(reference, code)),
+      ...[...delivery.map(({ code }) => code), ...DELIVERY_REASONS].filter(
+        (code) => !namesCode(help, code)
+      ),
+    ],
+    []
+  );
+});
+
 test("every refusal code is a string literal in a toolkit script", () => {
-  const sources = scriptSources();
+  const sources = [...SOURCES.values()].join("\n");
 
   const unknown = Object.entries(CONTRACTS).flatMap(([heading, entry]) =>
     entry.refusals

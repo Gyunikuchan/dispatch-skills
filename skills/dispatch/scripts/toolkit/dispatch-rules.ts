@@ -6,11 +6,14 @@ import type { PlatformId } from "../lib/platform-registry.ts";
 import { ToolError } from "./output.ts";
 import { isRelativeLinkTarget, renderTemplate } from "./template-blocks.ts";
 
-export type DispatchRulesRole =
-  | "host"
-  | "child-orchestrator"
-  | "explorer"
-  | "verifier-lead";
+export const DISPATCH_RULES_ROLES = [
+  "host",
+  "child-orchestrator",
+  "explorer",
+  "verifier-lead",
+] as const;
+
+export type DispatchRulesRole = (typeof DISPATCH_RULES_ROLES)[number];
 
 export interface DispatchRulesInput {
   skillRoot: string;
