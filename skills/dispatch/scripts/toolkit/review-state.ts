@@ -319,7 +319,7 @@ export const isRoundFile = (value: unknown): value is RoundFile =>
     (slot) => isRecord(slot) && typeof slot["slot"] === "string"
   );
 
-// `start()` is the only round.json writer and sets every Round field; the guard proves the fields readers key on.
+// `writeGeneration` is the only round.json writer and sets every Round field; the guard proves the fields readers key on.
 const isStartedRound = (value: unknown): value is Round =>
   isRoundFile(value) &&
   isRecord(value) &&

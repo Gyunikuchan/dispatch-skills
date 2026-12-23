@@ -22,7 +22,7 @@ import type {
   RepositoryComparison,
 } from "./review-state.ts";
 import { readStored } from "./stored-file.ts";
-import { launches } from "./writers.ts";
+import { latestFinishedLaunch } from "./writers.ts";
 
 type CheckoutEntryMap = Record<string, string>;
 
@@ -451,13 +451,8 @@ const generationLaunchedNative = (dir: string, generation: number) => {
   );
 };
 
-const taskWorktreeOf = (session: string, task: string) => {
-  const launch = launches(foldLedger(session), task).findLast(
-    (entry) => "finished" in entry
-  );
-
-  return launch?.record.data.path;
-};
+const taskWorktreeOf = (session: string, task: string) =>
+  latestFinishedLaunch(foldLedger(session), task)?.record.data.path;
 
 export const comparedDirsFor = (
   session: string,

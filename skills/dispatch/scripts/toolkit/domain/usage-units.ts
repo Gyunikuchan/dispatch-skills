@@ -35,7 +35,12 @@ import {
   exactOf,
   midOrNone,
 } from "./report-values.ts";
-import { billedTokens, measured, isLaunchedCli } from "./usage-math.ts";
+import {
+  billedTokens,
+  cacheReadsOf,
+  isLaunchedCli,
+  measured,
+} from "./usage-math.ts";
 import type { UsageSample } from "./usage-math.ts";
 
 export const unrecordedOf = (rows: readonly { unrecorded?: object }[]) =>
@@ -97,18 +102,15 @@ export const cacheHitOf = (
     return UNAVAILABLE_RATIO;
   }
 
-  const inp = reporting.reduce((n, usage) => n + usage.input, 0);
-  const cr = reporting.reduce((n, usage) => n + (usage.cacheRead ?? 0), 0);
-  const cw = reporting.reduce((n, usage) => n + (usage.cacheWrite ?? 0), 0);
-  const d = inp + cr + cw;
+  const { share } = cacheReadsOf(reporting);
 
-  if (d === 0) {
+  if (share === undefined) {
     return NOT_APPLICABLE_RATIO;
   }
 
   return {
     state: "exact",
-    value: cr / d,
+    value: share,
     partial: cacheMissing(units, scopePartial),
   };
 };
@@ -640,3 +642,44 @@ export const costBasisOf = (units: readonly SpendRow[]) => ({
   tokens: tokensOf(units),
   hasUsage: units.some((u) => u.usage),
 });
+
+interface UsageEvidence {
+  usage?: ModelUsage | undefined;
+  usageSource?: InvocationFacts["usageSource"];
+  coverage?: readonly CoverageReason[];
+}
+
+export const sourceOfUsage = (item: UsageEvidence) => {
+  if (!item.usage) {
+    return "unmeasured";
+  }
+
+  if (
+    item.usageSource === "stdout" &&
+    item.coverage?.some(
+      (reason) =>
+        reason === "transcript unavailable" || reason === "unrecorded steps"
+    ) === true
+  ) {
+    return "stdout fallback";
+  }
+
+  return item.usageSource ?? "legacy source unknown";
+};
+
+/** Launches by usage source, in the order the report prints them. */
+export const sourcesOf = (items: readonly UsageEvidence[]) => {
+  const counts = {
+    session: 0,
+    stdout: 0,
+    "stdout fallback": 0,
+    "legacy source unknown": 0,
+    unmeasured: 0,
+  };
+
+  for (const item of items) {
+    counts[sourceOfUsage(item)] += 1;
+  }
+
+  return counts;
+};

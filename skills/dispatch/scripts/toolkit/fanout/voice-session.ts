@@ -34,7 +34,7 @@ interface VoiceSession {
   baseline: SessionBaseline;
 }
 
-export interface VoiceStart {
+interface VoiceStart {
   session: VoiceSession;
   position: Position;
   /** A launch whose row is not recorded yet; it stays in the state file until then. */

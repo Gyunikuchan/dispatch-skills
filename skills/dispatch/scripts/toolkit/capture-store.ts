@@ -29,6 +29,7 @@ import {
 } from "./domain/diagnostics-gates.ts";
 import { listOf, object, oneOf, optional } from "./domain/gate.ts";
 import type { Gate, Infer } from "./domain/gate.ts";
+import { REVIEW_KINDS, reviewStageOf } from "./domain/ids.ts";
 
 /** The last millisecond a `Date` can hold. */
 const MAX_DATE_MS = 8_640_000_000_000_000;
@@ -102,11 +103,7 @@ export const callStageOf = ({
     return "implementation";
   }
 
-  if (kind === "plan") {
-    return "plan review";
-  }
-
-  return kind === "design" ? "design review" : "code review";
+  return reviewStageOf(REVIEW_KINDS.find((known) => known === kind) ?? "code");
 };
 
 // SECTION: Rows

@@ -61,8 +61,9 @@ import {
   someOf,
 } from "./gate.ts";
 import type { FieldsOf, Gate, Infer } from "./gate.ts";
-import { INTEGRATION_REVIEW, REVIEW_KINDS } from "./ids.ts";
+import { INTEGRATION_REVIEW, REVIEW_KINDS, reviewStageOf } from "./ids.ts";
 import { SEVERITIES } from "./severity.ts";
+import type { SeverityCounts } from "./severity.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./types.ts";
 import type { RecoverySelection } from "./types.ts";
 
@@ -70,12 +71,10 @@ export const COUNTER_MAX = 1_000_000;
 
 const PHASE_NAMES = [
   "plan",
-  "plan review",
   "implementation",
   "verification",
-  "code review",
   "design",
-  "design review",
+  ...REVIEW_KINDS.map(reviewStageOf),
   "integration review",
   "delegate",
 ] as const;
@@ -444,8 +443,6 @@ const roundWorkload = object({
 export type RoundWorkload = Infer<typeof roundWorkload>;
 
 // SECTION: Reviewer yield
-
-export type SeverityCounts = Record<(typeof SEVERITIES)[number], number>;
 
 const severityCounts: (raw: unknown) => SeverityCounts = orElse(
   object({

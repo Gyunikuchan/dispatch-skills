@@ -455,18 +455,17 @@ const replaceFindingsSection = (source: string, body: string) => {
   )}${separator}${rendered}${separator}${separator}${source.slice(end)}`;
 };
 
+const skippedSection = (reason: string) => ({
+  findingsSection: "skipped",
+  findingsSectionReason: reason,
+});
+
+/** Rewrites the findings section of the review's plan or design; returns the outcome as reply fields. */
 export const refreshFindingsSection = (
   session: string,
   manifest: Manifest,
-  review: string,
-  onSkip?: (reason: string) => void
+  review: string
 ) => {
-  const skip = (reason: string) => {
-    onSkip?.(reason);
-
-    return "skipped";
-  };
-
   try {
     const fold = foldLedger(session);
 
@@ -475,7 +474,9 @@ export const refreshFindingsSection = (
     )?.artifact;
 
     if (artifact === undefined) {
-      return skip(`No bound plan or design matches review ${review}.`);
+      return skippedSection(
+        `No bound plan or design matches review ${review}.`
+      );
     }
 
     const source = fs.readFileSync(artifact, "utf-8");
@@ -502,14 +503,14 @@ export const refreshFindingsSection = (
     const updated = replaceFindingsSection(source, body);
 
     if (updated === source) {
-      return "unchanged";
+      return { findingsSection: "unchanged" };
     }
 
     writeAtomic(artifact, updated);
 
-    return "updated";
+    return { findingsSection: "updated" };
   } catch (error) {
-    return skip(errorMessage(error));
+    return skippedSection(errorMessage(error));
   }
 };
 

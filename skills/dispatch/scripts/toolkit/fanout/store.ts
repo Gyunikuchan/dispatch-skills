@@ -4,7 +4,6 @@ import path from "node:path";
 import type { FailureClass } from "../../lib/failure-class.ts";
 import { isRecord, parseJson } from "../../lib/json.ts";
 import { readTextIfPresent, writeJsonAtomic } from "../../lib/node-fs-ext.ts";
-import { sessionDbExists } from "../../lib/session-db.ts";
 import type { DelegateRequest } from "../../platforms/types.ts";
 import type { WrapUpPolicy, RosterSlot } from "../../policy/roster.ts";
 import type { DiagnosticEvent } from "../domain/diagnostic-events.ts";
@@ -152,14 +151,12 @@ export interface FanOutInput {
   slots: readonly RosterSlot[];
   prompt: string | ((slot: RosterSlot) => string);
   validate: (text: string, logicalSlot: string) => Validation;
-  cwd?: string;
-  /** Active session directory; forwarded so the delegate guard can exempt its artifacts. */
-  sessionRoot?: string;
+  cwd: string;
+  /** Active session directory; also forwarded so the delegate guard can exempt its artifacts. */
+  sessionRoot: string;
   /** Present only for a review round; it also selects the round-level dead-CLI breaker in place of the attempt-level one. */
   review?: ReviewLaunch;
   nativeFailures?: readonly NativeFailure[];
-  /** Called for each report whose attempt no slot held when the call started. */
-  onIgnoredReport?: (attempt: string) => void;
 }
 
 export const fanoutStateFile = (dir: string) => path.join(dir, "fanout.json");
@@ -272,24 +269,6 @@ export const cliWaveState = (dir: string) => {
   const read = readFanoutState(dir);
 
   return read.state === "ok" ? read.value.wave : undefined;
-};
-
-export const sessionOf = (directory: string) => {
-  let current = path.resolve(directory);
-
-  for (;;) {
-    if (sessionDbExists(current)) {
-      return current;
-    }
-
-    const parent = path.dirname(current);
-
-    if (parent === current) {
-      throw new Error("Fan-out directory has no session.db ancestor");
-    }
-
-    current = parent;
-  }
 };
 
 /** One entry per logical blocked attempt: repeated modes keep the same alias once, distinct reasons stay apart. */

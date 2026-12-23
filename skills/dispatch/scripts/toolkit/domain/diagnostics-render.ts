@@ -4,7 +4,7 @@ import type { Cost, Pricer } from "../../lib/pricing.ts";
 import { MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
 import { knownSourceNotes, rateNotes, basesOf } from "./cost-coverage.ts";
 import type { costDriversOf } from "./cost-drivers.ts";
-import type { SeverityCounts, RunFacts } from "./diagnostics-facts.ts";
+import type { RunFacts } from "./diagnostics-facts.ts";
 import { reportData, reportModel } from "./diagnostics-model.ts";
 import type { Shown } from "./diagnostics-model.ts";
 import {
@@ -45,6 +45,7 @@ import { foldDetails } from "./markdown-structure.ts";
 import { printedSourcesOf } from "./report-findings.ts";
 import type { PrintedFinding } from "./report-findings.ts";
 import {
+  ADVISORY_BUDGET,
   configuredModelOf,
   FOLD_ORDER,
   mergePhases,
@@ -65,6 +66,7 @@ import {
 } from "./report-values.ts";
 import { responseTableGroups } from "./response-rows.ts";
 import { plural } from "./sanitize.ts";
+import type { SeverityCounts } from "./severity.ts";
 import { measured, sum, totals } from "./usage-math.ts";
 import type { Totals } from "./usage-math.ts";
 import type { Unit } from "./usage-units.ts";
@@ -966,7 +968,7 @@ const sectionText = (
           : []),
         ...(eligible.length
           ? [
-              `Advisory budget (lightweight fix review): <=10 toolkit calls, <=25 host turns; over: ${
+              `Advisory budget (lightweight fix review): <=${ADVISORY_BUDGET.calls} toolkit calls, <=${ADVISORY_BUDGET.hostTurns} host turns; over: ${
                 overText === "" ? "none" : overText
               }`,
             ]

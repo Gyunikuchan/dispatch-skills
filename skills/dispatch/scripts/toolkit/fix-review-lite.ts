@@ -93,6 +93,7 @@ import {
   savedRound,
   specSnapshotFile,
 } from "./review-state.ts";
+import type { ReviewTarget } from "./review-state.ts";
 import { cycleFiles, cycleRel } from "./verification-layout.ts";
 import { currentVerificationCycle } from "./verification-state.ts";
 
@@ -594,9 +595,114 @@ const FIX_SUBJECT =
   "Judge each fix commit below against what asked for it, not against a proposed fix: an accepted finding's defect and governing requirement, an accepted verification issue's ruling, or a plain fix's stated reason. The diff holds only the edits made after the review.";
 
 const NO_ACCEPTED = "- None: no accepted finding names these fixes.";
+const NO_EDIT = "No change since the reviewed snapshot";
 
-/** Reads the Git ranges of one reviewed code round: the owed fix commits of the integration review (every fix after the reviewed round when none is owed), or the working tree against the round's reviewed snapshot. */
-const readCodeRanges = async (
+/** The fixes that one code review's brief checks. */
+interface CodeEdits {
+  ranges: readonly DiffRange[];
+  /** The checkout that holds the edits. */
+  root: string;
+  /** The commits that the note clears. */
+  commits: readonly string[];
+  /** Why the brief is refused when the ranges change no path. */
+  unchanged: string;
+  subject: string;
+  /** What the summary counts. */
+  noun: string;
+  ask: () => ReturnType<typeof fixQuestions>;
+  inputs: readonly string[];
+}
+
+type CodeEditReader = (
+  ctx: HandlerContext,
+  fold: Fold,
+  selection: CodeSelection,
+  target: ReviewTarget
+) => CodeEdits | Promise<CodeEdits>;
+
+/** The owed fix commits of the integration review, or every fix after its reviewed round when none is owed. */
+const integrationFixes: CodeEditReader = (
+  ctx,
+  fold,
+  { review, round, reviewedSeq }
+) => {
+  const recorded = codeFixes(fold, reviewedSeq);
+  const covered = liteCoveredCommits(fold);
+  const owed = recorded.filter((fix) => !covered.has(fix.commit));
+  const fixes = owed.length > 0 ? owed : recorded;
+  const commits = fixes.map(({ commit }) => commit);
+
+  return {
+    ranges: commits.map((commit) => ({
+      title: `fix ${commit} against its first parent`,
+      from: `${commit}^`,
+      to: commit,
+      pathspec: ".",
+    })),
+    root: integrationRoot(ctx, fold),
+    commits,
+    unchanged:
+      commits.length === 0
+        ? `No fix commit is recorded after round ${round} of ${review}`
+        : NO_EDIT,
+    subject: FIX_SUBJECT,
+    noun: "questions",
+    ask: () => fixQuestions(ctx.session, fold, fixes),
+    inputs: [
+      "- Fix commits after the reviewed round, oldest first:",
+      "",
+      list(commits.map((commit) => `- \`${commit}\``)),
+      "",
+      "- Read a fixed file with `git show <commit>:<path>`.",
+    ],
+  };
+};
+
+/** The working tree against the snapshot that a worktree round reviewed. It records no fix commit, so it asks about every accepted finding of the round. */
+const worktreeEdits: CodeEditReader = async (
+  ctx,
+  fold,
+  { review, round },
+  target
+) => {
+  const reviewed = headOf(target);
+
+  if (reviewed === undefined) {
+    throw new Error("the round records no reviewed snapshot");
+  }
+
+  const root = canonical(ctx.manifest.repositoryRoot);
+  const snapshot = await worktreeSnapshot(ctx.deps, root, ctx.session);
+
+  return {
+    ranges: [
+      {
+        title: `working tree against reviewed snapshot ${reviewed}`,
+        from: reviewed,
+        to: snapshot.head,
+        pathspec: ".",
+      },
+    ],
+    root,
+    commits: [],
+    unchanged: NO_EDIT,
+    subject: CODE_SUBJECT,
+    noun: "accepted",
+    ask: () => ({
+      questions: acceptedFixes(
+        fold,
+        review,
+        roundFindings(ctx.session, review, round)
+      ),
+      inputs: [],
+    }),
+    inputs: [
+      `- Reviewed snapshot \`${reviewed}\`. The diff runs from it to the working tree, new files included; read a changed file in the working tree.`,
+    ],
+  };
+};
+
+const readCodeEdits = async (
   ctx: HandlerContext,
   fold: Fold,
   selection: CodeSelection
@@ -611,63 +717,29 @@ const readCodeRanges = async (
     throw new Error("the round file is missing");
   }
 
+  const read = review === INTEGRATION_REVIEW ? integrationFixes : worktreeEdits;
+  const edits = await read(ctx, fold, selection, saved.target);
   const repository = canonical(ctx.manifest.repositoryRoot);
-  const integration = review === INTEGRATION_REVIEW;
-  const recorded = integration ? codeFixes(fold, selection.reviewedSeq) : [];
-  const covered = liteCoveredCommits(fold);
-  const owed = recorded.filter((fix) => !covered.has(fix.commit));
-  const fixes = owed.length > 0 ? owed : recorded;
-  const reviewedHead = headOf(saved.target);
-  let ranges: DiffRange[];
-
-  if (integration) {
-    ranges = fixes.map(({ commit }) => ({
-      title: `fix ${commit} against its first parent`,
-      from: `${commit}^`,
-      to: commit,
-      pathspec: ".",
-    }));
-  } else {
-    if (reviewedHead === undefined) {
-      throw new Error("the round records no reviewed snapshot");
-    }
-
-    const snapshot = await worktreeSnapshot(ctx.deps, repository, ctx.session);
-
-    ranges = [
-      {
-        title: `working tree against reviewed snapshot ${reviewedHead}`,
-        from: reviewedHead,
-        to: snapshot.head,
-        pathspec: ".",
-      },
-    ];
-  }
-
   const changed = new Set<string>();
 
-  for (const { from, to } of ranges) {
+  for (const { from, to } of edits.ranges) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential Git reads keep the process count bounded.
     for (const file of await diffPaths(ctx.deps, repository, { from, to })) {
       changed.add(file);
     }
   }
 
-  const root = integration
-    ? integrationRoot(ctx, fold)
-    : canonical(ctx.manifest.repositoryRoot);
-
-  const scan = await scanChanged(ctx, root, [...changed]);
+  const { excludes, withheld } = await scanChanged(ctx, edits.root, [
+    ...changed,
+  ]);
 
   return {
-    diff: await diffSections(ctx, ranges, scan.excludes),
+    edits,
+    diff: await diffSections(ctx, edits.ranges, excludes),
     specPath: saved.spec.path,
-    fixes,
-    reviewedHead,
-    root,
     changed: changed.size,
-    withheld: scan.withheld,
-    excludes: scan.excludes,
+    withheld,
+    excludes,
   };
 };
 
@@ -686,77 +758,39 @@ const codeCollector = (
     fold,
     noteKey: liteNoteKey(review, round, nextLiteOrdinal(fold, review, round)),
     collect: async ({ diffFile, written }) => {
-      const ranges = await readCodeRanges(ctx, fold, selection).catch(
-        (error: unknown) => {
+      const { edits, diff, specPath, changed, withheld, excludes } =
+        await readCodeEdits(ctx, fold, selection).catch((error: unknown) => {
           throw new ToolError(
             1,
             "invalid-input",
             `Cannot read code review ${review} round ${round}: ${errorMessage(error)}`
           );
-        }
-      );
+        });
 
-      const { fixes, reviewedHead } = ranges;
-
-      if (review === INTEGRATION_REVIEW && fixes.length === 0) {
-        throw new ToolError(
-          4,
-          "nothing-to-review",
-          `No fix commit is recorded after round ${round} of ${review}`
-        );
+      if (changed === 0) {
+        throw new ToolError(4, "nothing-to-review", edits.unchanged);
       }
 
-      if (ranges.changed === 0) {
-        throw new ToolError(
-          4,
-          "nothing-to-review",
-          "No change since the reviewed snapshot"
-        );
-      }
-
-      fs.writeFileSync(diffFile, ranges.diff);
+      fs.writeFileSync(diffFile, diff);
       written.push(diffFile);
-
-      // A worktree review records no fix commit, so it asks about every accepted finding of its round.
-      const integration = review === INTEGRATION_REVIEW;
-
-      const asked = integration
-        ? fixQuestions(ctx.session, fold, fixes)
-        : {
-            questions: acceptedFixes(
-              fold,
-              review,
-              roundFindings(ctx.session, review, round)
-            ),
-            inputs: [],
-          };
+      const asked = edits.ask();
 
       return {
-        summary: `fix-review-lite brief ${review} round ${round}: ${asked.questions.length} ${integration ? "questions" : "accepted"}, ${ranges.withheld.length} withheld`,
-        subject: integration ? FIX_SUBJECT : CODE_SUBJECT,
+        summary: `fix-review-lite brief ${review} round ${round}: ${asked.questions.length} ${edits.noun}, ${withheld.length} withheld`,
+        subject: edits.subject,
         questions: asked.questions.length > 0 ? asked.questions : [NO_ACCEPTED],
-        root: ranges.root,
+        root: edits.root,
         inputs: [
           `- Diff sections, one per range: \`${safeText(diffFile)}\`.`,
-          ...(integration
-            ? [
-                "- Fix commits after the reviewed round, oldest first:",
-                "",
-                list(fixes.map(({ commit }) => `- \`${commit}\``)),
-                "",
-                "- Read a fixed file with `git show <commit>:<path>`.",
-              ]
-            : [
-                `- Reviewed snapshot \`${reviewedHead}\`. The diff runs from it to the working tree, new files included; read a changed file in the working tree.`,
-              ]),
-          `- Governing spec: \`${safeText(ranges.specPath)}\`.`,
+          ...edits.inputs,
+          `- Governing spec: \`${safeText(specPath)}\`.`,
           ...asked.inputs,
         ].join("\n"),
-        excludes: ranges.excludes,
-        withheld: ranges.withheld,
+        excludes,
+        withheld,
         identity: { review, round },
         counts: {},
-        commits: fixes.map(({ commit }) => commit),
+        commits: edits.commits,
       };
     },
   };

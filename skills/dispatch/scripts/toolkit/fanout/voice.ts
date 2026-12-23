@@ -54,10 +54,12 @@ const reportResumePrompt = (reason: string) =>
   `Your previous answer did not include a valid final report. Reply with only the final JSON report in the required format (a JSON object with "status" and "findings", plus "confirmations" with requestId (the assigned Request ID), decision and rationale for every assigned confirmation request), or {"status":"BLOCKED","reason":"<what you could not read, and why>"} if you cannot read the target or the governing spec. Do not repeat the review. Validation failure: ${reason.replaceAll(/\s*[\r\n]+\s*/gu, " ")}`;
 
 export const cliVoice = (
-  input: Pick<FanOutInput, "dir" | "review" | "sessionRoot" | "validate">,
+  input: Pick<
+    FanOutInput,
+    "cwd" | "dir" | "review" | "sessionRoot" | "validate"
+  >,
   deps: Pick<CliDeps, "clock" | "modes" | "delegate">,
   ports: {
-    cwd: string;
     health: ReturnType<typeof cliHealth>;
     deadline: number;
     emit: Emit;
@@ -69,7 +71,7 @@ export const cliVoice = (
     wrapUp?: ReturnType<typeof wrapUpCoordinator>;
   }
 ) => {
-  const { cwd, health, deadline, emit, beginAttempt, setFailures } = ports;
+  const { health, deadline, emit, beginAttempt, setFailures } = ports;
 
   // oxlint-disable-next-line eslint/complexity -- one closure holds the breakers and the cascade, which share the attempt state.
   const runVoice = async (
@@ -321,7 +323,7 @@ export const cliVoice = (
           ...(activePromptPath !== promptPath && {
             inlineNudge: true as const,
           }),
-          cwd,
+          cwd: input.cwd,
           resumesUsed: session.resumesUsed,
           ...(recover !== undefined && { openLaunch: recover }),
           baseline,
@@ -353,9 +355,7 @@ export const cliVoice = (
               recordUsage(row);
             }
           },
-          ...(input.sessionRoot !== undefined && {
-            sessionRoot: input.sessionRoot,
-          }),
+          sessionRoot: input.sessionRoot,
           directory: input.dir,
           slot: logicalSlot,
           ...(logicalSlot !== physical.slot && { targetSlot: logicalSlot }),

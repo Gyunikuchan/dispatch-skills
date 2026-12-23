@@ -46,7 +46,6 @@ import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/
 import type { Usage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { uncached } from "../../../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
-import { fanOut } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
 import type { SlotOutcome } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import { roundCause } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
 import type { Handler } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
@@ -84,6 +83,7 @@ import {
   clearCaptures,
   dropDocs,
   failCaptureWrites,
+  fanOutcomes,
   listCaptures,
   patchManifest,
   sessionFixture,
@@ -334,11 +334,15 @@ test("Copilot native replacement clears primary effort in persistence and saved 
       observeTool(f.session, "review", "run", undefined, f.deps)
     );
 
-    const first = await fanOut(input, observer.deps);
+    const first = await fanOutcomes(input, {
+      session: f.session,
+      deps: observer.deps,
+    });
+
     const pending = first.find((r) => r.state === "native");
     assert.ok(pending?.state === "native");
 
-    const second = await fanOut(
+    const second = await fanOutcomes(
       {
         ...input,
         nativeFailures: [
@@ -349,7 +353,7 @@ test("Copilot native replacement clears primary effort in persistence and saved 
           },
         ],
       },
-      observer.deps
+      { session: f.session, deps: observer.deps }
     );
 
     const replacement = second.find((r) => r.state === "native");
@@ -609,13 +613,17 @@ test("native failed slots retain captured physical settings after roster changes
       );
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const fanOutResult = await fanOut(input, observer.deps);
+      const fanOutResult = await fanOutcomes(input, {
+        session: f.session,
+        deps: observer.deps,
+      });
+
       let native = fanOutResult.find((row) => row.state === "native");
       assert.ok(native?.state === "native");
 
       if (failReserve) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const fanOutResult2 = await fanOut(
+        const fanOutResult2 = await fanOutcomes(
           {
             ...input,
             nativeFailures: [
@@ -626,7 +634,7 @@ test("native failed slots retain captured physical settings after roster changes
               },
             ],
           },
-          observer.deps
+          { session: f.session, deps: observer.deps }
         );
 
         native = fanOutResult2.find((row) => row.state === "native");
@@ -635,7 +643,7 @@ test("native failed slots retain captured physical settings after roster changes
       }
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const fanOutResult3 = await fanOut(
+      const fanOutResult3 = await fanOutcomes(
         {
           ...input,
           nativeFailures: [
@@ -646,7 +654,7 @@ test("native failed slots retain captured physical settings after roster changes
             },
           ],
         },
-        observer.deps
+        { session: f.session, deps: observer.deps }
       );
 
       const failed = fanOutResult3.find((row) => row.slot === primary.slot);
@@ -748,14 +756,17 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
       )
     );
 
-    const fanOutResult4 = await fanOut(input, observer.deps);
+    const fanOutResult4 = await fanOutcomes(input, {
+      session: invalidFixture.session,
+      deps: observer.deps,
+    });
 
     const launched = fanOutResult4.find((row) => row.state === "native");
 
     assert.ok(launched?.state === "native");
     fs.writeFileSync(launched.replyPath, "invalid reply");
 
-    const fanOutResult5 = await fanOut(
+    const fanOutResult5 = await fanOutcomes(
       {
         ...input,
         validate: () => ({
@@ -764,7 +775,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
           reason: "invalid reply",
         }),
       },
-      observer.deps
+      { session: invalidFixture.session, deps: observer.deps }
     );
 
     const invalid = fanOutResult5.find((row) => row.slot === primary.slot);
@@ -814,7 +825,10 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
 
     try {
       await assert.rejects(
-        fanOut(input, observer.deps),
+        fanOutcomes(input, {
+          session: invalidFixture.session,
+          deps: observer.deps,
+        }),
         /interrupted done save/u
       );
     } finally {
@@ -911,13 +925,16 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
       )
     );
 
-    const fanOutResult6 = await fanOut(input, observer.deps);
+    const fanOutResult6 = await fanOutcomes(input, {
+      session: fallbackFixture.session,
+      deps: observer.deps,
+    });
 
     const launched = fanOutResult6.find((row) => row.state === "native");
 
     assert.ok(launched?.state === "native");
 
-    const next = await fanOut(
+    const next = await fanOutcomes(
       {
         ...input,
         slots: [replacement],
@@ -929,7 +946,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
           },
         ],
       },
-      observer.deps
+      { session: fallbackFixture.session, deps: observer.deps }
     );
 
     const savedPath = path.join(dir, "slots", `${original.slot}.json`);
@@ -1230,8 +1247,8 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
     };
 
     // The first call hands the native slot to the host; the next runs the CLI slot.
-    await fanOut(mixedRound, first.deps);
-    await fanOut(mixedRound, first.deps);
+    await fanOutcomes(mixedRound, { session: f.session, deps: first.deps });
+    await fanOutcomes(mixedRound, { session: f.session, deps: first.deps });
     first.finish({
       ok: false,
       exit: 4,
@@ -1260,14 +1277,14 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
     );
 
     coolQuota(f, { platform: "copilot", model: "model-a", mode: "cli" });
-    await fanOut(
+    await fanOutcomes(
       {
         dir: path.join(f.session, "cooldown"),
         slots: [rosterSlot("copilot[0]", "copilot")],
         prompt: "question",
         validate: () => ({ ok: true }),
       },
-      cooldown.deps
+      { session: f.session, deps: cooldown.deps }
     );
     cooldown.finish({
       ok: false,
@@ -1307,14 +1324,14 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
       observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
-    await fanOut(
+    await fanOutcomes(
       {
         dir: path.join(f.session, "fallback"),
         slots: [rosterSlot("claude[0]", "claude")],
         prompt: "question",
         validate: () => ({ ok: true }),
       },
-      second.deps
+      { session: f.session, deps: second.deps }
     );
     second.finish({
       ok: false,
@@ -2500,7 +2517,7 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
     };
 
     const handler: Handler = async ({ deps }) => {
-      const value = await fanOut(
+      const value = await fanOutcomes(
         {
           dir: path.join(f.session, ".state", "delegates"),
           slots: [
@@ -2513,7 +2530,7 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
           prompt: "private question",
           validate: () => ({ ok: true }),
         },
-        deps
+        { session: f.session, deps }
       );
 
       return { ok: true, exit: 0, summary: "done", value };

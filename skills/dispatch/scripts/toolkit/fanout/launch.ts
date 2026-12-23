@@ -10,8 +10,9 @@ import type {
 } from "../../policy/roster.ts";
 import type { CliDeps, HandlerContext } from "../handler.ts";
 import { present } from "../narrow.ts";
-import { clipBytes, ToolError } from "../output.ts";
-import type { fallbacksOf } from "./store.ts";
+import { clipBytes, summaryWithItems, ToolError } from "../output.ts";
+import { nativeSummaryItems } from "./store.ts";
+import type { cliWaveState, fallbacksOf, NativeOutcome } from "./store.ts";
 
 export const parsePinsFlag = (raw: unknown): Pins | null => {
   if (raw === undefined || raw === null) {
@@ -200,9 +201,9 @@ export const fallbackNote = (fallbacks: ReturnType<typeof fallbacksOf>) => {
   );
 };
 
-export const nativePendingNote = (
+const nativePendingNote = (
   count: number,
-  wave: "pending" | "done" | undefined
+  wave: ReturnType<typeof cliWaveState>
 ) => {
   const noun = count === 1 ? "native slot pending" : "native slots pending";
 
@@ -216,3 +217,19 @@ export const nativePendingNote = (
 
   return `${count} ${noun}; wait for every retained handle to finish or be reported, launch any slot without a handle, then rerun to consume; ${replyHint}`;
 };
+
+/** The reply of a call that hands native voices to the host; `before` and `after` surround the pending note in its summary. */
+export const nativePendingReply = <T>(
+  native: readonly NativeOutcome[],
+  wave: ReturnType<typeof cliWaveState>,
+  { value, before, after }: { value: T; before: string; after: string }
+) => ({
+  ok: false,
+  exit: 4,
+  reason: "native-pending",
+  summary: summaryWithItems(
+    `${before}${nativePendingNote(native.length, wave)}${after}`,
+    nativeSummaryItems(native)
+  ),
+  value,
+});
