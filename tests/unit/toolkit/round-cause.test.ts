@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { SlotOutcome } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
+import type { SlotOutcome } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import { roundCause } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
 import type { FindingsValue } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 

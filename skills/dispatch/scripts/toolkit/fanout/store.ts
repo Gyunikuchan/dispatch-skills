@@ -4,16 +4,16 @@ import path from "node:path";
 import type { FailureClass } from "../../lib/failure-class.ts";
 import { nodeErrorCode } from "../../lib/fs-ext.ts";
 import { isRecord, parseJson } from "../../lib/json.ts";
-import { writeAtomic } from "../../lib/node-fs-ext.ts";
+import { writeJsonAtomic } from "../../lib/node-fs-ext.ts";
 import { launchLine, summaryLaunch } from "../../lib/platform.ts";
 import { sessionDbExists } from "../../lib/session-db.ts";
 import type { DelegateRequest } from "../../platforms/types.ts";
-import type { Roster, WrapUpPolicy, RosterSlot } from "../../policy/roster.ts";
+import type { WrapUpPolicy, RosterSlot } from "../../policy/roster.ts";
 import type { DiagnosticEvent } from "../domain/diagnostics-types.ts";
 import { isSlotLabel, SLOT_LABEL_SOURCE } from "../domain/ids.ts";
 import type { CliDeps, NativeFailure } from "../handler.ts";
 
-type SoftWrapUp = NonNullable<DelegateRequest["softWrapUp"]>;
+export type SoftWrapUp = NonNullable<DelegateRequest["softWrapUp"]>;
 
 export type WrapUpRecord = Parameters<SoftWrapUp["onOutcome"]>[0] & {
   trigger: "peers" | "soft-cap";
@@ -143,29 +143,33 @@ export interface PriorSession {
   usageWindowEndMs?: unknown;
 }
 
+export interface ReviewLaunch {
+  round: { review: string; round: number };
+  /** Gives a fresh CLI launch the same brief file in every round. */
+  spillDir: string;
+  /** Explicit pins skip the dead-CLI open check. */
+  pinned: boolean;
+  /** By logical slot, the session a confirmation-only voice resumes. */
+  priorSessions: Readonly<Record<string, PriorSession>>;
+  /** When to wrap up a slow CLI voice early. */
+  wrapUp?: WrapUpPolicy;
+}
+
 export interface FanOutInput {
   dir: string;
-  slots: readonly RosterSlot[] | Roster;
+  /** The targets, then the reserve. */
+  slots: readonly RosterSlot[];
   prompt: string | ((slot: RosterSlot) => string);
   validate: (text: string, logicalSlot: string) => Validation;
   cwd?: string;
   /** Active session directory; forwarded so the delegate guard can exempt its artifacts. */
   sessionRoot?: string;
-  /** Review spill directory; set only by review rounds so fresh CLI launches get a stable per-slot brief file. */
-  spillDir?: string;
-  /** Set only by review rounds: the review and its live round. Selects the round-level dead-CLI breaker in place of the attempt-level one. */
-  round?: { review: string; round: number };
-  /** Set only by review rounds: explicit pins skip the dead-CLI open check. */
-  pinsBypass?: boolean;
-  /** Set only by review rounds: by logical slot, the session a confirmation-only voice resumes. */
-  priorSessions?: Readonly<Record<string, PriorSession>>;
-  /** Set only by review rounds: when to wrap up a slow CLI voice early. */
-  wrapUp?: WrapUpPolicy;
+  /** Present only for a review round; it also selects the round-level dead-CLI breaker in place of the attempt-level one. */
+  review?: ReviewLaunch;
   onFailed?: (
     slot: string,
     outcome: Extract<SlotOutcome, { state: "failed" }>
   ) => void;
-  nativeFirstPlatforms?: readonly string[];
   nativeFailures?: readonly NativeFailure[];
   onIgnoredReport?: (attempt: string) => void;
   /** Set only by the second pass of `fanOutComplete`: appended orphans never make a round mixed. */
@@ -290,10 +294,6 @@ export const sessionOf = (directory: string) => {
   }
 };
 
-export const atomic = (file: string, value: unknown) => {
-  writeAtomic(file, `${JSON.stringify(value)}\n`);
-};
-
 /** One entry per logical blocked attempt: repeated modes keep the same alias once, distinct reasons stay apart. */
 export const mergeBlocked = (
   ...lists: readonly (readonly BlockedAttempt[] | undefined)[]
@@ -331,7 +331,7 @@ export const persistDeferredMarker = (
   extraBlocked?: BlockedAttempt[]
 ) => {
   const merged = mergeBlocked(nativeSaved.blocked, extraBlocked);
-  atomic(file, {
+  writeJsonAtomic(file, {
     ...nativeSaved,
     cliFallback: true as const,
     nativeError,
@@ -400,7 +400,7 @@ export const wrapUpsOf = (dir: string) => {
 };
 
 export const writeState = (dir: string, state: FanoutState) => {
-  atomic(fanoutStateFile(dir), state);
+  writeJsonAtomic(fanoutStateFile(dir), state);
 };
 
 // Saved voices whose logical slot left the recomputed roster reconcile as
@@ -578,7 +578,7 @@ export const slotFiles = (
       onFailed?.(toSave.slot, toSave);
     }
 
-    atomic(fileOfLogical(target.slot), toSave);
+    writeJsonAtomic(fileOfLogical(target.slot), toSave);
     emit(target, {
       kind: "slot",
       state: toSave.state,
@@ -610,128 +610,4 @@ export const throwRejected = (
   if (rejected?.status === "rejected") {
     throw rejected.reason;
   }
-};
-
-// SECTION: early wrap-up
-const median = (values: readonly number[]) => {
-  const sorted = values.toSorted((a, b) => a - b);
-  const middle = sorted.length / 2;
-
-  return (
-    ((sorted[Math.floor(middle)] ?? 0) + (sorted[Math.ceil(middle) - 1] ?? 0)) /
-    2
-  );
-};
-
-interface SlotTiming {
-  startedAt: number;
-  settled?: { at: number; ok: boolean };
-}
-
-/** The active CLI slots of one fan-out call; it only times the stop, the runner owns the clock. */
-export const wrapUpCoordinator = (
-  policy: WrapUpPolicy,
-  now: () => number,
-  onRecord: (slot: string, record: WrapUpRecord) => void
-) => {
-  const slots = new Map<string, SlotTiming>();
-
-  const running = new Set<() => void>();
-
-  const rearm = () => {
-    for (const update of running) {
-      update();
-    }
-  };
-
-  const stopOf = (
-    slot: string,
-    start: number
-  ): { atMs: number; trigger: WrapUpRecord["trigger"] } => {
-    const cap = start + policy.softCapMs;
-    const settledAt: number[] = [];
-    const durations: number[] = [];
-    let waiting = false;
-
-    for (const [key, peer] of slots) {
-      if (key === slot) {
-        continue;
-      }
-
-      if (!peer.settled) {
-        waiting = true;
-        continue;
-      }
-
-      settledAt.push(peer.settled.at);
-
-      if (peer.settled.ok) {
-        durations.push(peer.settled.at - peer.startedAt);
-      }
-    }
-
-    const afterPeers =
-      waiting || !durations.length
-        ? cap
-        : Math.max(
-            start + policy.floorMs,
-            Math.max(...settledAt) +
-              Math.max(
-                policy.peerGraceMinMs,
-                policy.peerGraceFactor * median(durations)
-              )
-          );
-
-    return afterPeers < cap
-      ? { atMs: afterPeers, trigger: "peers" }
-      : { atMs: cap, trigger: "soft-cap" };
-  };
-
-  /** Opens a logical slot before its first launch; a reserve reopens its slot from its own start. */
-  return (slot: string) => {
-    const entry: SlotTiming = { startedAt: now() };
-
-    slots.set(slot, entry);
-    rearm();
-
-    return {
-      /** The signal of one fresh attempt, and whether its early stop fired. */
-      attempt: () => {
-        const start = now();
-        let trigger: WrapUpRecord["trigger"] = "soft-cap";
-        let triggered = false;
-
-        const softWrapUp: SoftWrapUp = {
-          subscribe: (arm) => {
-            const update = () => {
-              const stop = stopOf(slot, start);
-              ({ trigger } = stop);
-              arm(stop.atMs);
-            };
-
-            running.add(update);
-            update();
-
-            return () => {
-              running.delete(update);
-            };
-          },
-          onOutcome: (outcome) => {
-            triggered = outcome.state === "triggered";
-            onRecord(slot, {
-              ...outcome,
-              trigger,
-              elapsedMs: Math.round(now() - start),
-            });
-          },
-        };
-
-        return { softWrapUp, triggered: () => triggered };
-      },
-      settle: (ok: boolean) => {
-        entry.settled = { at: now(), ok };
-        rearm();
-      },
-    };
-  };
 };

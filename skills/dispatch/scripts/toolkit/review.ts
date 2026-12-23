@@ -16,7 +16,7 @@ import {
   assertHostNotSandboxed,
   parsePinsFlag,
   resolveLaunch,
-} from "./fanout.ts";
+} from "./fanout/launch.ts";
 import { owedLiteRound } from "./fix-review-lite.ts";
 import type { OwedRoundResult } from "./fix-review-lite.ts";
 import { git } from "./git.ts";

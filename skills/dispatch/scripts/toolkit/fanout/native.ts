@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { FAILURE_RULES } from "../../lib/failure-class.ts";
 import type { FailureClass } from "../../lib/failure-class.ts";
 import { errorMessage } from "../../lib/fs-ext.ts";
+import { writeJsonAtomic } from "../../lib/node-fs-ext.ts";
 import { normalizePlatform } from "../../lib/platform-registry.ts";
 import type { LaunchRole } from "../../lib/usage/dispatch-role.ts";
 import { nodeRunnerFs } from "../../platforms/node-process.ts";
@@ -11,6 +12,7 @@ import {
   formatSafetyPrompt,
   sessionScope,
 } from "../../platforms/sensitive-paths.ts";
+import { slotRoute } from "../../policy/roster.ts";
 import type { RosterSlot } from "../../policy/roster.ts";
 import {
   BLOCKED_MARKER,
@@ -21,12 +23,11 @@ import {
 } from "../domain/blocker.ts";
 import type { CliDeps, NativeFailure } from "../handler.ts";
 import {
-  atomic,
   attemptId,
   attemptSlot,
   mergeBlocked,
   nativeLaunchAs,
-} from "./state.ts";
+} from "./store.ts";
 import type {
   BlockedAttempt,
   Emit,
@@ -34,7 +35,7 @@ import type {
   SlotOutcome,
   Validation,
   slotFiles,
-} from "./state.ts";
+} from "./store.ts";
 import type { cliVoice } from "./voice.ts";
 
 const newNativeReply = (cwd: string, replyPath: string) =>
@@ -52,29 +53,6 @@ export const firstModelOf = (slot: {
   }
 
   return slot.model[0] ?? null;
-};
-
-export const isNativeFirstSlot = (
-  slot: RosterSlot,
-  platforms: readonly string[] | undefined
-) =>
-  !slot.native &&
-  !slot.reserve &&
-  isNativeFirstPlatform(slot.platform, platforms);
-
-export const isNativeFirstPlatform = (
-  platform: string,
-  platforms: readonly string[] | undefined
-) => {
-  if (platforms === undefined || platforms.length === 0) {
-    return false;
-  }
-
-  const normalized = normalizePlatform(platform);
-
-  return platforms.some(
-    (candidate) => normalizePlatform(candidate) === normalized
-  );
 };
 
 const makeNonce = () => crypto.randomUUID().replaceAll("-", "").slice(0, 6);
@@ -187,7 +165,6 @@ export const nativeVoice = (
   ports: {
     all: readonly RosterSlot[];
     firstReserve: RosterSlot | undefined;
-    nativeFirstPlatforms: readonly string[];
     host: () => CliDeps["orchestrator"];
     cwd: string;
     files: Omit<ReturnType<typeof slotFiles>, "name">;
@@ -202,7 +179,6 @@ export const nativeVoice = (
   const {
     all,
     firstReserve,
-    nativeFirstPlatforms,
     host: orchestrator,
     cwd,
     files,
@@ -277,7 +253,7 @@ export const nativeVoice = (
     slot: RosterSlot,
     outcome: Extract<SlotOutcome, { state: "native" }>
   ): SlotOutcome => {
-    atomic(fileOfLogical(slot.slot), outcome);
+    writeJsonAtomic(fileOfLogical(slot.slot), outcome);
     emit(slot, { kind: "slot", state: "native" });
 
     return outcome;
@@ -368,7 +344,7 @@ export const nativeVoice = (
       ...(blocked !== undefined && blocked.length > 0 && { blocked }),
     };
 
-    atomic(fileOfLogical(slot.slot), pending);
+    writeJsonAtomic(fileOfLogical(slot.slot), pending);
 
     return pending;
   };
@@ -422,7 +398,7 @@ export const nativeVoice = (
       ...(merged.length && { blocked: merged }),
     };
 
-    atomic(fileOfLogical(logical.slot), withFallback);
+    writeJsonAtomic(fileOfLogical(logical.slot), withFallback);
     emit(attemptOf(logical, nativeSaved), { kind: "native", state: "failed" });
     invalidateReply(nativeSaved.replyPath);
     const { physical } = routeForNative(nativeSaved);
@@ -579,14 +555,11 @@ export const nativeVoice = (
   // native-first or current-host reserve mints a native-first descriptor
   // (the current host never runs its CLI); any other reserve runs its CLI.
   const reservePlan = (reserve: RosterSlot) => {
-    if (reserve.native) {
-      return isCurrentHost(reserve.platform) ? "native-only" : "none";
-    }
+    const route = slotRoute(reserve, orchestrator());
 
-    return isNativeFirstPlatform(reserve.platform, nativeFirstPlatforms) ||
-      isCurrentHost(reserve.platform)
-      ? "native-first"
-      : "cli";
+    return route === "native-only" && !isCurrentHost(reserve.platform)
+      ? "none"
+      : route;
   };
 
   // A saved native consumes on its physical route: native-first, or a
@@ -598,15 +571,13 @@ export const nativeVoice = (
     const physicalSlot = attemptSlot(saved.attempt);
     const physical = all.find((entry) => entry.slot === physicalSlot);
 
-    const first = isNativeFirstPlatform(
-      physical?.platform ?? saved.platform,
-      nativeFirstPlatforms
-    );
+    const route = physical && slotRoute(physical, orchestrator());
+    const first = route === "native-first";
 
     const routeOk =
       physical !== undefined &&
-      (first ||
-        ((physical.native ?? false) && isCurrentHost(physical.platform)));
+      route !== "cli" &&
+      isCurrentHost(physical.platform);
 
     return { physical, routeOk, first };
   };
@@ -809,7 +780,7 @@ export const nativeVoice = (
         native.blocked.length > 0 && { blocked: native.blocked }),
     };
 
-    atomic(fileOfLogical(slot.slot), done);
+    writeJsonAtomic(fileOfLogical(slot.slot), done);
 
     return done;
   };

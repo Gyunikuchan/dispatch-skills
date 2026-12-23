@@ -1,25 +1,24 @@
 import fs from "node:fs";
 
-import { publishExclusive } from "../../lib/node-fs-ext.ts";
+import { publishExclusive, writeJsonAtomic } from "../../lib/node-fs-ext.ts";
+import { slotRoute } from "../../policy/roster.ts";
 import type { RosterSlot } from "../../policy/roster.ts";
 import { parseBlockedReply } from "../domain/blocker.ts";
-import type { NativeFailure } from "../handler.ts";
+import type { CliDeps, NativeFailure } from "../handler.ts";
 import {
   attemptOf,
   blockedEntryOf,
   firstModelOf,
-  isNativeFirstSlot,
   reportEvidence,
 } from "./native.ts";
 import type { nativeVoice } from "./native.ts";
 import {
-  atomic,
   mergeBlocked,
   persistDeferredMarker,
   reportOf,
   savedOrphans,
   throwRejected,
-} from "./state.ts";
+} from "./store.ts";
 import type {
   BlockedAttempt,
   Emit,
@@ -28,7 +27,7 @@ import type {
   SlotOutcome,
   Validation,
   slotFiles,
-} from "./state.ts";
+} from "./store.ts";
 
 const isOnly = (slot: RosterSlot) => slot.native;
 
@@ -44,7 +43,7 @@ export const runNativeWave = async (
   ports: {
     dir: string;
     targets: readonly RosterSlot[];
-    nativeFirstPlatforms: readonly string[];
+    host: CliDeps["orchestrator"];
     nativeFailures: readonly NativeFailure[];
     files: Pick<
       ReturnType<typeof slotFiles>,
@@ -60,7 +59,7 @@ export const runNativeWave = async (
   const {
     dir,
     targets,
-    nativeFirstPlatforms,
+    host,
     nativeFailures,
     files: { fileOfLogical, readSaved, replayMarkerOf, saveLogical },
     native: {
@@ -159,7 +158,7 @@ export const runNativeWave = async (
 
   // Native wave: launch, CLI wave, consume.
   const isFirst = (slot: RosterSlot) =>
-    isNativeFirstSlot(slot, nativeFirstPlatforms);
+    slotRoute(slot, host) === "native-first";
 
   const notifyUnmatchedReports = (
     matchedReportAttempts: ReadonlySet<string>
@@ -802,7 +801,7 @@ export const runNativeWave = async (
           ...(blocked.length && { blocked }),
         };
 
-        atomic(fileOfLogical(slot.slot), pending);
+        writeJsonAtomic(fileOfLogical(slot.slot), pending);
         outcomes.set(slot.slot, pending);
 
         return true;
@@ -922,7 +921,7 @@ export const runNativeWave = async (
           // Unsaved native-first in consume: create fresh (should not happen for same gen, but handle).
           if (isFirst(slot)) {
             const created = createNativeFirst(slot, slot);
-            atomic(fileOfLogical(slot.slot), created);
+            writeJsonAtomic(fileOfLogical(slot.slot), created);
             outcomes.set(slot.slot, created);
             pendingRemains = true;
             continue;
@@ -1076,37 +1075,23 @@ export const runNativeWave = async (
             // Carry forward the saved blocked evidence: a retry that settles
             // the last pending voice must not drop it.
             const savedFailed = readSaved(slot.slot);
-            const priorBlocked = savedFailed?.blocked;
+
+            if (savedFailed?.state !== "failed") {
+              return;
+            }
+
+            const priorBlocked = savedFailed.blocked;
 
             // The saved failure replays once per slot, before any retry or reserve routing.
-            if (
-              savedFailed?.state === "failed" &&
-              claimReplayEmit(replayMarkerOf(slot.slot))
-            ) {
+            if (claimReplayEmit(replayMarkerOf(slot.slot))) {
               emit(slot, { kind: "slot", state: "failed", replay: true });
             }
 
-            let retryOutcome: SlotOutcome;
-
-            if (isCurrentHost(slot.platform)) {
-              const failed: Extract<SlotOutcome, { state: "failed" }> =
-                savedFailed?.state === "failed"
-                  ? savedFailed
-                  : {
-                      slot: slot.slot,
-                      state: "failed",
-                      cls: "refusal",
-                      reason: "refusal: host voice unavailable",
-                      ...(priorBlocked !== undefined &&
-                        priorBlocked.length > 0 && { blocked: priorBlocked }),
-                    };
-
-              retryOutcome = (await reserveAfter(slot, failed)) ?? failed;
-            } else {
-              retryOutcome = await cliThenReserve(slot, {
-                ...(priorBlocked !== undefined && { blocked: priorBlocked }),
-              });
-            }
+            const retryOutcome = isCurrentHost(slot.platform)
+              ? ((await reserveAfter(slot, savedFailed)) ?? savedFailed)
+              : await cliThenReserve(slot, {
+                  ...(priorBlocked !== undefined && { blocked: priorBlocked }),
+                });
 
             // A launched native reserve is already published.
             if (retryOutcome.state !== "native") {

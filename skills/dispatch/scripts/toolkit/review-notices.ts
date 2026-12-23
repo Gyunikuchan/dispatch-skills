@@ -1,8 +1,8 @@
 import fs from "node:fs";
 
 import type { StepBack } from "./domain/types.ts";
-import type { BlockedAttempt, SlotOutcome } from "./fanout.ts";
-import { slotFile } from "./fanout/state.ts";
+import type { BlockedAttempt, SlotOutcome } from "./fanout/store.ts";
+import { slotFile } from "./fanout/store.ts";
 import { present } from "./narrow.ts";
 import { clipBytes, SUMMARY_MAX_BYTES } from "./output.ts";
 import type { LedgerRecord } from "./records.ts";

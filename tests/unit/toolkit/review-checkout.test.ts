@@ -9,7 +9,7 @@ import {
   insertLedgerRows,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { fanoutStateFile } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
+import { fanoutStateFile } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import { contentReports } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
 import type { GitDeps } from "../../../skills/dispatch/scripts/toolkit/git.ts";
 import {

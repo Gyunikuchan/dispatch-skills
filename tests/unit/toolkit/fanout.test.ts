@@ -26,23 +26,25 @@ import type {
 import type { DiagnosticEvent } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import { parseReport } from "../../../skills/dispatch/scripts/toolkit/domain/report.ts";
 import {
-  cliWaveState,
-  fallbackNote,
   fanOut,
   fanOutComplete,
-  parsePinsFlag,
-  resolveSlots,
-  underfillNote,
 } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
+import {
+  fallbackNote,
+  resolveLaunch,
+  parsePinsFlag,
+  underfillNote,
+} from "../../../skills/dispatch/scripts/toolkit/fanout/launch.ts";
+import {
+  cliWaveState,
+  fallbacksOf,
+  sessionOf,
+} from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import type {
   SlotOutcome,
   Validation,
-} from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
-import {
-  fallbacksOf,
-  sessionOf,
-} from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
-import type { FanOutInput } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
+  FanOutInput,
+} from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   anything,
@@ -55,7 +57,7 @@ import {
   text as stringField,
   withFields,
 } from "../../helpers/guards.ts";
-import { coolQuota, sessionFixture } from "./helpers/session.ts";
+import { coolQuota, reviewLaunch, sessionFixture } from "./helpers/session.ts";
 
 /** Rows of one docs store under `prefix` in the fixture session's database. */
 const docRows = (
@@ -63,6 +65,17 @@ const docRows = (
   store: DocStore,
   prefix = ".state/quota/"
 ) => readDb(f.session, (db) => listDocs(db, store, prefix));
+
+/** The roster a launch of `kind` resolves; only a delegate's overrides shape it. */
+const rosterOf = (
+  f: ReturnType<typeof sessionFixture>,
+  kind: Parameters<typeof resolveLaunch>[1],
+  values: Parameters<typeof resolveLaunch>[0] = {},
+  level: Parameters<typeof resolveLaunch>[2] = "medium"
+) =>
+  resolveLaunch(values, kind, level, f.deps, {
+    overridesShapeRoster: kind === "delegate",
+  }).roster;
 
 /** Cooldown observation rows: every quota row except the generation markers. */
 const observationRows = (f: { session: string }) =>
@@ -182,7 +195,6 @@ test("Copilot native effort follows physical launches and saved replay", async (
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: nativeOnly ? [] : ["copilot"],
       };
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -246,7 +258,6 @@ test("Copilot native effort follows physical launches and saved replay", async (
       prompt: "question",
       validate,
       sessionRoot: f.session,
-      nativeFirstPlatforms: ["copilot"],
     };
 
     const first = await fanOutComplete(input, f.deps);
@@ -609,7 +620,6 @@ test("fallbacks name each failed CLI model and the voice that took its slot", as
           ],
           prompt: "question",
           validate,
-          nativeFirstPlatforms: ["copilot"],
         },
         f.deps
       );
@@ -901,7 +911,7 @@ test("fan-out native-only roster remains available on its host", () => {
     f.deps.skillRoot = skillRoot;
     f.deps.orchestrator = { platform: "codex", model: null };
     f.deps.liveness = { codex: false };
-    const roster = resolveSlots("plan", "medium", f.deps);
+    const roster = rosterOf(f, "plan");
     assert.equal(roster.rounds, 2);
     assert.equal(roster.targets.length, 1);
     assert.equal(defined(roster.targets[0]).native, true);
@@ -910,7 +920,7 @@ test("fan-out native-only roster remains available on its host", () => {
   }
 });
 
-test("resolveSlots staffs one round for a partial code-review block and for a zero entry at another level", () => {
+test("resolveLaunch staffs one round for a partial code-review block and for a zero entry at another level", () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -927,7 +937,7 @@ test("resolveSlots staffs one round for a partial code-review block and for a ze
           phases: { "code-review": review },
         })
       );
-      const roster = resolveSlots("code", level, f.deps);
+      const roster = rosterOf(f, "code", {}, level);
 
       return [roster.rounds, roster.targets.length];
     };
@@ -947,7 +957,7 @@ test("resolveSlots staffs one round for a partial code-review block and for a ze
   }
 });
 
-test("resolveSlots for delegate ignores phases and forwards model and effort overrides", () => {
+test("resolveLaunch for delegate ignores phases and forwards model and effort overrides", () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -971,9 +981,9 @@ test("resolveSlots for delegate ignores phases and forwards model and effort ove
     );
     f.deps.skillRoot = skillRoot;
     f.deps.orchestrator = { platform: "opencode", model: null };
-    assert.equal(resolveSlots("plan", "medium", f.deps).targets.length, 0);
+    assert.equal(rosterOf(f, "plan").targets.length, 0);
 
-    const plain = resolveSlots("delegate", "medium", f.deps);
+    const plain = rosterOf(f, "delegate");
     assert.equal(plain.rounds, 1);
     assert.deepEqual(
       [...plain.targets, ...plain.reserves].map((s) => [s.model, s.effort]),
@@ -983,7 +993,7 @@ test("resolveSlots for delegate ignores phases and forwards model and effort ove
       ]
     );
 
-    const overridden = resolveSlots("delegate", "medium", f.deps, null, {
+    const overridden = rosterOf(f, "delegate", {
       model: "m",
       effort: "low",
     });
@@ -1001,7 +1011,7 @@ test("resolveSlots for delegate ignores phases and forwards model and effort ove
   }
 });
 
-test("resolveSlots applies pins and maps invalid pin errors to invalid-input", () => {
+test("resolveLaunch applies pins and maps invalid pin errors to invalid-input", () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -1024,23 +1034,12 @@ test("resolveSlots applies pins and maps invalid pin errors to invalid-input", (
     f.deps.orchestrator = { platform: "opencode", model: null };
     f.deps.liveness = { claude: true, codex: true, agy: true };
     assert.equal(parsePinsFlag(undefined), null);
-    assert.equal(
-      resolveSlots("plan", "medium", f.deps, parsePinsFlag("(all)")).targets
-        .length,
-      3
-    );
-    assert.equal(
-      resolveSlots("plan", "medium", f.deps, parsePinsFlag("(2)")).targets
-        .length,
-      2
-    );
+    assert.equal(rosterOf(f, "plan", { pins: "(all)" }).targets.length, 3);
+    assert.equal(rosterOf(f, "plan", { pins: "(2)" }).targets.length, 2);
     assert.deepEqual(
-      resolveSlots(
-        "plan",
-        "medium",
-        f.deps,
-        parsePinsFlag("(codex,agy)")
-      ).targets.map((s) => s.platform),
+      rosterOf(f, "plan", { pins: "(codex,agy)" }).targets.map(
+        (s) => s.platform
+      ),
       ["codex", "agy"]
     );
     assert.throws(
@@ -1049,7 +1048,7 @@ test("resolveSlots applies pins and maps invalid pin errors to invalid-input", (
         e instanceof ToolError && e.exit === 1 && e.reason === "invalid-input"
     );
     assert.throws(
-      () => resolveSlots("plan", "medium", f.deps, parsePinsFlag("(unknown)")),
+      () => rosterOf(f, "plan", { pins: "(unknown)" }),
       (e: unknown) =>
         e instanceof ToolError && e.exit === 1 && e.reason === "invalid-input"
     );
@@ -1058,7 +1057,7 @@ test("resolveSlots applies pins and maps invalid pin errors to invalid-input", (
       JSON.stringify({ reasoning: [] })
     );
     assert.throws(
-      () => resolveSlots("delegate", "medium", f.deps),
+      () => rosterOf(f, "delegate"),
       (e: unknown) =>
         e instanceof ToolError &&
         e.exit === 1 &&
@@ -1700,7 +1699,6 @@ test("terminal failures take no reserve and publish no cooldown", async () => {
         slots: [slot("claude"), slot("copilot", "good", true)],
         prompt: "question",
         validate,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -2162,7 +2160,6 @@ test("native-first launch defers CLI work and consume replays its saved result",
       prompt: "question",
       validate,
       sessionRoot: f.session,
-      nativeFirstPlatforms: ["claude"],
     };
 
     const first = await fanOut(input, f.deps);
@@ -2222,7 +2219,6 @@ test("native-first failure on host change runs the cli cascade", async () => {
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -2242,7 +2238,6 @@ test("native-first failure on host change runs the cli cascade", async () => {
         slots,
         prompt: "question",
         validate,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -2297,7 +2292,6 @@ test("native descriptor carries cwd model effort and guarded prompt", async () =
         validate,
         cwd: f.root,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -2345,7 +2339,6 @@ test("stale and replayed reports are ignored without ending a later launch", asy
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           { attempt: "claude[0]#deadbe", reason: "gone", reasonHash: "h" },
         ],
@@ -2372,7 +2365,6 @@ test("stale and replayed reports are ignored without ending a later launch", asy
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           { attempt: "claude[0]#deadbe", reason: "gone", reasonHash: "h" },
         ],
@@ -2394,7 +2386,6 @@ test("stale and replayed reports are ignored without ending a later launch", asy
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           { attempt: native.attempt, reason: "late", reasonHash: "h2" },
         ],
@@ -2421,7 +2412,6 @@ test("stale and replayed reports are ignored without ending a later launch", asy
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           { attempt: native.attempt, reason: "late", reasonHash: "h2" },
         ],
@@ -2448,12 +2438,11 @@ test("native-only and native-first rosters skip the empty cli wave call", async 
     f.script("claude", "good", "cli answer");
     f.script("codex", "good", "cli answer");
 
-    for (const [name, slots, providers] of [
-      ["native-first", [slot("claude")], ["claude"]],
+    for (const [name, slots] of [
+      ["native-first", [slot("claude")]],
       [
         "native-first and native-only",
         [slot("claude"), { ...slot("codex"), native: true }],
-        ["claude"],
       ],
     ] as const) {
       const dir = path.join(f.session, `idle-${name}`);
@@ -2464,7 +2453,6 @@ test("native-only and native-first rosters skip the empty cli wave call", async 
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       };
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -2572,7 +2560,6 @@ test("launch keeps the cli wave pending when cli work remains", async () => {
           prompt: "question",
           validate,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
           ...(reports && { nativeFailures: reports }),
         },
         f.deps
@@ -2604,7 +2591,6 @@ const waveFixture = (nativeSlots: readonly RosterSlot[]) => {
     prompt: "question",
     validate,
     sessionRoot: f.session,
-    nativeFirstPlatforms: ["claude"],
   } satisfies FanOutInput;
 
   // The subject is the per-fixture session directory.
@@ -2804,7 +2790,6 @@ test("blocked report shares one identity with a native reply and wins over the f
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -2824,7 +2809,6 @@ test("blocked report shares one identity with a native reply and wins over the f
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           {
             attempt: pending.attempt,
@@ -2868,7 +2852,6 @@ test("cli-only failed slot retries its cli and retakes a free reserve", async ()
         slots,
         prompt: "question",
         validate,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -2896,7 +2879,6 @@ test("cli-only failed slot retries its cli and retakes a free reserve", async ()
         slots,
         prompt: "question",
         validate,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -2925,7 +2907,6 @@ test("non-host target consumes a host reserve reply under its logical slot", asy
     f.script("claude", "good", "reserve cli answer");
     const dir = path.join(f.session, "reserve-consume");
     const slots = [slot("agy"), { ...slot("claude"), reserve: true }];
-    const providers = ["claude"];
 
     const first = await fanOut(
       {
@@ -2934,7 +2915,6 @@ test("non-host target consumes a host reserve reply under its logical slot", asy
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -2964,7 +2944,6 @@ test("non-host target consumes a host reserve reply under its logical slot", asy
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -2982,7 +2961,6 @@ test("non-host target consumes a host reserve reply under its logical slot", asy
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -3014,7 +2992,6 @@ test("host change while a native reserve is pending runs the reserve cli", async
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -3032,7 +3009,6 @@ test("host change while a native reserve is pending runs the reserve cli", async
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["opencode"],
       },
       f.deps
     );
@@ -3051,9 +3027,9 @@ test("host change while a native reserve is pending runs the reserve cli", async
   }
 });
 
-for (const [title, nativeFirstPlatforms] of [
-  ["CLI-only concurrent failures claim one reserve", []],
-  ["native wave concurrent failures claim one reserve", ["codex"]],
+for (const [title, nativeWave] of [
+  ["CLI-only concurrent failures claim one reserve", false],
+  ["native wave concurrent failures claim one reserve", true],
 ] as const) {
   test(title, async () => {
     const f = sessionFixture({ memory: true });
@@ -3067,7 +3043,8 @@ for (const [title, nativeFirstPlatforms] of [
         slot("copilot", "good", true),
       ];
 
-      if (nativeFirstPlatforms.length) {
+      if (nativeWave) {
+        f.deps.orchestrator = { platform: "codex", model: null };
         slots.push(slot("codex"));
       }
 
@@ -3130,7 +3107,6 @@ for (const [title, nativeFirstPlatforms] of [
         slots,
         prompt: "question",
         validate,
-        nativeFirstPlatforms,
         onFailed: (logical: string) => {
           if (logical === "claude[0]") {
             contenderFinished.resolve();
@@ -3138,7 +3114,7 @@ for (const [title, nativeFirstPlatforms] of [
         },
       };
 
-      if (nativeFirstPlatforms.length) {
+      if (nativeWave) {
         const initial = await fanOut(input, f.deps);
         assert.ok(
           initial.some(
@@ -3206,7 +3182,6 @@ test("interrupted reservation resumes for its recorded owner only", async () => 
           slots: [slot("agy"), reserve],
           prompt: "question",
           validate,
-          nativeFirstPlatforms: [],
         },
         f.deps
       ),
@@ -3234,7 +3209,6 @@ test("interrupted reservation resumes for its recorded owner only", async () => 
         slots: [slot("agy"), slot("codex"), reserve],
         prompt: "question",
         validate,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -3272,11 +3246,11 @@ const interruptedNativeReserve = async (
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
 
+  f.deps.orchestrator = { platform: "claude", model: null };
   f.script("agy", "good", {
     status: "fail",
     cls: "config",
@@ -3368,14 +3342,12 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
 
   try {
     f.deps.orchestrator = { platform: "claude", model: null };
-    f.script("claude", "good", {
-      status: "fail",
-      cls: "auth",
-      detail: "denied",
-    });
     const dir = path.join(f.session, "late-write");
-    const slots = [slot("claude"), { ...slot("agy"), reserve: true }];
-    const providers = ["claude", "agy"];
+
+    const slots = [
+      slot("claude"),
+      { ...slot("claude"), slot: "claude[1]", index: 1, reserve: true },
+    ];
 
     const first = await fanOut(
       {
@@ -3384,7 +3356,6 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -3393,8 +3364,8 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
     assert.ok(pending?.state === "native");
     assert.ok(pending !== undefined && pending !== null);
 
-    // Reporting the launch attempt failed falls back to the CLI, which fails,
-    // so the host reserve takes a native descriptor with its own reply path.
+    // The host never runs its own CLI, so a reported launch attempt goes to
+    // the host reserve, which takes a native descriptor with its own reply path.
     const waved = await fanOut(
       {
         dir,
@@ -3402,7 +3373,6 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
         nativeFailures: [
           { attempt: pending.attempt, reason: "stale voice", reasonHash: "h1" },
         ],
@@ -3424,7 +3394,6 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -3448,7 +3417,6 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -3461,7 +3429,7 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
   }
 });
 
-test("underfill names the sandbox gap through resolveSlots and the note", () => {
+test("underfill names the sandbox gap through resolveLaunch and the note", () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -3482,7 +3450,7 @@ test("underfill names the sandbox gap through resolveSlots and the note", () => 
     f.deps.skillRoot = skillRoot;
     f.deps.orchestrator = { platform: "claude", model: null };
     f.deps.sandboxSupported = { opencode: false };
-    const roster = resolveSlots("plan", "medium", f.deps);
+    const roster = rosterOf(f, "plan");
     assert.deepEqual(
       roster.targets.map((item) => item.slot),
       ["codex[0]"]
@@ -3510,7 +3478,6 @@ test("cli-only native-only report returns failed without minting a fresh descrip
         slots,
         prompt: "question",
         validate,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -3528,7 +3495,6 @@ test("cli-only native-only report returns failed without minting a fresh descrip
         slots,
         prompt: "question",
         validate,
-        nativeFirstPlatforms: [],
         nativeFailures: [{ attempt, reason: "gone", reasonHash: "h1" }],
         // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
         onIgnoredReport: (attempt: string) => {
@@ -3556,7 +3522,6 @@ test("cli-only native-only report returns failed without minting a fresh descrip
         slots,
         prompt: "question",
         validate,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -3587,7 +3552,6 @@ test("reply quarantine failure preserves evidence or surfaces instead of silentl
           prompt: "question",
           validate,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -3621,7 +3585,6 @@ test("reply quarantine failure preserves evidence or surfaces instead of silentl
           prompt: "question",
           validate,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -3669,7 +3632,6 @@ test("reply quarantine failure preserves evidence or surfaces instead of silentl
             prompt: "question",
             validate,
             sessionRoot: f.session,
-            nativeFirstPlatforms: ["claude"],
           },
           f.deps
         ),
@@ -3711,7 +3673,6 @@ test("wave consumes a report for a reserve substitute under a non-first target",
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -3729,7 +3690,6 @@ test("wave consumes a report for a reserve substitute under a non-first target",
           prompt: "question",
           validate,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       ),
@@ -3759,7 +3719,6 @@ test("wave consumes a report for a reserve substitute under a non-first target",
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           {
             // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
@@ -3820,7 +3779,6 @@ test("host change while a native-only reserve is pending saves failed without a 
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -3849,7 +3807,6 @@ test("host change while a native-only reserve is pending saves failed without a 
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["opencode"],
       },
       f.deps
     );
@@ -3887,7 +3844,6 @@ test("reported native-only reserve stays failed across retries", async () => {
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -3902,7 +3858,6 @@ test("reported native-only reserve stays failed across retries", async () => {
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
         nativeFailures: [
           { attempt: pending.attempt, reason: "launch gone", reasonHash: "h1" },
         ],
@@ -3926,7 +3881,6 @@ test("reported native-only reserve stays failed across retries", async () => {
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -3969,7 +3923,6 @@ test("cli-only failed slot releases its reserve for another target after recover
         slots: [slot("agy"), reserve],
         prompt: "question",
         validate,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -3992,7 +3945,6 @@ test("cli-only failed slot releases its reserve for another target after recover
         slots: [slot("agy"), slot("codex"), reserve],
         prompt: "question",
         validate,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -4020,10 +3972,13 @@ test("consume runs independent fallback cascades concurrently", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "opencode", model: null };
+    f.deps.orchestrator = { platform: "claude", model: null };
     const dir = path.join(f.session, "consume-concurrent");
-    const slots = [slot("claude"), slot("agy")];
-    const providers = ["claude", "agy"];
+
+    const slots = [
+      slot("claude"),
+      { ...slot("claude"), slot: "claude[1]", index: 1 },
+    ];
 
     const first = await fanOut(
       {
@@ -4032,7 +3987,6 @@ test("consume runs independent fallback cascades concurrently", async () => {
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -4048,16 +4002,11 @@ test("consume runs independent fallback cascades concurrently", async () => {
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
 
     const attempts = first.flatMap((outcome) => {
-      if (outcome.slot !== "claude[0]" && outcome.slot !== "agy[0]") {
-        return [];
-      }
-
       assert.equal(outcome.state, "native");
 
       return [outcome.attempt];
@@ -4086,6 +4035,9 @@ test("consume runs independent fallback cascades concurrently", async () => {
       };
     };
 
+    // A CLI runs only once another host owns the round.
+    f.deps.orchestrator = { platform: "opencode", model: null };
+
     const third = await fanOut(
       {
         dir,
@@ -4093,7 +4045,6 @@ test("consume runs independent fallback cascades concurrently", async () => {
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
         nativeFailures: attempts.map((attempt) => ({
           attempt,
           reason: "launch gone",
@@ -4107,7 +4058,7 @@ test("consume runs independent fallback cascades concurrently", async () => {
       third.map((outcome) => outcome.state),
       ["done", "done"]
     );
-    assert.deepEqual(arrivals.toSorted(), ["agy", "claude"]);
+    assert.deepEqual(arrivals, ["claude", "claude"]);
   } finally {
     f.cleanup();
   }
@@ -4132,7 +4083,6 @@ test("last-pending-settles retry carries forward saved blocked evidence", async 
     f.script("agy", "good", "BLOCKED");
     const dir = path.join(f.session, "retry-blocked");
     const slots = [slot("claude"), slot("agy")];
-    const providers = ["claude"];
 
     const first = await fanOut(
       {
@@ -4141,7 +4091,6 @@ test("last-pending-settles retry carries forward saved blocked evidence", async 
         prompt: "question",
         validate: check,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -4156,7 +4105,6 @@ test("last-pending-settles retry carries forward saved blocked evidence", async 
         prompt: "question",
         validate: check,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -4172,7 +4120,6 @@ test("last-pending-settles retry carries forward saved blocked evidence", async 
         prompt: "question",
         validate: check,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -4206,7 +4153,6 @@ test("a native-only slot prompt holds the safety scope and one reply file, also 
         prompt: "question\n\n## Native reply\nquoted by the review text",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -4227,7 +4173,7 @@ test("the CLI wave rewrites a stale base prompt before its CLI voice reads it", 
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "claude", model: null };
     const seen: string[] = [];
     const { delegate } = f.deps;
     f.deps.delegate = async (platform, request, mode) => {
@@ -4250,7 +4196,6 @@ test("the CLI wave rewrites a stale base prompt before its CLI voice reads it", 
       prompt: "question",
       validate,
       sessionRoot: f.session,
-      nativeFirstPlatforms: ["claude"],
     };
 
     await fanOut(waveInput, f.deps);
@@ -4283,16 +4228,15 @@ test("a failed-slot retry rewrites a base prompt modified by a native-only reser
     const dir = path.join(f.session, "retry-prompt-rewrite");
 
     const reserve = {
-      slot: "codex[0]",
+      slot: "codex[1]",
       platform: "codex",
-      index: 0,
+      index: 1,
       model: "good",
       reserve: true,
       native: true,
     };
 
-    const slots = [slot("claude"), slot("agy"), reserve];
-    const providers = ["claude"];
+    const slots = [{ ...slot("codex"), native: true }, slot("agy"), reserve];
 
     const waveInput = {
       dir,
@@ -4300,16 +4244,13 @@ test("a failed-slot retry rewrites a base prompt modified by a native-only reser
       prompt: "question",
       validate,
       sessionRoot: f.session,
-      nativeFirstPlatforms: providers,
     };
 
     const launched = await fanOut(waveInput, f.deps);
 
-    const nativeClaude = launched.find(
-      (outcome) => outcome.slot === "claude[0]"
-    );
+    const nativeCodex = launched.find((outcome) => outcome.slot === "codex[0]");
 
-    assert.ok(nativeClaude?.state === "native");
+    assert.ok(nativeCodex?.state === "native");
     const waved = await fanOut(waveInput, f.deps);
     const substitute = waved.find((outcome) => outcome.slot === "agy[0]");
     assert.ok(substitute?.state === "native");
@@ -4318,17 +4259,17 @@ test("a failed-slot retry rewrites a base prompt modified by a native-only reser
       "native",
       "the cli failure mints the host native-only reserve"
     );
-    assert.ok(substitute.attempt.startsWith("codex[0]#"));
+    assert.ok(substitute.attempt.startsWith("codex[1]#"));
     assertWrappedNativePrompt(substitute);
     assert.equal(
       substitute.promptPath,
       path.join(dir, "prompts", "agy[0].md"),
       "the reserve mint wraps the logical slot's base prompt file"
     );
-    fs.writeFileSync(nativeClaude.replyPath, "native answer");
+    fs.writeFileSync(nativeCodex.replyPath, "native answer");
     const consumed = await fanOut(waveInput, f.deps);
     assert.equal(
-      consumed.find((outcome) => outcome.slot === "claude[0]")?.state,
+      consumed.find((outcome) => outcome.slot === "codex[0]")?.state,
       "done"
     );
     assert.equal(
@@ -4399,7 +4340,6 @@ test("interrupted fallback with ownership resumes for its owner", async () => {
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4421,7 +4361,6 @@ test("interrupted fallback with ownership resumes for its owner", async () => {
           prompt: "question",
           validate,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
           nativeFailures: [
             { attempt: pending.attempt, reason: "gone", reasonHash: "h1" },
           ],
@@ -4457,7 +4396,6 @@ test("interrupted fallback with ownership resumes for its owner", async () => {
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4489,7 +4427,6 @@ test("a saved cli fallback marker with a stale reply fails its native slot witho
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4519,7 +4456,6 @@ test("a saved cli fallback marker with a stale reply fails its native slot witho
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4556,7 +4492,6 @@ test("wave runs fallback cascades alongside cli targets", async () => {
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4572,7 +4507,6 @@ test("wave runs fallback cascades alongside cli targets", async () => {
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           { attempt: pending.attempt, reason: "gone", reasonHash: "h1" },
         ],
@@ -4619,7 +4553,6 @@ test("completed substitute does not release the reserve to a second target", asy
         slots: [slot("agy"), reserve],
         prompt: "question",
         validate,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -4641,7 +4574,6 @@ test("completed substitute does not release the reserve to a second target", asy
         slots: [slot("agy"), slot("codex"), reserve],
         prompt: "question",
         validate,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -4669,7 +4601,6 @@ test("completed substitute does not release the reserve to a second target", asy
     g.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
     const dir = path.join(g.session, "native-substitute-holds");
     const reserve = { ...slot("claude"), reserve: true };
-    const providers = ["claude"];
 
     const input = {
       dir,
@@ -4677,7 +4608,6 @@ test("completed substitute does not release the reserve to a second target", asy
       prompt: "question",
       validate,
       sessionRoot: g.session,
-      nativeFirstPlatforms: providers,
     } satisfies FanOutInput;
 
     const first = await fanOut(input, g.deps);
@@ -4707,7 +4637,6 @@ test("completed substitute does not release the reserve to a second target", asy
         prompt: "question",
         validate,
         sessionRoot: g.session,
-        nativeFirstPlatforms: providers,
       },
       g.deps
     );
@@ -4773,7 +4702,6 @@ test("interrupted cli fallback resumes without its report in the cli-only path",
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4812,7 +4740,6 @@ test("host change to a native-first logical slot runs the physical cli", async (
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4832,7 +4759,6 @@ test("host change to a native-first logical slot runs the physical cli", async (
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -4865,7 +4791,6 @@ test("host change to a native-first logical slot runs the physical cli", async (
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -4928,7 +4853,6 @@ test("consume keeps a host native-only reserve substitute pending", async () => 
       prompt: "question",
       validate,
       sessionRoot: f.session,
-      nativeFirstPlatforms: ["claude"],
     } satisfies FanOutInput;
 
     const waved = await fanOut(waveInput, f.deps);
@@ -4952,7 +4876,6 @@ test("consume keeps a host native-only reserve substitute pending", async () => 
       prompt: "question",
       validate,
       sessionRoot: f.session,
-      nativeFirstPlatforms: [],
     } satisfies FanOutInput;
 
     const outcomes = await fanOut(input, f.deps);
@@ -4992,7 +4915,6 @@ test("wave launches a newly native-first target that has no saved slot", async (
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5011,7 +4933,6 @@ test("wave launches a newly native-first target that has no saved slot", async (
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -5038,7 +4959,6 @@ test("wave launches a newly native-first target that has no saved slot", async (
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -5074,7 +4994,6 @@ test("launch replays every saved outcome when the host changes past a pending re
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5101,7 +5020,6 @@ test("launch replays every saved outcome when the host changes past a pending re
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
         nativeFailures: [
           {
             // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
@@ -5161,7 +5079,6 @@ test("launch replays every saved outcome when the host changes past a pending re
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -5218,7 +5135,6 @@ test("native responder keeps the launched model and effort when the roster chang
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5247,7 +5163,6 @@ test("native responder keeps the launched model and effort when the roster chang
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5265,7 +5180,6 @@ test("native responder keeps the launched model and effort when the roster chang
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5294,15 +5208,15 @@ test("cli wave mints a native descriptor for a host native-only reserve", async 
     const dir = path.join(f.session, "wave-native-only-reserve");
 
     const reserve = {
-      slot: "codex[0]",
+      slot: "codex[1]",
       platform: "codex",
-      index: 0,
+      index: 1,
       model: "good",
       reserve: true,
       native: true,
     };
 
-    const slots = [slot("claude"), slot("agy"), reserve];
+    const slots = [{ ...slot("codex"), native: true }, slot("agy"), reserve];
 
     const first = await fanOut(
       {
@@ -5311,13 +5225,12 @@ test("cli wave mints a native descriptor for a host native-only reserve", async 
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
 
     assert.equal(
-      first.find((outcome) => outcome.slot === "claude[0]")?.state,
+      first.find((outcome) => outcome.slot === "codex[0]")?.state,
       "native"
     );
 
@@ -5328,7 +5241,6 @@ test("cli wave mints a native descriptor for a host native-only reserve", async 
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5337,7 +5249,7 @@ test("cli wave mints a native descriptor for a host native-only reserve", async 
     assert.ok(substitute?.state === "native");
     assert.equal(substitute?.state, "native", JSON.stringify(waved));
     assert.equal(substitute.platform, "codex");
-    assert.ok(substitute.attempt.startsWith("codex[0]#"));
+    assert.ok(substitute.attempt.startsWith("codex[1]#"));
     assert.equal(
       f.launches.filter((launch) => launch.platform === "codex").length,
       0,
@@ -5391,7 +5303,6 @@ test("launch applies a matching failure report to a saved native-only attempt", 
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
         nativeFailures: [
           {
             attempt: "claude[0]#m1",
@@ -5442,7 +5353,6 @@ test("wave creates a newly eligible native-only target after a host and roster c
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5463,7 +5373,6 @@ test("wave creates a newly eligible native-only target after a host and roster c
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["codex"],
       },
       f.deps
     );
@@ -5487,7 +5396,6 @@ test("wave creates a newly eligible native-only target after a host and roster c
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["codex"],
       },
       f.deps
     );
@@ -5551,7 +5459,6 @@ test("consume keeps a wave-created native-only reserve pending on blocked and in
       prompt: "question",
       validate,
       sessionRoot: f.session,
-      nativeFirstPlatforms: ["claude"],
     } satisfies FanOutInput;
 
     fs.writeFileSync(replyPath, "BLOCKED: host cannot write");
@@ -5610,7 +5517,6 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5630,7 +5536,6 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
         nativeFailures: [
           {
             attempt: pending.attempt,
@@ -5709,7 +5614,6 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -5768,18 +5672,17 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
       native: false,
     };
 
-    // codex turns native-first with no saved slot while the agy substitute
+    // claude turns native-first with no saved slot while the agy substitute
     // carries a matching BLOCKED report.
     const failed: string[] = [];
 
     const waved = await fanOut(
       {
         dir,
-        slots: [slot("agy"), slot("codex"), reserve],
+        slots: [slot("agy"), slot("claude"), reserve],
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["codex"],
         nativeFailures: [
           {
             attempt: "claude[1]#m1",
@@ -5800,7 +5703,7 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
       0,
       "no cli launches before the new descriptors return"
     );
-    const fresh = waved.find((outcome) => outcome.slot === "codex[0]");
+    const fresh = waved.find((outcome) => outcome.slot === "claude[0]");
     assert.equal(fresh?.state, "native");
     assert.ok(
       !waved.some((outcome) => outcome.slot === "agy[0]"),
@@ -5825,11 +5728,10 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
     const resumed = await fanOut(
       {
         dir,
-        slots: [slot("agy"), slot("codex"), reserve],
+        slots: [slot("agy"), slot("claude"), reserve],
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["codex"],
       },
       f.deps
     );
@@ -5889,7 +5791,6 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
         nativeFailures: [
           {
             attempt: "codex[1]#m1",
@@ -5951,7 +5852,6 @@ test("off-host retries keep the failed outcome without launching the wrong reser
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -5981,7 +5881,6 @@ test("off-host retries keep the failed outcome without launching the wrong reser
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -6022,7 +5921,6 @@ test("off-host retries keep the failed outcome without launching the wrong reser
           prompt: "question",
           validate,
           sessionRoot: g.session,
-          nativeFirstPlatforms: [],
         },
         g.deps
       );
@@ -6040,7 +5938,6 @@ test("off-host retries keep the failed outcome without launching the wrong reser
           prompt: "question",
           validate,
           sessionRoot: g.session,
-          nativeFirstPlatforms: ["opencode"],
         },
         g.deps
       );
@@ -6104,7 +6001,6 @@ test("wave early return omits a saved fallback marker and resumes it next call",
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -6144,7 +6040,6 @@ test("wave early return omits a saved fallback marker and resumes it next call",
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -6180,7 +6075,6 @@ test("deferred fallback persists its marker before quarantining the reply", asyn
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -6218,7 +6112,6 @@ test("deferred fallback persists its marker before quarantining the reply", asyn
       prompt: "question",
       validate,
       sessionRoot: f.session,
-      nativeFirstPlatforms: ["agy"],
       nativeFailures: [
         {
           attempt: pending.attempt,
@@ -6265,7 +6158,6 @@ test("deferred fallback persists its marker before quarantining the reply", asyn
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -6326,7 +6218,6 @@ test("a launch with no launchable native falls through to the cli wave in the sa
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -6360,15 +6251,15 @@ test("a lowercase blocked report for a native-only reserve saves refusal without
     const dir = path.join(f.session, "wave-native-only-lowercase");
 
     const reserve = {
-      slot: "codex[0]",
+      slot: "codex[1]",
       platform: "codex",
-      index: 0,
+      index: 1,
       model: "good",
       reserve: true,
       native: true,
     };
 
-    const slots = [slot("claude"), slot("agy"), reserve];
+    const slots = [{ ...slot("codex"), native: true }, slot("agy"), reserve];
 
     const first = await fanOut(
       {
@@ -6377,13 +6268,12 @@ test("a lowercase blocked report for a native-only reserve saves refusal without
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
 
     assert.equal(
-      first.find((outcome) => outcome.slot === "claude[0]")?.state,
+      first.find((outcome) => outcome.slot === "codex[0]")?.state,
       "native"
     );
 
@@ -6394,14 +6284,13 @@ test("a lowercase blocked report for a native-only reserve saves refusal without
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
 
     const substitute = waved.find((outcome) => outcome.slot === "agy[0]");
     assert.ok(substitute?.state === "native");
-    assert.ok(substitute.attempt.startsWith("codex[0]#"));
+    assert.ok(substitute.attempt.startsWith("codex[1]#"));
 
     const reported = await fanOut(
       {
@@ -6410,7 +6299,6 @@ test("a lowercase blocked report for a native-only reserve saves refusal without
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           {
             attempt: substitute.attempt,
@@ -6484,7 +6372,6 @@ test("a launchable native returns before the cli wave when a saved orphan waits"
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -6609,7 +6496,6 @@ test("a last-pending retry carries saved blocked evidence into the reserve descr
           prompt: "question",
           validate,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -6673,7 +6559,6 @@ test("off-host native-only reserve stops routing in cli-only and wave paths", as
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -6714,7 +6599,6 @@ test("off-host native-only reserve stops routing in cli-only and wave paths", as
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -6731,7 +6615,6 @@ test("off-host native-only reserve stops routing in cli-only and wave paths", as
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -6798,7 +6681,6 @@ test("deferred ignores wait for reconciled orphans before reaching the callback"
       prompt: "question",
       validate,
       sessionRoot: f.session,
-      nativeFirstPlatforms: ["claude"],
       nativeFailures: [
         {
           attempt: "agy[0]#orphan1",
@@ -6979,7 +6861,6 @@ test("a launchable native returns first and defers unrelated orphans while forwa
       prompt: "question",
       validate,
       sessionRoot: f.session,
-      nativeFirstPlatforms: ["claude"],
       nativeFailures: [
         {
           attempt: "codex[0]#stale",
@@ -7053,8 +6934,6 @@ test("host voice launches native for every nativeSubagentsOnly value", async () 
       const slotDef =
         only === true ? slot("claude", "good", false, true) : slot("claude");
 
-      const nativeFirst = only === true ? [] : ["claude"];
-
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const outcomes = await fanOut(
         {
@@ -7063,7 +6942,6 @@ test("host voice launches native for every nativeSubagentsOnly value", async () 
           prompt: "question",
           validate,
           sessionRoot: f.session,
-          nativeFirstPlatforms: nativeFirst,
         },
         f.deps
       );
@@ -7096,7 +6974,6 @@ test("host native failure routes by reserve presence without host CLI", async ()
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -7111,7 +6988,6 @@ test("host native failure routes by reserve presence without host CLI", async ()
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           { attempt: pending.attempt, reason: "launch gone", reasonHash: "h1" },
         ],
@@ -7149,7 +7025,6 @@ test("host native failure routes by reserve presence without host CLI", async ()
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -7168,7 +7043,6 @@ test("host native failure routes by reserve presence without host CLI", async ()
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           {
             attempt: alonePending.attempt,
@@ -7212,7 +7086,6 @@ test("host native failure routes by reserve presence without host CLI", async ()
           prompt: "question",
           validate,
           sessionRoot: f.session,
-          nativeFirstPlatforms: [],
         },
         f.deps
       );
@@ -7236,7 +7109,6 @@ test("host native failure routes by reserve presence without host CLI", async ()
           prompt: "question",
           validate,
           sessionRoot: f.session,
-          nativeFirstPlatforms: [],
         },
         f.deps
       );
@@ -7265,7 +7137,6 @@ test("host native failure routes by reserve presence without host CLI", async ()
           prompt: "question",
           validate,
           sessionRoot: f.session,
-          nativeFirstPlatforms: [],
         },
         f.deps
       );
@@ -7283,7 +7154,6 @@ test("host native failure routes by reserve presence without host CLI", async ()
           prompt: "question",
           validate,
           sessionRoot: f.session,
-          nativeFirstPlatforms: [],
           nativeFailures: [
             {
               attempt: reportPending.attempt,
@@ -7342,7 +7212,6 @@ test("host native failure routes by reserve presence without host CLI", async ()
           prompt: "question",
           validate,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -7379,7 +7248,6 @@ test("host native failure routes by reserve presence without host CLI", async ()
           prompt: "question",
           validate,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -7394,7 +7262,6 @@ test("host native failure routes by reserve presence without host CLI", async ()
           prompt: "question",
           validate,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
           nativeFailures: [
             {
               attempt: pending.attempt,
@@ -7420,7 +7287,6 @@ test("host native failure routes by reserve presence without host CLI", async ()
           prompt: "question",
           validate,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -7459,7 +7325,6 @@ test("host native failure routes by reserve presence without host CLI", async ()
           prompt: "question",
           validate,
           sessionRoot: f.session,
-          nativeFirstPlatforms: [],
         },
         f.deps
       );
@@ -7481,7 +7346,6 @@ test("host native failure routes by reserve presence without host CLI", async ()
           prompt: "question",
           validate,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -7507,7 +7371,7 @@ test("off-host saved native attempt keeps CLI cascade", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "agy", model: null };
     const dir = path.join(f.session, "offhost-keeps-cli");
     const slots = [slot("agy")];
 
@@ -7518,7 +7382,6 @@ test("off-host saved native attempt keeps CLI cascade", async () => {
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -7536,7 +7399,6 @@ test("off-host saved native attempt keeps CLI cascade", async () => {
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
         nativeFailures: [
           { attempt: pending.attempt, reason: "launch gone", reasonHash: "h1" },
         ],
@@ -7694,7 +7556,6 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
           prompt: "question",
           validate,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["opencode"],
         },
         f.deps
       );
@@ -7742,7 +7603,6 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
           prompt: "question",
           validate,
           sessionRoot: f.session,
-          nativeFirstPlatforms: [],
         },
         f.deps
       );
@@ -9488,7 +9348,7 @@ const deadRound = async (
   name: string,
   slots: ReturnType<typeof slot>[],
   round: number,
-  extra: Partial<FanOutInput> = {}
+  { pinned = false, ...extra }: Partial<FanOutInput> & { pinned?: boolean } = {}
 ) =>
   await fanOut(
     {
@@ -9496,7 +9356,7 @@ const deadRound = async (
       slots,
       prompt: "question",
       validate,
-      round: { review: "code:a", round },
+      review: reviewLaunch(f, { round: { review: "code:a", round }, pinned }),
       ...extra,
     },
     f.deps
@@ -9956,7 +9816,7 @@ test("dead-CLI breaker is bypassed by pins, keeps a failing trip and closes on a
     await deadRound(f, "r1", slots, 1);
     await deadRound(f, "r2", slots, 2);
     f.launches.length = 0;
-    await deadRound(f, "r3", slots, 3, { pinsBypass: true });
+    await deadRound(f, "r3", slots, 3, { pinned: true });
 
     assert.deepEqual(launched(f, "codex"), ["a"]);
     assert.deepEqual(deadRows(f, "codex[0]"), [
@@ -9967,7 +9827,7 @@ test("dead-CLI breaker is bypassed by pins, keeps a failing trip and closes on a
 
     // A successful pinned launch closes the trip, so an unpinned round invokes the target again.
     f.script("codex", "a", "recovered answer");
-    await deadRound(f, "r4", slots, 4, { pinsBypass: true });
+    await deadRound(f, "r4", slots, 4, { pinned: true });
     f.launches.length = 0;
     await deadRound(f, "r5", slots, 5);
 
@@ -10041,19 +9901,17 @@ test("dead-CLI breaker leaves a native-first CLI fallback under the attempt-leve
     for (const round of [1, 2, 3]) {
       const dir = `native-${round}`;
 
-      const input = {
-        sessionRoot: f.session,
-        nativeFirstPlatforms: ["codex"],
-      };
+      f.deps.orchestrator = { platform: "codex", model: null };
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const first = await deadRound(f, dir, slots, round, input);
+      const first = await deadRound(f, dir, slots, round);
       const pending = first.find((outcome) => outcome.state === "native");
       assert.ok(pending?.state === "native");
 
+      f.deps.orchestrator = { platform: "opencode", model: null };
+
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const second = await deadRound(f, dir, slots, round, {
-        ...input,
         nativeFailures: [
           { attempt: pending.attempt, reason: "gone", reasonHash: "h1" },
         ],
@@ -10130,7 +9988,6 @@ test("mixed native and cli recovery replays a saved failure once across repeated
       prompt: "question",
       validate,
       sessionRoot: f.session,
-      nativeFirstPlatforms: ["claude"],
     };
 
     const first = await fanOut(input, f.deps);
@@ -10172,7 +10029,6 @@ test("a replay marker write fault surfaces instead of granting the replay claim"
       prompt: "question",
       validate,
       sessionRoot: f.session,
-      nativeFirstPlatforms: ["claude"],
     };
 
     const first = await fanOut(input, f.deps);
@@ -10228,7 +10084,7 @@ test("stableBriefPath is set only on a fresh launch of a fan-out with a spill di
           slots: [slot("claude")],
           prompt: "question",
           validate,
-          spillDir,
+          review: reviewLaunch(f, { spillDir }),
         },
         f.deps
       );
@@ -10296,7 +10152,7 @@ test("stableBriefPath is set only on a fresh launch of a fan-out with a spill di
           slots: [slot("claude")],
           prompt: "question",
           validate: finalReportOnly,
-          spillDir: path.join(f.session, "spill"),
+          review: reviewLaunch(f),
         },
         f.deps
       );
@@ -10360,7 +10216,7 @@ test("stableBriefPath is set only on a fresh launch of a fan-out with a spill di
           slots: [slot("opencode")],
           prompt: "question",
           validate,
-          spillDir: path.join(f.session, "spill"),
+          review: reviewLaunch(f),
         },
         f.deps
       );
@@ -10403,7 +10259,6 @@ const mixedNativeOnlyRound = (
     prompt: "question",
     validate,
     sessionRoot: f.session,
-    nativeFirstPlatforms: [],
   } satisfies FanOutInput;
 
   return { dir, input };
@@ -10479,7 +10334,6 @@ test("unmixed native-only and CLI rounds keep their path", async () => {
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -10497,7 +10351,6 @@ test("unmixed native-only and CLI rounds keep their path", async () => {
         prompt: "question",
         validate,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -10646,7 +10499,6 @@ test("a native-only-only round with a saved orphan still retries a reported fail
       prompt: "question",
       validate,
       sessionRoot: f.session,
-      nativeFirstPlatforms: [],
     } satisfies FanOutInput;
 
     const started = await fanOutComplete(input, f.deps);
@@ -11273,7 +11125,6 @@ test("a JSON blocked reply from a host native-only slot leaves the round", async
           prompt: "question",
           validate: check,
           sessionRoot: f.session,
-          nativeFirstPlatforms: [],
         } satisfies FanOutInput;
 
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state

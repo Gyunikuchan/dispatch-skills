@@ -10,9 +10,9 @@ import type {
   RunOutcome,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { fanOut } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
-import { wrapUpsOf } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
-import type { FanOutInput } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { wrapUpsOf } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
+import type { FanOutInput } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
+import { reviewLaunch, sessionFixture } from "./helpers/session.ts";
 
 const POLICY = {
   floorMs: 100,
@@ -100,7 +100,7 @@ const harness = () => {
     prompt: "question",
     validate: (text) => ({ ok: true, text }),
     sessionRoot: f.session,
-    wrapUp: POLICY,
+    review: reviewLaunch(f, { wrapUp: POLICY }),
     ...extra,
   });
 
@@ -275,8 +275,11 @@ test("without a policy no launch carries a wrap-up signal", async () => {
   const h = harness();
 
   try {
-    const { wrapUp: _, ...input } = h.input([slot("codex")]);
-    const run = fanOut(input, h.f.deps);
+    const run = fanOut(
+      h.input([slot("codex")], { review: reviewLaunch(h.f) }),
+      h.f.deps
+    );
+
     await settle();
     assert.equal(h.call("codex").soft, undefined);
     await h.call("codex").finish(OK);
@@ -291,10 +294,7 @@ test("an attempt that fails after its early wrap-up is not counted by the round 
     const h = harness();
 
     try {
-      const run = fanOut(
-        h.input([slot("codex")], { round: { review: "code", round: 1 } }),
-        h.f.deps
-      );
+      const run = fanOut(h.input([slot("codex")]), h.f.deps);
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential fixture steps
       await settle();
@@ -323,14 +323,15 @@ test("a native slot's CLI fallback that fails after its early wrap-up is not cou
     const h = harness();
 
     try {
-      const input = h.input([slot("codex")], {
-        nativeFirstPlatforms: ["codex"],
-      });
+      h.f.deps.orchestrator = { platform: "codex", model: null };
+      const input = h.input([slot("codex")]);
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential fixture steps
       const [pending] = await fanOut(input, h.f.deps);
       assert.ok(pending?.state === "native");
       assert.ok(fs.existsSync(pending.promptPath));
+
+      h.f.deps.orchestrator = { platform: "opencode", model: null };
 
       const run = fanOut(
         {

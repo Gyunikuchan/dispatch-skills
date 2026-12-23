@@ -36,7 +36,7 @@ import type {
   RoundCause,
   StepBack,
 } from "./domain/types.ts";
-import type { SlotOutcome } from "./fanout.ts";
+import type { SlotOutcome } from "./fanout/store.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { CEILING_GRANTS, latestEscalations, rowsOf } from "./records.ts";

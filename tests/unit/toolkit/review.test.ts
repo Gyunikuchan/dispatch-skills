@@ -4,11 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { mock, test } from "node:test";
 
+import { writeJsonAtomic } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { appendCleanupCheckpoint } from "../../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { atomic } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
 import {
   appendRecords,
   foldLedger,
@@ -148,7 +148,7 @@ test("review rename retry: fan-out atomic write persists its value", async () =>
   const locks = failFirstRoundRenames(dir);
 
   try {
-    atomic(file, { cliWaveDone: true });
+    writeJsonAtomic(file, { cliWaveDone: true });
     assert.deepEqual(f.read(1, "fanout.json"), { cliWaveDone: true });
     assert.equal(locks.attempts.get(file), 2);
   } finally {

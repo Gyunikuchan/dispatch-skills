@@ -21,7 +21,7 @@ import {
   isSeverity,
   refutedRating,
 } from "./domain/severity.ts";
-import { slotFile } from "./fanout/state.ts";
+import { slotFile } from "./fanout/store.ts";
 import { integrationRecord, openingBases } from "./integration-state.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";

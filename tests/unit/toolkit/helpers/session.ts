@@ -26,6 +26,7 @@ import type {
   RunOutcome,
 } from "../../../../skills/dispatch/scripts/platforms/types.ts";
 import { cliHealth } from "../../../../skills/dispatch/scripts/toolkit/cli-health.ts";
+import type { ReviewLaunch } from "../../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import type {
   CliDeps,
   Phases,
@@ -48,6 +49,18 @@ export const coolQuota = (
     quotaStore(f.session, readManifest(f.session).repositoryRoot)
   ).quotaFailed(key, f.deps.clock());
 };
+
+/** The review group of a fan-out call: round 1 of `code`, unpinned, with no session to resume. */
+export const reviewLaunch = (
+  f: { session: string },
+  extra: Partial<ReviewLaunch> = {}
+): ReviewLaunch => ({
+  round: { review: "code", round: 1 },
+  spillDir: path.join(f.session, "spill"),
+  pinned: false,
+  priorSessions: {},
+  ...extra,
+});
 
 const CAPTURE_PREFIX = ".state/diagnostics/";
 

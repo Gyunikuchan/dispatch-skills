@@ -4,8 +4,9 @@ import path from "node:path";
 
 import { errorMessage, nodeErrorCode, strictlyWithin } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
+import { writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
-import { atomic, readFanoutState } from "./fanout/state.ts";
+import { readFanoutState } from "./fanout/store.ts";
 import { git, splitPaths } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { foldLedger } from "./ledger.ts";
@@ -564,7 +565,7 @@ export const writeCheckoutReport = (
   checkout: CheckoutReport
 ) => {
   fs.mkdirSync(reviewGenerationDirectory(dir, generation), { recursive: true });
-  atomic(checkoutReportAttemptFor(dir, generation), checkout);
+  writeJsonAtomic(checkoutReportAttemptFor(dir, generation), checkout);
 };
 
 // Durable per-generation evidence that a native voice launched, covering
@@ -632,9 +633,9 @@ export const writeBaselineIfMissing = async (
 
   try {
     const baseline = await captureCheckouts(deps, dirs, sessionDir);
-    atomic(file, baseline);
+    writeJsonAtomic(file, baseline);
   } catch (error) {
-    atomic(file, {
+    writeJsonAtomic(file, {
       state: "unavailable",
       reason: errorMessage(error),
     });
@@ -787,7 +788,7 @@ export const carryCheckoutBaseline = (
           // required capture, so the next generation carries an
           // unavailable marker instead of a fresh capture.
           if (generationLaunchedNative(dir, previousGeneration)) {
-            atomic(nextBaseline, {
+            writeJsonAtomic(nextBaseline, {
               state: "unavailable",
               reason: `checkout baseline missing after native launch in generation ${
                 previousGeneration
@@ -795,7 +796,7 @@ export const carryCheckoutBaseline = (
             });
           }
         } else {
-          atomic(nextBaseline, {
+          writeJsonAtomic(nextBaseline, {
             state: "unavailable",
             reason: `baseline carry-over failed: ${errorMessage(error)}`,
           });
@@ -805,9 +806,9 @@ export const carryCheckoutBaseline = (
       if (previousRaw !== undefined) {
         try {
           const carried: unknown = JSON.parse(previousRaw);
-          atomic(nextBaseline, carried);
+          writeJsonAtomic(nextBaseline, carried);
         } catch (error) {
-          atomic(nextBaseline, {
+          writeJsonAtomic(nextBaseline, {
             state: "unavailable",
             reason: `baseline carry-over failed: ${errorMessage(error)}`,
           });
@@ -821,7 +822,7 @@ export const carryCheckoutBaseline = (
       });
 
       if (!fs.existsSync(nextBaseline)) {
-        atomic(nextBaseline, {
+        writeJsonAtomic(nextBaseline, {
           state: "unavailable",
           reason: `baseline carry-over failed: ${errorMessage(error)}`,
         });

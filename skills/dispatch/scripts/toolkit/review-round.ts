@@ -7,6 +7,7 @@ import {
   readTextIfPresent,
   renameRetrying,
   writeAtomic,
+  writeJsonAtomic,
 } from "../lib/node-fs-ext.ts";
 import { lastSeq } from "../lib/session-db.ts";
 import type { Manifest } from "../lib/session.ts";
@@ -41,19 +42,20 @@ import {
   SEVERITIES,
 } from "./domain/severity.ts";
 import type { Finding, ReviewKind } from "./domain/types.ts";
+import { fanOutComplete } from "./fanout.ts";
 import {
-  cliWaveState,
-  fanOutComplete,
   nativePendingNote,
   fallbackNote,
+  underfillNote,
+} from "./fanout/launch.ts";
+import type { Overrides } from "./fanout/launch.ts";
+import {
+  cliWaveState,
   fallbacksOf,
   wrapUpsOf,
   nativeSummaryItems,
-  underfillNote,
-} from "./fanout.ts";
-import type { Overrides, SlotOutcome, Validation } from "./fanout.ts";
-import { atomic } from "./fanout/state.ts";
-import type { PriorSession } from "./fanout/state.ts";
+} from "./fanout/store.ts";
+import type { SlotOutcome, Validation, PriorSession } from "./fanout/store.ts";
 import {
   admission,
   finalizeRound,
@@ -270,7 +272,7 @@ interface ReviewRoundEnv {
   level: Level;
   review: string;
   cap: number;
-  roster: Roster & { nativeFirstPlatforms: readonly string[] };
+  roster: Roster;
   pins: Pins | null;
   overrides: Overrides;
   /** The one platform that may take `overrides.model`; absent without `--model`. */
@@ -1120,7 +1122,7 @@ const startGeneration = async (
     await saveDiffPacket(view, generation, captured, patch);
   }
 
-  atomic(roundFile, value);
+  writeJsonAtomic(roundFile, value);
   view.env.cache.invalidate();
 
   return value;
@@ -1444,7 +1446,6 @@ const fanOutRound = async (
     kind,
     review,
     pins,
-    roster,
     directory,
     target,
     requested,
@@ -1644,13 +1645,14 @@ const fanOutRound = async (
       validate,
       cwd: current.cwd,
       sessionRoot: session,
-      spillDir,
-      round: { review, round: round.round },
-      pinsBypass: Boolean(pins),
-      priorSessions,
-      ...(wrapUp && { wrapUp }),
+      review: {
+        round: { review, round: round.round },
+        spillDir,
+        pinned: Boolean(pins),
+        priorSessions,
+        ...(wrapUp && { wrapUp }),
+      },
       onFailed,
-      nativeFirstPlatforms: roster.nativeFirstPlatforms,
       nativeFailures,
       onIgnoredReport: (attempt) => {
         ignoredFailureReports.push(attempt);
@@ -1920,7 +1922,7 @@ const settleRound = async (
   // the per-generation checkout report, so one per-report decision closes
   // both copies.
   markUnits(view, round, pending);
-  atomic(pendingFile, { ...pending, asOfSeq: checkout.asOfSeq });
+  writeJsonAtomic(pendingFile, { ...pending, asOfSeq: checkout.asOfSeq });
   await deps.hook?.("review:after-pending");
   view.env.cache.invalidate();
 
@@ -1941,7 +1943,7 @@ const publishRound = async (
 
   if (pending.units === undefined || pending.units === null) {
     markUnits(view, round, pending);
-    atomic(pendingFile, pending);
+    writeJsonAtomic(pendingFile, pending);
   }
 
   if (round.rulingSnapshot !== rulingSnapshot(view)) {
@@ -1995,7 +1997,7 @@ const publishRound = async (
   );
 
   if (rulingsFile !== undefined) {
-    atomic(path.join(session, rulingsFile), rulings);
+    writeJsonAtomic(path.join(session, rulingsFile), rulings);
   }
 
   renameRetrying(pendingFile, reviewFindingsFile(dir));

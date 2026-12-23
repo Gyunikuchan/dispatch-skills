@@ -1,14 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import { quotaStore } from "../lib/quota-store.ts";
 import { readManifest } from "../lib/session.ts";
 import { deadCliBreakerOpen } from "../policy/quota.ts";
 import { cliHealth } from "./cli-health.ts";
 import { roundApplies } from "./confirmations.ts";
 import { coverageIdPrefix } from "./domain/ids.ts";
-import type { SlotOutcome } from "./fanout.ts";
-import { atomic, slotFile } from "./fanout/state.ts";
+import type { SlotOutcome } from "./fanout/store.ts";
+import { slotFile } from "./fanout/store.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { coverageDecision, rowsOf } from "./records.ts";
@@ -71,7 +72,7 @@ interface Tracked {
 /** Appends one failed attempt; call it before the failed slot file, since coverage state reads a failed slot file without an entry as unreadable. */
 export const appendAttempt = (generationDir: string, attempt: Attempt) => {
   const file = reviewAttemptsFile(generationDir);
-  atomic(file, [...(readStoredJson<Attempt[]>(file) ?? []), attempt]);
+  writeJsonAtomic(file, [...(readStoredJson<Attempt[]>(file) ?? []), attempt]);
 };
 
 export const coverageState = (session: string, fold: Fold, review: string) => {

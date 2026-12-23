@@ -46,7 +46,7 @@ import type {
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { fanOut } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
-import type { SlotOutcome } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
+import type { SlotOutcome } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import {
   finalizeRound,
   roundCause,
@@ -2521,7 +2521,7 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
       assert.equal(
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
         await main(
-          ["delegate", "run", "--session", f.session, "--host", "claude"],
+          ["delegate", "run", "--session", f.session, "--host", "opencode"],
           f.deps
         ),
         0

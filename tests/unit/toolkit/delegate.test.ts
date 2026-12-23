@@ -8,7 +8,7 @@ import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import type { ReasoningEntry } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { delegateStateKey } from "../../../skills/dispatch/scripts/toolkit/delegate.ts";
-import { hasCliSlot } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
+import { assertHostNotSandboxed } from "../../../skills/dispatch/scripts/toolkit/fanout/launch.ts";
 import {
   appendRecords,
   foldLedger,
@@ -1309,6 +1309,14 @@ test("delegate run honors pins for all, count, and platform selection and reject
   }
 });
 
+const slotOn = (platform: string, reserve: boolean) => ({
+  slot: `${platform}[0]`,
+  platform,
+  index: 0,
+  reserve,
+  native: false,
+});
+
 test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () => {
   const cases: { name: string; run: () => Promise<void> }[] = [
     {
@@ -1386,52 +1394,31 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
 
           assert.equal(withNativeFailed.exit, 4);
           assert.equal(withNativeFailed.output.reason, "host-sandboxed");
+
+          const launch = (...reserves: string[]) => {
+            assertHostNotSandboxed(
+              f2.deps,
+              {
+                rounds: 1,
+                targets: [slotOn("claude", false)],
+                reserves: reserves.map((platform) => slotOn(platform, true)),
+              },
+              false
+            );
+          };
+
+          launch();
+          assert.throws(
+            () => {
+              launch("codex");
+            },
+            { reason: "host-sandboxed" }
+          );
+          // Only the first reserve can run, so a later CLI reserve refuses nothing.
+          launch("claude", "codex");
         } finally {
           f2.cleanup();
         }
-
-        assert.equal(
-          hasCliSlot({
-            rounds: 1,
-            targets: [
-              {
-                slot: "claude[0]",
-                platform: "claude",
-                index: 0,
-                reserve: false,
-                native: true,
-              },
-            ],
-            reserves: [
-              {
-                slot: "codex[0]",
-                platform: "codex",
-                index: 0,
-                reserve: true,
-                native: false,
-              },
-            ],
-            nativeFirstPlatforms: ["claude"],
-          }),
-          true
-        );
-        assert.equal(
-          hasCliSlot({
-            rounds: 1,
-            targets: [
-              {
-                slot: "claude[0]",
-                platform: "claude",
-                index: 0,
-                reserve: false,
-                native: false,
-              },
-            ],
-            reserves: [],
-            nativeFirstPlatforms: ["claude"],
-          }),
-          false
-        );
       },
     },
   ];

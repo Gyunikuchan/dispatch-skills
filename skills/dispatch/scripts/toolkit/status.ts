@@ -41,13 +41,13 @@ import {
   skipsCheckEvidence,
 } from "./evidence.ts";
 import type { CriterionStatus, CurrentTree } from "./evidence.ts";
-import { parsePinsFlag } from "./fanout.ts";
+import { parsePinsFlag } from "./fanout/launch.ts";
 import {
   parseAttemptId,
   readFanoutState,
   REPLIES_DIR,
   replyName,
-} from "./fanout/state.ts";
+} from "./fanout/store.ts";
 import {
   admission,
   contentReports,

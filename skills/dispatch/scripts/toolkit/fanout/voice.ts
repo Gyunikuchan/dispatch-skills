@@ -8,6 +8,7 @@ import {
 import type { FailureClass } from "../../lib/failure-class.ts";
 import { errorMessage, nodeErrorCode } from "../../lib/fs-ext.ts";
 import { isRecord } from "../../lib/json.ts";
+import { writeJsonAtomic } from "../../lib/node-fs-ext.ts";
 import { isPlatformId } from "../../lib/platform-registry.ts";
 import { validSessionId } from "../../lib/session.ts";
 import type { DiagnosticUsage } from "../../lib/usage/rows.ts";
@@ -31,7 +32,7 @@ import type { cliHealth } from "../cli-health.ts";
 import { failureReasonDisplay } from "../domain/blocker.ts";
 import type { CliDeps } from "../handler.ts";
 import { present } from "../narrow.ts";
-import { atomic, mergeBlocked } from "./state.ts";
+import { mergeBlocked } from "./store.ts";
 import type {
   BlockedAttempt,
   Emit,
@@ -40,8 +41,8 @@ import type {
   Validation,
   VoiceFailure,
   slotFiles,
-  wrapUpCoordinator,
-} from "./state.ts";
+} from "./store.ts";
+import type { wrapUpCoordinator } from "./wrap-up.ts";
 
 type WrapUpSlot = ReturnType<ReturnType<typeof wrapUpCoordinator>>;
 
@@ -137,16 +138,7 @@ const reportResumePrompt = (reason: string) =>
   `Your previous answer did not include a valid final report. Reply with only the final JSON report in the required format (a JSON object with "status" and "findings", plus "confirmations" with requestId (the assigned Request ID), decision and rationale for every assigned confirmation request), or {"status":"BLOCKED","reason":"<what you could not read, and why>"} if you cannot read the target or the governing spec. Do not repeat the review. Validation failure: ${reason.replaceAll(/\s*[\r\n]+\s*/gu, " ")}`;
 
 export const cliVoice = (
-  input: Pick<
-    FanOutInput,
-    | "dir"
-    | "sessionRoot"
-    | "spillDir"
-    | "validate"
-    | "round"
-    | "pinsBypass"
-    | "priorSessions"
-  >,
+  input: Pick<FanOutInput, "dir" | "review" | "sessionRoot" | "validate">,
   deps: Pick<CliDeps, "clock" | "modes" | "delegate">,
   ports: {
     cwd: string;
@@ -243,7 +235,7 @@ export const cliVoice = (
     };
 
     // Review rounds trade the attempt-level breaker for one round-level record per physical slot, kept apart from a reserve substitute; a native slot's CLI fallback stays outside it.
-    const round = nativeFallback ? undefined : input.round;
+    const round = nativeFallback ? undefined : input.review?.round;
     const deadKey = { platform, slot: physical.slot };
     // Every attempted (model, mode) ended dead so far; undefined once a resumed voice lacks the earlier classes.
     let allDead: boolean | undefined = true;
@@ -281,7 +273,7 @@ export const cliVoice = (
 
     if (
       round !== undefined &&
-      input.pinsBypass !== true &&
+      input.review?.pinned !== true &&
       deadCliBreakerOpen(deadRounds, round)
     ) {
       return unlaunched(
@@ -493,7 +485,7 @@ export const cliVoice = (
       }
     }
 
-    const prior = input.priorSessions?.[logicalSlot];
+    const prior = input.review?.priorSessions[logicalSlot];
 
     // A state file means this generation already launched the voice, so it never seeds twice.
     if (
@@ -548,7 +540,7 @@ export const cliVoice = (
       }
 
       try {
-        atomic(statePath, {
+        writeJsonAtomic(statePath, {
           physicalSlot: physical.slot,
           platform,
           model,
@@ -765,12 +757,12 @@ export const cliVoice = (
                 logPath,
                 briefPath: `${logPath}.spill.md`,
                 // Fresh launches only: a resume keeps its per-attempt spill file.
-                ...(input.spillDir !== undefined &&
+                ...(input.review &&
                   !crossRun &&
                   pending === "stall" &&
                   resumeSessionId === null && {
                     stableBriefPath: path.join(
-                      input.spillDir,
+                      input.review.spillDir,
                       `brief-${logicalSlot.replaceAll(/[^A-Za-z0-9._-]/gu, "-")}.md`
                     ),
                   }),

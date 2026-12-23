@@ -33,8 +33,8 @@ import type {
   Severity,
   StepBack,
 } from "./domain/types.ts";
-import { slotFile, SLOTS_DIR } from "./fanout/state.ts";
-import type { FanoutState, PriorSession, SlotOutcome } from "./fanout/state.ts";
+import { slotFile, SLOTS_DIR } from "./fanout/store.ts";
+import type { FanoutState, PriorSession, SlotOutcome } from "./fanout/store.ts";
 import { ToolError } from "./output.ts";
 import type { Hashes, LedgerRecord } from "./records.ts";
 
