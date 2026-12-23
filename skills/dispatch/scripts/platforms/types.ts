@@ -315,13 +315,16 @@ export interface PlatformSpec {
   silentUntilExit?: true;
   /** Checks and reserves what the launch needs before `deadline` (epoch ms). */
   prepare?: (req: LaunchRequest, deadline: number) => Promise<Prelaunch>;
-  /** Resolves the effective request from the CLI's native config before launch; a rejection carries a `launchErrorClass` code. */
+  /** Resolves the effective request from the CLI's native config before launch, and adds what it ran to `steps`. */
   resolveLaunch?: (
     binary: string,
     req: DelegateRequest,
     env: Readonly<Record<string, string | undefined>>,
     steps?: LifecycleStep[]
-  ) => Promise<DelegateRequest>;
+  ) => Promise<
+    | { kind: "launch"; request: DelegateRequest }
+    | Extract<Prelaunch, { kind: "fail" }>
+  >;
 }
 
 /** One platform's spec: `sandbox` is required when the registry row sets `sandbox: true`, and absent otherwise. */

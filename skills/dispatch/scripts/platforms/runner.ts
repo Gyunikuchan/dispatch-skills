@@ -90,6 +90,13 @@ interface Ended {
   report: StdoutReport;
 }
 
+/** The row's lifecycle steps; preflight ran once for the whole call, so only the first row that this call launches takes it. */
+const lifecycleOf = (track: Attempts, steps: readonly LifecycleStep[] = []) => {
+  const lifecycleSteps = [...track.preflight.splice(0), ...steps];
+
+  return lifecycleSteps.length > 0 && { lifecycleSteps };
+};
+
 /* oxlint-disable eslint/complexity -- attempt loop enumerates every prepare, launch, resume, and coverage branch; refactor deferred. */
 const runAttempts = async (
   spec: PlatformSpec,
@@ -119,7 +126,7 @@ const runAttempts = async (
       mode,
       launched: false,
       outcome: outcome.cls,
-      ...(steps !== undefined && steps.length > 0 && { lifecycleSteps: steps }),
+      ...lifecycleOf(track, steps),
     });
 
     return { outcome, result: null, attempts, briefFile, invocations };
@@ -154,9 +161,7 @@ const runAttempts = async (
 
   const scope = {
     ...session,
-    ...(!(ports.workspaceRoot === undefined) && {
-      workspaceRoot: ports.workspaceRoot,
-    }),
+    workspaceRoot: req.cwd,
   };
 
   // The deadline follows the body so the body stays a stable prefix across launches.
@@ -695,7 +700,7 @@ const runAttempts = async (
       outcome: outcome.status === "ok" ? "ok" : outcome.cls,
       baseline,
       ...launchMarks,
-      ...(steps !== undefined && steps.length > 0 && { lifecycleSteps: steps }),
+      ...lifecycleOf(track, steps),
       ...(usage && { usage }),
       ...(read && {
         responses: read.responses ?? [
@@ -957,7 +962,6 @@ export interface RunnerPorts {
   /** Resolved executable for the mode (discovery). */
   binary: string;
   nonce: () => string;
-  workspaceRoot?: string;
 }
 
 interface WrapUpPort {
@@ -1165,10 +1169,12 @@ export const runDelegate = async (
   spec: PlatformSpec,
   req: DelegateRequest,
   mode: ModeId,
-  ports: RunnerPorts
+  ports: RunnerPorts,
+  preflight: LifecycleStep[] = []
 ) => {
   const track: Attempts = {
     invocations: [],
+    preflight,
     model: req.model,
     effort: req.effort,
   };
@@ -1190,6 +1196,7 @@ export const runDelegate = async (
       mode,
       launched: false,
       outcome: "launch-failed",
+      ...lifecycleOf(track),
     });
 
     if (error !== null && typeof error === "object") {
@@ -1206,6 +1213,8 @@ export const runDelegate = async (
 interface Attempts {
   /** `invocations` holds one record per launch attempt, including the effort retry and attempts that never launched. */
   invocations: Invocation[];
+  /** Steps that ran before the first launch and that no row holds yet. */
+  preflight: LifecycleStep[];
   model: string | null;
   effort: string | null;
 }

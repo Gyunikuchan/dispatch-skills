@@ -12,6 +12,7 @@ import { addCounters } from "../lib/usage/rows.ts";
 import type { Counters } from "../lib/usage/rows.ts";
 import {
   effectiveOpencodeLaunch,
+  launchErrorClass,
   readNativeOpencodeConfig,
   nodePreparePorts,
   STANDALONE_UPGRADE,
@@ -422,11 +423,30 @@ export const opencode: SpecOf<"opencode"> = {
   id: "opencode",
   invocationAttribution: { measured: "prefer-measured" },
   confirmTeardown: true,
-  resolveLaunch: async (binary, req, env, steps) =>
-    effectiveOpencodeLaunch(
-      req,
-      await readNativeOpencodeConfig(binary, req, env, req.timeoutMs, steps)
-    ),
+  async resolveLaunch(binary, req, env, steps) {
+    try {
+      const sources = await readNativeOpencodeConfig(
+        binary,
+        req,
+        env,
+        req.timeoutMs,
+        steps
+      );
+
+      return {
+        kind: "launch",
+        request: effectiveOpencodeLaunch(req, sources),
+      };
+    } catch (error) {
+      return {
+        kind: "fail",
+        outcome: failOutcome(
+          launchErrorClass(error) ?? "config",
+          String(error)
+        ),
+      };
+    }
+  },
   stepEvent(line) {
     try {
       const type = row(JSON.parse(line))?.["type"];

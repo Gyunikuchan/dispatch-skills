@@ -14,27 +14,18 @@ import { nodeHostUsageFs } from "../lib/usage/index.ts";
 import { MAX_TOTAL_BYTES } from "../lib/usage/read.ts";
 import { createNodeDiscovery } from "../platforms/discovery.ts";
 import { SPECS } from "../platforms/index.ts";
+import { launchDelegate } from "../platforms/launch.ts";
 import {
   nodeClock,
   nodeProcess,
   nodeRunnerFs,
 } from "../platforms/node-process.ts";
-import { launchErrorClass } from "../platforms/opencode-runtime.ts";
 import { nodeProbeSpawn } from "../platforms/probe.ts";
-import { runDelegate, sandboxBlocked } from "../platforms/runner.ts";
-import type { LifecycleStep, RunResult } from "../platforms/types.ts";
+import { sandboxBlocked } from "../platforms/runner.ts";
 import type { CliDeps } from "./handler.ts";
 import { present } from "./narrow.ts";
 
 const clock = () => Date.now();
-
-const carriesInvocations = (
-  error: unknown
-): error is Pick<RunResult, "invocations"> =>
-  typeof error === "object" &&
-  error !== null &&
-  "invocations" in error &&
-  Array.isArray(error.invocations);
 
 export const nodeDeps = (): CliDeps => {
   const osEnv = currentOs();
@@ -44,8 +35,6 @@ export const nodeDeps = (): CliDeps => {
     SPECS[platform].modes
       .filter((mode) => discovery.resolve(platform, mode.id).status === "path")
       .map((mode) => mode.id);
-
-  const runnerFs = nodeRunnerFs;
 
   return {
     probe: {
@@ -68,122 +57,22 @@ export const nodeDeps = (): CliDeps => {
         !sandboxBlocked(spec, true, osEnv),
       ])
     ),
-    async delegate(platform, request, mode) {
-      // Preflight steps belong to this call's first invocation only, never to a later retry or reserve call.
-      const steps: LifecycleStep[] = [];
-      let attached = false;
-
-      // A continued call's recovered row records an earlier process's launch, so the steps wait for this call's own row.
-      const attach = (rows: RunResult["invocations"]) => {
-        const first = rows.find(
-          (row) =>
-            request.openLaunch === undefined ||
-            row.startMs !== request.openLaunch.startMs
-        );
-
-        if (!attached && first) {
-          attached = true;
-
-          if (steps.length) {
-            first.lifecycleSteps = [...steps, ...(first.lifecycleSteps ?? [])];
-          }
-        }
-
-        return rows;
-      };
-
-      const notify = (row: RunResult["invocations"][number]) => {
-        attach([row]);
-
-        try {
-          request.onInvocation?.(row);
-        } catch {
-          void 0;
-          // An observer failure must not change the delegate outcome.
-        }
-      };
-
-      const failedLaunch = (
-        cls: "not-found" | "config" | "timeout",
-        detail: string
-      ): RunResult => {
-        const row: RunResult["invocations"][number] = {
-          platform,
-          model: request.model,
-          mode,
-          effort: request.effort,
-          launched: false,
-          outcome: cls,
-        };
-
-        notify(row);
-
-        return { outcome: { status: "fail", cls, detail }, invocations: [row] };
-      };
-
-      const binary = discovery.resolve(platform, mode).path;
-
-      if (typeof binary !== "string" || binary === "") {
-        return failedLaunch("not-found", `${platform}: missing ${mode}`);
-      }
-
-      const deadline = Date.now() + request.timeoutMs;
-      let resolved = request;
-
-      const spec = SPECS[platform];
-
-      // A blocked sandbox skips introspection so the runner gate refuses before any process starts.
-      if (
-        spec.resolveLaunch !== undefined &&
-        !sandboxBlocked(spec, request.sandbox, osEnv)
-      ) {
-        try {
-          resolved = await spec.resolveLaunch(
-            binary,
-            request,
-            process.env,
-            request.collectLifecycle === true ? steps : undefined
-          );
-        } catch (error) {
-          return failedLaunch(
-            launchErrorClass(error) ?? "config",
-            String(error)
-          );
-        }
-      }
-
-      resolved = {
-        ...resolved,
-        timeoutMs: Math.max(1, deadline - Date.now()),
-        ...(request.onInvocation && { onInvocation: notify }),
-      };
-
-      try {
-        const run = await runDelegate(spec, resolved, mode, {
-          process: nodeProcess,
-          fs: runnerFs,
-          env: process.env,
-          osEnv,
-          binary,
-          nonce: crypto.randomUUID,
-          workspaceRoot: request.cwd,
-          clock: nodeClock,
-          readSession: (query) =>
-            readDelegateSession({
-              ...query,
-              fs: nodeHostUsageFs,
-              budget: { remaining: MAX_TOTAL_BYTES },
-            }),
-        });
-
-        attach(run.invocations);
-
-        return run;
-      } catch (error) {
-        attach(carriesInvocations(error) ? error.invocations : []);
-        throw error;
-      }
-    },
+    delegate: async (platform, request, mode) =>
+      await launchDelegate(SPECS[platform], request, mode, {
+        process: nodeProcess,
+        fs: nodeRunnerFs,
+        env: process.env,
+        osEnv,
+        binary: discovery.resolve(platform, mode).path,
+        nonce: crypto.randomUUID,
+        clock: nodeClock,
+        readSession: (query) =>
+          readDelegateSession({
+            ...query,
+            fs: nodeHostUsageFs,
+            budget: { remaining: MAX_TOTAL_BYTES },
+          }),
+      }),
     run: async (argv, options) =>
       // oxlint-disable-next-line promise/avoid-new -- the executor bridges child-process events to promise settlement; no promise API covers it.
       await new Promise((resolve, reject) => {
