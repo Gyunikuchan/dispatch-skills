@@ -7501,3 +7501,108 @@ test("reconcile: a usage row found in two runs' sets fails usage-counted-once an
   ]);
   assert.deepEqual(countedOnce(readLogOf(1, 2), readLogOf(3)), []);
 });
+
+test("a capture whose start no clock can give counts as corrupt, and a start of zero is read", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const body = captureBody("lint-run", { start: 0, end: 1 });
+    writeCapture(f.session, "zero.json", body);
+    writeCapture(f.session, "missing.json", { ...body, start: undefined });
+    writeCapture(f.session, "negative.json", { ...body, start: -1 });
+    writeCapture(f.session, "past-date.json", { ...body, start: 9e15 });
+    const { captures, corrupt } = readCaptures(f.session);
+
+    assert.deepEqual(
+      captures.map(({ ref }) => ref),
+      ["zero"]
+    );
+    assert.equal(corrupt, 3);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("recovery selections follow the start of their call, not the name of its capture", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const later = "00000000-0000-4000-8000-000000000000";
+    const earlier = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+
+    for (const [ref, start] of [
+      [later, 20],
+      [earlier, 10],
+    ] as const) {
+      writeCapture(
+        f.session,
+        `${ref}.json`,
+        captureBody("status-show", {
+          start,
+          result: {
+            end: start + 1,
+            outcome: "ok",
+            recoverySelection: {
+              review: "code-integration",
+              targetHash: "a".repeat(64),
+              round: 2,
+              generation: 1,
+            },
+          },
+        })
+      );
+    }
+
+    assert.deepEqual(
+      sessionFacts(
+        f.session,
+        { records: [], lastSeq: 0 },
+        "complete"
+      ).recoverySelections?.map(({ ref }) => ref),
+      [earlier, later]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a slot file of an earlier generation and a findings file with another shape count as corrupt", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const roundDir = path.join(
+      f.session,
+      ".state",
+      "reviews",
+      "code-alpha",
+      "round-1"
+    );
+
+    writeJson(path.join(roundDir, "round.json"), {
+      round: 1,
+      generation: 2,
+      mode: "full",
+      cap: 4,
+      level: "high",
+      roster: [],
+      scope: "Full",
+      startSeq: 0,
+      spec: { path: "spec.md", hash: `sha256:${"a".repeat(64)}` },
+      target: { base: "a".repeat(40), head: "b".repeat(40) },
+    });
+
+    const corrupt = () =>
+      sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete")
+        .collection?.corrupt ?? 0;
+
+    const before = corrupt();
+    writeJson(path.join(roundDir, "gen-1", "slots", "codex[0].json"), {
+      state: "done",
+    });
+    assert.equal(corrupt(), before + 1);
+    writeJson(path.join(roundDir, "findings.json"), null);
+    assert.equal(corrupt(), before + 2);
+  } finally {
+    f.cleanup();
+  }
+});
