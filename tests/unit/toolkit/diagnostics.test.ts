@@ -6944,6 +6944,29 @@ test("a subagent stays its own host session when its parent's extended read fail
   }
 });
 
+test("a host transcript that cannot be read counts as an unread session and names the error", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const hostFs = claudeFamilyFs({
+      "parent-id": { lines: [usageLine("p1", 1050, 10, 1)] },
+    });
+
+    hostFs.failAfterStats.set("parent-id.jsonl", 0);
+    hostCapture(f, "parent-id", 1000, 1100);
+
+    const facts = familyFacts(f, hostFs);
+
+    assert.equal(facts.unreadHostSessions, 1);
+    assert.deepEqual(
+      facts.hostUsages?.map(({ rows, unavailable }) => [rows, unavailable]),
+      [[[], "read-error:EACCES"]]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("response labels stop at the shared cap across kept host sessions", () => {
   const f = sessionFixture({ memory: true });
 
@@ -7480,6 +7503,41 @@ test("a capture whose start no clock can give counts as corrupt, and a start of 
       ["zero"]
     );
     assert.equal(corrupt, 3);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a capture that dispatch 0.9.2 stored counts as corrupt, and the report states the loss", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    writeCapture(f.session, "old.json", {
+      os: "linux",
+      host: "claude",
+      phases: [{ key: "lint-run", name: "implementation", outcome: "ok" }],
+      invocations: [],
+      reviews: [],
+      capture: { state: "completed", start: 1000, end: 1100 },
+    });
+    writeCapture(
+      f.session,
+      "new.json",
+      captureBody("lint-run", { start: 2000, end: 2100 })
+    );
+
+    const facts = sessionFacts(
+      f.session,
+      { records: [], lastSeq: 0 },
+      "complete"
+    );
+
+    assert.equal(facts.collection?.completed, 1);
+    assert.equal(facts.collection?.corrupt, 1);
+    assert.match(
+      renderDiagnostics([facts]).text,
+      /Collection health: partial.*corrupt 1/u
+    );
   } finally {
     f.cleanup();
   }
