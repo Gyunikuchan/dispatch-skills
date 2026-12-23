@@ -9,7 +9,7 @@ import {
   rateNotes,
 } from "./cost-coverage.ts";
 import { defined, opt } from "./defined.ts";
-import { yieldRowKey } from "./diagnostics-facts.ts";
+import { yieldRowKey, yieldRowOf } from "./diagnostics-facts.ts";
 import type {
   InvocationFacts,
   PhaseFacts,
@@ -543,13 +543,19 @@ export const sectionsOf = (
       untimed: number;
       rounds: number;
       raised: SeverityCounts;
-      attempts: YieldRowFacts["attempts"][number][];
+      attempts: InvocationFacts[];
     }
   >();
 
   const yieldIssues = new Map<string, YieldIssueFacts>();
 
   for (const run of runs) {
+    const attemptsByRow = Map.groupBy(run.invocations, (i) => {
+      const row = yieldRowOf(i);
+
+      return row && yieldRowKey(row);
+    });
+
     const buckets = (run.reviewYield?.rows ?? []).map((row) => {
       const key = yieldRowKey(row);
 
@@ -565,23 +571,13 @@ export const sectionsOf = (
       };
 
       yieldBuckets.set(key, bucket);
-      bucket.attempts.push(...row.attempts);
       bucket.rounds += row.rounds;
       addSeverities(bucket.raised, row.raised);
 
-      for (const attempt of row.attempts) {
+      for (const attempt of attemptsByRow.get(key) ?? []) {
+        bucket.attempts.push(attempt);
         bucket.units.push(
-          ...invocationUnits(
-            {
-              ...attempt,
-              platform: row.platform,
-              model: row.model ?? DASH,
-              effort: row.effort,
-            },
-            "code review",
-            pricer,
-            run.startedAt
-          )
+          ...invocationUnits(attempt, "code review", pricer, run.startedAt)
         );
 
         const span =

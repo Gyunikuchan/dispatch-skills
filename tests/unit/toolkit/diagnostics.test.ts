@@ -3193,11 +3193,10 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
           row.platform,
           row.model,
           row.effort,
-          row.attempts.length,
         ]),
         [
-          ["opencode", "model-a", null, 1],
-          ["opencode", "model-a", "low", 1],
+          ["opencode", "model-a", null],
+          ["opencode", "model-a", "low"],
         ]
       );
 

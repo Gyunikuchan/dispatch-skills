@@ -116,7 +116,6 @@ const yieldFacts = (
         kind: "platform",
         model: null,
         effort: null,
-        attempts: [],
         rounds: 0,
         raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
         ...row,
@@ -2629,6 +2628,7 @@ const multiRoundFixture = () => {
     ],
     invocations: [
       invocation({
+        reviewRound: 1,
         phase: "plan-review",
         platform: "codex",
         model: "gpt-6-sol",
@@ -2671,6 +2671,7 @@ const multiRoundFixture = () => {
         slot: "codex[0]",
       }),
       invocation({
+        reviewRound: 1,
         phase: review,
         platform: "codex",
         model: "gpt-6-sol",
@@ -2772,26 +2773,6 @@ const multiRoundFixture = () => {
           platform: "codex",
           model: "gpt-6-sol",
           effort: "medium",
-          attempts: [
-            {
-              usageSource: "session",
-              usage: {
-                input: 20_000,
-                cacheRead: 60_000,
-                output: 2000,
-                turns: 4,
-              },
-            },
-            {
-              usageSource: "session",
-              usage: {
-                input: 30_000,
-                cacheRead: 90_000,
-                output: 3000,
-                turns: 5,
-              },
-            },
-          ],
         },
         issues: [
           ["MUST", "accepted"],
@@ -3151,6 +3132,13 @@ test("Review health consolidates round timing and responder yield and omits empt
   const withReview = renderDiagnostics(
     [
       facts({
+        invocations: [
+          invocation({
+            reviewRound: 1,
+            usageSource: "session",
+            usage: { input: 900, output: 100, turns: 3 },
+          }),
+        ],
         reviews: [{ phase: review, round: 1, accepted: 2, rejected: 1 }],
         roundTiming: [
           {
@@ -3181,12 +3169,6 @@ test("Review health consolidates round timing and responder yield and omits empt
               platform: "codex",
               model: "gpt-6-sol",
               effort: "medium",
-              attempts: [
-                {
-                  usageSource: "session",
-                  usage: { input: 900, output: 100, turns: 3 },
-                },
-              ],
             },
             issues: [
               ["MUST", "accepted"],
@@ -6608,6 +6590,7 @@ const stateFixture = () =>
         subject: "1111222233334444",
         attempt: 1,
         slot: "codex[0]",
+        reviewRound: 1,
       }),
       invocation({
         phase: "review",
@@ -6628,6 +6611,14 @@ const stateFixture = () =>
         attempt: 1,
         slot: "codex[1]",
       }),
+      bare({ reviewRound: 1 }),
+      invocation({
+        platform: "claude",
+        model: "unpriced-model",
+        reviewRound: 1,
+        usageSource: "session",
+        usage: { input: 5000, output: 500, turns: 2 },
+      }),
     ],
     reviews: [],
     ...yieldFacts([
@@ -6636,18 +6627,6 @@ const stateFixture = () =>
           platform: "codex",
           model: "gpt-6-sol",
           effort: "medium",
-          attempts: [
-            {
-              usageSource: "session",
-              usage: {
-                input: 20_000,
-                cacheRead: 60_000,
-                output: 2000,
-                turns: 4,
-              },
-            },
-            {},
-          ],
         },
         issues: [
           ["MUST", "accepted"],
@@ -6663,12 +6642,6 @@ const stateFixture = () =>
           platform: "claude",
           model: "unpriced-model",
           effort: "medium",
-          attempts: [
-            {
-              usageSource: "session",
-              usage: { input: 5000, output: 500, turns: 2 },
-            },
-          ],
         },
         issues: [
           ["SHOULD", "accepted"],
@@ -6793,17 +6766,17 @@ test("diagnostics json: each yield and role state holds the value its report cel
   assert.ok(defined(subagent.cells[8]).endsWith("limited"), subagent.cells[8]);
 
   assert.equal(delegate.row.limited, false);
-  assert.equal(delegate.row.coverage.unpricedUnits, 0);
+  assert.equal(delegate.row.coverage.unpricedUnits, 1);
   assert.equal(delegate.row.coverage.usageGroups.state, "notApplicable");
   assert.deepEqual(delegate.row.coverage.sources, {
-    session: 1,
+    session: 2,
     stdout: 1,
     "stdout fallback": 0,
     "legacy source unknown": 0,
-    unmeasured: 0,
+    unmeasured: 1,
   });
   assert.ok(
-    defined(delegate.cells[8]).startsWith("1 session, 1 stdout"),
+    defined(delegate.cells[8]).startsWith("2 session, 1 stdout"),
     delegate.cells[8]
   );
 });
