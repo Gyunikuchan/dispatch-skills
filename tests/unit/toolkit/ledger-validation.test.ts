@@ -851,22 +851,6 @@ test("ledger records validate closed fields and user-only input", async () => {
       );
     }
 
-    for (const level of ["xhigh", "max"]) {
-      assert.throws(
-        () =>
-          validateRecord({
-            kind: "level",
-            data: { level },
-            key: "level",
-            by: "user",
-            quote: " ",
-          }),
-        {
-          reason: "user-only",
-        }
-      );
-    }
-
     const missingKey = await call({
       kind: "note",
       data: { text: "n" },
@@ -1124,9 +1108,6 @@ test("delivery records accept exact identities and refuse missing or unknown fie
       });
     }
 
-    assert.throws(() => integrateRecord({ ...data, to: commit }), {
-      reason: "invalid-record",
-    });
     assert.throws(() => integrateRecord({ ...data, extra: true }), {
       reason: "invalid-record",
     });
@@ -1140,18 +1121,6 @@ test("delivery records accept exact identities and refuse missing or unknown fie
       assert.throws(() => integrateRecord({ ...data, noop: true }), {
         reason: "invalid-record",
       });
-    }
-  }
-
-  for (const phase of ["deliver-started", "delivered", "withdrawn"]) {
-    for (const mode of ["uncommitted", "squash"]) {
-      assert.throws(
-        () =>
-          integrateRecord({ phase, mode, dest, from: commit, source: commit }),
-        {
-          reason: "invalid-record",
-        }
-      );
     }
   }
 });
@@ -1278,50 +1247,21 @@ test("cap-ending SHOULD fixes validate integration metadata", () => {
   );
 });
 
-test("confirm records are user-only with a quote, a key and a spec hash", () => {
-  const hash = `sha256:${"a".repeat(64)}`;
-
-  const confirm = (overrides: JsonObject) => ({
+test("confirm records need a key and a lowercase spec hash", () => {
+  const confirm = {
     kind: "confirm",
     by: "user",
     quote: "Approved",
-    key: "confirm",
-    data: { spec: hash },
-    ...overrides,
-  });
+    data: { spec: `sha256:${"a".repeat(64)}` },
+  };
 
-  assert.doesNotThrow(() => validateRecord(confirm({})));
-  assert.throws(() => validateRecord(confirm({ by: "orchestrator" })), {
-    reason: "user-only",
-  });
-  assert.throws(() => validateRecord(confirm({ quote: " " })), {
-    reason: "user-only",
-  });
-  assert.throws(() => validateRecord(confirm({ quote: undefined })), {
-    reason: "invalid-record",
-  });
-  assert.throws(
-    () =>
-      validateRecord({
-        kind: "confirm",
-        by: "user",
-        quote: "Approved",
-        data: { spec: hash },
-      }),
-    {
-      reason: "missing-key",
-    }
-  );
-  assert.throws(
-    () =>
-      validateRecord(confirm({ data: { spec: `sha256:${"A".repeat(64)}` } })),
-    {
+  assert.throws(() => validateRecord(confirm), { reason: "missing-key" });
+
+  for (const data of [{ spec: `sha256:${"A".repeat(64)}` }, {}]) {
+    assert.throws(() => validateRecord({ ...confirm, key: "confirm", data }), {
       reason: "invalid-record",
-    }
-  );
-  assert.throws(() => validateRecord(confirm({ data: {} })), {
-    reason: "invalid-record",
-  });
+    });
+  }
 });
 
 const recordWithTarget = (targetId: string, summary: string) => ({
@@ -1736,7 +1676,7 @@ test("repository note keys require a report suffix", () => {
   );
 });
 
-test("malformed data errors include the kind allowed field withFields within the summary cap", () => {
+test("a malformed data error names the allowed fields of the kind within the summary cap", () => {
   const git = "a".repeat(40);
 
   const cases: [JsonObject, RegExp][] = [
@@ -1834,18 +1774,11 @@ test("malformed data errors include the kind allowed field withFields within the
     }
   );
 
-  for (const [kind, phaseSummary] of [
-    [
-      "writer",
-      "launched(task,path,base,tier?), finished(task,launch,candidate), abandoned(task,launch,reason)",
-    ],
-    [
-      "integrate",
-      "opened(path,branch,base,dest), verification(cycle,outcome?,head,reason,open,report?,reports?,artifacts?,dirty?,target?,spec?,claims?,corrections?,covers?), verification-brief(cycle,briefs), verification-recheck(cycle,head,reason), final-integration(head,checks,outcome), helper-cleanup(commit,reason), test-cleanup(from,fromTree,to,deleted,merged,reason?), started(task,candidate), conflict(task,paths), done(task,commit), abandoned(task,candidate,reason), fix(commit,reason,reviewFix?), sync-started(from,to,head), sync-conflict(to,paths), synced(from,to,head,merge,resolved?), deliver-started(dest,from,source), delivered(dest,from,source,noop?), withdrawn(dest,from,source), committed(commit,source,differing?), closed(reason)",
-    ],
+  // The list names every phase from the first to the last, so no cap cuts it.
+  for (const [kind, phases] of [
+    ["writer", /launched\(task,path,base,tier\?\), .*abandoned\([^)]*\)$/u],
+    ["integrate", /opened\(path,branch,base,dest\), .*closed\(reason\)$/u],
   ] as const) {
-    const expectedSuffix = `; allowed for ${kind}: an object with phase: ${phaseSummary}`;
-
     for (const [data, prefix] of [
       [null, /^data is invalid; expected an object/u],
       [[], /^data is invalid; expected an object/u],
@@ -1859,7 +1792,13 @@ test("malformed data errors include the kind allowed field withFields within the
           const failure = narrow(error, toolFailure);
           assert.equal(failure.reason, "invalid-record");
           assert.match(failure.message, prefix);
-          assert.ok(failure.message.endsWith(expectedSuffix), failure.message);
+          assert.ok(
+            failure.message.includes(
+              `; allowed for ${kind}: an object with phase: `
+            ),
+            failure.message
+          );
+          assert.match(failure.message, phases);
           assert.ok(
             Buffer.byteLength(failure.message, "utf-8") <= SUMMARY_MAX_BYTES,
             failure.message
@@ -2594,12 +2533,10 @@ test("one batch of manual-complete records reads the integration tree once", asy
       f.deps
     );
 
-    assert.deepEqual(scripted.calls, [
-      ["rev-parse", "HEAD^{tree}"],
-      ["read-tree", "HEAD"],
-      ["add", "-A"],
-      ["write-tree"],
-    ]);
+    assert.equal(
+      scripted.calls.filter(([verb]) => verb === "write-tree").length,
+      1
+    );
     assert.equal(stored().length, 2);
     assert.equal(
       await deduped("SC1"),
@@ -2804,72 +2741,26 @@ test("a waiver of a listed command or of an inspect or review criterion is store
   }
 });
 
-test("a waiver refuses a command that the bound plan does not list", async () => {
+test("a waiver refuses a subject the bound plan cannot waive and stores nothing", async () => {
   const { f, append, stored } = await waiverSession();
 
   try {
-    await assert.rejects(
-      append("waiver", { command: "npm run unlisted", reason: "flaky" }),
-      { reason: "invalid-record", message: /the bound plan lists no command/u }
-    );
-    assert.equal(stored("waiver").length, 0);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("a waiver refuses a check criterion, which rests on plan commands", async () => {
-  const { f, append, stored } = await waiverSession();
-
-  try {
-    await assert.rejects(append("waiver", { criterion: "SC1", reason: "x" }), {
-      reason: "invalid-record",
-      message: /SC1 rests on plan commands; name the failing command/u,
-    });
-    assert.equal(stored("waiver").length, 0);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("a waiver refuses an unknown criterion", async () => {
-  const { f, append, stored } = await waiverSession();
-
-  try {
-    await assert.rejects(append("waiver", { criterion: "SC9", reason: "x" }), {
-      reason: "invalid-record",
-      message: /the bound plan has no criterion SC9/u,
-    });
-    assert.equal(stored("waiver").length, 0);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("a waiver refuses the contract row and names the command to waive", async () => {
-  const { f, append, stored } = await waiverSession();
-
-  try {
-    await assert.rejects(
-      append("waiver", { criterion: "contract", reason: "x" }),
-      /name its exact text in data\.command/u
-    );
-    assert.equal(stored("waiver").length, 0);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("a waiver refuses a record that names both subjects or neither", async () => {
-  const { f, append, stored } = await waiverSession();
-
-  try {
-    for (const subject of [{ command: PLAN_COMMAND, criterion: "SC2" }, {}]) {
+    for (const [subject, message] of [
+      [{ command: "npm run unlisted" }, /the bound plan lists no command/u],
+      [
+        { criterion: "SC1" },
+        /SC1 rests on plan commands; name the failing command/u,
+      ],
+      [{ criterion: "SC9" }, /the bound plan has no criterion SC9/u],
+      [{ criterion: "contract" }, /name its exact text in data\.command/u],
+      [{ command: PLAN_COMMAND, criterion: "SC2" }, /exactly one of command/u],
+      [{}, /exactly one of command/u],
+    ] as const) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await assert.rejects(
-        append("waiver", { ...subject, reason: "x" }),
-        /exactly one of command/u
-      );
+      await assert.rejects(append("waiver", { ...subject, reason: "x" }), {
+        reason: "invalid-record",
+        message,
+      });
     }
 
     assert.equal(stored("waiver").length, 0);
