@@ -17,12 +17,9 @@ import {
 import { heuristics } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import { COMPONENTS } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import { defined } from "../helpers/guards.ts";
-import { OVERLAY_ROOT } from "../integration/scan.ts";
+import { OVERLAY_ROOT, readOverlay } from "../integration/scan.ts";
 
 const root = "skills/dispatch/";
-
-const read = (file: string) =>
-  fs.readFileSync(path.join(OVERLAY_ROOT, file), "utf-8");
 
 test("maintain detects contract block drift without writing", () => {
   const source = path.join(OVERLAY_ROOT, root);
@@ -86,10 +83,7 @@ test("maintain detects contract block drift without writing", () => {
 });
 
 test("contract regeneration preserves surrounding prose and fails closed on misplaced or invalid delimiters", () => {
-  const original = read(`${root}references/toolkit.md`).replaceAll(
-    "\r\n",
-    "\n"
-  );
+  const original = readOverlay(`${root}references/toolkit.md`);
 
   assert.equal(
     stripGeneratedMarkers(
