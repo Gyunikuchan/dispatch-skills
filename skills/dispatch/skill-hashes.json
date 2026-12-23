@@ -86,7 +86,7 @@
   "scripts/lib/usage/delegate.ts": "e1f0985da5636500e878fb7a0447bcf392342d17369a76e509cf9cf3d45e15c9",
   "scripts/lib/usage/dispatch-role.ts": "2d70fea99f51bac31f9bd827f7ca90fa95a7ec51c69c29636f7d27b91628de1f",
   "scripts/lib/usage/index.ts": "5387f5106a55c52c754ea8a01385c090b8acf57a2c641cefadcab3d8a1f33828",
-  "scripts/lib/usage/opencode-db.ts": "ecbc80b8161146de028702ee86b82e299830cb96bcd7bff694b236217592b2f1",
+  "scripts/lib/usage/opencode-db.ts": "6af492ee65d3bad1369bb26939a33547ffee97fb7dde046b323599e08232ee69",
   "scripts/lib/usage/opencode.ts": "12fdd45bca454eaa0e701afb33092530770d6a357ed8d3bff0f0b71b602fc428",
   "scripts/lib/usage/read.ts": "28c6a0c54946307037e426f6f03bddb83981a3f3c6c70f9b1ec9dff2c7246e71",
   "scripts/lib/usage/rows.ts": "46f67af5db2b51ed193e9f2ee3b5142cc02293270edc0ba0cb5854eba2decbd1",
