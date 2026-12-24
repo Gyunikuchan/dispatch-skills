@@ -483,7 +483,6 @@ test("resume: stall skips resume when unresumable", async () => {
       argv: (r: any) => ({
         // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
         argv: ["bin", r.resume ? `resume:${r.resume}` : "fresh", r.prompt],
-        stdin: null,
         env: {},
         // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
         cwd: r.cwd,
@@ -654,7 +653,6 @@ const parse = (out: ProcessResult) =>
 const argv = (r: any) => ({
   // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
   argv: ["bin", r.resume ? `resume:${r.resume}` : "fresh", r.prompt],
-  stdin: null,
   env: {},
   // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
   cwd: r.cwd,
@@ -762,7 +760,6 @@ test("resume: stall resume setup failure returns stalled outcome", async () => {
         return {
           // eslint-disable-next-line typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
           argv: ["bin", "fresh", r.prompt],
-          stdin: null,
           env: {},
           // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
           cwd: r.cwd,
@@ -1305,8 +1302,7 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
 
     const spec = {
       ...makeNudgeSpec(null),
-      stepEvent: (line: string) =>
-        line === "end" ? ("step-end" as const) : null,
+      endsStep: (line: string) => line === "end",
     };
 
     const run = runDelegate(
@@ -1332,8 +1328,7 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
 
     const spec = {
       ...makeNudgeSpec(null),
-      stepEvent: (line: string) =>
-        line === "end" ? ("step-end" as const) : null,
+      endsStep: (line: string) => line === "end",
     };
 
     const run = runDelegate(
@@ -1366,8 +1361,7 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
 
     const spec = {
       ...makeNudgeSpec(null),
-      stepEvent: (line: string) =>
-        line === "end" ? ("step-end" as const) : null,
+      endsStep: (line: string) => line === "end",
     };
 
     const run = runDelegate(
@@ -1399,8 +1393,7 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
       report: withReport(makeNudgeSpec("sess1"), {
         session: () => ((sessions += 1) === 1 ? "sess1" : null),
       }).report,
-      stepEvent: (line: string) =>
-        line === "end" ? ("step-end" as const) : null,
+      endsStep: (line: string) => line === "end",
     };
 
     const run = runDelegate(
@@ -1428,7 +1421,7 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
 
     const spec = {
       ...makeNudgeSpec(null),
-      stepEvent: defined(opencode.stepEvent),
+      endsStep: defined(opencode.endsStep),
     };
 
     const run = runDelegate(

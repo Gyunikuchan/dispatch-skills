@@ -174,6 +174,7 @@ const manualClock = () => {
 
   return {
     now: () => now,
+    elapsed: () => performance.now(),
     every: (ms: number, fn: () => void) => {
       const t = { at: now + ms, ms, fn, live: true };
       timers.push(t);
@@ -320,7 +321,6 @@ export const makeNudgeSpec = (sessionId: string | null) =>
           r.resume !== null && r.resume !== "" ? `resume:${r.resume}` : "fresh",
           r.prompt,
         ],
-        stdin: null,
         env: {},
         cwd: r.cwd,
       }),

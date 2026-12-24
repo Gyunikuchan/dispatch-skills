@@ -2,7 +2,6 @@ import path from "node:path";
 
 import { hasText, isCount } from "../json.ts";
 import { responseBasis } from "../platform-registry.ts";
-import { validSessionId } from "../session.ts";
 import {
   note,
   readErrorReason,
@@ -43,10 +42,6 @@ const copilotStoreRoot = (home: string) => path.join(home, ".copilot");
 
 /* oxlint-disable eslint/complexity -- Copilot JSONL folding mirrors the on-disk event schema; refactor deferred to avoid behavior drift. */
 const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
-  if (validSessionId(query.sessionId) === null) {
-    return { calls: [], unavailable: "invalid host id" };
-  }
-
   const file = path.join(
     copilotStoreRoot(query.home),
     "session-state",

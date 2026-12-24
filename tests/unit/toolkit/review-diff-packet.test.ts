@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -269,6 +271,27 @@ test("diff packet of a document renders the governed-text diff under the artifac
     ""
   );
   assert.deepEqual(calls, []);
+});
+
+test("diff packet shows a session artifact whose name holds a token word when the session folder is a link", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "packet-link-"));
+  const real = path.join(home, "real");
+  const session = path.join(home, "linked");
+  fs.mkdirSync(real);
+  fs.writeFileSync(path.join(real, "token-diet.plan.md"), "");
+  fs.symlinkSync(real, session, "junction");
+
+  const packet = await diffPacket({
+    deps: { run: failedGit },
+    root: home,
+    session,
+    source: {
+      artifact: path.join(session, "token-diet.plan.md"),
+      patch: ["--- a/x", "+++ b/x", hunk(1, "shown"), ""].join("\n"),
+    },
+  });
+
+  assert.match(packet, /\+shown/u);
 });
 
 test("diff packet is empty when a Git read fails", async () => {

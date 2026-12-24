@@ -6,10 +6,7 @@ import { errorMessage } from "../../lib/fs-ext.ts";
 import { readTextIfPresent, writeJsonAtomic } from "../../lib/node-fs-ext.ts";
 import type { LaunchRole } from "../../lib/usage/dispatch-role.ts";
 import { nodeRunnerFs } from "../../platforms/node-process.ts";
-import {
-  formatSafetyPrompt,
-  sessionScope,
-} from "../../platforms/sensitive-paths.ts";
+import { formatSafetyPrompt } from "../../platforms/sensitive-paths.ts";
 import type { RosterSlot } from "../../policy/roster.ts";
 import {
   BLOCKED_MARKER,
@@ -113,9 +110,9 @@ export const nativeVoice = (
     const text =
       typeof input.prompt === "string" ? input.prompt : input.prompt(logical);
 
-    const guarded = formatSafetyPrompt(text, {
-      ...sessionScope(input.sessionRoot, nodeRunnerFs),
+    const guarded = formatSafetyPrompt(text, nodeRunnerFs, {
       workspaceRoot: cwd,
+      sessionRoot: input.sessionRoot,
     });
 
     return `${guarded}\n\n[REPLY FILE EXCEPTION]: You may write only to \`${replyPath}\`; all other project file writes stay denied.\n${newNativeReply(

@@ -159,12 +159,12 @@ export const killArgv = (pid: number) => [
 
 /**
  * Spawns a child whose tree `signalGroup` and `killChildTree` can end: its own POSIX process group (`detached`), hidden on Windows, no shell,
- * and a `.bat`/`.cmd` launcher routed through the host's ComSpec with every argument escaped. Stdout and stderr are pipes.
+ * and a `.bat`/`.cmd` launcher routed through the host's ComSpec with every argument escaped. Stdin is closed; stdout and stderr are pipes.
  */
 export const spawnTree = (
   command: string,
   args: readonly string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; stdin: "ignore" | "pipe" }
+  options: { cwd: string; env: NodeJS.ProcessEnv }
 ) => {
   const batch = isBatchLauncher(process.platform, command)
     ? batchInvocation(command, args, resolveComSpec(process.env))
@@ -174,7 +174,7 @@ export const spawnTree = (
     cwd: options.cwd,
     env: options.env,
     detached: process.platform !== "win32",
-    stdio: [options.stdin, "pipe", "pipe"],
+    stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
     shell: false,
     windowsVerbatimArguments: batch !== undefined,

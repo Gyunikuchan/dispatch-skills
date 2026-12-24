@@ -371,7 +371,6 @@ test("wrap-up stop: a stall-resumed Antigravity run is never stopped for wrap-up
           : "fresh",
         r.prompt,
       ],
-      stdin: null,
       env: {},
       cwd: r.cwd,
     }),
@@ -433,7 +432,6 @@ test("wrap-up stop: stall-resumed launch reuses resume id when partial log names
       argv: (r: any) => ({
         // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
         argv: ["bin", r.resume ? `resume:${r.resume}` : "fresh", r.prompt],
-        stdin: null,
         env: {},
         // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
         cwd: r.cwd,
@@ -603,7 +601,6 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
             : "fresh",
           r.prompt,
         ],
-        stdin: null,
         env: {},
         cwd: r.cwd,
       }),
@@ -675,7 +672,6 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
 
       return {
         argv: ["bin", "fresh", r.prompt],
-        stdin: null,
         env: {},
         cwd: r.cwd,
       };

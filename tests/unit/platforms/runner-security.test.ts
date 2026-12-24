@@ -12,11 +12,9 @@ import {
 } from "../../../skills/dispatch/scripts/platforms/process-policy.ts";
 import { runDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import {
-  denylist,
   findSensitiveMatch,
   formatSafetyPrompt,
   GUARDRAIL_HEADER,
-  sessionScope,
 } from "../../../skills/dispatch/scripts/platforms/sensitive-paths.ts";
 import type {
   DelegateRequest,
@@ -105,14 +103,14 @@ test("delegates-sensitive-file-guardrail: launched prompts prepend the guardrail
     prompt,
     /You may read files from the workspace, attached paths, and tool\/runtime directories\./u
   );
-  assert.ok(prompt.includes(denylist().block));
+  assert.match(prompt, /\[DENIED FILE PATTERNS\]: \//u);
   assert.match(prompt, /Review it\n\n\[DEADLINE\]: [^\n]+$/u);
 });
 
 test("guarded order: guard, body, then the deadline", async () => {
   const session = "/sessions/s1";
 
-  const guarded = formatSafetyPrompt("BODY", {
+  const guarded = formatSafetyPrompt("BODY", memFs({}), {
     workspaceRoot: "/repo",
     sessionRoot: session,
   });
@@ -152,19 +150,34 @@ test("guarded order: guard, body, then the deadline", async () => {
   );
 });
 
-const unresolved = (f: string) => f;
+/** A file system where `realpath` resolves each path, given with forward slashes, and the worktrees directory lists `checkouts`. */
+const scopeFs = (
+  realpath: (file: string) => string | null,
+  checkouts: readonly string[] = []
+) => ({
+  realpath: (file: string) => realpath(file.replaceAll("\\", "/")),
+  readdir: () => checkouts,
+});
+
+const unresolved = scopeFs((f) => f);
 
 test("delegates-sensitive-file-guardrail: sensitive symlink targets are checked by realpath", () => {
   assert.equal(
-    findSensitiveMatch("/repo/notes.txt", () => "/home/u/.ssh/id_rsa"),
+    findSensitiveMatch(
+      "/repo/notes.txt",
+      scopeFs(() => "/home/u/.ssh/id_rsa")
+    ),
     "file"
   );
   assert.equal(
-    findSensitiveMatch("/repo/link", () => "/home/u/.aws/config"),
+    findSensitiveMatch(
+      "/repo/link",
+      scopeFs(() => "/home/u/.aws/config")
+    ),
     "dir"
   );
   assert.equal(
-    findSensitiveMatch("/repo/my-token-service/app.ts", (f) => f),
+    findSensitiveMatch("/repo/my-token-service/app.ts", unresolved),
     null
   );
 
@@ -185,38 +198,49 @@ test("delegates-sensitive-file-guardrail: sensitive symlink targets are checked 
   }
 });
 
-test("denylist block: every canonical array entry appears in the generated text", () => {
-  const { block, extensions, file, basename, directory } = denylist();
-  const prompt = formatSafetyPrompt("Review it");
-  assert.ok(prompt.includes(block));
+test("the prompt names each denied pattern that the matcher applies", () => {
+  const prompt = formatSafetyPrompt("Review it", memFs({}));
+
+  const extensions = [
+    "pem",
+    "key",
+    "pkcs12",
+    "pfx",
+    "p12",
+    "kdbx",
+    "keystore",
+    "jks",
+    "ovpn",
+  ];
 
   for (const extension of extensions) {
     assert.equal(
-      findSensitiveMatch(`x.${extension}`, (path) => path),
+      findSensitiveMatch(`x.${extension}`, unresolved),
       "file",
       `.${extension} remains denied`
     );
   }
 
-  assert.ok(block.includes(`(?:${extensions.join("|")})`));
+  assert.ok(prompt.includes(`(?:${extensions.join("|")})`));
 
-  for (const pattern of [...file, ...basename, ...directory]) {
-    assert.ok(
-      block.includes(`/${pattern.source}/${pattern.flags}`),
-      `block names ${pattern}`
-    );
-  }
+  const samples = [
+    [".git/credentials", "file", String.raw`/\.git[/\\]credentials/iu`],
+    [".aws/credentials", "file", String.raw`/\.aws[/\\]credentials/iu`],
+    [
+      "id_rsa",
+      "file",
+      String.raw`/id_(?<rg1>rsa|dsa|ecdsa|ed25519)(?<rg2>$|\.)/iu`,
+    ],
+    ["api_token.txt", "file", "/(?:^|[^a-z0-9])token(?:[^a-z0-9]|$)/i"],
+    ["my-secrets.yml", "file", "/(?:^|[^a-z0-9])secrets?(?:[^a-z0-9]|$)/i"],
+    ["/h/.kube/config", "dir", String.raw`/[/\\]\.kube(?<rg1>[/\\]|$)/iu`],
+  ] as const;
 
-  for (const omitted of [
-    String.raw`/\.git[/\\]credentials/iu`,
-    String.raw`/\.aws[/\\]credentials/iu`,
-    String.raw`/id_(?<rg1>rsa|dsa|ecdsa|ed25519)(?<rg2>$|\.)/iu`,
-  ]) {
-    assert.ok(block.includes(omitted), omitted);
+  for (const [file, match, pattern] of samples) {
+    assert.equal(findSensitiveMatch(file, unresolved), match, file);
+    assert.ok(prompt.includes(pattern), pattern);
   }
 });
-
-const inside = (path: string) => path;
 
 test("session artifact word patterns are exempt", () => {
   const session = "/sessions/20261101T0000Z-prose-token-diet";
@@ -228,9 +252,7 @@ test("session artifact word patterns are exempt", () => {
     "my-secrets.yml",
   ]) {
     assert.equal(
-      findSensitiveMatch(`${session}/${name}`, inside, {
-        sessionRoot: session,
-      }),
+      findSensitiveMatch(`${session}/${name}`, unresolved, session),
       null,
       name
     );
@@ -249,9 +271,7 @@ test("sensitive session-external patterns stay denied", () => {
     "service-account.json",
   ]) {
     assert.equal(
-      findSensitiveMatch(`${session}/${name}`, inside, {
-        sessionRoot: session,
-      }),
+      findSensitiveMatch(`${session}/${name}`, unresolved, session),
       "file",
       name
     );
@@ -260,15 +280,17 @@ test("sensitive session-external patterns stay denied", () => {
   assert.equal(
     findSensitiveMatch(
       `${session}/notes-token.md`,
-      () => "/repo/notes-token.md",
-      { sessionRoot: session }
+      scopeFs(() => "/repo/notes-token.md"),
+      session
     ),
     "file"
   );
   assert.equal(
-    findSensitiveMatch(`${session}/notes-token.md`, () => null, {
-      sessionRoot: session,
-    }),
+    findSensitiveMatch(
+      `${session}/notes-token.md`,
+      scopeFs(() => null),
+      session
+    ),
     "file",
     "unresolvable path"
   );
@@ -279,23 +301,19 @@ test("sensitive session-external patterns stay denied", () => {
     "my-secrets.yml",
   ]) {
     assert.equal(
-      findSensitiveMatch(`/repo/${name}`, unresolved, { sessionRoot: session }),
+      findSensitiveMatch(`/repo/${name}`, unresolved, session),
       "file",
       name
     );
   }
 
   assert.equal(
-    findSensitiveMatch("/sessions/s1-other/api_token.txt", unresolved, {
-      sessionRoot: session,
-    }),
+    findSensitiveMatch("/sessions/s1-other/api_token.txt", unresolved, session),
     "file",
     "sibling prefix is not inside"
   );
   assert.equal(
-    findSensitiveMatch("/repo/tokenizer.ts", unresolved, {
-      sessionRoot: session,
-    }),
+    findSensitiveMatch("/repo/tokenizer.ts", unresolved, session),
     null
   );
 
@@ -305,9 +323,11 @@ test("sensitive session-external patterns stay denied", () => {
     "config/my-secret.json",
   ]) {
     assert.equal(
-      findSensitiveMatch(`${session}/.state/worktrees/T1/${name}`, inside, {
-        sessionRoot: session,
-      }),
+      findSensitiveMatch(
+        `${session}/.state/worktrees/T1/${name}`,
+        unresolved,
+        session
+      ),
       "file",
       name
     );
@@ -318,25 +338,22 @@ test("aliased session root exempts resolved artifacts", () => {
   const alias = "/alias/s1";
   const real = "/physical/s1";
 
-  const resolve = (path: string) => path.replace(alias, real);
+  const resolve = scopeFs((path) => path.replace(alias, real));
   assert.equal(
-    findSensitiveMatch(`${alias}/notes-token.md`, resolve, {
-      sessionRoot: alias,
-      sessionRealRoot: real,
-    }),
+    findSensitiveMatch(`${alias}/notes-token.md`, resolve, alias),
     null
   );
   assert.equal(
-    findSensitiveMatch(`${alias}/.state/worktrees/T1/notes-token.md`, resolve, {
-      sessionRoot: alias,
-      sessionRealRoot: real,
-    }),
+    findSensitiveMatch(
+      `${alias}/.state/worktrees/T1/notes-token.md`,
+      resolve,
+      alias
+    ),
     "file"
   );
 
-  const prompt = formatSafetyPrompt("Review it", {
+  const prompt = formatSafetyPrompt("Review it", resolve, {
     sessionRoot: alias,
-    sessionRealRoot: real,
   });
 
   assert.ok(prompt.includes(`(resolved ${real})`), prompt);
@@ -344,11 +361,7 @@ test("aliased session root exempts resolved artifacts", () => {
 });
 
 const sessionMatch = (fs: ReturnType<typeof memFs>, file: string) =>
-  findSensitiveMatch(
-    file,
-    (target) => fs.realpath(target),
-    sessionScope("/sessions/s1", fs)
-  );
+  findSensitiveMatch(file, fs, "/sessions/s1");
 
 const isWorktrees = (dir: string) => /[\\/]\.state[\\/]worktrees$/u.test(dir);
 
@@ -424,40 +437,34 @@ test("relocated worktree word patterns stay denied", () => {
   const checkout = "/sessions/s1/checkouts";
   const session = "/sessions/s1";
 
-  const resolve = (path: string) =>
-    /[\\/]\.state[\\/]worktrees$/u.test(path) ? checkout : path;
+  const resolve = scopeFs((path) => (isWorktrees(path) ? checkout : path));
 
   assert.equal(
-    findSensitiveMatch(`${checkout}/T1/api_token.txt`, resolve, {
-      sessionRoot: session,
-    }),
+    findSensitiveMatch(`${checkout}/T1/api_token.txt`, resolve, session),
     "file"
   );
 
-  const prompt = formatSafetyPrompt("Review it", {
+  const prompt = formatSafetyPrompt("Review it", resolve, {
     sessionRoot: session,
-    sessionRealRoot: session,
-    worktreeRealRoot: checkout,
   });
 
   assert.ok(prompt.includes(`(resolved ${checkout})`), prompt);
 
   const junction = `${checkout}/integration`;
+
+  const junctionFs = scopeFs(
+    (path) =>
+      path === `${session}/.state/worktrees/integration` ? junction : path,
+    ["integration"]
+  );
+
   assert.equal(
-    findSensitiveMatch(`${junction}/api_token.txt`, (path) => path, {
-      sessionRoot: session,
-      sessionRealRoot: session,
-      worktreeRealRoot: `${session}/.state/worktrees`,
-      worktreeRoots: [junction],
-    }),
+    findSensitiveMatch(`${junction}/api_token.txt`, junctionFs, session),
     "file"
   );
 
-  const junctionPrompt = formatSafetyPrompt("Review it", {
+  const junctionPrompt = formatSafetyPrompt("Review it", junctionFs, {
     sessionRoot: session,
-    sessionRealRoot: session,
-    worktreeRealRoot: `${session}/.state/worktrees`,
-    worktreeRoots: [junction],
   });
 
   assert.ok(junctionPrompt.includes(junction), junctionPrompt);
@@ -467,7 +474,11 @@ test("safety prompt states session exemption", async () => {
   const session = "/sessions/20261101T0000Z-prose-token-diet";
   // NOTE: parity: formatSafetyPrompt in platforms/sensitive-paths.ts emits this exemption line that platforms.md describes.
   const line = `[SESSION ARTIFACTS]: a file under ${session} whose resolved path is also under ${session} is exempt from the whole basename words token, secret, and secrets, except a file under ${session}/.state/worktrees; every other denied pattern applies; if the path cannot be resolved, no exemption applies.`;
-  const prompt = formatSafetyPrompt("Review it", { sessionRoot: session });
+
+  const prompt = formatSafetyPrompt("Review it", memFs({}), {
+    sessionRoot: session,
+  });
+
   assert.ok(prompt.includes(line), prompt);
   assert.ok(
     prompt.indexOf("[DENIED DIRECTORIES]") <
@@ -478,7 +489,7 @@ test("safety prompt states session exemption", async () => {
       prompt.indexOf("--------------------------------------------------")
   );
   assert.doesNotMatch(
-    formatSafetyPrompt("Review it"),
+    formatSafetyPrompt("Review it", memFs({})),
     /\[SESSION ARTIFACTS\]/u
   );
 

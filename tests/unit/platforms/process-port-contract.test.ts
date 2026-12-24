@@ -7,7 +7,7 @@ const logs = new Map<string, string>();
 const subject: ProcessSubject = {
   open: (program) => ({
     port: scriptedProcess(program, logs),
-    launch: { argv: ["scripted"], stdin: null, env: {}, cwd: "/work" },
+    launch: { argv: ["scripted"], env: {}, cwd: "/work" },
     readLog: (logPath) => logs.get(logPath) ?? "",
   }),
 };

@@ -436,21 +436,11 @@ export const opencode: SpecOf<"opencode"> = {
       };
     }
   },
-  stepEvent(line) {
+  endsStep(line) {
     try {
-      const type = row(JSON.parse(line))?.["type"];
-
-      if (type === "step_start") {
-        return "step-start";
-      }
-
-      if (type === "step_finish") {
-        return "step-end";
-      }
-
-      return null;
+      return row(JSON.parse(line))?.["type"] === "step_finish";
     } catch {
-      return null;
+      return false;
     }
   },
   modes: [
@@ -514,7 +504,6 @@ export const opencode: SpecOf<"opencode"> = {
 
     return {
       argv: req.sandbox ? bwrapArgv(req, inner) : inner,
-      stdin: null,
       env: {},
       cwd: req.cwd,
     };

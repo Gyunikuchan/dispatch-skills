@@ -299,7 +299,12 @@ function ports(
       signal: () => {},
       settleGroup: async () => await Promise.resolve(true),
     },
-    clock: { now: () => 0, every: () => () => {}, after: () => () => {} },
+    clock: {
+      now: () => 0,
+      elapsed: () => performance.now(),
+      every: () => () => {},
+      after: () => () => {},
+    },
     fs: {
       readText: (f: string) => files.get(f) ?? "",
       writeText: (f: string, t: string) => {

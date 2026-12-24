@@ -14,7 +14,7 @@ import {
   sanitizeEnv,
 } from "./process-policy.ts";
 import { failOutcome } from "./response.ts";
-import { formatSafetyPrompt, sessionScope } from "./sensitive-paths.ts";
+import { formatSafetyPrompt } from "./sensitive-paths.ts";
 import { launchMarksOf, MAX_RESUMES, NEW_SESSION } from "./types.ts";
 import type {
   Clock,
@@ -146,21 +146,17 @@ const runAttempts = async (
     );
   }
 
-  const session = sessionScope(req.sessionRoot, ports.fs);
-
   const body = ports.fs.readText(req.promptPath);
-
-  const scope = {
-    ...session,
-    workspaceRoot: req.cwd,
-  };
 
   // The deadline follows the body so the body stays a stable prefix across launches.
   // A nudge for a resumed session is one line: the session holds the guardrail already, and on Windows a line break would spill the prompt to a file.
   const guarded =
     req.inlineNudge === true && validSessionId(req.resume) !== null
       ? nudgeLine(deadlineLine, body.trim())
-      : formatSafetyPrompt(`${body}\n\n${deadlineLine}`, scope);
+      : formatSafetyPrompt(`${body}\n\n${deadlineLine}`, ports.fs, {
+          workspaceRoot: req.cwd,
+          sessionRoot: req.sessionRoot,
+        });
 
   const base: LaunchRequest = {
     ...req,
@@ -477,7 +473,7 @@ const runAttempts = async (
     let clockBehind = false;
 
     if (isResume && previousEndMs !== null) {
-      const elapsed = () => ports.clock.elapsed?.() ?? performance.now();
+      const elapsed = () => ports.clock.elapsed();
 
       const waitStart = elapsed();
 
@@ -969,7 +965,7 @@ const launchOnce = async (
   steps: LifecycleStep[] | undefined,
   wrapUp: WrapUpPort
 ): Promise<ProcessResult> => {
-  const { stepEvent } = spec;
+  const { endsStep } = spec;
   let lastActivity = ports.clock.now();
   let betweenSteps = false;
   const cause: Pick<ProcessResult, "idleMs" | "wrapUpStop"> = {};
@@ -984,9 +980,9 @@ const launchOnce = async (
         onActivity: () => {
           lastActivity = ports.clock.now();
         },
-        ...(stepEvent && {
+        ...(endsStep && {
           onLine: (line: string, fragment?: boolean) => {
-            betweenSteps = fragment !== true && stepEvent(line) === "step-end";
+            betweenSteps = fragment !== true && endsStep(line);
           },
         }),
       },
@@ -1004,7 +1000,7 @@ const launchOnce = async (
           const silent = ports.clock.now() - lastActivity;
           let idleLimit = IDLE_TIMEOUT_MS;
 
-          if (stepEvent !== undefined) {
+          if (endsStep !== undefined) {
             idleLimit = betweenSteps ? BETWEEN_STEPS_MS : IN_STEP_MS;
           }
 

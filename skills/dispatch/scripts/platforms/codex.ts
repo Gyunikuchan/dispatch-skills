@@ -246,7 +246,7 @@ export const codex: SpecOf<"codex"> = {
 
     argv.push(req.prompt);
 
-    return { argv, stdin: null, env: {}, cwd: req.cwd };
+    return { argv, env: {}, cwd: req.cwd };
   },
   report(stdout) {
     const events = parseCodexEvents(stdout);

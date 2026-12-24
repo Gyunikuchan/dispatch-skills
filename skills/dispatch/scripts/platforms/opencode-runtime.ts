@@ -165,7 +165,6 @@ export const readNativeOpencodeConfig = async (
     {
       argv: [binary, ...STANDALONE_DEBUG, "config"],
       env: sanitizeEnv(env),
-      stdin: null,
       cwd: req.cwd,
     },
     { process: nodeProcess, clock: nodeClock, os: process.platform },

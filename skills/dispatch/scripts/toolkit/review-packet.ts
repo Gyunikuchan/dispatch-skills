@@ -9,6 +9,7 @@ import {
 } from "../lib/fs-ext.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { STATE_DIR } from "../lib/session-paths.ts";
+import { nodeRunnerFs } from "../platforms/node-process.ts";
 import { findSensitiveMatch } from "../platforms/sensitive-paths.ts";
 import {
   addedCitations,
@@ -46,14 +47,6 @@ export const CONTENT_DIFF_FLAGS = [
   "--no-textconv",
   "--no-renames",
 ] as const;
-
-const realpathOrNull = (file: string) => {
-  try {
-    return fs.realpathSync(file);
-  } catch {
-    return null;
-  }
-};
 
 const span = (citation: FileRef) => {
   if (citation.start === null) {
@@ -189,7 +182,7 @@ export const resolveCitations = ({
       return "session";
     }
 
-    const real = realpathOrNull(abs);
+    const real = nodeRunnerFs.realpath(abs);
 
     if (real === null) {
       return "no match";
@@ -203,7 +196,7 @@ export const resolveCitations = ({
       return "not a file";
     }
 
-    if (findSensitiveMatch(abs, realpathOrNull)) {
+    if (findSensitiveMatch(abs, nodeRunnerFs)) {
       return "sensitive";
     }
 
@@ -237,7 +230,7 @@ export const resolveCitations = ({
 
       if (matches.length === 1) {
         const match = present(matches[0], "citation match");
-        const real = realpathOrNull(path.resolve(root, match));
+        const real = nodeRunnerFs.realpath(path.resolve(root, match));
 
         if (
           real !== null &&
@@ -294,10 +287,7 @@ export const sensitiveScan = (
       continue;
     }
 
-    const sensitive = findSensitiveMatch(
-      path.resolve(root, rel),
-      realpathOrNull
-    );
+    const sensitive = findSensitiveMatch(path.resolve(root, rel), nodeRunnerFs);
 
     if (!(sensitive || unrenderable.has(rel))) {
       continue;
@@ -740,7 +730,7 @@ const textPacket = (
   const recovery = "in the inter-round diff";
   const file = path.resolve(root, artifact);
 
-  if (findSensitiveMatch(file, realpathOrNull, { sessionRoot: session })) {
+  if (findSensitiveMatch(file, nodeRunnerFs, session)) {
     return renderPacket(recovery, [], 1);
   }
 

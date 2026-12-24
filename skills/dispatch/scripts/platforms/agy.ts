@@ -285,7 +285,6 @@ export const agy: SpecOf<"agy"> = {
 
     return {
       argv,
-      stdin: null,
       env: { [PROFILE_ENV]: profileOf(mode) },
       cwd: req.cwd,
     };

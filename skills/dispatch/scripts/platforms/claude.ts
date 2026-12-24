@@ -361,7 +361,7 @@ export const claude: SpecOf<"claude"> = {
       argv.push("--settings", SANDBOX_SETTINGS);
     }
 
-    return { argv, stdin: null, env: {}, cwd: req.cwd };
+    return { argv, env: {}, cwd: req.cwd };
   },
   report(stdout) {
     const envelope = parseEnvelope(stdout);

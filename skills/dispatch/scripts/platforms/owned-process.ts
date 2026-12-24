@@ -20,7 +20,7 @@ const startTreeKill = (
 ): Promise<ProcessResult> | null => {
   if (os === "win32") {
     return port.start(
-      { argv: killArgv(pid), stdin: null, env: launch.env, cwd: launch.cwd },
+      { argv: killArgv(pid), env: launch.env, cwd: launch.cwd },
       { logPath: killLogPath(logPath), capBytes: 4096 }
     ).done;
   }

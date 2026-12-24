@@ -117,7 +117,6 @@ export type LaunchRequest = DelegateRequest & {
 
 export interface Launch {
   argv: readonly string[];
-  stdin: string | null;
   env: Readonly<Record<string, string>>;
   cwd: string;
 }
@@ -277,7 +276,8 @@ export interface PlatformSpec {
   report: (stdout: string) => StdoutReport;
   /** Each launch must prove that its whole process tree is gone; ADR 0021 states which platforms need the proof. */
   confirmTeardown?: true;
-  stepEvent?: (line: string) => "step-start" | "step-end" | null;
+  /** True for a stdout line that ends a model step; without it, silence is not split into in-step and between-step time. */
+  endsStep?: (line: string) => boolean;
   /** The session store of a delegate in `mode`, where it differs from the host's. */
   storeDir?: (osEnv: OsEnv, mode: ModeId) => string;
   invocationAttribution?: {
@@ -334,7 +334,8 @@ export interface Clock {
   every: (ms: number, fn: () => void) => () => void;
   /** One-shot timer; the returned stop cancels it before it fires. */
   after: (ms: number, fn: () => void) => () => void;
-  elapsed?: () => number;
+  /** Monotonic milliseconds, for a wait that must end although `now` stands still. */
+  elapsed: () => number;
 }
 
 export interface ProcessPort {

@@ -342,6 +342,7 @@ const runnerPorts = (binary: string, promptPath: string, hold?: Hold) => {
     process: nodeProcess,
     clock: {
       now: () => Date.now(),
+      elapsed: () => performance.now(),
       every: (ms, fn) => {
         let stopped = false;
         let timer: ReturnType<typeof setInterval> | undefined;

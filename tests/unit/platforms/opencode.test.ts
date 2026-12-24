@@ -130,7 +130,12 @@ const ports = (results: ProcessResult[]) => {
       signal: () => {},
       settleGroup: async () => await Promise.resolve(true),
     },
-    clock: { now: () => 0, every: () => () => {}, after: () => () => {} },
+    clock: {
+      now: () => 0,
+      elapsed: () => performance.now(),
+      every: () => () => {},
+      after: () => () => {},
+    },
     fs: {
       readText: () => "body",
       writeText: () => {},
@@ -948,11 +953,11 @@ test("opencode session read reports incomplete when DB attribution is unavailabl
   );
 });
 
-test("step event classification recognizes only top-level step events", () => {
-  assert.equal(opencode.stepEvent?.('{"type":"step_start"}'), "step-start");
-  assert.equal(opencode.stepEvent?.('{"type":"step_finish"}'), "step-end");
-  assert.equal(opencode.stepEvent?.('{"type":"text"}'), null);
-  assert.equal(opencode.stepEvent?.("invalid"), null);
+test("only a top-level step_finish event ends a step", () => {
+  assert.equal(opencode.endsStep?.('{"type":"step_finish"}'), true);
+  assert.equal(opencode.endsStep?.('{"type":"step_start"}'), false);
+  assert.equal(opencode.endsStep?.('{"type":"text"}'), false);
+  assert.equal(opencode.endsStep?.("invalid"), false);
 });
 
 const gpuLockOf = (pid: number, host = os.hostname()) =>
