@@ -1065,7 +1065,13 @@ export const launchDelegate = async (
     const resolved = await spec.resolveLaunch(
       binary,
       request,
-      ports.env,
+      {
+        process: ports.process,
+        clock,
+        os: ports.osEnv.os,
+        env: ports.env,
+        unlink: ports.fs.unlink,
+      },
       request.collectLifecycle === true ? call.preflight : undefined
     );
 

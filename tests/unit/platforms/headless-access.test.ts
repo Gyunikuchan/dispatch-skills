@@ -313,6 +313,7 @@ function ports(
       },
       realpath: (f: string) => f,
       readdir: () => [],
+      unlink: () => {},
       size: () => null,
     },
     env: {},

@@ -122,6 +122,7 @@ function runnerPorts(
       writeText: () => {},
       realpath: () => null,
       readdir: () => [],
+      unlink: () => {},
     },
     env: {},
     osEnv: req.osEnv,

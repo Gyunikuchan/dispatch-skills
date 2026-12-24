@@ -16,10 +16,13 @@ import {
 } from "../lib/json.ts";
 import type { JsonObject, JsonValue } from "../lib/json.ts";
 import { row } from "../lib/usage/read.ts";
-import { nodeClock, nodeProcess } from "./node-process.ts";
 import { killLogPath, startOwned } from "./owned-process.ts";
 import { sanitizeEnv } from "./process-policy.ts";
-import type { DelegateRequest, LifecycleStep } from "./types.ts";
+import type {
+  DelegateRequest,
+  LifecycleStep,
+  PreflightPorts,
+} from "./types.ts";
 
 export const STANDALONE_UPGRADE =
   "OpenCode binary does not support --standalone; upgrade to a supported v2 binary";
@@ -133,11 +136,11 @@ export const effectiveOpencodeLaunch = (
 export const readNativeOpencodeConfig = async (
   binary: string,
   req: DelegateRequest,
-  env: Readonly<Record<string, string | undefined>>,
+  ports: PreflightPorts,
   budgetMs: number,
   steps?: LifecycleStep[]
 ) => {
-  const inlineConfig = env["OPENCODE_CONFIG_CONTENT"];
+  const inlineConfig = ports.env["OPENCODE_CONFIG_CONTENT"];
 
   if (hasText(inlineConfig)) {
     throw launchError(
@@ -152,17 +155,17 @@ export const readNativeOpencodeConfig = async (
     throw launchError("timeout", "preparation deadline expired");
   }
 
-  const started = Date.now();
+  const started = ports.clock.now();
   let outcome: LifecycleStep["outcome"] = "failed";
   const logPath = `${req.logPath}.introspect-config`;
 
   const { settled } = startOwned(
     {
       argv: [binary, ...STANDALONE_DEBUG, "config"],
-      env: sanitizeEnv(env),
+      env: sanitizeEnv(ports.env),
       cwd: req.cwd,
     },
-    { process: nodeProcess, clock: nodeClock, os: process.platform },
+    ports,
     {
       io: { logPath, capBytes: 1024 * 1024 },
       timeoutMs: remaining,
@@ -210,14 +213,14 @@ export const readNativeOpencodeConfig = async (
     // Covers the command and its own process-tree settlement; the response teardown is measured by the runner.
     steps?.push({
       step: "debug-config",
-      elapsedMs: Date.now() - started,
+      elapsedMs: ports.clock.now() - started,
       budgetMs: remaining,
       outcome,
     });
 
     for (const file of [logPath, killLogPath(logPath)]) {
       try {
-        fs.unlinkSync(file);
+        ports.unlink(file);
       } catch {
         /* no credential-bearing introspection capture retained */
       }

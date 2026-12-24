@@ -10,7 +10,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { nodeErrorCode } from "../../skills/dispatch/scripts/lib/fs-ext.ts";
 import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import { currentOs } from "../../skills/dispatch/scripts/lib/platform.ts";
-import { nodeProcess } from "../../skills/dispatch/scripts/platforms/node-process.ts";
+import {
+  nodeClock,
+  nodeProcess,
+  nodeRunnerFs,
+} from "../../skills/dispatch/scripts/platforms/node-process.ts";
 import { readNativeOpencodeConfig } from "../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
 import { opencode } from "../../skills/dispatch/scripts/platforms/opencode.ts";
 import { nodeProbeSpawn } from "../../skills/dispatch/scripts/platforms/probe.ts";
@@ -19,6 +23,7 @@ import type { RunnerPorts } from "../../skills/dispatch/scripts/platforms/runner
 import type {
   DelegateRequest,
   LifecycleStep,
+  PreflightPorts,
   RunnerFs,
 } from "../../skills/dispatch/scripts/platforms/types.ts";
 import { defined, listOf, narrow, text } from "../helpers/guards.ts";
@@ -337,6 +342,9 @@ const runnerPorts = (binary: string, promptPath: string, hold?: Hold) => {
       }
     },
     readdir: (dir) => fs.readdirSync(dir),
+    unlink: (file) => {
+      fs.unlinkSync(file);
+    },
   };
 
   return {
@@ -391,6 +399,14 @@ const runnerPorts = (binary: string, promptPath: string, hold?: Hold) => {
   } satisfies RunnerPorts;
 };
 
+const preflightPorts = (env: PreflightPorts["env"] = process.env) => ({
+  process: nodeProcess,
+  clock: nodeClock,
+  os: process.platform,
+  env,
+  unlink: nodeRunnerFs.unlink,
+});
+
 const withServiceSentinel = async (run: () => Promise<void>) => {
   const service = spawn(
     process.execPath,
@@ -427,11 +443,11 @@ test("OpenCode inspection uses a private server and releases its directory", asy
       const config = await readNativeOpencodeConfig(
         fixture.binary,
         fixture.request,
-        {
+        preflightPorts({
           ...process.env,
           OPENCODE_CONFIG_DIR: configDir,
           OPENAI_API_KEY: "must-not-reach-the-child",
-        },
+        }),
         SETTLE_CEILING_MS
       );
 
@@ -644,7 +660,7 @@ test("OpenCode closed-stdio descendants expose the accepted Windows limit and se
               await readNativeOpencodeConfig(
                 fixture.binary,
                 fixture.request,
-                process.env,
+                preflightPorts(),
                 SETTLE_CEILING_MS
               );
             } catch (error) {
@@ -704,7 +720,7 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
           readNativeOpencodeConfig(
             hanging.binary,
             hanging.request,
-            process.env,
+            preflightPorts(),
             budgetMs,
             steps
           ),

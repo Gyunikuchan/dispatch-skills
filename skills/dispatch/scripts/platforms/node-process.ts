@@ -55,6 +55,9 @@ export const nodeRunnerFs: RunnerFs = {
       throw error;
     }
   },
+  unlink: (file) => {
+    fs.unlinkSync(file);
+  },
 };
 
 const STDERR_TAIL = 4000;

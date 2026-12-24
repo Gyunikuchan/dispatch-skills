@@ -394,12 +394,12 @@ export const opencode: SpecOf<"opencode"> = {
   id: "opencode",
   invocationAttribution: { measured: "prefer-measured" },
   confirmTeardown: true,
-  async resolveLaunch(binary, req, env, steps) {
+  async resolveLaunch(binary, req, ports, steps) {
     try {
       const sources = await readNativeOpencodeConfig(
         binary,
         req,
-        env,
+        ports,
         req.timeoutMs,
         steps
       );

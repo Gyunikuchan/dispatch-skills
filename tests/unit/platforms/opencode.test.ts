@@ -128,6 +128,7 @@ const ports = (results: ProcessResult[]) => {
       writeText: () => {},
       realpath: (f) => f,
       readdir: () => [],
+      unlink: () => {},
     },
     env: { HTTP_PROXY: "http://corp:8080", OPENAI_API_KEY: "sk-x" },
     osEnv,
