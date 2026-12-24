@@ -1374,7 +1374,7 @@ export const renderDiagnostics = (
     "- Tokens (all classes): input, output, cache-read and cache-write tokens, plus reasoning tokens where the platform bills them apart. Cache hit: cache-read tokens ÷ (input + cache-read + cache-write) of the units that report cache counters.",
     "- Tool calls: tool invocations. Tool turns: LLM turns with at least one tool call.",
     "- Usage group: one folded host or subagent usage row for a stage, model and effort; not an agent or a message.",
-    "- Delegate usage sources: `session` (transcript), `stdout` (delegate output), `stdout fallback` (stdout used when the transcript was unavailable or held only unrecorded steps), `legacy source unknown` (usage without a recorded source), `unmeasured` (no usage).",
+    "- Delegate usage sources: `session` (transcript), `stdout` (delegate output), `stdout fallback` (stdout used when the transcript was unavailable or held only unrecorded steps), `unmeasured` (no usage).",
     "- At stake: what a finding's causes cost: an estimated cost, else driver time, else `—`. Retro notes print first, by category; the other findings follow, ranked by it.",
     "- Rule: the shipped Dispatch rule that a retro note names; `none` when no rule covers its case.",
     "- From fixes: the findings of a review round that an earlier fix caused.",
@@ -1475,7 +1475,7 @@ export const renderDiagnostics = (
   };
 
   const leadTail = (view: CompactedView) => [
-    `- Waste / recovery: ${wasteText} · extra ${countText(summaryValues.recovery.extraLaunches)} · superseded ${countText(summaryValues.recovery.supersededLaunches)} · nudge ${countText(summaryValues.recovery.nudges)} · wrap-up ${countText(summaryValues.recovery.wrapUps)} · writer relaunches ${countText(summaryValues.recovery.writerRelaunches)}${failedText(recovery)}${churn ? ` · review churn ${churn}` : ""}`,
+    `- Waste / recovery: ${wasteText} · extra ${countText(recovery.extraLaunches)} · superseded ${countText(recovery.reworkLaunches)} · nudge ${countText(recovery.nudges)} · wrap-up ${countText(recovery.wrapUps)} · writer relaunches ${countText(recovery.writerRelaunches)}${failedText(recovery)}${churn ? ` · review churn ${churn}` : ""}`,
     ...warningLines(data),
     "",
     ...findingLines(view),

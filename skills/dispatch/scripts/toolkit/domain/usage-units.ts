@@ -632,7 +632,7 @@ interface UsageEvidence {
 }
 
 export const sourceOfUsage = (item: UsageEvidence) => {
-  if (!item.usage) {
+  if (!item.usage || !item.usageSource) {
     return "unmeasured";
   }
 
@@ -646,7 +646,7 @@ export const sourceOfUsage = (item: UsageEvidence) => {
     return "stdout fallback";
   }
 
-  return item.usageSource ?? "legacy source unknown";
+  return item.usageSource;
 };
 
 /** In the order the report prints them. */
@@ -655,7 +655,6 @@ export const sourcesOf = (items: readonly UsageEvidence[]) => {
     session: 0,
     stdout: 0,
     "stdout fallback": 0,
-    "legacy source unknown": 0,
     unmeasured: 0,
   };
 

@@ -3,7 +3,7 @@ import { isRecord, parseJson } from "../../lib/json.ts";
 import type { JsonObject, JsonValue } from "../../lib/json.ts";
 import type { ReportModel } from "./diagnostics-types.ts";
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 /** A cut render keeps only its two keys. */
 export const serializeDiagnostics = (model: ReportModel) => ({

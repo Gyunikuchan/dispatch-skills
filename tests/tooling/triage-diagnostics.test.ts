@@ -40,7 +40,7 @@ const ok = (
 
 const diagnosticsJson = (findings: ReturnType<typeof finding>[]) =>
   JSON.stringify({
-    schemaVersion: 5,
+    schemaVersion: 6,
     truncated: false,
     summary: { captureSpanMs: { state: "exact", value: 60_000 } },
     findings,
@@ -186,7 +186,7 @@ test("triage counts a design report's copy of an increment finding once", () => 
 });
 
 test("triage reads a finding without a run number as run 1", () => {
-  const report = { schemaVersion: 5, truncated: false };
+  const report = { schemaVersion: 6, truncated: false };
   const base = { code: "H8", component: "a.ts", evidence: "refused once" };
 
   const { ports } = fakePorts({
@@ -237,7 +237,7 @@ test("triage ranks groups by runs then findings", () => {
 test("triage reads the run start from provenance and falls back to the folder time", () => {
   const withProvenance = (startedAt: unknown) =>
     JSON.stringify({
-      schemaVersion: 5,
+      schemaVersion: 6,
       truncated: false,
       provenance: { startedAt },
       summary: { captureSpanMs: { state: "exact", value: 60_000 } },
@@ -287,7 +287,7 @@ test("triage reads the run start from provenance and falls back to the folder ti
   );
   assert.match(
     versionOne && "skipped" in versionOne ? versionOne.skipped : "",
-    /^schema version 1, not 5; render it again to read it$/u
+    /^schema version 1, not 6; render it again to read it$/u
   );
 });
 
@@ -298,13 +298,13 @@ test("triage lists skipped sessions with reasons", () => {
         finding("H8", "scripts/toolkit/brief.ts"),
       ]),
       "root/20261201T0100Z-cut/diagnostics.json": JSON.stringify({
-        schemaVersion: 5,
+        schemaVersion: 6,
         truncated: true,
       }),
       "root/20261201T0200Z-missing/notes.md": "no diagnostics here",
       "root/20261201T0300Z-broken/diagnostics.json": "{not json",
       "root/20261201T0400Z-shape/diagnostics.json": JSON.stringify({
-        schemaVersion: 5,
+        schemaVersion: 6,
         truncated: false,
         findings: [{ code: "H8" }],
       }),
@@ -335,7 +335,7 @@ test("triage lists skipped sessions with reasons", () => {
   assert.match(skipped[3]?.[1] ?? "", /^malformed: /u);
   assert.equal(
     skipped[4]?.[1],
-    "schema version 4, not 5; render it again to read it"
+    "schema version 4, not 6; render it again to read it"
   );
 
   assert.equal(main(["--dir", "root"], ports), 0);
@@ -468,7 +468,7 @@ test("triage asks Git for the short sha of a commit after the run end", () => {
 
 const sectionReport = (reconcile: unknown[], total: number) =>
   JSON.stringify({
-    schemaVersion: 5,
+    schemaVersion: 6,
     truncated: false,
     findings: [],
     reviewHealth: {
@@ -534,7 +534,7 @@ test("triage --section reads every session and a top-level key by name", () => {
     { folder: "20261201T0000Z-a", section: [{ cost: 1 }] },
     {
       folder: "20261201T0100Z-b",
-      skipped: "schema version 4, not 5; render it again to read it",
+      skipped: "schema version 4, not 6; render it again to read it",
     },
   ]);
 });
@@ -584,7 +584,7 @@ const runReport = (
   rest: JsonObject = {}
 ) =>
   JSON.stringify({
-    schemaVersion: 5,
+    schemaVersion: 6,
     truncated: false,
     provenance: { startedAt: value(startedAt) },
     summary,
@@ -657,7 +657,7 @@ test("triage --view runs prints one row per session, newest first, and names ano
   assert.ok(lines.some((line) => line.includes("overlap")));
   assert.ok(
     lines.includes(
-      "- c-old-schema: schema version 4, not 5; render it again to read it"
+      "- c-old-schema: schema version 4, not 6; render it again to read it"
     )
   );
 });

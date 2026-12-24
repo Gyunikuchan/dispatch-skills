@@ -100,14 +100,12 @@ const PLACEHOLDER = /(?<!\w)<[A-Za-z0-9](?:[^<>]*[^<>\s])?>/u;
 export const unfilledPlaceholder = (text: string) =>
   PLACEHOLDER.exec(text.replaceAll(CODE_SPAN, " "))?.[0] ?? null;
 
-/** Null for a code, sync or malformed note and for a reviewed note that holds a placeholder. */
+/** Null for a code, sync or malformed note. */
 export const parseLiteNote = (text: unknown) => {
   const trimmed = typeof text === "string" ? text.trim() : "";
   const { mode, hash, kind } = LITE_NOTE.exec(trimmed)?.groups ?? {};
 
-  return hash !== undefined &&
-    (kind === undefined) === (mode === "skipped") &&
-    (mode === "skipped" || unfilledPlaceholder(trimmed) === null)
+  return hash !== undefined && (kind === undefined) === (mode === "skipped")
     ? { mode, hash }
     : null;
 };
@@ -120,9 +118,7 @@ export const parseCommitNote = (text: unknown) => {
   const { kind, commits } = COMMIT_NOTE.exec(trimmed)?.groups ?? {};
   const oids = commits?.split(",") ?? [];
 
-  return kind !== undefined &&
-    oids.every((oid) => isGitObjectId(oid)) &&
-    unfilledPlaceholder(trimmed) === null
+  return kind !== undefined && oids.every((oid) => isGitObjectId(oid))
     ? { kind, commits: oids }
     : null;
 };

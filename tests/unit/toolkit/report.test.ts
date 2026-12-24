@@ -1764,7 +1764,7 @@ const addRuling = async (
     f.deps
   );
 
-// An append refuses these rows, so they are stored as an older toolkit stored them.
+// Stores a row past the append checks, which read the spec file.
 const seedRecord = (
   f: Fixture,
   row: { kind: string; key: string; data: JsonObject }
@@ -1781,20 +1781,7 @@ const seedRecord = (
   });
 };
 
-// A value outside the ruling set cannot append.
-const seedRuling = (f: Fixture, subject: string, value: string) => {
-  seedRecord(f, {
-    kind: "ruling",
-    key: `ruling:${subject}:${value}`,
-    data: {
-      subject,
-      ruling: value,
-      rationale: "checked against the evidence",
-    },
-  });
-};
-
-// A spec path that is no readable file cannot append.
+// The spec file went away after the append.
 const seedMissingSpec = (f: Fixture, noOp: boolean) => {
   seedRecord(f, {
     kind: "integrate",
@@ -1997,7 +1984,6 @@ test("report render proof warnings list gaps, a reported concern and concern rul
     );
     await addRuling(f, "concern:1:C1", "deferred", "later");
     await addRuling(f, "concern:1:C1", "accepted", "agreed");
-    seedRuling(f, "concern:1:C2", "unaffected");
     await addRuling(f, "concern:9:C1", "accepted");
 
     const proof = await renderedProof(f);
@@ -2010,7 +1996,6 @@ test("report render proof warnings list gaps, a reported concern and concern rul
       "REQ-2 has no row (gap)",
       "REQ-3 has no row (gap)",
       "concern 1:C2 reported as C1",
-      "concern ruling unaffected on concern:1:C2 is not accepted, rejected, duplicate or deferred",
       "concern subject concern:9:C1 matches no stored concern",
     ]);
 
@@ -2029,25 +2014,6 @@ test("report render proof warnings list gaps, a reported concern and concern rul
       proof.includes(`  - C2 (cycle 1): ${second} Disposition: none`),
       proof
     );
-  });
-});
-
-test("report render proof warnings keep an accepted disposition after a later unlisted ruling", async () => {
-  await withProof(async (f) => {
-    await addVerification(f, 1, {
-      rows: [inspectedRow("A1", "REQ-1")],
-      concerns: [CONCERN],
-    });
-    await addRuling(f, "concern:1:C1", "accepted", "agreed");
-    seedRuling(f, "concern:1:C1", "unaffected");
-
-    const proof = await renderedProof(f);
-
-    assert.ok(proof.includes("Disposition: accepted — agreed"), proof);
-    assert.deepEqual(warningLines(proof), [
-      "no spec named; REQ gaps not computed",
-      "concern ruling unaffected on concern:1:C1 is not accepted, rejected, duplicate or deferred",
-    ]);
   });
 });
 
@@ -2093,7 +2059,7 @@ test("report render proof warnings name each spec form and stay silent for a no-
   }
 });
 
-test("report render proof warnings judge concern rulings per output and join concerns of either target", async () => {
+test("report render proof warnings join concerns of either target", async () => {
   await withProof(async (f) => {
     await addVerification(f, 1, {
       rows: [inspectedRow("A1", "REQ-1")],
@@ -2109,24 +2075,20 @@ test("report render proof warnings judge concern rulings per output and join con
       { target: "other" }
     );
     await addOther(f, 4, [inspectedRow("B3", "REQ-1")]);
-    seedRuling(f, "concern:1:C1", "unaffected");
-    seedRuling(f, "concern:3:C1", "unaffected");
     await addRuling(f, "concern:3:C2", "accepted", "agreed");
     await addRuling(f, "concern:8:C1", "accepted");
 
     const { walkthrough, summary } = await renderReport(f);
 
-    // A concern of either target is not unmatched in any output; an unlisted value warns only in the output of the kind that stores the concern.
+    // A concern of either target is not unmatched in any output.
     assert.deepEqual(warningLines(runtimeProofOf(walkthrough)), [
       "no spec named; REQ gaps not computed",
-      "concern ruling unaffected on concern:1:C1 is not accepted, rejected, duplicate or deferred",
       "concern subject concern:8:C1 matches no stored concern",
     ]);
     // The concerns sit in an older record of the kind that the latest record does not show.
     assert.deepEqual(warningLines(defined(summary)), [
       "no spec named; REQ gaps not computed",
       "concern 3:C2 reported as C1",
-      "concern ruling unaffected on concern:3:C1 is not accepted, rejected, duplicate or deferred",
       "concern subject concern:8:C1 matches no stored concern",
     ]);
   });

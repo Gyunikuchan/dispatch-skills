@@ -41,7 +41,6 @@ import { reviewRoundsOf } from "./recovery.ts";
 import {
   NOT_APPLICABLE_COUNT,
   NOT_APPLICABLE_TEXT,
-  UNAVAILABLE_COUNT,
   UNAVAILABLE_TEXT,
   capList,
   costValueOf,
@@ -276,10 +275,6 @@ export const phaseValuesOf = (r: PhaseRow): PhaseRowValues => {
         ? UNAVAILABLE_TEXT
         : { state: "value", value: r.outcome },
     wallMs: countCell(r.wallMs),
-    // NOTE: schema version 5 names these three times, which no capture records.
-    driverMs: UNAVAILABLE_COUNT,
-    hostMs: UNAVAILABLE_COUNT,
-    userMs: UNAVAILABLE_COUNT,
     invocations: r.items.length,
     input: t.input,
     cacheRead: t.cacheRead,

@@ -95,8 +95,6 @@ const AGENT_KEYS = {
 const PROVENANCE_KEYS = {
   version: true,
   build: true,
-  verb: true,
-  level: true,
   hosts: true,
   os: true,
   startedAt: true,

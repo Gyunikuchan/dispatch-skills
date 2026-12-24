@@ -103,7 +103,7 @@ const reviewedByNextRound = (session: string, fold: Fold, review: string) => {
   }
 };
 
-/** Only a reviewed note, or a skipped note that the tool minted, clears the debt; older and legacy notes clear nothing. */
+/** Only a reviewed note, or a skipped note that the tool minted, clears the debt. */
 const liteNoteClears = (
   fold: Fold,
   review: string,

@@ -161,17 +161,10 @@ test("finding units preserve round start rulings and count growth without findin
     [false, 0]
   );
   assert.deepEqual(
-    [
-      defined(units[0]).hot,
-      defined(units[0]).hotStreak,
-      defined(units[0]).growthStreak,
-    ],
-    [true, 1, 2]
+    [defined(units[0]).hot, defined(units[0]).hotStreak],
+    [true, 1]
   );
-  assert.deepEqual(
-    [defined(units[1]).hot, defined(units[1]).growthStreak],
-    [false, 2]
-  );
+  assert.equal(defined(units[1]).hot, false);
 });
 
 test("finding units resolve renamed IDs and new sections across inputs", () => {
@@ -213,7 +206,6 @@ test("finding units resolve renamed IDs and new sections across inputs", () => {
   ]);
   assert.equal(defined(units[0]).hot, false);
   assert.equal(defined(units[1]).delta, defined(units[1]).bytes);
-  assert.equal(defined(units[1]).growthStreak, 1);
 });
 
 const unitOf = (locus: string, heading: string) =>

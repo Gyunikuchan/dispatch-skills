@@ -24,7 +24,6 @@ export interface FindingUnit {
   mustRecurrence?: true;
   bytes?: number;
   delta?: number;
-  growthStreak?: number;
 }
 
 const SPEC_ROW = new RegExp(
@@ -230,21 +229,6 @@ export const findingUnits = (input: {
           if (previous !== undefined) {
             result.delta = bytes - previous;
           }
-
-          let growth = 0;
-
-          for (let i = index; i > 0; i -= 1) {
-            const a = size(unit, i);
-            const b = size(unit, i - 1);
-
-            if (a === undefined || b === undefined || a <= b) {
-              break;
-            }
-
-            growth += 1;
-          }
-
-          result.growthStreak = growth;
         }
       }
 

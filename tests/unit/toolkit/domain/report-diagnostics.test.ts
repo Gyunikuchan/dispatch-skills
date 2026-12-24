@@ -5912,11 +5912,11 @@ const JSON_SECTIONS = [
 const compactLimit = (text: string) =>
   Math.max(DIAGNOSTIC_LIMITS.reportBytes / 32, Buffer.byteLength(text) - 2000);
 
-test("diagnostics json: a full report serialises schema version 5 with the listed sections only", () => {
+test("diagnostics json: a full report serialises schema version 6 with the listed sections only", () => {
   const { model } = renderDiagnostics([multiRoundFixture()], testPricer());
   const json = serializeJson(model);
 
-  assert.equal(json.schemaVersion, 5);
+  assert.equal(json.schemaVersion, 6);
   // The serializer spreads the model, so the model's key order is the JSON byte order.
   assert.deepEqual(Object.keys(json), [
     "schemaVersion",
@@ -6471,7 +6471,6 @@ test("diagnostics json: each yield and role state holds the value its report cel
     session: 2,
     stdout: 1,
     "stdout fallback": 0,
-    "legacy source unknown": 0,
     unmeasured: 1,
   });
   assert.ok(
@@ -6696,7 +6695,7 @@ test("diagnostics json: a render forced through the byte cut keeps only schemaVe
   const cut = renderDiagnostics([multiRoundFixture()], testPricer(), 4096);
 
   assert.deepEqual(serializeDiagnostics(cut.model), {
-    schemaVersion: 5,
+    schemaVersion: 6,
     truncated: true,
   });
   assert.throws(() =>
@@ -7404,8 +7403,6 @@ test("summary and provenance: Verb and Level come from the first run with a valu
 
   assert.deepEqual(json.summary.verb, { state: "value", value: "design" });
   assert.deepEqual(json.summary.level, { state: "value", value: "high" });
-  assert.deepEqual(json.provenance.verb, json.summary.verb);
-  assert.deepEqual(json.provenance.level, json.summary.level);
   assert.deepEqual(json.provenance.startedAt, {
     state: "value",
     value: "2026-11-22T09:00:00.000Z",

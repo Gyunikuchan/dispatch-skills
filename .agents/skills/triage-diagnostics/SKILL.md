@@ -36,7 +36,7 @@ The groups name a file, not a cause. Judge which notes share a cause, within a g
 
 The [note rules](../../../skills/dispatch/references/diagnostics.md) define `changed` and `missed` of the grounding rounds. A phase whose `changed` stays low while `missed` stays low is a candidate for a trial run without that round; the counts alone do not prove that the round is not needed. `—` marks a value that an older note does not give.
 
-Every mode except `--view retro` reads `diagnostics.json` of `schemaVersion` 5 only and lists any other session as skipped with its version. To read an older session, render it again with diagnostics enabled on the machine that holds its host transcripts, then rerun the script:
+Every mode except `--view retro` reads `diagnostics.json` of `schemaVersion` 6 only and lists any other session as skipped with its version. To read an older session, render it again with diagnostics enabled on the machine that holds its host transcripts, then rerun the script. A session whose database an older Dispatch version wrote refuses `legacy-session` and stays skipped:
 
 ```bash
 node <skill-dir>/../dispatch/scripts/dispatch.ts diagnostics render --session <session-dir>

@@ -2,10 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 
-import {
-  insertLedgerRows,
-  writeDb,
-} from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import {
   appendRecords,
   assertHandWritten,
@@ -16,10 +13,7 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import {
-  rowsOf,
-  validateRecord,
-} from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { validateRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "../../helpers/append-one.ts";
 import { cleanPlan, cleanSpec, warnedPlan } from "../../helpers/artifacts.ts";
 import {
@@ -156,36 +150,6 @@ test("a corrupt row names its sequence, its kind when readable and the failing f
     assert.match(
       moved.message ?? "",
       /^invalid record at seq 7, kind note: seq is 8/u
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("a stored review ruling with a malformed subject still folds", () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    writeDb(f.session, (tx) => {
-      insertLedgerRows(tx, [
-        {
-          seq: 1,
-          at: "2026-01-01T00:00:00.000Z",
-          kind: "ruling",
-          by: "orchestrator",
-          key: "legacy",
-          data: {
-            subject: "review:finding",
-            ruling: "rejected",
-            rationale: "Verified",
-          },
-        },
-      ]);
-    });
-
-    assert.deepEqual(
-      rowsOf(foldLedger(f.session), "ruling").map((row) => row.data.subject),
-      ["review:finding"]
     );
   } finally {
     f.cleanup();

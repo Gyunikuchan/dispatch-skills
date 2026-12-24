@@ -480,8 +480,8 @@ const checkBind = (data: JsonObject, stored: boolean) => {
   }
 };
 
-/** The `contract` row and a `check` criterion rest on their commands, so a waiver of either would excuse nothing; a stored one still folds for an older ledger. */
-const checkWaiver = (data: JsonObject, stored: boolean) => {
+/** The `contract` row and a `check` criterion rest on their commands, so a waiver of either would excuse nothing. */
+const checkWaiver = (data: JsonObject) => {
   if (Object.hasOwn(data, "command") === Object.hasOwn(data, "criterion")) {
     invalid(
       "data",
@@ -489,7 +489,7 @@ const checkWaiver = (data: JsonObject, stored: boolean) => {
     );
   }
 
-  if (!stored && data["criterion"] === "contract") {
+  if (data["criterion"] === "contract") {
     invalid(
       "data.criterion",
       "an inspect or review criterion; to excuse a failing plan command, name its exact text in data.command"
@@ -497,9 +497,9 @@ const checkWaiver = (data: JsonObject, stored: boolean) => {
   }
 };
 
-/** A `manual-complete` on `contract` would excuse commands that it names none of, so an append of one is refused. */
-const checkManualComplete = (data: JsonObject, stored: boolean) => {
-  if (!stored && data["criterion"] === "contract") {
+/** A `manual-complete` on `contract` would excuse commands that it names none of, so the ledger refuses one. */
+const checkManualComplete = (data: JsonObject) => {
+  if (data["criterion"] === "contract") {
     invalid(
       "data.criterion",
       "a criterion ID; to excuse a failing plan command, record a waiver that names its exact text in data.command"
@@ -550,7 +550,7 @@ const checkVerification = (data: JsonObject, stored: boolean) => {
 };
 
 // oxlint-disable-next-line eslint/complexity -- one branch per ruling subject family and rating field.
-const checkRuling = (data: JsonObject, stored: boolean) => {
+const checkRuling = (data: JsonObject) => {
   const subject: unknown = data["subject"];
   const review = REVIEW_SUBJECT.has(subject);
   const acceptedReview = review && data["ruling"] === "accepted";
@@ -560,13 +560,11 @@ const checkRuling = (data: JsonObject, stored: boolean) => {
     invalid("data.subject", VERIFICATION_SUBJECT.grammar);
   }
 
-  // A stored malformed `review:` subject still folds; only an append refuses it.
-  if (review && !stored && REVIEW_SUBJECT.parse(subject) === null) {
+  if (review && REVIEW_SUBJECT.parse(subject) === null) {
     invalid("data.subject", REVIEW_SUBJECT.grammar);
   }
 
-  // A stored `concern:` row with another value folds and keeps its proof-view warning; only an append refuses it.
-  if (review || verification || (!stored && CONCERN_SUBJECT.has(subject))) {
+  if (review || verification || CONCERN_SUBJECT.has(subject)) {
     choice(...RULINGS).parse(data["ruling"], "data.ruling");
   }
 
@@ -739,8 +737,6 @@ interface Authorship {
   readonly after?: (record: Authored) => void;
   /** `required`: an append carries `key`; a function checks the key of an append. Stored rows skip key rules. */
   readonly key?: "required" | ((record: Authored) => void);
-  /** Rules that only an append runs, so a ledger that holds a row from an older toolkit still reads. */
-  readonly onAppend?: (record: Authored) => void;
 }
 
 interface FlatContract extends DataContract, Authorship {
@@ -837,7 +833,11 @@ const LEDGER_KINDS = {
     fields: { text },
     userOnly: ({ key }) =>
       REPOSITORY_RERUN_KEY.has(key) ? "repository rerun" : undefined,
-    after: ({ key }) => {
+    after: (record) => {
+      const { key } = record;
+
+      checkLiteNotePlaceholder(record);
+
       for (const grammar of [REPOSITORY_RERUN_KEY, REPOSITORY_CHANGES_KEY]) {
         if (grammar.has(key) && grammar.parse(key) === null) {
           invalid("record.key", grammar.grammar);
@@ -845,7 +845,6 @@ const LEDGER_KINDS = {
       }
     },
     key: "required",
-    onAppend: checkLiteNotePlaceholder,
   },
   edit: {
     fields: {
@@ -1239,7 +1238,6 @@ export function validateRecord(
 
   if (!stored) {
     checkKey(contract, value);
-    contract.onAppend?.(value);
   }
 
   return value;

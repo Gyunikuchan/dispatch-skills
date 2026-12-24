@@ -146,10 +146,6 @@ export const costCoverage = (
         gaps.add("delegate usage unavailable");
       }
 
-      if (sources["legacy source unknown"]) {
-        gaps.add("delegate legacy source unknown");
-      }
-
       if (sources["stdout fallback"]) {
         gaps.add("delegate stdout fallback");
       }

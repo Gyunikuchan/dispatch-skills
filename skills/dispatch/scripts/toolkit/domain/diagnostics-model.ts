@@ -545,13 +545,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       share: recovery.values.wasteShare,
       sharePartial: recovery.values.wastePartial,
     },
-    recovery: {
-      extraLaunches: recovery.values.extraLaunches,
-      supersededLaunches: recovery.values.reworkLaunches,
-      nudges: recovery.values.nudges,
-      wrapUps: recovery.values.wrapUps,
-      writerRelaunches: recovery.values.writerRelaunches,
-    },
   };
 
   const sections = sectionsOf(
@@ -636,8 +629,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
         ...new Set(builds.flatMap((p) => (hasText(p.build) ? [p.build] : []))),
       ].join(", ")
     ),
-    verb: summaryValues.verb,
-    level: summaryValues.level,
     hosts: hostCut.kept,
     os: osCut.kept,
     startedAt: textOf(startedAt),

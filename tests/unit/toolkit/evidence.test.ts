@@ -260,12 +260,11 @@ describe("command evidence states", () => {
       "node a"
     );
 
-    // A changed command text is another command, and a waiver of a criterion ID excuses no command.
+    // A changed command text is another command.
     assert.equal(
       rows([
         { kind: "evidence", data: evidence("node a") },
         waiver({ command: "node b --verbose", reason: "x" }),
-        waiver({ criterion: "contract", reason: "stored by an older toolkit" }),
       ]).state,
       "missing"
     );

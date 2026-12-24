@@ -952,7 +952,7 @@ test("attempt persistence retries a failed write without repeating successful wr
   }
 });
 
-test("capture reread retains selected usage sources and rejects legacy failed zero", async () => {
+test("capture reread retains selected usage sources", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -1020,21 +1020,6 @@ test("capture reread retains selected usage sources and rejects legacy failed ze
       "cli"
     );
     observer.finish({ ok: true, exit: 0, summary: "done", value: null });
-    const legacy = { ...invocation, surface: "cli", outcome: "quota" };
-    captureRuns(f.session, [
-      {
-        ...legacy,
-        model: "legacy-zero",
-        usage: { input: 0, output: 0 },
-        coverage: ["transcript unavailable"],
-      },
-      {
-        ...legacy,
-        model: "legacy-nonzero",
-        usage: { input: 2, output: 0 },
-        usageSource: "private-source",
-      },
-    ]);
 
     const observed = sessionFacts(
       f.session,
@@ -1058,13 +1043,6 @@ test("capture reread retains selected usage sources and rejects legacy failed ze
           3,
           "stdout",
           ["transcript unavailable", "invalid counters"],
-        ],
-        ["legacy-nonzero", 2, undefined, undefined],
-        [
-          "legacy-zero",
-          undefined,
-          undefined,
-          ["transcript unavailable", "unverified zero"],
         ],
       ]
     );
@@ -1166,17 +1144,17 @@ test("response evidence retains verified aliases across captures and distinguish
       observer.finish({ ok: true, exit: 0, summary: "done", value: null });
     }
 
-    const legacy = {
+    const bare = {
       platform: "claude",
-      model: "legacy",
+      model: "bare",
       launched: true,
       outcome: "ok",
     };
 
     captureRuns(f.session, [
-      legacy,
+      bare,
       {
-        ...legacy,
+        ...bare,
         model: "unsafe",
         responses: [
           {
@@ -1231,7 +1209,7 @@ test("response evidence retains verified aliases across captures and distinguish
       observed: 0,
       uncachedInput: 0,
     });
-    assert.equal(observed.get("legacy"), undefined);
+    assert.equal(observed.get("bare"), undefined);
     assert.equal(observed.get("unsafe"), undefined);
 
     for (const { body } of listCaptures(f.session).filter(

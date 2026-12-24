@@ -6,7 +6,6 @@ import { test } from "node:test";
 
 import {
   createSessionDb,
-  insertLedgerRows,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
@@ -34,7 +33,6 @@ import {
   listOf,
   narrow,
   readJson,
-  refusal,
   text as textCheck,
   withFields,
 } from "../../helpers/guards.ts";
@@ -4335,72 +4333,6 @@ test("owed lite round: only a reviewed note with the current hash clears the deb
 
     await liteNote(f, PLAN_REVIEW, 1, 4, LEGACY_NOTE);
     assert.deepEqual(owedNow(f), owed, "the newest note alone decides");
-  } finally {
-    f.cleanup();
-  }
-});
-
-// A note that an older toolkit appended: it bypasses the append rules, so the ledger holds what a refusal now keeps out.
-const storeNote = (f: Fixture, key: string, text: string) => {
-  const seq = foldLedger(f.session).lastSeq + 1;
-
-  writeDb(f.session, (tx) => {
-    insertLedgerRows(tx, [
-      {
-        seq,
-        kind: "note",
-        key,
-        by: "orchestrator",
-        at: "2026-01-01T00:00:00.000Z",
-        data: { text },
-      },
-    ]);
-  });
-};
-
-test("owed lite round: a stored note with unfilled placeholders leaves the debt open for review run and status, and the next filled note clears it", async () => {
-  const f = await fixture();
-
-  try {
-    await reviewed(f);
-    withoutNextRound(f);
-    const owed = { owed: { review: PLAN_REVIEW, round: 1 } };
-    const key = (n: number) => `fix-review-lite:${PLAN_REVIEW}:1:${n}`;
-    const hash = planHash(f);
-
-    // The text of the skeleton of an earlier version, with its hash.
-    storeNote(
-      f,
-      key(1),
-      `mode=reviewed; hash=${hash}; kind plan; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>`
-    );
-    assert.deepEqual(owedNow(f), owed, "the unfilled note clears nothing");
-    assert.deepEqual(owedLite(f.session, foldLedger(f.session)), {
-      owed: { ...owed.owed, kind: "plan" },
-      artifact: boundPlanFile(f),
-    });
-
-    await assert.rejects(
-      liteNote(
-        f,
-        PLAN_REVIEW,
-        1,
-        2,
-        `mode=reviewed; hash=${hash}; kind plan; <n>`
-      ),
-      (error) => narrow(error, refusal).reason === "invalid-record"
-    );
-    assert.deepEqual(owedNow(f), owed, "a refused note clears nothing either");
-
-    await liteNote(
-      f,
-      PLAN_REVIEW,
-      1,
-      2,
-      `mode=reviewed; hash=${hash}; kind plan`
-    );
-    assert.deepEqual(owedNow(f), {});
-    assert.deepEqual(owedLite(f.session, foldLedger(f.session)), {});
   } finally {
     f.cleanup();
   }

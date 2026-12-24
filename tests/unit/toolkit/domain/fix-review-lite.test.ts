@@ -202,8 +202,6 @@ test("lite note parser reads the mode and hash of a reviewed or skipped note and
     `mode=reviewed; hash=${HASH}; kind code; raised 1`,
     `mode=reviewed; hash=${HASH}; kind plans`,
     `mode=reviewed; hash=${HASH}; kind plan raised 1`,
-    `mode=reviewed; hash=${HASH}; kind plan; raised <n>; confirmed <n>`,
-    `mode=reviewed; hash=${HASH}; kind plan; rejected <id: evidence | none>`,
     `mode=skipped; hash=${HASH}; kind plan; raised 1`,
     `mode=skipped; hash=${HASH}; reason=`,
     `mode=skipped; hash=${HASH}; reason=a\nb`,
@@ -423,7 +421,7 @@ test("a code or sync note round-trips its commits from skeleton to parser, with 
   }
 });
 
-test("a note without commits, with a malformed list or with a placeholder names no commit", () => {
+test("a note without commits, or with a malformed list names no commit", () => {
   const oid = "a".repeat(40);
 
   for (const text of [
@@ -436,7 +434,6 @@ test("a note without commits, with a malformed list or with a placeholder names 
     `kind code; commits=${oid.toUpperCase()}`,
     `kind plan; commits=${oid}`,
     "kind sync; commits=<oid>",
-    `kind sync; commits=${oid}; raised <n>`,
     `commits=${oid}`,
     undefined,
   ]) {

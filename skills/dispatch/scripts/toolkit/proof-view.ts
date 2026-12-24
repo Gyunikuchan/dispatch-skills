@@ -3,7 +3,7 @@
 import { storedTable } from "./claim-table.ts";
 import type { ClaimRow, LimitEntry } from "./claim-table.ts";
 import { CONCERN_SUBJECT, concernSubject } from "./domain/ids.ts";
-import { isRuling, RULINGS } from "./domain/severity.ts";
+import { isRuling } from "./domain/severity.ts";
 import { openingRows } from "./integration-state.ts";
 import { textValue } from "./narrow.ts";
 import { rowsOf } from "./records.ts";
@@ -76,8 +76,6 @@ export const storedConcernSubjects = (fold: Fold) =>
     )
   );
 
-const RULING_CHOICES = `${RULINGS.slice(0, -1).join(", ")} or ${RULINGS.at(-1)}`;
-
 export const danglingConcernWarning = (
   stored: ReadonlySet<string>,
   subject: string
@@ -85,12 +83,6 @@ export const danglingConcernWarning = (
   CONCERN_SUBJECT.parse(subject) !== null && stored.has(subject)
     ? []
     : [`concern subject ${subject} matches no stored concern`];
-
-/** An append refuses such a value, so only a stored row reaches this warning. */
-const invalidConcernRulingWarning = (subject: string, ruling: string) =>
-  isRuling(ruling)
-    ? null
-    : `concern ruling ${ruling} on ${subject} is not ${RULING_CHOICES}`;
 
 export const noReqListWarning = (spec: string) =>
   `spec ${spec} has no readable REQ list; REQ gaps not computed`;
@@ -134,24 +126,16 @@ const recordWarnings = (
     }
   }
 
-  const ofKind = new Set(storedConcerns(records).map(concernSubject));
   const ofAny = storedConcernSubjects(fold);
 
   for (const { data } of rowsOf(fold, "ruling")) {
-    const { subject, ruling } = data;
+    const { subject } = data;
 
     if (!CONCERN_SUBJECT.has(subject)) {
       continue;
     }
 
-    const [unmatched] = danglingConcernWarning(ofAny, subject);
-    const invalid = invalidConcernRulingWarning(subject, ruling);
-
-    if (unmatched !== undefined) {
-      warnings.push(unmatched);
-    } else if (invalid !== null && ofKind.has(subject)) {
-      warnings.push(invalid);
-    }
+    warnings.push(...danglingConcernWarning(ofAny, subject));
   }
 
   return warnings;

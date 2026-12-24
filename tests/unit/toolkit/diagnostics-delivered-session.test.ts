@@ -103,17 +103,10 @@ test("report complete, diagnostics render and the run measure agree on a deliver
       ),
       withFields({
         schemaVersion: numeric,
-        provenance: withFields({
-          verb: withFields({ state: text, value: text }),
-        }),
       })
     );
 
-    assert.equal(machineReadable.schemaVersion, 5);
-    assert.deepEqual(machineReadable.provenance.verb, {
-      state: "value",
-      value: "implement",
-    });
+    assert.equal(machineReadable.schemaVersion, 6);
 
     const pairs = parsePairs({
       pairs: [

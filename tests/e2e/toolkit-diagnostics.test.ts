@@ -207,13 +207,13 @@ test("diagnostics stay observational across CLI recovery and report render", asy
         )
       ),
       withFields({
-        schemaVersion: literal(5),
+        schemaVersion: literal(6),
         provenance: withFields({ startedAt: withFields({ state: text }) }),
         phases: listOf(withFields({ phase: text })),
       })
     );
 
-    assert.equal(data.schemaVersion, 5);
+    assert.equal(data.schemaVersion, 6);
     assert.ok(data.phases.length > 0);
     assert.match(report, /completed/iu);
     assert.doesNotMatch(

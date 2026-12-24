@@ -557,6 +557,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
           surface: "cli",
           launched: true,
           outcome: "ok",
+          usageSource: "stdout",
           usage: { input: 1_000_000, output: 0 },
         },
       ]);
@@ -599,7 +600,9 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
         /^- Estimated cost not estimated \(rate table unavailable\)/mu,
         "missing table"
       );
-      assert.ok(stageRow(render(true)).endsWith("| 1/1 measured | — | — |"));
+      assert.ok(
+        stageRow(render(true)).endsWith("| 1/1 measured · stdout | — | — |")
+      );
       fs.mkdirSync(path.dirname(table), { recursive: true });
       fs.writeFileSync(table, "{ not json");
       assert.match(render(true), /not estimated/u, "unreadable table");
@@ -612,12 +615,12 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
         /^- Estimated cost ~\$2\.00 \(partial\) · priced 1 · unpriced 0/mu
       );
       assert.ok(
-        stageRow(text).endsWith("| 1/1 measured | — | ~$2.00 |"),
+        stageRow(text).endsWith("| 1/1 measured · stdout | — | ~$2.00 |"),
         stageRow(text)
       );
       assert.match(
         text,
-        /^\| Platform delegates \| ██████████ 100% \| ~\$2\.00 \| 1,000,000 \| — \| n\/a \| — \| — \| 1 legacy source unknown \|$/mu
+        /^\| Platform delegates \| ██████████ 100% \| ~\$2\.00 \| 1,000,000 \| — \| n\/a \| — \| — \| 1 stdout \|$/mu
       );
       assert.match(text, /table 2026-12-16 · UTC day .*1 shipped, 0 override/u);
 
@@ -2271,7 +2274,7 @@ test("json write: a failed render keeps the earlier report and JSON", () => {
 
   try {
     const report = path.join(f.session, "diagnostics.md");
-    const stored = '{"schemaVersion":5}\n';
+    const stored = '{"schemaVersion":6}\n';
 
     fs.writeFileSync(report, "older report\n");
     fs.writeFileSync(renderedJsonPath(f.session), stored);
@@ -2406,7 +2409,7 @@ test("json write: a re-render after an interrupted write repairs the pair", asyn
         renderedJsonPath(f.session),
         withFields({ schemaVersion: numeric })
       ).schemaVersion,
-      5
+      6
     );
   } finally {
     f.cleanup();
@@ -2485,7 +2488,7 @@ test("json write: the pair writer's JSON holds no canary string", () => {
 
     assert.equal(
       parseJson(written, withFields({ schemaVersion: numeric })).schemaVersion,
-      5
+      6
     );
     assert.equal(written.includes("canary"), false);
   } finally {

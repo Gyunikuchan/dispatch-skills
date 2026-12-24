@@ -1842,7 +1842,7 @@ test("a stored accepted review ruling without a fix choice is invalid", () => {
   );
 });
 
-test("a review ruling subject that the grammar cannot parse refuses on append and validates when stored", () => {
+test("a review ruling subject that the grammar cannot parse is refused", () => {
   for (const subject of ["review:finding", "review:", "review:plan:F001"]) {
     const data = { subject, fix: "proposed" };
 
@@ -1860,14 +1860,6 @@ test("a review ruling subject that the grammar cannot parse refuses on append an
       },
       subject
     );
-    assert.doesNotThrow(
-      () =>
-        validateRecord(
-          { ...fixChoice(data), seq: 1, at: "2026-01-01T00:00:00.000Z" },
-          true
-        ),
-      subject
-    );
   }
 });
 
@@ -1878,7 +1870,7 @@ const concern = (ruling: string) => ({
   data: { subject: "concern:1:C1", ruling, rationale: "checked" },
 });
 
-test("a concern ruling takes a ruling value on append and names the allowed values; a stored row keeps any value", () => {
+test("a concern ruling takes a ruling value on append and names the allowed values", () => {
   for (const ruling of ["rejected", "duplicate", "deferred"]) {
     assert.doesNotThrow(() => validateRecord(concern(ruling)), ruling);
   }
@@ -1896,13 +1888,6 @@ test("a concern ruling takes a ruling value on append and names the allowed valu
 
       return true;
     }
-  );
-
-  assert.doesNotThrow(() =>
-    validateRecord(
-      { ...concern("accept"), seq: 1, at: "2026-01-01T00:00:00.000Z" },
-      true
-    )
   );
 });
 
@@ -2611,7 +2596,7 @@ test("a waiver stores with a warning when no bound plan can be read", async () =
   }
 });
 
-test("a manual-complete on contract is refused and says to waive the command, while a stored one still reads", async () => {
+test("a manual-complete on contract is refused and says to waive the command", async () => {
   const { f, append, stored } = await waiverSession();
 
   try {
@@ -2620,29 +2605,6 @@ test("a manual-complete on contract is refused and says to waive the command, wh
       /record a waiver that names its exact text in data\.command/u
     );
     assert.equal(stored("manual-complete").length, 0);
-
-    const row = {
-      kind: "manual-complete",
-      by: "user",
-      quote: "skip it",
-      key: "decision",
-      seq: 1,
-      at: "2026-10-23T00:00:00.000Z",
-      data: { criterion: "contract", evidence: "read", tree: "c".repeat(40) },
-    };
-
-    assert.equal(validateRecord(row, true).kind, "manual-complete");
-    assert.equal(
-      validateRecord(
-        {
-          ...row,
-          kind: "waiver",
-          data: { criterion: "contract", reason: "old" },
-        },
-        true
-      ).kind,
-      "waiver"
-    );
   } finally {
     f.cleanup();
   }

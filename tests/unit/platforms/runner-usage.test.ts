@@ -232,6 +232,7 @@ test("resumed launch subtracts usage already recorded for its session", async ()
     surface: "cli" as const,
     launched: true,
     outcome: "ok",
+    usageSource: "stdout" as const,
     usage: defined(normalizeUsage(value)),
   }));
 
@@ -239,11 +240,11 @@ test("resumed launch subtracts usage already recorded for its session", async ()
 
   assert.match(
     report,
-    /^\| agy \| 14 \| — \| — \| 8 \| — \| delegates 2\/2 measured \|/mu
+    /^\| agy \| 14 \| — \| — \| 8 \| — \| delegates 2\/2 measured · stdout \|/mu
   );
   assert.match(
     report,
-    /^\| Platform delegates \| ██████████ 100% \| — \| 22 \| .*2 legacy source unknown/mu
+    /^\| Platform delegates \| ██████████ 100% \| — \| 22 \| .*2 stdout/mu
   );
 });
 

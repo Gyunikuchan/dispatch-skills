@@ -5,7 +5,6 @@ import { LEVELS } from "../../lib/level.ts";
 import { pricingProblems } from "../../lib/pricing.ts";
 import { LAUNCH_ROLES } from "../../lib/usage/dispatch-role.ts";
 import type { LaunchRecord } from "../../lib/usage/dispatch-role.ts";
-import { hasUsageTokens } from "../../lib/usage/read.ts";
 import {
   COVERAGE_REASONS,
   MAX_ACTUAL_MODELS,
@@ -243,27 +242,13 @@ export const capturedInvocation = refine(
       configuredEffort,
       lifecycleSteps,
       coverage: _saved,
-      usage: savedUsage,
+      usage,
       ...rest
     } = row;
 
-    // Zero counters of a failed launch prove no use when no reader vouches for them.
-    const unverified =
-      measured &&
-      savedUsage !== undefined &&
-      usageSource === undefined &&
-      row.outcome !== "ok" &&
-      !hasUsageTokens(savedUsage);
-
-    if (measured && savedUsage === undefined && raw["usage"] !== undefined) {
+    if (measured && usage === undefined && raw["usage"] !== undefined) {
       reasons.add("invalid counters");
     }
-
-    if (unverified) {
-      reasons.add("unverified zero");
-    }
-
-    const clean = unverified ? undefined : savedUsage;
 
     const { responses, capped } = delegateResponsesOf(
       measured ? raw["responses"] : undefined
@@ -271,11 +256,11 @@ export const capturedInvocation = refine(
 
     return {
       ...rest,
-      ...opt("usage", clean),
-      ...opt("usageSource", clean && cli ? usageSource : undefined),
+      ...opt("usage", usage),
+      ...opt("usageSource", usage && cli ? usageSource : undefined),
       ...opt("configuredEffort", cli ? configuredEffort : undefined),
       ...opt("coverage", reasons.size ? [...reasons] : undefined),
-      ...reportedModelsOf(raw, clean),
+      ...reportedModelsOf(raw, usage),
       ...opt("responses", responses.length ? responses : undefined),
       ...(capped && { agentsDropped: true }),
       ...opt(

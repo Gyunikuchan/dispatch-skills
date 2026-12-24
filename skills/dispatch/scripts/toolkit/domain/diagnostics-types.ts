@@ -287,13 +287,6 @@ export interface SummaryValues {
     share: RatioValue;
     sharePartial: boolean;
   };
-  recovery: {
-    extraLaunches: CountValue;
-    supersededLaunches: CountValue;
-    nudges: CountValue;
-    wrapUps: CountValue;
-    writerRelaunches: CountValue;
-  };
 }
 
 /** One round row of the review-health table. `cap` is set only on a round past it. `wallMs` is the round's span from its first start to its critical end; `lowerBound` marks a span that excludes an unmeasured slot. */
@@ -408,8 +401,6 @@ export interface CollectionHealthValues {
 export interface ProvenanceValues {
   version: TextValue;
   build: TextValue;
-  verb: TextValue;
-  level: TextValue;
   hosts: string[];
   os: string[];
   startedAt: TextValue;
@@ -456,9 +447,6 @@ export interface PhaseRowValues {
   phase: string;
   outcome: TextValue;
   wallMs: CountValue;
-  driverMs: CountValue;
-  hostMs: CountValue;
-  userMs: CountValue;
   invocations: number;
   input: CountValue;
   cacheRead: CountValue;
