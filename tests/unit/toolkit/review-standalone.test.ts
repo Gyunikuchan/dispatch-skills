@@ -90,10 +90,7 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
     f.config(true);
     f.deps.liveness = {};
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    f.deps.orchestrator = {
-      platform: "codex",
-      model: "native",
-    } as typeof f.deps.orchestrator;
+    f.caller.host = "codex";
     const calls: { argv: string[]; env: NodeJS.ProcessEnv | undefined }[] = [];
 
     let feature = "feature-id";
@@ -614,7 +611,7 @@ test("review native-pending summary lists distinct summaryLaunch items within th
       JSON.stringify({ reasoning: { opencode: { targets } } })
     );
     f.deps.liveness = { opencode: true };
-    f.deps.orchestrator = { platform: "opencode" };
+    f.caller.host = "opencode";
 
     const design = f.artifact(
       "seven.design.md",

@@ -325,10 +325,7 @@ test("blocked slots, blockers and pending keep their notice", async () => {
           });
           f.deps.liveness = { claude: true };
           // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-          f.deps.orchestrator = {
-            platform: "codex",
-            model: "native",
-          } as typeof f.deps.orchestrator;
+          f.caller.host = "codex";
           // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
           f.deps.delegate = () =>
             reply(blockedReport("Cannot read the session artifact"));
@@ -386,10 +383,7 @@ test("blocked slots, blockers and pending keep their notice", async () => {
 
         try {
           // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-          f.deps.orchestrator = {
-            platform: "claude",
-            model: null,
-          } as typeof f.deps.orchestrator;
+          f.caller.host = "claude";
           const pending = await f.call();
           assert.equal(pending.exit, 4);
           assert.equal(pending.output.reason, "native-pending");
@@ -1275,7 +1269,7 @@ const nativeBesideCli = async () => {
   const f = await fixture();
 
   worktreeRun(f);
-  f.deps.orchestrator = { platform: "claude" };
+  f.caller.host = "claude";
   f.deps.delegate = async (platform, request, mode) => {
     await Promise.resolve();
 
@@ -1529,7 +1523,7 @@ test("a pending MUST rejection keeps its prompt ID across a native retry on a mo
         phases: { "code-review": { targets: { low: 1 }, rounds: { low: 1 } } },
       })
     );
-    f.deps.orchestrator = { platform: "codex" };
+    f.caller.host = "codex";
     f.deps.liveness = {};
 
     // Each checkout edit gives Git a new snapshot of the worktree target.
@@ -4081,10 +4075,7 @@ test("review run refuses with host-sandboxed under sandboxed claude host", async
 
     try {
       // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-      f.deps.orchestrator = {
-        platform: "claude",
-        model: null,
-      } as typeof f.deps.orchestrator;
+      f.caller.host = "claude";
       f.deps.env = { ...f.deps.env, SANDBOX_RUNTIME: "seatbelt" };
       const refused = await f.call();
       assert.equal(refused.exit, 4);
@@ -4122,10 +4113,7 @@ test("review run refuses with host-sandboxed under sandboxed claude host", async
         reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
       });
       // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-      f.deps.orchestrator = {
-        platform: "claude",
-        model: null,
-      } as typeof f.deps.orchestrator;
+      f.caller.host = "claude";
       f.deps.env = { ...f.deps.env, SANDBOX_RUNTIME: "seatbelt" };
       const nativeOnly = await f.call();
       assert.equal(nativeOnly.exit, 4);
@@ -4441,10 +4429,7 @@ test("reviewRun refuses broken-citation on new and superseded rounds but not nat
     fs.writeFileSync(realFile, "export const x = 1;\n");
     fs.writeFileSync(f4.plan, planSource("See `src/real.ts:1`."));
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    f4.deps.orchestrator = {
-      platform: "claude",
-      model: null,
-    } as typeof f4.deps.orchestrator;
+    f4.caller.host = "claude";
     const pending = await f4.call("plan", f4.plan);
     assert.equal(pending.exit, 4);
     assert.equal(pending.output.reason, "native-pending");

@@ -44,6 +44,7 @@ import {
   taskMap,
   successCriteria,
 } from "../../helpers/artifacts.ts";
+import { observerOf } from "../../helpers/call-context.ts";
 import {
   anything,
   defined,
@@ -64,6 +65,7 @@ import {
   recordBound,
   recordLevel,
 } from "../../helpers/ledger-setup.ts";
+import { mainWith } from "../../helpers/main-with.ts";
 import { treeSnapshot } from "../../helpers/review-fixture.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { copySkill } from "../../helpers/skill-copy.ts";
@@ -136,6 +138,7 @@ Shared constraint detail.
 const slash = (value: string) => value.split(path.sep).join("/");
 
 const sharedFixture = sessionFixture({ memory: true });
+const shippedSkillRoot = sharedFixture.deps.skillRoot;
 const bindings = new Map<boolean, SeedRow[]>();
 const cachedHashes = new Map<boolean, ReturnType<typeof currentHashes>>();
 const designPath = path.join(sharedFixture.root, "strategy.design.md");
@@ -174,6 +177,7 @@ const fixture = async (design = false, source = PLAN) => {
   }
 
   delete f.deps.hook;
+  f.deps.skillRoot = shippedSkillRoot;
   f.lines.length = 0;
   const planPath = f.artifact("work.plan.md", source);
   let key = cachedRows === undefined ? 0 : 2;
@@ -279,9 +283,7 @@ const fixture = async (design = false, source = PLAN) => {
   const call = async (task = "T1") => {
     f.lines.length = 0;
 
-    const host =
-      // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-      (f.deps.orchestrator as { platform: string } | null)?.platform ?? "codex";
+    const host = f.caller.host ?? "codex";
 
     const exit = await main(
       ["brief", "render", task, "--session", f.session, "--host", host],
@@ -458,7 +460,6 @@ describe("writer brief", () => {
           assert.doesNotMatch(brief, /Governing design:|strategy\.design\.md/u);
         }
       } finally {
-        fs.rmSync(path.join(f.root, "config.local.jsonc"), { force: true });
         f.cleanup();
       }
     }
@@ -486,7 +487,6 @@ describe("writer brief", () => {
       assert.equal(medium.exit, 4);
       assert.equal(medium.output.reason, "missing-approval");
     } finally {
-      fs.rmSync(path.join(f.root, "config.local.jsonc"), { force: true });
       f.cleanup();
     }
   });
@@ -1196,7 +1196,8 @@ describe("explorer brief", () => {
 
   test("explorer brief renders the reading budget and utility launch values", async () => {
     const f = await fixture();
-    const { skillRoot, orchestrator } = f.deps;
+    const { skillRoot } = f.deps;
+    const { host } = f.caller;
 
     const skill = limitSkill(path.join(f.root, "explorer-skill-sc4"));
 
@@ -1349,14 +1350,15 @@ describe("explorer brief", () => {
       assert.match(unresBrief, /utility entry not configured/u);
     } finally {
       f.deps.skillRoot = skillRoot;
-      f.deps.orchestrator = orchestrator;
+      f.caller.host = host;
       f.cleanup();
     }
   });
 
   test("research brief renders without outputPath and handles array questions and help", async () => {
     const f = await fixture();
-    const { skillRoot, orchestrator } = f.deps;
+    const { skillRoot } = f.deps;
+    const { host } = f.caller;
 
     const skill = limitSkill(path.join(f.root, "explorer-skill-sc5"));
 
@@ -1459,7 +1461,7 @@ describe("explorer brief", () => {
       assert.match(helpText, /kind.*contextLimit/iu);
     } finally {
       f.deps.skillRoot = skillRoot;
-      f.deps.orchestrator = orchestrator;
+      f.caller.host = host;
       f.cleanup();
     }
   });
@@ -1889,7 +1891,8 @@ describe("explorer map brief selection", () => {
 test("agy briefs carry the host-neutral launch line", async () => {
   const f = await fixture();
   // NOTE: fixture deps are shared across tests, so the swapped skill root and host are restored.
-  const { skillRoot, orchestrator } = f.deps;
+  const { skillRoot } = f.deps;
+  const { host } = f.caller;
 
   try {
     await f.approve();
@@ -1901,7 +1904,7 @@ test("agy briefs carry the host-neutral launch line", async () => {
       },
       coding: { agy: { low: { model: "agy-writer" } } },
     });
-    f.deps.orchestrator = { platform: "agy" };
+    f.caller.host = "agy";
 
     const utilityLaunch = "launch: model agy-exp, effort low";
 
@@ -1979,7 +1982,7 @@ test("agy briefs carry the host-neutral launch line", async () => {
     assert.equal(verifier.launchAs, utilityLaunch);
   } finally {
     f.deps.skillRoot = skillRoot;
-    f.deps.orchestrator = orchestrator;
+    f.caller.host = host;
     f.cleanup();
   }
 });
@@ -1987,7 +1990,7 @@ test("agy briefs carry the host-neutral launch line", async () => {
 test("brief results name the host model and effort", async () => {
   const f = await fixture(false, PLAN);
   await f.openIntegration();
-  const { skillRoot, orchestrator } = f.deps;
+  const { skillRoot } = f.deps;
   const skill = path.join(f.root, "launch-skill");
   copySkill(skill);
   const configPath = path.join(skill, "config.jsonc");
@@ -2050,7 +2053,6 @@ test("brief results name the host model and effort", async () => {
 
     const writerValue = async (host: PlatformId, level: string) => {
       await f.add("level", { level });
-      f.deps.orchestrator = { platform: host };
       f.lines.length = 0;
 
       const exit = await main(
@@ -2136,7 +2138,6 @@ test("brief results name the host model and effort", async () => {
           outputPath: "out.md",
         })
       );
-      f.deps.orchestrator = { platform: host };
       f.lines.length = 0;
 
       const exit = await main(
@@ -2262,7 +2263,6 @@ test("brief results name the host model and effort", async () => {
     assert.match(nullExplorer.summary, /; 1 warning/u);
   } finally {
     f.deps.skillRoot = skillRoot;
-    f.deps.orchestrator = orchestrator;
     f.cleanup();
   }
 });
@@ -2368,9 +2368,9 @@ const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
     f.lines.length = 0;
 
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits share one session and one output line each
-    const exit = await main(
+    const exit = await mainWith(
       [...args, "--session", session, "--host", "codex"],
-      f.deps
+      { ...f.deps, ...observerOf(f) }
     );
 
     results.push({ label, exit, out: f.output() });
@@ -2382,16 +2382,19 @@ const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
 test("worker renders refuse an existing invalid config before any brief, directory or launch", async () => {
   const f = await fixture(false, PLAN);
   await f.openIntegration();
-  const { skillRoot, orchestrator } = f.deps;
+  const { skillRoot } = f.deps;
+  const { host } = f.caller;
   const launched: string[] = [];
 
   try {
     await f.approve();
     await f.launch();
-    f.deps.orchestrator = { platform: "codex" };
+    f.caller.host = "codex";
 
-    f.deps.launch = (role, file) => {
-      launched.push(`${role} ${file}`);
+    f.caller.observer = {
+      launch: (role, file) => {
+        launched.push(`${role} ${file}`);
+      },
     };
 
     const design = await workerDesign(f);
@@ -2427,8 +2430,8 @@ test("worker renders refuse an existing invalid config before any brief, directo
     );
   } finally {
     f.deps.skillRoot = skillRoot;
-    f.deps.orchestrator = orchestrator;
-    delete f.deps.launch;
+    f.caller.host = host;
+    delete f.caller.observer;
     f.cleanup();
   }
 });
@@ -2436,17 +2439,20 @@ test("worker renders refuse an existing invalid config before any brief, directo
 test("worker renders warn about a missing config, render null launch values and still launch", async () => {
   const f = await fixture(false, PLAN);
   await f.openIntegration();
-  const { skillRoot, orchestrator } = f.deps;
+  const { skillRoot } = f.deps;
+  const { host } = f.caller;
   const launched: string[] = [];
 
   try {
     await f.approve();
     await f.launch();
-    f.deps.orchestrator = { platform: "codex" };
+    f.caller.host = "codex";
     f.deps.skillRoot = workerSkill(f, "bare-skill", null);
 
-    f.deps.launch = (role, file) => {
-      launched.push(`${role} ${file}`);
+    f.caller.observer = {
+      launch: (role, file) => {
+        launched.push(`${role} ${file}`);
+      },
     };
 
     const results = await renderWorkers(f);
@@ -2484,8 +2490,8 @@ test("worker renders warn about a missing config, render null launch values and 
     }
   } finally {
     f.deps.skillRoot = skillRoot;
-    f.deps.orchestrator = orchestrator;
-    delete f.deps.launch;
+    f.caller.host = host;
+    delete f.caller.observer;
     f.cleanup();
   }
 });
@@ -2493,12 +2499,13 @@ test("worker renders warn about a missing config, render null launch values and 
 test("worker renders with a valid config add no warning", async () => {
   const f = await fixture(false, PLAN);
   await f.openIntegration();
-  const { skillRoot, orchestrator } = f.deps;
+  const { skillRoot } = f.deps;
+  const { host } = f.caller;
 
   try {
     await f.approve();
     await f.launch();
-    f.deps.orchestrator = { platform: "codex" };
+    f.caller.host = "codex";
     f.deps.skillRoot = workerSkill(f, "valid-skill", VALID_WORKER_CONFIG);
 
     for (const { label, exit, out } of await renderWorkers(f)) {
@@ -2513,7 +2520,7 @@ test("worker renders with a valid config add no warning", async () => {
     }
   } finally {
     f.deps.skillRoot = skillRoot;
-    f.deps.orchestrator = orchestrator;
+    f.caller.host = host;
     f.cleanup();
   }
 });
@@ -2546,19 +2553,20 @@ const withTier = (tier: string) =>
 /** Renders T1 at the `high` level on the codex host with the given skill config and plan. */
 const tierFixture = async (source: string, config: string) => {
   const f = await fixture(false, source);
-  const restore = { ...f.deps };
+  const { skillRoot } = f.deps;
+  const { host } = f.caller;
 
   await f.approve();
   await f.launch();
   await recordLevel(f, "high");
-  f.deps.orchestrator = { platform: "codex" };
+  f.caller.host = "codex";
   f.deps.skillRoot = workerSkill(f, "tier-skill", config);
 
   return {
     f,
     done: () => {
-      f.deps.skillRoot = restore.skillRoot;
-      f.deps.orchestrator = restore.orchestrator;
+      f.deps.skillRoot = skillRoot;
+      f.caller.host = host;
       f.cleanup();
     },
   };

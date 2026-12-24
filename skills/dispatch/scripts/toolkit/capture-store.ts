@@ -85,25 +85,58 @@ export const callKeyOf = ({
 }: Pick<CaptureRecord, "tool" | "action" | "kind">) =>
   `${tool}-${action}${tool === "review" ? `-${kind ?? "code"}` : ""}`;
 
-/** The host stage a call belongs to; a review call maps by its review kind. */
+/** The host stage of every toolkit action: `review` takes the stage of the call's review kind, and null marks an action that is not captured, because it reads what the captures hold. */
+export const CALL_STAGES = {
+  "delegate run": "delegate",
+  "review run": "review",
+  "report render": null,
+  "report complete": null,
+  "brief render": "implementation",
+  "brief explorer": "implementation",
+  "brief fix-review-lite": "implementation",
+  "brief orchestrator": "implementation",
+  "worktree continue": "implementation",
+  "worktree commit": "implementation",
+  "worktree abort": "implementation",
+  "worktree deliver": "implementation",
+  "worktree close": "implementation",
+  "worktree cleanup": "implementation",
+  "worktree create": "implementation",
+  "worktree land": "implementation",
+  "worktree abandon": "implementation",
+  "check run": "implementation",
+  "brief verifier": "verification",
+  "ledger append": "implementation",
+  "ledger query": "implementation",
+  "doctor run": "implementation",
+  "status show": "implementation",
+  "lint run": "implementation",
+  "diagnostics render": null,
+} as const satisfies Readonly<Record<string, HostStage | "review" | null>>;
+
+/** `<tool> <action>` of every call that the toolkit answers. */
+export type ToolAction = keyof typeof CALL_STAGES;
+
+export const isToolAction = (name: string): name is ToolAction =>
+  Object.hasOwn(CALL_STAGES, name);
+
+/** The host stage a call belongs to. */
 export const callStageOf = ({
   tool,
   action,
   kind,
 }: Pick<CaptureRecord, "tool" | "action" | "kind">): HostStage => {
-  if (tool === "delegate") {
-    return "delegate";
+  const name = `${tool} ${action}`;
+  const stage = isToolAction(name) ? CALL_STAGES[name] : null;
+
+  if (stage === "review") {
+    return reviewStageOf(
+      REVIEW_KINDS.find((known) => known === kind) ?? "code"
+    );
   }
 
-  if (tool === "brief" && action === "verifier") {
-    return "verification";
-  }
-
-  if (tool !== "review") {
-    return "implementation";
-  }
-
-  return reviewStageOf(REVIEW_KINDS.find((known) => known === kind) ?? "code");
+  // A stored capture can name an action that this version no longer has.
+  return stage ?? "implementation";
 };
 
 // SECTION: Rows

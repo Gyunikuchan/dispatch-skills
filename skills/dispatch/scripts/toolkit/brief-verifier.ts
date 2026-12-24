@@ -460,7 +460,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       credited: credit.credited.join("; "),
       carried: carriedList(carried.rows),
       retired: carried.retired.map((id) => `\`${id}\``).join(", "),
-      concurrency: String(writeConcurrency(ctx.deps.skillRoot)),
+      concurrency: String(writeConcurrency(ctx.config)),
       evidenceDir: toPosixPath(evidenceDir),
       cycleDir: toPosixPath(cycleDir),
       cycleRel,

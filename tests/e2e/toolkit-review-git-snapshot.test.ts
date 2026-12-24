@@ -37,7 +37,7 @@ const codexRound = (f: ReviewRepo) => {
     },
     phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
   });
-  f.deps.orchestrator = { platform: "codex" };
+  f.caller.host = "codex";
   f.deps.liveness = {};
 };
 
@@ -277,7 +277,7 @@ test("repository changes list a moved HEAD diff in a plan review including both 
       },
       phases: { "plan-review": { targets: { low: 1 }, rounds: { low: 2 } } },
     });
-    f.deps.orchestrator = { platform: "claude" };
+    f.caller.host = "claude";
     f.deps.liveness = { claude: true };
     f.deps.delegate = cleanReviewer;
 

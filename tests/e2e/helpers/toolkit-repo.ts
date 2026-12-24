@@ -13,7 +13,6 @@ import type {
   JsonObject,
   JsonValue,
 } from "../../../skills/dispatch/scripts/lib/json.ts";
-import { normalizePlatform } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { createSessionDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { initSession } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { hostRequired } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
@@ -25,6 +24,7 @@ import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts"
 import { STRUCTURED_SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { contextMap, FILE_PLAN, minimalSpec } from "../../helpers/artifacts.ts";
+import type { Caller } from "../../helpers/call-context.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
 import {
   flag,
@@ -205,7 +205,8 @@ const repoAt = async (root: string, bind: boolean) => {
   const git = gitIn(root);
   const deps: CliDeps = nodeDeps();
   // These tests stub `delegate`, so rosters must not depend on the host sandbox.
-  delete deps.sandboxSupported;
+  deps.sandboxSupported = {};
+  const caller: Caller = { host: null };
 
   // An empty flag set adds --host only where it is unconditional, so `worktree create --brief` tests can still omit it.
   const withHost = (args: string[]) => {
@@ -217,14 +218,7 @@ const repoAt = async (root: string, bind: boolean) => {
       return args;
     }
 
-    const platform = deps.orchestrator?.platform;
-
-    const host =
-      platform === undefined
-        ? defaultTestHost(deps.skillRoot)
-        : normalizePlatform(platform);
-
-    return [...args, "--host", host];
+    return [...args, "--host", caller.host ?? defaultTestHost(deps.skillRoot)];
   };
 
   // Each session folder binds the same spec and plan and gets its own run helpers.
@@ -481,6 +475,7 @@ const repoAt = async (root: string, bind: boolean) => {
   return {
     root,
     deps,
+    caller,
     git,
     ...first,
     second,

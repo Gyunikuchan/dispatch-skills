@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
+import { readConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { renderVerifierBrief } from "../../../skills/dispatch/scripts/toolkit/brief-verifier.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
@@ -43,6 +44,8 @@ const makeContext = (
   manifest: readManifest(f.session),
   args,
   values,
+  host: f.caller.host,
+  config: readConfig(f.deps.skillRoot),
   deps: f.deps,
   phases: {},
 });
@@ -81,7 +84,7 @@ const openBriefSession = async (f: ReturnType<typeof sessionFixture>) => {
   f.artifact("mission.spec.md", "# Mission\n");
   f.artifact("work.plan.md", FILE_PLAN);
   await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
-  f.deps.orchestrator = { platform: "codex" };
+  f.caller.host = "codex";
 
   fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
     recursive: true,
@@ -559,7 +562,7 @@ describe("unified payload input reader and handlers", () => {
 
     try {
       f.artifact("verifier.spec.md", cleanSpec());
-      f.deps.orchestrator = { platform: "codex" };
+      f.caller.host = "codex";
 
       const render = async (cycle: string) =>
         await renderVerifierBrief(
@@ -863,7 +866,7 @@ describe("CLI payload forms", () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      f.deps.orchestrator = { platform: "codex" };
+      f.caller.host = "codex";
 
       const direct = ["--objective", "Map inputs", "--questions", "How?"];
       const host = ["--host", "codex"];

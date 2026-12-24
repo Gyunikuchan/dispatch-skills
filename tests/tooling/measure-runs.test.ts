@@ -26,17 +26,14 @@ import {
 import { readManifest } from "../../skills/dispatch/scripts/lib/session.ts";
 import { readDelegateSession } from "../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import { nodeHostUsageFs } from "../../skills/dispatch/scripts/lib/usage/index.ts";
-import {
-  hostThreadOf,
-  observeTool,
-} from "../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
+import { hostThreadOf } from "../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import {
   sessionFacts,
   writeDiagnosticsPair,
 } from "../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
-import { orchestratorFor } from "../../skills/dispatch/scripts/toolkit/host-config.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { observe } from "../helpers/call-context.ts";
 import { stubDeps } from "../helpers/cli-deps.ts";
 import { defined, errorCode } from "../helpers/guards.ts";
 import { saveRound } from "../helpers/review-round.ts";
@@ -789,37 +786,38 @@ test("Matched comparisons disclose cost scope and basis", async () => {
     let now = E0;
 
     const observer = defined(
-      observeTool(
-        qualified,
-        "review",
-        "run",
-        "plan",
-        cliDeps({
-          skillRoot,
-          clock: () => now,
-          delegate: async () => {
-            await Promise.resolve();
+      observe(
+        {
+          session: qualified,
+          deps: cliDeps({
+            skillRoot,
+            clock: () => now,
+            delegate: async () => {
+              await Promise.resolve();
 
-            return {
-              outcome: {
-                status: "ok",
-                text: "answer",
-                sessionId: null,
-              },
-              invocations: [
-                {
-                  platform: "opencode",
-                  model: "route/m",
-                  effort: null,
-                  mode: "cli",
-                  launched: true,
-                  outcome: "ok",
-                  usage: { ...defined(parsed.usage), provenance: "session" },
+              return {
+                outcome: {
+                  status: "ok",
+                  text: "answer",
+                  sessionId: null,
                 },
-              ],
-            };
-          },
-        })
+                invocations: [
+                  {
+                    platform: "opencode",
+                    model: "route/m",
+                    effort: null,
+                    mode: "cli",
+                    launched: true,
+                    outcome: "ok",
+                    usage: { ...defined(parsed.usage), provenance: "session" },
+                  },
+                ],
+              };
+            },
+          }),
+        },
+        "review run",
+        "plan"
       )
     );
 
@@ -1303,7 +1301,6 @@ test("comparison and report reject the same malformed host model attribution", (
     const side = measureOne(fx, { session, host: "claude" });
 
     const deps = {
-      orchestrator: orchestratorFor("claude"),
       clock: () => end,
       env: { ...fx.env, CLAUDE_CODE_SESSION_ID: "host-1" },
       hostUsageFs: nodeHostUsageFs,
@@ -1311,6 +1308,7 @@ test("comparison and report reject the same malformed host model attribution", (
 
     const run = sessionFacts(session, foldLedger(session), "measured", {
       manifest: readManifest(session),
+      host: "claude",
       deps,
     });
 

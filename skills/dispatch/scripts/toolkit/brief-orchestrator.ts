@@ -178,7 +178,7 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
 
   const parentModelEffort =
     ctx.values["parent-model-effort"] === undefined &&
-    inheritsModelEffort(ctx.deps.orchestrator?.platform ?? "")
+    inheritsModelEffort(ctx.host ?? "")
       ? "inherited"
       : flagText(ctx, "parent-model-effort");
 

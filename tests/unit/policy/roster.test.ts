@@ -38,7 +38,7 @@ const base: RosterInput = {
     agy: { targets: [{ low: { model: "gemini-pro" } }] },
   }),
   policy: { rounds: { low: 2 }, targets: { low: 3 } },
-  orchestrator: { platform: "claude" },
+  host: "claude",
 };
 
 const slots = (roster: ReturnType<typeof resolveRoster>) =>
@@ -171,7 +171,7 @@ test("config-order: unpinned rosters follow config order with host last regardle
         level: "low",
         reasoning: multiDelegates,
         policy: allPolicy,
-        orchestrator: { platform: "claude" },
+        host: "claude",
       })
     ),
     [
@@ -190,7 +190,7 @@ test("config-order: unpinned rosters follow config order with host last regardle
         level: "low",
         reasoning: multiDelegates,
         policy: allPolicy,
-        orchestrator: { platform: "agy" },
+        host: "agy",
       })
     ),
     [
@@ -279,7 +279,7 @@ test("grammar-native-subagents-only: such platforms serve only as the orchestrat
     ...base,
     reasoning,
     policy: { rounds: { low: 1 }, targets: { low: 2 } },
-    orchestrator: { platform: "claude" },
+    host: "claude",
   });
 
   assert.ok(
@@ -293,7 +293,7 @@ test("grammar-native-subagents-only: such platforms serve only as the orchestrat
     ...base,
     reasoning,
     policy,
-    orchestrator: { platform: "copilot" },
+    host: "copilot",
   });
 
   assert.deepEqual(
@@ -315,10 +315,7 @@ test("a slot routes by its native mark, then by whether the host owns its platfo
     ["copilot", true, "claude", "native-only"],
   ] as const) {
     assert.equal(
-      slotRoute(
-        { platform, native },
-        host === null ? null : { platform: host }
-      ),
+      slotRoute({ platform, native }, host),
       expected,
       `${platform} native=${String(native)} host=${String(host)}`
     );
@@ -349,7 +346,7 @@ test("underfill-native-exclusion: native-only platforms of another host are list
     excluded: ["copilot"],
   });
   assert.deepEqual(
-    resolveRoster({ ...base, reasoning, policy, orchestrator: null }).underfill,
+    resolveRoster({ ...base, reasoning, policy, host: null }).underfill,
     {
       host: null,
       configured: "all",
@@ -374,7 +371,7 @@ test("underfill-native-exclusion: native-only platforms of another host are list
     resolveRoster({
       ...base,
       reasoning,
-      orchestrator: { platform: "copilot" },
+      host: "copilot",
     }).underfill,
     undefined
   );
@@ -476,7 +473,7 @@ test("sandbox-unsupported platform leaves targets and reserves unless opted out 
         ...base,
         policy,
         reasoning: native,
-        orchestrator: { platform: "copilot" },
+        host: "copilot",
         sandboxSupported: { copilot: false },
       })
     ),
@@ -540,7 +537,7 @@ test("host platform slots survive a missing CLI", () => {
     level: "low",
     reasoning,
     policy,
-    orchestrator: { platform: "claude" },
+    host: "claude",
     liveness: { claude: false, codex: true },
   });
 

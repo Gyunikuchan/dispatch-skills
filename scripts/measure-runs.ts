@@ -50,7 +50,7 @@ import {
 import { billedTokens } from "../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
 import { pricedRunsOf } from "../skills/dispatch/scripts/toolkit/domain/usage-units.ts";
 import { CRITERION_STATES } from "../skills/dispatch/scripts/toolkit/evidence.ts";
-import { orchestratorFor } from "../skills/dispatch/scripts/toolkit/host-config.ts";
+import { hostOf } from "../skills/dispatch/scripts/toolkit/host-config.ts";
 import { foldLedger } from "../skills/dispatch/scripts/toolkit/ledger.ts";
 import { resultFilePattern } from "../skills/dispatch/scripts/toolkit/output.ts";
 import {
@@ -971,14 +971,18 @@ const measureSide = (
   const env = hostEnvOf(options, side.host, nativeId);
 
   const deps = {
-    orchestrator: orchestratorFor(side.host),
     env,
     clock: () => endMs,
     hostUsageFs: nodeHostUsageFs,
   };
 
   const measure = (session: string) =>
-    sessionFacts(session, fold, OUTCOME, { manifest, deps, envOnly: true });
+    sessionFacts(session, fold, OUTCOME, {
+      manifest,
+      host: hostOf(side),
+      deps,
+      envOnly: true,
+    });
 
   let run = measure(folder);
   let pathForm: PathForm = "canonical";

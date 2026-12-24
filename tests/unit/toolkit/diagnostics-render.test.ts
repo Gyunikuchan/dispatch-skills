@@ -54,6 +54,7 @@ import { readHostUsage } from "../../helpers/host-usage.ts";
 import { recordPlanChecks, recordBound } from "../../helpers/ledger-setup.ts";
 import { saveRound } from "../../helpers/review-round.ts";
 import { sessionFixture, createSession } from "../../helpers/session-world.ts";
+import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { missingDb, lines, usageFs, query } from "../../helpers/usage-fs.ts";
 import { openIntegration } from "./helpers/integration-git.ts";
 import {
@@ -451,7 +452,10 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       const skill = path.join(f.root, "skill");
       fs.mkdirSync(skill);
       f.deps.skillRoot = skill;
-      writeJson(path.join(skill, "config.jsonc"), { diagnostics: false });
+      writeJson(
+        path.join(skill, "config.jsonc"),
+        minimalConfig({ diagnostics: false })
+      );
       assert.equal(
         await main(["diagnostics", "render", "--session", f.session], f.deps),
         0
@@ -465,7 +469,10 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
         false
       );
 
-      writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+      writeJson(
+        path.join(skill, "config.jsonc"),
+        minimalConfig({ diagnostics: true })
+      );
       f.lines.length = 0;
       assert.equal(
         await main(["diagnostics", "render", "--session", f.session], f.deps),
@@ -562,7 +569,12 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       const skill = path.join(f.root, "skill");
       fs.mkdirSync(skill);
       f.deps.skillRoot = skill;
-      const host = { manifest: readManifest(f.session), deps: f.deps };
+
+      const host = {
+        manifest: readManifest(f.session),
+        host: f.caller.host,
+        deps: f.deps,
+      };
 
       const render = (withHost: boolean) =>
         fs.readFileSync(
@@ -637,7 +649,10 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
     try {
       const skill = path.join(f.root, "skill");
       fs.mkdirSync(skill);
-      writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+      writeJson(
+        path.join(skill, "config.jsonc"),
+        minimalConfig({ diagnostics: true })
+      );
       f.deps.skillRoot = skill;
       const file = path.join(f.session, "diagnostics.md");
       fs.writeFileSync(file, "older report\n");
@@ -682,7 +697,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       const config = path.join(skill, "config.local.jsonc");
       f.deps.skillRoot = skill;
       patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
-      f.deps.orchestrator = { platform: "claude" };
+      patchManifest(f.session, { host: "claude" });
       f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
       f.deps.clock = () => 2000;
 
@@ -731,14 +746,20 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
         decompress: null,
         readDb: missingDb,
       };
-      fs.writeFileSync(config, '{"diagnostics":false}');
+      fs.writeFileSync(
+        config,
+        JSON.stringify(minimalConfig({ diagnostics: false }))
+      );
       assert.equal(
         await main(["diagnostics", "render", "--session", f.session], f.deps),
         0
       );
       assert.equal(reads, 0);
       f.lines.splice(0);
-      fs.writeFileSync(config, '{"diagnostics":true}');
+      fs.writeFileSync(
+        config,
+        JSON.stringify(minimalConfig({ diagnostics: true }))
+      );
       assert.equal(
         await main(["diagnostics", "render", "--session", f.session], f.deps),
         0
@@ -787,12 +808,15 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
 
   // report render and complete collect host usage without gating outcomes
   {
-    const f = await reportFixture(reportPlan(1), { diagnostics: false });
+    const f = await reportFixture(
+      reportPlan(1),
+      minimalConfig({ diagnostics: false })
+    );
 
     try {
       patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
       f.deps.clock = () => 2000;
-      f.deps.orchestrator = { platform: "claude" };
+      patchManifest(f.session, { host: "claude" });
       f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
 
       const line = Buffer.from(
@@ -824,7 +848,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       await recordDelivered(f, head);
       fs.writeFileSync(
         path.join(f.skillRoot, "config.local.jsonc"),
-        '{"diagnostics":false}'
+        JSON.stringify(minimalConfig({ diagnostics: false }))
       );
 
       const invokeResult = await invoke(f, "report", "render");
@@ -837,7 +861,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       assert.equal(reads, 0);
       fs.writeFileSync(
         path.join(f.skillRoot, "config.local.jsonc"),
-        '{"diagnostics":true}'
+        JSON.stringify(minimalConfig({ diagnostics: true }))
       );
 
       const invokeResult3 = await invoke(f, "report", "render");
@@ -871,7 +895,10 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       f.deps.skillRoot = skill;
       const retroPath = path.join(f.session, ".state", "retro.json");
 
-      fs.writeFileSync(config, '{"diagnostics": true}\n');
+      fs.writeFileSync(
+        config,
+        JSON.stringify(minimalConfig({ diagnostics: true }))
+      );
       assert.equal(
         await main(["diagnostics", "render", "--session", f.session], f.deps),
         0
@@ -987,9 +1014,10 @@ test("retro warning handles malformed, missing-grounding and clean retros", asyn
 
     try {
       f.deps.skillRoot = path.join(f.root, "skill");
-      writeJson(path.join(f.deps.skillRoot, "config.local.jsonc"), {
-        diagnostics: true,
-      });
+      writeJson(
+        path.join(f.deps.skillRoot, "config.local.jsonc"),
+        minimalConfig({ diagnostics: true })
+      );
       const state = path.join(f.session, ".state");
       fs.mkdirSync(state, { recursive: true });
       setup(path.join(state, "retro.json"));
@@ -1051,9 +1079,10 @@ const renderedRetroWarning = async (notes: readonly unknown[]) => {
 
   try {
     f.deps.skillRoot = path.join(f.root, "skill");
-    writeJson(path.join(f.deps.skillRoot, "config.local.jsonc"), {
-      diagnostics: true,
-    });
+    writeJson(
+      path.join(f.deps.skillRoot, "config.local.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     fs.mkdirSync(path.join(f.deps.skillRoot, "references"), {
       recursive: true,
     });
@@ -1561,13 +1590,19 @@ test("a design session render aggregates its completed increment sessions and wa
       return f.output();
     };
 
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: false });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: false })
+    );
     const off = await render();
     assert.equal(off.summary, "diagnostics off");
     assert.deepEqual(resultValue(off.path), { path: null });
     assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), false);
 
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     const on = await render();
 
     const report = fs.readFileSync(
@@ -1591,7 +1626,10 @@ test("a failed capture-row read leaves the render partial with one unreadable is
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
     captureRuns(f.session, []);
     dropDocs(f.session);
@@ -1654,6 +1692,7 @@ test("Overview lists each zero-invocation phase without folding", () => {
 
     const facts = sessionFacts(f.session, fold, "complete", {
       manifest: readManifest(f.session),
+      host: f.caller.host,
       deps: f.deps,
     });
 
@@ -1705,7 +1744,7 @@ test("round workload render reads each host session once", async () => {
     f.deps.skillRoot = skill;
     fs.writeFileSync(
       path.join(skill, "config.local.jsonc"),
-      '{"diagnostics":true}'
+      JSON.stringify(minimalConfig({ diagnostics: true }))
     );
     patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
 
@@ -1717,7 +1756,7 @@ test("round workload render reads each host session once", async () => {
       .digest("hex")
       .slice(0, 16);
 
-    f.deps.orchestrator = { platform: "claude" };
+    patchManifest(f.session, { host: "claude" });
     f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
     f.deps.clock = () => 4000;
 
@@ -2221,7 +2260,10 @@ const jsonWriteFixture = () => {
 
   fs.mkdirSync(skill);
   f.deps.skillRoot = skill;
-  writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+  writeJson(
+    path.join(skill, "config.jsonc"),
+    minimalConfig({ diagnostics: true })
+  );
 
   return f;
 };
@@ -2385,9 +2427,10 @@ test("json write: the disabled path writes and removes no diagnostics.json", asy
   const f = jsonWriteFixture();
 
   try {
-    writeJson(path.join(f.root, "skill", "config.jsonc"), {
-      diagnostics: false,
-    });
+    writeJson(
+      path.join(f.root, "skill", "config.jsonc"),
+      minimalConfig({ diagnostics: false })
+    );
     fs.writeFileSync(renderedJsonPath(f.session), "keep\n");
     assert.equal(
       await main(["diagnostics", "render", "--session", f.session], f.deps),
@@ -2616,7 +2659,6 @@ const renderHostSessions = (
     const deps = {
       ...f.deps,
       clock: () => spec.clock ?? 9000,
-      orchestrator: platform === null ? null : { platform, model: "m" },
       env: { HOME, USERPROFILE: HOME, ...spec.env },
       hostUsageFs: hostFs,
     };
@@ -2630,6 +2672,7 @@ const renderHostSessions = (
           ...readManifest(f.session),
           createdAt: new Date(SESSION_CREATED).toISOString(),
         },
+        host: platform,
         deps,
       }
     );

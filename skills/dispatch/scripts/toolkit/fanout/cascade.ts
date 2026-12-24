@@ -6,7 +6,7 @@ import { writeJsonAtomic } from "../../lib/node-fs-ext.ts";
 import { lastSeq } from "../../lib/session-db.ts";
 import { hostOwns, slotRoute } from "../../policy/roster.ts";
 import type { RosterSlot } from "../../policy/roster.ts";
-import type { CliDeps } from "../handler.ts";
+import type { CliDeps, HandlerContext } from "../handler.ts";
 import type { nativeVoice } from "./native.ts";
 import type { reserveHold } from "./reserve.ts";
 import type { physicalIn, Step } from "./step.ts";
@@ -37,7 +37,10 @@ const withBlocked = <T extends SlotOutcome>(
 /** What follows when a slot has no open native voice: its CLI voice, then the one reserve. */
 export const slotCascade = (
   input: Pick<FanOutInput, "dir" | "prompt" | "review">,
-  deps: Pick<CliDeps, "orchestrator" | "hook">,
+  {
+    host,
+    deps,
+  }: Pick<HandlerContext, "host"> & { deps: Pick<CliDeps, "hook"> },
   ports: {
     session: string;
     reserve: RosterSlot | undefined;
@@ -49,7 +52,6 @@ export const slotCascade = (
   }
 ) => {
   const { dir } = input;
-  const { orchestrator: host } = deps;
   const { session, reserve, physicalOf, hold, native, voice, emit } = ports;
 
   const save = async (slot: RosterSlot, outcome: SlotOutcome) => {

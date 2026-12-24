@@ -73,10 +73,9 @@ test("summary byte cap preserves large delegate answers review findings and nati
         })
       );
       f.deps.skillRoot = skill;
-      f.deps.configRoot = skill;
 
       if (native) {
-        f.deps.orchestrator = { platform: "codex" };
+        f.caller.host = "codex";
       }
 
       const answer = "日本語😀".repeat(2000);
@@ -131,10 +130,7 @@ test("summary byte cap preserves large delegate answers review findings and nati
           ? ["delegate", "run", target]
           : ["review", "run", target, "--kind", "plan"];
 
-      const host =
-        // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-        (f.deps.orchestrator as { platform: string } | null)?.platform ??
-        "claude";
+      const host = f.caller.host ?? "claude";
 
       assert.equal(
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -345,7 +341,6 @@ test("summary byte cap keeps the full gated multibyte brief for two hundred crit
         {
           ...f.deps,
           skillRoot: skill,
-          configRoot: skill,
           hook: (point) => {
             if (point === "brief:after-gate") {
               fs.writeFileSync(plan, "UNGATED");
@@ -547,7 +542,6 @@ test("summary byte cap keeps all report rows in its result file", async () => {
       await main(["report", "render", "--session", f.session], {
         ...f.deps,
         skillRoot: skill,
-        configRoot: skill,
       }),
       0
     );

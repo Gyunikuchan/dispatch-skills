@@ -21,6 +21,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { sessionFixture, createSession } from "../../helpers/session-world.ts";
+import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
 import { resumeSession } from "./helpers/resume-session.ts";
 import {
@@ -69,7 +70,7 @@ test("report complete, diagnostics render and the run measure agree on a deliver
     fs.mkdirSync(skill, { recursive: true });
     fs.writeFileSync(
       path.join(skill, "config.local.jsonc"),
-      JSON.stringify({ diagnostics: true })
+      JSON.stringify(minimalConfig({ diagnostics: true }))
     );
     f.deps.skillRoot = skill;
 
@@ -238,7 +239,10 @@ const designWithIncrements = async (windows: [number, number][]) => {
   const skill = path.join(f.root, "skill");
 
   fs.mkdirSync(skill);
-  writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+  writeJson(
+    path.join(skill, "config.jsonc"),
+    minimalConfig({ diagnostics: true })
+  );
 
   const design = f.session;
   const designName = path.basename(design);
@@ -252,7 +256,10 @@ const designWithIncrements = async (windows: [number, number][]) => {
 
   f.artifact("mission.spec.md", "# Mission\n");
   fs.writeFileSync(path.join(design, "mission.design.md"), "# Design\n");
-  patchManifest(design, { createdAt: new Date(1000).toISOString() });
+  patchManifest(design, {
+    host: "claude",
+    createdAt: new Date(1000).toISOString(),
+  });
   await appendRecords(
     design,
     { kind: "bind", key: "bind", by: "tool", data: bind },
@@ -275,6 +282,7 @@ const designWithIncrements = async (windows: [number, number][]) => {
     const dir = createSession(f.root, `2026102${index}T0001Z-i0${index + 1}`, {
       sessionId: id,
       increment: id,
+      host: "claude",
       createdAt: new Date(start).toISOString(),
     });
 
@@ -315,7 +323,6 @@ const designWithIncrements = async (windows: [number, number][]) => {
     Object.assign(f.deps, {
       skillRoot: skill,
       clock: () => 9000,
-      orchestrator: { platform: "claude" as const },
       env: { HOME, USERPROFILE: HOME, ...env },
       hostUsageFs: usageFs(files),
     });

@@ -325,7 +325,7 @@ const LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
 /** Points the fixture at a copy of the skill that holds `config`, and at the codex host. */
 const configureSkill = (f: Fixture, config: JsonObject) => {
   f.deps.skillRoot = copySkill(path.join(f.root, "configured-skill"), config);
-  f.deps.orchestrator = { platform: "codex" };
+  f.caller.host = "codex";
 };
 
 const CODING_BY_LEVEL = Object.fromEntries(

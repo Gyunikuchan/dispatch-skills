@@ -190,7 +190,7 @@ test("a native voice counts toward the settled share once its reply on disk is v
       }
     );
 
-    h.f.deps.orchestrator = { platform: "claude" };
+    h.f.caller.host = "claude";
     const [native] = await fanOutcomes(input, h.f);
     assert.ok(native?.state === "native");
     fs.writeFileSync(native.replyPath, "answ");
@@ -223,7 +223,7 @@ test("a failed native voice that a later call relaunches on another host counts 
   const h = harness();
 
   try {
-    h.f.deps.orchestrator = { platform: "codex" };
+    h.f.caller.host = "codex";
 
     const input = h.input([
       slot("codex", "native", false, true),
@@ -243,7 +243,7 @@ test("a failed native voice that a later call relaunches on another host counts 
     const [failed] = await second;
     assert.equal(failed?.state, "failed");
 
-    h.f.deps.orchestrator = { platform: "opencode" };
+    h.f.caller.host = "opencode";
     const third = fanOutcomes({ ...input, ...reported(nativeFirst) }, h.f);
     await settle();
     // 2 of 4 settled, so only the soft cap stops the fallback.
@@ -462,7 +462,7 @@ test("a native slot's CLI fallback that fails after its early wrap-up is not cou
     const h = harness();
 
     try {
-      h.f.deps.orchestrator = { platform: "codex" };
+      h.f.caller.host = "codex";
       const input = h.input([slot("codex")]);
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential fixture steps
@@ -470,7 +470,7 @@ test("a native slot's CLI fallback that fails after its early wrap-up is not cou
       assert.ok(pending?.state === "native");
       assert.ok(fs.existsSync(pending.promptPath));
 
-      h.f.deps.orchestrator = { platform: "opencode" };
+      h.f.caller.host = "opencode";
 
       const run = fanOutcomes({ ...input, ...reported(pending) }, h.f);
 

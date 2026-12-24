@@ -8,6 +8,8 @@ import { renderOrchestratorBrief } from "./brief-orchestrator.ts";
 import { renderExplorerBrief } from "./brief-utility.ts";
 import { renderVerifierBrief } from "./brief-verifier.ts";
 import { createWorktree, renderBrief } from "./brief.ts";
+import { isToolAction } from "./capture-store.ts";
+import type { ToolAction } from "./capture-store.ts";
 import { checkAction } from "./check.ts";
 import { commit } from "./commit.ts";
 import { delegateRun } from "./delegate.ts";
@@ -79,8 +81,6 @@ export interface ActionContract {
   readonly config?: false;
   /** A JSON summary prints whole up to the structured bound: always, or under the named boolean flag. */
   readonly structured?: true | string;
-  /** The report and diagnostics actions read what observation writes, so they are not observed. */
-  readonly observe?: false;
   /** The reason an `ok` result carries when its handler names none. */
   readonly okReason?: string;
   /** The step whose refusal points `help` at this action; `<step>:<reason>` takes one reason only. */
@@ -160,13 +160,11 @@ export const ACTION_CONTRACTS = {
   "report render": {
     arguments: "report render --session <session>",
     handler: reportRender,
-    observe: false,
   },
   "report complete": {
     arguments: "report complete --session <session>",
     handler: reportComplete,
     hint: reportCompleteHint,
-    observe: false,
   },
   "brief render": {
     arguments: "brief render <task> --session <session> --host <platform>",
@@ -300,14 +298,8 @@ export const ACTION_CONTRACTS = {
     arguments: "diagnostics render --session <session>",
     handler: diagnosticsRender,
     hint: false,
-    observe: false,
   },
-} as const satisfies Readonly<Record<string, ActionContract>>;
-
-type ToolAction = keyof typeof ACTION_CONTRACTS;
-
-const isToolAction = (action: string): action is ToolAction =>
-  Object.hasOwn(ACTION_CONTRACTS, action);
+} as const satisfies Readonly<Record<ToolAction, ActionContract>>;
 
 export const TOOL_ACTIONS: readonly string[] = Object.keys(ACTION_CONTRACTS);
 
@@ -500,41 +492,51 @@ const ALL_SESSION_FLAGS = new Set(
 
 const usage = (message: string) => new ToolError("usage", message);
 
-// Value rules per session flag, run in this order after the grammar check; each throws the flag's usage refusal.
-const SESSION_FLAG_RULES = {
-  limit: (value) => {
-    if (!/^[1-9]\d*$/u.test(value)) {
-      throw usage("--limit must be a positive integer");
-    }
-  },
-  increment: (value) => {
-    if (!isIncrementId(value)) {
-      throw usage("--increment must be an increment ID such as I01");
-    }
-  },
-  host: (value) => {
-    parseHost(value);
-  },
-  platform: (value) => {
-    if (!isPlatformId(value)) {
-      throw usage("Unknown --platform");
-    }
-  },
-  mode: (value, { platform }) => {
-    if (
-      platform !== undefined &&
-      isPlatformId(platform) &&
-      !SPECS[platform].modes.some((entry) => entry.id === value)
-    ) {
-      throw usage("Unknown --mode for platform");
-    }
-  },
-} satisfies Readonly<
-  Record<
-    string,
-    (value: string, flags: Readonly<Record<string, string>>) => void
-  >
->;
+const parseLimit = (value: string) => {
+  if (!/^[1-9]\d*$/u.test(value)) {
+    throw usage("--limit must be a positive integer");
+  }
+
+  return Number(value);
+};
+
+const parsePlatform = (value: string) => {
+  if (!isPlatformId(value)) {
+    throw usage("Unknown --platform");
+  }
+
+  return value;
+};
+
+/** Checks the flag values in this order, after the grammar check, and returns those that are more than text. */
+const parseSessionValues = ({
+  limit,
+  increment,
+  host,
+  platform: rawPlatform,
+  mode,
+}: Readonly<Record<string, string>>) => {
+  const count = limit === undefined ? undefined : parseLimit(limit);
+
+  if (increment !== undefined && !isIncrementId(increment)) {
+    throw usage("--increment must be an increment ID such as I01");
+  }
+
+  const hostId = host === undefined ? undefined : parseHost(host);
+
+  const platform =
+    rawPlatform === undefined ? undefined : parsePlatform(rawPlatform);
+
+  if (
+    mode !== undefined &&
+    platform !== undefined &&
+    !SPECS[platform].modes.some((entry) => entry.id === mode)
+  ) {
+    throw usage("Unknown --mode for platform");
+  }
+
+  return { limit: count, host: hostId, platform };
+};
 
 /** Fills `flags` from `--name value` tokens, and from a `--name` that `booleans` lists as `"true"`; returns whether a `--` positional marker ended them. */
 const readSessionFlags = (
@@ -628,15 +630,7 @@ export const parseSessionCommand = (
     }
   }
 
-  for (const [name, rule] of Object.entries(SESSION_FLAG_RULES)) {
-    const value = flags[name];
-
-    if (value !== undefined) {
-      rule(value, flags);
-    }
-  }
-
-  return { action, flags };
+  return { action, flags, ...parseSessionValues(flags) };
 };
 
 const escapePipes = (text: string) => text.replaceAll("|", String.raw`\|`);

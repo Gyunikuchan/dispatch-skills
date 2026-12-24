@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
 import path from "node:path";
 
-import { readConfig } from "../lib/config.ts";
 import { toPosixPath } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import {
@@ -20,8 +19,13 @@ import type { HostStage } from "../lib/usage/rows.ts";
 import { SPECS } from "../platforms/index.ts";
 import { launchMarksOf } from "../platforms/types.ts";
 import type { Invocation } from "../platforms/types.ts";
-import type { CaptureRecord } from "./capture-store.ts";
-import { callStageOf, captureWriter, readCapture } from "./capture-store.ts";
+import type { CaptureRecord, ToolAction } from "./capture-store.ts";
+import {
+  CALL_STAGES,
+  callStageOf,
+  captureWriter,
+  readCapture,
+} from "./capture-store.ts";
 import { opt } from "./domain/defined.ts";
 import {
   delegateAgentId,
@@ -31,8 +35,14 @@ import type { DiagnosticEvent } from "./domain/diagnostic-events.ts";
 import type { CapturedInvocation } from "./domain/diagnostics-facts.ts";
 import { recoveryRef, refusalMessage } from "./domain/diagnostics-gates.ts";
 import { normalizeUsage } from "./domain/diagnostics-usage.ts";
-import type { CliDeps, HandlerResult, SlotRequest } from "./handler.ts";
-import { ToolError } from "./output.ts";
+import type {
+  CallObserver,
+  CliDeps,
+  HandlerContext,
+  HandlerResult,
+  SlotRequest,
+} from "./handler.ts";
+import { diagnosticsOn } from "./host-config.ts";
 import { recoveryTargetHash } from "./review-state.ts";
 
 const BUILD_CACHE_KEY = `${STATE_DIR}/build-cache.json`;
@@ -63,24 +73,6 @@ export const hostThreadOf = (
   id: string,
   sessionPath: string
 ) => hiddenId(sessionPath, [platform, id]);
-
-// One config load yields the flag and the captured config; no config file means disabled with an empty config.
-const readDiagnosticsConfig = (skillRoot: string) => {
-  const file = readConfig(skillRoot);
-
-  if (file.state === "absent") {
-    return { enabled: false, source: {} };
-  }
-
-  if (file.state === "unreadable") {
-    throw new ToolError("config-invalid", file.message);
-  }
-
-  return { enabled: file.config.diagnostics, source: file.source };
-};
-
-export const diagnosticsEnabled = (skillRoot: string) =>
-  readDiagnosticsConfig(skillRoot).enabled;
 
 // `generateSkillHashes` already returns its entries sorted by path.
 const computeBuild = (skillRoot: string) =>
@@ -126,10 +118,6 @@ const cachedBuild = (session: string, skillRoot: string) => {
   return build;
 };
 
-/** Diagnostics state for the host pointer; an unreadable or invalid config reads as off, since `doctor` reports it as `config-invalid`. */
-export const diagnosticsOn = (skillRoot: string) =>
-  contained(() => diagnosticsEnabled(skillRoot)) ?? false;
-
 const buildSnapshot = (session: string, skillRoot: string) =>
   contained(() => {
     const version = readVersion(skillRoot);
@@ -150,8 +138,10 @@ interface Launch extends Pick<
   session: string;
   attempt: number;
   stage: HostStage;
-  role: "reviewer" | undefined;
 }
+
+/** Every CLI launch answers a slot of a review or delegate call. */
+const LAUNCH_ROLE = "reviewer" satisfies DispatchRole;
 
 const named = (value: string | null | undefined) =>
   typeof value === "string" && value !== "" ? value : undefined;
@@ -170,7 +160,7 @@ const responsesOf = (row: Invocation, launch: Launch) =>
               );
 
         const dispatchRole: DispatchRole =
-          role === "delegate" ? (launch.role ?? "unknown") : "unknown";
+          role === "delegate" ? LAUNCH_ROLE : "unknown";
 
         return {
           ...response,
@@ -205,7 +195,7 @@ const launchFacts = (row: Invocation, launch: Launch): CapturedInvocation => {
     agentsDropped: row.agentsDropped === true,
     ...opt("configuredEffort", named(row.configuredEffort)),
     ...opt("responses", responses.length > 0 ? responses : undefined),
-    ...opt("dispatchRole", launch.role),
+    dispatchRole: LAUNCH_ROLE,
     slot: launch.slot,
     ...opt("targetSlot", launch.targetSlot),
     ...opt("effort", named(row.effort)),
@@ -362,10 +352,13 @@ const recoveryTracker = () => {
 
 // SECTION: Observer
 
-const hostIdentity = (session: string, deps: CliDeps) => {
-  const host = deps.orchestrator?.platform;
+type ObservedScope = Pick<
+  HandlerContext,
+  "session" | "host" | "config" | "deps"
+>;
 
-  if (host === undefined) {
+const hostIdentity = ({ session, host, deps }: ObservedScope) => {
+  if (host === null) {
     return {};
   }
 
@@ -380,31 +373,44 @@ const hostIdentity = (session: string, deps: CliDeps) => {
   };
 };
 
+/** The action that a call names, and the review kind that it asks for. */
+export interface ToolCall {
+  name: ToolAction;
+  kind?: string | undefined;
+}
+
 /** Captures runner facts before semantic slot persistence, so retries and reserve calls survive recovery. */
-export const observeTool = (
-  session: string,
-  tool: string,
-  action: string,
-  kind: string | undefined,
-  deps: CliDeps
+export const observeCall = (
+  scope: ObservedScope,
+  { name, kind }: ToolCall
 ):
-  | { deps: CliDeps; finish: (outcome: HandlerResult) => string | undefined }
+  | {
+      deps: CliDeps;
+      observer: CallObserver;
+      finish: (outcome: HandlerResult) => string | undefined;
+    }
   | undefined =>
   contained(() => {
-    const { enabled, source: config } = readDiagnosticsConfig(deps.skillRoot);
+    const { session, config, deps } = scope;
 
-    if (!enabled) {
+    if (
+      CALL_STAGES[name] === null ||
+      !("config" in config) ||
+      !diagnosticsOn(config)
+    ) {
       // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the disabled and observer branches.
       return undefined;
     }
+
+    const [tool = "", action = ""] = name.split(" ");
 
     const record: CaptureRecord = {
       tool,
       action,
       ...opt("kind", kind),
       start: deps.clock(),
-      config,
-      ...hostIdentity(session, deps),
+      config: config.source,
+      ...hostIdentity(scope),
       ...buildSnapshot(session, deps.skillRoot),
       invocations: [],
     };
@@ -447,11 +453,6 @@ export const observeTool = (
               ...opt("targetSlot", targetSlot),
               attempt,
               stage,
-              // Reviewer runs launch their delegate with the reviewer role; other runs carry no role on the invocation.
-              role:
-                action === "run" && (tool === "review" || tool === "delegate")
-                  ? "reviewer"
-                  : undefined,
             })
           );
 
@@ -469,8 +470,7 @@ export const observeTool = (
     };
 
     return {
-      deps: {
-        ...deps,
+      observer: {
         launch(role, file) {
           record.launches = [
             ...(record.launches ?? []),
@@ -498,13 +498,16 @@ export const observeTool = (
                   : undefined;
               });
         },
-        diagnostics(event) {
+        event(event) {
           contained(() => {
             recovery.observe(event);
             applyEvent(record.invocations, event);
             save();
           });
         },
+      },
+      deps: {
+        ...deps,
         async delegate(platform, request, mode) {
           try {
             const result = await deps.delegate(

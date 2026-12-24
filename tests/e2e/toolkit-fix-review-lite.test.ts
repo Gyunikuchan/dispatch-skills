@@ -95,7 +95,7 @@ const startRepo = async () => {
     copilot: true,
     opencode: true,
   };
-  f.deps.orchestrator = null;
+  f.caller.host = null;
   f.deps.modes = () => ["cli"];
   f.deps.delegate = async () =>
     await Promise.resolve({
@@ -275,7 +275,7 @@ const reviewingRepo = async () => {
     phases: { "code-review": { targets: { low: 1 }, rounds: { low: 1 } } },
   });
   r.deps.liveness = { agy: true, opencode: true };
-  r.deps.orchestrator = null;
+  r.caller.host = null;
   r.deps.modes = () => ["cli"];
   r.deps.delegate = async () =>
     await Promise.resolve({

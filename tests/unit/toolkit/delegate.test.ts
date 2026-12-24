@@ -4,7 +4,6 @@ import path from "node:path";
 import { test } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
-import { normalizePlatform } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { delegateStateKey } from "../../../skills/dispatch/scripts/toolkit/delegate.ts";
@@ -12,6 +11,7 @@ import { assertHostNotSandboxed } from "../../../skills/dispatch/scripts/toolkit
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import { observerOf } from "../../helpers/call-context.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
 import {
   anything,
@@ -25,6 +25,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { mainWith } from "../../helpers/main-with.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { leaseNames } from "./helpers/session.ts";
 
@@ -82,22 +83,12 @@ const fixture = (native = false) => {
   f.deps.skillRoot = skill;
 
   if (native) {
-    f.deps.orchestrator = { platform: "codex" };
+    f.caller.host = "codex";
   }
 
   const question = f.artifact("q.md", "Why does this work?");
 
-  const hostFor = () => {
-    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    const platform = (f.deps.orchestrator as { platform: string } | null)
-      ?.platform;
-
-    if (typeof platform === "string" && platform) {
-      return normalizePlatform(platform);
-    }
-
-    return defaultTestHost(f.deps.skillRoot);
-  };
+  const hostFor = () => f.caller.host ?? defaultTestHost(f.deps.skillRoot);
 
   const call = async (...options: string[]) => {
     f.lines.length = 0;
@@ -107,9 +98,9 @@ const fixture = (native = false) => {
       args.push("--host", hostFor());
     }
 
-    const exit = await main(
+    const exit = await mainWith(
       ["delegate", "run", question, "--session", f.session, ...args],
-      f.deps
+      { ...f.deps, ...observerOf(f) }
     );
 
     const output = f.output();
@@ -467,7 +458,7 @@ test("delegate run consumes a native-first-only roster after one launch call", a
         },
       })
     );
-    f.deps.orchestrator = { platform: "claude" };
+    f.caller.host = "claude";
     f.deps.liveness = { claude: true, agy: true };
     const launched = await f.call();
     assert.equal(launched.output.reason, "native-pending");
@@ -502,7 +493,7 @@ test("delegate run follows native-first launch wave consume order with a cli slo
         },
       })
     );
-    f.deps.orchestrator = { platform: "claude" };
+    f.caller.host = "claude";
     f.deps.liveness = { claude: true, agy: true };
     f.script("agy", "answer", "Cli answer");
     const pins = ["--pins", "(claude,agy)"];
@@ -555,7 +546,7 @@ test("delegate run keeps an unusable native reply pending in place after the cli
         },
       })
     );
-    f.deps.orchestrator = { platform: "claude" };
+    f.caller.host = "claude";
     f.deps.liveness = { claude: true, agy: true };
     f.script("agy", "answer", "Cli answer");
     const pins = ["--pins", "(claude,agy)"];
@@ -595,7 +586,7 @@ test("delegate run settles a ready native reply in the same call as the cli wave
         },
       })
     );
-    f.deps.orchestrator = { platform: "claude" };
+    f.caller.host = "claude";
     f.deps.liveness = { claude: true, agy: true };
     f.script("agy", "answer", "Cli answer");
     const pins = ["--pins", "(claude,agy)"];
@@ -643,7 +634,7 @@ test("delegate run attributes reserve and cross-platform native answers to their
       });
 
       if (native) {
-        f.deps.orchestrator = { platform: "codex" };
+        f.caller.host = "codex";
       } else {
         f.script("copilot", "reserve", "Reserve answer");
       }
@@ -730,7 +721,7 @@ test("delegate run drops the deadline sentence from a native-only slot prompt an
         },
       })
     );
-    f.deps.orchestrator = { platform: "codex" };
+    f.caller.host = "codex";
     f.script("claude", "cli", "CLI answer");
 
     const pending = await f.call("--pins", "(codex,claude)");
@@ -771,7 +762,7 @@ const nativeExclusionFixture = () => {
       },
     })
   );
-  f.deps.orchestrator = { platform: "claude" };
+  f.caller.host = "claude";
 
   return f;
 };
@@ -833,7 +824,7 @@ test("host native failures persist reports in failed saves", async () => {
               },
             })
           );
-          f.deps.orchestrator = { platform: "claude" };
+          f.caller.host = "claude";
           f.deps.liveness = { claude: true, agy: true };
           const launched = await f.call();
           assert.equal(launched.output.reason, "native-pending");
@@ -870,7 +861,7 @@ test("host native failures persist reports in failed saves", async () => {
               },
             })
           );
-          f.deps.orchestrator = { platform: "codex" };
+          f.caller.host = "codex";
           f.deps.liveness = { claude: true, codex: true };
           f.script("claude", "target", {
             status: "fail",
@@ -916,7 +907,7 @@ test("host native failures persist reports in failed saves", async () => {
               },
             })
           );
-          f.deps.orchestrator = { platform: "claude" };
+          f.caller.host = "claude";
           f.deps.liveness = { claude: true, agy: true };
           const callResult3 = await f.call();
 
@@ -958,7 +949,7 @@ test("host native failures persist reports in failed saves", async () => {
               },
             })
           );
-          f.deps.orchestrator = { platform: "codex" };
+          f.caller.host = "codex";
           f.deps.liveness = { claude: true, codex: true };
           f.script("claude", "target", {
             status: "fail",
@@ -966,8 +957,10 @@ test("host native failures persist reports in failed saves", async () => {
             detail: "denied",
           });
           const events: unknown[] = [];
-          f.deps.diagnostics = (event: unknown) => {
-            events.push(event);
+          f.caller.observer = {
+            event: (event: unknown) => {
+              events.push(event);
+            },
           };
 
           const launched = await f.call();
@@ -1046,7 +1039,7 @@ test("host changes start a new state key and deferred waves reconcile saved stat
               },
             })
           );
-          f.deps.orchestrator = { platform: "claude" };
+          f.caller.host = "claude";
           f.deps.liveness = { claude: true, agy: true };
           const callResult4 = await f.call();
 
@@ -1056,7 +1049,7 @@ test("host changes start a new state key and deferred waves reconcile saved stat
           const replyPath = waved.value.native?.[0]?.replyPath;
           assert.ok((replyPath ?? "").length > 0);
           fs.writeFileSync(defined(replyPath), "Native answer");
-          f.deps.orchestrator = { platform: "agy" };
+          f.caller.host = "agy";
           f.script("claude", "target", "Fallback answer");
           const done = await f.call();
           assert.equal(done.exit, 0);
@@ -1091,7 +1084,7 @@ test("host changes start a new state key and deferred waves reconcile saved stat
               },
             })
           );
-          f.deps.orchestrator = { platform: "claude" };
+          f.caller.host = "claude";
           // Claude is not live, so the roster holds only the agy cli target while
           // the seeded claude answer stays saved: the launch holds no launchable
           // native, so the deferred wave reconciles both in the same call.
@@ -1200,7 +1193,7 @@ test("delegate diagnostics name the reserve voice on invalid and completed nativ
         },
       })
     );
-    f.deps.orchestrator = { platform: "codex" };
+    f.caller.host = "codex";
     f.deps.liveness = { claude: true, codex: true };
     f.script("claude", "target", {
       status: "fail",
@@ -1208,8 +1201,10 @@ test("delegate diagnostics name the reserve voice on invalid and completed nativ
       detail: "denied",
     });
     const events: unknown[] = [];
-    f.deps.diagnostics = (event: unknown) => {
-      events.push(event);
+    f.caller.observer = {
+      event: (event: unknown) => {
+        events.push(event);
+      },
     };
 
     const launched = await f.call();
@@ -1328,7 +1323,7 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
         const f = fixture();
 
         try {
-          f.deps.orchestrator = { platform: "claude" };
+          f.caller.host = "claude";
           f.deps.env = { ...f.deps.env, SANDBOX_RUNTIME: "seatbelt" };
           f.script("codex", "answer", "ok");
           const refused = await f.call();
@@ -1363,7 +1358,7 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
         const f1 = fixture();
 
         try {
-          f1.deps.orchestrator = { platform: "opencode" };
+          f1.caller.host = "opencode";
           f1.deps.env = { ...f1.deps.env, SANDBOX_RUNTIME: "seatbelt" };
           f1.script("codex", "answer", "ok");
           const nonClaude = await f1.call();
@@ -1384,7 +1379,7 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
             })
           );
           f2.deps.liveness = { claude: true };
-          f2.deps.orchestrator = { platform: "claude" };
+          f2.caller.host = "claude";
           f2.deps.env = { ...f2.deps.env, SANDBOX_RUNTIME: "seatbelt" };
           const nativeOnly = await f2.call();
           assert.equal(nativeOnly.exit, 4);
@@ -1400,7 +1395,7 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
 
           const launch = (...reserves: string[]) => {
             assertHostNotSandboxed(
-              f2.deps,
+              { host: f2.caller.host, deps: f2.deps },
               {
                 rounds: 1,
                 targets: [slotOn("claude", false)],
@@ -1448,7 +1443,7 @@ test("delegate native-pending summary lists distinct summaryLaunch items within 
       JSON.stringify({ reasoning: { opencode: { targets } } })
     );
     f.deps.liveness = { opencode: true };
-    f.deps.orchestrator = { platform: "opencode" };
+    f.caller.host = "opencode";
     const pending = await f.call("--pins", "(all)");
     assert.equal(pending.exit, 4);
     assert.equal(pending.output.reason, "native-pending");

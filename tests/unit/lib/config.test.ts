@@ -257,7 +257,7 @@ const configuredWrites = (text: string | null) => {
       fs.writeFileSync(path.join(root, "config.jsonc"), text);
     }
 
-    return writeConcurrency(root);
+    return writeConcurrency(readConfig(root));
   } finally {
     restore();
   }

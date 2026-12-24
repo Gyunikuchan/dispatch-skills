@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { parseSessionCommand } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import type { SessionCommand } from "../../../skills/dispatch/scripts/toolkit/session-commands.ts";
 
 const isUsage = (error: unknown) =>
   error instanceof ToolError && error.exit === 1 && error.reason === "usage";
@@ -34,6 +35,15 @@ const REQUIRED = {
   ],
 } satisfies Readonly<Record<string, readonly (readonly string[])[]>>;
 
+// What the parser derives from the flags above; a flag without an entry stays text.
+const TYPED = new Map<string, Partial<SessionCommand>>([
+  ["init", { host: "copilot" }],
+  ["reactivate", { host: "copilot" }],
+  ["quota-reprobe", { platform: "codex" }],
+  ["seed-increment", { host: "claude" }],
+  ["controller-capture", { host: "claude" }],
+]);
+
 const parse = (action: keyof typeof REQUIRED, ...args: string[]) =>
   parseSessionCommand(["session", action, ...REQUIRED[action].flat(), ...args]);
 
@@ -43,9 +53,13 @@ test("each session action requires every flag it lists, with a value", () => {
       parseSessionCommand(["session", action, ...pairs.flat()]),
       {
         action,
+        host: undefined,
+        platform: undefined,
+        limit: undefined,
         flags: Object.fromEntries(
           pairs.map(([flag = "", value]) => [flag.slice(2), value])
         ),
+        ...TYPED.get(action),
       },
       action
     );

@@ -135,10 +135,7 @@ test("review rounds gate skip native pending and all failed slots", async () => 
     f.config(true);
     f.deps.liveness = {};
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    f.deps.orchestrator = {
-      platform: "codex",
-      model: "native",
-    } as typeof f.deps.orchestrator;
+    f.caller.host = "codex";
     const pending = await f.call();
     assert.equal(pending.exit, 4);
     assert.equal(pending.output.reason, "native-pending");
@@ -169,7 +166,7 @@ test("review rounds gate skip native pending and all failed slots", async () => 
   const failed = await fixture();
 
   try {
-    failed.deps.orchestrator = null;
+    failed.caller.host = null;
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
     failed.deps.delegate = () =>
       Promise.resolve({
@@ -810,10 +807,7 @@ test("a late native reply to a superseded generation is ignored and the new gene
     n.config(true);
     n.deps.liveness = {};
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    n.deps.orchestrator = {
-      platform: "codex",
-      model: "native",
-    } as typeof n.deps.orchestrator;
+    n.caller.host = "codex";
     const first = await n.call();
 
     const old = defined(
@@ -905,10 +899,7 @@ const underfillFixture = async () => {
     })
   );
   // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  f.deps.orchestrator = {
-    platform: "codex",
-    model: "native",
-  } as typeof f.deps.orchestrator;
+  f.caller.host = "codex";
 
   return f;
 };
@@ -943,10 +934,7 @@ test("review rounds drop the deadline sentence from a native-only reviewer promp
       })
     );
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    f.deps.orchestrator = {
-      platform: "codex",
-      model: "native",
-    } as typeof f.deps.orchestrator;
+    f.caller.host = "codex";
 
     const pending = await f.call();
     assert.equal(pending.output.reason, "native-pending");
@@ -1125,7 +1113,7 @@ test("review run reports native-pending for the recorded host when env carries n
       })
     );
     patchManifest(f.session, { host: "copilot" });
-    f.deps.orchestrator = null;
+    f.caller.host = null;
     f.deps.env = {};
     const pending = await f.call();
     assert.equal(pending.exit, 4, JSON.stringify(pending.output));

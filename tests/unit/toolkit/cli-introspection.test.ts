@@ -362,7 +362,7 @@ test("OpenCode inspection preserves an in-budget result when confirmed group set
   }
 });
 
-test("tool calls take the orchestrator from the recorded host and ignore env platform markers", async () => {
+test("tool calls take the host from the manifest and ignore env platform markers", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -375,8 +375,8 @@ test("tool calls take the orchestrator from the recorded host and ignore env pla
     const base = {
       ...f.deps,
       // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-      handler: async ({ deps }: { deps: { orchestrator: unknown } }) => {
-        seen.push(deps.orchestrator);
+      handler: async ({ host }: { host: string | null }) => {
+        seen.push(host);
 
         return { ok: true, value: null, summary: "seen", exit: 0 as const };
       },
@@ -392,18 +392,7 @@ test("tool calls take the orchestrator from the recorded host and ignore env pla
 
     setHost("copilot");
     await call({ ...base, env: { CLAUDECODE: "1" } });
-    assert.deepEqual(seen.pop(), { platform: "copilot" });
-
-    // A recorded host replaces an injected orchestrator without mutating the caller's deps.
-    const injected = {
-      ...base,
-      orchestrator: { platform: "claude" as const },
-      env: {},
-    };
-
-    await call(injected);
-    assert.deepEqual(seen.pop(), { platform: "copilot" });
-    assert.deepEqual(injected.orchestrator, { platform: "claude" });
+    assert.equal(seen.pop(), "copilot");
 
     // Absent or invalid stored hosts mean no host; env platform markers never fill it in.
     for (const host of [undefined, "github-copilot", 3]) {
@@ -412,12 +401,6 @@ test("tool calls take the orchestrator from the recorded host and ignore env pla
       await call({ ...base, env: { CODEX_THREAD_ID: "t", CLAUDECODE: "1" } });
       assert.equal(seen.pop(), null, String(host));
     }
-
-    await call({ ...injected, env: { CLAUDECODE: "1" } });
-    assert.deepEqual(seen.pop(), { platform: "claude" });
-
-    // The real process wiring starts without a host.
-    assert.equal(nodeDeps().orchestrator, null);
   } finally {
     f.cleanup();
   }

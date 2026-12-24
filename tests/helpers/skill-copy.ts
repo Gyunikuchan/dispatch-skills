@@ -19,6 +19,12 @@ const SOURCES = [
     ),
 ].map((file) => ({ file, body: fs.readFileSync(path.join(SHIPPED, file)) }));
 
+/** A valid config: the smallest `reasoning` table that the toolkit accepts, and `fields`. */
+export const minimalConfig = (fields: JsonObject = {}): JsonObject => ({
+  reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
+  ...fields,
+});
+
 /** Writes the shipped skill without its scripts to `skill`, and `config` as its `config.jsonc`; a string is written as it is, and without a config the copy has none. */
 export const copySkill = (skill: string, config?: JsonObject | string) => {
   for (const { file, body } of SOURCES) {

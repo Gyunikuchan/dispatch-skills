@@ -7,7 +7,6 @@ import { storedPath } from "./contained-path.ts";
 import type { StoredPath } from "./contained-path.ts";
 import { deliveryReadiness, focusRefusal } from "./delivery-gates.ts";
 import type { DeliveryBlock } from "./delivery-gates.ts";
-import { diagnosticsOn } from "./diagnostics-capture.ts";
 import type { LintDefect } from "./domain/document-lint.ts";
 import { isGitObjectId } from "./domain/ids.ts";
 import { specApproval, splitSpecStatus } from "./domain/spec.ts";
@@ -22,6 +21,7 @@ import type { CriterionStatus, CurrentTree } from "./evidence.ts";
 import { codeReviewOwed, gate, recordedLevel } from "./gates.ts";
 import { headCommit, isClean, treeOf, unmergedPaths } from "./git.ts";
 import type { CliDeps, HandlerContext, SessionScope } from "./handler.ts";
+import { diagnosticsOn } from "./host-config.ts";
 import { designGates, incrementBoard } from "./increments.ts";
 import type { IncrementState } from "./increments.ts";
 import { preservedInspections } from "./inspection-sync.ts";
@@ -320,7 +320,7 @@ const compactLateFixes = (fold: Fold) => {
 };
 
 // oxlint-disable-next-line eslint/complexity -- status assembly branches per ledger-record kind, review directory entry, and admission outcome.
-export const statusReport = async (
+const statusReport = async (
   session: string,
   repositoryRoot: string,
   deps: CliDeps,
@@ -647,7 +647,7 @@ const designResume = (ctx: SessionScope, fold: Fold): DesignView => {
 
 /** A design whose increments are all `completed` is complete only once a `final-integration` record names the repository HEAD; with diagnostics on, completion then names `diagnostics render`. */
 const completedDesign = async (
-  { deps, manifest }: SessionScope,
+  { config, deps, manifest }: SessionScope,
   fold: Fold,
   view: DesignView
 ): Promise<DesignView> => {
@@ -665,7 +665,7 @@ const completedDesign = async (
     return { ...view, reason: "final-integration-pending" };
   }
 
-  return diagnosticsOn(deps.skillRoot)
+  return diagnosticsOn(config)
     ? { ...view, action: "diagnostics render" }
     : view;
 };

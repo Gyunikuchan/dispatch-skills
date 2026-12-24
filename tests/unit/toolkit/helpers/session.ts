@@ -20,6 +20,9 @@ import type {
   ReviewLaunch,
 } from "../../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
+import { observerField } from "../../../helpers/call-context.ts";
+import type { Caller } from "../../../helpers/call-context.ts";
+import { copySkill, minimalConfig } from "../../../helpers/skill-copy.ts";
 
 /** Writes `value` as one JSON line, creating its directory. */
 export const writeJson = (file: string, value: unknown) => {
@@ -52,7 +55,10 @@ export const reviewLaunch = (
 export type FixtureFanOut = Omit<FanOutInput, "cwd" | "sessionRoot"> &
   Partial<Pick<FanOutInput, "cwd" | "sessionRoot">>;
 
-type FanOutArgs = [input: FixtureFanOut, f: { session: string; deps: CliDeps }];
+type FanOutArgs = [
+  input: FixtureFanOut,
+  f: { session: string; deps: CliDeps; caller: Caller },
+];
 
 /** Runs a fan-out in the fixture's session, from its repository root unless the input names another directory. */
 export const fanOutIn = async (...[input, f]: FanOutArgs) =>
@@ -62,7 +68,11 @@ export const fanOutIn = async (...[input, f]: FanOutArgs) =>
       sessionRoot: f.session,
       ...input,
     },
-    f.deps
+    {
+      deps: f.deps,
+      host: f.caller.host,
+      ...observerField(f.caller.observer),
+    }
   );
 
 export const fanOutcomes = async (...args: FanOutArgs) => {
@@ -162,19 +172,25 @@ export const patchManifest = (session: string, patch: JsonObject) => {
   });
 };
 
-/** Writes the fixture's `config.local.jsonc`, which the gates read as `configRoot`: a minimal valid `reasoning` table and the given `phases`. */
-export const writePhasesConfig = (f: { root: string }, phases: Phases) => {
+const SHIPPED_SKILL = path.resolve("skills/dispatch");
+
+/** Writes the config of the fixture's skill, which becomes a copy of the shipped one: a minimal valid `reasoning` table and the given `phases`. */
+export const writePhasesConfig = (
+  f: { root: string; deps: Pick<CliDeps, "skillRoot"> },
+  phases: Phases
+) => {
+  if (f.deps.skillRoot === SHIPPED_SKILL) {
+    f.deps.skillRoot = copySkill(path.join(f.root, "skill"));
+  }
+
   fs.writeFileSync(
-    path.join(f.root, "config.local.jsonc"),
-    JSON.stringify({
-      reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
-      phases,
-    })
+    path.join(f.deps.skillRoot, "config.local.jsonc"),
+    JSON.stringify({ ...minimalConfig(), phases })
   );
 };
 
 /** Zero `plan-review` targets at `low`: a `low` fixture session then needs no plan approval. */
-export const skipLowApproval = (f: { root: string }) => {
+export const skipLowApproval = (f: Parameters<typeof writePhasesConfig>[0]) => {
   writePhasesConfig(f, {
     "plan-review": { targets: { low: 0 }, rounds: { low: 1 } },
   });

@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
 import type { IncrementRow } from "../../../scripts/fixtures/brief-golden-inputs.ts";
+import { readConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import {
   canonicalRepositoryRoot,
@@ -849,7 +850,7 @@ const listRepo = () => {
       repositoryRoot: root,
       limit,
       deps: f.deps,
-      phases: {},
+      config: readConfig(f.deps.skillRoot),
     });
 
   return { f, root, sessionRoot, create, list };
@@ -952,10 +953,10 @@ test("session list with an invalid config keeps its rows and adds a top-level wa
 
   try {
     const good = await l.create("good", new Date("2026-12-08T10:00:00Z"));
-    const configRoot = path.join(l.root, "config-root");
+    const skillRoot = path.join(l.root, "skill");
 
-    fs.mkdirSync(configRoot);
-    fs.writeFileSync(path.join(configRoot, "config.jsonc"), "{");
+    fs.mkdirSync(skillRoot);
+    fs.writeFileSync(path.join(skillRoot, "config.jsonc"), "{");
 
     const command = parseSessionCommand(["session", "list"]);
 
@@ -964,7 +965,7 @@ test("session list with an invalid config keeps its rows and adds a top-level wa
     const reply = await listCommand({
       command,
       repo: l.root,
-      deps: { ...l.f.deps, configRoot },
+      deps: { ...l.f.deps, skillRoot },
     });
 
     const shape = withFields({

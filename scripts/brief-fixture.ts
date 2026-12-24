@@ -383,7 +383,6 @@ const briefRunner = (
   const deps = stubDeps({
     delegate: unused,
     modes: () => [],
-    orchestrator: { platform: FIXTURE.host },
     liveness: {},
     run,
     stdout: (line) => {

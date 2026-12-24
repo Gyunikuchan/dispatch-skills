@@ -11,7 +11,7 @@ import {
   readDb,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { observeTool } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
+import { observe } from "../../helpers/call-context.ts";
 import {
   defined,
   narrow,
@@ -38,7 +38,7 @@ const writeSkill = (skill: string, diagnostics = true) => {
   fs.writeFileSync(path.join(skill, "references", "r.md"), "# ref\n");
 };
 
-// Same digest `observeTool` records, computed without any cache.
+// Same digest `observeCall` records, computed without any cache.
 const uncachedBuild = (skill: string) =>
   crypto
     .createHash("sha256")
@@ -63,7 +63,7 @@ const fixture = () => {
 
   // The capture row keeps the first 12 hex digits of the build; capture names are random, so the new one is the unseen name.
   const observedBuild = () => {
-    defined(observeTool(f.session, "delegate", "run", undefined, f.deps));
+    defined(observe(f, "delegate run"));
 
     const fresh = defined(
       listCaptures(f.session).find(({ name }) => !seen.has(name))
@@ -229,10 +229,7 @@ test("build cache: disabled diagnostics store no cache or capture row", () => {
   f.deps.skillRoot = skill;
 
   try {
-    assert.equal(
-      observeTool(f.session, "delegate", "run", undefined, f.deps),
-      undefined
-    );
+    assert.equal(observe(f, "delegate run"), undefined);
     assert.deepEqual(listCaptures(f.session), []);
     assert.equal(
       readDb(f.session, (db) => getDoc(db, "build_cache", CACHE_KEY)),
@@ -255,15 +252,9 @@ test("config: an invalid diagnostics value disables capture and a missing file s
   f.deps.skillRoot = skill;
 
   try {
-    assert.equal(
-      observeTool(f.session, "delegate", "run", undefined, f.deps),
-      undefined
-    );
+    assert.equal(observe(f, "delegate run"), undefined);
     fs.rmSync(path.join(skill, "config.jsonc"));
-    assert.equal(
-      observeTool(f.session, "delegate", "run", undefined, f.deps),
-      undefined
-    );
+    assert.equal(observe(f, "delegate run"), undefined);
   } finally {
     f.cleanup();
   }

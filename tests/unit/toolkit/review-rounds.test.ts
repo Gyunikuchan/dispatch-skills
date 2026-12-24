@@ -4306,10 +4306,7 @@ const nativeOnlyHost = (f: RoundFixture) => {
     })
   );
   // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  f.deps.orchestrator = {
-    platform: "codex",
-    model: "native",
-  } as typeof f.deps.orchestrator;
+  f.caller.host = "codex";
 };
 
 const nativeSlot = (result: { value: unknown }) =>
@@ -4399,10 +4396,7 @@ test("review run returns every lint warning with the round that it starts or sup
         f.config(true);
         f.deps.liveness = {};
         // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-        f.deps.orchestrator = {
-          platform: "codex",
-          model: "native",
-        } as typeof f.deps.orchestrator;
+        f.caller.host = "codex";
       }
 
       fs.writeFileSync(f.plan, cleanPlan());

@@ -53,6 +53,7 @@ import {
 } from "../../helpers/review-fixture.ts";
 import { saveRound } from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { listCaptures, patchManifest } from "./helpers/session.ts";
 
 const inlineNote = (key: string) => ({
@@ -765,8 +766,8 @@ test("a malformed or invalid config refuses config-invalid on every action but d
   const f = sessionFixture({ memory: true });
 
   try {
-    const configRoot = path.join(f.root, "config-root");
-    fs.mkdirSync(configRoot);
+    const skillRoot = path.join(f.root, "skill");
+    fs.mkdirSync(skillRoot);
 
     const actions = [
       ["status", "show"],
@@ -778,7 +779,7 @@ test("a malformed or invalid config refuses config-invalid on every action but d
       ["{", "in JSON"],
       ['{"unknown-key": true}', "Unrecognized"],
     ] as const) {
-      fs.writeFileSync(path.join(configRoot, "config.jsonc"), body);
+      fs.writeFileSync(path.join(skillRoot, "config.jsonc"), body);
 
       for (const args of actions) {
         f.lines.length = 0;
@@ -788,7 +789,7 @@ test("a malformed or invalid config refuses config-invalid on every action but d
           // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed alone
           await main([...args, "--session", f.session], {
             ...f.deps,
-            configRoot,
+            skillRoot,
           }),
           2,
           args.join(" ")
@@ -808,8 +809,7 @@ test("a malformed or invalid config refuses config-invalid on every action but d
           ["doctor", "run", "--host", "codex", "--session", f.session],
           {
             ...f.deps,
-            configRoot,
-            skillRoot: configRoot,
+            skillRoot,
           }
         ),
         0
@@ -938,7 +938,7 @@ test("host flag replaces recorded host and reroutes voices", async () => {
 
     let seen: {
       manifestHost: string | undefined;
-      orchestrator: { platform: string } | null | undefined;
+      host: string | null;
     } | null = null;
 
     const deps = {
@@ -947,7 +947,7 @@ test("host flag replaces recorded host and reroutes voices", async () => {
       handler: async (context: HandlerContext) => {
         seen = {
           manifestHost: context.manifest.host,
-          orchestrator: context.deps.orchestrator,
+          host: context.host,
         };
 
         return { ok: true, summary: "done", value: {}, exit: 0 };
@@ -968,12 +968,12 @@ test("host flag replaces recorded host and reroutes voices", async () => {
       seen,
       withFields({
         manifestHost: optional(text),
-        orchestrator: withFields({ platform: text }),
+        host: text,
       })
     );
 
     assert.deepEqual(captured.manifestHost, "opencode");
-    assert.equal(captured.orchestrator.platform, "opencode");
+    assert.equal(captured.host, "opencode");
     f.lines.length = 0;
     assert.equal(
       await mainWith(
@@ -2112,7 +2112,7 @@ const diagnosticsSkill = (f: ReturnType<typeof sessionFixture>) => {
   fs.mkdirSync(skill, { recursive: true });
   fs.writeFileSync(
     path.join(skill, "config.jsonc"),
-    JSON.stringify({ diagnostics: true })
+    JSON.stringify(minimalConfig({ diagnostics: true }))
   );
 
   return skill;

@@ -4,12 +4,8 @@ import type {
   ReasoningEntry,
   UtilityEntry,
 } from "../lib/config-types.ts";
-import {
-  configProblems,
-  DEFAULT_WRITE_CONCURRENCY,
-  HINT,
-  readConfig,
-} from "../lib/config.ts";
+import { configProblems, HINT } from "../lib/config.ts";
+import type { ConfigFile } from "../lib/config.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
 import { checkIntegrity } from "../lib/integrity.ts";
 import { DEFAULT_LEVEL, isLevel, LEVELS } from "../lib/level.ts";
@@ -19,11 +15,11 @@ import type { PlatformId } from "../lib/platform-registry.ts";
 import { pricingProblems } from "../lib/pricing.ts";
 import { probePlatforms } from "../platforms/probe.ts";
 import type { ProbeDeps } from "../platforms/probe.ts";
-import { resolveLevel, resolveRoster } from "../policy/roster.ts";
+import { resolveLevel, sandboxBlockedPlatforms } from "../policy/roster.ts";
 import { readingBudget } from "./brief-shared.ts";
 import { recordedLevel } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
-import { orchestratorFor, withLaunch } from "./host-config.ts";
+import { configOf, withLaunch, writeConcurrency } from "./host-config.ts";
 import { foldLedger } from "./ledger.ts";
 import { ToolError } from "./output.ts";
 
@@ -112,20 +108,23 @@ const reasoningSummary = (
 interface DoctorOptions {
   session: string;
   skillRoot: string;
+  config: ConfigFile;
   /** The `--level` flag; absent reads the ledger's recorded level. */
   level?: unknown;
   /** The declared host; null reports every platform. */
-  host?: PlatformId | null;
+  host: PlatformId | null;
+  /** Absent means that every platform is live. */
   liveness?: Readonly<Record<string, boolean>>;
-  sandboxSupported?: Readonly<Record<string, boolean>>;
+  sandboxSupported: Readonly<Record<string, boolean>>;
 }
 
 // oxlint-disable-next-line eslint/complexity -- doctor branches per level validity, platform capability table, and the ranked fault reasons.
 const readDoctor = ({
   session,
   skillRoot,
+  config: file,
   level: requested,
-  host = null,
+  host,
   liveness,
   sandboxSupported,
 }: DoctorOptions) => {
@@ -141,8 +140,7 @@ const readDoctor = ({
 
   const integrity = readIntegrity(skillRoot);
 
-  const file = readConfig(skillRoot);
-  const config = file.state === "ok" ? file.config : null;
+  const config = configOf(file);
   const problems = configProblems(file);
 
   const coding: Record<string, LaunchEntry & { launchAs: string }> = {};
@@ -187,14 +185,13 @@ const readDoctor = ({
 
   const reasoning = config?.reasoning ?? {};
 
-  const sandboxRemoved =
-    resolveRoster({
-      level,
-      reasoning,
-      orchestrator: host ? { platform: host } : null,
-      ...(liveness && { liveness }),
-      ...(sandboxSupported && { sandboxSupported }),
-    }).underfill?.sandboxUnsupported ?? [];
+  const sandboxRemoved = sandboxBlockedPlatforms({
+    level,
+    reasoning,
+    host,
+    liveness,
+    sandboxSupported,
+  });
 
   let reason: DoctorReason | undefined;
 
@@ -223,7 +220,7 @@ const readDoctor = ({
     coding,
     utility,
     sandboxRemoved,
-    writeConcurrency: config?.writeConcurrency ?? DEFAULT_WRITE_CONCURRENCY,
+    writeConcurrency: writeConcurrency(file),
     codingByLevel,
     reasoning: reasoningSummary(reasoning, host),
   };
@@ -281,17 +278,19 @@ const withProbe = async (
 
 export const doctorRun = async ({
   session,
-  manifest,
+  host,
+  config,
   values,
   deps,
 }: HandlerContext) => {
   const read = readDoctor({
     session,
     skillRoot: deps.skillRoot,
+    config,
     level: values["level"],
-    host: orchestratorFor(manifest.host)?.platform ?? null,
+    host,
     liveness: deps.liveness,
-    ...(deps.sandboxSupported && { sandboxSupported: deps.sandboxSupported }),
+    sandboxSupported: deps.sandboxSupported,
   });
 
   const { fold } = read;
