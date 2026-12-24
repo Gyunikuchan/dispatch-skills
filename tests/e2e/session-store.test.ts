@@ -376,73 +376,51 @@ describe("session store across processes", () => {
     }
   });
 
-  test("refuses a session.db that is not a database on every session-scoped command", async () => {
+  test("closes the database after a call that succeeds, a call that fails and a refusal of a file that is not a database", async () => {
     const f = await toolkitRepo();
 
+    const invalid = appendFile(f, "invalid", {
+      kind: "note",
+      by: "nobody",
+      key: "invalid",
+      data: { text: "invalid" },
+    });
+
+    const calls = async (all: string[][], exit: number) => {
+      for (const args of all) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the calls share one database file
+        const { output, ...result } = await f.run(args);
+
+        assert.equal(result.exit, exit, JSON.stringify(output));
+        assert.deepEqual(sideFiles(f.session), [], args.join(" "));
+
+        if (exit === 2) {
+          assert.equal(output.reason, "state-unreadable", args.join(" "));
+        }
+      }
+    };
+
     try {
+      await calls([["status", "show"]], 0);
+      await calls([["ledger", "append", invalid]], 1);
+
       fs.writeFileSync(
         path.join(f.session, SESSION_DB),
         "this is not sqlite\n"
       );
+      await calls(
+        [
+          ["status", "show"],
+          ["ledger", "query"],
+          ["doctor", "run"],
+        ],
+        2
+      );
 
-      for (const args of [
-        ["status", "show"],
-        ["ledger", "query"],
-        ["doctor", "run"],
-      ]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each command reads the same broken file one at a time
-        const result = await f.run(args);
-
-        assert.equal(result.exit, 2, args.join(" "));
-        assert.equal(result.output.reason, "state-unreadable", args.join(" "));
-      }
+      // An open handle makes this removal fail on Windows.
+      fs.rmSync(f.session, { recursive: true });
     } finally {
       f.cleanup();
-    }
-  });
-
-  describe("closes the session database after every call", () => {
-    const calls = [
-      {
-        name: "a successful call",
-        run: async (f: Repo) => await f.run(["status", "show"]),
-        exit: 0,
-      },
-      {
-        name: "a failed call",
-        run: async (f: Repo) =>
-          await f.run([
-            "ledger",
-            "append",
-            appendFile(f, "invalid", {
-              kind: "note",
-              by: "nobody",
-              key: "invalid",
-              data: { text: "invalid" },
-            }),
-          ]),
-        exit: 1,
-      },
-    ];
-
-    for (const { name, run, exit } of calls) {
-      test(`removes the folder right after ${name}`, async () => {
-        const f = await toolkitRepo();
-
-        try {
-          const result = await run(f);
-
-          assert.equal(result.exit, exit, JSON.stringify(result.output));
-          assert.deepEqual(sideFiles(f.session), []);
-
-          // An open handle makes this removal fail on Windows.
-          fs.rmSync(f.session, { recursive: true });
-
-          assert.equal(fs.existsSync(f.session), false);
-        } finally {
-          f.cleanup();
-        }
-      });
     }
   });
 });
