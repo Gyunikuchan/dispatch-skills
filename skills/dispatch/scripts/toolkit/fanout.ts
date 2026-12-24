@@ -35,8 +35,7 @@ import { cliVoice, VOICE_DEADLINE_MS } from "./fanout/voice.ts";
 import { wrapUpCoordinator } from "./fanout/wrap-up.ts";
 import type { CallObserver, CliDeps, HandlerContext } from "./handler.ts";
 
-/** What a fan-out needs of the call that runs it. */
-export type FanOutCall = Pick<HandlerContext, "host" | "deps" | "observer">;
+type FanOutCall = Pick<HandlerContext, "host" | "deps" | "observer">;
 
 /** A wave puts the native voices in the host's hands before any long CLI run starts; a round whose voices are all of one kind needs none. */
 const phaseOf = (
@@ -79,14 +78,12 @@ const unreferencedInterval: NonNullable<CliDeps["every"]> = (run, ms) => {
 
 type WrapUpRound = ReturnType<typeof wrapUpCoordinator>;
 
-/** One slot of a call: its saved outcome and what the call does with it. */
 interface Entry {
   slot: RosterSlot;
   saved: SlotOutcome | undefined;
   step: Step;
 }
 
-/** Counts every slot of the round before its first CLI voice starts: an earlier call ended it, or it runs. */
 const seatRound = (
   wrapUp: WrapUpRound | undefined,
   entries: readonly Entry[]
@@ -100,7 +97,6 @@ const seatRound = (
   }
 };
 
-/** Counts what a call ended with for a slot; a native reserve reopens its slot. */
 const recount = (
   wrapUp: WrapUpRound | undefined,
   { slot, step }: Entry,
@@ -117,7 +113,6 @@ const recount = (
   }
 };
 
-/** Settles each open native voice in the wrap-up count once its reply is valid; it only reads, at once and then at each interval, until stopped. */
 const watchNativeReplies = (
   wrapUp: WrapUpRound | undefined,
   entries: readonly Entry[],
@@ -152,7 +147,6 @@ const watchNativeReplies = (
   return (every ?? unreferencedInterval)(look, NATIVE_LOOK_MS);
 };
 
-/** Reports slot events; `ordinals` counts the CLI launches of each slot. */
 const emitter =
   (
     observer: CallObserver | undefined,
@@ -182,7 +176,6 @@ const emitter =
     }
   };
 
-/** Whether the step waits for the next call when this one hands native voices to the host. */
 const isDeferrable = (step: Step) =>
   step.do === "run" || (step.do === "end" && step.deferrable);
 
@@ -290,11 +283,7 @@ const openGeneration = (
   };
 };
 
-/**
- * Advances every slot of one generation: `nextStep` decides from the saved files, this driver performs.
- * Each outcome and each move of the reserve is saved before the next one, so a repeated call continues an interrupted one.
- * A slot absent from `outcomes` waits for the next call.
- */
+/** Each outcome and each move of the reserve is saved before the next one, so a repeated call continues an interrupted one; a slot absent from `outcomes` waits for the next call. */
 export const fanOut = async (input: FanOutInput, call: FanOutCall) => {
   const { dir, nativeFailures = [] } = input;
   const { host, deps } = call;

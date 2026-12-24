@@ -248,9 +248,7 @@ const rejectionEscalations = (
   );
 
 export interface IntegrationMoves {
-  /** The paths changed since each earlier round, by round number. */
   changedSince: Readonly<Record<number, readonly string[]>>;
-  /** The paths that each task of the plan owns. */
   owned: readonly (readonly string[])[];
 }
 
@@ -302,7 +300,7 @@ const linkEarlier = (
   };
 };
 
-/** The complete saved value of a round. `inputs` holds one entry per round of the review up to this one, with the governed text that a document round reviewed. */
+/** `inputs` holds one entry per round of the review up to this one, with the governed text that a document round reviewed. */
 export const finalizeRound = (
   input: RoundHistory & {
     kind: ReviewKind;

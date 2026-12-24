@@ -20,7 +20,6 @@ import { savedOutcome } from "./store.ts";
 
 export const MAX_REPORT_RESUMES = 3;
 
-/** What a CLI voice needs to continue the provider session of its last launch. */
 interface VoiceSession {
   /** Null until the provider names one, so the next launch is fresh. */
   sessionId: string | null;
@@ -30,7 +29,6 @@ interface VoiceSession {
   pending: "stall" | "report";
   resumesUsed: number;
   reportResumes: number;
-  /** The usage that the next launch starts from. */
   baseline: SessionBaseline;
 }
 
@@ -124,7 +122,6 @@ const readSaved = (file: string) => {
 
 // SECTION: Live file
 
-/** The state file and log of one CLI voice; opening it keeps what an interrupted launch logged. */
 export const openVoiceSession = (
   dir: string,
   logicalSlot: string,
@@ -133,7 +130,6 @@ export const openVoiceSession = (
     platform: PlatformId;
     models: readonly (string | null)[];
     modes: readonly string[];
-    /** The prompt a report resume sends. */
     reportPromptPath: string;
   }
 ) => {
@@ -287,7 +283,6 @@ export const openVoiceSession = (
         interrupted: false,
       };
     },
-    /** Prepares the files for the next launch; a fresh one starts with an empty log. */
     beginLaunch: ({ fresh }: { fresh: boolean }) => {
       enabled = logPreserved;
 

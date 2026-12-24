@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 
 import { quotaStore } from "../lib/quota-store.ts";
@@ -20,7 +19,7 @@ import {
   isWholeTargetRound,
   reviewDirectory,
   reviewGenerationDirectory,
-  reviewGenerationNumber,
+  reviewGenerations,
   savedRounds,
 } from "./review-state.ts";
 import { readStoredAs, valueOrRefuse } from "./stored-file.ts";
@@ -44,7 +43,6 @@ export interface CoverageState {
   // open slots whose failures after the first include a whole-target failure
   reran: string[];
   overridden: { slot: string; quote: string; seq: number }[];
-  // round numbers that carry a `coverage` field
   coverageRounds: number[];
   // a round before the current incomplete round has `coverageUse: 'free'`
   freeUsed: boolean;
@@ -65,7 +63,6 @@ interface Tracked {
 
 const unreadable = (file: string) => ({ state: "unreadable" as const, file });
 
-/** The rounds that apply to the bound artifacts with their attempts and slot outcomes, or the first file that cannot be trusted. */
 const coverageRounds = (session: string, fold: Fold, review: string) => {
   const applies = roundApplies(session, fold, review);
   const rounds = [];
@@ -89,11 +86,7 @@ const coverageRounds = (session: string, fold: Fold, review: string) => {
 
     const attempts = [];
 
-    for (const gen of fs
-      .readdirSync(dir)
-      .map(reviewGenerationNumber)
-      .filter((generation) => generation !== undefined)
-      .toSorted((left, right) => left - right)) {
+    for (const gen of reviewGenerations(dir)) {
       const read = readStoredAs(
         attemptsFile(reviewGenerationDirectory(dir, gen)),
         isFailedAttempts
@@ -153,10 +146,7 @@ const coverageRounds = (session: string, fold: Fold, review: string) => {
   return { state: "ok" as const, rounds };
 };
 
-/**
- * Folds saved round files and user records into per-slot coverage over the rounds that apply to the bound artifacts. Failures come from every generation's attempts.json;
- * completions come from the current generation of a finalized round. It writes nothing; unreadable files fail closed.
- */
+/** Failures come from every generation's attempts.json, completions only from the current generation of a finalized round; unreadable files fail closed. */
 export const coverageState = (
   session: string,
   fold: Fold,
@@ -297,10 +287,7 @@ export const coverageState = (
   };
 };
 
-/**
- * Splits the open slots of review round `round` into the ones a launch can still serve and the ones it would only fail: a slot whose physical CLI breaker is open, that already counts a whole-target rerun, and that has no reserve to substitute for it. Skipping leaves the slot open in the coverage state, so the coverage decision does not change.
- * A breaker store fault reads the breaker closed, as at launch; a slot with no saved roster entry stays live.
- */
+/** Splits the open slots into those a launch can still serve and those it would only fail; a skipped slot stays open in the coverage state, so the coverage decision does not change. */
 export const liveCoverageSlots = (
   session: string,
   state: Pick<CoverageState, "open" | "reran">,

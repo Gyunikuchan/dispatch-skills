@@ -93,7 +93,6 @@ export interface ReviewBudget {
   coverage?: BudgetCoverage;
 }
 
-/** Applies open coverage to a state that the escalation, ceiling and accepted-MUST rules already set. */
 const coverageAdmission = (input: {
   coverage: CoverageState;
   state: ReviewBudget["state"];
@@ -157,7 +156,7 @@ const coverageAdmission = (input: {
   };
 };
 
-/** The coverage part of a budget; only the integration review has one. */
+/** Only the integration review has one. */
 const coverageBudget = (
   session: string,
   review: string,

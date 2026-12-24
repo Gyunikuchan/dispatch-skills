@@ -98,7 +98,6 @@ export const fixLines = (
         ),
       ];
 
-/** The accepted fixes that differ from their proposal, or whose finding offered another. */
 export const differingFixes = (
   fold: Fold,
   review: string,

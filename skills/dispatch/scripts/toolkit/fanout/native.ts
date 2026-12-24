@@ -85,7 +85,7 @@ const invalidateReply = (replyPath: string) => {
   }
 };
 
-/** The launch, reply and end of native voices; every outcome is saved before it returns. */
+/** Every outcome is saved before it returns. */
 export const nativeVoice = (
   input: Pick<
     FanOutInput,
@@ -122,7 +122,7 @@ export const nativeVoice = (
   };
 
   return {
-    /** Writes the prompt of `physical`'s native voice for `logical` and saves the descriptor that the host launches; `blocked` is the evidence of the voices before it. */
+    /** `blocked` is the evidence of the voices before it. */
     launchNative: (
       logical: RosterSlot,
       physical: RosterSlot,
@@ -168,7 +168,7 @@ export const nativeVoice = (
 
       return native;
     },
-    /** The validated reply of an open attempt, or undefined while its file is missing. */
+    /** Undefined while the reply file is missing. */
     replyOf: (native: NativeOutcome): NativeReply | undefined => {
       const text = readTextIfPresent(native.replyPath);
 
@@ -226,7 +226,6 @@ export const nativeVoice = (
         ...(blocked && { blocked }),
       });
     },
-    /** Sets the reply file aside and leaves the attempt open, with the reason for the host. */
     reject: (slot: RosterSlot, { native, reply }: StepFields<"reject">) => {
       const blocked = mergeBlocked(
         native.blocked,
@@ -247,7 +246,7 @@ export const nativeVoice = (
         ...(blocked.length && { blocked }),
       });
     },
-    /** Saves why the attempt ended before anything else happens, so an interrupted call resumes with the same reason and never reads a late reply; then sets the reply aside. */
+    /** Saves why the attempt ended first, so an interrupted call resumes with the same reason and never reads a late reply. */
     endAttempt: (
       slot: RosterSlot,
       { native, end, evidence, byReply }: StepFields<"end">

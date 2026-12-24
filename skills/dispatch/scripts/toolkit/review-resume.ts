@@ -123,7 +123,7 @@ const awaitsAdjudication = (
   );
 };
 
-/** The slot file of the first native reviewer that still owes a reply in the round's generation, else null; a torn slot or reply path is unreadable state, which the caller's catch reports. */
+/** A torn slot or reply path is unreadable state, which the caller's catch reports. */
 // oxlint-disable-next-line eslint/complexity -- slot scan branches per file name, slot state, roster match, and reply path.
 const openNativeSlot = (session: string, saved: Round, roundDir: string) => {
   const generation = reviewPointer(
@@ -205,7 +205,6 @@ const openNativeSlot = (session: string, saved: Round, roundDir: string) => {
 };
 
 // SECTION: Shared steps
-/** What a review asks for next, with the files that show it. */
 export interface ReviewStep {
   readonly reason:
     | "state-unreadable"
@@ -232,7 +231,6 @@ const blocked = (evidence?: string): ReviewStep => ({
   ...(evidence !== undefined && { evidence }),
 });
 
-/** The user decision that holds every later step of a review. */
 const heldByUser = (
   rejections: ReturnType<typeof loadRejections>,
   escalationOpen: boolean
@@ -267,7 +265,7 @@ const unruledStep = (
 };
 
 // SECTION: Design and plan reviews
-/** The first open step of the bound `kind` artifact's review; null once the artifact waits only for approval. A round that holds an accepted finding is no `target-moved`: the owed fix check judges it. A round without a spec path stays out of every step: its status warning reports it. */
+/** Null once the artifact waits only for approval. A round that holds an accepted finding is no `target-moved`: the owed fix check judges it. A status warning reports a round without a spec path. */
 export const artifactReviewStep = (
   { session, manifest }: Pick<SessionScope, "session" | "manifest">,
   fold: Fold,
@@ -367,7 +365,7 @@ export const artifactReviewStep = (
   }
 };
 
-/** The first open step of the bound plan's review, which holds the baseline and the first writer even after approval: an owed lite review, then an owed follow-up round, then the latest round's step; null once settled. */
+/** Holds the baseline and the first writer even after approval; null once settled. */
 export const openPlanReview = (
   ctx: Pick<SessionScope, "session" | "manifest">,
   fold: Fold
@@ -388,7 +386,7 @@ export const openPlanReview = (
 };
 
 // SECTION: Integration review
-/** The saved rounds of the integration review; every path that the reader opens passes the containment check first. */
+/** Every path that the reader opens passes the containment check first. */
 const containedRounds = (session: string) => {
   const reviewDir = reviewDirectory(session, REVIEW);
 
@@ -420,7 +418,7 @@ interface ReviewedCheckout {
   readonly synced: boolean;
 }
 
-/** The integration review of a session; null before its first round. `held` comes before the delivery gates; `next` is the step when one of those gates asks for a review, absent while the budget admits no round. Unlike a design review, an open round waits behind those gates, and its target is a Git capture. */
+/** Null before the first round. `held` comes before the delivery gates; `next` is the step when one of those gates asks for a review, absent while the budget admits no round. */
 // oxlint-disable-next-line eslint/complexity -- one ordered scan of the round's file, gates, budget, capture and findings.
 export const integrationReviewStep = async (
   ctx: SessionScope,

@@ -89,7 +89,6 @@ export const wrapUpCoordinator = (
     rearm();
   };
 
-  /** The first settlement of a slot stands. */
   const settle = (slot: string, ok: boolean) => {
     const entry = slots.get(slot);
 

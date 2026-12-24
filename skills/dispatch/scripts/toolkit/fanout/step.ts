@@ -24,22 +24,16 @@ import type {
  */
 export type Phase = "direct" | "launch" | "cli" | "consume";
 
-/** A native reply file as validated. */
 export type NativeReply =
   | { ok: true; text: string }
   | Extract<Validation, { ok: false }>;
 
 type RejectedReply = Extract<NativeReply, { ok: false }>;
 
-/** What one call does with one slot. */
 export type Step =
-  /** The saved outcome stands. */
   | { do: "keep"; outcome: SlotOutcome }
-  /** The host launches a native voice. */
   | { do: "launch" }
-  /** The native reply is the slot's answer. */
   | { do: "settle"; native: NativeOutcome; text: string; reused: boolean }
-  /** The native reply is set aside and the attempt stays open. */
   | { do: "reject"; native: NativeOutcome; reply: RejectedReply }
   /** The native attempt is over; a CLI voice, the reserve or a failure follows. */
   | {
@@ -52,7 +46,6 @@ export type Step =
       /** Whether what follows can wait for the call that runs CLI voices. */
       deferrable: boolean;
     }
-  /** The slot's CLI voice runs. */
   | { do: "run" }
   /** A failure from an earlier call gets one more voice, once no native voice is open. */
   | { do: "retry"; failed: FailedOutcome };
@@ -84,7 +77,6 @@ const reportEnd = (native: NativeOutcome, report: NativeFailure) => {
   };
 };
 
-/** The blocked evidence of a rejected reply, attributed to the voice that ran. */
 export const replyEvidence = (
   native: NativeOutcome,
   { blocked }: RejectedReply
@@ -100,7 +92,6 @@ const replyEnd = (reply: RejectedReply): VoiceEnd => ({
     : failureReasonDisplay(reply.reason),
 });
 
-/** The roster slot whose voice ran an attempt. */
 export const physicalIn =
   (slots: readonly RosterSlot[]) =>
   ({ attempt }: NativeOutcome) =>
@@ -110,7 +101,6 @@ interface StepContext {
   phase: Phase;
   host: PlatformId | null;
   physicalOf: ReturnType<typeof physicalIn>;
-  /** The host's failure report on the saved attempt. */
   report: NativeFailure | undefined;
   /** Absent also in the phases that leave replies unread. */
   reply: NativeReply | undefined;
@@ -180,7 +170,7 @@ const nativeStep = (
     : over(replyEnd(reply), replyEvidence(native, reply), true);
 };
 
-/** What this call does with `slot`, from its saved outcome; a saved answer that no longer validates counts as unsaved. */
+/** A saved answer that no longer validates counts as unsaved. */
 export const nextStep = (
   slot: RosterSlot,
   saved: SlotOutcome | undefined,

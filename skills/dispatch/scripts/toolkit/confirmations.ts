@@ -86,7 +86,6 @@ export const rejectionRequest = (
   request: Omit<RejectionRequest, "requestId">
 ) => ({ ...request, requestId: identity(request) });
 
-/** Only attributed replies to the captured ruling can close a rejection. */
 // oxlint-disable-next-line eslint/complexity -- rejection fold branches per round severity, ruling state, and reply confirmation.
 export const rejectionState = (
   rounds: readonly ConfirmationRound[],
@@ -452,7 +451,6 @@ export const loadRejections = (
   return rejectionState(rounds, rulings, rowsOf(fold, "escalation"));
 };
 
-/** The MUST rejection states of every review that the bound artifacts select. */
 export const boundRejections = (
   scope: { session: string; manifest: Pick<Manifest, "repositoryRoot"> },
   fold: Fold
@@ -463,7 +461,7 @@ export const boundRejections = (
     applicableReviewIds(scope.manifest, fold)
   );
 
-/** One warning per unconfirmed MUST rejection, named by state, matching the report and deliver refusals; an unreadable state warns with its reason because a warning never refuses. */
+/** An unreadable state warns with its reason, because a warning never refuses. */
 export const pendingRejectionWarnings = (
   session: string,
   repositoryRoot: string,

@@ -99,7 +99,6 @@ import { currentVerificationCycle } from "./verification-state.ts";
 const list = (items: readonly string[]) =>
   items.length ? items.join("\n") : "- None.";
 
-/** What one review kind supplies to the shared brief core. */
 interface LiteCollected<Identity extends object, Counts extends object> {
   summary: string;
   subject: string;
@@ -110,7 +109,6 @@ interface LiteCollected<Identity extends object, Counts extends object> {
   root?: string;
   excludes: readonly string[];
   withheld: readonly string[];
-  /** Result fields naming the reviewed subject, such as `review` and `round`. */
   identity: Identity;
   counts: Counts;
   /** The commits that the brief shows and a code or sync note names. */
@@ -277,7 +275,7 @@ const integrationRoot = (ctx: HandlerContext, fold: Fold) =>
     integrationCheckout(ctx.session, fold) ?? ctx.manifest.repositoryRoot
   );
 
-/** Scans the listing of `root` and the changed paths for sensitive ones; `root` is the checkout the reader searches, so the scan covers every path the reader can reach. A flagged path drops out of every section through its exclude and comes back as withheld, so no range prints its content. The session scope stays repository-relative, so it follows the caller root. */
+/** `root` is the checkout the reader searches, so the scan covers every path the reader can reach; the session scope stays repository-relative, so it follows the caller root. */
 const scanChanged = async (
   ctx: HandlerContext,
   root: string,
@@ -352,7 +350,6 @@ const roundFindings = (session: string, review: string, round: number) => {
 
 const oneLine = (text: string) => safeText(text.replaceAll(/[\r\n]+/gu, " "));
 
-/** The issues of one verification cycle whose latest ruling accepts them, with its rationale. */
 const acceptedIssues = (fold: Fold, cycle: number) => {
   const latestRulings = new Map<string, LedgerRecord<"ruling">>();
 
@@ -374,7 +371,6 @@ const acceptedIssues = (fold: Fold, cycle: number) => {
   );
 };
 
-/** The questions on the fix commits that a brief shows, and the input lines they need: the findings the commits name, the accepted issues of the current verification cycle with its report files, and the reason of each plain fix. */
 const fixQuestions = (session: string, fold: Fold, fixes: readonly Fix[]) => {
   const named = new Set(fixes.flatMap((fix) => fix.findings));
 
@@ -577,7 +573,6 @@ const syncCollector = (
 interface CodeSelection {
   review: string;
   round: number;
-  /** The `startSeq` of the review's reviewed round. */
   reviewedSeq: number;
 }
 
@@ -590,17 +585,14 @@ const FIX_SUBJECT =
 const NO_ACCEPTED = "- None: no accepted finding names these fixes.";
 const NO_EDIT = "No change since the reviewed snapshot";
 
-/** The fixes that one code review's brief checks. */
 interface CodeEdits {
   ranges: readonly DiffRange[];
-  /** The checkout that holds the edits. */
   root: string;
   /** The commits that the note clears. */
   commits: readonly string[];
   /** Why the brief is refused when the ranges change no path. */
   unchanged: string;
   subject: string;
-  /** What the summary counts. */
   noun: string;
   ask: () => ReturnType<typeof fixQuestions>;
   inputs: readonly string[];
@@ -613,7 +605,6 @@ type CodeEditReader = (
   target: ReviewTarget
 ) => CodeEdits | Promise<CodeEdits>;
 
-/** The owed fix commits of the integration review, or every fix after its reviewed round when none is owed. */
 const integrationFixes: CodeEditReader = (
   ctx,
   fold,
@@ -651,7 +642,7 @@ const integrationFixes: CodeEditReader = (
   };
 };
 
-/** The working tree against the snapshot that a worktree round reviewed. It records no fix commit, so it asks about every accepted finding of the round. */
+/** A worktree round records no fix commit, so its brief asks about every accepted finding of the round. */
 const worktreeEdits: CodeEditReader = async (
   ctx,
   fold,
@@ -788,7 +779,6 @@ const codeCollector = (
   };
 };
 
-/** The quality-bar lines and grounding rules every lite brief carries, as template slots; a plan or design brief adds the line that sets its altitude, which a code or sync brief has no use for. */
 const barSlots = (ctx: HandlerContext, kind: LiteReviewKind) => {
   const grounding = sectionBodies(
     fs.readFileSync(
@@ -813,7 +803,6 @@ const barSlots = (ctx: HandlerContext, kind: LiteReviewKind) => {
   };
 };
 
-/** Renders one lite brief from a kind's collector: the shared bars, reading bound, reply limit and note skeleton wrap what the collector gathers. */
 const renderLiteBrief = async <Identity extends object, Counts extends object>(
   ctx: HandlerContext,
   collector: LiteCollector<Identity, Counts>
@@ -837,7 +826,6 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
         collected.root ?? canonical(ctx.manifest.repositoryRoot)
       ),
       inputs: collected.inputs,
-      // The block stays out when no path is withheld, so the brief names no empty list.
       withheld: collected.withheld.length
         ? `\n\n- Withheld paths. Never read them, even as a search hit:\n\n${list(collected.withheld)}`
         : "",
@@ -903,7 +891,7 @@ export const renderFixReviewLiteBrief = async (
 // A review ID holds no path separator, so it names one review directory of the session.
 const CODE_REVIEW_ID = /^code-[A-Za-z0-9._-]+$/u;
 
-/** The reviewed round of a code review ID that a lite brief can check: the integration review, or a worktree review, which is the only Git target whose reviewed snapshot a working-tree diff can start from. */
+/** A worktree review is the only Git target whose reviewed snapshot a working-tree diff can start from. */
 const selectCodeReview = (
   ctx: HandlerContext,
   fold: Fold,
@@ -959,7 +947,7 @@ const selectCodeReview = (
   return { review, round: reviewed.round, reviewedSeq: reviewed.startSeq };
 };
 
-/** Records a tool-minted skip note for the owed plan or design round when only the skippable text changed since its input. The comparison runs under the lock on the locked fold, so nothing is written on a refusal, and it never resolves a host. */
+/** The comparison runs under the lock on the locked fold, so nothing is written on a refusal. */
 const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
   const { reason } = ctx.values;
 

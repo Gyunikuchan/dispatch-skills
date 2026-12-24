@@ -145,9 +145,6 @@ export const captureTarget = async (env: ReviewRoundEnv) =>
     spec: env.ctx.values["spec"],
   });
 
-export const rejectionStates = ({ cache }: ReviewRoundEnv) =>
-  cache.rejections();
-
 export const rulingRows = ({ cache, review }: ReviewRoundEnv) =>
   reviewRulings(rowsOf(cache.fold(), "ruling"), review);
 
@@ -285,7 +282,7 @@ export const admit = async (env: ReviewRoundEnv) => {
   if (
     !cap &&
     !existingRound &&
-    !rejectionStates(env).some((state) => state.state === "pending")
+    !env.cache.rejections().some((state) => state.state === "pending")
   ) {
     throw new ToolError(
       "level-unapproved",
@@ -316,7 +313,7 @@ export const readRoundView = (
   );
 
   const settledRulings = rulingRows(env);
-  const settledRejections = rejectionStates(env);
+  const settledRejections = env.cache.rejections();
 
   const settled: Settled[] = earlier.flatMap((value) =>
     value.findings.findings.flatMap((finding) => {

@@ -81,11 +81,16 @@ const reviewRoundNumber = (name: string) => {
   return match ? Number(match[1]) : undefined;
 };
 
-export const reviewGenerationNumber = (name: string) => {
+const reviewGenerationNumber = (name: string) => {
   const match = /^gen-(?<cap1>\d+)$/u.exec(name);
 
   return match ? Number(match[1]) : undefined;
 };
+
+export const reviewGenerations = (roundDir: string) =>
+  entriesOrEmpty(roundDir)
+    .flatMap(({ name }) => reviewGenerationNumber(name) ?? [])
+    .toSorted((left, right) => left - right);
 
 export const reviewRoundEntries = (names: readonly string[]) =>
   names
@@ -386,7 +391,6 @@ export const savedRound = (reviewDir: string, number: number): SavedRound => {
   };
 };
 
-/** Every round of one review, oldest first; a missing review directory has none. */
 export const savedRounds = (reviewDir: string) =>
   reviewRoundEntries(entriesOrEmpty(reviewDir).map((entry) => entry.name)).map(
     ({ number }) => savedRound(reviewDir, number)
@@ -394,7 +398,6 @@ export const savedRounds = (reviewDir: string) =>
 
 // SECTION: Completed rounds
 
-/** One finding of a saved round, reduced to what delivery gates read. */
 interface RoundedFinding {
   id: string;
   severity: Severity;
@@ -414,7 +417,6 @@ export interface CompletedRound {
   findings: RoundedFinding[];
 }
 
-/** Whether a round names the bound spec and target that a selection reads. */
 export const isBoundRound = (round: Pick<Round, "spec" | "target">) =>
   isRecord(round.spec) && isNonBlank(round.spec.path) && Boolean(round.target);
 
@@ -431,7 +433,6 @@ export const slotFilesOf = (roundDir: string, generation: number) => {
     .toSorted((a, b) => a.localeCompare(b));
 };
 
-/** Whether any slot file of the round's generation holds a finished review; the first one that does ends the read. */
 const hasDoneSlot = (dir: string, generation: number, strict: boolean) =>
   slotFilesOf(dir, generation).some((file) => {
     const slot = readStored(file);
@@ -480,7 +481,7 @@ const roundedFindings = (read: Stored<FindingsValue>, strict: boolean) => {
   });
 };
 
-/** The round file of one saved round with its reviewed head, or null when a lenient read drops it or `applies` rejects it. */
+/** Null when a lenient read drops the round or `applies` rejects it. */
 const roundHeader = (
   saved: Stored<Round>,
   applies: (round: Round) => boolean,
@@ -581,7 +582,7 @@ interface ScannedRound {
   generations: number[];
 }
 
-/** Every `round-<n>` directory of every review, by name; a directory that cannot be listed adds its error to `unreadable` and lists nothing. */
+/** A directory that cannot be listed adds its error to `unreadable` and lists nothing. */
 export const scanReviews = (session: string) => {
   const unreadable: unknown[] = [];
 
@@ -652,7 +653,6 @@ export type ReviewRound = RoundFile & {
   findings: FindingsFile | null;
 };
 
-/** One review slot: its roster entry, its stored outcome, and the responder that answered it. */
 export const slotRecord = (
   { roster, slots }: Pick<ReviewRound, "roster" | "slots">,
   slot: string
@@ -666,7 +666,7 @@ export const slotRecord = (
   };
 };
 
-/** Initialized rounds with their current-generation slots and findings; a malformed file refuses as `review-corrupt`. */
+/** A malformed file refuses as `review-corrupt`. */
 export const readReviews = (session: string) => {
   const { rounds, unreadable } = scanReviews(session);
 
@@ -735,7 +735,7 @@ export const roundRecordsArtifact = (
   );
 };
 
-/** The newest completed round that recorded this artifact path; a round with a file that cannot be read is not completed. */
+/** A round with a file that cannot be read is not completed. */
 export const latestArtifactRound = (reviewDir: string, artifact: string) => {
   const real = canonical(artifact);
 
@@ -757,7 +757,7 @@ export const latestArtifactRound = (reviewDir: string, artifact: string) => {
     .at(-1);
 };
 
-/** The last finished round of a plan's review whose reviewed hash `covers` accepts, with its findings; undefined when none. A round counts once it records the plan path, kept findings and has a finished slot of its generation; a confirmation-only round never counts. A malformed file refuses as `review-corrupt`. */
+/** Undefined when none. A round counts once it records the plan path, kept findings and has a finished slot of its generation; a confirmation-only round never counts. A malformed file refuses as `review-corrupt`. */
 export const finishedPlanRound = (
   session: string,
   plan: string,

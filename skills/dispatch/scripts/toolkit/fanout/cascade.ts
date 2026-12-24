@@ -34,7 +34,6 @@ const withBlocked = <T extends SlotOutcome>(
   return merged.length ? { ...outcome, blocked: merged } : outcome;
 };
 
-/** What follows when a slot has no open native voice: its CLI voice, then the one reserve. */
 export const slotCascade = (
   input: Pick<FanOutInput, "dir" | "prompt" | "review">,
   {
@@ -94,7 +93,7 @@ export const slotCascade = (
     };
   };
 
-  /** The answer of the reserve in place of `failed`, or `failed` when no reserve can launch. A native voice that failed spends the reserve; a CLI voice frees it again when the reserve fails too. */
+  /** A native voice that failed spends the reserve; a CLI voice frees it again when the reserve fails too. */
   const reserveAfter = async (
     logical: RosterSlot,
     failed: FailedOutcome,
@@ -158,12 +157,11 @@ export const slotCascade = (
     return outcome;
   };
 
-  /** Saves what a CLI voice or a failure ended with; a launched native voice is saved already. */
   const settle = async (slot: RosterSlot, outcome: SlotOutcome) =>
     outcome.state === "native" ? outcome : await save(slot, outcome);
 
   return {
-    /** Runs the slot's CLI voice; `blocked` is the evidence of the voices before it. */
+    /** `blocked` is the evidence of the voices before it. */
     run: async (
       slot: RosterSlot,
       blocked: readonly BlockedAttempt[] | undefined
@@ -172,7 +170,6 @@ export const slotCascade = (
         slot,
         await cliThenReserve(slot, blocked, { afterNative: false })
       ),
-    /** Ends a native attempt and answers its slot another way. */
     end: async (slot: RosterSlot, step: Extract<Step, { do: "end" }>) => {
       const ended = native.endAttempt(slot, step);
       const physical = physicalOf(ended);
@@ -208,7 +205,6 @@ export const slotCascade = (
           )
         : await save(slot, failed);
     },
-    /** Gives a failure from an earlier call its one more voice. */
     retry: async (slot: RosterSlot, failed: FailedOutcome) => {
       if (slotRoute(slot, host) === "cli") {
         return await settle(

@@ -61,7 +61,6 @@ import {
 import type { ReviewTarget, Round, RoundFinding } from "./review-state.ts";
 import { readStoredAs, valueOrRefuse } from "./stored-file.ts";
 
-/** The warnings of a round's plan, as the head of its summary and as fields of its value. */
 export interface RoundNotice {
   prefix: string;
   value: { warning?: string; lintWarnings?: string[] };
@@ -101,7 +100,7 @@ export const readPending = ({ pendingFile }: RoundView) =>
 
 // SECTION: Enclosing symbols
 
-/** The code findings, each with its enclosing declaration read from the round head the reviewers saw; a finding keeps no symbol when its file is missing there, unreadable or without a listed declaration. */
+/** Symbols come from the round head that the reviewers saw. */
 const withSymbols = async (
   deps: CliDeps,
   cwd: string,
@@ -154,7 +153,6 @@ const withSymbols = async (
 
 // SECTION: Round inputs
 
-/** The start of every round up to this one, with the governed text that a plan or design round reviewed. */
 const roundInputs = (
   { env: { kind, directory }, n }: RoundView,
   round: Round
@@ -178,7 +176,6 @@ const roundInputs = (
 
 // SECTION: Settle and finalize
 
-/** Compares the checkout, finalizes the replies into the pending findings with the round cause, and saves them. */
 // oxlint-disable-next-line eslint/complexity -- settling branches per all-failed state, integration target, checkout report and round cause scope.
 export const settleRound = async (
   view: RoundView,
@@ -302,7 +299,6 @@ export const settleRound = async (
 
 // SECTION: Publish and summary
 
-/** Re-checks the ruling and target, appends the escalations and publishes findings.md, rulings.json and findings.json. */
 export const publishRound = async (
   view: RoundView,
   round: Round,
@@ -337,7 +333,6 @@ export const publishRound = async (
     pending.stepBack
   );
 
-  // A round with nothing to rule writes no rulings file.
   const rulingsFile = rulings.length
     ? `${relativeDir}/rulings.json`
     : undefined;

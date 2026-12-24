@@ -24,7 +24,7 @@ interface BlockerEntry {
 // Leaves the summary room for counts and at least one finding.
 const BLOCKED_NOTICE_BYTES = 400;
 
-/** Blocked attempts of one round, read from its current generation so a resumed pending run keeps them. */
+/** Reads the current generation, so a resumed pending run keeps its blocked attempts. */
 const blockedEntries = (directory: string, number: number) => {
   const root = reviewRoundDirectory(directory, number);
 
@@ -230,7 +230,6 @@ export const userDecisions = (
   });
 };
 
-/** The round's blocked attempts as summary text and as reply fields. */
 export const blockedReport = (directory: string, number: number) => {
   const blocked = blockedEntries(directory, number);
   const blockers = blockersFor(directory, number, blocked);

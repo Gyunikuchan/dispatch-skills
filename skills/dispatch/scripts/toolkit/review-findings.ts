@@ -47,7 +47,6 @@ import {
 } from "./review-state.ts";
 import type { ReviewRound } from "./review-state.ts";
 
-/** One review finding as the walkthrough and the findings section list it. */
 export interface ReviewRow {
   review: string;
   id: string;
@@ -457,7 +456,6 @@ const skippedSection = (reason: string) => ({
   findingsSectionReason: reason,
 });
 
-/** Rewrites the findings section of the review's plan or design; returns the outcome as reply fields. */
 export const refreshFindingsSection = (
   session: string,
   manifest: Manifest,
@@ -511,7 +509,6 @@ export const refreshFindingsSection = (
   }
 };
 
-/** The plan or design review a ruling subject names; null for any other subject. */
 export const rulingReview = (subject: string) => {
   const review = parseReviewSubject(subject)?.review;
 

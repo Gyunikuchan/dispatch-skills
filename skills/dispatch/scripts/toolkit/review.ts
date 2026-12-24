@@ -30,6 +30,7 @@ import { present } from "./narrow.ts";
 import { inStep, ToolError } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import { binding } from "./records.ts";
+import type { Fold } from "./records.ts";
 import {
   classifyCodeTarget,
   isGitTarget,
@@ -46,7 +47,7 @@ import {
 
 // SECTION: fix-review-lite note
 
-/** Appends the settled batch note when it belongs to this review and its latest completed round; the append dedupes an exact retry. */
+/** The append dedupes an exact retry. */
 const appendNote = async (
   ctx: HandlerContext,
   review: string,
@@ -132,7 +133,64 @@ export const requestedReviewKind = (
   return typeof kind === "string" ? kind : defaultReviewKind(args[0] ?? "");
 };
 
-// oxlint-disable-next-line eslint/complexity -- review dispatch validates one branch per target, kind, level, and gate; refactor deferred to avoid behavior drift.
+const isBoundTask = ({ manifest }: HandlerContext, fold: Fold, id: string) => {
+  if (!binding(fold)) {
+    return false;
+  }
+
+  try {
+    return loadPlan(fold, manifest).tasks.some((task) => task.id === id);
+  } catch (error) {
+    // An unusable plan cannot classify tasks, but standalone revision review still works.
+    if (
+      !(error instanceof ToolError && error.reason === "lint-errors") &&
+      !["ENOENT", "EACCES", "EPERM", "EISDIR"].includes(
+        nodeErrorCode(error) ?? ""
+      )
+    ) {
+      throw error;
+    }
+
+    return false;
+  }
+};
+
+const resolveTarget = async (
+  ctx: HandlerContext,
+  fold: Fold,
+  kind: ReviewKind,
+  requested: string
+) => {
+  const { repositoryRoot } = ctx.manifest;
+
+  if (kind !== "code") {
+    const artifact = path.resolve(repositoryRoot, requested);
+
+    return {
+      artifact,
+      target: undefined,
+      series: "",
+      review: reviewId(kind, artifact),
+    };
+  }
+
+  const target = classifyCodeTarget(requested, (id) =>
+    isBoundTask(ctx, fold, id)
+  );
+
+  const series =
+    target === "worktree"
+      ? worktreeSeries(await resolveRevision(ctx.deps, repositoryRoot, "HEAD"))
+      : "";
+
+  return {
+    artifact: requested,
+    target,
+    series,
+    review: reviewId(kind, requested, isGitTarget(target) ? series : undefined),
+  };
+};
+
 const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
   const { session, manifest, deps } = ctx;
 
@@ -141,70 +199,28 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
 
   const requestedKind = requestedReviewKind(ctx.values, ctx.args);
 
-  const knownKind = REVIEW_KINDS.find((value) => value === requestedKind);
+  const kind = REVIEW_KINDS.find((value) => value === requestedKind);
 
-  if (!knownKind) {
+  if (!kind) {
     throw new ToolError(
       "invalid-input",
       "Review kind must be code, plan or design"
     );
   }
 
-  const kind: ReviewKind = knownKind;
   let fold = foldLedger(session);
 
-  const requestedLevel = selectedLevel(fold, ctx.values["level"]);
+  const level = selectedLevel(fold, ctx.values["level"]);
 
-  if (!isLevel(requestedLevel)) {
+  if (!isLevel(level)) {
     throw new ToolError("invalid-input", "Unknown level");
   }
 
-  const level = requestedLevel;
-
-  // SECTION: target preflight
-  const artifact =
-    kind === "code"
-      ? requested
-      : path.resolve(manifest.repositoryRoot, requested);
-
-  const bound = binding(fold);
-
-  const isBoundTask = (id: string) => {
-    if (!bound) {
-      return false;
-    }
-
-    try {
-      return loadPlan(fold, manifest).tasks.some((task) => task.id === id);
-    } catch (error) {
-      // An unusable plan cannot classify tasks, but standalone revision review still works.
-      if (
-        !(error instanceof ToolError && error.reason === "lint-errors") &&
-        !["ENOENT", "EACCES", "EPERM", "EISDIR"].includes(
-          nodeErrorCode(error) ?? ""
-        )
-      ) {
-        throw error;
-      }
-
-      return false;
-    }
-  };
-
-  const target =
-    kind === "code" ? classifyCodeTarget(requested, isBoundTask) : undefined;
-
-  const series =
-    target === "worktree"
-      ? worktreeSeries(
-          await resolveRevision(deps, manifest.repositoryRoot, "HEAD")
-        )
-      : "";
-
-  const review = reviewId(
+  const { artifact, target, series, review } = await resolveTarget(
+    ctx,
+    fold,
     kind,
-    artifact,
-    isGitTarget(target) ? series : undefined
+    requested
   );
 
   const directory = reviewDirectory(session, review);

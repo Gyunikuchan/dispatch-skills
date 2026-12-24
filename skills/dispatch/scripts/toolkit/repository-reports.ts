@@ -9,7 +9,7 @@ import {
   isWholeTargetRound,
   reviewDirectory,
   reviewGenerationDirectory,
-  reviewGenerationNumber,
+  reviewGenerations,
   savedRound,
   savedRounds,
 } from "./review-state.ts";
@@ -60,10 +60,9 @@ const isRepositoryReport = (value: unknown): value is RepositoryReport =>
 const reportsOf = (saved: SavedRound) => {
   const { dir } = saved;
 
-  const generations = entriesOrEmpty(dir)
-    .flatMap(({ name }) => reviewGenerationNumber(name) ?? [])
-    .toSorted((left, right) => left - right)
-    .map((generation) => reviewGenerationDirectory(dir, generation));
+  const generations = reviewGenerations(dir).map((generation) =>
+    reviewGenerationDirectory(dir, generation)
+  );
 
   return [
     valueOrRefuse(saved.findings),
