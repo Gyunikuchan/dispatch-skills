@@ -6387,6 +6387,38 @@ test("diagnostics json: each yield and role state holds the value its report cel
   );
 });
 
+test("a launch that used two models counts once in the usage sources of every spend table", () => {
+  const { model } = renderDiagnostics([
+    facts({
+      invocations: [
+        invocation({
+          dispatchRole: "writer",
+          usageSource: "session",
+          usage: {
+            input: 30,
+            output: 3,
+            models: {
+              alpha: { input: 10, output: 1 },
+              beta: { input: 20, output: 2 },
+            },
+          },
+        }),
+      ],
+    }),
+  ]);
+
+  const { roles, stages, tiers } = serializeJson(model);
+
+  for (const rows of [roles, stages, tiers]) {
+    assert.deepEqual(
+      defined(rows).flatMap(({ coverage: { sources } }) =>
+        "session" in sources ? [sources["session"]] : []
+      ),
+      [1]
+    );
+  }
+});
+
 test("diagnostics json: 30 cost-driver groups list all 30 ranked, with the remainder's cost per tier", () => {
   // Group i takes 500k input tokens at $2 per million: $(30 - i), written to the cent.
   const { text, model } = renderDiagnostics(

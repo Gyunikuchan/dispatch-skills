@@ -66,6 +66,7 @@ import {
 import type { UsageSample } from "./usage-math.ts";
 import {
   costsOf,
+  hasPartialCost,
   invocationUnits,
   unitGroupsOf,
   unitSamples,
@@ -647,8 +648,7 @@ export const sectionsOf = (
 
       const costPartial =
         attempts.some((a) => a.usage === undefined) ||
-        units.some((u) => (u.coverage?.length ?? 0) > 0) ||
-        units.some((u) => u.cost !== undefined && !u.cost.priced);
+        units.some(hasPartialCost);
 
       const value: ReviewYieldRowValues = {
         platform:

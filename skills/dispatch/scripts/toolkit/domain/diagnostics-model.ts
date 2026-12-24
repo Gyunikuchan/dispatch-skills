@@ -4,6 +4,7 @@ import type { Cost, Pricer } from "../../lib/pricing.ts";
 import { MAX_RESPONSE_AGENTS, STAGE_ORDER } from "../../lib/usage/rows.ts";
 import {
   costCoverage,
+  coverageCountsOf,
   gapRolesOf,
   hostRecordsOf,
   hostCoverageOf,
@@ -30,7 +31,6 @@ import type {
   ReconcileId,
   ReconcileValues,
   ReportModel,
-  RoleCoverageValues,
   SummaryValues,
   TurnRowValues,
 } from "./diagnostics-types.ts";
@@ -91,7 +91,6 @@ import {
   groupDispatchRole,
   roleLabelOf,
   runPrefixOf,
-  sourcesOf,
   turnRowsOf,
   unitGroupsOf,
   usageCountsOf,
@@ -375,26 +374,15 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     units: readonly Unit[],
     gapRoles: readonly string[]
   ) => {
-    const observed = units.filter((u) => u.usage);
     const delegates = units.filter((u) => u.role === "delegate");
+    const launches = new Set(delegates.flatMap((u) => u.launch ?? []));
 
     return {
-      coverage: {
-        usageGroups:
-          delegates.length === units.length && units.length > 0
-            ? NOT_APPLICABLE_COUNT
-            : {
-                state: "exact" as const,
-                value: observed.filter((u) => u.role !== "delegate").length,
-              },
-        unpricedUnits: observed.filter(
-          (u) => u.cost !== undefined && !u.cost.priced
-        ).length,
-        sources:
-          delegates.length > 0
-            ? sourcesOf(delegates)
-            : { state: "notApplicable" as const },
-      } satisfies RoleCoverageValues,
+      coverage: coverageCountsOf(
+        units,
+        units.length > 0 && delegates.length === units.length,
+        launches.size > 0 ? [...launches] : undefined
+      ),
       gaps: new Set(
         cover.roles.flatMap((r) =>
           gapRoles.includes(r.role) ? [...r.gaps] : []
