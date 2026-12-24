@@ -4,6 +4,7 @@ import path from "node:path";
 import { toPosixPath } from "../lib/fs-ext.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
+import type { ArtifactKind } from "./artifacts.ts";
 import { repositoryFile, repositoryReader } from "./contained-path.ts";
 import { lintCitations } from "./domain/citations.ts";
 import {
@@ -20,7 +21,7 @@ import {
 } from "./domain/design.ts";
 import { partitionFindings } from "./domain/document-lint.ts";
 import type { LintDefect } from "./domain/document-lint.ts";
-import { parentPin, parsePlan } from "./domain/plan-parse.ts";
+import { parsePlan } from "./domain/plan-parse.ts";
 import { advisoryLint, lint } from "./domain/plan-schema.ts";
 import { syncTaskMapTitles } from "./domain/plan-task-map.ts";
 import {
@@ -29,7 +30,7 @@ import {
   validateSpecTraceability,
 } from "./domain/plan-trace.ts";
 import { parseSpec } from "./domain/spec.ts";
-import type { ParsedPlan } from "./domain/types.ts";
+import type { GoverningPin, ParsedPlan } from "./domain/types.ts";
 import { diffPaths, gitPaths, readOnlyEnv, refCommit } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { ToolError } from "./output.ts";
@@ -54,7 +55,7 @@ interface Governing {
 }
 
 interface GoverningContext extends LintArtifactOptions {
-  pin: ReturnType<typeof parentPin>;
+  pin: GoverningPin | null;
 }
 
 /** The governing file of a kind: the bound one, else the one that `Parent:` pins; null when neither names one. */
@@ -221,17 +222,18 @@ const readArtifact = (file: string) =>
 
 const governingFindings = (
   result: ReturnType<typeof parsePlan> | ReturnType<typeof parseDesign>,
-  context: GoverningContext
+  options: LintArtifactOptions
 ): LintDefect[] => {
   if (!result.ok) {
     return [];
   }
 
   if ("plan" in result) {
-    return planFindings(result.plan, context);
+    return planFindings(result.plan, { ...options, pin: result.plan.parent });
   }
 
   const { design } = result;
+  const context = { ...options, pin: design.parent };
 
   return [
     ...validateIncrementRequirements(design),
@@ -250,7 +252,7 @@ const parseFindings = ({
 }) => [...defects, ...warnings];
 
 const artifactFindings = (
-  kind: "spec" | "plan" | "design",
+  kind: ArtifactKind,
   source: string,
   options: LintArtifactOptions
 ): LintDefect[] => {
@@ -263,11 +265,23 @@ const artifactFindings = (
   return [
     ...parseFindings(result),
     ...lintCitations(source, repositoryReader(options.repositoryRoot)),
-    ...governingFindings(result, { ...options, pin: parentPin(source) }),
+    ...governingFindings(result, options),
   ];
 };
 
-/** Lints a spec, plan or design; the citations of a plan and a design must resolve in the repository. */
+/** Lints the text of a spec, plan or design; the citations of a plan and a design must resolve in the repository. */
+export const lintSource = (
+  kind: ArtifactKind,
+  source: string,
+  options: LintArtifactOptions
+) => {
+  const { defects: errors, warnings } = partitionFindings(
+    artifactFindings(kind, source, options)
+  );
+
+  return { kind, hash: artifactHash(kind, source), errors, warnings };
+};
+
 export const lintArtifact = (file: string, options: LintArtifactOptions) => {
   const kind = artifactKind(file);
 
@@ -277,28 +291,26 @@ export const lintArtifact = (file: string, options: LintArtifactOptions) => {
     );
   }
 
-  const source = readArtifact(file);
-
-  const { defects: errors, warnings } = partitionFindings(
-    artifactFindings(kind, source, options)
-  );
-
-  return { kind, hash: artifactHash(kind, source), errors, warnings };
+  return lintSource(kind, readArtifact(file), options);
 };
 
 export const lintLine = (defect: LintDefect) =>
   `L${defect.line ?? "-"} ${defect.code}: ${defect.message}`;
 
 /** The gate of a call that needs a lint-clean artifact: errors refuse, warnings return as summary lines. */
-export const assertLintClean = (file: string, options: LintArtifactOptions) => {
-  const { errors, warnings } = lintArtifact(file, options);
-
+export const lintClean = ({
+  errors,
+  warnings,
+}: ReturnType<typeof lintSource>) => {
   if (errors.length > 0) {
     throw new ToolError("lint-errors", JSON.stringify(errors));
   }
 
   return warnings.map(lintLine);
 };
+
+export const assertLintClean = (file: string, options: LintArtifactOptions) =>
+  lintClean(lintArtifact(file, options));
 
 // SECTION: Context maps
 

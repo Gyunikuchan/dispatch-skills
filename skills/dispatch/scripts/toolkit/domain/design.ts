@@ -4,9 +4,11 @@ import {
   labelledValues,
   linter,
   lintDocumentShell,
+  parentPin,
   RESOLUTION_HEADING,
 } from "./document-lint.ts";
 import type { LintDefect } from "./document-lint.ts";
+import { GLANCE_HEADING } from "./glance.ts";
 import {
   INCREMENT_ID_SOURCE,
   isIncrementId,
@@ -14,15 +16,16 @@ import {
   requirementRefs,
 } from "./ids.ts";
 import {
-  CODE_SPAN,
+  codeSpans,
   isDetailOpen,
-  sectionRanges,
+  outline,
+  sectionsNamed,
   splitRow,
   structuralLines,
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import { prerequisiteGraph } from "./prerequisite-graph.ts";
-import type { DesignIncrement, ParsedDesign } from "./types.ts";
+import type { DesignIncrement, ParsedDesign, SkippableText } from "./types.ts";
 
 // NOTE: every design code blocks except these presentation notices, so a bad design is withheld.
 const lint = linter({
@@ -52,7 +55,7 @@ const BOX_LABELS = ["Parent", "Decide", "Risk", "Increments"];
 
 /** The design's required `##` sections in template order. */
 const DESIGN_HEADINGS = {
-  glance: "## At a Glance",
+  glance: GLANCE_HEADING,
   approach: "## Approach",
   architecture: "## Architecture & Boundaries",
   decisions: "## Alternatives & Decisions",
@@ -61,6 +64,13 @@ const DESIGN_HEADINGS = {
   details: "## Increment Details",
   integration: "## Final Integration",
 } as const;
+
+const GROUNDING_LEADS = "Grounding leads";
+
+export const DESIGN_SKIPPABLE: SkippableText = {
+  sections: [DESIGN_HEADINGS.glance],
+  field: { section: DESIGN_HEADINGS.details, name: GROUNDING_LEADS },
+};
 
 const DESIGN_SCHEMA = {
   sectionOrder: [...Object.values(DESIGN_HEADINGS), RESOLUTION_HEADING],
@@ -83,7 +93,7 @@ const CONTRACT_FIELDS = [
   ...INCREMENT_FIELDS,
   "Parallel with",
   "Conflicts with",
-  "Grounding leads",
+  GROUNDING_LEADS,
 ];
 
 const CONTRACT_KEYS = new Set(
@@ -93,11 +103,8 @@ const CONTRACT_KEYS = new Set(
 const AD_HEADING = /^###\s+AD-\d+\b/u;
 const AD_VISIBLE_BULLET = /^[-*+]\s+(?:\*\*)?(?:Decision|Rationale)\b/iu;
 
-const sectionBody = (lines: readonly StructuralLine[], heading: string) => {
-  const [range] = sectionRanges(lines, heading);
-
-  return range ? lines.slice(range.start + 1, range.end) : null;
-};
+const sectionBody = (lines: readonly StructuralLine[], heading: string) =>
+  sectionsNamed(lines, heading)[0]?.body ?? [];
 
 // SECTION: Graph
 
@@ -166,8 +173,7 @@ const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
   const ids = new Set<string>();
   let header: { text: string; line: number } | null = null;
 
-  for (const { text, line } of sectionBody(lines, DESIGN_HEADINGS.graph) ??
-    []) {
+  for (const { text, line } of sectionBody(lines, DESIGN_HEADINGS.graph)) {
     if (!GRAPH_ROW.test(text)) {
       if (header === null && text.trimStart().startsWith("|")) {
         header = { text, line };
@@ -269,7 +275,7 @@ const incrementDetails = (lines: readonly StructuralLine[]) => {
   let current: IncrementBlock | null = null;
   let afterDetails = false;
 
-  for (const entry of sectionBody(lines, DESIGN_HEADINGS.details) ?? []) {
+  for (const entry of sectionBody(lines, DESIGN_HEADINGS.details)) {
     const heading = DETAIL_HEADING.exec(entry.text)?.[1];
 
     if (heading !== undefined) {
@@ -327,37 +333,25 @@ const incrementDetails = (lines: readonly StructuralLine[]) => {
 
 /** Each `### AD-<n>` block folds its trade-offs and rejected alternatives; visible `Decision` and `Rationale` bullets alone need no fold. */
 const unfoldedDecisions = (lines: readonly StructuralLine[]) => {
-  const warnings: LintDefect[] = [];
-  const body = sectionBody(lines, DESIGN_HEADINGS.decisions) ?? [];
+  const decisions = sectionBody(lines, DESIGN_HEADINGS.decisions);
 
-  for (const [index, entry] of body.entries()) {
-    if (!AD_HEADING.test(entry.text)) {
-      continue;
-    }
-
-    const next = body.findIndex(
-      (later, laterIndex) => laterIndex > index && /^###\s/u.test(later.text)
-    );
-
-    const block = body.slice(index + 1, next === -1 ? undefined : next);
-
-    if (
-      !block.some(({ text }) => isDetailOpen(text)) &&
-      block.some(
-        ({ text }) => text.trim() !== "" && !AD_VISIBLE_BULLET.test(text.trim())
-      )
-    ) {
-      warnings.push(
-        lint(
-          "unfolded-section",
-          entry.line,
-          `${entry.text.trim()} omits a <details> fold for its trade-offs and rejected alternatives.`
+  return outline(decisions, [3])
+    .filter(
+      ({ heading, body }) =>
+        AD_HEADING.test(heading.text) &&
+        !body.some(({ text }) => isDetailOpen(text)) &&
+        body.some(
+          ({ text }) =>
+            text.trim() !== "" && !AD_VISIBLE_BULLET.test(text.trim())
         )
-      );
-    }
-  }
-
-  return warnings;
+    )
+    .map(({ heading }) =>
+      lint(
+        "unfolded-section",
+        heading.line,
+        `${heading.text.trim()} omits a <details> fold for its trade-offs and rejected alternatives.`
+      )
+    );
 };
 
 // SECTION: Increment requirements
@@ -366,7 +360,7 @@ const unfoldedDecisions = (lines: readonly StructuralLine[]) => {
 const approachMappings = (lines: readonly StructuralLine[]) => {
   const bullets: string[] = [];
 
-  for (const { text } of sectionBody(lines, DESIGN_HEADINGS.approach) ?? []) {
+  for (const { text } of sectionBody(lines, DESIGN_HEADINGS.approach)) {
     if (/^ {0,3}[-*+]\s+/u.test(text)) {
       bullets.push(text.replace(/^ {0,3}[-*+]\s+/u, ""));
     } else if (bullets.length && text.trim() !== "") {
@@ -525,9 +519,7 @@ const boundaryTokenDefects = ({ id, contract }: DesignIncrement) =>
 
     return value === "" ||
       /^none\.?$/iu.test(value) ||
-      [...value.matchAll(CODE_SPAN)].some(
-        (match) => (match[2] ?? "").trim() !== ""
-      )
+      codeSpans(value).some((span) => span.trim() !== "")
       ? []
       : [
           lint(
@@ -641,14 +633,14 @@ export const parseDesign = (source: string) => {
   const defects: LintDefect[] = [];
 
   for (const heading of Object.values(DESIGN_HEADINGS)) {
-    if (!sectionRanges(lines, heading).length) {
+    if (!sectionsNamed(lines, heading).length) {
       defects.push(
         lint("missing-section", null, `Design requires ${heading}.`)
       );
     }
   }
 
-  const approach = (sectionBody(lines, DESIGN_HEADINGS.approach) ?? [])
+  const approach = sectionBody(lines, DESIGN_HEADINGS.approach)
     .map((entry) => entry.text)
     .join("\n");
 
@@ -667,8 +659,11 @@ export const parseDesign = (source: string) => {
   const parsed = parseIncrements(lines);
   const { increments } = parsed;
 
-  const { defects: blocking, warnings } = lintDocumentShell(
-    source,
+  const {
+    header,
+    defects: blocking,
+    warnings,
+  } = lintDocumentShell(
     lines,
     {
       ...DESIGN_SCHEMA,
@@ -688,7 +683,11 @@ export const parseDesign = (source: string) => {
     return { ok: false as const, defects: blocking, warnings, increments };
   }
 
-  const design: ParsedDesign = { approachRequirements, increments };
+  const design: ParsedDesign = {
+    parent: parentPin(header),
+    approachRequirements,
+    increments,
+  };
 
   return { ok: true as const, warnings, design };
 };

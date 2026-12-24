@@ -8,7 +8,7 @@ import {
   isDetailWrapper,
   sectionOf,
   structuralLines,
-  subsectionRanges,
+  subsectionsNamed,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 
 test("headingSlug matches GitHub anchors: punctuation dropped, each space a hyphen", () => {
@@ -51,7 +51,7 @@ test("sectionOf stops at a same-level heading and skips headings inside fences",
 });
 
 test("helpSection matches a ## or ### heading case-insensitively and keeps nested ### under ##", () => {
-  const lines = [
+  const text = [
     "# Top",
     "## Group",
     "a",
@@ -59,18 +59,18 @@ test("helpSection matches a ## or ### heading case-insensitively and keeps neste
     "b",
     "### Next",
     "## Other",
-  ];
+  ].join("\n");
 
-  assert.deepEqual(helpSection(lines, "GROUP"), {
+  assert.deepEqual(helpSection(text, "GROUP"), {
     heading: "Group",
     text: "## Group\na\n### Item\nb\n### Next",
   });
-  assert.deepEqual(helpSection(lines, "item"), {
+  assert.deepEqual(helpSection(text, "item"), {
     heading: "Item",
     text: "### Item\nb",
   });
-  assert.equal(helpSection(lines, "top"), null);
-  assert.equal(helpSection(lines, ""), null);
+  assert.equal(helpSection(text, "top"), null);
+  assert.equal(helpSection(text, ""), null);
 });
 
 test("isDetailWrapper accepts only whole-line detail tags and isDetailOpen only openers", () => {
@@ -158,7 +158,7 @@ test("a list fence with under-indented code runs to its closer at every list dep
   }
 });
 
-test("subsectionRanges stops at a sibling ###, a ##, or </details> and ignores other parents", () => {
+test("subsectionsNamed stops at a sibling ###, a ##, or </details> and ignores other parents", () => {
   const source = [
     "## Other",
     "### Constraints",
@@ -178,19 +178,25 @@ test("subsectionRanges stops at a sibling ###, a ##, or </details> and ignores o
     "## Next",
   ];
 
-  const ranges = subsectionRanges(
+  const sections = subsectionsNamed(
     structuralLines(source.join("\n")),
     "## Agent Details",
     "### Constraints"
   );
 
-  assert.deepEqual(ranges, [
-    { start: 5, end: 8 },
-    { start: 10, end: 12 },
-    { start: 13, end: 15 },
-  ]);
   assert.deepEqual(
-    subsectionRanges(
+    sections.map(({ heading, body }) => [
+      heading.line,
+      ...body.map(({ text }) => text),
+    ]),
+    [
+      [6, "- one", "#### Deeper"],
+      [11, "- three"],
+      [14, "- after fold"],
+    ]
+  );
+  assert.deepEqual(
+    subsectionsNamed(
       structuralLines(source.join("\n")),
       "## Agent Details",
       "### Missing"

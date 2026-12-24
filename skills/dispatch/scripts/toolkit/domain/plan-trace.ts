@@ -86,9 +86,13 @@ const approvedTraceDefects = (
   value: (name: string) => string | undefined
 ) => {
   const defects: LintDefect[] = [];
-  const parent = plan.box["Parent"]?.replaceAll("`", "").trim();
+  const { parent } = plan;
 
-  if (parent !== `${binding.path} · ${binding.increment}`) {
+  if (
+    parent?.kind !== "design" ||
+    parent.path !== binding.path ||
+    parent.increment !== binding.increment
+  ) {
     defects.push(
       traceDefect(`Parent must equal ${binding.path} · ${binding.increment}.`)
     );

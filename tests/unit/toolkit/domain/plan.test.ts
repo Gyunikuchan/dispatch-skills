@@ -314,10 +314,11 @@ test("parsePlan extracts box, criteria, changes, verification, traceability", ()
   assert.ok(result.ok, JSON.stringify(result));
   const { plan } = result;
   assert.equal(plan.title, "Add retry budget");
-  assert.equal(
-    plan.box["Parent"],
-    `\`governing.spec.md\` · sha256:${"a".repeat(64)}`
-  );
+  assert.deepEqual(plan.parent, {
+    kind: "spec",
+    path: "governing.spec.md",
+    hash: `sha256:${"a".repeat(64)}`,
+  });
   assert.deepEqual(
     plan.criteria.map((item) => [item.id, item.evidence]),
     [

@@ -155,9 +155,27 @@ export interface Glance {
   visuals: string;
 }
 
+/** The governing file that a `Parent:` label pins: a spec by hash, or a design by increment. */
+export type GoverningPin =
+  | { kind: "spec"; path: string; hash: string }
+  | { kind: "design"; path: string; increment: string };
+
+/** The `Risk:` label; any level but `med` or `high` reads as `low`. */
+export interface Risk {
+  level: "low" | "med" | "high";
+  reason: string | null;
+}
+
+/** The text of a plan or design whose change needs no new review: whole `##` sections, and the lines of one field in one section. */
+export interface SkippableText {
+  sections: readonly string[];
+  field?: { section: string; name: string };
+}
+
 export interface ParsedPlan {
   title: string | null;
-  box: Readonly<Record<string, string>>;
+  parent: GoverningPin | null;
+  risk: Risk;
   glance: Glance | null;
   criteria: readonly PlanCriterion[];
   tasks: readonly PlanTask[];
@@ -192,6 +210,7 @@ export interface DesignIncrement {
 }
 
 export interface ParsedDesign {
+  parent: GoverningPin | null;
   approachRequirements: readonly string[];
   increments: readonly DesignIncrement[];
 }

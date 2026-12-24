@@ -26,6 +26,10 @@ export const artifactKind = (file: string) => {
   return null;
 };
 
+/** The name of an artifact's context map, in the directory that `artifact` names. */
+export const contextMapOf = (artifact: string) =>
+  artifact.replace(/\.md$/u, ".context.md");
+
 export const defaultReviewKind = (target: string) => {
   const kind = artifactKind(target);
 

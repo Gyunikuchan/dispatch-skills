@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { statePath } from "../lib/session-paths.ts";
+import { artifactKind, contextMapOf } from "./artifacts.ts";
 import {
   briefQuality,
   briefSummary,
@@ -14,8 +15,8 @@ import { readRepositoryFile } from "./contained-path.ts";
 import { mapEntries, parseContextMap } from "./domain/context.ts";
 import { specRefs } from "./domain/ids.ts";
 import {
-  headingSlug,
-  sectionOf,
+  outline,
+  sectionText,
   structuralLines,
 } from "./domain/markdown-structure.ts";
 import { planPathKey } from "./domain/plan-paths.ts";
@@ -26,7 +27,7 @@ import { recordedLevel, requireGate } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
 import { withLedger } from "./ledger-append.ts";
 import { currentSnapshot } from "./ledger.ts";
-import { assertLintClean } from "./lint.ts";
+import { lintClean, lintSource } from "./lint.ts";
 import { present, textValue } from "./narrow.ts";
 import {
   capSummary,
@@ -70,17 +71,15 @@ export const specScope = (specBytes: number, ...taskText: string[]) => {
 
 /** The brief block that quotes the whole spec section of each cited ID; empty when no ID has a section. */
 const specExcerpts = (spec: string, ids: readonly string[]) => {
-  const lines = structuralLines(spec);
+  const blocks = outline(structuralLines(spec)).filter(
+    ({ level }) => level === 3
+  );
 
   const sections = ids.flatMap((id) => {
-    const start = new RegExp(String.raw`^###\s+${id}\b`, "u");
-    const heading = lines.find((line) => start.test(line.text));
+    const names = new RegExp(String.raw`^${id}\b`, "u");
+    const block = blocks.find(({ title }) => names.test(title));
 
-    const section =
-      heading &&
-      sectionOf(spec, headingSlug(heading.text.replace(/^###\s/u, "")), 3);
-
-    return typeof section === "string" ? [section] : [];
+    return block ? [sectionText(block)] : [];
   });
 
   return sections.length === 0
@@ -172,9 +171,10 @@ const addedContext = ({
   task: PlanTask;
   taskText: string[];
 }) => {
-  const map = planFile.endsWith(".plan.md")
-    ? readRepositoryFile(root, planFile.replace(/\.md$/u, ".context.md"))
-    : null;
+  const map =
+    artifactKind(planFile) === "plan"
+      ? readRepositoryFile(root, contextMapOf(planFile))
+      : null;
 
   return [
     specBytes > WHOLE_SPEC_MAX_BYTES
@@ -208,10 +208,9 @@ const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
   const { repositoryRoot } = ctx.manifest;
 
   // The caller checkout, never the integration worktree: landed tasks move the lines that the plan cites.
-  const lintWarnings = assertLintClean(path.resolve(repositoryRoot, planFile), {
-    repositoryRoot,
-    binding: bound,
-  });
+  const lintWarnings = lintClean(
+    lintSource("plan", source, { repositoryRoot, binding: bound })
+  );
 
   const selected = plannedBrief(plan, task);
 

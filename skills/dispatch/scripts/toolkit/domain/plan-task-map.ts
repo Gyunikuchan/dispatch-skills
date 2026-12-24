@@ -8,7 +8,7 @@ import {
 } from "./ids.ts";
 import {
   cellSpans,
-  sectionRanges,
+  sectionsNamed,
   splitRow,
   structuralLines,
 } from "./markdown-structure.ts";
@@ -29,11 +29,9 @@ export interface AuthoredTaskRow {
 
 /** The nonblank lines of the first Task Map section: its header, its delimiter, then its rows. */
 const taskMapEntries = (lines: readonly StructuralLine[]) => {
-  const [map] = sectionRanges(lines, PLAN_HEADINGS.taskMap);
+  const [map] = sectionsNamed(lines, PLAN_HEADINGS.taskMap);
 
-  return map
-    ? lines.slice(map.start + 1, map.end).filter((entry) => entry.text.trim())
-    : [];
+  return map?.body.filter((entry) => entry.text.trim()) ?? [];
 };
 
 /** The cells of a Task Map row, or null when the line is not a pipe-delimited row. */
@@ -142,13 +140,13 @@ export const parseTaskMap = (
   lines: readonly StructuralLine[],
   out: LintDefect[]
 ) => {
-  const ranges = sectionRanges(lines, PLAN_HEADINGS.taskMap);
+  const [map, ...repeats] = sectionsNamed(lines, PLAN_HEADINGS.taskMap);
 
-  if (ranges.length !== 1 || !ranges[0]) {
+  if (!map || repeats.length > 0) {
     out.push(
       lint(
         "task-map",
-        ranges[0] ? (lines[ranges[0].start]?.line ?? null) : null,
+        map?.heading.line ?? null,
         "Expected exactly one ## Task Map section with the authored task table."
       )
     );
@@ -156,7 +154,6 @@ export const parseTaskMap = (
     return { head: "", rows: [] };
   }
 
-  const [range] = ranges;
   const entries = taskMapEntries(lines);
 
   const failRow: FailRow = (line, detail): void => {
@@ -165,7 +162,7 @@ export const parseTaskMap = (
 
   if (entries.length < 2) {
     failRow(
-      lines[range.start]?.line ?? null,
+      map.heading.line,
       "Task Map requires one header, one delimiter, and at least one task row."
     );
 
@@ -271,10 +268,10 @@ export const lintGlanceRestatesTaskMap = (
   rows: readonly { id: string }[],
   out: LintDefect[]
 ) => {
-  const [range] = sectionRanges(lines, PLAN_HEADINGS.glance);
+  const [glance] = sectionsNamed(lines, PLAN_HEADINGS.glance);
   const ids = new Set(rows.map((row) => row.id));
 
-  for (const entry of range ? lines.slice(range.start + 1, range.end) : []) {
+  for (const entry of glance?.body ?? []) {
     const first = idCell(rowCells(entry.text)?.[0] ?? "");
 
     if (first !== "" && ids.has(first)) {
@@ -292,10 +289,10 @@ export const lintGlanceRestatesTaskMap = (
 // SECTION: Plan fixes
 
 const taskHeadingTitles = (lines: readonly StructuralLine[]) => {
-  const [changes] = sectionRanges(lines, PLAN_HEADINGS.changes);
+  const [changes] = sectionsNamed(lines, PLAN_HEADINGS.changes);
   const titles = new Map<string, string>();
 
-  for (const entry of lines.slice(changes?.start ?? 0, changes?.end ?? 0)) {
+  for (const entry of changes?.body ?? []) {
     const match = TASK_HEADING.exec(entry.text);
 
     if (match?.[1] !== undefined && match[2] !== undefined) {

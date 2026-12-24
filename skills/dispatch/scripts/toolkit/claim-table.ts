@@ -2,8 +2,12 @@
 
 import { isNonBlank, isRecord } from "../lib/json.ts";
 import type { JsonObject, JsonValue } from "../lib/json.ts";
-import { isIssueId, requirementRefs } from "./domain/ids.ts";
-import { isEvidencePath, isPlainPath } from "./domain/relative-path.ts";
+import { isConcernId, isIssueId, requirementRefs } from "./domain/ids.ts";
+import {
+  HTTPS_LINK,
+  isEvidencePath,
+  isPlainPath,
+} from "./domain/relative-path.ts";
 import { ToolError } from "./output.ts";
 
 export const GRADES = [
@@ -63,8 +67,6 @@ export interface ClaimDocument {
   retire: string[];
   concerns: ReportedConcern[];
 }
-
-export const CONCERN_ID = /^C[1-9]\d*$/u;
 
 const CONCERN_TEXT_KEYS = ["questions", "evidence", "alternative"] as const;
 
@@ -182,15 +184,30 @@ const refuseStrayFields = (given: JsonObject, refuse: Refuse) => {
   }
 };
 
-/** One row of a claims or corrections file; each missing or invalid field goes to `gaps` once, and a row with any gap returns undefined. `seen` holds the row ids of the file; a row id never repeats within a file. */
+/** The bytes of a claims or corrections file and what its rows are checked against. */
+interface ClaimSource {
+  file: string;
+  bytes: Uint8Array;
+  cycle: number;
+  /** Whether a session-relative path names a file of the session. */
+  exists: (file: string) => boolean;
+}
+
+/** What the rows of one file share while they are parsed. */
+interface RowContext extends Omit<ClaimSource, "bytes"> {
+  correction: boolean;
+  /** The row IDs so far; an ID never repeats within a file. */
+  seen: Set<string>;
+  gaps: string[];
+  /** The gaps of absent evidence files, which follow the other gaps of the file. */
+  absent: string[];
+}
+
+/** One row of a claims or corrections file; each missing or invalid field and each absent evidence file is a gap, and a row with any gap returns undefined. */
 const parseRow = (
-  file: string,
-  index: number,
   raw: unknown,
-  cycle: number,
-  seen: Set<string>,
-  gaps: string[],
-  correction: boolean
+  index: number,
+  { file, cycle, exists, correction, seen, gaps, absent }: RowContext
 ): ClaimRow | undefined => {
   const given: JsonObject = isRecord(raw) ? raw : {};
   const rawId = given["id"];
@@ -275,7 +292,19 @@ const parseRow = (
 
   gaps.push(...refused.values());
 
-  if (refused.size > 0 || !isComplete(parts)) {
+  // A list with an invalid entry still names its absent files, so one refusal holds every gap.
+  const missing = (Array.isArray(evidence) ? evidence : [])
+    .filter(isEvidencePath)
+    .filter((item) => !HTTPS_LINK.test(item) && !exists(item));
+
+  absent.push(
+    ...missing.map(
+      (item) =>
+        `${file} row ${index} id ${label} field evidence: ${item} is not an existing file in the session`
+    )
+  );
+
+  if (refused.size > 0 || missing.length > 0 || !isComplete(parts)) {
     return undefined;
   }
 
@@ -317,7 +346,7 @@ const parseConcerns = (
 
     const { id } = entry;
 
-    if (typeof id !== "string" || !CONCERN_ID.test(id)) {
+    if (!isConcernId(id)) {
       return refuse(
         `${label} key id must be C<n>, n from 1 without a leading zero`
       );
@@ -340,17 +369,15 @@ const parseConcerns = (
   });
 };
 
-/** Reads one claims or corrections file; a file-level refusal names the record field and the file path, and row gaps join `gaps`. */
+/** The one reader of a claims or corrections file; a file-level refusal names the record field and the file path, and row and evidence gaps join `gaps`. */
 export const parseClaimDocument = (
   kind: "claims" | "corrections",
   field: string,
-  file: string,
-  bytes: Uint8Array,
-  cycle: number,
+  { bytes, ...source }: ClaimSource,
   gaps: string[]
 ): ClaimDocument => {
   const refuse: (problem: string) => never = (problem) => {
-    throw new ToolError("invalid-input", `${field} ${file}: ${problem}`);
+    throw new ToolError("invalid-input", `${field} ${source.file}: ${problem}`);
   };
 
   let parsed: unknown;
@@ -395,14 +422,18 @@ export const parseClaimDocument = (
     return list;
   };
 
-  const seen = new Set<string>();
+  const absent: string[] = [];
 
-  return {
-    rows: rows.flatMap(
-      (row, index) =>
-        parseRow(file, index, row, cycle, seen, gaps, kind === "corrections") ??
-        []
-    ),
+  const context: RowContext = {
+    ...source,
+    correction: kind === "corrections",
+    seen: new Set(),
+    gaps,
+    absent,
+  };
+
+  const document = {
+    rows: rows.flatMap((row, index) => parseRow(row, index, context) ?? []),
     limits: textList("limits"),
     retire: textList("retire"),
     concerns: parseConcerns(
@@ -410,6 +441,10 @@ export const parseClaimDocument = (
       refuse
     ),
   };
+
+  gaps.push(...absent);
+
+  return document;
 };
 
 /** Stores one reported concern after those stored before it; a repeated cycle and ID takes the next number of the cycle, and an exact repeat of a stored concern is dropped so it needs no second ruling. */

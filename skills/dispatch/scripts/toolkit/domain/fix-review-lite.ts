@@ -1,7 +1,5 @@
-import { defined } from "./defined.ts";
 import { isGitObjectId, parseLiteNoteKey, SYNC_REVIEW_KEY } from "./ids.ts";
-import { structuralLines } from "./markdown-structure.ts";
-import { PLAN_HEADINGS } from "./plan-schema.ts";
+import { CODE_SPAN, codeSpans } from "./markdown-structure.ts";
 import { parseLineRef } from "./relative-path.ts";
 import type { FileRef } from "./relative-path.ts";
 
@@ -25,8 +23,8 @@ export const addedCitations = (diff: string) => {
 
     let last: string | null = null;
 
-    for (const match of line.matchAll(/`(?<cap1>[^`]+)`/gu)) {
-      const citation = citationOf(defined(match[1]), last);
+    for (const span of codeSpans(line)) {
+      const citation = citationOf(span, last);
 
       if (!citation) {
         continue;
@@ -97,8 +95,6 @@ export const skippedNote = (hash: string, reason: string) =>
 const LITE_NOTE =
   /^mode=(?<mode>reviewed|skipped); hash=(?<hash>sha256:[0-9a-f]{64}); (?:(?<kind>kind (?:plan|design))(?:;[\s\S]*)?|reason=\S.*)$/u;
 
-const CODE_SPAN = /`[^`]*`/gu;
-
 // A skeleton field left unfilled: `<` opens it at a letter or digit and not after a word character, `>` closes it with no space before. `Map<string, T>` and `took <4 ms and >3 runs` are text.
 const PLACEHOLDER = /(?<!\w)<[A-Za-z0-9](?:[^<>]*[^<>\s])?>/u;
 
@@ -144,68 +140,6 @@ export const isExternalSkippedNote = (key: string, text: unknown) =>
   parseLiteNoteKey(key) !== null &&
   typeof text === "string" &&
   /\bmode\s*=\s*skipped\b/iu.test(text);
-
-const DESIGN_DETAILS = "## Increment Details";
-const PREAMBLE = "(preamble)";
-
-/** The normalized text of `text` by `##` section in document order, without the text a skip may change: plan `## At a Glance` and `## Background`; design `## At a Glance` and the `- Grounding leads:` lines of `## Increment Details`. */
-const skippableSections = (kind: "plan" | "design", text: string) => {
-  const dropped: string[] =
-    kind === "plan"
-      ? [PLAN_HEADINGS.glance, PLAN_HEADINGS.background]
-      : [PLAN_HEADINGS.glance];
-
-  const sections = [{ heading: PREAMBLE, text: "" }];
-  let heading = PREAMBLE;
-
-  for (const { text: line, original } of structuralLines(text)) {
-    if (/^##\s+/u.test(line)) {
-      heading = line.trimEnd();
-      sections.push({ heading, text: "" });
-    }
-
-    const skipped =
-      dropped.includes(heading) ||
-      (kind === "design" &&
-        heading === DESIGN_DETAILS &&
-        line.trim().startsWith("- Grounding leads:") &&
-        !/<!--|-->/u.test(original));
-
-    if (!skipped) {
-      // Whitespace outside the allowlist can be plan structure, so lines compare verbatim.
-      defined(sections.at(-1)).text += `${original.trimEnd()}\n`;
-    }
-  }
-
-  return sections.filter(({ heading: name }) => !dropped.includes(name));
-};
-
-/** The `##` sections that differ, by position, between the reviewed round input and the current governed text once the skippable text is removed; empty means a skip proof. A moved section names both places. */
-export const skipBlockers = (
-  kind: "plan" | "design",
-  input: string,
-  current: string
-) => {
-  const before = skippableSections(kind, input);
-  const after = skippableSections(kind, current);
-  const names = new Set<string>();
-  const length = Math.max(before.length, after.length);
-
-  for (let index = 0; index < length; index += 1) {
-    const [old, now] = [before[index], after[index]];
-
-    // The heading line opens each section text, so the text alone decides.
-    if (old?.text !== now?.text) {
-      for (const section of [old, now]) {
-        if (section !== undefined) {
-          names.add(section.heading);
-        }
-      }
-    }
-  }
-
-  return [...names];
-};
 
 /** One more than the highest integer suffix of a note key under `prefix`, so a repeat review never reuses a key. */
 export const nextNoteOrdinal = (

@@ -33,24 +33,25 @@ const printHelp = (heading: string, deps: CliDeps) => {
     return 0;
   }
 
-  let lines: string[];
+  let text: string;
 
   try {
-    lines = stripGeneratedMarkers(
+    text = stripGeneratedMarkers(
       fs.readFileSync(
         path.join(deps.skillRoot, "references", "toolkit.md"),
         "utf-8"
       )
-    ).split(/\r?\n/u);
+    );
   } catch (error) {
     return fail(errorMessage(error), "fault", 2);
   }
 
-  const section = helpSection(lines, key);
+  const section = helpSection(text, key);
 
   if (section === null) {
     return fail(
-      `Unknown or empty heading; valid headings: ${lines
+      `Unknown or empty heading; valid headings: ${text
+        .split(/\r?\n/u)
         .filter((line) => /^#{2,3} /u.test(line))
         .map((line) => line.replace(/^#{2,3} /u, ""))
         .join(", ")}`,

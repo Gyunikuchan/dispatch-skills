@@ -1,9 +1,13 @@
+import { defined } from "./defined.ts";
+import { INCREMENT_ID_SOURCE } from "./ids.ts";
 import {
+  authoredText,
   CODE_SPAN,
   structuralLines,
   withoutSection,
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
+import type { GoverningPin, Risk } from "./types.ts";
 
 export const RESOLUTION_TITLE = "Review Findings & Resolutions";
 export const RESOLUTION_HEADING = `## ${RESOLUTION_TITLE}`;
@@ -14,13 +18,16 @@ export const governedLines = (source: string) =>
 
 /** Plan and design hashing input. */
 export const governedText = (source: string) =>
-  governedLines(source)
-    .map(({ original }) => original)
-    .join("\n")
-    .replace(/\s+$/u, "\n");
+  authoredText(governedLines(source)).replace(/\s+$/u, "\n");
 
 export const SPEC_PIN_VALUE =
   /^`(?<cap1>[^`\s]+\.spec\.md)` · sha256:(?<cap2>[0-9a-f]{64})$/u;
+
+/** A design increment pin: the second `Parent:` form of a plan. */
+export const DESIGN_PIN_VALUE = new RegExp(
+  `^\`(?<cap1>[^\`\\s]+\\.design\\.md)\` · (?<cap2>${INCREMENT_ID_SOURCE})$`,
+  "u"
+);
 
 // SECTION: Lint severity
 
@@ -107,123 +114,105 @@ interface ValueRules {
   readonly [label: string]: ValueRule | undefined;
 }
 
-interface BoxValues {
-  [label: string]: string;
-}
+const RISK_LEVELS = ["low", "med", "high"] as const;
 
 const BOX_VALUE_RULES: ValueRules = {
-  Risk: /^(?<cap1>low|med|high) — \S/u,
+  Risk: new RegExp(`^(?<cap1>${RISK_LEVELS.join("|")}) — \\S`, "u"),
 };
 
-/** Lines after optional `---` frontmatter and their 1-based line offset. */
-const bodyLines = (source: string) => {
-  const lines = source.split(/\r?\n/u);
+interface SummaryBox {
+  entries: readonly BoxEntry[];
+  /** Whether text other than a `##` heading follows the box. */
+  trailing: boolean;
+}
 
-  if (lines[0]?.trim() === "---") {
-    const close = lines.findIndex(
-      (line, index) => index > 0 && line.trim() === "---"
-    );
+export interface DocumentHeader {
+  title: string | null;
+  box: SummaryBox | null;
+}
 
-    if (close !== -1) {
-      return { lines: lines.slice(close + 1), offset: close + 1 };
-    }
+const isBlank = ({ original }: StructuralLine) => original.trim() === "";
+
+const isQuoted = (line: StructuralLine | undefined) =>
+  line?.original.startsWith(">") === true;
+
+const boxEntries = (quoted: readonly StructuralLine[]) =>
+  quoted.flatMap(({ original, line }): BoxEntry[] => {
+    const raw = original.trimEnd();
+    const [, label = null, value = ""] = BOX_LINE.exec(raw) ?? [];
+
+    return /^>\s*$/u.test(raw)
+      ? []
+      : [{ label, value: value.trim(), line, raw }];
+  });
+
+/** The H1 that opens a document, and the `> **Label:** value` lines with optional blank quote separators after one blank line; each is null when absent. */
+export const parseHeader = (
+  lines: readonly StructuralLine[]
+): DocumentHeader => {
+  const start = lines.findIndex((line) => !isBlank(line));
+  const [heading, separator, ...rest] = start === -1 ? [] : lines.slice(start);
+
+  if (!heading || !/^#\s+\S/u.test(heading.original)) {
+    return { title: null, box: null };
   }
 
-  return { lines, offset: 0 };
-};
+  const title = heading.original.replace(/^#\s+/u, "").trim();
 
-export const documentTitle = (source: string) => {
-  const line = bodyLines(source).lines.find((item) => item.trim());
-
-  return line !== undefined && /^#\s+\S/u.test(line)
-    ? line.replace(/^#\s+/u, "").trim()
-    : null;
-};
-
-const parseBoxEntries = (
-  lines: readonly string[],
-  start: number,
-  offset: number
-) => {
-  const entries: BoxEntry[] = [];
-  let index = start;
-
-  for (
-    ;
-    index < lines.length && (lines[index] ?? "").startsWith(">");
-    index += 1
-  ) {
-    const raw = (lines[index] ?? "").trimEnd();
-
-    if (/^>\s*$/u.test(raw)) {
-      continue;
-    }
-
-    const match = BOX_LINE.exec(raw);
-
-    entries.push({
-      label: match?.[1] ?? null,
-      value: match?.[2]?.trim() ?? "",
-      line: index + 1 + offset,
-      raw,
-    });
+  if (!separator || !isBlank(separator) || !isQuoted(rest[0])) {
+    return { title, box: null };
   }
 
-  return { entries, index };
-};
-
-const afterBlankLines = (lines: readonly string[], start: number) => {
-  let index = start;
-
-  while (index < lines.length && !(lines[index] ?? "").trim()) {
-    index += 1;
-  }
-
-  return index;
-};
-
-const boxTrailing = (lines: readonly string[], index: number) => {
-  const next = lines[index];
-
-  return next === undefined || /^##\s/u.test(next) ? null : next;
-};
-
-/** H1, one blank line, `> **Label:** value` lines with optional blank quote separators, then the first `##`; null when absent. */
-export const parseSummaryBox = (source: string) => {
-  const { lines, offset } = bodyLines(source);
-  let index = lines.findIndex((line) => line.trim());
-
-  if (index === -1 || !/^#\s+\S/u.test(lines[index] ?? "")) {
-    return null;
-  }
-
-  index += 1;
-
-  if (
-    lines[index]?.trim() !== "" ||
-    lines[index + 1]?.startsWith(">") !== true
-  ) {
-    return null;
-  }
-
-  const parsed = parseBoxEntries(lines, index + 1, offset);
+  const end = rest.findIndex((line) => !isQuoted(line));
+  const after = end === -1 ? [] : rest.slice(end);
+  const next = after.find((line) => !isBlank(line));
 
   return {
-    entries: parsed.entries,
-    trailing: boxTrailing(lines, afterBlankLines(lines, parsed.index)),
+    title,
+    box: {
+      entries: boxEntries(rest.slice(0, end === -1 ? undefined : end)),
+      trailing: next !== undefined && !/^##\s/u.test(next.original),
+    },
   };
 };
 
-export const boxValues = (source: string) => {
-  const values: BoxValues = {};
+/** The value of a summary label; a repeated label keeps the last value. */
+const boxValue = ({ box }: DocumentHeader, label: string) =>
+  box?.entries.findLast((entry) => entry.label === label)?.value ?? "";
 
-  for (const entry of parseSummaryBox(source)?.entries ?? []) {
-    if (entry.label !== null && entry.label !== "") {
-      values[entry.label] = entry.value;
-    }
+export const parentPin = (header: DocumentHeader): GoverningPin | null => {
+  const value = boxValue(header, "Parent");
+  const spec = SPEC_PIN_VALUE.exec(value);
+
+  if (spec) {
+    return {
+      kind: "spec",
+      path: defined(spec[1]),
+      hash: `sha256:${defined(spec[2])}`,
+    };
   }
 
-  return values;
+  const design = DESIGN_PIN_VALUE.exec(value);
+
+  return (
+    design && {
+      kind: "design",
+      path: defined(design[1]),
+      increment: defined(design[2]),
+    }
+  );
+};
+
+const RISK = new RegExp(
+  String.raw`^(?<level>${RISK_LEVELS.join("|")})(?!\S)(?:\s+—\s+(?<reason>.+))?`,
+  "u"
+);
+
+export const parseRisk = (header: DocumentHeader): Risk => {
+  const { level, reason = null } =
+    RISK.exec(boxValue(header, "Risk"))?.groups ?? {};
+
+  return { level: RISK_LEVELS.find((name) => name === level) ?? "low", reason };
 };
 
 /** The `- <name>: <value>` bullets of a block; a name in `known` takes that spelling. */
@@ -254,7 +243,7 @@ const lintBoxEntry = (
   rules: ValueRules,
   label: (line: number, message: string) => void
 ) => {
-  if (entry.label === null || entry.label === "") {
+  if (entry.label === null) {
     return;
   }
 
@@ -289,12 +278,10 @@ interface BoxSchema {
 }
 
 const lintSummaryBox = (
-  source: string,
+  { box }: DocumentHeader,
   { labels, rules: valueRules }: BoxSchema,
   lint: Linter<BoxCode>
 ) => {
-  const box = parseSummaryBox(source);
-
   if (!box) {
     return [
       lint(
@@ -307,12 +294,12 @@ const lintSummaryBox = (
 
   const out: LintDefect[] = [];
 
-  const label = (line: number | null, message: string): void => {
+  const label = (line: number | null, message: string) => {
     out.push(lint("summary-label", line, message));
   };
 
   for (const entry of box.entries) {
-    if (entry.label === null || entry.label === "") {
+    if (entry.label === null) {
       label(
         entry.line,
         `Malformed summary line "${entry.raw}"; use > **Label:** value.`
@@ -320,9 +307,7 @@ const lintSummaryBox = (
     }
   }
 
-  const found = box.entries.flatMap((entry) =>
-    entry.label !== null && entry.label !== "" ? [entry.label] : []
-  );
+  const found = box.entries.flatMap(({ label: name }) => name ?? []);
 
   if (found.join("\n") !== labels.join("\n")) {
     label(
@@ -337,7 +322,7 @@ const lintSummaryBox = (
     lintBoxEntry(entry, rules, label);
   }
 
-  if (box.trailing !== null) {
+  if (box.trailing) {
     label(null, "The summary box must be followed by the first ## section.");
   }
 
@@ -359,22 +344,22 @@ export type DocumentSchema =
       box: BoxSchema;
     };
 
-/** Appends the checks every document kind shares to the kind's own findings, then splits defects from warnings. */
+/** The document's header, and the kind's own findings with the checks every document kind shares, as defects and warnings. */
 export const lintDocumentShell = (
-  source: string,
   lines: readonly StructuralLine[],
   schema: DocumentSchema,
   found: readonly LintDefect[]
 ) => {
+  const header = parseHeader(lines);
   const out = [...found];
 
   out.push(...lintSectionOrder(lines, schema.sectionOrder, schema.lint));
 
   if (schema.box) {
-    out.push(...lintSummaryBox(source, schema.box, schema.lint));
+    out.push(...lintSummaryBox(header, schema.box, schema.lint));
   }
 
-  return partitionFindings(out);
+  return { header, ...partitionFindings(out) };
 };
 
 // SECTION: Filler notes
@@ -399,8 +384,12 @@ export const isFillerNote = (note: string) => {
   return !value || FILLER.has(value);
 };
 
-const BEHAVIOUR_PLACEHOLDER =
-  /^(?:TODO|TBD|implement later|fill in|<[^<>]+>)$/iu;
+export const PLACEHOLDER_WORDS = "TODO|TBD|implement later|fill in";
+
+const BEHAVIOUR_PLACEHOLDER = new RegExp(
+  `^(?:${PLACEHOLDER_WORDS}|<[^<>]+>)$`,
+  "iu"
+);
 
 const FILE_COUNT_SUMMARY =
   /^\d+\s+(?:(?:new|modified|deleted|changed)\s+)?files?(?:(?:\s*[,;]\s*|\s+and\s+)\d+\s+(?:(?:new|modified|deleted|changed)\s+)?files?)*(?:\s+(?:touched|changed|modified))?$/iu;

@@ -20,7 +20,6 @@ import {
   excludeSpec,
   liteNoteSkeleton,
   nextNoteOrdinal,
-  skipBlockers,
   skippedNote,
 } from "./domain/fix-review-lite.ts";
 import type { LiteReviewKind } from "./domain/fix-review-lite.ts";
@@ -35,6 +34,7 @@ import {
   worktreeSeries,
 } from "./domain/ids.ts";
 import { sectionBodies } from "./domain/markdown-structure.ts";
+import { skipBlockers } from "./domain/skip-blockers.ts";
 import { diffPaths, gitRaw, readOnlyEnv, gitOk, parentsOf } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import {

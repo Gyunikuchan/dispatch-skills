@@ -12,7 +12,7 @@ import type { JsonObject } from "../lib/json.ts";
 import { isUserLevel, LEVELS } from "../lib/level.ts";
 import { ARTIFACT_KINDS, isArtifactKind } from "./artifacts.ts";
 import type { ArtifactKind } from "./artifacts.ts";
-import { CONCERN_ID, GRADES } from "./claim-table.ts";
+import { GRADES } from "./claim-table.ts";
 import {
   isLiteNoteKey,
   unfilledPlaceholder,
@@ -21,6 +21,7 @@ import {
   CEILING_ID,
   ceilingReview,
   CONCERN_SUBJECT,
+  isConcernId,
   COVERAGE_ID,
   DEVIATION_SUBJECT,
   INCREMENT_KEY,
@@ -382,10 +383,7 @@ const storedLimits = listOf(
 
 const storedConcerns = listOf(
   nested({
-    id: check(
-      "a concern ID C<n>",
-      (value): value is string => isString(value) && CONCERN_ID.test(value)
-    ),
+    id: check("a concern ID C<n>", isConcernId),
     cycle: positive,
     questions: text,
     evidence: text,

@@ -1,10 +1,13 @@
 import path from "node:path";
 
 import { toPosixPath } from "../../lib/fs-ext.ts";
-import { defined } from "./defined.ts";
 import { linter, partitionFindings } from "./document-lint.ts";
 import type { LintDefect } from "./document-lint.ts";
-import { sectionRanges, structuralLines } from "./markdown-structure.ts";
+import {
+  codeSpans,
+  sectionsNamed,
+  structuralLines,
+} from "./markdown-structure.ts";
 import {
   lineRangeFits,
   parseLineRef,
@@ -76,8 +79,8 @@ const referenceOf = (value: string, allowBare: boolean): FileRef | null => {
 };
 
 const inlineReferences = (text: string, allowBare: boolean) =>
-  [...text.matchAll(/`(?<cap1>[^`]+)`/gu)].flatMap((match) => {
-    const ref = referenceOf(defined(match[1]), allowBare);
+  codeSpans(text).flatMap((span) => {
+    const ref = referenceOf(span, allowBare);
 
     // A backslash citation reads as its POSIX form, so Git and the file checks see one path.
     return ref
@@ -117,13 +120,13 @@ export const parseContextMap = (source: string) => {
     commit: /^[0-9a-f]{7,64}$/iu.test(commit) ? commit : null,
     commitLine: commitLine?.line ?? null,
     sections: CONTEXT_SECTIONS.map((section) => {
-      const ranges = sectionRanges(lines, `## ${section}`);
+      const found = sectionsNamed(lines, `## ${section}`);
 
       return {
         section,
-        present: ranges.length > 0,
-        entries: ranges
-          .flatMap((range) => lines.slice(range.start + 1, range.end))
+        present: found.length > 0,
+        entries: found
+          .flatMap(({ body }) => body)
           .map((entry) => ({ line: entry.line, text: entry.text.trim() }))
           .filter(({ text }) => text)
           .map((entry) => ({

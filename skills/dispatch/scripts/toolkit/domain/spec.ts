@@ -1,6 +1,6 @@
-import { defined } from "./defined.ts";
 import { linter, lintDocumentShell } from "./document-lint.ts";
 import type { LintDefect, Linter } from "./document-lint.ts";
+import { GLANCE_HEADING } from "./glance.ts";
 import {
   CRITERION_ID_SOURCE,
   DEC_ID_SOURCE,
@@ -11,13 +11,13 @@ import {
 } from "./ids.ts";
 import {
   isDetailOpen,
-  sectionRanges,
+  sectionsNamed,
   structuralLines,
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 
 const SPEC_HEADINGS = {
-  glance: "## At a Glance",
+  glance: GLANCE_HEADING,
   intent: "## Intent & Problem",
   background: "## Background",
   requirements: "## Requirements",
@@ -83,13 +83,13 @@ const lintIds = (
   const idDefect: Linter<SpecCode> =
     heading === SPEC_HEADINGS.requirements ? requirementsLint : lint;
 
-  const ranges = sectionRanges(lines, heading);
+  const sections = sectionsNamed(lines, heading);
 
-  for (const extra of ranges.slice(1)) {
+  for (const extra of sections.slice(1)) {
     out.push(
       idDefect(
         "duplicate-section",
-        defined(lines[extra.start]).line,
+        extra.heading.line,
         `${heading} appears more than once; merge it into one section.`
       )
     );
@@ -102,10 +102,10 @@ const lintIds = (
 
   const blocks: Block[] = [];
 
-  for (const range of ranges) {
+  for (const section of sections) {
     let current: Block | null = null;
 
-    for (const entry of lines.slice(range.start + 1, range.end)) {
+    for (const entry of section.body) {
       const sub = /^###\s+(?<cap1>.*)$/u.exec(entry.text.trimEnd())?.[1];
 
       if (sub === undefined) {
@@ -220,7 +220,7 @@ export const parseSpec = (source: string) => {
   ]);
 
   for (const heading of Object.values(SPEC_HEADINGS)) {
-    if (!optional.has(heading) && !sectionRanges(lines, heading).length) {
+    if (!optional.has(heading) && !sectionsNamed(lines, heading).length) {
       const missing =
         heading === SPEC_HEADINGS.requirements ? requirementsLint : lint;
 
@@ -243,7 +243,7 @@ export const parseSpec = (source: string) => {
   const reqs = lintIds(lines, SPEC_HEADINGS.requirements, "REQ", defects);
   lintIds(lines, SPEC_HEADINGS.decisions, "DEC", defects);
 
-  if (sectionRanges(lines, SPEC_HEADINGS.requirements).length && !reqs.length) {
+  if (sectionsNamed(lines, SPEC_HEADINGS.requirements).length && !reqs.length) {
     defects.push(
       lint(
         "missing-requirement",
@@ -253,9 +253,10 @@ export const parseSpec = (source: string) => {
     );
   }
 
-  for (const range of sectionRanges(lines, SPEC_HEADINGS.constraints)) {
-    const body = lines.slice(range.start + 1, range.end);
-
+  for (const { heading, body } of sectionsNamed(
+    lines,
+    SPEC_HEADINGS.constraints
+  )) {
     if (
       body.some(({ text }) => text.trim()) &&
       !body.some(({ text }) => isDetailOpen(text))
@@ -263,7 +264,7 @@ export const parseSpec = (source: string) => {
       defects.push(
         lint(
           "unfolded-section",
-          defined(lines[range.start]).line,
+          heading.line,
           "## Constraints omits its <details> fold."
         )
       );
@@ -285,7 +286,6 @@ export const parseSpec = (source: string) => {
   }
 
   const { defects: blocking, warnings } = lintDocumentShell(
-    source,
     lines,
     SPEC_SCHEMA,
     defects

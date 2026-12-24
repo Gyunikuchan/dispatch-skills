@@ -1,16 +1,15 @@
-import { defined } from "./defined.ts";
 import {
-  boxValues,
-  documentTitle,
   labelledValues,
   lintDocumentShell,
-  parseSummaryBox,
-  SPEC_PIN_VALUE,
+  parentPin,
+  parseRisk,
 } from "./document-lint.ts";
 import type { LintDefect } from "./document-lint.ts";
+import { parseGlance } from "./glance.ts";
 import {
+  CODE_SPAN,
   isDetailWrapper,
-  sectionRanges,
+  sectionsNamed,
   structuralLines,
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
@@ -20,7 +19,6 @@ import { joinTaskMap, lintTaskSections, lintTasks } from "./plan-graph.ts";
 import {
   AGENT_CONSTRAINTS_HEADING,
   CHECKS_HEADING,
-  DESIGN_PIN_VALUE,
   lint,
   PLAN_HEADINGS,
   PLAN_SCHEMA,
@@ -58,15 +56,15 @@ export const parsePlan = (source: string): PlanResult => {
   }
 
   if (checked && seams?.length === 0) {
-    const [range] = [
+    const [section] = [
       ...agentSubsections(lines, CHECKS_HEADING),
-      ...sectionRanges(lines, PLAN_HEADINGS.agentDetails),
+      ...sectionsNamed(lines, PLAN_HEADINGS.agentDetails),
     ];
 
     out.push(
       lint(
         "missing-seams",
-        range ? (lines[range.start]?.line ?? null) : null,
+        section?.heading.line ?? null,
         "Check criteria have no test seams; declare Seams: <entry points> or Seams: none when inapplicable."
       )
     );
@@ -75,7 +73,9 @@ export const parsePlan = (source: string): PlanResult => {
   lintTaskSections(sections, out);
   lintTasks(tasks, changes, criteria, out);
 
-  if (!sectionRanges(lines, PLAN_HEADINGS.glance).length) {
+  const glance = parseGlance(lines);
+
+  if (glance === null) {
     out.push(
       lint("missing-section", null, "Plan has no ## At a Glance section.")
     );
@@ -84,15 +84,14 @@ export const parsePlan = (source: string): PlanResult => {
   lintGlanceRestatesTaskMap(lines, taskMap.rows, out);
 
   for (const entry of lines) {
-    if (PROSE_PLACEHOLDER.test(entry.text.replaceAll(/`[^`]*`/gu, ""))) {
+    if (PROSE_PLACEHOLDER.test(entry.text.replaceAll(CODE_SPAN, ""))) {
       out.push(
         lint("placeholder", entry.line, "Plan contains a prose placeholder.")
       );
     }
   }
 
-  const { defects, warnings } = lintDocumentShell(
-    source,
+  const { header, defects, warnings } = lintDocumentShell(
     lines,
     PLAN_SCHEMA,
     out
@@ -105,18 +104,17 @@ export const parsePlan = (source: string): PlanResult => {
   const [trace] = agentSubsections(lines, TRACEABILITY_HEADING);
 
   const plan: ParsedPlan = {
-    title: documentTitle(source),
-    box: boxValues(source),
-    glance: parseGlance(lines),
+    title: header.title,
+    parent: parentPin(header),
+    risk: parseRisk(header),
+    glance,
     criteria,
     tasks,
     changes,
     checks,
     seams: seams ?? [],
     ...(testPaths.length > 0 && { testPaths }),
-    traceability: trace
-      ? labelledValues(lines.slice(trace.start + 1, trace.end), TRACE_FIELDS)
-      : null,
+    traceability: trace ? labelledValues(trace.body, TRACE_FIELDS) : null,
     sharedContext: sharedPlanContext(lines),
     taskMapHead: taskMap.head,
   };
@@ -156,123 +154,19 @@ const unfoldedLines = (entries: readonly StructuralLine[]) => {
 const sharedPlanContext = (lines: readonly StructuralLine[]) => {
   const constraints = agentSubsections(lines, AGENT_CONSTRAINTS_HEADING)
     .slice(0, 1)
-    .filter(({ start, end }) =>
-      lines
-        .slice(start + 1, end)
-        .some(
-          (entry) => entry.text.trim() !== "" && !isDetailWrapper(entry.text)
-        )
+    .filter(({ body }) =>
+      body.some(
+        (entry) => entry.text.trim() !== "" && !isDetailWrapper(entry.text)
+      )
     );
 
   return [
     ...SHARED_CONTEXT_HEADINGS.flatMap((heading) =>
-      sectionRanges(lines, heading).slice(0, 1)
+      sectionsNamed(lines, heading).slice(0, 1)
     ),
     ...constraints,
   ]
-    .toSorted((left, right) => left.start - right.start)
-    .map(({ start, end }) => unfoldedLines(lines.slice(start, end)))
+    .toSorted((left, right) => left.heading.line - right.heading.line)
+    .map(({ heading, body }) => unfoldedLines([heading, ...body]))
     .join("\n\n");
-};
-
-export const parseGlance = (lines: readonly StructuralLine[]) => {
-  const [range] = sectionRanges(lines, PLAN_HEADINGS.glance);
-
-  if (!range) {
-    return null;
-  }
-
-  const entries = lines.slice(range.start + 1, range.end);
-  let what = "";
-  let active: "what" | "how" | null = null;
-  let lastSummaryIndex = -1;
-  let visualStart: number | null = null;
-
-  for (let index = 0; index < entries.length; index += 1) {
-    const entry = defined(entries[index]);
-
-    if (entry.fenced) {
-      if (lastSummaryIndex !== -1 && visualStart === null) {
-        visualStart = index;
-      }
-
-      active = null;
-      continue;
-    }
-
-    const bullet =
-      /^[-*+]\s+\*\*(?<cap1>What|How it works):\*\*\s*(?<cap2>.*)$/iu.exec(
-        entry.text
-      );
-
-    if (bullet) {
-      active = bullet[1]?.toLowerCase() === "what" ? "what" : "how";
-
-      if (active === "what") {
-        what = bullet[2]?.trim() ?? "";
-      }
-
-      lastSummaryIndex = index;
-      continue;
-    }
-
-    if (active && /^ {2,}\S/u.test(entry.text)) {
-      if (active === "what") {
-        what += `${what ? "\n" : ""}${entry.text.trim()}`;
-      }
-
-      lastSummaryIndex = index;
-      continue;
-    }
-
-    if (entry.text.trim()) {
-      active = null;
-
-      if (lastSummaryIndex !== -1 && visualStart === null) {
-        visualStart = index;
-      }
-    }
-  }
-
-  const visuals =
-    visualStart === null
-      ? ""
-      : entries
-          .slice(visualStart)
-          .map(({ original }) => original)
-          .join("\n")
-          .replaceAll(/^(?:\r?\n)+|(?:\r?\n)+$/gu, "");
-
-  return { what, visuals };
-};
-
-/** The governing file that the `Parent:` label pins: a spec by hash, or a design by increment. */
-export const parentPin = (source: string) => {
-  const value = parseSummaryBox(source)
-    ?.entries.find((entry) => entry.label === "Parent")
-    ?.value.trim();
-
-  if (value === undefined || value === "") {
-    return null;
-  }
-
-  const spec = SPEC_PIN_VALUE.exec(value);
-
-  if (spec) {
-    return {
-      kind: "spec" as const,
-      path: defined(spec[1]),
-      hash: `sha256:${defined(spec[2])}`,
-    };
-  }
-
-  const design = DESIGN_PIN_VALUE.exec(value);
-
-  return design
-    ? {
-        kind: "design" as const,
-        path: defined(design[1]),
-        increment: defined(design[2]),
-      }
-    : null;
 };

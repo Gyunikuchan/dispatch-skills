@@ -1,6 +1,6 @@
 import type { LintDefect } from "./document-lint.ts";
 import { criterionHeading, isRequirementId } from "./ids.ts";
-import { sectionRanges } from "./markdown-structure.ts";
+import { sectionsNamed } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import { lint, PLAN_HEADINGS } from "./plan-schema.ts";
 import { skipsToolEvidence } from "./types.ts";
@@ -162,9 +162,9 @@ export const parseCriteria = (
   lines: readonly StructuralLine[],
   out: LintDefect[]
 ) => {
-  const ranges = sectionRanges(lines, PLAN_HEADINGS.criteria);
+  const [found, ...repeats] = sectionsNamed(lines, PLAN_HEADINGS.criteria);
 
-  if (!ranges.length) {
+  if (!found) {
     out.push(
       lint(
         "missing-success-criteria",
@@ -176,9 +176,7 @@ export const parseCriteria = (
     return [];
   }
 
-  const [range] = ranges;
-
-  if (ranges.length > 1 || !range) {
+  if (repeats.length > 0) {
     out.push(
       lint(
         "success-criteria",
@@ -190,7 +188,7 @@ export const parseCriteria = (
     return [];
   }
 
-  const section = lines.slice(range.start + 1, range.end);
+  const section = found.body;
 
   const starts = section.flatMap((entry, index) => {
     const text = ITEM.exec(entry.text)?.[1];
@@ -228,7 +226,7 @@ export const parseCriteria = (
     out.push(
       lint(
         "success-criteria",
-        lines[range.start]?.line ?? null,
+        found.heading.line,
         "Success Criteria requires at least one [SC#] criterion."
       )
     );
@@ -237,18 +235,57 @@ export const parseCriteria = (
   return criteria;
 };
 
-// Each label needs a non-empty value up to the next `;`.
-const REVIEW_LABELS: readonly (readonly [RegExp, string])[] = [
+type ReviewLabel = "artifact" | "scenario" | "pass";
+
+const REVIEW_LABEL =
+  /(?:(?<artifact>artifact|file|path)|(?<scenario>scenario)|pass|observable)\s*:(?=(?<filled>\s*[^;\s])?)/giu;
+
+const labelOf = (groups: Record<string, string | undefined>): ReviewLabel => {
+  if (groups["artifact"] !== undefined) {
+    return "artifact";
+  }
+
+  return groups["scenario"] === undefined ? "pass" : "scenario";
+};
+
+/** One `Review:` value: the labels that hold a value, and its text cut where a label opens a part, which it does only at the start of a `;` segment. */
+export const parseReview = (review: string) => {
+  const labels = [...review.matchAll(REVIEW_LABEL)].map((match) => {
+    const groups = match.groups ?? {};
+
+    return {
+      label: labelOf(groups),
+      opens: /(?:^|;)\s*$/u.test(review.slice(0, match.index)),
+      filled: groups["filled"] !== undefined,
+      start: match.index,
+      end: match.index + match[0].length,
+    };
+  });
+
+  const cuts = labels.filter(({ opens }) => opens);
+
+  return {
+    named: new Set(
+      labels.flatMap(({ label, filled }) => (filled ? [label] : []))
+    ),
+    parts: [
+      { label: null, text: review.slice(0, cuts[0]?.start) },
+      ...cuts.map(({ label, end }, index) => ({
+        label,
+        text: review.slice(end, cuts[index + 1]?.start),
+      })),
+    ],
+  };
+};
+
+const REVIEW_MESSAGES: readonly (readonly [ReviewLabel, string])[] = [
   [
-    /(?:artifact|file|path)\s*:\s*[^;\s]/iu,
+    "artifact",
     "Review must name the artifact with artifact:, file:, or path:.",
   ],
+  ["scenario", "Review must name a bounded scenario with scenario:."],
   [
-    /scenario\s*:\s*[^;\s]/iu,
-    "Review must name a bounded scenario with scenario:.",
-  ],
-  [
-    /(?:pass|observable)\s*:\s*[^;\s]/iu,
+    "pass",
     "Review must name the observable pass condition with pass: or observable:.",
   ],
 ];
@@ -308,8 +345,10 @@ const reviewDefects = (
   }
 
   for (const review of reviews) {
-    for (const [pattern, message] of REVIEW_LABELS) {
-      if (!pattern.test(review.value)) {
+    const { named } = parseReview(review.value);
+
+    for (const [label, message] of REVIEW_MESSAGES) {
+      if (!named.has(label)) {
         out.push(lint("criterion-review", review.line, message));
       }
     }

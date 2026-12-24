@@ -2,7 +2,8 @@ import type { LintDefect } from "./document-lint.ts";
 import {
   isDetailOpen,
   isDetailWrapper,
-  sectionRanges,
+  sectionsNamed,
+  splitSections,
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import { normalizePlanPath, planPathKey } from "./plan-paths.ts";
@@ -557,10 +558,9 @@ export const parseChanges = (
 ) => {
   const sections: TaskSection[] = [];
   const changes: PlanChange[] = [];
-  const ranges = sectionRanges(lines, PLAN_HEADINGS.changes);
-  const [range] = ranges;
+  const [found, ...repeats] = sectionsNamed(lines, PLAN_HEADINGS.changes);
 
-  if (ranges.length !== 1 || !range) {
+  if (!found || repeats.length > 0) {
     out.push(
       lint(
         "proposed-changes",
@@ -572,20 +572,9 @@ export const parseChanges = (
     return { sections, changes };
   }
 
-  const found = out.length;
-  const loose: StructuralLine[] = [];
-
-  const blocks: { heading: StructuralLine; body: StructuralLine[] }[] = [];
-
-  for (const entry of lines.slice(range.start + 1, range.end)) {
-    if (/^###\s/u.test(entry.text)) {
-      blocks.push({ heading: entry, body: [] });
-    } else {
-      (blocks.at(-1)?.body ?? loose).push(entry);
-    }
-  }
-
-  const unowned = parseEntries(loose, "", out);
+  const reported = out.length;
+  const { lead, sections: blocks } = splitSections(found.body, 3);
+  const unowned = parseEntries(lead, "", out);
 
   for (const { path, line } of unowned) {
     out.push(
@@ -612,7 +601,7 @@ export const parseChanges = (
     !changes.length &&
     !unowned.length &&
     !out
-      .slice(found)
+      .slice(reported)
       .some(({ code }) =>
         [
           "invalid-change-path",
@@ -624,7 +613,7 @@ export const parseChanges = (
     out.push(
       lint(
         "change-heading",
-        lines[range.start]?.line ?? null,
+        found.heading.line,
         "Proposed Changes requires an H4 action heading."
       )
     );

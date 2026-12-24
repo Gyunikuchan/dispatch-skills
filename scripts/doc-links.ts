@@ -58,7 +58,7 @@ const helpHeadings = (text: string) =>
 
 /** The toolkit section that `help <heading>` prints, or null when it prints none. */
 const helpTarget = (read: Read, heading: string) => {
-  const found = helpSection(read(TOOLKIT).split(/\r?\n/u), heading);
+  const found = helpSection(read(TOOLKIT), heading);
 
   return found === null ? null : `${TOOLKIT}#${headingSlug(found.heading)}`;
 };

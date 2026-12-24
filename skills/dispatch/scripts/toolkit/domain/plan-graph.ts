@@ -1,5 +1,6 @@
 import { hasBehaviour, isFillerNote } from "./document-lint.ts";
 import type { LintDefect } from "./document-lint.ts";
+import { CODE_SPAN } from "./markdown-structure.ts";
 import { planPathKey } from "./plan-paths.ts";
 import { lint, PROSE_PLACEHOLDER } from "./plan-schema.ts";
 import type { AuthoredTaskRow } from "./plan-task-map.ts";
@@ -97,7 +98,7 @@ export const lintTasks = (
   const byId = new Map(tasks.map((task) => [task.id, task]));
 
   for (const task of tasks) {
-    const prose = task.summary.replaceAll(/`[^`]*`/gu, "");
+    const prose = task.summary.replaceAll(CODE_SPAN, "");
 
     if (
       !prose.trim() ||
