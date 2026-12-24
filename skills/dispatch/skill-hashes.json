@@ -218,7 +218,7 @@
   "scripts/toolkit/gates.ts": "a0744606904b31dafe4fd64a23b00f5e664a70b8ddae795fadb7c56591a6ffb8",
   "scripts/toolkit/git.ts": "a5ddb569851ad2d379177ddc1a777ddba7a88ebbc5e52e4753fdb94d0993e86f",
   "scripts/toolkit/handler.ts": "ef13088c0b4fef5378dc807ebfd8740da2fe85ea607b8660a668fbcf49249f97",
-  "scripts/toolkit/hints.ts": "0bc7eede7abf9f2d9bc0db4c3c84b94bdb9bf708f6f95a766f862bf8d518a514",
+  "scripts/toolkit/hints.ts": "8b9270c28c79347f37c86c5c3573620562b30dcdc46a350a338be3ba6726f9c2",
   "scripts/toolkit/host-config.ts": "de9d4e533aab3d9fc00feb38707f0f913adcf02c84f1df3baf224cb9982acbd6",
   "scripts/toolkit/increments.ts": "11282009cba74cac829f5961aa273696befaa694d5b72595f689044aa0577898",
   "scripts/toolkit/input.ts": "f10ec14d5753851c55e0f119d784694033cf23306e3e3f1338a8dc2590921ec7",
