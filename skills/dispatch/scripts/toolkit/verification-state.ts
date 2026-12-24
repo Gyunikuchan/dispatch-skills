@@ -341,8 +341,6 @@ export interface VerificationCycle {
   cycle: number;
   /** The latest verification record of the cycle, any target. */
   record?: VerificationRow;
-  /** The cycle's latest `verification-recheck` record before `record` (the step 9 launch boundary). */
-  boundary?: IntegrateRow<"verification-recheck">;
   briefs: number;
   /** `pending` without `record`: a brief cycle with no verification record; with `record`: a verifier runs after the latest record, or an unclosed `verification-recheck` of the cycle follows the latest record (step 9). */
   span:
@@ -411,7 +409,6 @@ export const verificationCycles = (fold: Fold): VerificationCycle[] => {
     return {
       cycle,
       record,
-      ...(boundary && { boundary }),
       briefs,
       span,
       verifiers,

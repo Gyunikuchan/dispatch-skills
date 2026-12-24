@@ -119,7 +119,6 @@ export interface Launch {
 
 export interface ProcessResult {
   exit: number | null;
-  signal: string | null;
   /** At most the output cap. */
   stdout: string;
   stdoutPath: string;

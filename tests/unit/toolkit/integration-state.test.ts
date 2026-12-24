@@ -454,7 +454,6 @@ test("cycle fold measures a reused cycle from the brief after its launch boundar
   const [entry] = verificationCycles(fold);
 
   assert.deepEqual(entry?.span, { ms: 240_000 });
-  assert.equal(entry?.boundary?.seq, 3);
   assert.equal(entry?.start?.seq, 4);
   assert.equal(entry?.record?.seq, 5);
   assert.equal(entry?.briefs, 2);

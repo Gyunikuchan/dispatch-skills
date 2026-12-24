@@ -180,7 +180,6 @@ export const startOwned = (
       result: {
         ...(result ?? {
           exit: null,
-          signal: null,
           stdout: "",
           stdoutPath: io.logPath,
           stderrTail: "",

@@ -38,7 +38,6 @@ export const scriptedProcess = (
           done: Promise.resolve({
             ...base,
             exit: null,
-            signal: null,
             stdout: "",
             stderrTail: "\nspawn ENOENT",
             truncated: false,
@@ -83,15 +82,13 @@ export const scriptedProcess = (
             : Promise.resolve({
                 ...settled,
                 exit: program.exit ?? 0,
-                signal: null,
               }),
       };
     },
     settleGroup: async () => await Promise.resolve(true),
-    signal: (_pid, signal) => {
+    signal: () => {
       release?.({
         exit: null,
-        signal,
         stdout: "",
         stdoutPath: "",
         stderrTail: "",

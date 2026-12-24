@@ -849,7 +849,6 @@ test("the first persisted row keeps its preflight lifecycle steps", async (t) =>
       pid: 50,
       done: Promise.resolve({
         exit: 2,
-        signal: null,
         stdout: "",
         stdoutPath: "/unused",
         stderrTail: "permission denied",

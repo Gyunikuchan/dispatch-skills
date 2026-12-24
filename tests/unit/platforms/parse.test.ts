@@ -29,8 +29,6 @@ const req: LaunchRequest = {
   briefFile: null,
   osEnv: {
     os: "linux",
-    arch: "x64",
-    wsl: false,
     bubblewrap: false,
     argvLimit: 100_000,
     home: "/h",
@@ -41,7 +39,6 @@ const req: LaunchRequest = {
 
 const out = (stdout: string, exit: number | null = 0, stderrTail = "") => ({
   exit,
-  signal: null,
   stdout,
   stdoutPath: "/log",
   stderrTail,

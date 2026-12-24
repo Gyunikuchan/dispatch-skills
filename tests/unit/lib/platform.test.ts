@@ -14,11 +14,9 @@ import { defined } from "../../helpers/guards.ts";
 const envOf = (values: Record<string, string>) => (name: string) =>
   values[name];
 
-test("os facts: os, WSL, bubblewrap, argv limit, PATH and PATHEXT", () => {
+test("os facts: os, bubblewrap, argv limit, PATH and PATHEXT", () => {
   const win: OsEnv = osFacts({
     os: "win32",
-    arch: "x64",
-    release: "10",
     home: String.raw`C:\u`,
     env: envOf({ Path: String.raw`C:\a;C:\b`, PATHEXT: ".EXE;.CMD" }),
     bubblewrap: true,
@@ -26,8 +24,6 @@ test("os facts: os, WSL, bubblewrap, argv limit, PATH and PATHEXT", () => {
 
   assert.deepEqual(win, {
     os: "win32",
-    arch: "x64",
-    wsl: false,
     bubblewrap: false,
     argvLimit: 24_000,
     home: String.raw`C:\u`,
@@ -35,24 +31,20 @@ test("os facts: os, WSL, bubblewrap, argv limit, PATH and PATHEXT", () => {
     pathExt: [".exe", ".cmd"],
   });
 
-  const wsl = osFacts({
+  const linux = osFacts({
     os: "linux",
-    arch: "x64",
-    release: "5.15.0-microsoft-standard-WSL2",
     home: "/h",
     env: envOf({ PATH: "/a:/b" }),
     bubblewrap: true,
   });
 
   assert.deepEqual(
-    [wsl.os, wsl.wsl, wsl.bubblewrap, wsl.argvLimit, wsl.path, wsl.pathExt],
-    ["linux", true, true, 100_000, ["/a", "/b"], []]
+    [linux.os, linux.bubblewrap, linux.argvLimit, linux.path, linux.pathExt],
+    ["linux", true, 100_000, ["/a", "/b"], []]
   );
   assert.equal(
     osFacts({
       os: "darwin",
-      arch: "arm64",
-      release: "",
       home: "/h",
       env: envOf({}),
       bubblewrap: true,

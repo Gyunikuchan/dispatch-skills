@@ -7,7 +7,7 @@ import { isLevel } from "../lib/level.ts";
 import { writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import { statePath } from "../lib/session-paths.ts";
 import { ToolError } from "../lib/tool-error.ts";
-import type { Pins } from "../policy/roster.ts";
+import type { Pins, Overrides } from "../policy/roster.ts";
 import { delegatePrompt } from "./domain/prompt.ts";
 import { sanitizeText } from "./domain/sanitize.ts";
 import { fanOut } from "./fanout.ts";
@@ -18,7 +18,6 @@ import {
   resolveLaunch,
   underfillNote,
 } from "./fanout/launch.ts";
-import type { Overrides } from "./fanout/launch.ts";
 import { levelGate, selectedLevel } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readNativeFailures, readTextPayload } from "./input.ts";

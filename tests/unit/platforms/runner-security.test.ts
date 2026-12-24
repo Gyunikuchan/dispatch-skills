@@ -666,7 +666,7 @@ test("timeout on POSIX: SIGTERM to the group, SIGKILL after 1 s, partial output 
   assert.deepEqual(h.signals, ["-50:SIGTERM"]);
   h.clock.advance(1000);
   assert.deepEqual(h.signals, ["-50:SIGTERM", "-50:SIGKILL"]);
-  h.finish(ok({ exit: null, signal: "SIGKILL", stdout: "partial" }));
+  h.finish(ok({ exit: null, stdout: "partial" }));
   const done = await run;
   assert.equal(done.result?.timedOut, true);
   assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");

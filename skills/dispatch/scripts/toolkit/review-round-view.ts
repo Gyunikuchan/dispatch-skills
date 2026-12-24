@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Level } from "../lib/level.ts";
 import { lastSeq } from "../lib/session-db.ts";
 import { ToolError } from "../lib/tool-error.ts";
-import type { Pins, Roster } from "../policy/roster.ts";
+import type { Pins, Roster, Overrides } from "../policy/roster.ts";
 import { contextMapOf } from "./artifacts.ts";
 import { loadRejections } from "./confirmations.ts";
 import type { ConfirmationRound } from "./confirmations.ts";
@@ -17,7 +17,6 @@ import {
   reviewRulings,
 } from "./domain/severity.ts";
 import type { ReviewKind } from "./domain/types.ts";
-import type { Overrides } from "./fanout/launch.ts";
 import type { HandlerContext, NativeFailure } from "./handler.ts";
 import { withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";

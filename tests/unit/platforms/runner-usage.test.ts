@@ -268,7 +268,6 @@ test("runner reports each attempt and each resume as it happens", async () => {
   h.finish(
     ok({
       exit: null,
-      signal: "SIGTERM",
       stdout: "partial",
       timedOut: true,
       idleMs: IDLE_TIMEOUT_MS,
@@ -813,7 +812,6 @@ test("usage baseline: Claude three-launch chain (session, result.usage, modelUsa
   h.finish(
     ok({
       exit: null,
-      signal: "SIGTERM",
       stdout: JSON.stringify({
         type: "result",
         result: "",
@@ -880,7 +878,6 @@ test("usage baseline: unmeasured middle or first launch leaves later cumulative 
     h.finish(
       ok({
         exit: null,
-        signal: "SIGTERM",
         stdout: JSON.stringify({
           type: "result",
           result: "",
@@ -1135,7 +1132,7 @@ test("session window: a Claude launch stopped for wrap-up is measured through it
   await flush();
   h.clock.advance(1_500_000);
   await flush();
-  h.finish(ok({ exit: null, signal: "SIGTERM", stdout: "" }));
+  h.finish(ok({ exit: null, stdout: "" }));
   await flush();
   await flush();
   h.finish(ok());
@@ -1695,7 +1692,6 @@ test("interrupted launch: a stalled resume reports each launch start to the laun
   h.finish(
     ok({
       exit: null,
-      signal: "SIGTERM",
       stdout: JSON.stringify({
         type: "result",
         result: "",

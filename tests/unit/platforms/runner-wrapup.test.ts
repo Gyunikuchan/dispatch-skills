@@ -99,7 +99,7 @@ test("wrap-up stop: Claude preset launch stops at deadline minus five and resume
   h.clock.advance(1_500_000);
   await flush();
   assert.deepEqual(h.signals, ["-50:SIGTERM"]);
-  h.finish(ok({ exit: null, signal: "SIGTERM", stdout: "partial" }));
+  h.finish(ok({ exit: null, stdout: "partial" }));
   await flush();
   await flush();
   assert.equal(h.launches.length, 2);
@@ -216,7 +216,6 @@ test("wrap-up stop: Codex thread event stops and resumes with wrap-up inside fiv
   h.finish(
     ok({
       exit: null,
-      signal: "SIGTERM",
       stdout: '{"type":"thread.started","thread_id":"thread-abc123"}\npartial',
     })
   );
@@ -260,9 +259,7 @@ test("wrap-up stop: a run without a nameable session runs to the deadline kill",
   h.clock.advance(300_000);
   await flush();
   assert.ok(h.signals.length > 0);
-  h.finish(
-    ok({ exit: null, signal: "SIGTERM", stdout: "partial", timedOut: true })
-  );
+  h.finish(ok({ exit: null, stdout: "partial", timedOut: true }));
   const done = await run;
   assert.equal(h.launches.length, 1);
   assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
@@ -304,9 +301,7 @@ test("wrap-up stop: a run under ten minutes never stops early", async () => {
   );
   h.clock.advance(5 * 60_000);
   await flush();
-  h.finish(
-    ok({ exit: null, signal: "SIGTERM", stdout: "partial", timedOut: true })
-  );
+  h.finish(ok({ exit: null, stdout: "partial", timedOut: true }));
   const done = await run;
   assert.equal(h.launches.length, 1);
   assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
@@ -334,9 +329,7 @@ test("wrap-up stop: a fresh Antigravity launch never stops early", async () => {
   );
   h.clock.advance(300_000);
   await flush();
-  h.finish(
-    ok({ exit: null, signal: "SIGTERM", stdout: "partial", timedOut: true })
-  );
+  h.finish(ok({ exit: null, stdout: "partial", timedOut: true }));
   const done = await run;
   assert.equal(h.launches.length, 1);
   assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
@@ -395,9 +388,7 @@ test("wrap-up stop: a stall-resumed Antigravity run is never stopped for wrap-up
   assert.deepEqual(h.signals, []);
   h.clock.advance(300_000);
   await flush();
-  h.finish(
-    ok({ exit: null, signal: "SIGTERM", stdout: "partial", timedOut: true })
-  );
+  h.finish(ok({ exit: null, stdout: "partial", timedOut: true }));
   const finished = await run;
   assert.equal(h.launches.length, 2);
   assert.equal(
@@ -465,7 +456,7 @@ test("wrap-up stop: stall-resumed launch reuses resume id when partial log names
     }
 
     assert.deepEqual(h.signals, ["-50:SIGTERM"]);
-    h.finish(ok({ exit: null, signal: "SIGTERM", stdout: "" }));
+    h.finish(ok({ exit: null, stdout: "" }));
     // eslint-disable-next-line no-await-in-loop
     await flush();
     // eslint-disable-next-line no-await-in-loop
@@ -499,16 +490,14 @@ test("wrap-up budget: wrap-up happens at most once per run", async () => {
     await flush();
   }
 
-  h.finish(ok({ exit: null, signal: "SIGTERM", stdout: "partial" }));
+  h.finish(ok({ exit: null, stdout: "partial" }));
   await flush();
   await flush();
   assert.equal(h.launches.length, 2);
   assert.ok((h.launches[1]?.argv[2] ?? "").includes("Wrap up"));
   h.clock.advance(300_000);
   await flush();
-  h.finish(
-    ok({ exit: null, signal: "SIGTERM", stdout: "partial", timedOut: true })
-  );
+  h.finish(ok({ exit: null, stdout: "partial", timedOut: true }));
   const done = await run;
   assert.equal(h.launches.length, 2);
   assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
@@ -538,7 +527,6 @@ test("wrap-up budget: wrap-up after three stall resumes records nudge and wrapUp
     h.finish(
       ok({
         exit: null,
-        signal: "SIGTERM",
         stdout: `empty ${i}`,
         timedOut: true,
         idleMs: IDLE_TIMEOUT_MS,
@@ -561,7 +549,7 @@ test("wrap-up budget: wrap-up after three stall resumes records nudge and wrapUp
     await flush();
   }
 
-  h.finish(ok({ exit: null, signal: "SIGTERM", stdout: "partial" }));
+  h.finish(ok({ exit: null, stdout: "partial" }));
   await flush();
   await flush();
   assert.equal(h.launches.length, 5);
@@ -635,7 +623,7 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
     h.finish(
       ok(
         reachesDeadline
-          ? { exit: null, signal: "SIGTERM", stdout: "partial", timedOut: true }
+          ? { exit: null, stdout: "partial", timedOut: true }
           : { exit: 1, stdout: "resume empty" }
       )
     );
@@ -724,9 +712,7 @@ test("wrap-up stop: Copilot with streamed output stops and resumes with wrap-up"
   }
 
   assert.deepEqual(h.signals, ["-50:SIGTERM"]);
-  h.finish(
-    ok({ exit: null, signal: "SIGTERM", stdout: "streamed partial output" })
-  );
+  h.finish(ok({ exit: null, stdout: "streamed partial output" }));
   await flush();
   await flush();
   assert.equal(h.launches.length, 2);
@@ -775,7 +761,7 @@ test("wrap-up stop: Copilot without streamed output runs to the deadline kill", 
   assert.deepEqual(h.signals, []);
   h.clock.advance(300_000);
   await flush();
-  h.finish(ok({ exit: null, signal: "SIGTERM", stdout: "", timedOut: true }));
+  h.finish(ok({ exit: null, stdout: "", timedOut: true }));
   const finished = await run;
   assert.equal(h.launches.length, 1);
   assert.equal(
@@ -808,9 +794,7 @@ test("wrap-up stop: OpenCode session event stops and resumes with wrap-up", asyn
   }
 
   assert.ok(h.signals.length > 0, "expected wrap-up stop signal");
-  h.finish(
-    ok({ exit: null, signal: "SIGTERM", stdout: '{"sessionID":"sess-op-123"}' })
-  );
+  h.finish(ok({ exit: null, stdout: '{"sessionID":"sess-op-123"}' }));
   await flush();
   await flush();
   assert.equal(h.launches.length, 2);
@@ -855,9 +839,7 @@ test("wrap-up stop: failed tree kill keeps the deadline kill and returns timeout
   h.clock.advance(300_000);
   await flush();
   assert.deepEqual(h.signals, ["-50:SIGTERM"]);
-  h.finish(
-    ok({ exit: null, signal: "SIGTERM", stdout: "partial", timedOut: true })
-  );
+  h.finish(ok({ exit: null, stdout: "partial", timedOut: true }));
   const done = await run;
   assert.equal(h.launches.length, 1);
   assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
@@ -896,9 +878,7 @@ test("wrap-up stop: teardown failure returns timeout with no resume", async () =
   }
 
   assert.ok(h.signals.length > 0, "expected wrap-up stop signal");
-  h.finish(
-    ok({ exit: null, signal: "SIGTERM", stdout: '{"sessionID":"sess-op-123"}' })
-  );
+  h.finish(ok({ exit: null, stdout: '{"sessionID":"sess-op-123"}' }));
   const done = await run;
   assert.equal(done.result?.wrapUpStop, true);
   assert.equal(h.launches.length, 1);
@@ -931,7 +911,6 @@ test("wrap-up stop: sandbox-inactive result returns sandbox-unsupported with no 
   h.finish(
     ok({
       exit: null,
-      signal: "SIGTERM",
       stdout: "partial",
       stderrTail: "Sandbox disabled, sandbox not active",
     })
@@ -1027,7 +1006,7 @@ test("windows wrap-up resume reaches the model inline as one line with the guard
   await flush();
   h.clock.advance(1_500_000);
   await flush();
-  h.finish(ok({ exit: null, signal: "SIGTERM", stdout: "partial" }));
+  h.finish(ok({ exit: null, stdout: "partial" }));
   await flush();
   await flush();
   // Windows stops the first launch with a taskkill process of its own.
@@ -1174,7 +1153,7 @@ const claudeFinal = JSON.stringify({
   session_id: "sess-1",
 });
 
-const stopped = () => ok({ exit: null, signal: "SIGTERM", stdout: "partial" });
+const stopped = () => ok({ exit: null, stdout: "partial" });
 
 const startEarly = async (
   spec: PlatformSpec,

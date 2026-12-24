@@ -39,7 +39,6 @@ const deferredResult = () => {
 
 const taskResult = (stderrTail = "", stdout = "[]") => ({
   exit: stderrTail ? 2 : 0,
-  signal: null,
   stdout,
   stdoutPath: "/unused",
   stderrTail,
@@ -332,7 +331,6 @@ test("OpenCode inspection preserves an in-budget result when confirmed group set
     t.mock.timers.tick(90);
     finish({
       exit: scenario === "nonzero" ? 7 : 0,
-      signal: null,
       stdout: "[]",
       stdoutPath: "/unused",
       stderrTail: "",
@@ -426,7 +424,6 @@ test("blocked sandbox starts no introspection and returns the runner refusal", a
       pid: 50,
       done: Promise.resolve({
         exit: 0,
-        signal: null,
         stdout: "[]",
         stdoutPath: "/unused",
         stderrTail: "",
@@ -472,7 +469,6 @@ test("blocked sandbox starts no introspection and returns the runner refusal", a
 
 const streamResult = (stdout: string, stderrTail = "") => ({
   exit: stderrTail ? 137 : 0,
-  signal: null,
   stdout,
   stdoutPath: "/unused",
   stderrTail,
