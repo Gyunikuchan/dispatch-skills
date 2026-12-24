@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { runEvidenceOf } from "../../../scripts/measure-evidence.ts";
+import { readConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
@@ -577,7 +578,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
               f.session,
               fold,
               "complete",
-              withHost ? host : undefined
+              withHost ? { ...host, config: readConfig(skill) } : undefined
             ).path
           ),
           "utf-8"

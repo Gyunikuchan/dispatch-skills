@@ -68,7 +68,6 @@ const collect = (
   }
 };
 
-// One walker for the hashed file set, so hashing and fingerprinting never disagree on inclusion.
 const skillFiles = (skillDir: string) => {
   const entries = new Map<string, fs.Stats>();
 
@@ -86,7 +85,6 @@ const skillFiles = (skillDir: string) => {
   return new Map([...entries].toSorted(([a], [b]) => (a < b ? -1 : 1)));
 };
 
-/** Hashes SKILL.md, scripts (.ts plus the package manifest), and references (.md/.json), sorted by path. */
 export const generateSkillHashes = (skillDir: string) =>
   Object.fromEntries(
     [...skillFiles(skillDir).keys()].map((relative) => [
@@ -95,7 +93,6 @@ export const generateSkillHashes = (skillDir: string) =>
     ])
   );
 
-/** Stat-only identity of the hashed file set: changes when a file is added, removed, resized, or rewritten. */
 // `ctimeMs` catches a same-size rewrite whose `mtimeMs` is coarse or restored.
 export const skillFingerprint = (skillDir: string) =>
   sha256(
@@ -146,7 +143,6 @@ export const checkIntegrity = (skillDir: string) => {
   return violations.length ? { status: "drift", violations } : { status: "ok" };
 };
 
-/** The dispatch version recorded in the manifest (`$version`), or undefined when absent or unreadable. */
 export const readVersion = (skillDir: string) => {
   let version: unknown;
 

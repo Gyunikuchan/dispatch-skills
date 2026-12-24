@@ -479,7 +479,6 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
 
   result.userMessages = userMessages;
 
-  // Each level takes the unvisited children, sorted, and marks them visited.
   const unvisitedSorted = (candidates: readonly string[]) => {
     const level = [...new Set(candidates)]
       .filter((id) => !visited.has(id))
@@ -883,7 +882,7 @@ const deriveBaseSlug = (text: string) => {
   return tokens.map((t) => t.toLowerCase()).join("-");
 };
 
-/** The two captures of a `name (effort)` label; undefined when the text has another shape. */
+/** Undefined when the text is no `name (effort)` label. */
 const displayEffort = (text: string) => {
   const [, base, level] = DISPLAY_EFFORT.exec(text) ?? [];
 

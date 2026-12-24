@@ -3,6 +3,7 @@
 
 import { hasText, isRecord } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
+import type { OsEnv } from "../lib/platform.ts";
 import { validSessionId } from "../lib/session-id.ts";
 import { CODEX_FIELDS, uncachedInput } from "../lib/usage/codex.ts";
 import { mapCounters, transcriptRows } from "../lib/usage/read.ts";
@@ -11,7 +12,7 @@ import { addCounters } from "../lib/usage/rows.ts";
 import type { Counters } from "../lib/usage/rows.ts";
 import { inEditorExtensions, osJoin } from "./os-path.ts";
 import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
-import type { OsEnv, ProcessResult, RunOutcome, SpecOf } from "./types.ts";
+import type { ProcessResult, RunOutcome, SpecOf } from "./types.ts";
 
 const SANDBOX_INACTIVE =
   /sandbox[^\n]*(?:unavailable|unsupported|initialization failed|not supported)|(?:failed to initialize|failed to create)[^\n]*sandbox/iu;
@@ -86,7 +87,6 @@ const failureOf = (event: JsonObject) => {
   );
 };
 
-/** The final assistant message, thread id and token total of the JSONL stream; tool events stay in the log. */
 const parseCodexEvents = (raw: string) => {
   let answer = "";
   let threadId: string | null = null;
@@ -163,7 +163,6 @@ const codexOutcome = (
     return {
       status: "ok",
       text: events.answer.trim(),
-      sessionId: events.threadId,
     };
   }
 

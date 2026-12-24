@@ -444,8 +444,11 @@ test("opencode json text extraction", () => {
   assert.deepEqual(parseLaunch(result(stream)), {
     status: "ok",
     text: "Hello world",
-    sessionId: "ses",
   });
+  assert.equal(
+    opencode.report(stream).session({ stderrTail: "", resume: null }),
+    "ses"
+  );
 });
 
 const errorEvent = (error: JsonObject) =>

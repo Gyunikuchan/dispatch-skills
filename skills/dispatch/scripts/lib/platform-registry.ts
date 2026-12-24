@@ -122,7 +122,7 @@ interface HostSandbox {
 export const hostSandbox = (id: PlatformId): HostSandbox | null =>
   REGISTRY[id].hostSandbox;
 
-/** The canonical id for a key or alias, case-insensitive; an unknown key comes back unchanged. */
+/** An unknown key comes back unchanged. */
 export const normalizePlatform = (key: string): string =>
   PLATFORM_ALIASES.get(key.toLowerCase()) ?? key;
 
@@ -137,7 +137,7 @@ export const storeEnv = <K extends PlatformId>(
 export const hasLimitedResponses = (id: PlatformId) =>
   REGISTRY[id].limitedResponses;
 
-/** True when the platform counts reasoning tokens apart from output; a record without a known platform counts them in output. */
+/** A record without a known platform counts reasoning tokens in output. */
 export const reasoningApart = (id: string | null | undefined) =>
   typeof id === "string" && isPlatformId(id) && !REGISTRY[id].reasoningInOutput;
 

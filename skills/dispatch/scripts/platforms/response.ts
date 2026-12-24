@@ -1,11 +1,9 @@
 import type { FailureClass } from "../lib/failure-class.ts";
 import type { RunOutcome } from "./types.ts";
 
-/** An adapter's failure detail: the exit status and its diagnostics, trimmed and capped at 300 characters. */
 export const exitDetail = (id: string, exit: number | null, text: string) =>
   `${id} exit ${String(exit)}: ${text.trim().slice(0, 300)}`;
 
-/** Shared classifier over diagnostics text; null when nothing matches. */
 export const classifyFailure = (text: string): FailureClass | null => {
   if (!text) {
     return null;
@@ -65,7 +63,6 @@ export const classifyFailure = (text: string): FailureClass | null => {
   return null;
 };
 
-/** A platform diagnostic saying a sandbox flag or setting is unsupported. */
 export const isSandboxUnsupported = (
   text: string,
   options: { includeSettings?: boolean; strict?: boolean } = {}
@@ -84,18 +81,6 @@ export const isSandboxUnsupported = (
     `(?:(?:${flag}).{0,80}(?:${reason})|(?:${reason}).{0,80}(?:${flag}))`,
     "iu"
   ).test(text);
-};
-
-/** JSON `session_id`, a `session id:` line, or the CLI's own `--resume` mention. */
-export const extractSessionId = (text: string, resumePrefix: string) => {
-  const match =
-    /"session_id"\s*:\s*"(?<rg1>[a-zA-Z0-9_-]+)"/u.exec(text) ??
-    /session\s+id[:=]\s*(?<rg1>[a-zA-Z0-9_-]{8,})/iu.exec(text) ??
-    new RegExp(`${resumePrefix}\\s+--resume\\s+([a-zA-Z0-9_-]{8,})`, "iu").exec(
-      text
-    );
-
-  return match?.[1] ?? null;
 };
 
 export const failOutcome = (cls: FailureClass, detail: string) =>

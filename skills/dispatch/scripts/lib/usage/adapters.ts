@@ -20,7 +20,7 @@ export const USAGE_ADAPTERS: Readonly<Record<PlatformId, HostUsageAdapter>> = {
   opencode,
 };
 
-/** The calls and user messages of one session tree inside the query window. With `floorStart`, a record without a fraction of a second may carry the second that the window starts in. */
+/** With `floorStart`, a record without a fraction of a second may carry the second that the window starts in. */
 export const readSessionTree = (
   platform: PlatformId,
   query: StoreQuery,

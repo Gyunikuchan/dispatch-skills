@@ -30,13 +30,11 @@ export const launchDigest = (relativePath: string) =>
 // A sentence mark (`.`, `:`, `;`, `!`, `?`) directly before a token end is not part of the path.
 const TOKEN_END = "\\s\"'`<>|,()";
 
-/** The launch records of one session and the folder name its briefs sit under. */
 export interface LaunchScope {
   sessionName: string;
   launches: readonly LaunchRecord[];
 }
 
-/** The launch records whose files the prompt names under the scope's session folder. */
 export const launchesIn = (prompt: string, scope: LaunchScope | undefined) => {
   if (scope === undefined || scope.launches.length === 0) {
     return [];
@@ -55,12 +53,7 @@ export const launchesIn = (prompt: string, scope: LaunchScope | undefined) => {
   );
 };
 
-/**
- * Matches the role of a launch from the first prompt of an agent. The prompt names a brief or prompt
- * file as `<session folder>/<relative path>.md`; the records of every scope match (the session's own, and
- * those of an increment's design session), and one launch record of one role gives that role.
- * No record or two roles give `unknown`.
- */
+/** The records of every scope match, those of an increment's design session too; no record or two roles give `unknown`. */
 export const dispatchRoleOf = (
   prompt: string | undefined,
   scopes: readonly (LaunchScope | undefined)[]

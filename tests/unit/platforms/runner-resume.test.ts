@@ -1515,3 +1515,35 @@ test("a failed fresh launch that reports no session names none", async () => {
   assert.equal(outcome.status, "fail");
   assert.ok(outcome.status === "fail" && !("sessionId" in outcome));
 });
+
+const runSuccess = async (sessionId: string | null, resume: string | null) => {
+  const h = harness(posix);
+
+  const pending = launchDelegate(
+    withReport(makeNudgeSpec(sessionId), {
+      outcome: () => ({ status: "ok" as const, text: "R" }),
+    }),
+    { ...req, resume },
+    "cli",
+    h.ports
+  );
+
+  await flush();
+  h.finish(ok());
+  const { outcome } = await pending;
+
+  return outcome;
+};
+
+test("a successful launch names the session it reported, else the one it resumed", async () => {
+  const answer = { status: "ok", text: "R" };
+  assert.deepEqual(await runSuccess("sess-a", null), {
+    ...answer,
+    sessionId: "sess-a",
+  });
+  assert.deepEqual(await runSuccess(null, "sess-b"), {
+    ...answer,
+    sessionId: "sess-b",
+  });
+  assert.deepEqual(await runSuccess(null, null), answer);
+});

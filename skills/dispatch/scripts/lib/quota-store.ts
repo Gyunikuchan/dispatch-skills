@@ -35,7 +35,6 @@ import { STATE_DIR } from "./session-paths.ts";
 
 const QUOTA_KEY = "EQUOTA_KEY";
 
-/** The caller named a key that no quota row can have. */
 export const isQuotaKeyError = (error: unknown): error is Error =>
   error instanceof Error && nodeErrorCode(error) === QUOTA_KEY;
 
@@ -47,7 +46,7 @@ const DEAD_CLI_ROOT = `${QUOTA_ROOT}dead-cli/`;
 const KEY_LIMIT = 2048;
 const RECORD_LIMIT = 4096;
 
-/** The docs-key prefix of one store key; the hash keeps a slot id such as `codex[0]` out of it. */
+/** The hash keeps a slot id such as `codex[0]` out of the key. */
 const baseOf = (root: string, ...parts: readonly (string | null)[]) => {
   const tuple = keyTuple(...parts);
 
@@ -84,7 +83,7 @@ interface SequenceRow {
   body: unknown;
 }
 
-/** Rows of one sequence store grouped by the key segment between `prefix` and `<seq>.json` (`""` when none), newest first by numeric `seq`: `10.json` sorts before `9.json` as text. */
+/** Newest first by numeric `seq`: `10.json` sorts before `9.json` as text. */
 const sequenceGroups = (db: DatabaseSync, store: DocStore, prefix: string) => {
   const groups = new Map<string, SequenceRow[]>();
 
@@ -111,7 +110,6 @@ const sequenceGroups = (db: DatabaseSync, store: DocStore, prefix: string) => {
   return groups;
 };
 
-/** The rows of one key's sequence store, newest first. */
 const keyRows = (db: DatabaseSync, store: DocStore, base: string) =>
   sequenceGroups(db, store, `${base}/`).get("") ?? [];
 
@@ -124,7 +122,7 @@ const wellFormed = <T>(
     withinLimit(body) && is(body, seq) ? body : null
   );
 
-/** Stores `record` at the seq after the highest stored one; the write transaction covers the read, so concurrent writers never share a seq. */
+/** The write transaction covers the read, so concurrent writers never share a seq. */
 const appendRow = <T extends { seq: number }>(
   session: string,
   store: DocStore,
@@ -141,12 +139,12 @@ const appendRow = <T extends { seq: number }>(
 
 // SECTION: Handle
 
-/** The quota and breaker rows of one session. Every call throws on a store fault. */
+/** Every call throws on a store fault. */
 export const quotaStore = (sessionDir: string) => {
   const session = path.resolve(sessionDir);
 
   return {
-    /** The key's generation marker; the first reader claims a fresh one and every racer adopts the stored winner. */
+    /** The first reader claims a fresh marker, and every racer adopts the stored winner. */
     generation: (key: QuotaKey): QuotaGeneration => {
       const markerKey = `${quotaBase(key)}/generation.json`;
 
@@ -164,7 +162,7 @@ export const quotaStore = (sessionDir: string) => {
       return value;
     },
 
-    /** Starts a new generation, so no stored observation applies to the key; the last committed one wins. */
+    /** No stored observation applies to the new generation; the last committed one wins. */
     renewGeneration: (key: QuotaKey) => {
       const markerKey = `${quotaBase(key)}/generation.json`;
       const generation = freshGeneration(key);
@@ -196,7 +194,7 @@ export const quotaStore = (sessionDir: string) => {
       );
     },
 
-    /** Keeps the first observation of a bucket and reports whether this one is it. It never changes a marker, so a late completion cannot revive its generation. */
+    /** True for the first observation of a bucket. It never changes a marker, so a late completion cannot revive its generation. */
     observe: (marker: QuotaGeneration, bucket: number, observedAt: number) => {
       const row: QuotaObservation = { ...marker, bucket, observedAt };
       const docKey = `${quotaBase(marker.key)}/${marker.generation}.${bucket}.json`;
@@ -207,7 +205,6 @@ export const quotaStore = (sessionDir: string) => {
       );
     },
 
-    /** One key's empty-output rows, newest first. */
     emptyOutputs: (key: EmptyOutputKey) =>
       wellFormed(
         readDb(session, (db) =>
@@ -239,7 +236,6 @@ export const quotaStore = (sessionDir: string) => {
         })
       ),
 
-    /** One slot's dead-CLI rows, newest first. */
     deadClis: (key: DeadCliKey) =>
       wellFormed(
         readDb(session, (db) =>
@@ -248,7 +244,6 @@ export const quotaStore = (sessionDir: string) => {
         isDeadCliRecord
       ),
 
-    /** The newest dead-CLI row of every slot that has a well-formed one. */
     latestDeadClis: () =>
       readDb(session, (db) =>
         [...sequenceGroups(db, "dead_cli", DEAD_CLI_ROOT).values()].flatMap(

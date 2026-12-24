@@ -58,7 +58,7 @@ const TOKEN_COLUMNS: FieldMap = {
   reasoning: "reasoning",
 };
 
-/** The token columns of one message; SQL gives null for a counter that the message leaves out. */
+/** SQL gives null for a counter that the message leaves out. */
 const countersOf = (cells: OpencodeRow) =>
   mapCounters(
     Object.fromEntries(
@@ -67,7 +67,6 @@ const countersOf = (cells: OpencodeRow) =>
     TOKEN_COLUMNS
   );
 
-/** OpenCode's data directory, which holds its session database. */
 export const opencodeDataDir = (
   home: string,
   env: (name: string) => string | undefined

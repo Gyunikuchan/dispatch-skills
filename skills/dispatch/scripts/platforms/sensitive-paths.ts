@@ -1,4 +1,4 @@
-// The sensitive-file policy: the denylist, the guardrail prompt rendered from it, the matcher and the session scope it exempts. Delegate launches and review packets share it.
+// Delegate launches and review packets share this sensitive-file policy.
 
 import path from "node:path";
 
@@ -89,7 +89,7 @@ type ScopeFs = Pick<RunnerFs, "realpath" | "readdir">;
 export const GUARDRAIL_HEADER = "[SECURITY GUARDRAIL]";
 
 /** Where the word-pattern exemption applies; worktree roots stay excluded because they hold host source. */
-interface SessionScope {
+interface ExemptionScope {
   sessionRoot?: string;
   sessionRealRoot?: string;
   worktreeRealRoot?: string;
@@ -104,7 +104,7 @@ export const formatSafetyPrompt = (
     sessionRoot,
   }: { workspaceRoot?: string; sessionRoot?: string | undefined } = {}
 ) => {
-  const scope = sessionScope(sessionRoot, fs);
+  const scope = exemptionScope(sessionRoot, fs);
   const lines: string[] = [];
 
   if (hasText(workspaceRoot)) {
@@ -155,7 +155,7 @@ const basename = (file: string) => file.split(/[/\\]/u).pop() ?? file;
 
 const worktreeRoot = (root: string) => path.join(root, SESSION_WORKTREES);
 
-/** 'file' | 'dir' when `file` or its realpath (symlink target) matches the denylist, else null; an artifact of the session at `session` is exempt from the word patterns. */
+/** Also matches the realpath (symlink target); an artifact of the session at `session` is exempt from the word patterns. */
 // oxlint-disable-next-line eslint/complexity -- denylist checks enumerate every file, directory, and path-key branch; refactor deferred.
 export const findSensitiveMatch = (
   file: string,
@@ -167,7 +167,7 @@ export const findSensitiveMatch = (
     sessionRealRoot = sessionRoot,
     worktreeRealRoot,
     worktreeRoots = [],
-  } = sessionScope(session, fs);
+  } = exemptionScope(session, fs);
 
   const real = fs.realpath(file);
   const candidates = real === null || real === file ? [file] : [file, real];
@@ -231,10 +231,10 @@ export const findSensitiveMatch = (
 };
 
 /** Failed checkout discovery removes the exemption rather than failing open. */
-const sessionScope = (
+const exemptionScope = (
   sessionRoot: string | undefined,
   fs: ScopeFs
-): SessionScope => {
+): ExemptionScope => {
   if (sessionRoot === undefined) {
     return {};
   }

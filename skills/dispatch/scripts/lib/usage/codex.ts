@@ -487,7 +487,7 @@ export const codex: HostUsageAdapter = {
   read: readCodexStore,
 };
 
-/** The Codex token-usage record, shared by rollout `token_count` events and `turn.completed`. */
+/** Shared by rollout `token_count` events and `turn.completed`. */
 export const CODEX_FIELDS: FieldMap = {
   input: "input_tokens",
   output: "output_tokens",

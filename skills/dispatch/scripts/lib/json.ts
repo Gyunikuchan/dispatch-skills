@@ -1,5 +1,3 @@
-// JSON value shapes and the guards that narrow parsed values.
-
 export type JsonValue =
   | string
   | number
@@ -8,7 +6,6 @@ export type JsonValue =
   | JsonValue[]
   | JsonObject;
 
-/** A parsed JSON object; absent keys read as undefined. */
 export interface JsonObject {
   [key: string]: JsonValue | undefined;
 }
@@ -31,7 +28,7 @@ export const hasText = (value: string | null | undefined): value is string =>
 export const isPositiveInteger = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
-/** A calendar date as `YYYY-MM-DD`; an impossible day such as February 30 is none. */
+/** An impossible day such as February 30 is no date. */
 export const isIsoDate = (v: JsonValue | undefined): v is string => {
   if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(v)) {
     return false;
@@ -42,7 +39,6 @@ export const isIsoDate = (v: JsonValue | undefined): v is string => {
   return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(v);
 };
 
-/** JSON with sorted object keys, so key order never makes two values differ. */
 export const sortedJson = (value: unknown): string => {
   if (Array.isArray(value)) {
     return `[${value.map(sortedJson).join(",")}]`;

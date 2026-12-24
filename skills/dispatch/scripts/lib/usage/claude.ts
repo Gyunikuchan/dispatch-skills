@@ -83,7 +83,7 @@ const isPrompt = (entry: Row) => {
   );
 };
 
-/** Counts the tool calls of each message, whose records can repeat them. */
+/** The records of one message can repeat its tool calls. */
 const toolCounter = () => {
   const byMessage = new Map<string, { ids: Set<string>; unnamed: number }>();
 
@@ -117,7 +117,6 @@ const toolCounter = () => {
   };
 };
 
-/** The model calls and prompts of one transcript; `gap` is told of each record that does not parse. */
 // oxlint-disable-next-line eslint/complexity -- each guard rejects one malformed shape of an assistant record.
 const parseTranscript = (text: string, gap: (count?: number) => void) => {
   const messages = new Map<
@@ -239,7 +238,6 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
   return { calls, prompts };
 };
 
-/** The newest transcript of the session, or the reason that there is none. */
 export const findClaudeTranscript = (
   {
     cwd,
@@ -421,7 +419,7 @@ export const claudeCacheSplit = (
   }
 };
 
-/** Keeps a cache-write split that adds up to the entry's own total; a split of another total is not its own. */
+/** A split of another total is not the entry's own. */
 export const ownCacheSplit = (part: Counters, usage: unknown) => {
   const probe = { ...part };
   claudeCacheSplit(probe, usage, isCount);
@@ -444,7 +442,6 @@ const claudeCounters = (usage: unknown, valid: (v: unknown) => v is number) => {
   return out;
 };
 
-/** The model calls of one Claude message: the main calls, and each advisor call as a call of its own model. */
 interface ClaudeCalls {
   main: Counters[];
   advisors: { model: string; usage: Counters }[];
@@ -452,7 +449,7 @@ interface ClaudeCalls {
   malformed: number;
 }
 
-/** One `usage.iterations` entry: its counters and its own cache-write split, which `usage` holds for all main calls together. */
+/** `usage` holds one cache-write split for all main calls together. */
 const iterationCounters = (entry: unknown) => {
   const part = mapCounters(entry, CLAUDE_FIELDS, counter);
 
@@ -463,7 +460,7 @@ const iterationCounters = (entry: unknown) => {
   return part;
 };
 
-/** Whether the calls add up to `top`, whatever lifetime split of the cache writes each states. */
+/** Ignores the lifetime split of the cache writes. */
 const sumsTo = (parts: readonly Counters[], top: Counters) => {
   const sum: Counters = { input: 0, output: 0 };
 
@@ -474,7 +471,7 @@ const sumsTo = (parts: readonly Counters[], top: Counters) => {
   return parts.length > 0 && sameCounters(sum, top, BASE_COUNTER_KEYS);
 };
 
-/** Uses the main calls only when they add up to the top-level `usage`, so a call list that is absent or disagrees leaves the one top-level call. The advisor is never in the top level, so every valid advisor entry counts either way. */
+/** A call list that is absent or disagrees with the top-level `usage` leaves the one top-level call. The advisor is never in the top level, so its valid entries count either way. */
 const claudeCalls = (usage: unknown, top: Counters): ClaudeCalls => {
   const iterations = row(usage)?.["iterations"];
   const entries: unknown[] = Array.isArray(iterations) ? iterations : [];

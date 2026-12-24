@@ -6,6 +6,7 @@
 import type { JsonObject } from "../lib/json.ts";
 import { hasText } from "../lib/json.ts";
 import { xdgDir } from "../lib/platform.ts";
+import type { OsEnv } from "../lib/platform.ts";
 import { validSessionId } from "../lib/session-id.ts";
 import {
   COUNTER_FIELDS,
@@ -30,7 +31,6 @@ import { PROXY_KEYS } from "./process-policy.ts";
 import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
 import type {
   LaunchRequest,
-  OsEnv,
   Prelaunch,
   ProbeOutput,
   ProcessResult,
@@ -75,7 +75,7 @@ const opencodeDesktopCandidates = (env: OsEnv) => {
   return ["/usr/lib/opencode/opencode-cli-*"];
 };
 
-/** The tokens of one `step_finish` event, whose `input` already excludes cache reads; undefined when a counter is malformed. */
+/** `input` already excludes cache reads; undefined when a counter is malformed. */
 const stepCounters = (event: JsonObject) => {
   const tokens = row(row(event["part"])?.["tokens"]);
   const cache = row(tokens?.["cache"]);
@@ -170,7 +170,6 @@ const parseEvents = (raw: string) => {
   };
 };
 
-/** The class a failure event alone shows; a reply with no recognized diagnostic is `empty-output`. */
 const eventFailure = (events: { capacity: boolean; auth: boolean }) => {
   if (events.capacity) {
     return "capacity";
@@ -355,7 +354,6 @@ const opencodeOutcome = (
     return {
       status: "ok",
       text: events.text,
-      sessionId: validSessionId(events.sessionId),
     };
   }
 

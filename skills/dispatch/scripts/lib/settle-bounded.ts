@@ -1,4 +1,4 @@
-/** Runs every item with at most `limit` in flight; results keep input order, and a rejection rethrows only after every run settled. */
+/** Results keep input order, and a rejection rethrows only after every run settled. */
 export const settleBounded = async <T, R>(
   items: readonly T[],
   limit: number,

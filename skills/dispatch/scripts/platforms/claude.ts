@@ -3,6 +3,7 @@
 
 import { hasText, isCount, isRecord, parseJson } from "../lib/json.ts";
 import type { JsonObject, JsonValue } from "../lib/json.ts";
+import type { OsEnv } from "../lib/platform.ts";
 import { validSessionId } from "../lib/session-id.ts";
 import { boundModels } from "../lib/usage/bands.ts";
 import {
@@ -22,12 +23,10 @@ import { inEditorExtensions, osJoin } from "./os-path.ts";
 import {
   classifyFailure,
   exitDetail,
-  extractSessionId,
   failOutcome,
   isSandboxUnsupported,
 } from "./response.ts";
 import type {
-  OsEnv,
   ProcessResult,
   RunOutcome,
   SpecOf,
@@ -90,7 +89,7 @@ const MODEL_USAGE_FIELDS: FieldMap = {
   reasoning: "thinkingTokens",
 };
 
-/** The session so far by model; undefined when a model's counters are malformed. */
+/** Undefined when a model's counters are malformed. */
 const sessionUsage = (
   models: JsonObject,
   usage: unknown
@@ -248,7 +247,6 @@ const claudeSuccess = (
   return {
     status: "ok",
     text,
-    sessionId: envelope?.sessionId ?? extractSessionId(out.stdout, "claude"),
   };
 };
 

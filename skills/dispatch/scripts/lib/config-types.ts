@@ -7,7 +7,7 @@ import type { PlatformId } from "./platform-registry.ts";
 
 export type PlatformMap<T> = Readonly<Partial<Record<PlatformId, T>>>;
 
-/** One reasoning voice at one level, in the form a launch slot carries; only an invalid config omits `model`. */
+/** Only an invalid config omits `model`. */
 export interface TargetEntry {
   model?: string | readonly string[];
   effort?: string;
@@ -20,7 +20,6 @@ export interface ReasoningEntry {
   sandbox?: boolean;
 }
 
-/** The models to try in order and the effort of one native launch. */
 export interface LaunchEntry {
   models: readonly string[];
   effort: string | null;
@@ -37,7 +36,7 @@ export interface WrapUpEntry {
   peerGraceMinMs?: number;
 }
 
-/** One review phase; only an invalid config omits `targets` or `rounds`. */
+/** Only an invalid config omits `targets` or `rounds`. */
 export interface PhasePolicy {
   targets?: LevelMap<number | "all">;
   rounds?: LevelMap<number>;

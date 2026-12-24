@@ -2,19 +2,18 @@
 // quota moves to the next mode, auth does not; resume `copilot --resume <id>`.
 
 import { hasText } from "../lib/json.ts";
+import type { OsEnv } from "../lib/platform.ts";
 import { validSessionId } from "../lib/session-id.ts";
 import { osJoin } from "./os-path.ts";
 import {
   classifyFailure,
   exitDetail,
-  extractSessionId,
   failOutcome,
   isSandboxUnsupported,
 } from "./response.ts";
 import type {
   AttemptIds,
   LaunchRequest,
-  OsEnv,
   ProcessResult,
   RunOutcome,
   SpecOf,
@@ -63,14 +62,20 @@ const classify = (text: string, checkSandbox = true) => {
   return classifyFailure(text);
 };
 
+/** JSON `session_id`, a `session id:` line, or the CLI's own `--resume` mention. */
+const shownSession = (text: string) =>
+  (
+    /"session_id"\s*:\s*"(?<rg1>[a-zA-Z0-9_-]+)"/u.exec(text) ??
+    /session\s+id[:=]\s*(?<rg1>[a-zA-Z0-9_-]{8,})/iu.exec(text) ??
+    /copilot\s+--resume\s+(?<rg1>[a-zA-Z0-9_-]{8,})/iu.exec(text)
+  )?.[1] ?? null;
+
 const copilotSession = (stdout: string, ids: AttemptIds) => {
   if (hasText(ids.resume)) {
     return validSessionId(ids.resume);
   }
 
-  const extracted =
-    extractSessionId(stdout, "copilot") ??
-    extractSessionId(ids.stderrTail ?? "", "copilot");
+  const extracted = shownSession(stdout) ?? shownSession(ids.stderrTail ?? "");
 
   if (hasText(extracted)) {
     return validSessionId(extracted);
@@ -109,9 +114,6 @@ const copilotOutcome = (out: ProcessResult, req: LaunchRequest): RunOutcome => {
     return {
       status: "ok",
       text,
-      sessionId:
-        extractSessionId(out.stdout, "copilot") ??
-        extractSessionId(out.stderrTail, "copilot"),
     };
   }
 

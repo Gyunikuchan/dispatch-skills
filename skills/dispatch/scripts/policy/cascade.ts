@@ -12,7 +12,6 @@ export interface Position {
 interface VoiceShape {
   models: readonly unknown[];
   modes: readonly unknown[];
-  /** Classes the platform declares mode-cascadable (agy: quota/context-overflow/…; copilot: quota). */
   modeCascadeOn: readonly FailureClass[];
 }
 
@@ -26,7 +25,7 @@ export const nextPosition = (
     return null;
   }
 
-  // Every failure, auth and quota included, tries the next alias of the voice (ADR 0001): models maintain independent quotas.
+  // Auth and quota failures too: models maintain independent quotas (ADR 0001).
   if (position.model + 1 < models.length) {
     return { model: position.model + 1, mode: position.mode };
   }

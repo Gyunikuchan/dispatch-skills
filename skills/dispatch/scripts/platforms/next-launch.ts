@@ -23,18 +23,17 @@ interface EndedLaunch {
     | "truncated"
     | "wrapUpStop"
   >;
-  /** The session that a next launch would resume. */
   sessionId: string | null;
 }
 
 interface RunSoFar {
-  /** Launches so far, with the ended one. */
+  /** Includes the ended launch. */
   attempts: number;
   effort: string | null;
   resumesUsed: number;
   /** The outcome of the stalled launch that the ended one resumed. */
   resumed: RunOutcome | undefined;
-  /** The ended launch was the wrap-up launch, which is always the last. */
+  /** The wrap-up launch is always the last. */
   wrappingUp: boolean;
   /** The caller's armed time, not the deadline, stopped the launch for wrap-up. */
   stoppedEarly: boolean;

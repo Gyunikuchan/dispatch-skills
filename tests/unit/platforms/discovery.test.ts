@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { PLATFORMS } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
+import type { OsEnv } from "../../../skills/dispatch/scripts/lib/platform.ts";
 import {
   createDiscovery,
   expandCandidate,
 } from "../../../skills/dispatch/scripts/platforms/discovery.ts";
 import type { DiscoveryFs } from "../../../skills/dispatch/scripts/platforms/discovery.ts";
 import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
-import type { OsEnv } from "../../../skills/dispatch/scripts/platforms/types.ts";
 
 const env: OsEnv = {
   os: "linux",

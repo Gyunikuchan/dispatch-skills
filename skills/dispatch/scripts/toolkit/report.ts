@@ -585,6 +585,7 @@ const publishReport = (
     ? optionalDiagnostics(ctx.session, facts.fold, outcome, {
         manifest: ctx.manifest,
         host: ctx.host,
+        config: ctx.config,
         deps: ctx.deps,
       })
     : undefined;

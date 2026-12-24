@@ -52,7 +52,7 @@ const installWarningFilter = () => {
   };
 };
 
-/** Loads `node:sqlite` on first use only, so runs that never open a database do not pay for it. */
+/** Loaded on first use, so runs that open no database do not pay for it. */
 export const getSqlite = () => {
   installWarningFilter();
 

@@ -61,7 +61,7 @@ export interface AliasSerials {
   subagent: number;
 }
 
-/** The label of each agent of one read, numbered after `start`; earlier sessions' labels count against the same cap, so every label passes the gate. */
+/** Earlier sessions' labels count against the same cap, so every label passes the gate. */
 const aliasesOf = (rows: readonly UsageRow[], start: AliasSerials) => {
   const serial = { ...start };
 
@@ -78,7 +78,6 @@ const aliasesOf = (rows: readonly UsageRow[], start: AliasSerials) => {
   return { aliases, serial };
 };
 
-// One role across the members gives that role; mixed or missing roles, or an agent with no label, give `unknown`.
 const commonDispatchRole = (
   members: readonly { dispatchRole?: DispatchRole }[],
   labelled: boolean
@@ -92,7 +91,7 @@ const commonDispatchRole = (
   return labelled && roles.size === 1 && only !== undefined ? only : "unknown";
 };
 
-/** The sum of the rows' tallies; undefined when a row has none, so an unmeasured call never counts as 0. */
+/** Undefined when a row has no tally, so an unmeasured call never counts as 0. */
 const sumRebuilds = (
   rows: readonly UsageRow[],
   tallies: ReadonlyMap<UsageRow, CacheRebuilds>
@@ -354,29 +353,27 @@ interface HostUsageInput {
   env: (name: string) => string | undefined;
   stages: readonly Milestone[];
   phases?: readonly PhaseMilestone[];
-  /** The launch records of the reported session, which name the role of each subagent. */
   launches?: LaunchScope | undefined;
   /** The design session of an increment: its `child-orchestrator` launches also match. */
   parentLaunches?: LaunchScope | undefined;
   /** Spans of host sessions that other runs of the report already count; this read drops the rows inside them. */
   excludeWindows?: readonly HostWindow[] | undefined;
-  /** Read this host session instead of the one the environment names; the same id checks apply. */
+  /** Read instead of the session that the environment names; the same id checks apply. */
   sessionId?: string;
   /** The model that a transcript without one ran on; absent for another session than the rendering host's. */
   hostModel?: string | undefined;
-  /** Labels earlier host sessions of the same report already used; this read numbers its labels after them. */
+  /** This read numbers its labels after those of earlier host sessions. */
   aliasStart?: AliasSerials;
   /** Also fold the host rows by these phases, from the same read, into `roundRows`. */
   roundPhases?: readonly PhaseMilestone[];
 }
 
 type HostSessionRead = HostUsageFacts & {
-  /** The label counts after this read; the next session's `aliasStart`. */
+  /** The next session's `aliasStart`. */
   aliasNext: AliasSerials;
   roundRows?: HostUsageRow[];
 };
 
-/** The user turns of a session that was read in full, by the stage they fall in. */
 const userTurnsOf = (
   { userMessages, unavailable, notes }: StoreRead,
   stages: readonly Milestone[]
@@ -399,7 +396,7 @@ const userTurnsOf = (
   return { userTurns: userMessages.length, userTurnsByStage };
 };
 
-/** The wall span of each agent whose prompt names a launched file. Only a store that dates the start of a message can give one. */
+/** Only a store that dates the start of a message can give a span. */
 const spansOf = (
   agents: NonNullable<StoreRead["agents"]>,
   calls: readonly ModelCall[],
@@ -425,7 +422,6 @@ const spansOf = (
       : [];
   });
 
-/** Places the calls of one host session: the stage of each, and the Dispatch role that its agent was launched in. */
 export const placeCalls = (
   read: StoreRead,
   {
@@ -462,7 +458,7 @@ export const placeCalls = (
   };
 };
 
-/** Reads one host session's store once; a failed check or read gives a rowless result that names why. `childSessionIds` stays on this result and never reaches the folded facts. */
+/** A failed check or read gives a rowless result that names why. `childSessionIds` never reaches the folded facts. */
 export const readHostRaw = (
   platform: PlatformId | null,
   input: HostUsageInput,
@@ -522,7 +518,6 @@ export const readHostRaw = (
 };
 
 /* oxlint-disable eslint/complexity -- host usage completeness folds every adapter note and response signal; refactor deferred. */
-/** Folds one raw read into the facts a report keeps, numbering agent labels after `aliasStart`. */
 export const foldHostUsage = (
   platform: PlatformId | null,
   input: HostUsageInput,

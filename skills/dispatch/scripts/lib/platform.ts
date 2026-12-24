@@ -1,6 +1,3 @@
-// OS facts and the recorded host.
-// Pure over injected getters; `currentOs()` binds the real process.
-
 import fs from "node:fs";
 import nodeOs from "node:os";
 import path from "node:path";
@@ -14,7 +11,6 @@ const XDG_DEFAULTS = {
   state: ".local/state",
 } as const;
 
-/** One XDG base directory: its override when set, else its default under `home`. */
 export const xdgDir = (
   kind: keyof typeof XDG_DEFAULTS,
   home: string,
@@ -24,7 +20,6 @@ export const xdgDir = (
     ? `${home}/${XDG_DEFAULTS[kind]}`
     : override;
 
-/** XDG base-dir overrides that are set; omitted entirely when none are. */
 const xdgOverrides = (env: EnvGet) => {
   const xdg = Object.fromEntries(
     (["data", "cache", "state"] as const).flatMap((key) => {
@@ -132,14 +127,14 @@ export const currentOs: () => OsEnv = () => {
 
 // SECTION: Host
 
-/** The OS a brief renders for and Windows-only retries follow; tests set `hostOs` so neither depends on the machine that runs it. */
+/** Tests set `hostOs` so that no result depends on the machine that runs them. */
 export const hostOsOf = (deps: { hostOs?: NodeJS.Platform }) =>
   deps.hostOs ?? process.platform;
 
 export const hostModel = (host: PlatformId, env: EnvGet) =>
   modelEnv(host).map(env).find(Boolean);
 
-/** The way out of the host sandbox that the environment marks, or null when platform delegates can start. */
+/** Null when platform delegates can start. */
 export const hostSandboxHelp = (host: PlatformId, env: EnvGet) => {
   const sandbox = hostSandbox(host);
 
