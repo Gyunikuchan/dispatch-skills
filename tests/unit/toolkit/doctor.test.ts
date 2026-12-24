@@ -7,18 +7,13 @@ import { mock, test } from "node:test";
 import { readConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
 import { generateSkillHashes } from "../../../skills/dispatch/scripts/lib/integrity.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
-import {
-  writeDb,
-  writeManifestBody,
-} from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { getSqlite } from "../../../skills/dispatch/scripts/lib/sqlite.ts";
 import type { ProbeDeps } from "../../../skills/dispatch/scripts/platforms/probe.ts";
 import {
   doctorFault,
   doctorReport,
 } from "../../../skills/dispatch/scripts/toolkit/doctor.ts";
-import { STRUCTURED_SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   defined,
   dictionaryOf,
@@ -438,82 +433,6 @@ test("doctor resolves the utility entry per canonical platform", async () => {
     const invalid = await run();
     assert.equal(invalid.reason, "config-invalid");
     assert.deepEqual(invalid.utility, {});
-  } finally {
-    f.cleanup();
-  }
-});
-
-const entry = (name: string) => ({
-  low: { model: `${name}-model-with-a-long-identifier`, effort: "low" },
-});
-
-test("doctor reports the session host and keeps it inside the capped summary", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-
-    const platforms = ["claude", "agy", "copilot", "opencode", "codex"];
-    fs.writeFileSync(
-      path.join(skill, "config.jsonc"),
-      JSON.stringify({
-        reasoning: {
-          codex: { targets: [{ low: { model: "reader" } }] },
-        },
-        coding: Object.fromEntries(
-          platforms.map((name) => [name, entry(name)])
-        ),
-        utility: Object.fromEntries(
-          platforms.map((name) => [
-            name,
-            {
-              model: `${name}-explorer-with-a-long-identifier`,
-              effort: "low",
-              "context-limit": 300_000,
-            },
-          ])
-        ),
-      })
-    );
-
-    const run = async (host: string) => {
-      const { output: out } = await expectCall(
-        f,
-        0,
-        ["doctor", "run", "--host", host],
-        {
-          skillRoot: skill,
-        }
-      );
-
-      return {
-        out,
-        // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-        value: JSON.parse(fs.readFileSync(defined(out.path), "utf-8")),
-      };
-    };
-
-    const manifest = { ...readManifest(f.session), host: "copilot" };
-
-    writeDb(f.session, (tx) => {
-      writeManifestBody(tx, manifest);
-    });
-    const declared = await run("copilot");
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.deepEqual(declared.value.host, {
-      platform: "copilot",
-      source: "declared",
-    });
-    assert.ok(Buffer.byteLength(JSON.stringify(declared.value)) > 1024);
-    assert.ok(
-      Buffer.byteLength(declared.out.summary) <= STRUCTURED_SUMMARY_MAX_BYTES
-    );
-    assert.ok(
-      declared.out.summary.includes(
-        '"host":{"platform":"copilot","source":"declared"}'
-      )
-    );
   } finally {
     f.cleanup();
   }

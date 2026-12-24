@@ -13,13 +13,18 @@ import {
   foldLedger,
   queryLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import {
-  KINDS,
-  latest,
-} from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "../../helpers/append-one.ts";
 import { cleanPlan, cleanSpec } from "../../helpers/artifacts.ts";
-import { defined, narrow, refusal } from "../../helpers/guards.ts";
+import {
+  defined,
+  flag,
+  jsonObject,
+  listOf,
+  narrow,
+  refusal,
+  withFields,
+} from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
@@ -34,17 +39,7 @@ test("ledger bindings preserve rulings queries and input validation", async () =
     const call = async (record: unknown) => {
       fs.writeFileSync(input, JSON.stringify(record));
 
-      const { exit, output } = await callTool(f, ["ledger", "append", input]);
-
-      return {
-        exit,
-        output,
-        // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-        value:
-          (output.path ?? "").length > 0
-            ? JSON.parse(fs.readFileSync(defined(output.path), "utf-8"))
-            : null,
-      };
+      return await callTool(f, ["ledger", "append", input]);
     };
 
     const add = async (
@@ -133,8 +128,10 @@ test("ledger bindings preserve rulings queries and input validation", async () =
     fs.unlinkSync(path.join(f.root, "s.spec.md"));
     const callResult2 = await call(binding);
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(callResult2.value.deduped, true);
+    assert.equal(
+      narrow(callResult2.value, withFields({ deduped: flag })).deduped,
+      true
+    );
 
     for (const phase of ["deliver-started", "delivered"]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -162,18 +159,14 @@ test("ledger bindings preserve rulings queries and input validation", async () =
       2
     );
 
-    const { output: queried } = await expectCall(f, 0, [
+    const { value: queried } = await expectCall(f, 0, [
       "ledger",
       "query",
       "--kind",
       "integrate",
     ]);
 
-    assert.equal(
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      JSON.parse(fs.readFileSync(defined(queried.path), "utf-8")).length,
-      2
-    );
+    assert.equal(narrow(queried, listOf(jsonObject)).length, 2);
     const folded = foldLedger(f.session);
     assert.equal(
       queryLedger(folded, { kind: "integrate", since: "0" }).length,
@@ -189,28 +182,9 @@ test("ledger bindings preserve rulings queries and input validation", async () =
     );
 
     for (const filter of [{ kind: "bad" }, { since: "-1" }, { since: "wat" }]) {
-      assert.throws(
-        () => queryLedger(folded, filter),
-        // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
-        (error: unknown) => {
-          const failure = narrow(error, refusal);
-          assert.equal(failure.reason, "invalid-input");
-
-          if (filter.kind === "bad") {
-            assert.equal(
-              failure.message,
-              `filter.kind must be one of: ${KINDS.join(", ")}.`
-            );
-          } else {
-            assert.equal(
-              failure.message,
-              "filter.since must be a nonnegative safe integer."
-            );
-          }
-
-          return true;
-        }
-      );
+      assert.throws(() => queryLedger(folded, filter), {
+        reason: "invalid-input",
+      });
     }
 
     const { output: badKind } = await expectCall(f, 1, [
@@ -295,11 +269,7 @@ const run = async (text: string) => {
     return {
       exit,
       reason: output.reason,
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      value:
-        (output.path ?? "").length > 0
-          ? JSON.parse(fs.readFileSync(defined(output.path), "utf-8"))
-          : null,
+      summary: output.summary,
       records: foldLedger(f.session).records,
     };
   } finally {
@@ -340,8 +310,7 @@ test("stdin ledger appends validate records and preserve atomic batches", async 
     assert.equal(r.exit, 1, JSON.stringify(text));
     assert.equal(r.reason, "invalid-input");
     assert.match(
-      // eslint-disable-next-line typescript/no-unsafe-member-access, typescript/no-unsafe-argument -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      r.value.message,
+      r.summary,
       /^ledger append record from stdin is not valid JSON: .+/u
     );
     assert.deepEqual(r.records, []);

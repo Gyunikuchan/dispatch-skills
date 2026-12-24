@@ -37,7 +37,7 @@ import {
 } from "../../helpers/ledger-setup.ts";
 import { designSource, MISSION_SPEC } from "../../helpers/review-fixture.ts";
 import { saveRound, doneSlot } from "../../helpers/review-round.ts";
-import { callTool } from "../../helpers/session-call.ts";
+import { callTool, withHost } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import {
   confirmRejection,
@@ -153,21 +153,7 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
       }
     );
 
-    const call = async (args: string[]) => {
-      const hostSensitive =
-        (args[0] === "doctor" && args[1] === "run") ||
-        (args[0] === "review" && args[1] === "run") ||
-        (args[0] === "delegate" && args[1] === "run") ||
-        (args[0] === "brief" &&
-          (args[1] === "render" || args[1] === "explorer"));
-
-      const withHost =
-        hostSensitive && !args.includes("--host")
-          ? [...args, "--host", "codex"]
-          : args;
-
-      return await callTool(f, withHost);
-    };
+    const call = async (args: string[]) => await callTool(f, withHost(f, args));
 
     for (const args of [
       ["worktree", "create", "T1"],

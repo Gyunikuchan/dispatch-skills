@@ -24,10 +24,13 @@ import { appendOne } from "../../helpers/append-one.ts";
 import { cleanPlan, cleanSpec, warnedPlan } from "../../helpers/artifacts.ts";
 import {
   defined,
+  flag,
   isError,
   jsonObject,
   narrow,
+  numeric,
   refusal,
+  withFields,
 } from "../../helpers/guards.ts";
 import { saveRound } from "../../helpers/review-round.ts";
 import { callTool, expectCall } from "../../helpers/session-call.ts";
@@ -43,6 +46,9 @@ const note = (key: string, text = key) => ({
 
 const reasonOf = (error: unknown) => narrow(error, refusal).reason;
 
+const seqOf = (value: unknown) =>
+  narrow(value, withFields({ seq: numeric })).seq;
+
 test("ledger records preserve retries and refuse a corrupt row", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -52,47 +58,27 @@ test("ledger records preserve retries and refuse a corrupt row", async () => {
     const call = async (record: unknown) => {
       fs.writeFileSync(input, JSON.stringify(record));
 
-      const { exit, output: o } = await callTool(f, [
-        "ledger",
-        "append",
-        input,
-      ]);
-
-      return {
-        exit,
-        o,
-        // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-        value:
-          (o.path ?? "").length > 0
-            ? JSON.parse(fs.readFileSync(defined(o.path), "utf-8"))
-            : null,
-      };
+      return await callTool(f, ["ledger", "append", input]);
     };
 
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const note = {
-      kind: "note",
-      by: "orchestrator",
-      key: "a",
-      data: { text: "hello" },
-    };
+    const hello = note("a", "hello");
 
-    const callResult = await call(note);
+    const callResult = await call(hello);
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(callResult.value.seq, 1);
-    const callResult2 = await call(note);
+    assert.equal(seqOf(callResult.value), 1);
+    const callResult2 = await call(hello);
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(callResult2.value.deduped, true);
+    assert.equal(
+      narrow(callResult2.value, withFields({ deduped: flag })).deduped,
+      true
+    );
     assert.equal(foldLedger(f.session).records.length, 1);
-    const callResult3 = await call({ ...note, data: { text: "other" } });
+    const callResult3 = await call(note("a", "other"));
 
-    assert.equal(callResult3.o.reason, "key-conflict");
-    const callResult5 = await call({ ...note, key: "b" });
+    assert.equal(callResult3.output.reason, "key-conflict");
+    const callResult5 = await call(note("b"));
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(callResult5.value.seq, 2);
+    assert.equal(seqOf(callResult5.value), 2);
 
     const waiver = {
       kind: "waiver",
@@ -104,16 +90,15 @@ test("ledger records preserve retries and refuse a corrupt row", async () => {
     const first = await call(waiver);
     const callResult6 = await call(waiver);
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(callResult6.value.seq, first.value.seq);
+    assert.equal(seqOf(callResult6.value), seqOf(first.value));
     writeDb(f.session, (tx) => {
       tx.prepare(
         "INSERT INTO ledger(seq, kind, key, by, at, record) VALUES (99, 'note', 'bad', 'orchestrator', 'x', 'not json')"
       ).run();
     });
-    const callResult7 = await call({ ...note, key: "c" });
+    const callResult7 = await call(note("c"));
 
-    assert.equal(callResult7.o.reason, "ledger-corrupt");
+    assert.equal(callResult7.output.reason, "ledger-corrupt");
   } finally {
     f.cleanup();
   }
@@ -428,12 +413,6 @@ test("ledger append processes record arrays atomically", async () => {
       (error) => reasonOf(error) === "invalid-record"
     );
     assert.deepEqual(foldLedger(r.session).records, before);
-    assert.equal(
-      foldLedger(r.session).records.some(
-        (row) => row.key === "valid-then-invalid"
-      ),
-      false
-    );
 
     // SECTION: a failing second insert rolls back the whole batch
     writeDb(r.session, (tx) => {
