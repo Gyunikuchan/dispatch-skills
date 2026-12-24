@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { errorMessage } from "../lib/fs-ext.ts";
 import { readTextIfPresent } from "../lib/node-fs-ext.ts";
+import { acceptedFixes } from "./accepted-fixes.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
 import {
   briefBarBullet,
@@ -14,6 +15,7 @@ import {
   writeBrief,
   RESEARCH_REPLY_LIMIT,
 } from "./brief-shared.ts";
+import { canonical } from "./contained-path.ts";
 import { governedText } from "./domain/document-lint.ts";
 import {
   consumerSearchText,
@@ -35,7 +37,17 @@ import {
   worktreeSeries,
 } from "./domain/ids.ts";
 import { sectionBodies } from "./domain/markdown-structure.ts";
-import { diffPaths, gitRaw, readOnlyEnv, gitOk, parentsOf } from "./git.ts";
+import { displayPath, safeText } from "./domain/sanitize.ts";
+import {
+  diffPaths,
+  gitRaw,
+  readOnlyEnv,
+  gitOk,
+  parentsOf,
+  CONTENT_DIFF_FLAGS,
+  inputDiff,
+  listFiles,
+} from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import {
   generatedPaths,
@@ -67,20 +79,12 @@ import { binding, rowsOf } from "./records.ts";
 import { boundReviews, roundApplies } from "./review-binding.ts";
 import { worktreeSnapshot } from "./review-capture.ts";
 import {
-  acceptedFixes,
-  CONTENT_DIFF_FLAGS,
-  displayPath,
-  inputDiff,
-  listFiles,
-  packetScope,
   plannedNewPaths,
   resolveCitations,
-  safeText,
   sensitiveScan,
-} from "./review-packet.ts";
+} from "./review-lookups.ts";
 import {
   baseOf,
-  canonical,
   completedReviewRounds,
   headOf,
   latestArtifactRound,
@@ -93,6 +97,7 @@ import {
   specSnapshotFile,
 } from "./review-state.ts";
 import type { ReviewTarget } from "./review-state.ts";
+import { sessionScope } from "./session-scope.ts";
 import { cycleFiles, cycleRel } from "./verification-layout.ts";
 import { currentVerificationCycle } from "./verification-state.ts";
 
@@ -195,7 +200,7 @@ const planDesignCollector = async (
   }
 
   const listing = await listFiles(ctx.deps, root);
-  const scope = packetScope(root, ctx.session);
+  const scope = sessionScope(root, ctx.session);
   const inputFile = reviewerInputPath(reviewDir, round.number);
 
   const noteKey = liteNoteKey(
@@ -288,7 +293,7 @@ const scanChanged = async (
   const scan = sensitiveScan(
     root,
     [...new Set([...listing, ...changed])],
-    packetScope(canonical(ctx.manifest.repositoryRoot), ctx.session),
+    sessionScope(ctx.manifest.repositoryRoot, ctx.session),
     new Set()
   );
 

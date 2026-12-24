@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { fixLines } from "./accepted-fixes.ts";
 import { resolveIncrement } from "./domain/design.ts";
 import { parentPin } from "./domain/plan-parse.ts";
 import {
@@ -25,7 +26,6 @@ import {
 import type { ReviewKind } from "./domain/types.ts";
 import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
-import { fixLines } from "./review-packet.ts";
 import type { RejectionRequest, ReviewTarget } from "./review-state.ts";
 
 interface PromptValues {

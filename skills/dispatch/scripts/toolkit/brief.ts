@@ -10,7 +10,7 @@ import {
   templatesDir,
   writeBrief,
 } from "./brief-shared.ts";
-import { readRepositoryFile } from "./contained-path.ts";
+import { readRepositoryFile, canonical } from "./contained-path.ts";
 import { mapEntries, parseContextMap } from "./domain/context.ts";
 import { specRefs } from "./domain/ids.ts";
 import {
@@ -26,6 +26,7 @@ import {
   writerPlanContext,
 } from "./domain/plan-views.ts";
 import { safeRelativePath } from "./domain/relative-path.ts";
+import { safeText } from "./domain/sanitize.ts";
 import type { PlanTask } from "./domain/types.ts";
 import { gate, recordedLevel } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
@@ -42,9 +43,9 @@ import {
 } from "./output.ts";
 import { binding, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
-import { packetScope, safeText, sensitiveScan } from "./review-packet.ts";
+import { sensitiveScan } from "./review-lookups.ts";
 import { openPlanReview } from "./review-resume.ts";
-import { canonical } from "./review-state.ts";
+import { sessionScope } from "./session-scope.ts";
 import { fillSlots } from "./template-blocks.ts";
 import {
   create,
@@ -117,7 +118,7 @@ const scopeMapEntries = (
     return "";
   }
 
-  const scope = packetScope(root, session);
+  const scope = sessionScope(root, session);
 
   // NOTE: `sensitiveScan` skips session paths without a report, so `inSessions` screens them.
   const sensitive = new Set(

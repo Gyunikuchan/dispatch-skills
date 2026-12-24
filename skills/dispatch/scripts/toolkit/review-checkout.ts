@@ -2,25 +2,22 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import {
-  errorMessage,
-  nodeErrorCode,
-  strictlyWithin,
-  toPosixPath,
-} from "../lib/fs-ext.ts";
+import { errorMessage, nodeErrorCode } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import { writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import { readFanoutState } from "./fanout/store.ts";
-import { git, splitPaths } from "./git.ts";
+import { diffPaths, git, splitPaths } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { foldLedger } from "./ledger.ts";
 import type { CodeTarget } from "./review-capture.ts";
-import { canonical, reviewGenerationDirectory } from "./review-state.ts";
+import { reviewGenerationDirectory } from "./review-state.ts";
 import type {
   RepositoryChange,
   RepositoryCheckState,
   RepositoryComparison,
 } from "./review-state.ts";
+import { sessionScope } from "./session-scope.ts";
+import type { SessionScope } from "./session-scope.ts";
 import { readStored } from "./stored-file.ts";
 import { latestFinishedLaunch } from "./writers.ts";
 
@@ -52,9 +49,13 @@ interface StoredEntry {
   fingerprint: string;
 }
 
-interface ComparedDirs {
-  dirs: string[];
-  absentWorktree: boolean;
+/** What one round compares: its folder, and the checkouts that its reviewers could edit. */
+export interface CheckoutCheck {
+  deps: GitDeps;
+  session: string;
+  /** The round folder. */
+  dir: string;
+  dirs: readonly string[];
 }
 
 const isCheckoutState = (value: unknown): value is CheckoutState =>
@@ -163,24 +164,6 @@ const fingerprintFor = (cwd: string, rel: string): Fingerprint => {
   return { exec, fingerprint };
 };
 
-// The prefix covers every session, so a sibling session's files never count as repository changes.
-const sessionPrefix = (cwd: string, sessionRoot: string) => {
-  // NOTE: a symlinked checkout or session root would otherwise yield a "../" relation and exclude nothing.
-  const from = canonical(cwd);
-  const to = canonical(sessionRoot);
-
-  if (!strictlyWithin(from, to)) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the outside-session and prefix branches.
-    return undefined;
-  }
-
-  return toPosixPath(path.relative(from, to));
-};
-
-const excludedBySession = (relPath: string, prefix: string | undefined) =>
-  prefix !== undefined &&
-  (relPath === prefix || relPath.startsWith(`${prefix}/`));
-
 // Porcelain v2 record type to the index of its path, the last field; `--no-renames` yields no type 2.
 const STATUS_PATH_FIELD = new Map([
   ["?", 1],
@@ -228,7 +211,7 @@ const isGitlinkDirty = (statusRaw: string, fingerprint: string) => {
 const captureCheckouts = async (
   deps: GitDeps,
   dirs: readonly string[],
-  sessionDir: string
+  session: string
 ): Promise<CheckoutBaseline> => {
   const checkouts: CheckoutState[] = [];
 
@@ -275,14 +258,14 @@ const captureCheckouts = async (
 
     const statusMap = parseStatus(statusResult.stdout);
     const flagged = parseFlagged(flaggedResult.stdout);
-    const prefix = sessionPrefix(cwd, path.dirname(path.resolve(sessionDir)));
+    const scope = sessionScope(cwd, session);
     const names = new Set([...statusMap.keys(), ...flagged]);
     // A repository path may be named `__proto__`.
     const entries: CheckoutEntryMap = {};
     Object.setPrototypeOf(entries, null);
 
     for (const name of [...names].toSorted()) {
-      if (excludedBySession(name, prefix)) {
+      if (scope.inSessions(name)) {
         continue;
       }
 
@@ -300,7 +283,7 @@ const captureCheckouts = async (
 const diffEntries = (
   baseline: CheckoutEntryMap,
   current: CheckoutEntryMap,
-  prefix: string | undefined
+  scope: SessionScope
 ) => {
   const changed: string[] = [];
 
@@ -312,7 +295,7 @@ const diffEntries = (
     const left = Object.hasOwn(baseline, name) ? baseline[name] : undefined;
     const right = Object.hasOwn(current, name) ? current[name] : undefined;
 
-    if (left !== right && !excludedBySession(name, prefix)) {
+    if (left !== right && !scope.inSessions(name)) {
       changed.push(name);
     }
   }
@@ -339,9 +322,9 @@ const compareCheckouts = async (
   deps: GitDeps,
   baseline: CheckoutBaseline,
   dirs: readonly string[],
-  sessionDir: string
+  session: string
 ): Promise<RepositoryComparison> => {
-  const current = await captureCheckouts(deps, dirs, sessionDir);
+  const current = await captureCheckouts(deps, dirs, session);
 
   const byCwd = new Map(
     baseline.checkouts.map((checkout) => [path.resolve(checkout.cwd), checkout])
@@ -358,26 +341,20 @@ const compareCheckouts = async (
     }
 
     const paths = new Set<string>();
-    const prefix = sessionPrefix(key, path.dirname(path.resolve(sessionDir)));
+    const scope = sessionScope(key, session);
 
     if (prev.head !== next.head) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-      const diff = await git(deps, key, [
-        "diff",
-        "--name-only",
-        "--no-renames",
-        "-z",
-        prev.head,
-        next.head,
-        "--",
-      ]);
+      let moved: string[];
 
-      if (diff.exit) {
+      try {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
+        moved = await diffPaths(deps, key, { from: prev.head, to: next.head });
+      } catch {
         return { repositoryCheck: UNAVAILABLE(`Cannot compare ${key}`) };
       }
 
-      for (const name of splitPaths(diff.stdout)) {
-        if (!excludedBySession(name, prefix)) {
+      for (const name of moved) {
+        if (!scope.inSessions(name)) {
           paths.add(name);
         }
       }
@@ -402,7 +379,7 @@ const compareCheckouts = async (
       }
     }
 
-    for (const name of diffEntries(prev.entries, next.entries, prefix)) {
+    for (const name of diffEntries(prev.entries, next.entries, scope)) {
       paths.add(name);
     }
 
@@ -454,31 +431,32 @@ const generationLaunchedNative = (dir: string, generation: number) => {
 const taskWorktreeOf = (session: string, task: string) =>
   latestFinishedLaunch(foldLedger(session), task)?.record.data.path;
 
-export const comparedDirsFor = (
-  session: string,
-  repositoryRoot: string,
-  cwd: string,
-  target: CodeTarget | undefined,
-  requested: string
-): ComparedDirs => {
+/** The checkouts of a round without repeats: the caller's, the repository's and, for a task review, the task worktree. */
+export const comparedDirs = ({
+  session,
+  repositoryRoot,
+  cwd,
+  target,
+  requested,
+}: {
+  session: string;
+  repositoryRoot: string;
+  cwd: string;
+  target: CodeTarget | undefined;
+  requested: string;
+}) => {
   const recorded =
     target === "task" ? taskWorktreeOf(session, requested) : undefined;
 
-  const worktree =
-    recorded !== undefined && recorded !== ""
-      ? path.resolve(session, recorded)
-      : undefined;
-
-  const dirs = [
-    path.resolve(cwd),
-    path.resolve(repositoryRoot),
-    ...(worktree === undefined ? [] : [worktree]),
+  return [
+    ...new Set([
+      path.resolve(cwd),
+      path.resolve(repositoryRoot),
+      ...(recorded === undefined || recorded === ""
+        ? []
+        : [path.resolve(session, recorded)]),
+    ]),
   ];
-
-  return {
-    dirs: [...new Set(dirs)],
-    absentWorktree: worktree !== undefined && !fs.existsSync(worktree),
-  };
 };
 
 /** A baseline that is lost after a native launch, unreadable or malformed reads as unavailable with its reason, so the round keeps its replies. */
@@ -509,11 +487,8 @@ const readBaseline = (dir: string, generation: number): BaselineRead => {
 };
 
 export const writeBaselineIfMissing = async (
-  dir: string,
-  generation: number,
-  dirs: readonly string[],
-  sessionDir: string,
-  deps: GitDeps
+  { deps, session, dir, dirs }: CheckoutCheck,
+  generation: number
 ) => {
   const file = baselineFileFor(dir, generation);
 
@@ -524,7 +499,7 @@ export const writeBaselineIfMissing = async (
   fs.mkdirSync(reviewGenerationDirectory(dir, generation), { recursive: true });
 
   try {
-    const baseline = await captureCheckouts(deps, dirs, sessionDir);
+    const baseline = await captureCheckouts(deps, dirs, session);
     writeJsonAtomic(file, baseline);
   } catch (error) {
     writeJsonAtomic(file, UNAVAILABLE(errorMessage(error)));
@@ -532,12 +507,8 @@ export const writeBaselineIfMissing = async (
 };
 
 export const compareForRound = async (
-  dir: string,
-  generation: number,
-  dirs: readonly string[],
-  sessionDir: string,
-  absentWorktree: boolean,
-  deps: GitDeps
+  { deps, session, dir, dirs }: CheckoutCheck,
+  generation: number
 ): Promise<RepositoryComparison> => {
   const read = readBaseline(dir, generation);
 
@@ -549,12 +520,8 @@ export const compareForRound = async (
     return { repositoryCheck: read };
   }
 
-  if (absentWorktree) {
-    return { repositoryCheck: UNAVAILABLE("Absent task worktree") };
-  }
-
   try {
-    return await compareCheckouts(deps, read.baseline, dirs, sessionDir);
+    return await compareCheckouts(deps, read.baseline, dirs, session);
   } catch (error) {
     return { repositoryCheck: UNAVAILABLE(errorMessage(error)) };
   }

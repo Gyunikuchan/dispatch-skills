@@ -17,7 +17,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/repository-reports.ts";
 import {
   compareForRound,
-  comparedDirsFor,
+  comparedDirs,
   writeBaselineIfMissing,
 } from "../../../skills/dispatch/scripts/toolkit/review-checkout.ts";
 import {
@@ -89,17 +89,11 @@ const roundReport = async (
   sessionDir: string,
   change: () => void
 ) => {
-  await writeBaselineIfMissing(round, 1, dirs, sessionDir, fakeGit(repo));
+  const check = { deps: fakeGit(repo), session: sessionDir, dir: round, dirs };
+  await writeBaselineIfMissing(check, 1);
   change();
 
-  return await compareForRound(
-    round,
-    1,
-    dirs,
-    sessionDir,
-    false,
-    fakeGit(repo)
-  );
+  return await compareForRound(check, 1);
 };
 
 test("a round without a baseline reports nothing unless a native voice launched", async () => {
@@ -107,7 +101,10 @@ test("a round without a baseline reports nothing unless a native voice launched"
   const fanout = fanoutStateFile(reviewGenerationDirectory(round, 1));
 
   const compare = async () =>
-    await compareForRound(round, 1, [root], own, false, noGit);
+    await compareForRound(
+      { deps: noGit, session: own, dir: round, dirs: [root] },
+      1
+    );
 
   const missing = {
     repositoryCheck: {
@@ -207,19 +204,11 @@ test("a baseline stored with session-root entries reports no change for them", a
       diffNames: [],
     };
 
-    await writeBaselineIfMissing(
-      round,
-      1,
-      [checkout],
-      elsewhere,
-      fakeGit(repo)
-    );
+    const check = { deps: fakeGit(repo), dir: round, dirs: [checkout] };
+    await writeBaselineIfMissing({ ...check, session: elsewhere }, 1);
     repo.untracked = [];
 
-    assert.deepEqual(
-      await compareForRound(round, 1, [checkout], own, false, fakeGit(repo)),
-      {}
-    );
+    assert.deepEqual(await compareForRound({ ...check, session: own }, 1), {});
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -291,7 +280,14 @@ test("a task target's worktree lookup surfaces a corrupt ledger instead of compa
     });
 
     assert.throws(
-      () => comparedDirsFor(own, checkout, checkout, "task", "T1"),
+      () =>
+        comparedDirs({
+          session: own,
+          repositoryRoot: checkout,
+          cwd: checkout,
+          target: "task",
+          requested: "T1",
+        }),
       {
         reason: "ledger-corrupt",
       }

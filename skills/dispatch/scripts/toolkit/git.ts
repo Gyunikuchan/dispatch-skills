@@ -510,3 +510,58 @@ export const changedPaths = async (
 
   return [...new Set([...tracked, ...untracked])];
 };
+
+/** The flags of a diff whose content a reviewer reads: they keep the user's Git config out of the text. */
+export const CONTENT_DIFF_FLAGS = [
+  "--no-color",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--no-renames",
+] as const;
+
+/** `git diff --no-index` of two files; a Git failure comes back as a result, and each caller owns its policy. */
+export const inputDiff = async (
+  deps: GitDeps,
+  cwd: string,
+  before: string,
+  after: string
+) => {
+  try {
+    const result = await git(deps, cwd, [
+      "diff",
+      "--no-index",
+      "--no-color",
+      "--no-ext-diff",
+      "--",
+      before,
+      after,
+    ]);
+
+    if (result.exit === 0) {
+      return { ok: true, changed: false, stdout: "" } as const;
+    }
+
+    // --no-index also exits 1 on an unreadable path, so exit 1 needs output.
+    return result.exit === 1 && result.stdout
+      ? ({ ok: true, changed: true, stdout: result.stdout } as const)
+      : ({
+          ok: false,
+          reason: result.stderr || `git diff exited ${result.exit}`,
+        } as const);
+  } catch (error) {
+    return {
+      ok: false,
+      reason: errorMessage(error),
+    } as const;
+  }
+};
+
+/** Paths Git lists, tracked or untracked and not ignored: the set a citation or a search may reach. */
+export const listFiles = async (deps: GitDeps, root: string) =>
+  await gitPaths(deps, root, [
+    "ls-files",
+    "-z",
+    "--cached",
+    "--others",
+    "--exclude-standard",
+  ]);

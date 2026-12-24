@@ -17,6 +17,7 @@ import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { reviewId } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import { slotText } from "../../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
+import { inputDiff } from "../../../skills/dispatch/scripts/toolkit/git.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   currentHashes,
@@ -28,10 +29,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/lite-debt.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import {
-  inputDiff,
-  plannedNewPaths,
-} from "../../../skills/dispatch/scripts/toolkit/review-packet.ts";
+import { plannedNewPaths } from "../../../skills/dispatch/scripts/toolkit/review-lookups.ts";
 import { appendOne } from "../../helpers/append-one.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
 import {

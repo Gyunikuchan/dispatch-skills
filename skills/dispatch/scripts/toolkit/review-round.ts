@@ -15,7 +15,7 @@ import { resolveWrapUp } from "../policy/roster.ts";
 import type { Pins, Roster, RosterSlot } from "../policy/roster.ts";
 import { loadRejections, rejectionRequest } from "./confirmations.ts";
 import type { ConfirmationRound } from "./confirmations.ts";
-import { repositoryReader } from "./contained-path.ts";
+import { repositoryReader, canonical } from "./contained-path.ts";
 import { coverageState, liveCoverageSlots } from "./coverage.ts";
 import { failureReasonEvidence } from "./domain/blocker.ts";
 import { enclosingSymbol } from "./domain/code-symbol.ts";
@@ -56,7 +56,7 @@ import { cliWaveState, fallbacksOf, wrapUpsOf } from "./fanout/store.ts";
 import type { SlotOutcome, Validation } from "./fanout/store.ts";
 import { collectReplies, finalizeRound } from "./findings.ts";
 import type { Finalized, IntegrationMoves } from "./findings.ts";
-import { diffPaths, git, readOnlyEnv } from "./git.ts";
+import { diffPaths, git, readOnlyEnv, inputDiff } from "./git.ts";
 import type { CliDeps, HandlerContext, NativeFailure } from "./handler.ts";
 import { integratedTasks } from "./integration-state.ts";
 import { withLedger } from "./ledger-append.ts";
@@ -94,28 +94,24 @@ import type { Capture, CodeTarget } from "./review-capture.ts";
 import {
   carryCheckoutBaseline,
   compareForRound,
-  comparedDirsFor,
+  comparedDirs,
   writeBaselineIfMissing,
 } from "./review-checkout.ts";
+import type { CheckoutCheck } from "./review-checkout.ts";
 import {
   refreshFindingsSection,
   renderFindingsFile,
   rulingsTemplate,
 } from "./review-findings.ts";
+import { plannedNewPaths, reviewerLookups } from "./review-lookups.ts";
 import {
   blockedReport,
   hotUnitsNotice,
   userDecisions,
 } from "./review-notices.ts";
-import {
-  diffPacket,
-  inputDiff,
-  plannedNewPaths,
-  reviewerLookups,
-} from "./review-packet.ts";
+import { diffPacket } from "./review-packet.ts";
 import {
   baseOf,
-  canonical,
   headOf,
   label,
   isFinalizedFindings,
@@ -1220,6 +1216,22 @@ const roundInputs = (
 
 // SECTION: Fan-out
 
+const checkoutCheck = (
+  { env: { ctx, target, requested }, dir }: RoundView,
+  cwd: string
+): CheckoutCheck => ({
+  deps: ctx.deps,
+  session: ctx.session,
+  dir,
+  dirs: comparedDirs({
+    session: ctx.session,
+    repositoryRoot: ctx.manifest.repositoryRoot,
+    cwd,
+    target,
+    requested,
+  }),
+});
+
 interface RoundLaunch {
   round: Round;
   current: Capture;
@@ -1237,21 +1249,12 @@ const fanOutRound = async (
   launch: RoundLaunch,
   observeRecovery: ((replies: readonly SlotOutcome[]) => void) | undefined
 ) => {
-  const {
-    ctx,
-    kind,
-    review,
-    nativeFailures,
-    pins,
-    directory,
-    target,
-    requested,
-    cache,
-  } = view.env;
+  const { ctx, kind, review, nativeFailures, pins, directory, cache } =
+    view.env;
 
   const { session, manifest, deps } = ctx;
 
-  const { n, dir, settled } = view;
+  const { n, settled } = view;
 
   const {
     round,
@@ -1439,20 +1442,9 @@ const fanOutRound = async (
 
   if (native.length) {
     // A native voice can write to the checkout, so its baseline must exist before the host launches it.
-    const { dirs: baselineDirs } = comparedDirsFor(
-      session,
-      manifest.repositoryRoot,
-      current.cwd,
-      target,
-      requested
-    );
-
     await writeBaselineIfMissing(
-      dir,
-      round.generation,
-      baselineDirs,
-      session,
-      deps
+      checkoutCheck(view, current.cwd),
+      round.generation
     );
 
     const blocked = blockedReport(directory, n);
@@ -1501,12 +1493,11 @@ const settleRound = async (
   }
 ) => {
   const {
-    ctx: { session, manifest, deps },
+    ctx: { manifest, deps },
     kind,
     review,
     artifact,
     target,
-    requested,
     directory,
     cache,
   } = view.env;
@@ -1514,22 +1505,10 @@ const settleRound = async (
   const { n, dir, earlier, pendingFile } = view;
 
   // A failed compare never blocks finalization, because that would lose the replies.
-  const { dirs: compareDirs, absentWorktree } = comparedDirsFor(
-    session,
-    manifest.repositoryRoot,
-    captured.cwd,
-    target,
-    requested
-  );
-
   const checkout = {
     ...(await compareForRound(
-      dir,
-      round.generation,
-      compareDirs,
-      session,
-      absentWorktree,
-      deps
+      checkoutCheck(view, captured.cwd),
+      round.generation
     )),
     asOfSeq: cache.fold().lastSeq,
   };

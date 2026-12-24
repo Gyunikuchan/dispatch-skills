@@ -77,7 +77,10 @@ test("repository changes report an unavailable check and keep replies when the t
     const done = await t.finish();
 
     assert.equal(done.result.repositoryCheck?.state, "unavailable");
-    assert.equal(done.result.repositoryCheck?.reason, "Absent task worktree");
+    assert.equal(
+      done.result.repositoryCheck?.reason,
+      `Absent checkout ${path.resolve(t.worktree)}`
+    );
     assert.equal(done.result.repositoryChanges, undefined);
 
     const persisted = readJson(

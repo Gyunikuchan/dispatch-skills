@@ -31,6 +31,17 @@ export const line = (value: unknown) =>
       .trim()
   );
 
+// Reviewer and path text must not add placeholders or relative links, which renderTemplate refuses.
+export const safeText = (value: string) =>
+  value.replaceAll("{{", "{ {").replaceAll("}}", "} }").replaceAll("](", "] (");
+
+/** A path in a Markdown line or section title stays on one line and holds no backtick. */
+export const displayPath = (rel: string) =>
+  rel
+    .replaceAll("\r", String.raw`\r`)
+    .replaceAll("\n", String.raw`\n`)
+    .replaceAll("`", "%60");
+
 export const cell = (value: unknown) =>
   neutralizeComments(
     // oxlint-disable-next-line typescript/no-base-to-string -- renderer input is a scalar string or nullish; String renders its scalar text.

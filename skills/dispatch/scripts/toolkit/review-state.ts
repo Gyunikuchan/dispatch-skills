@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 
 import { toPosixPath } from "../lib/fs-ext.ts";
@@ -8,6 +7,7 @@ import { isLevel } from "../lib/level.ts";
 import type { Level } from "../lib/level.ts";
 import { statePath } from "../lib/session-paths.ts";
 import type { Underfill, RosterSlot } from "../policy/roster.ts";
+import { canonical } from "./contained-path.ts";
 import type { FindingUnit } from "./domain/finding-units.ts";
 import {
   INTEGRATION_REVIEW,
@@ -41,15 +41,6 @@ import {
   valueOrRefuse,
 } from "./stored-file.ts";
 import type { Stored } from "./stored-file.ts";
-
-/** Real path when it resolves, else the resolved input, so a missing file still compares by path. */
-export const canonical = (file: string) => {
-  try {
-    return fs.realpathSync.native(file);
-  } catch {
-    return path.resolve(file);
-  }
-};
 
 export const reviewRoot = (session: string) => statePath(session, "reviews");
 
