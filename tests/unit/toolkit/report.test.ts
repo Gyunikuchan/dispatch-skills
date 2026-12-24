@@ -20,7 +20,7 @@ import {
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { withHeader } from "../../helpers/artifacts.ts";
+import { cleanSpec, withHeader } from "../../helpers/artifacts.ts";
 import { writeJson } from "../../helpers/files.ts";
 import {
   anything,
@@ -1637,45 +1637,6 @@ type Fixture = ReturnType<typeof sessionFixture>;
 
 const SPEC = "docs/verified.spec.md";
 
-// A spec needs REQ identifiers in sequence, so REQ-3 means three requirements.
-const specSource = (count: number) =>
-  [
-    "# Spec",
-    "",
-    "> **Status:** draft",
-    "",
-    "## At a Glance",
-    "- What: it works.",
-    "## Intent & Problem",
-    "- Users need it.",
-    "## Background",
-    "- Notes.",
-    "## Requirements",
-    ...Array.from({ length: count }, (_unused, index) => [
-      `### REQ-${index + 1} — Title ${index + 1}`,
-      "- Acceptance: it works.",
-    ]).flat(),
-    "## Non-goals",
-    "- None.",
-    "## Open Questions",
-    "- None.",
-    "## Decisions",
-    "### DEC-1 — Choice",
-    "- Choice: yes.",
-    "## Constraints",
-    "",
-    "<details>",
-    "<summary>Constraints</summary>",
-    "",
-    "- None.",
-    "",
-    "</details>",
-    "",
-    "## Discussion Record",
-    "- None.",
-    "",
-  ].join("\n");
-
 const putSession = (f: Fixture, relative: string, body: unknown = "x") => {
   const file = path.join(f.session, relative);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -2024,7 +1985,7 @@ test("report render proof section keeps the HEAD, the report link and fix lines 
 // SECTION: proof warnings
 test("report render proof warnings list gaps, a reported concern and concern rulings with dispositions", async () => {
   await withProof(async (f) => {
-    putRoot(f, SPEC, specSource(3));
+    putRoot(f, SPEC, cleanSpec(3));
     await addVerification(
       f,
       1,
@@ -2095,7 +2056,7 @@ test("report render proof warnings name each spec form and stay silent for a no-
     let warnings: string[] = [];
 
     await withProof(async (f) => {
-      putRoot(f, SPEC, specSource(1));
+      putRoot(f, SPEC, cleanSpec(1));
       putRoot(f, "brief.spec.md", "# Brief\n");
 
       await (noOp

@@ -30,6 +30,7 @@ import {
   lateFixes,
 } from "../../../skills/dispatch/scripts/toolkit/verification-state.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import { cleanSpec } from "../../helpers/artifacts.ts";
 import { defined, narrow, refusal } from "../../helpers/guards.ts";
 import { recordOpened, recordBound } from "../../helpers/ledger-setup.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
@@ -1158,45 +1159,6 @@ test("derived outcome warns when a record holds no row of its own cycle", async 
 // SECTION: spec identity, REQ gaps, concerns and dispositions
 const SPEC_PATH = "docs/verified.spec.md";
 
-// A spec needs REQ identifiers in sequence, so REQ-12 means twelve requirements.
-const specSource = (count: number) =>
-  [
-    "# Spec",
-    "",
-    "> **Status:** draft",
-    "",
-    "## At a Glance",
-    "- What: it works.",
-    "## Intent & Problem",
-    "- Users need it.",
-    "## Background",
-    "- Notes.",
-    "## Requirements",
-    ...Array.from({ length: count }, (_unused, index) => [
-      `### REQ-${index + 1} — Title ${index + 1}`,
-      "- Acceptance: it works.",
-    ]).flat(),
-    "## Non-goals",
-    "- None.",
-    "## Open Questions",
-    "- None.",
-    "## Decisions",
-    "### DEC-1 — Choice",
-    "- Choice: yes.",
-    "## Constraints",
-    "",
-    "<details>",
-    "<summary>Spec constraints</summary>",
-    "",
-    "- None.",
-    "",
-    "</details>",
-    "",
-    "## Discussion Record",
-    "- None.",
-    "",
-  ].join("\n");
-
 const putRoot = (f: Fixture, relative: string, body: string) => {
   const file = path.join(f.root, relative);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -1262,8 +1224,8 @@ test("spec identity stores the governed hash of a bound spec and of a session-au
       .split(path.sep)
       .join("/")}/authored.spec.md`;
 
-    putRoot(f, bound, specSource(3));
-    putRoot(f, authored, specSource(2));
+    putRoot(f, bound, cleanSpec(3));
+    putRoot(f, authored, cleanSpec(2));
     put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
     put(
       f,
@@ -1274,7 +1236,7 @@ test("spec identity stores the governed hash of a bound spec and of a session-au
     await append(f, { spec: bound });
     assert.deepEqual(specFields(f), {
       spec: bound,
-      specHash: artifactHash("spec", specSource(3)),
+      specHash: artifactHash("spec", cleanSpec(3)),
       gaps: ["REQ-2", "REQ-3"],
     });
 
@@ -1285,7 +1247,7 @@ test("spec identity stores the governed hash of a bound spec and of a session-au
     });
     assert.deepEqual(specFields(f), {
       spec: authored,
-      specHash: artifactHash("spec", specSource(2)),
+      specHash: artifactHash("spec", cleanSpec(2)),
       gaps: [],
     });
   });
@@ -1296,7 +1258,7 @@ const NO_OP = { outcome: "no-op", claims: undefined, report: undefined };
 
 test("spec identity refuses a missing spec or a directory and names the bound spec", async () => {
   await withFixture(async (f) => {
-    putRoot(f, SPEC_PATH, specSource(1));
+    putRoot(f, SPEC_PATH, cleanSpec(1));
     putRoot(f, "docs/verified.plan.md", "# Plan\n");
     put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
     await recordBound(f, { spec: SPEC_PATH, plan: "docs/verified.plan.md" });
@@ -1327,7 +1289,7 @@ test("spec identity refuses a link that resolves outside the repository root", a
     const outside = sessionFixture();
 
     try {
-      fs.writeFileSync(path.join(outside.root, "out.spec.md"), specSource(1));
+      fs.writeFileSync(path.join(outside.root, "out.spec.md"), cleanSpec(1));
       fs.symlinkSync(
         outside.root,
         path.join(f.root, "linked"),
@@ -1365,7 +1327,7 @@ test("spec identity stores the hash and no gaps for a spec without a readable RE
 
 test("spec identity stores the hash and no gaps or table for a no-op record", async () => {
   await withFixture(async (f) => {
-    putRoot(f, SPEC_PATH, specSource(3));
+    putRoot(f, SPEC_PATH, cleanSpec(3));
 
     assert.equal(
       await warned(f, {
@@ -1378,7 +1340,7 @@ test("spec identity stores the hash and no gaps or table for a no-op record", as
     );
     assert.deepEqual(specFields(f), {
       spec: SPEC_PATH,
-      specHash: artifactHash("spec", specSource(3)),
+      specHash: artifactHash("spec", cleanSpec(3)),
       gaps: undefined,
     });
     assert.equal(lastRecord(f).data.rows, undefined);
@@ -1436,7 +1398,7 @@ test("an explicit-key retry with a different explicit outcome is a key conflict"
 
 test("spec identity dedupes an exact retry although the stored record holds the spec fields and concerns", async () => {
   await withFixture(async (f) => {
-    putRoot(f, SPEC_PATH, specSource(3));
+    putRoot(f, SPEC_PATH, cleanSpec(3));
     put(f, "verification/1/claims.json", {
       rows: [claim("A1", "REQ-1")],
       concerns: [CONCERN],
@@ -1455,7 +1417,7 @@ test("spec identity dedupes an exact retry although the stored record holds the 
 const FILLER = "REQ-2 REQ-4 REQ-5 REQ-6 REQ-7 REQ-8 REQ-9 REQ-10 REQ-11";
 
 const storedGaps = async (f: Fixture, reqs: string[]) => {
-  putRoot(f, SPEC_PATH, specSource(12));
+  putRoot(f, SPEC_PATH, cleanSpec(12));
   put(
     f,
     "verification/1/claims.json",
@@ -1493,7 +1455,7 @@ test("REQ gaps match whole identifiers only", async () => {
 
 test("REQ gaps are warned with the derived outcome and never refuse the append", async () => {
   await withFixture(async (f) => {
-    putRoot(f, SPEC_PATH, specSource(12));
+    putRoot(f, SPEC_PATH, cleanSpec(12));
     put(
       f,
       "verification/1/claims.json",
@@ -1512,7 +1474,7 @@ test("REQ gaps are warned with the derived outcome and never refuse the append",
 
 test("REQ gaps close with a not proved corrections row", async () => {
   await withFixture(async (f) => {
-    putRoot(f, SPEC_PATH, specSource(12));
+    putRoot(f, SPEC_PATH, cleanSpec(12));
     put(
       f,
       "verification/1/claims.json",
@@ -1535,7 +1497,7 @@ test("REQ gaps close with a not proved corrections row", async () => {
 
 test("REQ gaps close with observed rows and keep the proved outcome", async () => {
   await withFixture(async (f) => {
-    putRoot(f, SPEC_PATH, specSource(12));
+    putRoot(f, SPEC_PATH, cleanSpec(12));
 
     put(
       f,
@@ -1554,7 +1516,7 @@ test("REQ gaps close with observed rows and keep the proved outcome", async () =
 
 test("REQ gaps count a carried row of an earlier cycle and read the placeholder table", async () => {
   await withFixture(async (f) => {
-    putRoot(f, SPEC_PATH, specSource(3));
+    putRoot(f, SPEC_PATH, cleanSpec(3));
     put(
       f,
       "verification/1/claims.json",
@@ -2374,7 +2336,7 @@ const tested = (id: string, req: string) =>
 
 test("REQ gaps keep tested rows partial until a later cycle names the REQ", async () => {
   await withFixture(async (f) => {
-    putRoot(f, SPEC_PATH, specSource(3));
+    putRoot(f, SPEC_PATH, cleanSpec(3));
 
     put(
       f,
@@ -2517,7 +2479,7 @@ const incrementDesign = () =>
 
 // Turns the fixture session into the session of one increment of a bound design.
 const bindIncrement = async (f: Fixture, increment: string) => {
-  putRoot(f, SPEC_PATH, specSource(3));
+  putRoot(f, SPEC_PATH, cleanSpec(3));
   putRoot(f, DESIGN_PATH, incrementDesign());
   patchManifest(f.session, { increment });
   await recordBound(f, { spec: SPEC_PATH, design: DESIGN_PATH });
@@ -2566,7 +2528,7 @@ test("increment scope: a not proved row whose text only resembles a REQ still de
 
 test("increment scope: a standalone session derives partial from the same rows", async () => {
   await withFixture(async (f) => {
-    putRoot(f, SPEC_PATH, specSource(3));
+    putRoot(f, SPEC_PATH, cleanSpec(3));
     put(
       f,
       "verification/1/claims.json",
@@ -2958,8 +2920,8 @@ test("carry reads the latest prior non-no-op record of the same target and spec"
   const OTHER_SPEC = "docs/other.spec.md";
 
   await withFixture(async (f) => {
-    putRoot(f, SPEC_PATH, specSource(1));
-    putRoot(f, OTHER_SPEC, specSource(1));
+    putRoot(f, SPEC_PATH, cleanSpec(1));
+    putRoot(f, OTHER_SPEC, cleanSpec(1));
     // two records of another tree on one spec carry across cycles
     put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
     await append(f, { target: "other", spec: SPEC_PATH });
@@ -3030,8 +2992,8 @@ test("carry reads the latest prior non-no-op record of the same target and spec"
 
   // an integration record with another spec carries nothing
   await withFixture(async (f) => {
-    putRoot(f, SPEC_PATH, specSource(1));
-    putRoot(f, OTHER_SPEC, specSource(1));
+    putRoot(f, SPEC_PATH, cleanSpec(1));
+    putRoot(f, OTHER_SPEC, cleanSpec(1));
     put(f, "verification/1/claims.json", claims(SAMPLE.observed));
     await append(f, { outcome: "proved", spec: SPEC_PATH });
     put(
