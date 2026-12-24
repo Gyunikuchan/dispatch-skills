@@ -8,6 +8,8 @@ import {
   toPosixPath,
   within,
 } from "../lib/fs-ext.ts";
+import { renameRetrying } from "../lib/node-fs-ext.ts";
+import { hostOsOf } from "../lib/platform.ts";
 import { SESSION_WORKTREES } from "../lib/session-paths.ts";
 import { git, gitCommonDir, gitOk, headCommit } from "./git.ts";
 import type { GitDeps } from "./git.ts";
@@ -217,7 +219,7 @@ export const restoreStranded = async (
   }
 
   await verifyRecovery(deps, root, boundary, registered, cwd, recovery);
-  fs.renameSync(recovery, cwd);
+  renameRetrying(recovery, cwd, { os: hostOsOf(deps) });
 };
 
 export const restoreCheckout = async (
@@ -277,20 +279,14 @@ export const probeWorktreeMove = (cwd: string) => {
   fs.renameSync(cwd, probe);
 
   try {
-    fs.renameSync(probe, cwd);
+    renameRetrying(probe, cwd, { os: "win32" });
   } catch (error) {
-    try {
-      fs.renameSync(probe, cwd);
-    } catch (restoreError) {
-      throw cleanupFault(
-        "WORKTREE_RESTORE_FAILED",
-        `Could not restore worktree path after removal preflight; recovery path: ${
-          probe
-        }; ${String(restoreError)}`,
+    throw cleanupFault(
+      "WORKTREE_RESTORE_FAILED",
+      `Could not restore worktree path after removal preflight; recovery path: ${
         probe
-      );
-    }
-
-    throw error;
+      }; ${String(error)}`,
+      probe
+    );
   }
 };

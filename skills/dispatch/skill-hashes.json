@@ -283,7 +283,7 @@
   "scripts/toolkit/verification-state.ts": "89a67356f6ca1af0fa547b9735d240e75cc17d2c67650ab95013cfafe0bd4c89",
   "scripts/toolkit/walkthrough.ts": "f35e5d771766202b8a14a0613987a03cf0ef9e64c37dfbca725b56772a04beda",
   "scripts/toolkit/worktree-cleanup.ts": "c8ce99d317e27cfadb0df365bf373f0a76bb852c1f1220ea853bbe3bf67ab71e",
-  "scripts/toolkit/worktree-control.ts": "2d26c06c0842f806d48e1c16bea627ac45438cf670fe5eda569ecf7bf067f144",
+  "scripts/toolkit/worktree-control.ts": "0e1eaae78dc17aae3f821339e7286d6b96abdc96fb3df3be5b98e171ccdb94fe",
   "scripts/toolkit/writer-state.ts": "f7f45f31b41bdd0bbe4dfe54506912ba026e5977dad1d1a7e47c6a5e6f7c5099",
   "scripts/toolkit/writers.ts": "a148eee7905a0e96d2663709127b4ca0d4c59d29854052788168a7ebb9cd6030"
 }
