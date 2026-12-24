@@ -62,6 +62,7 @@ import { integratedTasks } from "./integration-state.ts";
 import { withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import { assertLintClean } from "./lint.ts";
+import type { OwedRoundResult } from "./lite-debt.ts";
 import { present } from "./narrow.ts";
 import {
   clipBytes,
@@ -232,6 +233,8 @@ interface ReviewRoundEnv {
   /** Absent for plan and design reviews. */
   target: CodeTarget | undefined;
   series: string;
+  /** The plan or design round that owes a fix-review-lite; always empty for a code review. */
+  lite: OwedRoundResult;
 }
 
 /** The admitted round and the earlier rounds it builds on, read once; ledger-derived state is re-read where a move check needs it. */
@@ -1664,6 +1667,17 @@ const publishRound = async (
   return { findingsFile, rulingsFile };
 };
 
+// The owed round is an earlier one (the new round has no rulings yet), so its notice only warns. The lite brief selects the newest completed round, so only a note can explain the skipped one.
+const owedLiteNotice = ({ owed, warning }: OwedRoundResult) =>
+  [
+    ...(owed
+      ? [
+          `fix-review-lite skipped for ${owed.review} round ${owed.round}; record a note explaining the skip`,
+        ]
+      : []),
+    ...(warning === undefined ? [] : [warning]),
+  ].join("; ");
+
 // oxlint-disable-next-line eslint/complexity -- the summary adds one optional field or suffix per round outcome.
 const roundResult = (
   view: RoundView,
@@ -1672,7 +1686,7 @@ const roundResult = (
   ignoredReports: readonly string[],
   { findingsFile, rulingsFile }: Awaited<ReturnType<typeof publishRound>>
 ) => {
-  const { ctx, cache, kind, review, directory } = view.env;
+  const { ctx, cache, kind, review, directory, lite } = view.env;
   const { session, manifest } = ctx;
   const { n, dir } = view;
   const { round, warningPrefix, warningValue } = launch;
@@ -1745,6 +1759,21 @@ const roundResult = (
     ) +
     suffixes;
 
+  const summary = summaryWithItems(summaryHead, [
+    ...unresolved.map(
+      (finding) =>
+        `${finding.id} ${finding.severity}: ${finding.locus} — ${finding.defect}`
+    ),
+    ...bySeverity.flatMap((finding) =>
+      isUnresolvedLocus(finding.locus)
+        ? []
+        : [`${finding.id} ${finding.severity}: ${finding.defect}`]
+    ),
+  ]);
+
+  const liteNotice = owedLiteNotice(lite);
+  const noted = `warning: ${liteNotice}; ${summary}`;
+
   return {
     ok: true,
     exit: 0,
@@ -1774,18 +1803,17 @@ const roundResult = (
       ...(unresolved.length && {
         unresolvedLoci: unresolved.map(({ id, locus }) => ({ id, locus })),
       }),
+      ...(lite.owed && { owedLite: lite.owed }),
+      ...(liteNotice !== "" && {
+        warning: [warningValue.warning, liteNotice].filter(Boolean).join("; "),
+      }),
     },
-    summary: summaryWithItems(summaryHead, [
-      ...unresolved.map(
-        (finding) =>
-          `${finding.id} ${finding.severity}: ${finding.locus} — ${finding.defect}`
-      ),
-      ...bySeverity.flatMap((finding) =>
-        isUnresolvedLocus(finding.locus)
-          ? []
-          : [`${finding.id} ${finding.severity}: ${finding.defect}`]
-      ),
-    ]),
+    // A summary already at its byte bound keeps its own text; the value warning still carries the notice.
+    summary:
+      liteNotice !== "" &&
+      Buffer.byteLength(noted, "utf-8") <= SUMMARY_MAX_BYTES
+        ? noted
+        : summary,
   };
 };
 
