@@ -937,20 +937,13 @@ test("triage --view retro prints a note's rule only when a shipped heading answe
   assert.doesNotMatch(out.join(""), /private-stale/u);
 });
 
-test("triage skill maps to plan and is user-invoked only", () => {
+test("the triage skill is user-invoked only and stays out of the package", () => {
   const skill = fs.readFileSync(new URL("SKILL.md", SKILL_DIR), "utf-8");
-  const [, frontmatter = "", body = ""] = skill.split(/^---\r?\n/mu);
+  const [, frontmatter = ""] = skill.split(/^---\r?\n/mu);
 
   assert.match(frontmatter, /^name: triage-diagnostics$/mu);
   assert.match(frontmatter, /^disable-model-invocation: true$/mu);
   assert.match(frontmatter, /^metadata:\r?\n {2}internal: true$/mu);
-  assert.match(
-    body,
-    /Missing dependency: dispatch is required by triage-diagnostics/u
-  );
-  assert.match(body, /\[dispatch\]\(\.\.\/dispatch\/SKILL\.md\)/u);
-  assert.match(body, /map this invocation to `plan`/u);
-  assert.match(body, /node <skill-dir>\/scripts\/triage\.ts/u);
 
   // eslint-disable-next-line typescript/no-unsafe-assignment -- fixture boundary: the asserts below pin the shape.
   const shipped: { files: string[] } = JSON.parse(

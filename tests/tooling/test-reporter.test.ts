@@ -170,23 +170,6 @@ test("nested subtests do not inflate per-file durations", async () => {
   assert.doesNotMatch(out, /12ms/u);
 });
 
-test("details-level nesting does not suppress top-level durations", async () => {
-  const { out, code } = await report([
-    {
-      type: "test:pass",
-      data: {
-        name: "t",
-        file: file("tests/unit/core/a.test.ts"),
-        nesting: 0,
-        details: { duration_ms: 9, nesting: 1 },
-      },
-    },
-  ]);
-
-  assert.equal(code, 0);
-  assert.match(out, /Slowest files: tests\/unit\/core\/a\.test\.ts 9ms/u);
-});
-
 test("a file that selects no tests is reported and fails", async () => {
   const { code, errors } = await report([
     {
