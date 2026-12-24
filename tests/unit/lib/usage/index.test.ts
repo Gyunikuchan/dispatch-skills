@@ -26,6 +26,7 @@ import type {
 import { sanitizeFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { defined } from "../../../helpers/guards.ts";
 import { readHostUsage, readRaw } from "../../../helpers/host-usage.ts";
+import { EMPTY_RUN } from "../../../helpers/run-facts.ts";
 import { opencodeDb } from "../../../helpers/usage-db.ts";
 import { missingDb, usageFs, query, lines } from "../../../helpers/usage-fs.ts";
 
@@ -1486,6 +1487,7 @@ test("readHostUsage reports a missing named session as unavailable without throw
 
 test("stored facts keep an allowlisted host unavailable reason with no rows", () => {
   const facts = sanitizeFacts({
+    ...EMPTY_RUN,
     hostUsages: [
       {
         platform: "claude",
@@ -1755,6 +1757,11 @@ test("a rebuild of a call that wrote both classes survives the read-side gate", 
   };
 
   assert.deepEqual(rows[0]?.rebuilds, tally);
-  const kept = sanitizeFacts({ hostUsages: [{ platform: "claude", rows }] });
+
+  const kept = sanitizeFacts({
+    ...EMPTY_RUN,
+    hostUsages: [{ platform: "claude", rows }],
+  });
+
   assert.deepEqual(kept.hostUsages?.[0]?.rows[0]?.rebuilds, tally);
 });
