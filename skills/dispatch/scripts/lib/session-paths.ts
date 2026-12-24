@@ -28,4 +28,10 @@ export const statePath = (
 export const stateRel = (entry: StateEntry, ...rest: string[]) =>
   [STATE_DIR, entry, ...rest].join("/");
 
+/** The diagnostics report at the session root. */
+export const DIAGNOSTICS_FILE = "diagnostics.json";
+
+export const writerReportName = (task: string, launch: number | string) =>
+  `${task}-${launch}.report.md`;
+
 export const SESSION_WORKTREES = stateRel("worktrees");

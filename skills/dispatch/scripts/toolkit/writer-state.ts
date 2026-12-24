@@ -1,4 +1,4 @@
-import { statePath } from "../lib/session-paths.ts";
+import { statePath, writerReportName } from "../lib/session-paths.ts";
 import { textValue } from "./narrow.ts";
 import { isKind, isPhase, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord, PhaseOf } from "./records.ts";
@@ -204,8 +204,8 @@ export const writerLaunches = (fold: Fold) =>
 export const writerReportFile = (
   session: string,
   task: string,
-  launch: number | undefined
-) => statePath(session, "briefs", `${task}-${launch}.report.md`);
+  launch: number
+) => statePath(session, "briefs", writerReportName(task, launch));
 
 export const writerBriefFile = (
   session: string,

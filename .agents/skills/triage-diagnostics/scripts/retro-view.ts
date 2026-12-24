@@ -2,7 +2,10 @@
 
 import { errorMessage } from "../../../../skills/dispatch/scripts/lib/fs-ext.ts";
 import { isRecord } from "../../../../skills/dispatch/scripts/lib/json.ts";
-import { stateRel } from "../../../../skills/dispatch/scripts/lib/session-paths.ts";
+import {
+  DIAGNOSTICS_FILE,
+  stateRel,
+} from "../../../../skills/dispatch/scripts/lib/session-paths.ts";
 import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/components.ts";
 import { DASH } from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
 import {
@@ -21,7 +24,6 @@ import {
   parseSpanMs,
   parseStartMs,
   readSessionFile,
-  REPORT_FILE,
   sessionDirs,
   skippedLines,
   tableRow,
@@ -220,7 +222,7 @@ export const loadRetro = (
 
     sessions += 1;
 
-    const end = storedEnd(ports, `${target.path}/${REPORT_FILE}`);
+    const end = storedEnd(ports, `${target.path}/${DIAGNOSTICS_FILE}`);
 
     for (const { component, ...note } of notesOf(
       ports,

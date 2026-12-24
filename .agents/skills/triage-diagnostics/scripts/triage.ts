@@ -10,7 +10,10 @@ import type {
   JsonValue,
 } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { isEntry } from "../../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
-import { SESSION_ROOT } from "../../../../skills/dispatch/scripts/lib/session-paths.ts";
+import {
+  DIAGNOSTICS_FILE,
+  SESSION_ROOT,
+} from "../../../../skills/dispatch/scripts/lib/session-paths.ts";
 import { parseDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import type {
   Stored,
@@ -40,7 +43,6 @@ import {
   parseSpanMs,
   parseStartMs,
   readSessionFile,
-  REPORT_FILE,
   sessionDirs,
   skippedLines,
   tableRow,
@@ -226,7 +228,7 @@ const parseSession = (folder: string, text: string): Session => {
 
 export const loadSessions = (ports: Ports, dir: string): Session[] =>
   sessionDirs(ports, dir).map((target) =>
-    readSessionFile(ports, target, REPORT_FILE, parseSession)
+    readSessionFile(ports, target, DIAGNOSTICS_FILE, parseSession)
   );
 
 const loadReports = (
@@ -235,7 +237,7 @@ const loadReports = (
   session?: string
 ): ReportEntry[] =>
   sessionDirs(ports, dir, session).map((target) =>
-    readSessionFile(ports, target, REPORT_FILE, parseReport)
+    readSessionFile(ports, target, DIAGNOSTICS_FILE, parseReport)
   );
 
 const sectionOf = (report: JsonObject, key: string): JsonValue =>

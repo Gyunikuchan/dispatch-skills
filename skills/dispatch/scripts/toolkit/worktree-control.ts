@@ -129,7 +129,7 @@ export const repairControlLink = async (
 export const recoverySibling = (cwd: string) =>
   path.join(path.dirname(cwd), `.${path.basename(cwd)}.cleanup-recovery`);
 
-export const hasPathEntry = (file: string) => {
+const hasPathEntry = (file: string) => {
   try {
     fs.lstatSync(file);
 

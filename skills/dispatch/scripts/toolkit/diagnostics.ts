@@ -6,7 +6,7 @@ import { sortedJson } from "../lib/json.ts";
 import { writeAtomic, writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import { loadPricing } from "../lib/pricing.ts";
 import type { Pricer } from "../lib/pricing.ts";
-import { statePath } from "../lib/session-paths.ts";
+import { DIAGNOSTICS_FILE, statePath } from "../lib/session-paths.ts";
 import { readManifest } from "../lib/session.ts";
 import type { LaunchScope } from "../lib/usage/dispatch-role.ts";
 import type { HostWindow, PhaseMilestone } from "../lib/usage/rows.ts";
@@ -476,7 +476,7 @@ export const writeDiagnosticsPair = (
   pricer?: Pricer
 ): DiagnosticsWritten => {
   const output = path.join(session, "diagnostics.md");
-  const json = path.join(session, "diagnostics.json");
+  const json = path.join(session, DIAGNOSTICS_FILE);
 
   const rendered = renderDiagnostics(runs, pricer);
 
@@ -490,7 +490,7 @@ export const writeDiagnosticsPair = (
   } catch (error) {
     return {
       path: output,
-      warning: failureText("diagnostics.json not written", error),
+      warning: failureText(`${DIAGNOSTICS_FILE} not written`, error),
     };
   }
 };

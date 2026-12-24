@@ -391,7 +391,7 @@ const storedConcerns = listOf(
   "an array of concerns"
 );
 
-const VERIFICATION_STORED = {
+export const VERIFICATION_STORED = {
   rows: optional(storedRows),
   limits: optional(storedLimits),
   specHash: optional(hash),
@@ -1147,13 +1147,6 @@ export const KINDS = Object.keys(LEDGER_KINDS) as readonly Kind[];
 
 export const CONTRACTS: Readonly<Record<Kind, FlatContract | PhasedContract>> =
   LEDGER_KINDS;
-
-export const VERIFICATION_APPENDED: readonly string[] = [
-  "outcome",
-  "open",
-  "reports",
-  ...Object.keys(LEDGER_KINDS.integrate.phases.verification.appended),
-];
 
 interface FlatRecordSchema {
   kind: Kind;

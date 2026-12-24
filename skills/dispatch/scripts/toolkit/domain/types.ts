@@ -84,7 +84,7 @@ export interface StepBack {
 
 export const EVIDENCE_CLASSES = ["check", "review", "inspect"] as const;
 
-export type EvidenceClass = (typeof EVIDENCE_CLASSES)[number];
+type EvidenceClass = (typeof EVIDENCE_CLASSES)[number];
 
 /** The classes whose criteria never run a tool command: a person or the orchestrator completes them from artifacts. */
 export const skipsToolEvidence = (evidence: EvidenceClass | null) =>

@@ -31,7 +31,6 @@ import {
   bindPaths,
   isPhase,
   rowsOf,
-  VERIFICATION_APPENDED,
 } from "./records.ts";
 import type {
   BoundPaths,
@@ -42,7 +41,10 @@ import type {
   RecordInput,
 } from "./records.ts";
 import { reviewDirectory, savedRound } from "./review-state.ts";
-import { prepareVerification } from "./verification-record.ts";
+import {
+  prepareVerification,
+  VERIFICATION_APPENDED,
+} from "./verification-record.ts";
 import { addedLateFixWarnings } from "./verification-state.ts";
 
 /** The first edit derives `before` from these hashes; an unreadable file gets none. */

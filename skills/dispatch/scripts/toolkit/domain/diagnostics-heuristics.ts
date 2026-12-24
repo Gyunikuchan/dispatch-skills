@@ -1,7 +1,7 @@
 import { formatCost, sumCost, sumCostIfAll } from "../../lib/cost.ts";
 import type { Cost, CostRange, PricedCost } from "../../lib/cost.ts";
 import { hasText } from "../../lib/json.ts";
-import { stateRel } from "../../lib/session-paths.ts";
+import { stateRel, writerReportName } from "../../lib/session-paths.ts";
 import type { HostUsageFacts } from "../../lib/usage/rows.ts";
 import { MAX_RESUMES } from "../../platforms/types.ts";
 import { defined } from "./defined.ts";
@@ -630,7 +630,7 @@ const h9Relaunches = (run: RunFacts, add: AddFinding) => {
     component: "scripts/toolkit/brief.ts",
     evidence: `${plural(relaunches, "writer relaunch")}; rework evidence, cause unavailable.`,
     impact: "Additional launches repeat context and may repeat verification.",
-    proposedFix: `Read the writer launch reports at \`${stateRel("briefs", "<task>-<launch>.report.md")}\` for the relaunch cause.`,
+    proposedFix: `Read the writer launch reports at \`${stateRel("briefs", writerReportName("<task>", "<launch>"))}\` for the relaunch cause.`,
     sources: { recordKind: "writer launches" },
   });
 };

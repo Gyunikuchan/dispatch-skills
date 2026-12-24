@@ -22,8 +22,6 @@ export const COMPONENT_ROOT = "skills/dispatch";
 
 // SECTION: Session folders
 
-export const REPORT_FILE = "diagnostics.json";
-
 export interface Skipped {
   folder: string;
   skipped: string;

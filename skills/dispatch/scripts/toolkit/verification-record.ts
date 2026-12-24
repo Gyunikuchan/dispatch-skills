@@ -19,7 +19,11 @@ import { requirementRefs } from "./domain/ids.ts";
 import { HTTPS_LINK } from "./domain/relative-path.ts";
 import { present } from "./narrow.ts";
 import { noOwnRowWarnings, noReqListWarning } from "./proof-view.ts";
-import { assertVerificationClosure, binding } from "./records.ts";
+import {
+  assertVerificationClosure,
+  binding,
+  VERIFICATION_STORED,
+} from "./records.ts";
 import type { Fold, RecordInput } from "./records.ts";
 import { cycleFiles, cycleRel } from "./verification-layout.ts";
 import { verificationRows } from "./verification-state.ts";
@@ -28,6 +32,18 @@ type VerificationInput = Extract<
   RecordInput,
   { kind: "integrate"; data: { phase: "verification" } }
 >;
+
+type RewrittenField = "outcome" | "open" | "reports";
+
+/** The fields that `prepareVerification` sets or replaces, so a retry need not repeat them. */
+export const VERIFICATION_APPENDED: readonly string[] = [
+  ...Object.keys({
+    outcome: true,
+    open: true,
+    reports: true,
+  } satisfies Record<RewrittenField, true>),
+  ...Object.keys(VERIFICATION_STORED),
+];
 
 const refuseRecord = (message: string): never => {
   throw new ToolError("invalid-record", message);
@@ -415,12 +431,16 @@ export const prepareVerification = (
 
   const reports = derived === "no-op" ? [] : recordReports(session, data);
 
+  const rewritten: Partial<Pick<VerificationInput["data"], RewrittenField>> = {
+    ...(dropped.length > 0 && { open: scopedOpen }),
+    ...(reports.length > 0 && { reports }),
+    outcome: derived,
+  };
+
   return {
     data: {
       ...data,
-      ...(dropped.length > 0 && { open: scopedOpen }),
-      ...(reports.length > 0 && { reports }),
-      outcome: derived,
+      ...rewritten,
       ...appendedFields(derived, named, table, identity),
     },
     warnings,

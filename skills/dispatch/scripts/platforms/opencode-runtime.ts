@@ -228,7 +228,7 @@ export const readNativeOpencodeConfig = async (
   }
 };
 
-const fetchModels = async (endpoint: string, timeoutMs = 5000) => {
+const fetchModels = async (endpoint: string, timeoutMs: number) => {
   try {
     const response = await fetch(`${endpoint.replace(/\/$/u, "")}/models`, {
       redirect: "error",
