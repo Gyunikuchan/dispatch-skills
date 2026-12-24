@@ -21,7 +21,6 @@ import {
   WHOLE_SPEC_MAX_BYTES,
 } from "../../../skills/dispatch/scripts/toolkit/brief.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { MAP_HARD_LIMIT } from "../../../skills/dispatch/scripts/toolkit/domain/context.ts";
 import { parsePlan } from "../../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
 import {
   taskMarkdown,
@@ -1634,13 +1633,6 @@ describe("explorer map brief selection", () => {
       assert.doesNotMatch(brief, /<!--/u);
       assert.match(brief, LEAD_SENTENCE);
       assert.match(brief, /16,384/u);
-      assert.match(
-        brief,
-        new RegExp(
-          `warns above it and fails above ${MAP_HARD_LIMIT.toLocaleString("en-US")}`,
-          "u"
-        )
-      );
       assert.match(brief, /lint run "[^"]+" --session "[^"]+"/u);
     } finally {
       f.cleanup();

@@ -112,14 +112,11 @@ test("context lint reports bad refs quotes and size", () => {
     )
   );
 
-  const softLimit = lint(MAP + "x".repeat(16_385));
+  const oversized = lint(MAP + "x".repeat(40_000));
   assert.ok(
-    softLimit.warnings.some((issue) => issue.code === "context-size-warning")
+    oversized.warnings.some((issue) => issue.code === "context-size-warning")
   );
-  assert.equal(softLimit.defects.length, 0);
-
-  const hardLimit = lint(MAP + "x".repeat(32_769));
-  assert.ok(hardLimit.defects.some((issue) => issue.code === "context-size"));
+  assert.equal(oversized.defects.length, 0);
 });
 
 test("context lint checks conventions refs and treats the section as optional", () => {

@@ -887,7 +887,7 @@ test("fix-review-lite withholding: sensitive, outside, session and unlisted cita
       ".env",
       "deploy/service-account.json",
       ".ssh/config",
-      "src/secrets.ts",
+      "src/secrets.yaml",
       "Config/API_TOKEN.txt",
     ];
 
@@ -1023,9 +1023,9 @@ const citationCases = [
   },
   {
     name: "unique sensitive match is withheld",
-    cited: "secrets.ts",
-    files: ["src/secrets.ts"],
-    expected: "- `src/secrets.ts`: sensitive",
+    cited: "secrets.yaml",
+    files: ["src/secrets.yaml"],
+    expected: "- `src/secrets.yaml`: sensitive",
     counts: [0, 0, 1],
   },
   {
@@ -1165,12 +1165,12 @@ test("fix-review-lite consumer search excludes sessions roots and unlisted paths
       await reviewed(f);
       put(f, "skills/writer.ts");
       put(f, ".env");
-      put(f, "src/secrets.ts");
+      put(f, "src/secrets.yaml");
       put(f, "weird secret.txt");
       gitStub(f, [
         "skills/writer.ts",
         ".env",
-        "src/secrets.ts",
+        "src/secrets.yaml",
         "weird secret.txt",
       ]);
       const { exit, text } = await brief(f);
@@ -1179,7 +1179,7 @@ test("fix-review-lite consumer search excludes sessions roots and unlisted paths
       assert.ok(!text.includes("-l -I"), "no names-only fallback");
       assert.ok(text.includes('":(exclude,literal).scratch/dispatch-skills"'));
       assert.ok(text.includes('":(exclude,literal).env"'));
-      assert.ok(text.includes('":(exclude,literal)src/secrets.ts"'));
+      assert.ok(text.includes('":(exclude,literal)src/secrets.yaml"'));
       assert.ok(text.includes('":(exclude,glob)weird?secret.txt"'));
       assert.ok(text.includes("`weird secret.txt`: sensitive"));
     } finally {

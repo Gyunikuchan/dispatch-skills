@@ -39,7 +39,7 @@ Await completion notices: polling, rereading or sleep loops only cost.
 
 Treat replies as claims; verify load-bearing ones at source.
 
-If you cannot launch subagents, do the work yourself, one part at a time, and say so, since no other agent checks it.
+If you cannot launch subagents at all (no such tool), do the work yourself, one part at a time, and say so, since no other agent checks it.
 
 ## Explorer leads
 
@@ -65,7 +65,7 @@ Write no files. Reply inline within 8,192 UTF-8 bytes, because the caller reads 
 
 - the distilled answer
 - the cited sources
-- open items: any unread remainder and unresolved dynamic dispatch
+- open items: what you did not read or settle, and why; unresolved dynamic dispatch
 - only when a Dispatch instruction conflicted, forced a guess or wasted work, at most two lines `Dispatch friction: <rule>; <what happened>; <cost>`, with no user source or absolute path
 - the model and tokens of each explorer you launched, or `unavailable`
 

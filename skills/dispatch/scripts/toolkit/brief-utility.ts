@@ -15,7 +15,7 @@ import {
   RESEARCH_REPLY_LIMIT,
 } from "./brief-shared.ts";
 import { readBriefValues, TEXT } from "./brief-values.ts";
-import { DEFAULT_MAP_BUDGET, MAP_HARD_LIMIT } from "./domain/context.ts";
+import { DEFAULT_MAP_BUDGET } from "./domain/context.ts";
 import type { HandlerContext } from "./handler.ts";
 
 /** Which explorer render a values object selects: `outputPath` selects a map, and a `.spec.context.md` map has no spec to scope against. */
@@ -85,7 +85,6 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
           cliPath: cliPathFor(ctx.deps.skillRoot),
           session: ctx.session,
           mapBudget: DEFAULT_MAP_BUDGET.toLocaleString("en-US"),
-          mapHardLimit: MAP_HARD_LIMIT.toLocaleString("en-US"),
           contextMapTemplate: fs.readFileSync(
             path.join(templatesDir(ctx.deps.skillRoot), "context-map.md"),
             "utf-8"

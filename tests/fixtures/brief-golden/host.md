@@ -14,7 +14,7 @@ Only a child orchestrator takes the parent's tier: set the parent's model and an
 
 Launch each research explorer read-only: a write-capable one can edit unreviewed files.
 
-If the host cannot apply the launch or configured models run out, report a blocker with retained evidence and launch nothing.
+If the host cannot apply the launch or configured models run out, launch no substitute, because the user chose the models and their cost. Do an explorer's or utility worker's work yourself and tell the user what failed; for any other role, report a blocker with retained evidence.
 
 ## Await and continue
 
@@ -29,7 +29,7 @@ Launch fresh on a compact brief for a later stage, late fix, new topic or review
 
 Treat replies as claims; verify load-bearing ones at source.
 
-If you cannot launch subagents, do the work yourself, one part at a time, and say so, since no other agent checks it.
+If you cannot launch subagents at all (no such tool), do the work yourself, one part at a time, and say so, since no other agent checks it.
 
 ## Explorer leads
 
@@ -45,7 +45,7 @@ Keep your temporary files (scripts, data, backups) in `<session>/.state/scratch/
 
 Each role writes only inside its boundary; no role runs Git write commands ([Git boundary](<<skill-root>/references/quality-bar.md#shared>)). You launch:
 
-- Utility worker (Utility): launches nothing; writes assigned paths only; runs no toolkit except `lint run` on an assigned map and the commands an assigned `inspect` scenario names, these only with `--session` on a disposable copy of the session folder, under its own folder name in the assigned copy directory, writing only there and to the assigned output path.
+- Utility worker (Utility): launches nothing; writes assigned paths only; runs only the toolkit commands its brief assigns (e.g., `lint run` on an assigned map), never one that appends to the live session's ledger.
 - Writer (Coding or Utility): writes assigned task paths, or the integration worktree for a review or verification fix.
 - Reviewer or voice (Reasoning): launches nothing and reads directly; writes `replyPath` only.
 - Explorer lead or explorer, map or research (Utility): an explorer lead may launch explorers under its brief rule; each writes its assigned map only, partial maps included, and replies inline (research).
@@ -56,9 +56,7 @@ Each role writes only inside its boundary; no role runs Git write commands ([Git
 
 ### Child orchestrators
 
-A child orchestrator inherits the parent's model and effort. Record parent model and effort from session metadata when exposed, otherwise unreported. Choose a native launch inheriting the main conversation model: a definition with `model: inherit`, or the documented main-conversation default when the definition and applicable overrides leave it in force. Omit invocation model and effort overrides and choose a definition without effort; on the same model Claude Code inherits session effort.
-
-Check launch parameters, definition, environment and host overrides against [documented precedence](https://code.claude.com/docs/en/sub%2Dagents#choose-a-model). Compare parent and child values when both are exposed. If the host cannot apply the settings or reports a mismatch, report the existing launch blocker with evidence. Missing telemetry alone does not block documented inheritance. See [status fields](https://code.claude.com/docs/en/statusline#available-data) and [effort environment](https://code.claude.com/docs/en/env-vars).
+A child orchestrator inherits the parent's model and effort: omit both from the launch, and choose a definition with `model: inherit` or the main-conversation default and no effort of its own, with no environment or host override of either ([precedence](https://code.claude.com/docs/en/sub%2Dagents#choose-a-model)). Compare the parent's and child's values when the host shows both: a mismatch, or settings that the host cannot apply, is a launch blocker; missing telemetry is not. Record the parent's model and effort when session metadata shows them, else `unreported`.
 
 ### Sandbox recovery
 

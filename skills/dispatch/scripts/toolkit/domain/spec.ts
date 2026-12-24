@@ -35,7 +35,7 @@ const SPEC_SEVERITIES = {
   "missing-status": "defect",
   "malformed-id": "warning",
   "colliding-id": "warning",
-  "id-sequence": "warning",
+  "duplicate-id": "warning",
   "missing-acceptance": "warning",
   "duplicate-section": "warning",
   "unfolded-section": "warning",
@@ -51,7 +51,7 @@ const requirementsLint = linter({
   "missing-section": "defect",
   "malformed-id": "defect",
   "colliding-id": "defect",
-  "id-sequence": "defect",
+  "duplicate-id": "defect",
 } as const);
 
 const SPEC_SCHEMA = {
@@ -149,21 +149,13 @@ const lintIds = (
 
   const seen = new Set<number>();
 
-  for (const [index, block] of blocks.entries()) {
+  for (const block of blocks) {
     if (seen.has(block.id)) {
       out.push(
         idDefect(
-          "id-sequence",
+          "duplicate-id",
           block.heading.line,
           `${prefix}-${block.id} appears more than once.`
-        )
-      );
-    } else if (block.id !== index + 1) {
-      out.push(
-        idDefect(
-          "id-sequence",
-          block.heading.line,
-          `${prefix}-${block.id} is out of sequence; expected ${prefix}-${index + 1}.`
         )
       );
     }

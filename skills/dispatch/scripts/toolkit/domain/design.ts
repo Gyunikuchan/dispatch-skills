@@ -35,7 +35,6 @@ const lint = linter({
   "graph-header": "defect",
   "duplicate-id": "defect",
   "missing-increments": "defect",
-  "invalid-id-sequence": "defect",
   "missing-prerequisite": "defect",
   cycle: "defect",
   "unknown-requirement": "defect",
@@ -209,20 +208,6 @@ const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
         "missing-increments",
         null,
         "Increment Dependency Graph requires at least one I<nn> row."
-      )
-    );
-  }
-
-  const sequence = rows
-    .map((row) => Number(row.id.slice(1)))
-    .toSorted((a, b) => a - b);
-
-  if (sequence.some((number, index) => number !== index + 1)) {
-    defects.push(
-      lint(
-        "invalid-id-sequence",
-        null,
-        "Increment IDs must run I01, I02, … without gaps."
       )
     );
   }
