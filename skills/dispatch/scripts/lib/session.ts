@@ -7,8 +7,6 @@ import path from "node:path";
 import { isEexist, nodeErrorCode, samePath, toPosixPath } from "./fs-ext.ts";
 import { sha256 } from "./hash.ts";
 import { isRecord, parseJson } from "./json.ts";
-import { sessionEnv } from "./platform-registry.ts";
-import type { PlatformId } from "./platform-registry.ts";
 import {
   createSessionDb,
   peekSessionDb,
@@ -65,18 +63,6 @@ const SLUG_MAX = 40;
 
 export const FOLDER_NAME = /^\d{8}T\d{4}Z-[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,11}$/u;
-
-/** Shell-safe session ids only: ids ride on argv and the win32 batch launcher. */
-const VALID_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u;
-
-export const validSessionId = (id: string | null | undefined) =>
-  typeof id === "string" && VALID_SESSION_ID.test(id) ? id : null;
-
-/** The host session that the environment names; undefined when it names none or an unsafe id. */
-export const hostSessionId = (
-  host: PlatformId,
-  env: (name: string) => string | undefined
-) => validSessionId(sessionEnv(host).map(env).find(Boolean)) ?? undefined;
 
 const WIN = process.platform === "win32";
 

@@ -1,5 +1,5 @@
 import { hasText } from "../json.ts";
-import { validSessionId } from "../session.ts";
+import { validSessionId } from "../session-id.ts";
 import { readSessionTree } from "./adapters.ts";
 import { boundModels, foldRows, OTHER_KEY } from "./bands.ts";
 import { baseCounters } from "./read.ts";

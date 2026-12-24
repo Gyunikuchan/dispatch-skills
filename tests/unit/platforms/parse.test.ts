@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
-import { validSessionId } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { validSessionId } from "../../../skills/dispatch/scripts/lib/session-id.ts";
 import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
 import { runDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";

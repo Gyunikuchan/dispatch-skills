@@ -3,7 +3,7 @@ import os from "node:os";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { isPlatformId } from "../lib/platform-registry.ts";
 import { hostModel } from "../lib/platform.ts";
-import { hostSessionId } from "../lib/session.ts";
+import { hostSessionId } from "../lib/session-id.ts";
 import type { LaunchScope } from "../lib/usage/dispatch-role.ts";
 import {
   readHostRaw,

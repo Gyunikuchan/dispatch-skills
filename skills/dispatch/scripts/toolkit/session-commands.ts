@@ -13,13 +13,13 @@ import type { PlatformId } from "../lib/platform-registry.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import type { QuotaKey } from "../lib/quota-record.ts";
 import { isQuotaScopeError, quotaStore } from "../lib/quota-store.ts";
+import { hostSessionId } from "../lib/session-id.ts";
 import { statePath } from "../lib/session-paths.ts";
 import {
   canonicalRepositoryRoot,
   CLAIM_WAIT_MS,
   createSession,
   folderName,
-  hostSessionId,
   initSession,
   isManifestError,
   reactivateSession,

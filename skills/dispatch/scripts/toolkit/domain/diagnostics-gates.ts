@@ -1,6 +1,6 @@
 import { isCount, isNonBlank, isRecord } from "../../lib/json.ts";
 import { isIsoDate } from "../../lib/pricing.ts";
-import { validSessionId } from "../../lib/session.ts";
+import { validSessionId } from "../../lib/session-id.ts";
 import { HOST_ROLES, MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
 import { COMPONENTS } from "./components.ts";
 import { opt } from "./defined.ts";

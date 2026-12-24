@@ -4,7 +4,7 @@
 import type { JsonObject } from "../lib/json.ts";
 import { hasText, isRecord } from "../lib/json.ts";
 import { configEnv } from "../lib/platform-registry.ts";
-import { validSessionId } from "../lib/session.ts";
+import { validSessionId } from "../lib/session-id.ts";
 import { agyProfileRoot, normalizeAgyModelEffort } from "../lib/usage/agy.ts";
 import { mapCounters, row } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";
