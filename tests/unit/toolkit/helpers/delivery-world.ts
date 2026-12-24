@@ -34,8 +34,6 @@ import { isCleanup } from "../../../helpers/session-results.ts";
 import { sessionFixture } from "../../../helpers/session-world.ts";
 import { gitModel } from "./git-model.ts";
 
-export const HASH = `sha256:${"a".repeat(64)}`;
-
 const slash = (file: string) => file.replaceAll("\\", "/");
 
 /**
