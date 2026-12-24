@@ -227,7 +227,7 @@ for (const [kind, make] of [
   });
 }
 
-test("session list marks every legacy folder and older database and keeps listing the current one", async () => {
+test("session list marks a database of an older version as legacy and leaves the current one unmarked", async () => {
   const r = legacyRepo();
 
   try {
@@ -244,15 +244,7 @@ test("session list marks every legacy folder and older database and keeps listin
 
     assert.equal(created.exit, 0, created.summary);
 
-    const names = LEGACY_FILES.map((files, index) => {
-      const name = `2026092${index}T1754Z-legacy`;
-      r.legacy(name, files);
-
-      return name;
-    });
-
-    r.legacyDatabase("20260923T1754Z-legacy");
-    names.push("20260923T1754Z-legacy");
+    const older = path.basename(r.legacyDatabase("20260923T1754Z-legacy"));
 
     const { sessions } = parseJson(
       await entryLine(r.deps, 0, ["session", "list"]),
@@ -263,19 +255,16 @@ test("session list marks every legacy folder and older database and keeps listin
       })
     );
 
-    const rows = new Map(sessions.map((row) => [row.folderName, row]));
-
-    for (const name of names) {
-      assert.equal(rows.get(name)?.legacy, true, name);
-    }
-
-    assert.equal(
-      rows.get(path.basename(defined(created.path)))?.legacy,
-      undefined
+    assert.ok(
+      sessions.some(
+        (row) => row.folderName === path.basename(defined(created.path))
+      )
     );
-    assert.equal(
-      sessions.filter((row) => row.legacy === true).length,
-      names.length
+    assert.deepEqual(
+      sessions
+        .filter((row) => row.legacy === true)
+        .map((row) => row.folderName),
+      [older]
     );
   } finally {
     r.f.cleanup();

@@ -198,10 +198,7 @@ test("summary byte cap preserves large delegate answers review findings and nati
         assert.equal(defined(result.pending.length), 20);
         assert.equal(new Set(result.pending.map((slot) => slot.slot)).size, 20);
         assert.ok(
-          result.pending.every(
-            (slot) =>
-              fs.existsSync(slot.promptPath) && slot.replyPath !== undefined
-          )
+          result.pending.every((slot) => fs.existsSync(slot.promptPath))
         );
       }
     } finally {

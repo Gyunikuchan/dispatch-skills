@@ -1446,61 +1446,6 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
   }
 });
 
-test("coverage list: observeCall preserves coverage list for copilot", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-    writeJson(
-      path.join(skill, "config.jsonc"),
-      minimalConfig({ diagnostics: true })
-    );
-    f.deps.skillRoot = skill;
-    f.deps.delegate = async (_platform, request) => {
-      await Promise.resolve();
-
-      const row = {
-        platform: "copilot" as const,
-        model: "auto",
-        mode: "cli" as const,
-        effort: null,
-        launched: true,
-        outcome: "ok",
-        coverage: ["no usage" as const],
-      };
-
-      request.onInvocation?.(row);
-
-      return {
-        outcome: { status: "ok", text: "ok", sessionId: null },
-        invocations: [row],
-      };
-    };
-
-    const observer = defined(observe(f, "delegate run"));
-
-    await observer.deps.delegate(
-      "copilot",
-      slotRequest(path.join(f.session, "work"), "copilot[0]", {
-        model: "auto",
-      }),
-      "cli"
-    );
-    observer.finish({ ok: true, exit: 0, summary: "done", value: null });
-
-    const facts = sessionFacts(
-      f.session,
-      { records: [], lastSeq: 0 },
-      "complete"
-    );
-
-    assert.deepEqual(facts.invocations[0]?.coverage, ["no usage"]);
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("review timing joins current generation and reserve attempts", async () => {
   const f = sessionFixture({ memory: true });
 

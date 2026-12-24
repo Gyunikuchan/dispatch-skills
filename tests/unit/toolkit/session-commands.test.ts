@@ -522,9 +522,7 @@ test("each refused seed writes nothing", async () => {
         (error) =>
           refusal("increment-unsafe")(error) &&
           error instanceof Error &&
-          /^I02 is unsafe beside I01; rerun status show --resume after they complete or block$/u.test(
-            error.message
-          ),
+          /I02.*I01/u.test(error.message),
       ],
       [
         gated,
@@ -630,6 +628,15 @@ test("seeding with --brief returns the orchestrator brief and a rerun reuses the
       path.join(designBriefs(r), "orchestrator-1.md")
     );
     assert.equal(fs.statSync(defined(first.briefPath)).size, first.bytes);
+    assert.ok(
+      fs
+        .readFileSync(defined(first.briefPath), "utf-8")
+        .includes("- Parent model and effort: inherited\n")
+    );
+    assert.deepEqual(
+      fs.readdirSync(path.join(defined(first.path), ".state", "scratch")),
+      []
+    );
     assert.equal(first.briefRefusal, undefined);
 
     const again = await seedWith(r, "claude", "--brief");

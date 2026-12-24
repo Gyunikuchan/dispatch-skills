@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { planOf } from "../../helpers/artifacts.ts";
 import {
+  defined,
   listOf,
   narrow,
   optional,
@@ -65,14 +66,11 @@ test("a check run keeps the full 200 KB output of each check in its log file whi
     // The five criteria name one command, which the plan lists once beside the contract command.
     assert.equal(checks.length, 2);
 
-    for (const check of checks.filter((row) =>
-      row.command.includes("repeat(")
-    )) {
-      assert.ok(
-        fs.statSync(narrow(check.logPath, text)).size >= OUTPUT_BYTES,
-        `${check.command} keeps its whole output`
-      );
-    }
+    const large = defined(
+      checks.find((row) => row.command.includes("repeat("))
+    );
+
+    assert.ok(fs.statSync(defined(large.logPath)).size >= OUTPUT_BYTES);
   } finally {
     s.f.cleanup();
   }

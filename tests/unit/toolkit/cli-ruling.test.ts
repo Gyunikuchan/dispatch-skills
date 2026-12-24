@@ -550,24 +550,6 @@ describe("deviation rulings", () => {
 });
 
 describe("inspection rulings", () => {
-  test("an inspection ruling appends for an inspect criterion of the bound plan", async () => {
-    const { f, bind, ruling } = rulingFixture();
-
-    try {
-      await bind();
-      const result = await ruling("inspection:SC1", "met");
-      assert.equal(result.exit, 0, result.output.summary);
-
-      const stored = foldLedger(f.session).records.findLast(
-        (row) => row.kind === "ruling"
-      );
-
-      assert.equal(defined(stored).data.subject, "inspection:SC1");
-    } finally {
-      f.cleanup();
-    }
-  });
-
   test("an inspection ruling refuses a malformed subject or an outcome other than met", async () => {
     const { f, bind, ruling } = rulingFixture();
 
@@ -805,6 +787,7 @@ describe("inspection rulings", () => {
         foldLedger(f.session).records.findLast((row) => row.kind === "ruling")
       );
 
+      assert.equal(stored.data.subject, "inspection:SC1");
       assert.equal("tree" in stored.data, false);
     } finally {
       f.cleanup();

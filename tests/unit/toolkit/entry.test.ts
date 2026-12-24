@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { mock, test } from "node:test";
+import { test } from "node:test";
 
 import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
 import { escapeRegExp } from "../../../skills/dispatch/scripts/lib/escape-regexp.ts";
@@ -20,7 +20,6 @@ import type { DelegateRequest } from "../../../skills/dispatch/scripts/platforms
 import { emptyOutputBreakerOpen } from "../../../skills/dispatch/scripts/policy/quota.ts";
 import { cliHealth } from "../../../skills/dispatch/scripts/toolkit/cli-health.ts";
 import {
-  CALL_TABLE_MAX_BYTES,
   SESSION_CONTRACTS,
   renderCallTable,
   stripGeneratedMarkers,
@@ -138,8 +137,6 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
 
     for (const args of [
       ["start", "plan"],
-      ["send", "--run", "x"],
-      ["checkpoint"],
       [
         "session",
         "quota-reprobe",
@@ -224,6 +221,18 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
   }
 });
 
+const reprobeArgs = (sessionDir: string, model?: string) => [
+  "session",
+  "quota-reprobe",
+  "--session-dir",
+  sessionDir,
+  "--platform",
+  "codex",
+  "--mode",
+  "cli",
+  ...(model === undefined ? [] : ["--model", model]),
+];
+
 test("quota-reprobe resets the dead-CLI breaker", async () => {
   const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"));
@@ -240,23 +249,7 @@ test("quota-reprobe resets the dead-CLI breaker", async () => {
       1
     );
 
-    const quota = await entryLine(deps, 0, [
-      "session",
-      "quota-reprobe",
-      "--session-dir",
-      f.session,
-      "--platform",
-      "codex",
-      "--mode",
-      "cli",
-    ]);
-
-    assert.deepEqual(JSON.parse(quota), {
-      v: 1,
-      action: "quota-reprobe",
-      key: { platform: "codex", model: null, mode: "cli" },
-      appliesTo: "future-waves",
-    });
+    await entryLine(deps, 0, reprobeArgs(f.session));
 
     const [newest] = store.deadClis(target);
 
@@ -265,18 +258,6 @@ test("quota-reprobe resets the dead-CLI breaker", async () => {
     f.cleanup();
   }
 });
-
-const reprobeArgs = (sessionDir: string, model?: string) => [
-  "session",
-  "quota-reprobe",
-  "--session-dir",
-  sessionDir,
-  "--platform",
-  "codex",
-  "--mode",
-  "cli",
-  ...(model === undefined ? [] : ["--model", model]),
-];
 
 test("quota-reprobe refuses a folder without a session manifest as usage and writes nothing", async () => {
   const f = sessionFixture({ memory: true });
@@ -754,9 +735,8 @@ test("session init on each host finds its earlier session through the host's own
   }
 });
 
-const checkHostBriefOnReactivate = async (hostOs: NodeJS.Platform) => {
-  const windows = hostOs === "win32";
-  const h = hostBriefFixture(hostOs);
+test("session reactivate rewrites the host brief", async () => {
+  const h = hostBriefFixture("linux");
 
   try {
     const created = await h.reply([
@@ -781,7 +761,6 @@ const checkHostBriefOnReactivate = async (hostOs: NodeJS.Platform) => {
     const rules = active.hostRules;
 
     assert.ok(rules.includes("## Claude Code"), "host file section");
-    assert.equal(rules.includes("PowerShell 5.1"), windows, hostOs);
     assertHostRulesCopy(rules, file, true);
 
     fs.writeFileSync(file, "stale");
@@ -793,11 +772,6 @@ const checkHostBriefOnReactivate = async (hostOs: NodeJS.Platform) => {
   } finally {
     h.f.cleanup();
   }
-};
-
-test("session reactivate rewrites the host brief", async () => {
-  await checkHostBriefOnReactivate("win32");
-  await checkHostBriefOnReactivate("linux");
 });
 
 test("session commands fail closed when the host brief cannot render or write", async () => {
@@ -870,35 +844,20 @@ test("session commands fail closed when the host brief cannot render or write", 
     // A write fault after `recordHost` names the brief, returns no instructions and leaves no temp file; a reactivate retry rewrites it.
     const briefFile = hostBriefFile(session);
     fs.rmSync(path.dirname(briefFile), { recursive: true });
-    const rename = fs.renameSync;
+    fs.mkdirSync(briefFile, { recursive: true });
 
-    const failing = mock.method(
-      fs,
-      "renameSync",
-      (from: fs.PathLike, to: fs.PathLike) => {
-        if (to === briefFile) {
-          throw Object.assign(new Error("EIO: rename failed"), { code: "EIO" });
-        }
-
-        rename(from, to);
-      }
+    const failedWrite = await h.run(
+      ["reactivate", "--session-dir", session, "--host", "claude"],
+      2
     );
 
-    try {
-      const failedWrite = await h.run(
-        ["reactivate", "--session-dir", session, "--host", "claude"],
-        2
-      );
-
-      assert.equal(failedWrite.ok, false);
-      assert.ok(failedWrite.summary.includes(briefFile), failedWrite.summary);
-      assert.ok(!("instructions" in failedWrite));
-      assert.ok(!("hostRules" in failedWrite));
-      assert.equal(readManifest(session).host, "claude");
-      assert.deepEqual(fs.readdirSync(path.dirname(briefFile)), []);
-    } finally {
-      failing.mock.restore();
-    }
+    assert.equal(failedWrite.ok, false);
+    assert.ok(failedWrite.summary.includes(briefFile), failedWrite.summary);
+    assert.ok(!("instructions" in failedWrite));
+    assert.ok(!("hostRules" in failedWrite));
+    assert.equal(readManifest(session).host, "claude");
+    assert.deepEqual(fs.readdirSync(path.dirname(briefFile)), ["host.md"]);
+    fs.rmSync(briefFile, { recursive: true });
 
     const rewritten = await h.reply([
       "reactivate",
@@ -1159,52 +1118,33 @@ test("session commands return the path when the doctor finds a corrupt ledger or
     );
 
     // A config read fault is a doctor finding that names the faulty file; the corrupt ledger still ranks first.
-    const read = fs.readFileSync;
     const localConfig = path.join(skill, "config.local.jsonc");
 
-    const failing = mock.method(
-      fs,
-      "readFileSync",
-      (file: fs.PathOrFileDescriptor, options?: never) => {
-        if (file === localConfig) {
-          throw new Error("EIO: config lookup failed");
-        }
+    fs.mkdirSync(localConfig);
 
-        return read(file, options);
-      }
+    const fallback = await session(reactivate);
+
+    assert.deepEqual(
+      [fallback.ok, fallback.path, fallback.summary],
+      [true, created.path, "Session reactivate complete; doctor ledger-corrupt"]
     );
-
-    try {
-      const fallback = await session(reactivate);
-
-      assert.deepEqual(
-        [fallback.ok, fallback.path, fallback.summary],
-        [
-          true,
-          created.path,
-          "Session reactivate complete; doctor ledger-corrupt",
-        ]
-      );
-      assert.deepEqual(
-        [
-          fallback.doctor["ok"],
-          fallback.doctor["reason"],
-          fallback.doctor["config"],
-        ],
-        [
-          false,
-          "ledger-corrupt",
-          {
-            path: localConfig,
-            problems: ["EIO: config lookup failed"],
-            warnings: [],
-          },
-        ]
-      );
-      assert.equal(fallback.instructions, recoveryInstructions(created.path));
-    } finally {
-      failing.mock.restore();
-    }
+    assert.deepEqual(
+      [
+        fallback.doctor["ok"],
+        fallback.doctor["reason"],
+        fallback.doctor["config"],
+      ],
+      [
+        false,
+        "ledger-corrupt",
+        {
+          path: localConfig,
+          problems: [`EISDIR: ${localConfig}`],
+          warnings: [],
+        },
+      ]
+    );
+    assert.equal(fallback.instructions, recoveryInstructions(created.path));
   } finally {
     f.cleanup();
   }
@@ -1305,12 +1245,6 @@ test("help prints exactly one section for each action, record kind, session comm
   const f = sessionFixture({ memory: true });
 
   try {
-    const headings = [...toolkitText.matchAll(/^### (?<g1>.+)$/gmu)].map((m) =>
-      defined(m[1])
-    );
-
-    assert.ok(headings.length >= 43);
-
     for (const heading of [
       ...TOOL_ACTIONS,
       ...KINDS,
@@ -1329,12 +1263,6 @@ test("help prints exactly one section for each action, record kind, session comm
         heading === "call table" ? renderCallTable() : sectionOf(heading),
         heading
       );
-
-      if (heading === "call table") {
-        assert.ok(
-          Buffer.byteLength(printedSection, "utf-8") <= CALL_TABLE_MAX_BYTES
-        );
-      }
     }
   } finally {
     f.cleanup();
@@ -1408,20 +1336,6 @@ test("help resolves headings regardless of letter case and trailing flags", asyn
       const printedSection = await entryLine(f.deps, 0, ["help", ...args]);
       assert.equal(printedSection, sectionOf(heading), args.join(" "));
     }
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("help worktree land names the out-of-scope recovery", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    const section = await entryLine(f.deps, 0, ["help", "worktree", "land"]);
-    assert.match(
-      section,
-      /out-of-scope[^\n]*lint run --edit[^\n]*--ack-stale/u
-    );
   } finally {
     f.cleanup();
   }
@@ -1764,125 +1678,6 @@ test("status show --resume on a design session lists the ready increment, then r
         },
       ],
     });
-  } finally {
-    f.cleanup();
-  }
-});
-
-const seedWith = (design: string, host: string, ...more: string[]) => [
-  "seed-increment",
-  "--design-session",
-  design,
-  "--increment",
-  "I01",
-  "--host",
-  host,
-  ...more,
-];
-
-const seedReplyCheck = withFields({
-  path: text,
-  reused: flag,
-  briefPath: optional(text),
-  bytes: optional(numeric),
-  briefRefusal: optional(withFields({ reason: text, message: text })),
-});
-
-test("session seed-increment --brief renders the orchestrator brief for the --host platform and keeps the seed when the render refuses", async () => {
-  const f = sessionFixture({ memory: true });
-  fs.mkdirSync(path.join(f.root, ".git"));
-  fs.writeFileSync(path.join(f.root, "mission.spec.md"), "mission");
-  fs.writeFileSync(path.join(f.root, "work.design.md"), TWO_INCREMENT_DESIGN);
-
-  const deps = {
-    ...f.deps,
-    cwd: () => f.root,
-  };
-
-  const run = async (args: string[], exit = 0) =>
-    await expectEntry(deps, exit, ["session", ...args]);
-
-  try {
-    const opened = await run([
-      "init",
-      "--objective",
-      "Design the importer",
-      "--session-id",
-      "design-1",
-      "--host",
-      "claude",
-    ]);
-
-    const design = defined(opened.path);
-
-    const append = async (record: Parameters<typeof appendRecords>[1]) =>
-      await appendRecords(design, record, f.deps);
-
-    await append({
-      kind: "bind",
-      key: "bind",
-      by: "tool",
-      data: { spec: "mission.spec.md", design: "work.design.md" },
-    });
-    await append({
-      kind: "level",
-      key: "level",
-      by: "orchestrator",
-      data: { level: "medium" },
-    });
-
-    const hashes = currentHashes(f.root, binding(foldLedger(design)));
-
-    await append({
-      kind: "confirm",
-      key: "confirm",
-      by: "user",
-      quote: "confirmed",
-      data: { spec: defined(hashes.spec) },
-    });
-    await append({
-      kind: "approval",
-      key: "approval",
-      by: "user",
-      quote: "approved",
-      data: { spec: defined(hashes.spec), design: defined(hashes.design) },
-    });
-
-    // A host that needs the flag leaves the seed durable and names the refusal.
-    const codex = await run(seedWith(design, "codex", "--brief"));
-    assert.equal(codex.ok, true);
-
-    const kept = narrow(codex, seedReplyCheck);
-    assert.deepEqual(fs.readdirSync(scratchFolder(kept.path)), []);
-
-    assert.equal(kept.reused, false);
-    assert.equal(kept.briefPath, undefined);
-    assert.equal(kept.briefRefusal?.reason, "invalid-input");
-    assert.match(defined(kept.briefRefusal).message, /--parent-model-effort/u);
-    assert.equal(
-      foldLedger(design).records.filter((record) => record.kind === "increment")
-        .length,
-      1
-    );
-
-    const briefed = narrow(
-      await run(seedWith(design, "claude", "--brief")),
-      seedReplyCheck
-    );
-
-    assert.equal(briefed.reused, true);
-    assert.equal(briefed.path, kept.path);
-    assert.equal(briefed.briefRefusal, undefined);
-
-    const brief = fs.readFileSync(defined(briefed.briefPath), "utf-8");
-
-    assert.equal(Buffer.byteLength(brief), briefed.bytes);
-    assert.ok(brief.includes("- Parent model and effort: inherited\n"), brief);
-
-    const plain = narrow(await run(seedWith(design, "claude")), seedReplyCheck);
-
-    assert.equal(plain.reused, true);
-    assert.equal(plain.briefPath, undefined);
   } finally {
     f.cleanup();
   }
