@@ -1104,28 +1104,17 @@ test("spec snapshot: round directory holds the captured spec text for a plan rou
   }
 });
 
-test("spec snapshot: a failed snapshot write does not refuse the round", async (t) => {
+test("spec snapshot: a failed snapshot write does not refuse the round", async () => {
   const f = await fixture();
-  const write = fs.writeFileSync;
-
-  const snapshotWrite = t.mock.method(
-    fs,
-    "writeFileSync",
-    (...args: Parameters<typeof write>) => {
-      if (String(args[0]).includes("spec.snapshot.md")) {
-        throw new Error("EPERM: simulated snapshot failure");
-      }
-
-      write(...args);
-    }
-  );
+  const obstacle = path.join(f.directory, "round-1", "spec.snapshot.md");
 
   try {
+    // A directory in place of the file makes the write fail.
+    fs.mkdirSync(obstacle, { recursive: true });
     const result = await f.call();
-    assert.equal(result.exit, 0);
-    assert.equal(readRound(f, 1).round, 1);
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
+    assert.ok(fs.statSync(obstacle).isDirectory());
   } finally {
-    snapshotWrite.mock.restore();
     f.cleanup();
   }
 });

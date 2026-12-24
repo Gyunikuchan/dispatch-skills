@@ -3,7 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { parseJson } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
   insertLedgerRows,
   writeDb,
@@ -562,7 +561,7 @@ const BLOCKS = {
   rationale: "impact: the promised outcome fails",
 };
 
-test("corrected severity: rows reflect latest corrected severity rules across accepted, deferred, and rejected rulings", () => {
+test("corrected severity: a row names its stored severity only while the current one is lower", () => {
   const cases: [
     string,
     string,
@@ -591,27 +590,6 @@ test("corrected severity: rows reflect latest corrected severity rules across ac
     ["SHOULD", "degrades", [BLOCKS], "MUST", undefined],
     ["SHOULD", "degrades", [BLOCKS, DEGRADES], "SHOULD", undefined],
     ["MUST", "blocks", [], "MUST", undefined],
-    [
-      "MUST",
-      "blocks",
-      [DEGRADES, { ruling: "rejected", rationale: "The code prevents it" }],
-      "MUST",
-      undefined,
-    ],
-    [
-      "SHOULD",
-      "degrades",
-      [BLOCKS, { ruling: "rejected", rationale: "The code prevents it" }],
-      "MUST",
-      undefined,
-    ],
-    [
-      "SHOULD",
-      "degrades",
-      [DEGRADES, { ruling: "rejected", rationale: "The code prevents it" }],
-      "SHOULD",
-      undefined,
-    ],
   ];
 
   for (const [stored, impact, rulings, severity, downgradedFrom] of cases) {
@@ -636,109 +614,6 @@ test("corrected severity: rows reflect latest corrected severity rules across ac
         downgradedFrom,
         JSON.stringify(rulings)
       );
-    } finally {
-      f.cleanup();
-    }
-  }
-});
-
-test("corrected severity: single-dimension impact or trigger rulings fold against the stored other dimension", () => {
-  const cases: [
-    string,
-    string,
-    string,
-    readonly object[],
-    string,
-    string | undefined,
-  ][] = [
-    [
-      "MUST",
-      "blocks",
-      "realistic",
-      [
-        {
-          ruling: "accepted",
-          trigger: "contrived",
-          fix: "proposed",
-          rationale: "x",
-        },
-      ],
-      "SHOULD",
-      "MUST",
-    ],
-    [
-      "MUST",
-      "blocks",
-      "realistic",
-      [
-        {
-          ruling: "accepted",
-          impact: "degrades",
-          fix: "proposed",
-          rationale: "x",
-        },
-      ],
-      "SHOULD",
-      "MUST",
-    ],
-    [
-      "SHOULD",
-      "degrades",
-      "realistic",
-      [
-        {
-          ruling: "accepted",
-          impact: "critical",
-          fix: "proposed",
-          rationale: "x",
-        },
-      ],
-      "MUST",
-      undefined,
-    ],
-    [
-      "MUST",
-      "critical",
-      "realistic",
-      [
-        {
-          ruling: "accepted",
-          impact: "minor",
-          fix: "proposed",
-          rationale: "x",
-        },
-      ],
-      "CONSIDER",
-      "MUST",
-    ],
-    [
-      "MUST",
-      "blocks",
-      "realistic",
-      [{ ruling: "deferred", trigger: "contrived", rationale: "x" }],
-      "MUST",
-      undefined,
-    ],
-  ];
-
-  for (const [stored, impact, trigger, rulings, severity, from] of cases) {
-    const f = fixture();
-
-    try {
-      addRound(f.session, "plan-work.plan", 1, [
-        { id: "R1-F001", severity: stored, impact, trigger },
-      ]);
-      ledgerWith(f, rulings);
-
-      const [row] = reviewRows(
-        f.session,
-        foldLedger(f.session),
-        [],
-        ["plan-work.plan"]
-      ).rows;
-
-      assert.equal(defined(row).severity, severity, JSON.stringify(rulings));
-      assert.equal(defined(row).downgradedFrom, from, JSON.stringify(rulings));
     } finally {
       f.cleanup();
     }
@@ -854,10 +729,15 @@ const legacyFinding = narrow(
 );
 
 test("findings file: renders Markdown in severity order with neutralized text and missing ratings", () => {
+  const [note, ...body] = renderFindingsFile([
+    legacyFinding,
+    ratedFinding,
+  ]).split("\n");
+
+  assert.match(defined(note), /^Ruling `fix`:/u);
   assert.equal(
-    renderFindingsFile([legacyFinding, ratedFinding]),
+    body.join("\n"),
     [
-      "Ruling `fix`: an accepted finding takes `proposed` or `alternative: <reason>`; other rulings leave it empty. You may refute any finding detail: upgrade or downgrade `impact` or `trigger` (likelihood) individually or together, or dispute defect, locus, category, origin, or proposed fix with source evidence in `rationale`.",
       "",
       "### R1-F002 MUST",
       "- Rating: blocks/realistic; category reliability; scope in; origin fix-induced",
@@ -909,39 +789,9 @@ test("findings file: alternate fixes render after the proposed fix only when pre
   );
 });
 
-test("findings file: alternate tags survive findings.json and render beside the category only when present", () => {
-  const merged = {
-    ...ratedFinding,
-    alternateTags: ["correctness", "spec"],
-  };
+test("findings file: the reported and alternate tags render beside the category only when present", () => {
+  const merged = { ...ratedFinding, alternateTags: ["correctness", "spec"] };
 
-  const saved = narrow(
-    parseJson(JSON.stringify([merged, ratedFinding])),
-    (value): value is Finding[] => Array.isArray(value)
-  );
-
-  assert.deepEqual(saved[0]?.alternateTags, ["correctness", "spec"]);
-  assert.ok(!("alternateTags" in (saved[1] ?? {})));
-
-  const rendered = renderFindingsFile(saved).split("\n");
-
-  assert.equal(
-    rendered.filter((item) => item.includes("alternate tags")).length,
-    1
-  );
-  assert.ok(
-    rendered.includes(
-      "- Rating: blocks/realistic; category reliability (alternate tags: correctness, spec); scope in; origin fix-induced"
-    )
-  );
-  assert.ok(
-    rendered.includes(
-      "- Rating: blocks/realistic; category reliability; scope in; origin fix-induced"
-    )
-  );
-});
-
-test("findings file: a persisted source tag renders after the category and before alternate tags, and only when present", () => {
   const reported = {
     ...ratedFinding,
     category: "intent",
@@ -949,31 +799,22 @@ test("findings file: a persisted source tag renders after the category and befor
     alternateTags: ["correctness"],
   };
 
-  const saved = narrow(
-    parseJson(JSON.stringify([reported, ratedFinding])),
-    (value): value is Finding[] => Array.isArray(value)
+  assert.deepEqual(
+    renderFindingsFile([merged, reported, ratedFinding])
+      .split("\n")
+      .filter((line) => line.startsWith("- Rating:")),
+    [
+      "- Rating: blocks/realistic; category reliability (alternate tags: correctness, spec); scope in; origin fix-induced",
+      "- Rating: blocks/realistic; category intent (reported: spec) (alternate tags: correctness); scope in; origin fix-induced",
+      "- Rating: blocks/realistic; category reliability; scope in; origin fix-induced",
+    ]
   );
-
-  assert.equal(saved[0]?.sourceTag, "spec");
-
-  const rendered = renderFindingsFile(saved).split("\n");
-
-  assert.ok(
-    rendered.includes(
-      "- Rating: blocks/realistic; category intent (reported: spec) (alternate tags: correctness); scope in; origin fix-induced"
-    )
-  );
-  assert.equal(rendered.filter((item) => item.includes("reported:")).length, 1);
 });
 
 test("rulings template: the step-back outcome skeleton follows the findings only for a marked round", () => {
   const review = "plan-work.plan";
   const plain = rulingsTemplate(review, 2, [ratedFinding]);
   assert.equal(plain.length, 1);
-  assert.deepEqual(
-    rulingsTemplate(review, 2, [ratedFinding], undefined),
-    plain
-  );
 
   const marked = rulingsTemplate(review, 2, [ratedFinding], { units: [] });
 

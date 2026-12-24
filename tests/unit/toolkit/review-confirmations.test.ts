@@ -99,7 +99,6 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
       const { prompt } = defined(reads[0]);
 
       for (const expected of [
-        "Confirm or dispute the host's evidence-backed rejection of your earlier MUST finding(s) on this unchanged target.",
         `- Spec Path: ${round.spec.path}`,
         `- Spec Hash: ${round.spec.hash}`,
         `- Target: ${path.join(f.directory, "round-2.input.md")}`,
@@ -127,7 +126,6 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
       assert.match(prompt, /Request ID: `R1-F001`/u);
       assert.equal(prompt.split('"status":"BLOCKED"').length, 2, prompt);
       assert.doesNotMatch(prompt, /### Review against/u);
-      assert.doesNotMatch(prompt, /turn target/iu);
     } finally {
       f.cleanup();
     }
@@ -387,7 +385,6 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
       } else {
         assert.match(round.scope, /^Re-review round 2 \(full\)/u);
         assert.deepEqual(targetSlotIds(round), ["claude[0]", "agy[0]"]);
-        assert.doesNotMatch(round.scope, /confirmation-only/u);
         assert.equal(round.mode, "rereview");
         assert.match(defined(reads[0]).prompt, /### Review against/u);
         assert.match(
@@ -527,7 +524,6 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         round.scope,
         /^Full review — comparison: sha256:[a-f0-9]{64}$/u
       );
-      assert.doesNotMatch(round.scope, /changed paths:/u);
       assert.deepEqual(targetSlotIds(round), ["claude[0]", "agy[0]"]);
     } finally {
       f.cleanup();

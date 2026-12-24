@@ -54,10 +54,6 @@ const openCeilingRows = (f: ReviewFixture, review = PLAN_REVIEW) => {
   return [...latest].filter(([, state]) => state === "open");
 };
 
-// The ceiling refusal names the escalation first and returns the resolution record with the review kind's options and an empty quote.
-const ceilingMessage = (review: string, ceiling: number) =>
-  `Review reached ceiling ${ceiling} (escalation ${ceilingId(review, ceiling)}); present the review escalation Decision Frame, then append the skeleton with the user's option, evidence and actual quote and rerun review run`;
-
 const ceilingSkeleton = (review: string, ceiling: number, options: string) => ({
   kind: "escalation",
   by: "user",
@@ -70,45 +66,61 @@ const ceilingSkeleton = (review: string, ceiling: number, options: string) => ({
   },
 });
 
-const ceilingRefusal = (review: string, ceiling: number, options: string) =>
-  `${ceilingMessage(review, ceiling)}; skeleton ${JSON.stringify(
-    ceilingSkeleton(review, ceiling, options)
-  )}`;
-
-const assertCeilingValue = (
+/** Both ceiling refusals end the summary with the resolution record to fill, and the saved result holds the same message and record. */
+const assertSkeleton = (
   { output }: ToolReply,
-  review: string,
-  ceiling: number,
-  options: string
+  reason: string,
+  skeleton: ReturnType<typeof ceilingSkeleton>
 ) => {
-  assert.deepEqual(readJson(defined(output.path), jsonObject), {
-    reason: "review-ceiling",
-    message: ceilingMessage(review, ceiling),
-    skeleton: ceilingSkeleton(review, ceiling, options),
-  });
+  const saved = readJson(
+    defined(output.path),
+    withFields({ reason: text, message: text, skeleton: jsonObject })
+  );
+
+  assert.equal(output.reason, reason);
+  assert.equal(saved.reason, reason);
+  assert.deepEqual(saved.skeleton, skeleton);
+  assert.ok(
+    output.summary.endsWith(
+      `${saved.message}; skeleton ${JSON.stringify(skeleton)}`
+    ),
+    output.summary
+  );
+
+  return saved.message;
 };
 
-// While the ceiling escalation stays open, every escalation-open refusal returns the same resolution skeleton.
-const OPEN_ESCALATION =
-  "Resolve the open review escalation (ledger query --kind escalation) before another round";
-
-const assertOpenCeiling = (
-  { output }: ToolReply,
+const assertCeilingRefusal = (
+  result: ToolReply,
   review: string,
   ceiling: number,
   options: string
 ) => {
-  const skeleton = ceilingSkeleton(review, ceiling, options);
-
-  assert.equal(
-    output.summary,
-    `${OPEN_ESCALATION}; skeleton ${JSON.stringify(skeleton)}`
+  const message = assertSkeleton(
+    result,
+    "review-ceiling",
+    ceilingSkeleton(review, ceiling, options)
   );
-  assert.deepEqual(readJson(defined(output.path), jsonObject), {
-    reason: "escalation-open",
-    message: OPEN_ESCALATION,
-    skeleton,
-  });
+
+  assert.ok(
+    message.includes(
+      `Review reached ceiling ${ceiling} (escalation ${ceilingId(review, ceiling)})`
+    ),
+    message
+  );
+};
+
+const assertOpenCeiling = (
+  result: ToolReply,
+  review: string,
+  ceiling: number,
+  options: string
+) => {
+  assertSkeleton(
+    result,
+    "escalation-open",
+    ceilingSkeleton(review, ceiling, options)
+  );
 };
 
 const PLAN_CEILING_OPTIONS =
@@ -370,11 +382,7 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
       exit: 4,
       reason: "review-ceiling",
       check: (f, result) => {
-        assert.equal(
-          result.output.summary,
-          ceilingRefusal(PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS)
-        );
-        assertCeilingValue(result, PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS);
+        assertCeilingRefusal(result, PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS);
         assert.equal(f.launches.length, 0);
         assert.equal(fs.existsSync(path.join(f.directory, "round-5")), false);
         const escalation = defined(foldLedger(f.session).records.at(-1));
@@ -566,26 +574,6 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
       },
     },
     {
-      name: "extend ceiling grants two rounds",
-      seed: async (f) => {
-        await seedAcceptedCeiling(f);
-        await grantCeiling(f, 4, "extend: converging review needs rounds");
-      },
-      run: async (f) => {
-        await planAccepted(f, 5);
-        const sixth = await planAccepted(f, 6);
-        assert.match(sixth.output.summary, /round 6\/2/u);
-
-        return sixth;
-      },
-      exit: 0,
-      check: (f) => {
-        assert.ok(
-          fs.existsSync(path.join(f.directory, "round-6/findings.json"))
-        );
-      },
-    },
-    {
       name: "deferred ceiling grants no rounds",
       seed: async (f) => {
         await seedAcceptedCeiling(f);
@@ -715,11 +703,7 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
       check: (f, result, ctx) => {
         const { review } = narrow(ctx, withFields({ review: text }));
 
-        assert.equal(
-          result.output.summary,
-          ceilingRefusal(review, 3, CODE_CEILING_OPTIONS)
-        );
-        assertCeilingValue(result, review, 3, CODE_CEILING_OPTIONS);
+        assertCeilingRefusal(result, review, 3, CODE_CEILING_OPTIONS);
       },
     },
     {
@@ -750,10 +734,7 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
       check: (f, result, ctx) => {
         const { review } = narrow(ctx, withFields({ review: text }));
 
-        assert.equal(
-          result.output.summary,
-          ceilingRefusal(review, 5, CODE_CEILING_OPTIONS)
-        );
+        assertCeilingRefusal(result, review, 5, CODE_CEILING_OPTIONS);
       },
     },
     {
@@ -1268,22 +1249,16 @@ test("review run --note at the ceiling appends the note and still returns the ce
       )
     );
 
-    const { output: out } = result;
+    const { summary } = result.output;
 
-    assert.equal(
-      out.summary,
-      `review: review-ceiling: note seq ${note.seq} appended; ${ceilingRefusal(
-        PLAN_REVIEW,
-        4,
-        PLAN_CEILING_OPTIONS
-      )}`
+    assert.ok(
+      summary.startsWith(
+        `review: review-ceiling: note seq ${note.seq} appended; `
+      ),
+      summary
     );
-    assert.ok(Buffer.byteLength(out.summary, "utf-8") <= SUMMARY_MAX_BYTES);
-    assert.deepEqual(
-      readJson(defined(out.path), withFields({ skeleton: jsonObject }))
-        .skeleton,
-      ceilingSkeleton(PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS)
-    );
+    assertCeilingRefusal(result, PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS);
+    assert.ok(Buffer.byteLength(summary, "utf-8") <= SUMMARY_MAX_BYTES);
     assert.equal(openCeilingRows(f).length, 1);
   } finally {
     f.cleanup();

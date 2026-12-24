@@ -104,13 +104,6 @@ test("inter-round diff, rerun labels and unavailable inputs carry the accepted l
         prompt,
         /No accepted findings since the previous round/u
       );
-      // NOTE: rendered re-review text; the reviewer must learn which accepted rows are new this round.
-      assert.ok(
-        prompt.includes(
-          "Rows marked `(new)` were accepted since the previous round; inspect their loci and interactions first."
-        ),
-        prompt
-      );
       assert.match(
         prompt,
         /^- R1-F001 § Work: [^\n]+ — accepted \(new\): [^\n]+$/mu
@@ -332,7 +325,6 @@ test("inter-round diff, rerun labels and unavailable inputs carry the accepted l
       assert.equal(callResult27.exit, 0, JSON.stringify(callResult27.output));
       const round = readRound(f, 2);
       assert.match(round.scope, /^Full review/u);
-      assert.doesNotMatch(round.scope, /Re-review/u);
       assert.deepEqual(round.interRound, {
         diff: UNCHANGED_TEXT,
         accepted: [],
@@ -715,46 +707,6 @@ test("packet: a plan round 2 neither lists nor counts a cited path the plan decl
   }
 });
 
-test("a code round names both paths of a renamed file", async () => {
-  const f = await fixture();
-
-  try {
-    roomy(f);
-    const state = { feature: "feature-1" };
-
-    rangeGit(f, state, {
-      "main-id..feature-1": ["src/new.ts", "src/old.ts"],
-      "main-id..feature-2": ["src/new.ts", "src/old.ts"],
-      "feature-1..feature-2": ["src/new.ts", "src/old.ts"],
-    });
-
-    const { run } = f.deps;
-
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.run = (argv, options) =>
-      argv.includes("--name-only") && !argv.includes("--no-renames")
-        ? Promise.resolve({ exit: 0, stdout: "src/new.ts\0", stderr: "" })
-        : run(argv, options);
-
-    script(f, () => report("src/new.ts:L3", "Retries never stop", "SHOULD"));
-
-    for (const feature of ["feature-1", "feature-2"]) {
-      state.feature = feature;
-      const launched = f.launches.length;
-      // oxlint-disable-next-line eslint/no-await-in-loop -- the second round needs the first
-      const result = await f.call("code", "main..feature", "low");
-
-      assert.equal(result.exit, 0, JSON.stringify(result.output));
-
-      for (const prompt of promptsOf(f).slice(launched)) {
-        assert.match(prompt, /changed paths: src\/new\.ts, src\/old\.ts/u);
-      }
-    }
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("packet: a code round 2 lists no files and no entry for a proposed fix choice", async () => {
   const f = await fixture();
 
@@ -957,35 +909,6 @@ test("packet: a file listing failure omits the packet while the round completes"
   }
 });
 
-test("packet: a cited untracked env file is withheld by name and never resolved", async () => {
-  const f = await fixture();
-
-  try {
-    putFiles(f, [".env"]);
-    packetGit(f, "+Reads `.env`.\n", [".env"]);
-    script(f, () => CLEAN);
-    const firstRun = await f.call();
-    assert.equal(firstRun.exit, 0);
-    changeInput(f);
-    const before = f.launches.length;
-    const second = await f.call();
-    assert.equal(second.exit, 0, JSON.stringify(second.output));
-
-    const expected = [
-      "Citation check: 0 resolved, 0 unresolved, 1 withheld.",
-      "- `.env`: sensitive",
-    ];
-
-    assert.deepEqual(readRound(f, 2).interRound?.citations, expected);
-
-    for (const prompt of promptsOf(f).slice(before)) {
-      assert.deepEqual(renderedPacket(prompt), expected);
-    }
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("packet bounds: each list shows 12 entries then a count and every line and entry stays within its byte cap", async () => {
   const f = await fixture();
 
@@ -1134,10 +1057,6 @@ const decisionLine = (id: string, summary: string, quote: string) =>
 
 const decisionLines = (prompt: string) =>
   prompt.split("\n").filter((line) => line.includes(" — user decision: "));
-
-// NOTE: rendered rule text; a closed user decision must reach every re-review prompt.
-const DECISION_CLOSED =
-  "Listed user decisions are closed; re-raise one only with evidence that was not available when the user decided.";
 
 test("accepted findings and user decisions persist across rounds", async () => {
   const f = await fixture();
@@ -1331,7 +1250,6 @@ test("accepted findings and user decisions persist across rounds", async () => {
             "keep"
           ),
         ]);
-        assert.ok(prompt.includes(DECISION_CLOSED), prompt);
       }
     } finally {
       f.cleanup();

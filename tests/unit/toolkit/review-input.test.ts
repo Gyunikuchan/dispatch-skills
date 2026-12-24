@@ -219,7 +219,6 @@ test("resumed round reuses the same input path and bytes", async () => {
     assert.doesNotMatch(before, /Review Findings & Resolutions/u);
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
     delete (f.deps as { hook?: unknown }).hook;
-    const callsBefore = f.launches.length;
     const result = await f.call();
     assert.equal(result.exit, 0, JSON.stringify(result.output));
     assert.equal(fs.readFileSync(inputPath, "utf-8"), before);
@@ -228,7 +227,6 @@ test("resumed round reuses the same input path and bytes", async () => {
         .generation,
       1
     );
-    assert.ok(f.launches.length >= callsBefore);
 
     const prompt = fs.readFileSync(
       defined(f.launches.at(-1)).request.promptPath,

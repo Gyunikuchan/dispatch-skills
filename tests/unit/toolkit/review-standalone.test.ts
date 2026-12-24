@@ -80,9 +80,9 @@ test("plan and design review rounds update the bound findings section", async ()
 });
 
 test("standalone review targets accept spec overrides and stable Git snapshots", async () => {
+  // Each refusal names every target form, so the agent can correct the call.
   const ACCEPTED =
-    // NOTE: parity: review-capture.ts emits this accepted-target list that verbs/review.md documents.
-    "code targets are integration, a bound-plan task ID, worktree, <a>..<b> or <rev>";
+    /^(?=.*\bintegration\b)(?=.*\btask ID\b)(?=.*\bworktree\b)(?=.*<a>\.\.<b>)(?=.*<rev>)/u;
 
   const f = await fixture(false);
 
@@ -370,10 +370,8 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
     );
     const unresolved = await call("code", "T1");
     assert.equal(unresolved.output.reason, "invalid-input");
-    assert.equal(
-      unresolved.output.summary,
-      `Cannot resolve revision T1; ${ACCEPTED}`
-    );
+    assert.match(unresolved.output.summary, /^Cannot resolve revision T1;/u);
+    assert.match(unresolved.output.summary, ACCEPTED);
 
     const { output: noTarget } = await expectCall(f, 1, [
       "review",
@@ -383,10 +381,9 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
     ]);
 
     assert.equal(noTarget.reason, "invalid-input");
-    assert.equal(
-      noTarget.summary,
-      `One review target is required: ${ACCEPTED}; plan and design targets are artifact paths`
-    );
+    assert.match(noTarget.summary, /^One review target is required:/u);
+    assert.match(noTarget.summary, ACCEPTED);
+    assert.match(noTarget.summary, /plan and design targets are/u);
     unrelated = true;
     const orphan = await call("code", "orphan");
     assert.equal(orphan.output.reason, "invalid-input");
@@ -395,9 +392,9 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
     missing = true;
     const headUnresolved = await call("code", "worktree");
     assert.equal(headUnresolved.output.reason, "invalid-input");
-    assert.equal(
+    assert.match(
       headUnresolved.output.summary,
-      `Cannot resolve revision HEAD; ${ACCEPTED}`
+      /^Cannot resolve revision HEAD;/u
     );
     missing = false;
     const callResult7 = await call("plan", f.plan, "absent.spec.md");

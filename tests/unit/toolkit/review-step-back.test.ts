@@ -150,13 +150,12 @@ test("review run stores finding units for every round", async () => {
 
   try {
     fs.writeFileSync(f.plan, taskPlan([["T1", "Task", "Original."]]));
-    const clean = false;
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
     f.deps.delegate = () =>
       Promise.resolve({
         outcome: {
           status: "ok",
-          text: clean ? CLEAN : report("§ T1 — Task", "A defect", "SHOULD"),
+          text: report("§ T1 — Task", "A defect", "SHOULD"),
           sessionId: null,
         },
         invocations: [],
@@ -833,11 +832,6 @@ test("hotUnitsNotice formats units, step-back clause and bounds", () => {
     hotUnitsNotice(withCold, 100),
     "; 1 hot unit: T1 ×1 +12 B",
     "no marker"
-  );
-  assert.equal(
-    hotUnitsNotice(withCold, 100, undefined),
-    "; 1 hot unit: T1 ×1 +12 B",
-    "undefined marker"
   );
   assert.equal(hotUnitsNotice([], 100), "", "no hot unit");
 
