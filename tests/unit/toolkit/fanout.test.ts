@@ -1345,7 +1345,6 @@ test("no-report resume retries the session report and defers other verdicts", as
   }
 });
 
-// refusal and blocked answers stay with the cascade instead of a report resume
 for (const item of [
   {
     cls: "refusal" as const,
@@ -1772,7 +1771,6 @@ test("blocked attempt metadata is preserved across alias, reserve, and retry fal
           }
         : validate(text);
 
-    // Alias fallback
     f.script("claude", "bad", "BLOCKED");
     f.script("claude", "good", "answer");
 
@@ -1811,7 +1809,6 @@ test("blocked attempt metadata is preserved across alias, reserve, and retry fal
       },
     ]);
 
-    // Reserve fallback
     f.script("claude", "good", "BLOCKED");
     f.script("copilot", "good", "reserve answer");
 
@@ -1840,7 +1837,6 @@ test("blocked attempt metadata is preserved across alias, reserve, and retry fal
       },
     ]);
 
-    // Failed slot retry
     f.caller.host = null;
     f.script("claude", "good", "BLOCKED");
 
@@ -2956,7 +2952,6 @@ test("interrupted reservation resumes for its recorded owner only", async () => 
     );
     assert.equal(readState(dir).reserve?.owner, "agy[0]");
     assert.equal(fs.existsSync(path.join(dir, "slots", "agy[0].json")), false);
-    // On retry a second failing target joins: only the recorded owner resumes the reserve.
     f.script("copilot", "good", "reserve answer");
     f.script("codex", "good", {
       status: "fail",
@@ -3112,7 +3107,6 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
     assert.ok(reserve?.state === "native");
     assert.notEqual(reserve.attempt, pending.attempt);
     assert.notEqual(reserve.replyPath, pending.replyPath);
-    // A late write lands at the earlier attempt's path after the reserve wrote.
     fs.writeFileSync(pending.replyPath, "late answer");
 
     const consumed = await fanOutcomes(
@@ -3135,7 +3129,6 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
       fs.existsSync(pending.replyPath),
       "late file is left alone, never consumed or invalidated"
     );
-    // The reserve reply still completes the slot.
     fs.writeFileSync(reserve.replyPath, "reserve answer");
 
     const done = await fanOutcomes(
@@ -3979,7 +3972,6 @@ test("a failed-slot retry hands the CLI its own prompt after a native-only reser
       "native"
     );
 
-    // A plain report ends the pending substitute; the next call retries it.
     const reported = await fanOutcomes(
       {
         ...waveInput,
@@ -4839,7 +4831,6 @@ test("wave creates a newly eligible native-only target after a host and roster c
     assert.ok(fresh?.state === "native");
     assert.equal(fresh.platform, "codex");
 
-    // A later wave call settles the old target through its cli cascade.
     const settled = await fanOutcomes(
       {
         dir,
@@ -5031,7 +5022,6 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
       "the matching report is consumed, not ignored"
     );
 
-    // The next call runs the deferred fallback through the cli.
     const resumed = await fanOutcomes(
       {
         dir,
@@ -5414,8 +5404,6 @@ test("deferred fallback persists its marker before quarantining the reply", asyn
     const pending = first.find((outcome) => outcome.slot === "claude[0]");
     assert.ok(pending?.state === "native");
     fs.writeFileSync(pending.replyPath, "partial answer");
-    // Crash between the two durable operations: the marker write must already
-    // persist when quarantining the reply fails.
     f.caller.host = "agy";
     const realRename = fs.renameSync;
 
@@ -5952,7 +5940,6 @@ test("a reported orphan waits for the wave call and keeps its evidence through t
       hasBlockedReason(marked, "rh-orphan"),
       `the marker keeps the reported evidence: ${JSON.stringify(marked.blocked)}`
     );
-    // An unfinished native reply (blank here) present during the deferred wave call stays unread.
     const pending = first.find((outcome) => outcome.slot === "claude[0]");
     assert.ok(pending?.state === "native");
     fs.writeFileSync(pending.replyPath, "  \n");
@@ -5991,8 +5978,6 @@ test("a reported orphan waits for the wave call and keeps its evidence through t
       !fs.existsSync(`${pending.replyPath}.invalid-1`),
       "the partial reply is never quarantined by the wave"
     );
-    // Once the native answer lands, the next call consumes it and reconciles
-    // the marked orphan through the deferred cascade with its evidence.
     fs.writeFileSync(pending.replyPath, "native answer");
 
     const third = await fanOutcomes({ ...input, nativeFailures: [] }, f);
@@ -6423,7 +6408,6 @@ test("host native failure routes by reserve presence without host CLI", async ()
 });
 
 test("native descriptors carry the configured models and effort in launchAs", async () => {
-  // Native-only descriptor with effort carries opencode launchAs.
   {
     const f = sessionFixture({ memory: true });
 
@@ -6460,7 +6444,6 @@ test("native descriptors carry the configured models and effort in launchAs", as
     }
   }
 
-  // Native-only descriptor without effort carries plain fallback models, and agy carries its Model instruction.
   {
     const f = sessionFixture({ memory: true });
 
@@ -6494,7 +6477,6 @@ test("native descriptors carry the configured models and effort in launchAs", as
     }
   }
 
-  // Native-only reserve descriptor shares the same launch fields.
   {
     const f = sessionFixture({ memory: true });
 
@@ -8362,7 +8344,6 @@ const modelGone = {
   detail: "Model unavailable",
 };
 
-// Each dead failure class opens the breaker on round 3 with its own class in the verdict.
 const deadCliClasses = [
   {
     cls: "not-found",
@@ -8549,7 +8530,6 @@ test("dead-CLI breaker is bypassed by pins, keeps a failing trip and closes on a
       "round-failure:3:empty-output",
     ]);
 
-    // A successful pinned launch closes the trip, so an unpinned round invokes the target again.
     f.script("codex", "a", "recovered answer");
     await deadRound(f, "r4", slots, 4, { pinned: true });
     f.launches.length = 0;
@@ -9019,7 +8999,6 @@ test("a rerun gives a failed native-only slot a fresh attempt with its blocked e
       waved.find((outcome) => outcome.slot === "codex[0]")
     );
 
-    // The call that reports the failure returns it and starts no retry.
     const reported = await fanOutcomes(
       {
         ...input,
@@ -9169,7 +9148,6 @@ const claudeDone: SlotOutcome = {
 };
 
 test("a launch interrupted before the wave is saved keeps its results and evidence", async () => {
-  // A done CLI slot and a pending native slot replay without a second CLI launch.
   {
     const f = sessionFixture({ memory: true });
 
@@ -9210,7 +9188,6 @@ test("a launch interrupted before the wave is saved keeps its results and eviden
     }
   }
 
-  // A failed native-only slot keeps its blocked evidence in the fresh attempt.
   {
     const f = sessionFixture({ memory: true });
 

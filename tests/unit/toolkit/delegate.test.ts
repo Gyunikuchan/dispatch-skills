@@ -532,7 +532,6 @@ test("delegate run keeps an unusable native reply pending in place after the cli
 
     const replyPath = defined(launched.value.native?.[0]?.replyPath);
 
-    // An unusable reply stays pending in place; the wave never quarantines it.
     const unusable = "```sh\ninvalid\n```";
     fs.writeFileSync(replyPath, unusable);
     const held = await f.call(...pins);
