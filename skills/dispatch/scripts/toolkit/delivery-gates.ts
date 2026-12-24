@@ -52,7 +52,6 @@ type DeliveryRoute =
   | "fix-review-lite-pending"
   | "focus-required";
 
-/** Every refusal reason of the gates that `deliveryReadiness` reads. */
 export const DELIVERY_REASONS = [
   "review-confirmation-required",
   "review-required",
@@ -102,7 +101,6 @@ const namesFinding = (fold: Fold, round: CompletedRound, id: string) =>
       reviewFix.findings.includes(id)
   );
 
-/** The first MUST finding without a settling ruling, if any. */
 const unsettledMust = (
   fold: Fold,
   rounds: readonly CompletedRound[],
@@ -179,7 +177,7 @@ const unrecordedCommit = (fold: Fold, commits: readonly string[]) => {
   return commits.find((commit) => !recorded.has(commit));
 };
 
-/** The reviewed head must lead to HEAD through recorded commits, and every MUST finding must be settled; any other state sends the work back to review. A level that staffs no code round with no round run owes none. */
+/** A level that staffs no code round with no round run owes none. */
 const convergence = async (
   ctx: Pick<HandlerContext, "deps" | "session" | "phases">,
   fold: Fold,
@@ -304,7 +302,6 @@ const coverageBlock = (
 
 // SECTION: evidence gates
 
-/** The criterion rows that have no current evidence for the head tree. */
 const missingCriteria = async (
   ctx: Pick<HandlerContext, "deps" | "session">,
   fold: Fold,
@@ -396,7 +393,6 @@ const owedCodeBlock = (
 
 // SECTION: focus
 
-/** The `focus-required` refusal for a med- or high-risk plan whose latest `focus` record holds fewer than three bullets. */
 export const focusRefusal = (fold: Fold, plan: ParsedPlan) => {
   const bullets = latest(fold, "focus")?.data.bullets ?? [];
 
@@ -410,7 +406,6 @@ export const focusRefusal = (fold: Fold, plan: ParsedPlan) => {
 
 // SECTION: predicate
 
-/** The block of the first MUST rejection that still needs its confirmation round. */
 export const rejectionBlock = (states: readonly RejectionState[]) => {
   const pending = states.find((state) => state.state !== "confirmed");
 
@@ -424,7 +419,6 @@ export const rejectionBlock = (states: readonly RejectionState[]) => {
 };
 
 /**
- * The first delivery gate that fails, or null when `worktree deliver` would pass its policy gates; it appends nothing.
  * Both callers read the same gates in one order, so status routes the step that deliver would refuse. A missing automated row comes first; inspection rows, then the user's `manual-complete` rows, wait behind every step that can move the integration tree, so a later re-check cannot invalidate them.
  * Focus moves no tree, so it comes last.
  */
@@ -470,7 +464,6 @@ export const deliveryReadiness = async (
     return missingBlock;
   }
 
-  // A lite review can move the integration tree, so both precede the proof gates and the inspection and manual-complete rows.
   const { sync, owed } = nextOwedLite(ctx.session, fold);
 
   if (sync) {
@@ -528,7 +521,6 @@ export const deliveryReadiness = async (
     : null;
 };
 
-/** The policy gates a new delivery passes before any caller-branch write, so nothing lands unproven; a rerun of the same write skips them. */
 export const deliveryGates = async (
   ctx: HandlerContext,
   tx: LedgerTransaction,

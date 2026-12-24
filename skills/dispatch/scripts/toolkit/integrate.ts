@@ -44,18 +44,15 @@ const checkGate = (ctx: HandlerContext, fold: Fold) => {
   );
 };
 
-/** Refuses a cherry-pick in progress that Dispatch did not start for the task. */
 const refuseForeignPick = (rerun: string): never =>
   refuse(
     "integration-dirty",
     `The integration worktree holds a cherry-pick that is not of this task; finish or abort it there, then rerun ${rerun}`
   );
 
-/** The commit that a stopped cherry-pick applies; undefined with none in progress. */
 const cherryHead = async (ctx: HandlerContext, cwd: string) =>
   await refCommit(ctx.deps, cwd, "CHERRY_PICK_HEAD");
 
-/** The HEAD commit when it holds the pick of `hash`, by its `-x` line or by its patch. */
 const pickedCommit = async (ctx: HandlerContext, cwd: string, hash: string) => {
   const head = await headCommit(ctx.deps, cwd);
   const message = await headMessage(ctx.deps, cwd);
@@ -92,7 +89,6 @@ const pickedCommit = async (ctx: HandlerContext, cwd: string, hash: string) => {
     : undefined;
 };
 
-/** Where the started pick of `hash` stands: stopped in the checkout, replaced there by another pick, committed without its record, or not begun. */
 const pickState = async (ctx: HandlerContext, cwd: string, hash: string) => {
   const cherry = await cherryHead(ctx, cwd);
 
@@ -146,7 +142,7 @@ const conflicts = async (
   };
 };
 
-/** Picks the finished candidate of `id` onto the integration branch. A rerun records a pick that committed before its record, and a conflict returns its paths. */
+/** A rerun records a pick that committed before its record. */
 export const integrate = async (ctx: HandlerContext, id: string) =>
   await withPostFold(ctx.session, ctx.deps, async (tx) => {
     checkGate(ctx, tx.fold);

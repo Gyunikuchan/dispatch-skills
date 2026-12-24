@@ -2,7 +2,6 @@
 
 import fs from "node:fs";
 
-/** The session-relative directory that holds every verification cycle. */
 export const VERIFICATION_DIR = "verification";
 
 export const cycleRel = (cycle: number | string) =>
@@ -16,14 +15,13 @@ const CYCLE_PATH = new RegExp(
   "u"
 );
 
-/** The cycle number that `text` writes; it names a directory, so only a plain decimal passes. */
+/** The cycle names a directory, so only a plain decimal passes. */
 export const parseCycle = (text: string) => {
   const cycle = Number(text);
 
   return CYCLE.test(text) && Number.isSafeInteger(cycle) ? cycle : undefined;
 };
 
-/** The cycle whose directory holds the session-relative path `file`. */
 export const cycleOfPath = (file: string) =>
   parseCycle(CYCLE_PATH.exec(file)?.groups?.["cycle"] ?? "");
 
@@ -39,7 +37,6 @@ export const claimsName = (run: number) =>
 export const reportName = (run: number) =>
   run === 1 ? "report.txt" : `report-${run}.txt`;
 
-/** The report file that sits beside a claims file: `claims-<k>.json` gives `report-<k>.txt`, any other name gives `report.txt`. */
 export const reportRel = (claimsPath: string) => {
   const slash = claimsPath.lastIndexOf("/");
 
@@ -50,7 +47,6 @@ export const reportRel = (claimsPath: string) => {
   return `${claimsPath.slice(0, slash + 1)}${reportName(run)}`;
 };
 
-/** The file names of one kind in a cycle directory, in run order; a directory that does not exist holds none. */
 export const cycleFiles = (directory: string, kind: keyof typeof RUN_FILE) =>
   (fs.existsSync(directory) ? fs.readdirSync(directory) : [])
     .flatMap((name) => {

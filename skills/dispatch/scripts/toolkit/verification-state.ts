@@ -18,14 +18,12 @@ import type { Fold } from "./records.ts";
 
 export type VerificationRow = IntegrateRow<"verification">;
 
-/** The tree that a verification record tested: the integration checkout, or any other tree. */
 export type VerificationTarget = "integration" | "other";
 
 // `target` is optional on append; an absent target means the integration checkout.
 const isIntegrationTarget = (row: VerificationRow) =>
   row.data.target !== "other";
 
-/** The verification records of one target, oldest first; an integration record counts only after the opening. */
 export const verificationRows = (fold: Fold, target: VerificationTarget) =>
   target === "integration"
     ? openingRows(fold, "verification").filter((row) =>
@@ -35,15 +33,14 @@ export const verificationRows = (fold: Fold, target: VerificationTarget) =>
         (row) => !isIntegrationTarget(row)
       );
 
-/** The record that holds the proof of `rows`: the latest one, but a no-op record verified nothing, so it never replaces an earlier record. */
+/** A no-op record verified nothing, so it never replaces an earlier record. */
 export const proofOf = (rows: readonly VerificationRow[]) =>
   rows.findLast((row) => row.data.outcome !== "no-op") ?? rows.at(-1);
 
-/** The cycle that a `verification:<cycle>:V<n>` subject names; NaN for any other subject. */
+/** NaN for any other subject. */
 const subjectCycle = (subject: string) =>
   Number(VERIFICATION_SUBJECT.parse(subject)?.["cycle"]);
 
-/** The highest cycle that a verification record, a verifier brief or an issue ruling after the opening names, without a cycle whose records all target another tree. */
 export const currentVerificationCycle = (fold: Fold) => {
   const opening = openingSeq(fold);
   const verifications = openingRows(fold, "verification");
@@ -64,7 +61,7 @@ export const currentVerificationCycle = (fold: Fold) => {
     .at(-1);
 };
 
-// A ruling on `verification:<cycle>:V<n>` spares integration proof only when every record of that cycle targets another tree; an unparsable subject, a cycle without records or mixed targets invalidates.
+// A cycle without records or with mixed targets concerns the integration.
 const concernsOtherTargetOnly = (
   cycle: number,
   verifications: readonly VerificationRow[]
@@ -74,7 +71,6 @@ const concernsOtherTargetOnly = (
   return ofCycle.length > 0 && !ofCycle.some((row) => isIntegrationTarget(row));
 };
 
-/** The proof of the integration while nothing invalidates it: no open issue, no accepted issue ruling and no open re-check. */
 export const currentRuntimeVerification = (fold: Fold) => {
   const proof = proofOf(verificationRows(fold, "integration"));
 
@@ -93,13 +89,11 @@ export const currentRuntimeVerification = (fold: Fold) => {
       !concernsOtherTargetOnly(subjectCycle(row.data.subject), verifications)
   );
 
-  // A re-check after the proof asks for a newer proof.
   const rechecking = openRechecks(fold).some((row) => row.seq > proof.seq);
 
   return invalidated || rechecking ? undefined : proof;
 };
 
-/** A verifier is out: a verifier brief follows both the opening and the latest integration-target verification record. */
 export const verifierOut = (fold: Fold) => {
   const recorded = verificationRows(fold, "integration").at(-1)?.seq ?? 0;
 
@@ -108,7 +102,6 @@ export const verifierOut = (fold: Fold) => {
   );
 };
 
-/** The seq of the record that advanced the head to the commit that `proof` names as tested; the opening when no record between them holds that commit. */
 export const testedHeadSeq = (fold: Fold, proof: VerificationRow) => {
   const opening = openingSeq(fold);
 
@@ -139,7 +132,6 @@ interface LateFixes {
 
 const coversOf = (row: VerificationRow) => row.data.covers ?? [];
 
-/** The latest `unaffected` ruling on the late fix `commit` after `seq`. */
 const unaffectedRuling = (fold: Fold, commit: string, seq: number) =>
   rowsOf(fold, "ruling").findLast(
     (row) =>
@@ -148,7 +140,7 @@ const unaffectedRuling = (fold: Fold, commit: string, seq: number) =>
       row.data.ruling === "unaffected"
   );
 
-/** Fix commits after the head that the first proof of the integration tested, each with its state; the proof gate never reads them. */
+/** Fix commits after the head that the first proof of the integration tested. */
 export const lateFixes = (fold: Fold): LateFixes => {
   const warnings = new Set<string>();
   const otherWarnings: string[] = [];
@@ -260,7 +252,6 @@ const lateFixWarnings = (fold: Fold) => {
   return [...integration, ...other];
 };
 
-/** Late-fix warnings that the record with this seq adds: those of the fold that the fold without it lacks. */
 export const addedLateFixWarnings = (after: Fold, seq: number) => {
   const known = new Set(
     lateFixWarnings({
@@ -272,11 +263,9 @@ export const addedLateFixWarnings = (after: Fold, seq: number) => {
   return lateFixWarnings(after).filter((warning) => !known.has(warning));
 };
 
-/** The late fixes that no re-check and no ruling has addressed. */
 export const unaddressedFixes = (fold: Fold) =>
   lateFixes(fold).fixes.filter((fix) => fix.state === "unaddressed");
 
-/** The unaddressed late-fix commits whose changed paths include a required path, each with those paths. */
 export const unaddressedRequiredFixes = async (
   deps: GitDeps,
   cwd: string,
@@ -295,7 +284,6 @@ export const unaddressedRequiredFixes = async (
 
 // SECTION: Re-check closure
 
-/** The commit that a closing verification must name: the latest head that a record after the re-check advanced, else the re-check head. */
 const expectedHead = (
   fold: Fold,
   recheck: IntegrateRow<"verification-recheck">
@@ -310,7 +298,7 @@ const prefixFold = (fold: Fold, seq: number): Fold => ({
   records: fold.records.filter((row) => row.seq <= seq),
 });
 
-/** A re-check is closed by a later integration verification at the head expected at that record (a fix after it never reopens the re-check) that proves with empty `open` and covers every fix still unaddressed before it, among those owed at the re-check or made after it, or by unaffected rulings after it for every fix that was unaddressed at the re-check when no record advanced the head since. An empty set of unaddressed fixes closes nothing through rulings. */
+/** A fix after the closing verification never reopens the re-check, and rulings close nothing when no fix was unaddressed at the re-check. */
 const isRecheckClosed = (
   fold: Fold,
   recheck: IntegrateRow<"verification-recheck">
@@ -343,7 +331,6 @@ const isRecheckClosed = (
   );
 };
 
-/** The re-checks of the opening that no verification or ruling has closed. */
 export const openRechecks = (fold: Fold) =>
   openingRows(fold, "verification-recheck").filter(
     (row) => !isRecheckClosed(fold, row)
@@ -356,7 +343,6 @@ export interface VerificationCycle {
   record?: VerificationRow;
   /** The cycle's latest `verification-recheck` record before `record` (the step 9 launch boundary). */
   boundary?: IntegrateRow<"verification-recheck">;
-  /** Briefs listed by every brief record of the cycle. */
   briefs: number;
   /** `pending` without `record`: a brief cycle with no verification record; with `record`: a verifier runs after the latest record, or an unclosed `verification-recheck` of the cycle follows the latest record (step 9). */
   span:
@@ -364,13 +350,10 @@ export interface VerificationCycle {
     | "no verifier launched"
     | "start not recorded"
     | "pending";
-  /** Claims files named by `record`. */
   verifiers: number;
-  /** The brief record that starts `span.ms`. */
   start?: IntegrateRow<"verification-brief">;
 }
 
-/** One entry per cycle with a verification or brief record; a span runs from the cycle's first brief after its launch boundary to its latest verification record. */
 export const verificationCycles = (fold: Fold): VerificationCycle[] => {
   const verifications = rowsOf(fold, "integrate", "verification");
   const briefRows = rowsOf(fold, "integrate", "verification-brief");

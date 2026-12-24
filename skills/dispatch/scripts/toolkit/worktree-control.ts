@@ -14,11 +14,10 @@ import type { GitDeps } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { isRegistered, registeredPaths } from "./session-checkout.ts";
 
-/** The real path of the session's worktree folder. */
 export const worktreeBoundary = (session: string) =>
   path.join(fs.realpathSync(session), SESSION_WORKTREES);
 
-/** A cleanup failure with the `code` that its reply row shows, and the recovery path that holds the worktree now. */
+/** `recoveryPath` holds the worktree now. */
 export const cleanupFault = (
   code: string,
   message: string,
@@ -74,7 +73,6 @@ const adminOf = async (deps: GitDeps, root: string, cwd: string) => {
   return admin;
 };
 
-/** Whether the control link of `dir` names `admin`; false without a link, and a fault for any other link. */
 const hasLinkTo = (dir: string, admin: string) => {
   const file = path.join(dir, ".git");
   let link: string;
@@ -108,7 +106,7 @@ const hasLinkTo = (dir: string, admin: string) => {
   return true;
 };
 
-/** Verifies the control link of a registered worktree and writes a missing one again, so Git reads the worktree and not the repository above it. */
+/** A missing link is written again, so Git reads the worktree and not the repository above it. */
 export const repairControlLink = async (
   deps: GitDeps,
   root: string,
@@ -158,7 +156,6 @@ export const strandedSibling = (cwd: string) => {
   }
 };
 
-/** Throws unless `recovery` is the registered worktree of `cwd`, moved to its sibling inside the physical worktree `boundary`. */
 export const verifyRecovery = async (
   deps: GitDeps,
   root: string,
@@ -204,7 +201,6 @@ export const verifyRecovery = async (
   await headCommit(deps, recovery);
 };
 
-/** Moves the worktree back from the sibling that an interrupted removal left. */
 export const restoreStranded = async (
   deps: GitDeps,
   root: string,
@@ -224,7 +220,6 @@ export const restoreStranded = async (
   fs.renameSync(recovery, cwd);
 };
 
-/** Restores the session worktree whose directory `cwd` is gone: from its recovery sibling while Git still registers it, else by a new checkout of `target`. */
 export const restoreCheckout = async (
   {
     deps,

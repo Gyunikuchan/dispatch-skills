@@ -30,7 +30,6 @@ export interface GitDeps {
   ) => Promise<GitResult>;
   /** Defaults to the running OS; tests set it to reach the Windows retry. */
   hostOs?: NodeJS.Platform;
-  /** Waits between retries; defaults to a timer. */
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -82,7 +81,6 @@ const subcommandOf = (args: string[]) => {
   return args[0] ?? "";
 };
 
-// Whether a subcommand that can also write is in its read form.
 const isReadForm = (args: string[]) => {
   const [subcommand = "", first, ...more] = args.filter(
     (arg) => !arg.startsWith("-")
@@ -142,7 +140,7 @@ const isIndexLocked = (args: string[], result: GitResult) =>
   ["commit", "read-tree", "write-tree"].includes(subcommandOf(args)) &&
   result.stderr.includes("index.lock");
 
-/** The fault for a failed Git call: Git's own text first, then the subcommand, cwd and exit code or signal. `exit` is the tool's exit class (always 2); `gitExit` is Git's own exit code, `undefined` when a signal ended Git. */
+/** `gitExit` is Git's own exit code; undefined when a signal ended Git. */
 export const gitFault = (args: string[], cwd: string, result: GitResult) => {
   const detail = (result.stderr || result.stdout).trimEnd();
   const how = result.signal ?? result.exit;
@@ -249,7 +247,7 @@ export const gitOk = async (
   return raw.trim();
 };
 
-/** A Git env that takes no optional lock, so a read never contends with another process's index lock; `env` entries are kept. */
+/** Without optional locks, a read never contends with another process's index lock. */
 export const readOnlyEnv = (env?: NodeJS.ProcessEnv) => ({
   GIT_OPTIONAL_LOCKS: "0",
   ...env,
@@ -298,7 +296,6 @@ export const headState = async (deps: GitDeps, root: string) => {
   return { head, branch: abbrev === "HEAD" ? null : abbrev };
 };
 
-/** The real path of the repository's common Git directory. */
 export const gitCommonDir = async (deps: GitDeps, root: string) =>
   fs.realpathSync(
     path.resolve(
@@ -330,7 +327,6 @@ export const listWorktrees = async (deps: GitDeps, root: string) => {
   });
 };
 
-/** Runs `fn` against a fresh temporary index at `file`; the index and its lock never outlive the call. */
 export const withTempIndex = async <T>(
   file: string,
   fn: (env: { GIT_INDEX_FILE: string }) => Promise<T>
@@ -374,7 +370,6 @@ export const headCommit = async (deps: GitDeps, cwd: string) =>
 export const refCommit = async (deps: GitDeps, cwd: string, ref: string) =>
   await gitAnswer(deps, cwd, ["rev-parse", "--verify", "--quiet", ref]);
 
-/** Whether Git ignores the repository path `file`. */
 export const isIgnored = async (deps: GitDeps, root: string, file: string) =>
   (await gitAnswer(deps, root, ["check-ignore", "-q", "--", file])) !==
   undefined;
@@ -472,7 +467,6 @@ export const diffPaths = async (
 export const unmergedPaths = async (deps: GitDeps, cwd: string) =>
   await diffPaths(deps, cwd, { filter: "U" });
 
-/** Whether the checkout holds no staged, unstaged or untracked change. */
 export const isClean = async (deps: GitDeps, cwd: string) => {
   const status = await gitOk(
     deps,
@@ -509,7 +503,6 @@ export const CONTENT_DIFF_FLAGS = [
   "--no-renames",
 ] as const;
 
-/** `git diff --no-index` of two files; a Git failure comes back as a result, and each caller owns its policy. */
 export const inputDiff = async (
   deps: GitDeps,
   cwd: string,

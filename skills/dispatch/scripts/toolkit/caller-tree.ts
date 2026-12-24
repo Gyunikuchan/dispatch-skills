@@ -64,7 +64,6 @@ export const entriesBetween = async (
   return rows;
 };
 
-/** The paths of `subset` whose working-tree state equals `tree`. */
 export const pathsEqualTo = async (
   { deps, session, root }: CallerTree,
   tree: string,
@@ -104,7 +103,6 @@ export const pathsEqualTo = async (
   );
 };
 
-/** Every path that differs from HEAD, untracked and ignored ones included. */
 export const dirtyPaths = async ({ deps, root }: CallerTree) => [
   ...new Set([
     ...(await diffPaths(deps, root, { from: "HEAD" })),

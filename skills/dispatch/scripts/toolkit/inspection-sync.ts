@@ -9,7 +9,7 @@ import { syncedRecords } from "./integration-state.ts";
 import type { Check, InspectPaths } from "./plan-view.ts";
 import type { Fold } from "./records.ts";
 
-/** Whether clean syncs alone lead from the ruled tree to the head tree: walking the syncs newest first, each merge must hold the tree that the later step left, with no hand-resolved path, so no fix, repair or other commit intervened. */
+/** Whether clean syncs alone lead from the ruled tree to the head tree. */
 const syncsOnly = async (
   deps: GitDeps,
   cwd: string,
@@ -38,7 +38,6 @@ const syncsOnly = async (
       return false;
     }
 
-    // A no-op sync leaves the cursor where it is.
     cursor = before;
   }
 
@@ -55,7 +54,7 @@ const normalizedPath = (token: string) =>
     ? path.posix.normalize(token).replace(/\/$/u, "")
     : undefined;
 
-/** Whether every named path lists the same bytes (modes, blob ids, names) in both trees, each path segment names an existing path and no path-shaped token that is unsafe or absent, and no other absent path-shaped token may hide a glued name. */
+/** Whether every named path lists the same bytes in both trees; a token that may hide a path name fails it. */
 const namedPathsHold = async (
   deps: GitDeps,
   cwd: string,
@@ -108,7 +107,6 @@ const namedPathsHold = async (
   );
 };
 
-/** Whether a ruling on the ruled tree still holds for `check`: only clean syncs lead to the head tree, and every path that the criterion names is byte-identical in both. A failed Git read is no proof. */
 const holds = async (
   deps: GitDeps,
   cwd: string,
@@ -130,7 +128,7 @@ const holds = async (
   }
 };
 
-/** The `inspect` criteria whose latest `met` ruling, stamped on an earlier tree, still holds: only clean caller syncs separate that tree from the clean current one, and every named path is byte-identical in both. Any uncertainty leaves the criterion out so it needs a new inspection. */
+/** The criteria whose ruling on an earlier tree still holds; any uncertainty leaves a criterion out, so it needs a new inspection. */
 export const preservedInspections = async (
   deps: GitDeps,
   cwd: string,
@@ -144,7 +142,6 @@ export const preservedInspections = async (
     return new Set();
   }
 
-  // One walk per ruled tree: criteria ruled on the same tree share it.
   const walks = new Map<string, Promise<boolean>>();
 
   const walk = async (ruled: string) => {

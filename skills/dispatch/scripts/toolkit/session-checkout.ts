@@ -15,7 +15,6 @@ export const isRegistered = (registered: readonly string[], cwd: string) =>
 export const uncommittedMessage = (rerun: string) =>
   `The integration worktree has uncommitted changes; commit or discard them, then rerun ${rerun}`;
 
-/** Refuses while the integration checkout holds a staged, unstaged or untracked change; `message` names the next step. */
 export const requireClean = async (
   deps: GitDeps,
   cwd: string,

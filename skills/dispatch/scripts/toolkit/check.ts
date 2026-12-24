@@ -45,7 +45,6 @@ const checkEvidenceDir = (session: string) =>
 const evidenceIndexFile = (session: string) =>
   path.join(checkEvidenceDir(session), "index.json");
 
-/** The tree and session-relative evidence path of each command's latest run, sorted by command; a command whose latest run failed, ran dirty or changed the tree has no entry, so only a run that can prove a pass is indexed. */
 const evidenceIndex = (fold: Fold) =>
   Object.fromEntries(
     [...new Set(rowsOf(fold, "evidence").map((row) => row.data.command))]
@@ -59,7 +58,7 @@ const evidenceIndex = (fold: Fold) =>
       })
   );
 
-/** Rewrites the evidence index from `fold`; a failed write drops the file so a stale index never outlives its ledger, and each failure comes back as a warning because the evidence rows already stand. */
+/** A failed write drops the file, so a stale index never outlives its ledger. */
 const refreshEvidenceIndex = (session: string, fold: Fold) => {
   const file = evidenceIndexFile(session);
 
@@ -100,7 +99,7 @@ interface RunEnv {
   deps: CliDeps;
   cwd: string;
   runId: string;
-  /** The ledger that reuse serves passes from; absent under `--no-reuse`, when the run executes every command. */
+  /** Absent under `--no-reuse`. */
   reuseFrom: Fold | undefined;
 }
 
@@ -115,7 +114,6 @@ interface RunState {
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0;
 
-/** The stored pass that reuse serves for `command` on the clean `tree`: its latest run must be a strict pass on that tree, and its log must still hash to the recorded value. Anything missing, unreadable or changed means no reuse, so the command executes. */
 const reusablePass = (
   session: string,
   fold: Fold,
@@ -163,7 +161,7 @@ interface CommandOutcome {
   logPath: string;
 }
 
-/** Runs one plan command, or serves its stored pass, and appends one `evidence` record. A command's files are written before the ledger append, so a crash leaves at most an unreferenced file. */
+/** A command's files are written before the ledger append, so a crash leaves at most an unreferenced file. */
 const runCommand = async (env: RunEnv, state: RunState, command: string) => {
   const { session, deps, cwd, runId } = env;
   const current = await currentTree(deps, session, cwd);
@@ -250,7 +248,6 @@ const openIntegration = async (ctx: HandlerContext) =>
     async (tx) => await refreshIntegration(tx, ctx)
   );
 
-/** The `check run` summary line; a segment appears only when it has members, so a passing run reads as counts alone. */
 const checkRunSummary = (parts: {
   checks: number;
   executed: number;
@@ -272,7 +269,6 @@ const checkRunSummary = (parts: {
   return `${parts.checks} checks (${parts.executed} executed)${segments.join("")}${parts.tail}`;
 };
 
-/** The `check run` result for the records a run appended; each failed, mutated or dirty entry names its command. */
 const checkRunResult = (state: RunState) => {
   const { records, executed, reused, warnings, postFold } = state;
 
@@ -326,7 +322,7 @@ const checkRunResult = (state: RunState) => {
   };
 };
 
-/** Runs every plan check once on the integration checkout, in plan order, and keeps going after a failure: the host needs every failed command, and a waiver excuses one command only. */
+/** Keeps going after a failure: the host needs every failed command, and a waiver excuses one command only. */
 export const checkRun = async (ctx: HandlerContext) => {
   const { session, manifest, deps, values } = ctx;
 
@@ -371,7 +367,7 @@ export const checkRun = async (ctx: HandlerContext) => {
   return checkRunResult(state);
 };
 
-/** The `check run` action: `--open` only opens or refreshes the integration checkout and returns its path, so a plan's setup command can run there before the first check. */
+/** `--open` lets a plan's setup command run in the checkout before the first check. */
 export const checkAction = async (ctx: HandlerContext) => {
   if (ctx.values["open"] !== true) {
     return await checkRun(ctx);

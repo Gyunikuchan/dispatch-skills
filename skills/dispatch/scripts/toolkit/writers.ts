@@ -73,7 +73,6 @@ const relaunchable = (input: CreateInput, previous: Launch) =>
     })
     ?.isFile() === true;
 
-/** Appends the launch record that supersedes the open launch on the same worktree and base commit; returns its launch number. */
 const supersede = async (input: CreateInput, previous: Launch) => {
   const { tx, id, section, rows, tier } = input;
 
@@ -230,7 +229,7 @@ const launchFresh = async (
   return { value: { task: id, launch: n, path: relative } };
 };
 
-/** `preflight` runs inside the create transaction before any worktree or record, so a refused gate leaves nothing behind. */
+/** `preflight` runs before any worktree or record, so a refused gate leaves nothing behind. */
 export const create = async (
   ctx: HandlerContext,
   preflight?: (fold: Fold, task: string) => void
@@ -312,7 +311,7 @@ export const create = async (
   return { ...result(value), postFold };
 };
 
-/** Commits the open launch of `id` as its candidate; a rerun records a commit made before its record. */
+/** A rerun records a commit made before its record. */
 export const submit = async (ctx: HandlerContext, id: string) => {
   const { paths } = plannedTask(ctx, id);
 

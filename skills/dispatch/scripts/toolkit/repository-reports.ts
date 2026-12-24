@@ -56,7 +56,6 @@ export const writeRepositoryReport = (
 const isRepositoryReport = (value: unknown): value is RepositoryReport =>
   isRecord(value) && Number.isSafeInteger(value["asOfSeq"]);
 
-/** Every report of a round that found a change or could not check: the findings copy first, then each generation's files. */
 const reportsOf = (saved: SavedRound) => {
   const { dir } = saved;
 
@@ -84,7 +83,6 @@ const reportsOf = (saved: SavedRound) => {
 
 // SECTION: Report decisions
 
-/** The notes of one kind that name a round of a review, each with the report it decides. */
 const notesOf = (
   fold: Fold,
   kind: "changes" | "rerun",
@@ -103,7 +101,7 @@ const notesOf = (
       : [];
   });
 
-/** The reports of a round that no note closes. A note closes only the report it names, and only one recorded before it, so a report under a reused round number stays open. */
+/** A note closes only the report it names, and only one recorded before it, so a report under a reused round number stays open. */
 const openReports = (fold: Fold, review: string, saved: SavedRound) => {
   const notes = notesOf(fold, "changes", review, saved.number);
 
@@ -116,7 +114,7 @@ const openReports = (fold: Fold, review: string, saved: SavedRound) => {
 const latestSeq = (reports: readonly RepositoryReport[]) =>
   Math.max(...reports.map(({ asOfSeq }) => asOfSeq));
 
-/** Whether a user's rerun decision names the latest open report of a round; a decision for an earlier or closed report grants nothing. */
+/** A decision for an earlier or closed report grants nothing. */
 export const rerunGranted = (
   session: string,
   fold: Fold,
@@ -134,7 +132,6 @@ export const rerunGranted = (
   );
 };
 
-/** Whether `next` finished the rerun that a note of `seq` asked for: a later whole-target round with every logical slot of the reported round. */
 const ranRerun = (saved: SavedRound, next: SavedRound, seq: number) => {
   // A corrupt round file proves no rerun.
   if (
@@ -169,7 +166,6 @@ interface OpenRepositoryReport extends RepositoryComparison {
   rerunPending?: true;
 }
 
-/** The rounds of a review with a report that neither a note nor a finished rerun settles, each with its open reports merged. */
 export const openRepositoryReports = (
   session: string,
   fold: Fold,
@@ -232,7 +228,6 @@ export const openRepositoryReports = (
 
 // SECTION: Notice
 
-/** The clauses that a review summary adds for a report, each led by `separator`. */
 export const repositoryNotice = (
   { repositoryChanges = [], repositoryCheck }: RepositoryComparison,
   separator: string

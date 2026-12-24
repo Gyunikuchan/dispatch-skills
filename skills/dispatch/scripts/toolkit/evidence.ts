@@ -11,13 +11,12 @@ import type { Fold, LedgerRecord } from "./records.ts";
 
 // SECTION: Current tree
 
-/** The committed tree of a checkout and the tree that a check there runs on. */
 export interface CurrentTree {
   headTree: string;
   testedTree: string;
 }
 
-/** The tree of `cwd` with every uncommitted and untracked change. */
+/** Includes every uncommitted and untracked change. */
 export const testedTree = async (
   deps: GitDeps,
   session: string,
@@ -55,11 +54,9 @@ export const CRITERION_STATES = [
   "missing",
 ] as const;
 
-/** Whether evidence proves the criterion, so that it needs neither a user decision nor more work. */
 export const isProved = ({ state }: Pick<CriterionStatus, "state">) =>
   state === "verified" || state === "inspected";
 
-/** A plan command that the user waived, with the decision that excuses it. */
 interface WaivedCommand {
   command: string;
   seq: number;
@@ -80,11 +77,9 @@ export interface CriterionStatus {
   commands?: readonly string[];
 }
 
-/** True for a check row whose criterion never runs a tool command; the contract row always does. */
 export const skipsCheckEvidence = (check: Pick<Check, "evidenceClass">) =>
   check.evidenceClass !== "contract" && skipsToolEvidence(check.evidenceClass);
 
-/** The ruling subjects of the pending criteria that only an orchestrator inspection completes. */
 export const inspectionSubjects = (
   all: readonly Check[],
   pending: readonly string[]
@@ -95,7 +90,6 @@ export const inspectionSubjects = (
       : []
   );
 
-/** The latest run of `command` when it proves a pass: exit 0, clean, tree unchanged. */
 export const strictEvidence = (fold: Fold, command: string) => {
   const row = rowsOf(fold, "evidence").findLast(
     ({ data }) => data.command === command
@@ -112,7 +106,6 @@ export const strictEvidence = (fold: Fold, command: string) => {
 const commandWaiver = (fold: Fold, command: string) =>
   rowsOf(fold, "waiver").findLast(({ data }) => data.command === command);
 
-/** The strict evidence row of `command` that is eligible on `current`: a clean tree, and a pass whose tree equals it. */
 export const eligibleEvidence = (
   fold: Fold,
   command: string,
@@ -128,7 +121,7 @@ export const eligibleEvidence = (
   return row?.data.tree === current.headTree ? row : undefined;
 };
 
-/** Splits `commands` into those that passed on `current`, those waived by name and those with neither; every consumer of check state reads this split. A pass outranks a waiver, and `null` (no readable checkout) passes nothing. */
+/** A pass outranks a waiver, and a null `current` (no readable checkout) passes nothing. */
 export const commandStates = (
   fold: Fold,
   commands: readonly string[],
@@ -163,7 +156,7 @@ export const commandStates = (
   return { passed, waived, missing };
 };
 
-/** True when every command of every automated row has a pass on `current`; a waived command is excused, never verified. */
+/** A waived command is excused, never verified. */
 export const verifiedStage = (
   fold: Fold,
   checks: readonly Check[],
@@ -177,7 +170,7 @@ export const verifiedStage = (
       )
   );
 
-/** The orchestrator ruling that binds an `inspect` criterion on the clean current tree, as tool evidence does: the latest `met` ruling on that tree, since a later ruling on another tree must not hide it; the latest `met` ruling otherwise, for the `re-inspect` reason. */
+/** A later ruling on another tree must not hide the ruling on this one. */
 export const inspectionRuling = (
   fold: Fold,
   check: Check,
@@ -204,7 +197,7 @@ export const inspectionRuling = (
   return ruling === undefined ? null : { ruling, bound: bound !== undefined };
 };
 
-/** The latest user `manual-complete` of `check` that counts for the tree the user judged. With a readable checkout, only a record stamped with the clean head tree; without one, a record that no later `integrate` step has moved the tree past. A record on another tree never hides one that binds. */
+/** Without a readable checkout, a record counts until an `integrate` step moves the tree that the user judged. */
 const manualComplete = (
   fold: Fold,
   check: Check,
@@ -231,7 +224,6 @@ const manualStatus = (
   evidence: manual.data.evidence,
 });
 
-/** The status of an automated row (the `contract` row or a `check` criterion): verified when every command passed, waived when every one passed or is waived, and otherwise a bound `manual-complete` of a `check` criterion, else missing with the commands that lack both. */
 const automatedStatus = (
   fold: Fold,
   check: Check,

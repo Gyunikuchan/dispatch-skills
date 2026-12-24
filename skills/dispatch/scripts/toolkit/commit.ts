@@ -25,7 +25,6 @@ const readReviewFix = (ctx: HandlerContext) =>
     })
   );
 
-/** The integration checkout that takes a commit: no task pick and no caller sync owns it. */
 const openCommit = async (tx: LedgerTransaction, ctx: HandlerContext) => {
   refuseIntegrationPending(tx.fold);
   refuseSyncPending(tx.fold);
@@ -54,7 +53,7 @@ const commitAll = async (
   return await headCommit(ctx.deps, cwd);
 };
 
-/** A fix; a clean tree recovers the commit of an interrupted call from its message. */
+/** A clean tree recovers the commit of an interrupted call from its message. */
 const commitFix = async (
   ctx: HandlerContext,
   why: string,

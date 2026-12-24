@@ -8,7 +8,7 @@ type WriterRow<P extends PhaseOf<"writer">> = Extract<
   { kind: "writer"; data: { phase: P } }
 >;
 
-/** One launch of a task and how far it got; an `integration-abandoned` launch had its candidate dropped by `worktree abort`. */
+/** An `integration-abandoned` launch had its candidate dropped by `worktree abort`. */
 export type Launch = {
   task: string;
   launch: number;
@@ -22,7 +22,6 @@ export type Launch = {
   | { state: "integrated"; finished: WriterRow<"finished">; commit: string }
 );
 
-/** The state after `row` of a launch of the same task. */
 const advance = (launch: Launch, row: LedgerRecord): Launch => {
   if (launch.state === "open") {
     if (isPhase(row, "writer", "launched")) {
@@ -88,7 +87,6 @@ export const launches = (fold: Fold, task: string) => {
   return rows;
 };
 
-/** The tier a writer launch of `task` runs on: the `--tier` flag, else the latest launch record, else the plan, else `coding`. */
 export const effectiveTier = (
   fold: Fold,
   task: string,
@@ -102,7 +100,6 @@ export const effectiveTier = (
       "coding"
   );
 
-/** The latest launch of the task when its candidate waits for integration. */
 export const candidate = (fold: Fold, id: string) => {
   const launch = launches(fold, id).at(-1);
 
@@ -134,7 +131,6 @@ const SETTLED_STATES = {
   "integration-abandoned": "integration-abandoned",
 } as const;
 
-/** What `status show` names a writer launch, or a task without one. */
 export type WriterState =
   | (typeof SETTLED_STATES)[keyof typeof SETTLED_STATES]
   | "unlaunched"
@@ -200,7 +196,6 @@ export const writerStates = (
     });
   });
 
-/** Every writer launch of the session, task by task in first-launch order. */
 export const writerLaunches = (fold: Fold) =>
   [...new Set(rowsOf(fold, "writer").map((r) => r.data.task))].flatMap((task) =>
     launches(fold, task)
@@ -212,7 +207,6 @@ export const writerReportFile = (
   launch: number | undefined
 ) => statePath(session, "briefs", `${task}-${launch}.report.md`);
 
-/** The brief a writer launch renders; `worktree create --brief --relaunch` relaunches only a launch that already has one. */
 export const writerBriefFile = (
   session: string,
   task: string,

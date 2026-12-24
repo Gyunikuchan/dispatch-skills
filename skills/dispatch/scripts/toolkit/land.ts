@@ -8,7 +8,6 @@ import { loadPlan, ownedPaths } from "./plan-view.ts";
 import { launches } from "./writer-state.ts";
 import { submit } from "./writers.ts";
 
-/** The reply for a step that stopped the call: the reason and the counts, then the items to read; the full value stays in the result file. */
 const landFailure = (
   step: "integrate" | "check",
   outcome: { exit: number; reason: string; value: unknown },
@@ -27,7 +26,7 @@ const landFailure = (
   ),
 });
 
-// The CLI prefixes a step's refusal with its name, so a fault outside a ToolError needs the same step; `task` names the task of a multi-task call.
+// The CLI prefixes a step's refusal with its name, so a fault outside a ToolError needs the same step.
 const runInStep = async <T>(
   step: "submit" | "integrate" | "check",
   run: () => Promise<T>,
@@ -47,7 +46,6 @@ interface LandedTask {
   commit: string;
 }
 
-/** Runs submit and integrate for one task. Each step reads the ledger first and skips when its durable record exists; `label` names the task in a failure of a multi-task call. */
 const landTask = async (
   ctx: HandlerContext,
   id: string,
@@ -136,7 +134,6 @@ const taskList = (ctx: HandlerContext) => {
   return ids;
 };
 
-/** Lands the tasks in the given order, then runs one `check run` over the plan checks. The first failure stops the call and keeps the earlier tasks landed, so a rerun resumes. */
 export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
   const skipChecks = ctx.values["no-check"] === true;
 
