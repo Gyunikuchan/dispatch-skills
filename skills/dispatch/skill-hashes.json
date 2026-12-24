@@ -52,7 +52,7 @@
   "references/verbs/implement.md": "18dc2c594202836d2893cb5337a2d1b158394c25492049347f44db40a129133c",
   "references/verbs/plan.md": "25354920a64bc68c7c49a14e90605b674b13340b4ee2a8405d6b74dd4eedb830",
   "references/verbs/review.md": "020d923df2428075fb6728196c37e9b870c0779ed0ae7e38749b9b12914b94e7",
-  "references/verbs/verify.md": "c285c8721df707507b17736a18a85b3061b7f04feae4099c210e60ff410a7731",
+  "references/verbs/verify.md": "ef33ec4c64787fbf28c25afefb82ed7380deb713bacca7c4f224fafb8ee3266c",
   "references/worktree-cleanup.md": "d229f66f2cb592cc29aae16ca50ac4c49d42913890c5636d3a184f697db8321b",
   "scripts/dispatch.ts": "f324e37fd78ab9500d870d2b206552754509512fbac4a9fda3ed6b5abff77af0",
   "scripts/lib/canonical-markdown.ts": "e9ed01d4a74aed2216930e680e9600c2723759d4864fd6d0908ca12ab2fbc7ed",
