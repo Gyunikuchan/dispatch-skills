@@ -1,5 +1,3 @@
-import path from "node:path";
-
 import { diagnosticSubject } from "./diagnostics-capture.ts";
 import { opt } from "./domain/defined.ts";
 import { reviewKey } from "./domain/diagnostic-events.ts";
@@ -22,14 +20,14 @@ import { rowsOf, isAlternativeFix } from "./records.ts";
 import type { ReviewRound } from "./review-state.ts";
 import {
   reviewDirectory,
-  reviewSlotsDirectory,
+  slotFilesOf,
   scanReviews,
   isRoundFile,
   reviewGenerationDirectory,
   isFindingsFile,
   slotRecord,
 } from "./review-state.ts";
-import { entriesOrEmpty, readStored } from "./stored-file.ts";
+import { readStored } from "./stored-file.ts";
 import type { Stored } from "./stored-file.ts";
 
 /** One generation of a round: the subject hash its launches carry, its directory, and its slot outcomes. */
@@ -75,19 +73,10 @@ export const readReviewedRounds = (
 
   // Earlier generations hold the findings of a re-run round; `scanReviews` reads only the current one.
   const earlierSlots = (roundDir: string, generation: number) => {
-    const directory = reviewSlotsDirectory(roundDir, generation);
-
     try {
-      return entriesOrEmpty(directory)
-        .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
-        .toSorted((a, b) => a.name.localeCompare(b.name))
-        .flatMap(
-          (entry) =>
-            accepted(
-              readStored(path.join(directory, entry.name)),
-              isSlotOutcome
-            ) ?? []
-        );
+      return slotFilesOf(roundDir, generation).flatMap(
+        (file) => accepted(readStored(file), isSlotOutcome) ?? []
+      );
     } catch {
       report("unreadable");
 
