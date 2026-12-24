@@ -87,6 +87,29 @@ for (const [name, cls] of refusals) {
   });
 }
 
+test("the settings are read on the run's own ports, without steps when nobody asked for them", async () => {
+  const h = harness(posix);
+
+  await launchDelegate(
+    resolving(async (_binary, _request, ports, steps) => {
+      await Promise.resolve();
+      assert.deepEqual(ports, {
+        process: h.ports.process,
+        clock: h.ports.clock,
+        os: posix.os,
+        env: h.ports.env,
+        unlink: h.ports.fs.unlink,
+      });
+      assert.equal(steps, undefined);
+
+      return { kind: "fail", outcome: failOutcome("config", "no settings") };
+    }),
+    req,
+    "cli",
+    h.ports
+  );
+});
+
 test("the run launches the resolved request with the time that preflight left", async () => {
   for (const [spent, left] of [
     [2000, req.timeoutMs - 2000],

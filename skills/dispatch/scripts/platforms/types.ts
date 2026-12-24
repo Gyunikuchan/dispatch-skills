@@ -306,7 +306,7 @@ export interface PlatformSpec {
   resolveLaunch?: (
     binary: string,
     req: DelegateRequest,
-    env: Readonly<Record<string, string | undefined>>,
+    ports: PreflightPorts,
     steps?: LifecycleStep[]
   ) => Promise<
     | { kind: "launch"; request: DelegateRequest }
@@ -353,4 +353,15 @@ export interface RunnerFs {
   realpath: (file: string) => string | null;
   /** Directory entry names, none for a missing directory; throws when it cannot be read. */
   readdir: (directory: string) => readonly string[];
+  /** Throws when it cannot remove the file. */
+  unlink: (file: string) => void;
+}
+
+/** What a CLI call before the launch runs on. */
+export interface PreflightPorts {
+  process: ProcessPort;
+  clock: Clock;
+  os: string;
+  env: Readonly<Record<string, string | undefined>>;
+  unlink: RunnerFs["unlink"];
 }

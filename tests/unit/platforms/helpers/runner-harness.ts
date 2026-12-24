@@ -166,6 +166,9 @@ export const memFs = (
     },
     realpath: (f: string) => links[f] ?? (map.has(f) ? f : null),
     readdir: (_dir: string): string[] => [],
+    unlink: (f: string) => {
+      map.delete(f);
+    },
   };
 };
 

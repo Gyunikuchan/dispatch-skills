@@ -1,0 +1,270 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { nodeClock } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
+import { readNativeOpencodeConfig } from "../../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
+import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
+import type {
+  LifecycleStep,
+  ProcessResult,
+} from "../../../skills/dispatch/scripts/platforms/types.ts";
+import { defined } from "../../helpers/guards.ts";
+import { ok, req } from "./helpers/runner-harness.ts";
+
+const deferred = <T>() => {
+  let resolve!: (value: T) => void;
+
+  // oxlint-disable-next-line promise/avoid-new, promise/param-names -- the test settles the promise from outside
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+
+  return { promise, resolve };
+};
+
+/** The mocked timers hold `setImmediate` too, so only microtasks run. */
+const flush = async () => {
+  for (let turn = 0; turn < 12; turn += 1) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each await lets one microtask turn pass
+    await Promise.resolve();
+  }
+};
+
+const sources = (over: Partial<ProcessResult> = {}) =>
+  ok({ stdout: "[]", ...over });
+
+/** One OpenCode process that exits when the test calls `exit`; `clock` runs on the mocked timers. */
+const world = (
+  os: string,
+  over: {
+    pid?: number;
+    /** The process ends when its tree is killed. */
+    dies?: boolean;
+    killerHangs?: boolean;
+    settleGroup?: () => Promise<boolean>;
+  } = {}
+) => {
+  const child = deferred<ProcessResult>();
+  const launches: (readonly string[])[] = [];
+  const kills: string[] = [];
+  const unlinked: string[] = [];
+
+  const kill = (how: string) => {
+    kills.push(how);
+
+    if (over.dies === true) {
+      child.resolve(sources({ exit: 2, stderrTail: "terminated" }));
+    }
+  };
+
+  return {
+    launches,
+    kills,
+    unlinked,
+    exit: child.resolve,
+    ports: {
+      os,
+      env: {},
+      clock: nodeClock,
+      unlink: (file: string) => {
+        unlinked.push(file);
+      },
+      process: {
+        start: ({ argv }: { argv: readonly string[] }) => {
+          if (argv[0] === "taskkill") {
+            kill("taskkill");
+
+            return {
+              pid: 2,
+              done:
+                over.killerHangs === true
+                  ? deferred<ProcessResult>().promise
+                  : Promise.resolve(ok()),
+            };
+          }
+
+          launches.push(argv);
+
+          return { pid: over.pid ?? 50, done: child.promise };
+        },
+        signal: (pid: number, signal: string) => {
+          kill(`${pid}:${signal}`);
+        },
+        settleGroup:
+          over.settleGroup ?? (async () => await Promise.resolve(true)),
+      },
+    },
+  };
+};
+
+const exits: readonly [string, Partial<ProcessResult>][] = [
+  [
+    "an unsupported flag",
+    {
+      exit: 2,
+      stderrTail:
+        "Unrecognized flag: --standalone in command opencode debug config",
+    },
+  ],
+  ["a denied permission", { exit: 2, stderrTail: "permission denied" }],
+  ["output that is not JSON", { stdout: "credential-must-not-leak" }],
+];
+
+const scenarios: readonly {
+  name: string;
+  world: () => ReturnType<typeof world>;
+  /** Exits before the deadline, or, `late`, after it. */
+  exit?: Partial<ProcessResult>;
+  late?: true;
+  cls: "config" | "timeout";
+  step: LifecycleStep["outcome"];
+  kills: readonly string[];
+}[] = [
+  ...exits.map(([name, exit]) => ({
+    name,
+    world: () => world("linux"),
+    exit,
+    cls: "config" as const,
+    step: "failed" as const,
+    kills: [],
+  })),
+  {
+    name: "a process that never started",
+    world: () => world("win32", { pid: -1 }),
+    exit: { exit: null, stderrTail: "spawn opencode ENOENT" },
+    late: true,
+    cls: "config",
+    step: "failed",
+    kills: [],
+  },
+  {
+    name: "a process group that outlives its leader",
+    world: () =>
+      world("linux", { settleGroup: async () => await Promise.resolve(false) }),
+    exit: {},
+    cls: "timeout",
+    step: "unconfirmed",
+    kills: [],
+  },
+  ...[
+    { os: "linux", kills: ["-50:SIGKILL"] },
+    { os: "win32", kills: ["taskkill"] },
+  ].flatMap(({ os, kills }) => [
+    {
+      name: `a hung process that the kill ends on ${os}`,
+      world: () => world(os, { dies: true }),
+      cls: "timeout" as const,
+      step: "timeout" as const,
+      kills,
+    },
+    {
+      name: `a hung process that survives the kill on ${os}`,
+      world: () => world(os),
+      cls: "timeout" as const,
+      step: "unconfirmed" as const,
+      kills,
+    },
+  ]),
+  {
+    name: "a taskkill that hangs",
+    world: () => world("win32", { dies: true, killerHangs: true }),
+    cls: "timeout",
+    step: "unconfirmed",
+    kills: ["taskkill"],
+  },
+];
+
+for (const scenario of scenarios) {
+  test(`OpenCode introspection: ${scenario.name} fails as ${scenario.cls} within the command deadline plus the kill grace`, async (t) => {
+    t.mock.timers.enable();
+    const w = scenario.world();
+    const steps: LifecycleStep[] = [];
+
+    const pending = defined(opencode.resolveLaunch)(
+      "opencode",
+      { ...req, timeoutMs: 60_000 },
+      w.ports,
+      steps
+    );
+
+    if (scenario.exit === undefined || scenario.late === true) {
+      t.mock.timers.tick(10_000);
+      await flush();
+    }
+
+    if (scenario.exit === undefined) {
+      t.mock.timers.tick(1000);
+    } else {
+      w.exit(sources(scenario.exit));
+    }
+
+    const resolved = await pending;
+
+    const outcome = defined(
+      resolved.kind === "fail" ? resolved.outcome : undefined
+    );
+
+    assert.equal(outcome.cls, scenario.cls, outcome.detail);
+    assert.match(outcome.detail, /effective-config-unverified/u);
+    assert.doesNotMatch(outcome.detail, /credential-must-not-leak/u);
+    assert.equal(
+      /retain the worktree and verify process exit/u.test(outcome.detail),
+      scenario.step === "unconfirmed",
+      "every unconfirmed exit tells the caller to keep the worktree"
+    );
+    assert.deepEqual(
+      steps.map(({ step, outcome: ended }) => [step, ended]),
+      [["debug-config", scenario.step]]
+    );
+    assert.deepEqual(w.launches, [
+      ["opencode", "--standalone", "debug", "config"],
+    ]);
+    assert.deepEqual(w.kills, scenario.kills);
+    assert.deepEqual(
+      w.unlinked,
+      ["", ".kill"].map((end) => `${req.logPath}.introspect-config${end}`),
+      "no capture that may hold credentials stays"
+    );
+  });
+}
+
+test("OpenCode introspection keeps the result of an in-budget exit whose group settles after the deadline", async (t) => {
+  t.mock.timers.enable();
+
+  for (const [exit, failure] of [
+    [{}, null],
+    [{ exit: 7 }, /native introspection failed/u],
+    [{ truncated: true }, /native introspection failed/u],
+  ] as const) {
+    const group = deferred<boolean>();
+    const w = world("linux", { settleGroup: async () => await group.promise });
+    const pending = readNativeOpencodeConfig("opencode", req, w.ports, 100);
+
+    const checked =
+      failure === null
+        ? assert.doesNotReject(pending)
+        : assert.rejects(pending, failure);
+
+    t.mock.timers.tick(90);
+    w.exit(sources(exit));
+    // oxlint-disable-next-line eslint/no-await-in-loop -- the cases share one mocked clock
+    await flush();
+    t.mock.timers.tick(100);
+    group.resolve(true);
+    // oxlint-disable-next-line eslint/no-await-in-loop -- the cases share one mocked clock
+    await checked;
+  }
+});
+
+test("OpenCode introspection accepts an exit at 9999 ms", async (t) => {
+  t.mock.timers.enable();
+  const w = world("linux");
+  const pending = readNativeOpencodeConfig("opencode", req, w.ports, 60_000);
+
+  t.mock.timers.tick(9999);
+  await flush();
+  w.exit(sources());
+
+  assert.deepEqual(await pending, []);
+  assert.deepEqual(w.kills, []);
+});
