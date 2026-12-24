@@ -138,28 +138,22 @@ export const confirmGate = (
   return { allowed: true };
 };
 
-/** True when the selected level's `plan-review` targets entry is `0`; an unknown level never skips approval. */
+/** True when the recorded level's `plan-review` targets entry is `0`. */
 export const planApprovalSkipped = (
   fold: Fold,
-  policy: PhasePolicy | undefined,
-  level?: string
-) => {
-  const selected = selectedLevel(fold, level);
+  policy: PhasePolicy | undefined
+) => !planApprovalRequired(policy, recordedLevel(fold));
 
-  return selected !== undefined && !planApprovalRequired(policy, selected);
-};
-
-/** False only when the selected level's `code-review` rounds or targets entry is `0`, the levels where `review run` staffs no round. */
+/** False only when the recorded level's `code-review` rounds or targets entry is `0`, the levels where `review run` staffs no round. */
 export const codeReviewOwed = (fold: Fold, policy: PhasePolicy | undefined) =>
   codeReviewRequired(policy, recordedLevel(fold));
 
 export const gate = (
   fold: Fold,
   current: Hashes,
-  policy: PhasePolicy | undefined,
-  level?: string
+  policy: PhasePolicy | undefined
 ): GateResult => {
-  const decision = levelGate(fold, level);
+  const decision = levelGate(fold);
 
   if (!decision.allowed) {
     return decision;
@@ -171,7 +165,7 @@ export const gate = (
     return confirmation;
   }
 
-  if (planApprovalSkipped(fold, policy, level)) {
+  if (planApprovalSkipped(fold, policy)) {
     return { allowed: true };
   }
 
@@ -220,15 +214,14 @@ export const requireGate = (
 export const latestDesignApproval = (fold: Fold) =>
   rowsOf(fold, "approval").findLast((row) => Object.hasOwn(row.data, "design"));
 
-/** True when the selected level needs no approval, or the latest approval that holds a design carries both spec and design hashes that reach the current ones through recorded non-intent edits only. */
+/** True when the recorded level needs no approval, or the latest approval that holds a design carries both spec and design hashes that reach the current ones through recorded non-intent edits only. */
 export const designApprovalCurrent = (
   fold: Fold,
   specHash: string | null | undefined,
   designHash: string | null | undefined,
-  policy: PhasePolicy | undefined,
-  level?: string
+  policy: PhasePolicy | undefined
 ) => {
-  if (planApprovalSkipped(fold, policy, level)) {
+  if (planApprovalSkipped(fold, policy)) {
     return true;
   }
 
