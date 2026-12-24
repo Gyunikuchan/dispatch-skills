@@ -24,6 +24,6 @@ export const isE2eFile = (file: string) => {
 /** True in a process that the test runner forked, false in the runner itself. */
 export const inTestWorker = () => Boolean(process.env["NODE_TEST_CONTEXT"]);
 
-/** True in a test process outside the e2e tier, where processes and maintainer config are blocked. */
+/** True in a test process outside the e2e tier, where processes are blocked. */
 export const inHermeticWorker = () =>
   inTestWorker() && !process.argv.some(isE2eFile);

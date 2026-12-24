@@ -1,34 +1,7 @@
-// Preloaded by `npm test` (`--import`): test workers outside tests/e2e/ read the repository skill as a fresh clone does.
+// Preloaded by every test run (`--import`): test workers read the repository skill as a fresh clone does.
 // A maintainer's git-ignored config would otherwise change routing and enable diagnostics, which hashes the whole skill on every CLI call.
+import { inTestWorker } from "../../scripts/test-tiers.ts";
 
-import fs from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
-import path from "node:path";
-
-import { inHermeticWorker } from "../../scripts/test-tiers.ts";
-
-const HIDDEN_CONFIGS = ["config.local.jsonc", "config.jsonc"].map((name) =>
-  path.resolve("skills/dispatch", name)
-);
-
-if (inHermeticWorker()) {
-  // NOTE: the default export is the shared module object; syncing updates `import { readFileSync }` bindings too.
-  const read = fs.readFileSync;
-  const hidden = new Set(HIDDEN_CONFIGS);
-
-  Object.assign(fs, {
-    readFileSync: (...args: Parameters<typeof read>) => {
-      const [file] = args;
-
-      if (typeof file === "string" && hidden.has(path.resolve(file))) {
-        throw Object.assign(
-          new Error(`ENOENT: hidden from tests, open '${file}'`),
-          { code: "ENOENT", syscall: "open", path: file }
-        );
-      }
-
-      return read(...args);
-    },
-  });
-  syncBuiltinESMExports();
+if (inTestWorker()) {
+  await import("./hidden-config.ts");
 }
