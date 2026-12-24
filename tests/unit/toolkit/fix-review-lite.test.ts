@@ -26,10 +26,7 @@ import {
   owedLite,
   owedLiteRound,
 } from "../../../skills/dispatch/scripts/toolkit/lite-debt.ts";
-import {
-  clipBytes,
-  SUMMARY_MAX_BYTES,
-} from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   inputDiff,
@@ -1575,7 +1572,7 @@ const singleReviewReply = (proposedFix: string) =>
     ],
   });
 
-test("fix-review-lite questions: alternate fixes keep every line when the question clips and the alternates exceed 400 bytes", async () => {
+test("fix-review-lite questions: alternate fixes keep every line when the question clips", async () => {
   const f = await fixture();
 
   try {
@@ -1628,7 +1625,7 @@ test("fix-review-lite questions: alternate fixes keep every line when the questi
       subject: "review:plan-work.plan:R1-F001",
       ruling: "accepted",
       fix: "proposed",
-      rationale: "Long ruling ".concat("r".repeat(450)),
+      rationale: "Long ruling ".concat("r".repeat(2100)),
     });
     fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
     put(f, "skills/writer.ts");
@@ -1639,7 +1636,7 @@ test("fix-review-lite questions: alternate fixes keep every line when the questi
     const lines = text.split("\n");
     const question = lines.findIndex((line) => line.startsWith("- R1-F001 "));
     assert.notEqual(question, -1);
-    assert.ok(Buffer.byteLength(lines[question] ?? "", "utf-8") <= 400);
+    assert.equal(Buffer.byteLength(lines[question] ?? "", "utf-8"), 2048);
     assert.equal(lines[question + 1], `  - Alternate fix: ${alpha}`);
     assert.equal(lines[question + 2], `  - Alternate fix: ${beta}`);
   } finally {
@@ -1701,7 +1698,7 @@ const questionLines = (text: string) => {
 const PRIOR_FINDING_LINE =
   "- R1-F001 SHOULD § Work: Writes are lost — Proposed fix: Serialize all writes with a queue — ruling: Applied";
 
-test("fix choice: an alternative choice adds its line and the whole defect line after the finding line", async () => {
+test("fix choice: an alternative choice adds its line after the finding line, which holds the whole defect once", async () => {
   const f = await fixture();
 
   try {
@@ -1712,21 +1709,19 @@ test("fix choice: an alternative choice adds its line and the whole defect line 
 
     assert.equal(exit, 0);
     const { lines, question } = questionLines(text);
-    assert.ok(Buffer.byteLength(defined(lines[question])) <= 400);
-    assert.ok(
-      defined(lines[question]).startsWith(
-        "- R1-F001 SHOULD § Work: Writes are lost. w"
-      )
+    assert.equal(
+      lines[question],
+      `- R1-F001 SHOULD § Work: ${defect} — Proposed fix: Serialize all writes with a queue — ruling: Applied`
     );
     assert.equal(lines[question + 1], `  - Fix choice: ${choice}`);
-    assert.equal(lines[question + 2], `  - Defect: ${defect}`);
+    assert.equal(text.split(defect).length, 2);
     assert.match(output.summary, /1 accepted, /u);
   } finally {
     f.cleanup();
   }
 });
 
-test("fix choice: a proposed choice renders its line and no defect line", async () => {
+test("fix choice: a proposed choice renders its line", async () => {
   const f = await fixture();
 
   try {
@@ -1737,7 +1732,6 @@ test("fix choice: a proposed choice renders its line and no defect line", async 
     const { lines, question } = questionLines(text);
     assert.equal(lines[question], PRIOR_FINDING_LINE);
     assert.equal(lines[question + 1], "  - Fix choice: proposed");
-    assert.ok(!text.includes("  - Defect:"));
   } finally {
     f.cleanup();
   }
@@ -1765,38 +1759,7 @@ test("fix choice: a choice over 400 bytes clips to 400 bytes and the finding lin
   }
 });
 
-test("fix choice: a 1,500 byte defect keeps the finding line and clips the whole defect line to 1,024 bytes", async () => {
-  const f = await fixture();
-
-  try {
-    const defect = "Writes are lost. ".padEnd(1500, "w");
-    await acceptedFinding(
-      f,
-      defect,
-      "alternative: atomic rename covers both writers"
-    );
-    const { exit, text } = await brief(f);
-
-    assert.equal(exit, 0);
-    const { lines, question } = questionLines(text);
-    assert.equal(
-      lines[question],
-      clipBytes(
-        `- R1-F001 SHOULD § Work: ${defect} — Proposed fix: Serialize all writes with a queue — ruling: Applied`,
-        400
-      )
-    );
-    assert.equal(lines[question + 2], clipBytes(`  - Defect: ${defect}`, 1024));
-    assert.equal(
-      Buffer.byteLength(defined(lines[question + 2]), "utf-8"),
-      1024
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("fix choice: the choice line follows the alternate lines and the whole defect follows the choice", async () => {
+test("fix choice: the choice line follows the alternate lines", async () => {
   const f = await fixture();
 
   try {
@@ -1839,7 +1802,6 @@ test("fix choice: the choice line follows the alternate lines and the whole defe
       lines[question + 2],
       "  - Fix choice: alternative: atomic rename covers both writers"
     );
-    assert.equal(lines[question + 3], "  - Defect: Writes are lost");
   } finally {
     f.cleanup();
   }

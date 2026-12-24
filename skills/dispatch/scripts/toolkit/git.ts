@@ -136,6 +136,12 @@ const isSilentExit = (result: GitResult) =>
   !result.stderr &&
   result.signal === undefined;
 
+// Git takes the index lock before any of these commands changes anything, so a refused one is safe to rerun.
+const isIndexLocked = (args: string[], result: GitResult) =>
+  result.exit !== 0 &&
+  ["commit", "read-tree", "write-tree"].includes(subcommandOf(args)) &&
+  result.stderr.includes("index.lock");
+
 /** The fault for a failed Git call: Git's own text first, then the subcommand, cwd and exit code or signal. `exit` is the tool's exit class (always 2); `gitExit` is Git's own exit code, `undefined` when a signal ended Git. */
 export const gitFault = (args: string[], cwd: string, result: GitResult) => {
   const detail = (result.stderr || result.stdout).trimEnd();
@@ -179,12 +185,11 @@ export const git = async (
 ) => {
   const windows = hostOsOf(deps) === "win32";
   const read = windows && isIdempotentRead(args, env);
-  const maxRetries = windows ? RETRY_BACKOFF_MS.length : 0;
-
   const wait = deps.sleep ?? delay;
 
   for (let retried = 0; ; retried += 1) {
-    const canRetry = retried < maxRetries;
+    const retriesLeft = retried < RETRY_BACKOFF_MS.length;
+    const canRetry = windows && retriesLeft;
     let result: GitResult | undefined;
 
     try {
@@ -205,7 +210,11 @@ export const git = async (
       }
     }
 
-    if (result && !(canRetry && read && isSilentExit(result))) {
+    if (
+      result &&
+      !(canRetry && read && isSilentExit(result)) &&
+      !(retriesLeft && isIndexLocked(args, result))
+    ) {
       return result;
     }
 

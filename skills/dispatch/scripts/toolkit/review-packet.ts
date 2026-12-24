@@ -333,6 +333,9 @@ const acceptedFix = ({
   };
 };
 
+// Holds a whole finding; 400 bytes cut the defect that a fix reviewer judges against.
+const FIX_ENTRY_BYTES = 2048;
+
 const fixRows = ({ choice, defect, alternates }: AcceptedFix) => ({
   choice: subLine(`  - Fix choice: ${line(choice)}`, 400),
   defect:
@@ -349,7 +352,7 @@ export const acceptedFixes = (
 ) =>
   acceptedFindings(rowsOf(fold, "ruling"), review, findings).map((accepted) => {
     const { finding, id, history, ruling } = accepted;
-    const { choice, defect, alternates } = fixRows(acceptedFix(accepted));
+    const { choice, alternates } = fixRows(acceptedFix(accepted));
     const severity = currentSeverity(finding, history);
 
     return (
@@ -358,11 +361,10 @@ export const acceptedFixes = (
           `- ${line(id)} ${line(severity)} ${line(finding["locus"])}: ${line(finding["defect"])}` +
             ` — Proposed fix: ${line(finding["proposedFix"])} — ruling: ${line(ruling.data.rationale)}`
         ),
-        400
+        FIX_ENTRY_BYTES
       ) +
       alternates +
-      choice +
-      defect
+      choice
     );
   });
 
@@ -396,7 +398,7 @@ export const fixLines = (
                 (isAlternativeFix(fix.choice) ? choice : "") +
                 (shown.has(fix.id) ? "" : defect) +
                 alternates,
-              2048
+              FIX_ENTRY_BYTES
             );
           })
         ),

@@ -68,7 +68,7 @@ No agent changes persistent or shared state or acts outside the machine (databas
 - `observed`: you or a verifier drove the real behaviour. Requires `action`, `observed` and `evidence`.
 - `tested`: a credited or baseline check covers it; rerunning a test is never `observed`. Requires `evidence`.
 - `inspected`: you read source; nothing ran. Requires `source`.
-- `not proved`: not attempted or blocked. Requires `reason`.
+- `not proved`: blocked, or its proof costs more than the risk. Requires `reason`.
 - `failed`: observed behaviour contradicts it. Requires `issue` as `{{cycle}}:V<k>`.
 
 <!-- dispatch-rules -->
@@ -83,6 +83,6 @@ No agent changes persistent or shared state or acts outside the machine (databas
 
 Write `{{cycleDir}}/{{reportFile}}` with method, issues `V<k>` (expected, observed, reproduction, evidence), limits, concerns and pending approval requests; no outcome and no claim table. If the host refuses a write, return the text inline. On a continuation, leave earlier files unchanged and write the next numbered pair with only the changed rows. For rejected issues returned as one batch, answer once: withdraw each, or uphold it with evidence.
 
-Write claims to `{{cycleDir}}/{{claimsFile}}`: `{"rows":[{"id":"A{{cycle}}.{{idBase}}","req":"REQ-1","claim":"...","grade":"tested","evidence":["{{cycleRel}}/a.json"],"source":["<path>:<n>-<m>"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Number rows `A{{cycle}}.<k>`, issues `{{cycle}}:V<k>` and concerns `C<k>`, with `<k>` counting from {{idBase}}; a re-graded claim keeps its ID, `req` and `claim`. `evidence`: session-relative files or HTTPS links.
+Write claims to `{{cycleDir}}/{{claimsFile}}`: `{"rows":[{"id":"A{{cycle}}.{{idBase}}","req":"REQ-1","claim":"...","grade":"tested","evidence":["{{cycleRel}}/a.json"],"source":["<path>:<n>-<m>"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Number rows `A{{cycle}}.<k>`, issues `{{cycle}}:V<k>` and concerns `C<k>`, with `<k>` counting from {{idBase}}; a re-graded claim keeps its ID, `req` and `claim`. `evidence`: session-relative files or HTTPS links; `source`: checkout-relative paths.
 
 Reply with status `DONE`, `NEEDS_APPROVAL` or `BLOCKED`; `reportPath`; `claimsPath`; a one-line summary; `issues: <n>`; and `concerns: <n>`{{friction}}.

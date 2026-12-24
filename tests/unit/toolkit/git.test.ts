@@ -371,6 +371,53 @@ describe("Git spawn failure", () => {
     assert.match(message, /git rev-parse in \/work\/tree/u);
   });
 
+  test("a commit, read-tree or write-tree that meets the index lock retries on every OS, within the backoff bound", async () => {
+    const locked: GitResult = {
+      exit: 128,
+      stdout: "",
+      stderr:
+        "fatal: Unable to create '/work/tree/.git/index.lock': File exists.",
+    };
+
+    for (const hostOs of ["linux", "darwin", "win32"] as const) {
+      for (const args of [
+        ["commit", "-q", "-F", "-"],
+        ["read-tree", "HEAD"],
+        ["write-tree"],
+      ]) {
+        const label = `${hostOs} ${args[0]}`;
+        const freed = scripted(hostOs, [locked, ok("")]);
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
+        const passed = await git(freed.deps, CWD, args);
+
+        assert.equal(passed.exit, 0, label);
+        assert.equal(freed.calls.length, 2, label);
+
+        const held = scripted(hostOs, [locked]);
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
+        const refused = await git(held.deps, CWD, args);
+
+        assert.deepEqual(refused, locked, label);
+        assert.equal(held.calls.length, 3, label);
+      }
+    }
+  });
+
+  test("a commit that fails for another reason, or another command that meets the lock, never retries", async () => {
+    const cases = [
+      { args: ["commit"], stderr: "hook refused" },
+      { args: ["merge", "topic"], stderr: "'.git/index.lock': File exists." },
+    ];
+
+    for (const { args, stderr } of cases) {
+      const f = scripted("linux", [{ exit: 1, stdout: "", stderr }]);
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
+      await git(f.deps, CWD, args);
+      assert.equal(f.calls.length, 1, args[0]);
+    }
+  });
+
   test("another spawn code never retries", async () => {
     const f = scripted("win32", [spawnError("ENOENT")]);
     await spawnFailure(gitRaw(f.deps, CWD, ["rev-parse", "HEAD"]));
