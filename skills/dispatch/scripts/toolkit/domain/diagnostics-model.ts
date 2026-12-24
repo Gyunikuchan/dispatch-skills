@@ -52,7 +52,6 @@ import type { Fold, FoldTable } from "./report-sections.ts";
 import {
   NOT_APPLICABLE_COUNT,
   UNAVAILABLE_COUNT,
-  UNAVAILABLE_TEXT,
   capList,
   cappedText,
   costShareOf,
@@ -136,12 +135,6 @@ const spendRowsOf = <V extends object>(
     reasons: g.reasons,
   }));
 };
-
-/** The hosts a run names: its `hosts` list, else its single non-empty `host`. */
-const hostsOf = (run: RunFacts) =>
-  run.hosts && run.hosts.length > 0
-    ? run.hosts
-    : [run.host ?? ""].filter(Boolean);
 
 /** Earliest span start to latest span end, never summed; a lower bound when a span is one or a run has none beside a span. */
 const captureSpanOf = (runs: readonly RunFacts[]): CountValue => {
@@ -336,7 +329,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     ).length;
 
   const { total, coverage: scope } = cover;
-  const hosts = [...new Set(runs.flatMap(hostsOf))];
+  const hosts = [...new Set(runs.flatMap((run) => run.hosts ?? []))];
   const hostTurnsComplete = gapUnits.length === 0;
   const roleGap = (role: string) => roleGapUnits(role) > 0;
 
@@ -346,29 +339,9 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     hostRecords.map((h) => hostCoverageOf(h).userTurns)
   );
 
-  const allHaveCollection = runs.every(
-    (r) =>
-      r.collection?.completed !== undefined &&
-      r.collection?.incomplete !== undefined
-  );
-
-  const workloadCalls = runs
-    .flatMap((r) => r.roundWorkload ?? [])
-    .flatMap((w) => (w.calls ? [w.calls.total] : []));
-
-  // The collection record counts the toolkit calls when every run has one; otherwise the review window does.
-  const toolkitCalls = countOf(
-    allHaveCollection
-      ? [
-          sum(
-            runs.map(
-              (r) =>
-                (r.collection?.completed ?? 0) + (r.collection?.incomplete ?? 0)
-            )
-          ),
-        ]
-      : [workloadCalls.length > 0 ? sum(workloadCalls) : undefined]
-  );
+  const toolkitCalls = countOf([
+    sum(runs.map((r) => r.collection.completed + r.collection.incomplete)),
+  ]);
 
   const maxSubagentDepthVals = hostRecords.map((h) => h?.maxSubagentDepth);
 
@@ -616,7 +589,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   const { rateBasis } = cover;
 
   const collectionPartial = runs.some((r) =>
-    Object.entries(r.collection ?? {}).some(
+    Object.entries(r.collection).some(
       ([key, n]) => key !== "completed" && n > 0
     )
   );
@@ -625,18 +598,16 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
 
   if (collectionPartial) {
     collectionState = "partial";
-  } else if (runs.some((r) => (r.collection?.completed ?? 0) > 0)) {
+  } else if (runs.some((r) => r.collection.completed > 0)) {
     collectionState = "complete for observed captures";
   }
 
-  const collected = (key: keyof NonNullable<RunFacts["collection"]>) =>
-    sum(runs.map((r) => r.collection?.[key]));
+  const collected = (key: keyof RunFacts["collection"]) =>
+    sum(runs.map((r) => r.collection[key]));
 
   const collectionCounts = `corrupt ${num(collected("corrupt"))} · unreadable ${num(collected("unreadable"))} · incomplete ${num(collected("incomplete"))} · storage-failed ${num(collected("storageFailed"))}`;
 
-  const retroStates = unique(
-    runs.map((run, index) => run.retroState ?? retro[index]?.state ?? "missing")
-  );
+  const retroStates = unique(runs.map((run) => run.retroState));
 
   const reconcile = reconcileChecks({
     usageCountedOnce: sum(runs.map((run) => run.usageCountedOnce)) ?? 0,
@@ -680,19 +651,14 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     ...(collectionPartial
       ? [`- Collection warning: partial · ${collectionCounts}`]
       : []),
-    ...(runs.some((r, i) =>
-      ["invalid", "malformed", "unreadable"].includes(
-        r.retroState ?? retro[i]?.state ?? ""
-      )
+    ...(runs.some((r) =>
+      ["invalid", "malformed", "unreadable"].includes(r.retroState)
     )
       ? [`- Retro warning: ${retroStates}`]
       : []),
   ];
 
-  const builds = runs.flatMap(
-    (run): { version?: string | undefined; build?: string | undefined }[] =>
-      run.provenance ?? [{}]
-  );
+  const builds = runs.flatMap((run) => run.provenance);
 
   const [startedAt] = runs
     .flatMap((run) =>
@@ -734,7 +700,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       incomplete: collected("incomplete") ?? 0,
       storageFailed: collected("storageFailed") ?? 0,
     },
-    retroState: retroStates === DASH ? UNAVAILABLE_TEXT : textOf(retroStates),
+    retroState: textOf(retroStates),
   };
 
   return {
@@ -761,8 +727,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     noLabel,
     recovery,
     hostTurnsComplete,
-    allHaveCollection,
-    workloadCalls,
     roleRows: spendRowsOf(roleGroups),
     tierRows: spendRowsOf(tiersShown),
     stageRows: spendRowsOf(stageGroups),

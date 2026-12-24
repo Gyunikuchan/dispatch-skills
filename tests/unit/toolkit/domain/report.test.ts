@@ -32,6 +32,7 @@ import {
 } from "../../../../skills/dispatch/scripts/toolkit/domain/severity.ts";
 import { defined } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
+import { EMPTY_RUN } from "../../../helpers/run-facts.ts";
 
 const finding = (overrides: Record<string, string> = {}) => ({
   impact: "blocks",
@@ -114,9 +115,11 @@ const invocation = (overrides: Partial<InvocationFacts> = {}) =>
 // SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
 const facts = (overrides: Partial<RunFacts> = {}) =>
   ({
+    ...EMPTY_RUN,
     provenance: [{ version: "0.7.1", build: "ab".repeat(32) }],
     os: "windows",
-    host: "claude",
+    hosts: ["claude"],
+    retroState: overrides.observations === undefined ? "missing" : "collected",
     verb: "review",
     level: "medium",
     outcome: "complete",
@@ -129,7 +132,6 @@ const facts = (overrides: Partial<RunFacts> = {}) =>
       },
     ],
     invocations: [invocation()],
-    reviews: [],
     ...overrides,
   }) as RunFacts;
 

@@ -994,7 +994,7 @@ const sectionText = (
 
     if (workload.length) {
       const storageFailed =
-        sum(runs.map((run) => run.collection?.storageFailed)) ?? 0;
+        sum(runs.map((run) => run.collection.storageFailed)) ?? 0;
 
       const eligible = workload.filter((round) => round.budgeted);
       const over = eligible.filter((round) => round.overBudget);
@@ -1156,7 +1156,7 @@ const appendix = (runs: readonly RunFacts[]) => {
       ""
     );
 
-    for (const snapshot of run.provenance ?? [{}]) {
+    for (const snapshot of run.provenance) {
       if (
         !hasText(snapshot.version) &&
         !hasText(snapshot.build) &&
@@ -1303,18 +1303,14 @@ export const renderDiagnostics = (
   );
 
   const metadataLines = [
-    `- Build: ${unique(runs.flatMap((run) => (run.provenance ?? [{}]).map((p) => `dispatch ${p.version ?? DASH} · build ${p.build ?? DASH}`)))}`,
+    `- Build: ${unique(runs.flatMap((run) => run.provenance.map((p) => `dispatch ${p.version ?? DASH} · build ${p.build ?? DASH}`)))}`,
     `- Host: ${hostsText} · OS: ${osText}`,
     ...(pricer
       ? [
           `- Rate basis: table ${rateBasis.tableAsOf} · UTC day ${data.dayText ?? DASH} · ${rateBasis.originCounts.shipped} shipped, ${rateBasis.originCounts.override} override · ${rateBasis.matchCounts.qualified} qualified, ${rateBasis.matchCounts.wildcard} wildcard, ${rateBasis.matchCounts.generic} generic`,
         ]
       : []),
-    ...(runs.some((run) => run.timingScope === "tool-calls")
-      ? [
-          `- Timing scope: summed tool-call durations (overlap possible); host reasoning, user wait, ${hasHostRows ? "native/writer timing" : "native/writer usage"}, pre-enablement work unavailable.`,
-        ]
-      : []),
+    `- Timing scope: summed tool-call durations (overlap possible); host reasoning, user wait, ${hasHostRows ? "native/writer timing" : "native/writer usage"}, pre-enablement work unavailable.`,
     hasHostRows
       ? "- Full conversation totals: host/subagent rows cover recorded host sessions in their windows; full collection and storage loss are unobservable."
       : "- Full conversation totals unavailable: CLI launches only; full collection and storage loss are unobservable.",
@@ -1322,13 +1318,7 @@ export const renderDiagnostics = (
     `- Collection health: ${collectionState} · ${collectionCounts}`,
   ];
 
-  let toolkitCallsText = `Captured toolkit calls ${DASH}`;
-
-  if (data.allHaveCollection) {
-    toolkitCallsText = `Captured toolkit calls ${countText(summaryValues.toolkitCalls)}${collectionPartial ? " (partial)" : ""} (excl. report/diagnostics)`;
-  } else if (data.workloadCalls.length > 0) {
-    toolkitCallsText = `Review-window toolkit calls ${countText(summaryValues.toolkitCalls)} (excl. report/diagnostics)`;
-  }
+  const toolkitCallsText = `Captured toolkit calls ${countText(summaryValues.toolkitCalls)}${collectionPartial ? " (partial)" : ""} (excl. report/diagnostics)`;
 
   const { waste } = summaryValues;
 

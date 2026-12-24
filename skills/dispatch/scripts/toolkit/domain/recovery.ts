@@ -239,7 +239,7 @@ const reviewChurnOf = (
 const recoveryCoverageOf = (
   runs: readonly RunFacts[]
 ): RecoveryValues["coverage"] => {
-  if (runs.some((run) => (run.collection?.partial ?? 0) > 0)) {
+  if (runs.some((run) => run.collection.partial > 0)) {
     return "partial";
   }
 

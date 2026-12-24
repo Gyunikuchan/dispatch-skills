@@ -1088,7 +1088,7 @@ const measureSide = (
 
   collectExclusions();
 
-  const partialCaptures = run.collection?.partial ?? 0;
+  const partialCaptures = run.collection.partial;
 
   if (partialCaptures > 0) {
     unavailable.push(

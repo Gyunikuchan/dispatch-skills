@@ -115,7 +115,7 @@ export const costCoverage = (
     reasons.add("bounded cost range");
   }
 
-  if (runs.some((run) => (run.collection?.partial ?? 0) > 0)) {
+  if (runs.some((run) => run.collection.partial > 0)) {
     partial = true;
     reasons.add("captures partial");
   }

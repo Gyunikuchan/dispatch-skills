@@ -19,7 +19,7 @@ import { resultFilePattern } from "./output.ts";
 import { entriesOrEmpty, readStored } from "./stored-file.ts";
 
 interface RetroRead {
-  retroState: NonNullable<RunFacts["retroState"]>;
+  retroState: RunFacts["retroState"];
   observations?: unknown;
 }
 

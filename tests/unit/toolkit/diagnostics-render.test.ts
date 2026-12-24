@@ -54,6 +54,7 @@ import type { JsonObject } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
 import { recordPlanChecks, recordBound } from "../../helpers/ledger-setup.ts";
 import { saveRound } from "../../helpers/review-round.ts";
+import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 import { sessionFixture, createSession } from "../../helpers/session-world.ts";
 import { missingDb, lines, usageFs, query } from "../../helpers/usage-fs.ts";
 import { openIntegration } from "./helpers/integration-git.ts";
@@ -150,8 +151,7 @@ test("Copilot qualified models survive public collection gates rendering and exa
   const rates = { [model]: { rates: { input: 1_000_000, output: 2_000_000 } } };
 
   const facts = sanitizeFacts({
-    phases: [],
-    reviews: [],
+    ...EMPTY_RUN,
     invocations: [invocation],
     hostUsages: [hostUsage],
     provenance: [{ config: { pricing: rates } }],
@@ -195,8 +195,7 @@ test("Copilot qualified models survive public collection gates rendering and exa
     "private@example.com",
   ]) {
     const rejected = sanitizeFacts({
-      phases: [],
-      reviews: [],
+      ...EMPTY_RUN,
       invocations: [
         {
           phase: "implementation",
@@ -221,8 +220,8 @@ test("Copilot child receipt turns are not supplemented twice in summary role or 
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const { text } = renderDiagnostics([
     {
+      ...EMPTY_RUN,
       phases: [{ key: "implementation", name: "implementation" }],
-      reviews: [],
       invocations: [invocation],
     },
   ]);
@@ -260,7 +259,7 @@ test("Copilot accounting detail folds before the report cap with closed markup a
 
     // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
     const { text } = renderDiagnostics([
-      { phases, reviews: [], invocations: [], hostUsages: [hostUsage] },
+      { ...EMPTY_RUN, phases, hostUsages: [hostUsage] },
     ]);
 
     assert.ok(Buffer.byteLength(text) <= 131_072);
@@ -316,8 +315,8 @@ test("renders copilot actor stages", () => {
   // Actor counters sum to the invocation's counters, so the allow-list keeps the actors.
   const { text: report } = renderDiagnostics([
     {
+      ...EMPTY_RUN,
       phases: [{ key: "phase-impl", name: "implementation" }],
-      reviews: [],
       invocations: [
         {
           phase: "phase-impl",
@@ -380,13 +379,10 @@ test("renders copilot actor stages", () => {
   );
 });
 
-const hostRun = (hosts: readonly string[], host: string, measure = false) =>
+const hostRun = (hosts: readonly string[], measure = false) =>
   sanitizeFacts({
-    phases: [],
-    reviews: [],
-    invocations: [],
+    ...EMPTY_RUN,
     hosts,
-    host,
     ...(measure && {
       hostUsages: [
         {
@@ -415,17 +411,14 @@ const hostSummaryLines = (runs: readonly RunFacts[]) =>
     );
 
 test("renders host lists from one and several hosts", () => {
-  // An empty list falls back to the single host; the Summary names hosts without scoping which thread was measured.
-  assert.deepEqual(hostSummaryLines([hostRun([], "claude", true)]), [
+  // The Summary names hosts without scoping which thread was measured.
+  assert.deepEqual(hostSummaryLines([hostRun(["claude"], true)]), [
     "- Coverage warning: partial (rate table unavailable)",
     "- Host: claude · OS: —",
   ]);
   // Hosts repeated across runs list once.
   assert.deepEqual(
-    hostSummaryLines([
-      hostRun([], "claude"),
-      hostRun(["claude", "codex"], "x"),
-    ]),
+    hostSummaryLines([hostRun(["claude"]), hostRun(["claude", "codex"])]),
     [
       "- Coverage warning: partial (host usage unavailable, rate table unavailable, subagent usage unavailable)",
       "- Host: claude, codex · OS: —",
@@ -1184,10 +1177,8 @@ test("subagent-1 alias numbers the first subagent independently of the host alia
     const markdown = fs.readFileSync(
       writeDiagnosticsPair(f.session, [
         {
+          ...EMPTY_RUN,
           outcome: "complete",
-          phases: [],
-          invocations: [],
-          reviews: [],
           hostUsages: [
             {
               platform: "claude",
@@ -1234,10 +1225,8 @@ test("reserve responder renders beside the failed target slot on the critical-pa
     const markdown = fs.readFileSync(
       writeDiagnosticsPair(f.session, [
         {
+          ...EMPTY_RUN,
           outcome: "complete",
-          phases: [],
-          invocations: [],
-          reviews: [],
           roundTiming: [
             {
               review: "review-0123456789abcdef",
@@ -1283,10 +1272,8 @@ const timedRound = (
 
   try {
     const facts: RunFacts = {
+      ...EMPTY_RUN,
       outcome: "complete",
-      phases: [],
-      invocations: [],
-      reviews: [],
       roundTiming: [{ review: TIMING_REVIEW, round: 1, slots }],
     };
 
@@ -1471,9 +1458,7 @@ test("a killed attempt keeps its outcome and wrap-up through the sanitize round 
   };
 
   const sanitized = sanitizeFacts({
-    phases: [],
-    reviews: [],
-    invocations: [],
+    ...EMPTY_RUN,
     roundTiming: [
       {
         review: TIMING_REVIEW,
@@ -1799,9 +1784,7 @@ test("reports linked restart work and unavailable coverage beside retry metrics"
   const ref = "01234567-89ab-4def-8123-0123456789ab";
 
   const facts = {
-    phases: [],
-    invocations: [],
-    reviews: [],
+    ...EMPTY_RUN,
     recoverySelections: [
       {
         ref,
@@ -1851,8 +1834,7 @@ const pastCapRow = (
 });
 
 const pastCapRun = (cause: "failed" | "clean") => ({
-  phases: [],
-  invocations: [],
+  ...EMPTY_RUN,
   reviews: [pastCapRow(1, { cap: 1 }), pastCapRow(2, { cap: 1, cause })],
 });
 
@@ -1868,8 +1850,7 @@ test("the rounds-past-cap bullet survives the review-health row fold", () => {
   const { text: report } = renderDiagnostics(
     [
       {
-        phases: [],
-        invocations: [],
+        ...EMPTY_RUN,
         reviews: [
           {
             phase: defined(keys[0]),
@@ -1916,9 +1897,7 @@ test("no rounds-past-cap bullet without a recorded cap or a round above it", () 
     [pastCapRow(1), pastCapRow(2), pastCapRow(3)],
     [1, 2, 3].map((round) => pastCapRow(round, { cap: 3 })),
   ]) {
-    const { text: report } = renderDiagnostics([
-      { phases: [], invocations: [], reviews },
-    ]);
+    const { text: report } = renderDiagnostics([{ ...EMPTY_RUN, reviews }]);
 
     assert.match(report, /## Review health/u);
     assert.doesNotMatch(report, /Rounds past cap/u);
@@ -1939,8 +1918,7 @@ test("a multi-run report prefixes each rounds-past-cap bullet with its run numbe
 
 test("the diagnostics allow-list keeps only known round causes and positive in-range caps", () => {
   const kept = sanitizeFacts({
-    phases: [],
-    invocations: [],
+    ...EMPTY_RUN,
     reviews: [
       pastCapCause("fix-induced"),
       pastCapCause("unknown-origin"),
@@ -1959,9 +1937,7 @@ test("the diagnostics allow-list keeps only known round causes and positive in-r
   ]);
 
   const caps = sanitizeFacts({
-    phases: [],
-    invocations: [],
-    reviews: [],
+    ...EMPTY_RUN,
     roundTiming: [3, 0, -1, 1.5, 1001, "2"].map((cap, i) => ({
       review: pastCapReview,
       round: i + 1,
@@ -1998,8 +1974,7 @@ const choiceEntry = (
 });
 
 const choiceRun = (proposed: number) => ({
-  phases: [],
-  invocations: [],
+  ...EMPTY_RUN,
   reviews: [pastCapRow(1)],
   reviewChoices: [choiceEntry({ proposed })],
 });
@@ -2012,8 +1987,7 @@ const choiceLines = (report: string) =>
 test("review health lists fix-choice counts and each step-back in ledger order per review", () => {
   const { text: report } = renderDiagnostics([
     {
-      phases: [],
-      invocations: [],
+      ...EMPTY_RUN,
       reviews: [pastCapRow(1), pastCapRow(2)],
       reviewChoices: [
         choiceEntry({
@@ -2041,8 +2015,7 @@ test("review health omits the part of a review-choice entry that has nothing to 
     choiceLines(
       renderDiagnostics([
         {
-          phases: [],
-          invocations: [],
+          ...EMPTY_RUN,
           reviews: [pastCapRow(1)],
           reviewChoices: [entry],
         },
@@ -2061,9 +2034,7 @@ test("review health omits the part of a review-choice entry that has nothing to 
 test("review health renders for a run whose only review fact is a review-choice entry", () => {
   const { text: report } = renderDiagnostics([
     {
-      phases: [],
-      invocations: [],
-      reviews: [],
+      ...EMPTY_RUN,
       reviewChoices: [
         choiceEntry({
           alternative: 1,
@@ -2096,9 +2067,7 @@ test("a multi-run report prefixes each review-choice line with its run number", 
 
 test("the diagnostics allow-list keeps review choices with four known fields and drops invalid parts and empty entries", () => {
   const kept = sanitizeFacts({
-    phases: [],
-    invocations: [],
-    reviews: [],
+    ...EMPTY_RUN,
     reviewChoices: [
       {
         phase: pastCapReview,
@@ -2147,10 +2116,8 @@ const verificationRow = (stage: HostStage, input: number) => ({
 const verificationRun = (
   verification?: NonNullable<RunFacts["verification"]>
 ): RunFacts => ({
+  ...EMPTY_RUN,
   outcome: "complete",
-  phases: [],
-  invocations: [],
-  reviews: [],
   ...(verification && { verification }),
 });
 
@@ -2430,6 +2397,7 @@ test("json write: the pair writer's JSON holds no canary string", () => {
     };
 
     const canaryRun: RunFacts = {
+      ...EMPTY_RUN,
       phases: [
         {
           key: "review",
@@ -2465,6 +2433,7 @@ test("reconcile: a failed check warns in both files and the pair still writes", 
 
     // The yield fold holds no row for the finding, so the findings files and the yield rows disagree.
     const run: RunFacts = {
+      ...EMPTY_RUN,
       phases: [{ key: "review", name: "review", outcome: "complete" }],
       invocations: [],
       reviews: [],

@@ -413,10 +413,8 @@ const readRun = (
       verbOf(fold, tasks.size > 0, rounds.length > 0, verifications.length > 0)
     ),
     outcome,
-    timingScope: "tool-calls",
     ...opt("captureSpan", captureSpanOf(captures)),
     os: process.platform,
-    ...opt("host", hostNames[0]),
     ...(hostNames.length && { hosts: hostNames }),
     ...startOf(session, captures, hostContext),
     phases,

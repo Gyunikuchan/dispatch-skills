@@ -106,13 +106,7 @@ export const retroObservations = (value: unknown) => {
   }[] = [];
 
   if (!Array.isArray(value)) {
-    return {
-      state: "invalid",
-      values: [],
-      rejected: 0,
-      rejectedBy,
-      rejections,
-    };
+    return { values: [], rejected: 0, rejectedBy, rejections };
   }
 
   const items: unknown[] = value;
@@ -163,7 +157,6 @@ export const retroObservations = (value: unknown) => {
   }
 
   return {
-    state: items.length ? "collected" : "empty",
     values,
     rejected: rejections.length,
     rejectedBy,
