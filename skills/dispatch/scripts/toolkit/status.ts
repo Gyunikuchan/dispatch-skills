@@ -5,7 +5,7 @@ import { inheritsModelEffort } from "../lib/platform-registry.ts";
 import { pendingRejectionWarnings } from "./confirmations.ts";
 import { storedPath } from "./contained-path.ts";
 import type { StoredPath } from "./contained-path.ts";
-import { deliveryReadiness, focusRefusal } from "./delivery-gates.ts";
+import { deliveryReadiness } from "./delivery-gates.ts";
 import type { DeliveryBlock } from "./delivery-gates.ts";
 import type { LintDefect } from "./domain/document-lint.ts";
 import { isGitObjectId } from "./domain/ids.ts";
@@ -873,12 +873,6 @@ export const resumeStatus = async (ctx: SessionScope) => {
       : null;
   };
 
-  // Every gate of the predicate passed, so only focus, which moves no tree, can still hold the delivery.
-  const deliverable = (fold: Fold, plan: ParsedPlan) =>
-    focusRefusal(fold, plan) === undefined
-      ? result("delivery-pending")
-      : result("focus-required");
-
   const routed = (block: DeliveryBlock) =>
     block.route === "review"
       ? result("delivery-blocked", {
@@ -1090,7 +1084,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
 
       const block = await deliveryReadiness(ctx, fold, cwd);
 
-      return block ? routed(block) : deliverable(fold, derived.plan);
+      return block ? routed(block) : result("delivery-pending");
     }
 
     if (review.held) {
@@ -1101,7 +1095,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
     const block = await deliveryReadiness(ctx, fold, cwd);
 
     if (!block) {
-      return deliverable(fold, derived.plan);
+      return result("delivery-pending");
     }
 
     return block.route === "review" && review.next

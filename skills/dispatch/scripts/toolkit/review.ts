@@ -20,15 +20,14 @@ import {
   resolveLaunch,
 } from "./fanout/launch.ts";
 import { confirmGate, levelGate, selectedLevel } from "./gates.ts";
-import type { HandlerContext, HandlerResult } from "./handler.ts";
+import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload, readNativeFailures } from "./input.ts";
 import { assertHandWritten, withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import { owedLiteRound } from "./lite-debt.ts";
-import type { OwedRoundResult } from "./lite-debt.ts";
 import { withLease } from "./lock.ts";
 import { present } from "./narrow.ts";
-import { inStep, SUMMARY_MAX_BYTES, ToolError } from "./output.ts";
+import { inStep, ToolError } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import { binding } from "./records.ts";
 import {
@@ -37,7 +36,8 @@ import {
   resolveRevision,
   resolveSpec,
 } from "./review-capture.ts";
-import { createReviewCache, runReviewRound } from "./review-round.ts";
+import { createReviewCache } from "./review-round-view.ts";
+import { runReviewRound } from "./review-round.ts";
 import {
   latestArtifactRound,
   reviewDirectory,
@@ -116,56 +116,6 @@ const appendNote = async (
   }
 
   return await append();
-};
-
-// NOTE: the owed round is an earlier one (the new round has no rulings yet), so the result reports it and never refuses (warn only).
-const withOwedLite = (
-  result: HandlerResult,
-  lite: OwedRoundResult
-): HandlerResult => {
-  const { value } = result;
-
-  if (
-    !result.ok ||
-    !isRecord(value) ||
-    value["skipped"] === true ||
-    (lite.owed === undefined && lite.warning === undefined)
-  ) {
-    return result;
-  }
-
-  const earlier = value["warning"];
-
-  // The lite brief selects the newest completed round, so the skipped round can only be explained by a note.
-  const liteWarnings = [
-    ...(lite.owed
-      ? [
-          `fix-review-lite skipped for ${lite.owed.review} round ${lite.owed.round}; record a note explaining the skip`,
-        ]
-      : []),
-    ...(lite.warning === undefined ? [] : [lite.warning]),
-  ].join("; ");
-
-  const warning = [
-    ...(typeof earlier === "string" && earlier !== "" ? [earlier] : []),
-    liteWarnings,
-  ].join("; ");
-
-  // A summary already at its byte bound keeps its own text; the value warning still carries the note.
-  const prefixed = `warning: ${liteWarnings}; ${result.summary}`;
-
-  return {
-    ...result,
-    value: {
-      ...value,
-      ...(lite.owed && { owedLite: lite.owed }),
-      warning,
-    },
-    summary:
-      Buffer.byteLength(prefixed, "utf-8") <= SUMMARY_MAX_BYTES
-        ? prefixed
-        : result.summary,
-  };
 };
 
 interface NoteOutcome {
@@ -319,10 +269,9 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
 
   fs.mkdirSync(directory, { recursive: true });
 
-  const lite: OwedRoundResult =
-    kind === "code" ? {} : owedLiteRound(session, fold);
+  const lite = kind === "code" ? {} : owedLiteRound(session, fold);
 
-  const result = await withLease(
+  return await withLease(
     session,
     `review:${review}`,
     deps,
@@ -345,10 +294,9 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
         requested,
         target,
         series,
+        lite,
       })
   );
-
-  return withOwedLite(result, lite);
 };
 
 export const reviewRun = async (ctx: HandlerContext) => {

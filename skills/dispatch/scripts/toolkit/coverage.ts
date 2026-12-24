@@ -11,7 +11,7 @@ import {
   isSlotOutcome,
   slotFile,
 } from "./fanout/store.ts";
-import { ToolError } from "./output.ts";
+import type { SlotOutcome } from "./fanout/store.ts";
 import { coverageDecision, isQuotedByUser, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { roundApplies } from "./review-binding.ts";
@@ -24,11 +24,17 @@ import {
   savedRounds,
 } from "./review-state.ts";
 import { readStoredAs, valueOrRefuse } from "./stored-file.ts";
-import type { Stored } from "./stored-file.ts";
 
 export type CoverageDecision = "none" | "rerun" | "majority" | "user";
 
+/** No coverage can be established; the message names the file that cannot be trusted. */
+interface UnreadableCoverage {
+  state: "unreadable";
+  message: string;
+}
+
 export interface CoverageState {
+  state: "readable";
   // saved non-reserve logical slots across applicable rounds
   targets: string[];
   // closed targets whose latest event in applicable rounds is a whole-target completion
@@ -49,116 +55,126 @@ export interface CoverageState {
   decision: CoverageDecision;
 }
 
+export type Coverage = CoverageState | UnreadableCoverage;
+
 interface Tracked {
   complete: boolean;
   failures: { seq: number; whole: boolean }[];
   last: number;
 }
 
+const unreadable = (file: string) => ({ state: "unreadable" as const, file });
+
+/** The rounds that apply to the bound artifacts with their attempts and slot outcomes, or the first file that cannot be trusted. */
+const coverageRounds = (session: string, fold: Fold, review: string) => {
+  const applies = roundApplies(session, fold, review);
+  const rounds = [];
+
+  for (const { number, dir, round, complete } of savedRounds(
+    reviewDirectory(session, review)
+  )) {
+    if (round.state === "missing") {
+      continue;
+    }
+
+    if (round.state !== "ok" || !isBoundRound(round.value)) {
+      return unreadable(round.file);
+    }
+
+    const { value: metadata } = round;
+
+    if (!applies(metadata)) {
+      continue;
+    }
+
+    const attempts = [];
+
+    for (const gen of fs
+      .readdirSync(dir)
+      .map(reviewGenerationNumber)
+      .filter((generation) => generation !== undefined)
+      .toSorted((left, right) => left - right)) {
+      const read = readStoredAs(
+        attemptsFile(reviewGenerationDirectory(dir, gen)),
+        isFailedAttempts
+      );
+
+      if (read.state === "ok") {
+        attempts.push(...read.value.map((item) => ({ ...item, gen })));
+      } else if (read.state !== "missing") {
+        return unreadable(read.file);
+      }
+    }
+
+    const slots = metadata.roster
+      .filter((slot) => !slot.reserve)
+      .map((slot) => slot.slot);
+
+    const saved: [string, SlotOutcome | null][] = [];
+
+    for (const slot of slots) {
+      const read = readStoredAs(
+        slotFile(reviewGenerationDirectory(dir, metadata.generation), slot),
+        isSlotOutcome
+      );
+
+      if (read.state === "missing") {
+        saved.push([slot, null]);
+        continue;
+      }
+
+      if (
+        read.state !== "ok" ||
+        (read.value.state === "failed" &&
+          !attempts.some(
+            (item) => item.slot === slot && item.gen === metadata.generation
+          ))
+      ) {
+        return unreadable(read.file);
+      }
+
+      saved.push([slot, read.value]);
+    }
+
+    rounds.push({
+      number,
+      metadata,
+      slots,
+      attempts,
+      saved,
+      finalized: complete,
+      whole: isWholeTargetRound(metadata),
+      allFailed:
+        saved.length > 0 &&
+        saved.every(([, outcome]) => outcome?.state === "failed"),
+    });
+  }
+
+  return { state: "ok" as const, rounds };
+};
+
 /**
  * Folds saved round files and user records into per-slot coverage over the rounds that apply to the bound artifacts. Failures come from every generation's attempts.json;
  * completions come from the current generation of a finalized round. It writes nothing; unreadable files fail closed.
  */
-export const coverageState = (session: string, fold: Fold, review: string) => {
-  const applies = roundApplies(session, fold, review);
-  const root = reviewDirectory(session, review);
+export const coverageState = (
+  session: string,
+  fold: Fold,
+  review: string
+): Coverage => {
+  const read = coverageRounds(session, fold, review);
 
-  const trusted = <T>(read: Stored<T>) => {
-    if (read.state === "ok") {
-      return read.value;
-    }
+  if (read.state === "unreadable") {
+    return {
+      state: "unreadable",
+      message: `Cannot establish coverage for ${review}: ${path.relative(
+        reviewDirectory(session, review),
+        read.file
+      )}`,
+    };
+  }
 
-    if (read.state === "missing") {
-      return null;
-    }
-
-    return unreadable(read.file);
-  };
-
-  const unreadable = (file: string): never => {
-    throw new ToolError(
-      "coverage-required",
-      `Cannot establish coverage for ${review}: ${path.relative(root, file)}`
-    );
-  };
-
-  const rounds = savedRounds(root).flatMap(
-    ({ number, dir, round, complete }) => {
-      const metadata = trusted(round);
-
-      if (!metadata) {
-        return [];
-      }
-
-      if (!isBoundRound(metadata)) {
-        unreadable(round.file);
-      }
-
-      if (!applies(metadata)) {
-        return [];
-      }
-
-      const attempts = fs
-        .readdirSync(dir)
-        .map(reviewGenerationNumber)
-        .filter((gen) => gen !== undefined)
-        .toSorted((a, b) => a - b)
-        .flatMap((gen) => {
-          const file = attemptsFile(reviewGenerationDirectory(dir, gen));
-          const list = trusted(readStoredAs(file, isFailedAttempts)) ?? [];
-
-          return list.map((item) => ({ ...item, gen }));
-        });
-
-      const slots = metadata.roster
-        .filter((slot) => !slot.reserve)
-        .map((slot) => slot.slot);
-
-      const saved = slots.map(
-        (slot) =>
-          [
-            slot,
-            trusted(
-              readStoredAs(
-                slotFile(
-                  reviewGenerationDirectory(dir, metadata.generation),
-                  slot
-                ),
-                isSlotOutcome
-              )
-            ),
-          ] as const
-      );
-
-      for (const [slot, outcome] of saved) {
-        if (
-          outcome?.state === "failed" &&
-          !attempts.some(
-            (item) => item.slot === slot && item.gen === metadata.generation
-          )
-        ) {
-          unreadable(
-            slotFile(reviewGenerationDirectory(dir, metadata.generation), slot)
-          );
-        }
-      }
-
-      return [
-        {
-          number,
-          metadata,
-          slots,
-          attempts,
-          saved,
-          finalized: complete,
-          whole: isWholeTargetRound(metadata),
-          allFailed:
-            saved.length > 0 &&
-            saved.every(([, outcome]) => outcome?.state === "failed"),
-        },
-      ];
-    }
-  );
+  const { rounds } = read;
 
   const targets = [...new Set(rounds.flatMap((round) => round.slots))];
   const tracked = new Map<string, Tracked>();
@@ -258,6 +274,7 @@ export const coverageState = (session: string, fold: Fold, review: string) => {
   }
 
   return {
+    state: "readable",
     targets,
     completed,
     open,

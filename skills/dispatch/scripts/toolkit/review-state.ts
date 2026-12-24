@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 
 import { toPosixPath } from "../lib/fs-ext.ts";
@@ -8,6 +7,7 @@ import { isLevel } from "../lib/level.ts";
 import type { Level } from "../lib/level.ts";
 import { statePath } from "../lib/session-paths.ts";
 import type { Underfill, RosterSlot } from "../policy/roster.ts";
+import { canonical } from "./contained-path.ts";
 import type { FindingUnit } from "./domain/finding-units.ts";
 import {
   INTEGRATION_REVIEW,
@@ -42,15 +42,6 @@ import {
 } from "./stored-file.ts";
 import type { Stored } from "./stored-file.ts";
 
-/** Real path when it resolves, else the resolved input, so a missing file still compares by path. */
-export const canonical = (file: string) => {
-  try {
-    return fs.realpathSync.native(file);
-  } catch {
-    return path.resolve(file);
-  }
-};
-
 export const reviewRoot = (session: string) => statePath(session, "reviews");
 
 export const reviewDirectory = (session: string, review: string) =>
@@ -69,9 +60,6 @@ export const reviewGenerationDirectory = (
 /** The diff packet of a generation, saved so a re-entered round renders the same prompt. */
 export const reviewPacketFile = (generationDir: string) =>
   path.join(generationDir, "diff-packet.md");
-
-export const reviewSlotsDirectory = (roundDir: string, generation: number) =>
-  path.join(reviewGenerationDirectory(roundDir, generation), SLOTS_DIR);
 
 export const reviewRoundFile = (roundDir: string) =>
   path.join(roundDir, "round.json");
@@ -435,16 +423,22 @@ export interface CompletedRound {
 export const isBoundRound = (round: Pick<Round, "spec" | "target">) =>
   isRecord(round.spec) && isNonBlank(round.spec.path) && Boolean(round.target);
 
+/** The slot files of one generation, by name; each caller decides what an unusable file means. */
+export const slotFilesOf = (roundDir: string, generation: number) => {
+  const slots = path.join(
+    reviewGenerationDirectory(roundDir, generation),
+    SLOTS_DIR
+  );
+
+  return entriesOrEmpty(slots)
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
+    .map((entry) => path.join(slots, entry.name))
+    .toSorted((a, b) => a.localeCompare(b));
+};
+
 /** Whether any slot file of the round's generation holds a finished review; the first one that does ends the read. */
-const hasDoneSlot = (dir: string, generation: number, strict: boolean) => {
-  const slots = reviewSlotsDirectory(dir, generation);
-
-  return entriesOrEmpty(slots).some((entry) => {
-    if (!entry.isFile() || !entry.name.endsWith(".json")) {
-      return false;
-    }
-
-    const file = path.join(slots, entry.name);
+const hasDoneSlot = (dir: string, generation: number, strict: boolean) =>
+  slotFilesOf(dir, generation).some((file) => {
     const slot = readStored(file);
 
     if (slot.state === "unreadable") {
@@ -461,7 +455,6 @@ const hasDoneSlot = (dir: string, generation: number, strict: boolean) => {
       slot.value["state"] === "done"
     );
   });
-};
 
 const roundedFindings = (read: Stored<FindingsValue>, strict: boolean) => {
   if (read.state !== "ok") {
@@ -609,12 +602,9 @@ export const scanReviews = (session: string) => {
     }
   };
 
-  const slotFiles = (directory: string) => {
+  const slots = (dir: string, generation: number) => {
     try {
-      return entriesOrEmpty(directory)
-        .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
-        .toSorted((a, b) => a.name.localeCompare(b.name))
-        .map((entry) => readStored(path.join(directory, entry.name)));
+      return slotFilesOf(dir, generation).map(readStored);
     } catch (error) {
       unreadable.push(error);
 
@@ -646,10 +636,7 @@ export const scanReviews = (session: string) => {
         review: reviewEntry.name,
         dir,
         round,
-        slots:
-          current === undefined
-            ? []
-            : slotFiles(reviewSlotsDirectory(dir, current)),
+        slots: current === undefined ? [] : slots(dir, current),
         findings: readStored(reviewFindingsFile(dir)),
         generations: [
           ...new Set([

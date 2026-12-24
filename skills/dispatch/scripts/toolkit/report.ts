@@ -265,17 +265,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
     confirmationError = error.message;
   }
 
-  let coverage: WalkthroughView["coverage"];
-
-  try {
-    coverage = coverageState(ctx.session, fold, INTEGRATION_REVIEW);
-  } catch (error) {
-    if (!(error instanceof ToolError && error.reason === "coverage-required")) {
-      throw error;
-    }
-
-    coverage = "unreadable";
-  }
+  const coverage = coverageState(ctx.session, fold, INTEGRATION_REVIEW);
 
   return {
     fold,

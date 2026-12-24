@@ -3,7 +3,7 @@ import path from "node:path";
 import { toPosixPath } from "../lib/fs-ext.ts";
 import { GRADES } from "./claim-table.ts";
 import type { ClaimRow } from "./claim-table.ts";
-import type { CoverageState } from "./coverage.ts";
+import type { Coverage } from "./coverage.ts";
 import {
   RESOLUTION_HEADING,
   RESOLUTION_TITLE,
@@ -117,7 +117,7 @@ export interface WalkthroughView {
   reviewRows: readonly ReviewRow[];
   reviewRounds: readonly RoundLink[];
   reviewFixes: readonly ReviewFixReport[];
-  coverage?: CoverageState | "unreadable";
+  coverage?: Coverage;
   runtimeProof?: ProofView;
 }
 
@@ -726,7 +726,7 @@ const coverageLines = (state: WalkthroughView["coverage"]) => {
   }
 
   const lines =
-    state === "unreadable"
+    state.state === "unreadable"
       ? ["- Coverage state unreadable"]
       : [
           ...(state.open.length

@@ -10,7 +10,7 @@ import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/ty
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { createReviewCache } from "../../../skills/dispatch/scripts/toolkit/review-round.ts";
+import { createReviewCache } from "../../../skills/dispatch/scripts/toolkit/review-round-view.ts";
 import { planOf, withHeader } from "../../helpers/artifacts.ts";
 import {
   anything,

@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { errorMessage } from "../lib/fs-ext.ts";
 import { readTextIfPresent } from "../lib/node-fs-ext.ts";
+import { acceptedFixes } from "./accepted-fixes.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
 import {
   briefBarBullet,
@@ -14,6 +15,7 @@ import {
   writeBrief,
   RESEARCH_REPLY_LIMIT,
 } from "./brief-shared.ts";
+import { canonical } from "./contained-path.ts";
 import { governedText } from "./domain/document-lint.ts";
 import {
   consumerSearchText,
@@ -34,19 +36,25 @@ import {
   worktreeSeries,
 } from "./domain/ids.ts";
 import { sectionBodies } from "./domain/markdown-structure.ts";
+import { displayPath, safeText } from "./domain/sanitize.ts";
 import { skipBlockers } from "./domain/skip-blockers.ts";
-import { diffPaths, gitRaw, readOnlyEnv, gitOk, parentsOf } from "./git.ts";
+import {
+  diffPaths,
+  gitRaw,
+  readOnlyEnv,
+  gitOk,
+  parentsOf,
+  CONTENT_DIFF_FLAGS,
+  inputDiff,
+  listFiles,
+} from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import {
-  generatedPaths,
   integrationCheckout,
-  integrationClosed,
-  integrationRecord,
   liteCoveredCommits,
   openingSeq,
-  owedSyncReview,
-  syncedRecords,
 } from "./integration-state.ts";
+import type { OwedSyncReview } from "./integration-state.ts";
 import { withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import {
@@ -55,32 +63,23 @@ import {
   fixOf,
   nextLiteOrdinal,
   NO_CHANGE,
-  owedLite,
+  nextOwedLite,
   owedLiteRound,
   reviewedSeqOf,
 } from "./lite-debt.ts";
 import type { Fix } from "./lite-debt.ts";
 import { ToolError, warningCount } from "./output.ts";
-import { boundPlan } from "./plan-view.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import { binding, rowsOf } from "./records.ts";
 import { boundReviews, roundApplies } from "./review-binding.ts";
 import { worktreeSnapshot } from "./review-capture.ts";
 import {
-  acceptedFixes,
-  CONTENT_DIFF_FLAGS,
-  displayPath,
-  inputDiff,
-  listFiles,
-  packetScope,
   plannedNewPaths,
   resolveCitations,
-  safeText,
   sensitiveScan,
-} from "./review-packet.ts";
+} from "./review-lookups.ts";
 import {
   baseOf,
-  canonical,
   completedReviewRounds,
   headOf,
   latestArtifactRound,
@@ -93,6 +92,7 @@ import {
   specSnapshotFile,
 } from "./review-state.ts";
 import type { ReviewTarget } from "./review-state.ts";
+import { sessionScope } from "./session-scope.ts";
 import { cycleFiles, cycleRel } from "./verification-layout.ts";
 import { currentVerificationCycle } from "./verification-state.ts";
 
@@ -195,7 +195,7 @@ const planDesignCollector = async (
   }
 
   const listing = await listFiles(ctx.deps, root);
-  const scope = packetScope(root, ctx.session);
+  const scope = sessionScope(root, ctx.session);
   const inputFile = reviewerInputPath(reviewDir, round.number);
 
   const noteKey = liteNoteKey(
@@ -288,7 +288,7 @@ const scanChanged = async (
   const scan = sensitiveScan(
     root,
     [...new Set([...listing, ...changed])],
-    packetScope(canonical(ctx.manifest.repositoryRoot), ctx.session),
+    sessionScope(ctx.manifest.repositoryRoot, ctx.session),
     new Set()
   );
 
@@ -420,8 +420,6 @@ const fixQuestions = (session: string, fold: Fold, fixes: readonly Fix[]) => {
 
 // SECTION: sync collector
 
-type SyncDebt = NonNullable<ReturnType<typeof owedSyncReview>>;
-
 const SYNC_SUBJECT =
   "Judge the sync merge below. For each hand-resolved path, compare each parent's diff against the merge base with the merged file, and report a side change that the merge lost or altered as a contradiction. Judge each repair commit's diff against the merged content.";
 
@@ -433,7 +431,7 @@ const NO_FINDINGS = "- None: a sync merge has no accepted findings.";
 const readSyncRanges = async (
   ctx: HandlerContext,
   fold: Fold,
-  owed: SyncDebt
+  owed: OwedSyncReview
 ) => {
   const repository = canonical(ctx.manifest.repositoryRoot);
   const root = integrationRoot(ctx, fold);
@@ -508,7 +506,7 @@ const readSyncRanges = async (
 const syncCollector = (
   ctx: HandlerContext,
   fold: Fold,
-  owed: SyncDebt
+  owed: OwedSyncReview
 ): LiteCollector<{ merge: string }, { [key: string]: never }> => {
   const prefix = syncReviewKeyPrefix(owed.merge);
 
@@ -902,52 +900,6 @@ export const renderFixReviewLiteBrief = async (
   target: string
 ) => await renderLiteBrief(ctx, await planDesignCollector(ctx, target));
 
-/** The oldest owed lite review: a sync review, else the code, plan or design review that `owedLite` names. Reads files only, so a refusal writes nothing. */
-const owedReview = (ctx: HandlerContext, fold: Fold) => {
-  const reviewedSeq = reviewedSeqOf(ctx.session, fold);
-
-  if (
-    integrationRecord(fold) !== undefined &&
-    !integrationClosed(fold) &&
-    syncedRecords(fold).length > 0
-  ) {
-    const read = boundPlan(fold, ctx.manifest.repositoryRoot);
-
-    if (read.state === "unreadable") {
-      throw new ToolError(
-        "invalid-input",
-        `Cannot read bound plan ${read.path}: ${errorMessage(read.error)}`
-      );
-    }
-
-    if (read.state !== "ok") {
-      throw new ToolError("lint-errors", read.reason);
-    }
-
-    const owed = owedSyncReview(fold, generatedPaths(read.plan), reviewedSeq);
-
-    if (owed) {
-      return { kind: "sync", owed } as const;
-    }
-  }
-
-  const { owed, artifact, warning } = owedLite(ctx.session, fold);
-
-  if (!owed) {
-    throw new ToolError(
-      "nothing-to-review",
-      warning ?? "No lite review is owed"
-    );
-  }
-
-  return artifact === undefined
-    ? ({
-        kind: "code",
-        selection: { review: owed.review, round: owed.round, reviewedSeq },
-      } as const)
-    : ({ kind: "artifact", artifact } as const);
-};
-
 // A review ID holds no path separator, so it names one review directory of the session.
 const CODE_REVIEW_ID = /^code-[A-Za-z0-9._-]+$/u;
 
@@ -1105,22 +1057,29 @@ export const renderLiteReview = async (ctx: HandlerContext) => {
 
   if (target === undefined) {
     const fold = foldLedger(ctx.session);
-    const owed = owedReview(ctx, fold);
+    const { sync, owed, artifact, warning } = nextOwedLite(ctx.session, fold);
 
-    if (owed.kind === "sync") {
-      return await renderLiteBrief(ctx, syncCollector(ctx, fold, owed.owed));
+    if (sync) {
+      return await renderLiteBrief(ctx, syncCollector(ctx, fold, sync));
     }
 
-    if (owed.kind === "code") {
-      return await renderLiteBrief(
-        ctx,
-        codeCollector(ctx, fold, owed.selection)
+    if (artifact !== undefined) {
+      return await renderFixReviewLiteBrief(ctx, artifact);
+    }
+
+    if (!owed) {
+      throw new ToolError(
+        "nothing-to-review",
+        warning ?? "No lite review is owed"
       );
     }
 
+    const { review, round } = owed;
+    const reviewedSeq = reviewedSeqOf(ctx.session, fold);
+
     return await renderLiteBrief(
       ctx,
-      await planDesignCollector(ctx, owed.artifact)
+      codeCollector(ctx, fold, { review, round, reviewedSeq })
     );
   }
 

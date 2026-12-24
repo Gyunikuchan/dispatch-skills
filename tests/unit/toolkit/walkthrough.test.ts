@@ -816,6 +816,7 @@ test("downgraded finding: a downgraded row appears in attention and in the findi
 // SECTION: Coverage
 
 const coverage = (overrides: Partial<CoverageState> = {}): CoverageState => ({
+  state: "readable",
   targets: ["codex[0]", "opencode[1]", "claude[2]", "agy[3]"],
   completed: ["claude[2]", "agy[3]"],
   open: [],
@@ -894,7 +895,11 @@ test("walkthrough reports coverage open slots, overrides, rounds, unreadable and
   // walkthrough reports coverage unreadable state and nothing when no slot failed
   {
     assert.match(
-      findings(renderWalkthrough(view({ coverage: "unreadable" }))),
+      findings(
+        renderWalkthrough(
+          view({ coverage: { state: "unreadable", message: "torn" } })
+        )
+      ),
       /^- Coverage state unreadable$/mu
     );
     const plain = renderWalkthrough(view());
@@ -1881,7 +1886,7 @@ test("walkthrough renders the findings summary and per-round folds at the sectio
         findings: 1,
         path: `review/round-${round}/findings.json`,
       })),
-      coverage: "unreadable",
+      coverage: { state: "unreadable", message: "torn" },
     })
   );
 

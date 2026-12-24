@@ -34,7 +34,6 @@ import { admission } from "./review-admission.ts";
 import { applicableReviewIds } from "./review-binding.ts";
 import { captureReviewTarget } from "./review-capture.ts";
 import {
-  isFinalizedFindings,
   isRecoveryRound,
   recoveryTargetHash,
   reviewDirectory,
@@ -389,8 +388,29 @@ export const openPlanReview = (
 };
 
 // SECTION: Integration review
-const isRoundRecord = (value: unknown): value is Round =>
-  isRecord(value) && isRecord(value["spec"]);
+/** The saved rounds of the integration review; every path that the reader opens passes the containment check first. */
+const containedRounds = (session: string) => {
+  const reviewDir = reviewDirectory(session, REVIEW);
+
+  const directory = recoveryPath(
+    session,
+    reviewPointer(session, reviewDir),
+    "directory"
+  );
+
+  if (directory === undefined) {
+    return [];
+  }
+
+  for (const { number } of reviewRoundEntries(fs.readdirSync(directory))) {
+    const dir = reviewRoundDirectory(reviewDir, number);
+
+    recoveryPath(session, reviewPointer(session, reviewRoundFile(dir)));
+    recoveryPath(session, reviewPointer(session, reviewFindingsFile(dir)));
+  }
+
+  return savedRounds(reviewDir);
+};
 
 /** The integration checkout that a code round reviews; `synced` when a caller sync moved its base. */
 interface ReviewedCheckout {
@@ -408,38 +428,24 @@ export const integrationReviewStep = async (
   { cwd, base, head, synced }: ReviewedCheckout
 ): Promise<{ held?: ReviewStep; next?: ReviewStep } | null> => {
   const { session, manifest, deps } = ctx;
-  const reviewDir = reviewDirectory(session, REVIEW);
+  const rounds = containedRounds(session);
+  const latest = rounds.at(-1);
 
-  const directory = recoveryPath(
-    session,
-    reviewPointer(session, reviewDir),
-    "directory"
-  );
-
-  const numbers =
-    directory === undefined
-      ? []
-      : reviewRoundEntries(fs.readdirSync(directory)).map(
-          ({ number }) => number
-        );
-
-  const last = numbers.at(-1);
-
-  if (last === undefined) {
+  if (latest === undefined) {
     return null;
   }
 
-  const roundDir = reviewRoundDirectory(reviewDir, last);
+  const { number: last, dir: roundDir } = latest;
   const round = reviewPointer(session, reviewRoundFile(roundDir));
-  const saved = readOptional(session, round, isRecoveryRound);
+  const saved = valueOrRefuse(latest.round);
 
-  if (!saved || !Number.isSafeInteger(last) || saved.round !== last) {
+  if (!isRecoveryRound(saved) || saved.round !== last) {
     return { held: { reason: "state-unreadable" } };
   }
 
   parsePinsFlag(saved.pins);
   const evidence = reviewPointer(session, reviewFindingsFile(roundDir));
-  const findings = readOptional(session, evidence, isFinalizedFindings);
+  const findings = valueOrRefuse(latest.findings);
 
   const bound = binding(fold);
   const current = currentHashes(manifest.repositoryRoot, bound);
@@ -497,23 +503,13 @@ export const integrationReviewStep = async (
     return { held: { reason: "state-unreadable" } };
   }
 
-  const prior = numbers
-    .filter((n) => n < last)
-    .flatMap((n) => {
-      const priorDir = reviewRoundDirectory(reviewDir, n);
-      const pointer = reviewPointer(session, reviewFindingsFile(priorDir));
-      const value = readOptional(session, pointer, isFinalizedFindings);
+  const prior = rounds.slice(0, -1).flatMap(({ dir, ...read }) => {
+    const value = valueOrRefuse(read.findings);
+    const metadata = value && valueOrRefuse(read.round);
+    const pointer = reviewPointer(session, reviewFindingsFile(dir));
 
-      const metadata =
-        value &&
-        readOptional(
-          session,
-          reviewPointer(session, reviewRoundFile(priorDir)),
-          isRoundRecord
-        );
-
-      return value && metadata ? [{ findings: value, metadata, pointer }] : [];
-    });
+    return value && metadata ? [{ findings: value, metadata, pointer }] : [];
+  });
 
   const rulings = rowsOf(fold, "ruling");
 

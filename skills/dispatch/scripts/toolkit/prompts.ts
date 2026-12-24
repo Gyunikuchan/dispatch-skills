@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { fixLines } from "./accepted-fixes.ts";
 import { resolveIncrement } from "./domain/design.ts";
 import { parentPin, parseHeader } from "./domain/document-lint.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
@@ -26,7 +27,6 @@ import {
 import type { ReviewKind } from "./domain/types.ts";
 import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
-import { fixLines } from "./review-packet.ts";
 import type { RejectionRequest, ReviewTarget } from "./review-state.ts";
 
 interface PromptValues {
@@ -299,6 +299,10 @@ export const reviewPrompt = (
       confirmation
   );
 };
+
+/** Asks the same session for the report that its answer lacks. */
+export const REPORT_REQUEST =
+  'Your previous answer did not include a valid final report. Reply with only the final JSON report in the required format (a JSON object with "status" and "findings", plus "confirmations" with requestId (the assigned Request ID), decision and rationale for every assigned confirmation request), or {"status":"BLOCKED","reason":"<what you could not read, and why>"} if you cannot read the target or the governing spec. Do not repeat the review.';
 
 /** A compact round that asks the assigned source slots to confirm or dispute one rejection each; it renders the frame's `## Confirmation template`. */
 export const confirmationPrompt = (

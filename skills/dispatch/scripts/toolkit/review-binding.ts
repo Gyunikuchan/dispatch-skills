@@ -2,11 +2,11 @@ import path from "node:path";
 
 import { readManifest } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
+import { canonical } from "./contained-path.ts";
 import { INTEGRATION_REVIEW, reviewId } from "./domain/ids.ts";
 import { integrationRecord, openingBases } from "./integration-state.ts";
 import { binding } from "./records.ts";
 import type { BoundPaths, Fold } from "./records.ts";
-import { canonical } from "./review-state.ts";
 import type { Round } from "./review-state.ts";
 
 export interface BoundReview {

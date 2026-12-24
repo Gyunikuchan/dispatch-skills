@@ -20,6 +20,7 @@ import type {
   ReviewLaunch,
 } from "../../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
+import { REPORT_REQUEST } from "../../../../skills/dispatch/scripts/toolkit/prompts.ts";
 import { observerField } from "../../../helpers/call-context.ts";
 import type { Caller } from "../../../helpers/call-context.ts";
 import { copySkill, minimalConfig } from "../../../helpers/skill-copy.ts";
@@ -46,6 +47,7 @@ export const reviewLaunch = (
   round: { review: "code", round: 1 },
   wholeTarget: true,
   spillDir: path.join(f.session, "spill"),
+  reportRequest: REPORT_REQUEST,
   pinned: false,
   ...extra,
 });

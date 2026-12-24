@@ -9,6 +9,24 @@ import {
 } from "../lib/fs-ext.ts";
 import { safeRelativePath } from "./domain/relative-path.ts";
 
+/** Real path when it resolves, else the resolved input, so a missing file still compares by path. */
+export const canonical = (file: string) => {
+  try {
+    return fs.realpathSync.native(file);
+  } catch {
+    return path.resolve(file);
+  }
+};
+
+/** The real path, or null when it does not resolve. */
+export const realpathOrNull = (file: string) => {
+  try {
+    return fs.realpathSync(file);
+  } catch {
+    return null;
+  }
+};
+
 /** The real path of a regular file inside the real repository root; undefined for a missing, unreadable or escaping path. */
 export const repositoryFile = (root: string, relative: string) => {
   let file: string | undefined;
