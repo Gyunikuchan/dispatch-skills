@@ -109,12 +109,7 @@ export const dirtyPaths = async ({ deps, root }: CallerTree) => [
   ...new Set([
     ...(await diffPaths(deps, root, { from: "HEAD" })),
     // Without exclude rules, Git lists the untracked and the ignored paths together.
-    ...(await gitPaths(
-      deps,
-      root,
-      ["ls-files", "--others", "-z"],
-      readOnlyEnv()
-    )),
+    ...(await gitPaths(deps, root, ["ls-files", "--others", "-z"])),
   ]),
 ];
 
@@ -125,21 +120,16 @@ export const strayStaged = async (
   delivered: readonly string[]
 ) => {
   const stagedAgainst = async (tree: string) =>
-    await gitPaths(
-      deps,
-      root,
-      [
-        "diff",
-        "--cached",
-        "--ita-visible-in-index",
-        "--name-only",
-        "--no-renames",
-        "-z",
-        tree,
-        "--",
-      ],
-      readOnlyEnv()
-    );
+    await gitPaths(deps, root, [
+      "diff",
+      "--cached",
+      "--ita-visible-in-index",
+      "--name-only",
+      "--no-renames",
+      "-z",
+      tree,
+      "--",
+    ]);
 
   const staged = await stagedAgainst("HEAD");
 

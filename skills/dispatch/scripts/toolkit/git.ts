@@ -365,7 +365,7 @@ export const gitPaths = async (
   cwd: string,
   args: string[],
   env?: NodeJS.ProcessEnv
-) => splitPaths(await gitRaw(deps, cwd, args, env));
+) => splitPaths(await gitRaw(deps, cwd, args, readOnlyEnv(env)));
 
 export const headCommit = async (deps: GitDeps, cwd: string) =>
   await gitOk(deps, cwd, ["rev-parse", "HEAD"], readOnlyEnv());
@@ -431,20 +431,15 @@ export const parentsOf = async (deps: GitDeps, cwd: string, commit: string) => {
 };
 
 export const commitPaths = async (deps: GitDeps, cwd: string, commit: string) =>
-  await gitPaths(
-    deps,
-    cwd,
-    [
-      "diff-tree",
-      "--no-commit-id",
-      "--name-only",
-      "--no-renames",
-      "-r",
-      "-z",
-      commit,
-    ],
-    readOnlyEnv()
-  );
+  await gitPaths(deps, cwd, [
+    "diff-tree",
+    "--no-commit-id",
+    "--name-only",
+    "--no-renames",
+    "-r",
+    "-z",
+    commit,
+  ]);
 
 interface DiffRange {
   /** Absent: the index, or HEAD with `cached`. */
@@ -462,22 +457,17 @@ export const diffPaths = async (
   cwd: string,
   { from, to, cached, filter, paths = [] }: DiffRange = {}
 ) =>
-  await gitPaths(
-    deps,
-    cwd,
-    [
-      "diff",
-      ...(cached ? ["--cached"] : []),
-      "--name-only",
-      ...(filter === undefined ? [] : [`--diff-filter=${filter}`]),
-      "--no-renames",
-      "-z",
-      ...[from, to].filter((revision) => revision !== undefined),
-      "--",
-      ...paths,
-    ],
-    readOnlyEnv()
-  );
+  await gitPaths(deps, cwd, [
+    "diff",
+    ...(cached ? ["--cached"] : []),
+    "--name-only",
+    ...(filter === undefined ? [] : [`--diff-filter=${filter}`]),
+    "--no-renames",
+    "-z",
+    ...[from, to].filter((revision) => revision !== undefined),
+    "--",
+    ...paths,
+  ]);
 
 export const unmergedPaths = async (deps: GitDeps, cwd: string) =>
   await diffPaths(deps, cwd, { filter: "U" });
@@ -530,8 +520,7 @@ export const inputDiff = async (
     const result = await git(deps, cwd, [
       "diff",
       "--no-index",
-      "--no-color",
-      "--no-ext-diff",
+      ...CONTENT_DIFF_FLAGS,
       "--",
       before,
       after,

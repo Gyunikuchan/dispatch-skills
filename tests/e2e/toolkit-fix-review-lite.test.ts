@@ -7,11 +7,13 @@ import { test } from "node:test";
 
 import { nodeErrorCode } from "../../skills/dispatch/scripts/lib/fs-ext.ts";
 import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
+import { inputDiff } from "../../skills/dispatch/scripts/toolkit/git.ts";
 import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   currentHashes,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import { binding } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { FILE_PLAN } from "../helpers/artifacts.ts";
 import {
@@ -770,4 +772,24 @@ test("brief fix-review-lite renders a worktree review as the last done round's s
   } finally {
     r.cleanup();
   }
+});
+
+test("a textconv driver of the repository never hides a change from an input diff", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "input-diff-textconv-"));
+
+  t.after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  spawnSync("git", ["init", "-q"], { cwd: root });
+  spawnSync("git", ["config", "diff.fold.textconv", "tr a-z A-Z <"], {
+    cwd: root,
+  });
+  fs.writeFileSync(path.join(root, ".gitattributes"), "*.md diff=fold\n");
+  fs.writeFileSync(path.join(root, "before.md"), "word\n");
+  fs.writeFileSync(path.join(root, "after.md"), "WORD\n");
+
+  const diff = await inputDiff(nodeDeps(), root, "before.md", "after.md");
+
+  assert.ok(diff.ok && diff.changed, JSON.stringify(diff));
+  assert.ok(diff.stdout.includes("-word\n+WORD\n"));
 });
