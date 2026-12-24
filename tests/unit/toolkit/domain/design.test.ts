@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { incrementDesignSource } from "../../../../scripts/fixtures/brief-golden-inputs.ts";
+import type { IncrementRow } from "../../../../scripts/fixtures/brief-golden-inputs.ts";
 import {
+  incompatibleIncrements,
   parseDesign,
   validateApproachRequirements,
   validateIncrementRequirements,
@@ -974,4 +977,80 @@ test("AD trade-offs and rejected alternatives warn unless folded, while visible 
       open
     );
   }
+});
+
+const parsedDesign = (rows: readonly IncrementRow[]) => {
+  const parsed = parseDesign(incrementDesignSource(rows));
+  assert.equal(parsed.ok, true, "the design fixture lints clean");
+
+  return defined(parsed.ok ? parsed.design : null);
+};
+
+test("increments are compatible only when each side admits the other and neither lists a conflict", () => {
+  const graph = parsedDesign([
+    ["I01", "none", "I02, I03, I04", "none"],
+    ["I02", "none", "I01, I03", "I04"],
+    ["I03", "none", "I01, I02, I04", "none"],
+    ["I04", "none", "I01, I03", "I02"],
+    ["I05", "none", "none", "none"],
+  ]);
+
+  const all = ["I01", "I02", "I03", "I04", "I05"];
+
+  assert.deepEqual(incompatibleIncrements(graph, "I01", all), ["I05"]);
+  assert.deepEqual(incompatibleIncrements(graph, "I02", all), ["I04", "I05"]);
+  assert.deepEqual(incompatibleIncrements(graph, "I03", all), ["I05"]);
+  assert.deepEqual(incompatibleIncrements(graph, "I04", all), ["I02", "I05"]);
+  // An increment that admits none excludes every other, from either side.
+  assert.deepEqual(incompatibleIncrements(graph, "I05", all), [
+    "I01",
+    "I02",
+    "I03",
+    "I04",
+  ]);
+  assert.deepEqual(incompatibleIncrements(graph, "I05", ["I03"]), ["I03"]);
+  assert.deepEqual(incompatibleIncrements(graph, "I03", ["I05"]), ["I05"]);
+
+  const everyone = parsedDesign([
+    ["I01", "none", "all", "none"],
+    ["I02", "none", "all", "none"],
+  ]);
+
+  assert.deepEqual(incompatibleIncrements(everyone, "I01", ["I02"]), []);
+});
+
+const omitField = (source: string, id: string, field: string) =>
+  source.replace(
+    new RegExp(`(### ${id} [\\s\\S]*?)- ${field}: .*\\n`, "u"),
+    "$1"
+  );
+
+test("an omitted Parallel with admits no increment, an omitted Conflicts with reads as none, and an unknown increment admits none", () => {
+  const source = incrementDesignSource([
+    ["I01", "none", "I03", "none"],
+    ["I02", "none", "none", "none"],
+    ["I03", "none", "I01", "none"],
+  ]);
+
+  const parsed = parseDesign(
+    omitField(
+      omitField(source, "I02", "Parallel with"),
+      "I03",
+      "Conflicts with"
+    )
+  );
+
+  assert.ok(parsed.ok, JSON.stringify(parsed));
+
+  assert.deepEqual(incompatibleIncrements(parsed.design, "I02", ["I01"]), [
+    "I01",
+  ]);
+  assert.deepEqual(
+    incompatibleIncrements(parsed.design, "I01", ["I02", "I03"]),
+    ["I02"]
+  );
+  assert.deepEqual(incompatibleIncrements(parsed.design, "I03", ["I01"]), []);
+  assert.deepEqual(incompatibleIncrements(parsed.design, "I09", ["I01"]), [
+    "I01",
+  ]);
 });

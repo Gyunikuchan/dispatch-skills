@@ -7,6 +7,7 @@ import { testedTree } from "../../../skills/dispatch/scripts/toolkit/evidence.ts
 import {
   git,
   gitOk,
+  gitPaths,
   gitRaw,
   headBranch,
   headState,
@@ -566,4 +567,45 @@ describe("headState", () => {
 
     assert.match(message, /git rev-parse in \/work\/tree/u);
   });
+});
+
+test("gitPaths preserves leading whitespace on NUL-delimited filenames", async () => {
+  const inputs: (string | undefined)[] = [];
+
+  const deps: Parameters<typeof gitPaths>[0] = {
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    run: (_argv, { stdin }) => {
+      inputs.push(stdin);
+
+      return Promise.resolve({
+        exit: 0,
+        stdout: " foo.ts\0src/two.ts\0",
+        stderr: "",
+      });
+    },
+  };
+
+  const paths = await gitPaths(deps, ".", [
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "-z",
+  ]);
+
+  assert.deepEqual(paths, [" foo.ts", "src/two.ts"]);
+  assert.equal(
+    await gitRaw(
+      deps,
+      ".",
+      ["update-index", "-z", "--index-info"],
+      undefined,
+      "payload\0"
+    ),
+    " foo.ts\0src/two.ts\0"
+  );
+  assert.deepEqual(inputs, [undefined, "payload\0"]);
+  assert.equal(
+    await gitOk(deps, ".", ["diff", "--name-only", "-z"]),
+    "foo.ts\0src/two.ts\0"
+  );
 });
