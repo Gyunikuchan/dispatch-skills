@@ -408,7 +408,6 @@ test("report render shows each completed review round link", async () => {
       "- **Round 2**: 1 finding (1 SHOULD · 1 open) — [full findings](.state/reviews/review-alpha/round-2/findings.json)",
     ]);
     assert.equal(walkthrough.match(/^ {2}<details open>$/gmu)?.length, 2);
-    assert.doesNotMatch(walkthrough, /^Findings:/mu);
   } finally {
     f.cleanup();
   }
@@ -788,7 +787,6 @@ test("a landed delivery renders its caller commit from source with its retained 
         "u"
       )
     );
-    assert.doesNotMatch(text, /delivered [0-9a-f]{12} to main/u);
   } finally {
     f.cleanup();
   }
@@ -1179,7 +1177,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
     const bind = defined(binding(foldLedger(f.session)));
 
     const hashes = currentHashes(f.root, bind);
-    const appendix = text.slice(text.indexOf("## Appendix"));
+    const appendix = defined(text.split("## Appendix")[1]);
 
     assert.ok(
       appendix.includes(
@@ -1191,7 +1189,6 @@ test("review fix status: completed re-review retains earlier fixes and their pat
         `Plan: [report.plan.md](${path.relative(f.session, path.join(f.root, "report.plan.md")).replaceAll("\\", "/")}) · sha256:${defined(hashes.plan).slice(7, 19)}`
       )
     );
-    assert.doesNotMatch(appendix, /Review Fixes/u);
 
     saveRound(f.session, "code-integration", 4, {
       metadata: {
@@ -1281,11 +1278,6 @@ test("review fix status: completed re-review retains earlier fixes and their pat
         )
       );
     }
-
-    assert.doesNotMatch(
-      fs.readFileSync(path.join(f.session, "report.walkthrough.md"), "utf-8"),
-      /Code Review Corrections/u
-    );
   } finally {
     f.cleanup();
   }

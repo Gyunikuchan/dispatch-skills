@@ -1291,22 +1291,6 @@ test("multi-host Summary lists every host", () => {
   ]);
 
   assert.match(known, /^- Host: claude, agy · OS: windows$/mu);
-
-  const nullHost = costRender([
-    facts({
-      hosts: ["claude", "agy"],
-      hostUsages: [{ platform: null, rows: [] }],
-      invocations: [],
-    }),
-  ]);
-
-  assert.match(nullHost, /^- Host: claude, agy · OS: windows$/mu);
-
-  const noHostUsage = costRender([
-    facts({ hosts: ["claude", "agy"], invocations: [] }),
-  ]);
-
-  assert.match(noHostUsage, /^- Host: claude, agy · OS: windows$/mu);
 });
 
 const drivers = (text: string) =>

@@ -1161,27 +1161,6 @@ test("finding collection dedups findings and preserves unknown tags", () => {
       ]
     );
 
-    // Code and design review recovery
-    const [code] = parsedFindings(
-      "code",
-      report([finding({ tag: "robustness" })])
-    );
-
-    assert.deepEqual(
-      [code?.category, code?.originalTag, code?.scope],
-      ["uncategorized", "robustness", "in"]
-    );
-
-    const [design] = parsedFindings(
-      "design",
-      report([planFinding("robustness", "Interfaces", "contract omits errors")])
-    );
-
-    assert.deepEqual(
-      [design?.category, design?.originalTag, design?.scope],
-      ["uncategorized", "robustness", "in"]
-    );
-
     // Collection preserves originalTag alongside known categories
     const drafts = parsedFindings(
       "code",

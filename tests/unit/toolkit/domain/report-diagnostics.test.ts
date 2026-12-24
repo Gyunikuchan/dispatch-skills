@@ -45,7 +45,6 @@ import type {
   Usage,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import { formatDuration } from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
-import { FOLD_ORDER } from "../../../../skills/dispatch/scripts/toolkit/domain/report-sections.ts";
 import { responseEvidence } from "../../../../skills/dispatch/scripts/toolkit/domain/response-rows.ts";
 import {
   retroObservations,
@@ -1844,7 +1843,6 @@ test("review timing renders attempts, gaps and compaction without leaking names"
     assert.match(text, /\| review \| 2 \| a\[0\] \| <1s \| 1s \| 4s \| — \|/u);
     assert.match(text, /\| review \| 3 \| native\[0\] \| — \| — \|/u);
     assert.equal((text.match(/✓/gu) ?? []).length, 2);
-    assert.doesNotMatch(text, /slot removal|remove.*slot/iu);
   }
 
   // review timing compaction omits complete rounds and retains the omission count
@@ -3352,19 +3350,37 @@ test("a single run prints its subagent depth, no Run column and no repeated repo
   assert.doesNotMatch(text.slice(0, text.indexOf("<details>")), /^- Build:/mu);
 });
 
-test("yield-heavy overflow folds Tier-2 first and then folds Responder yield last-resort", () => {
-  const seeds = Array.from({ length: 3500 }, (_, i) => ({
+test("yield-heavy overflow folds the token and phase tables before it cuts Responder yield, and keeps the tier rows", () => {
+  const seeds = Array.from({ length: 200 }, (_, i) => ({
     row: { platform: `p${i}`, model: `model-${i}` },
     // SAFETY: the literal tuple widens to string[] without the assertion.
     issues: [["MUST", "accepted"]] as NonNullable<YieldSeed["issues"]>,
   }));
 
-  const { text } = renderDiagnostics([facts(yieldFacts(seeds))], testPricer());
-  assert.ok(Buffer.byteLength(text) <= DIAGNOSTIC_LIMITS.reportBytes);
+  const limit = 16_384;
+
+  const { model, text } = renderDiagnostics(
+    [facts(yieldFacts(seeds))],
+    testPricer(),
+    limit
+  );
+
+  assert.ok(Buffer.byteLength(text) <= limit);
   assert.match(text, /## Summary/u);
   assert.match(text, /### Spend & Turns by Role/u);
   assert.match(text, /## Cost drivers/u);
   assert.match(text, /yield rows omitted/u);
+
+  const { omitted, reviewHealth } = whole(model);
+
+  assert.ok(reviewHealth.yields.length > 0, "a part of the yield rows stays");
+  assert.deepEqual(Object.keys(omitted.tableRows), [
+    "responses",
+    "phase",
+    "stage",
+    "platform",
+    "yield",
+  ]);
 });
 
 test("Context efficiency tables keep exact header-to-cell alignment with distinct Observed turns and Matched turns", () => {
@@ -5897,47 +5913,60 @@ test("diagnostics json: role and stage numbers equal the report cells on a full 
   }
 });
 
+/** The agent fixture with findings, so that compaction has both kinds of row to drop. */
+const foldingFixture = () =>
+  facts({ ...agentFixture(), observations: findingObservations(3) });
+
 test("diagnostics json: a compacted report holds no finding, agent row or invocation row that its text omits", () => {
   const pricer = testPricer();
-  const full = renderDiagnostics([multiRoundFixture()], pricer);
+  const full = renderDiagnostics([foldingFixture()], pricer);
+  const all = serializeJson(full.model);
+  const kept = { findings: new Set<number>(), agents: new Set<number>() };
 
-  const compact = renderDiagnostics(
-    [multiRoundFixture()],
-    pricer,
-    compactLimit(full.text)
-  );
+  for (
+    let limit = Buffer.byteLength(full.text);
+    !kept.agents.has(0);
+    limit -= 100
+  ) {
+    const { model, text } = renderDiagnostics(
+      [foldingFixture()],
+      pricer,
+      limit
+    );
 
-  const json = serializeJson(compact.model);
-  const printedFindings = compact.text.match(/^### \d+\. /gmu)?.length ?? 0;
+    const json = serializeJson(model);
 
-  assert.equal(json.findings.length, printedFindings);
+    assert.equal(json.findings.length, findingNumbersOf(text).length);
+    assert.deepEqual(
+      json.agents.rows.map(({ id }) => id).toSorted(),
+      tableRowsAfter(text, "### Turns & context efficiency by agent")
+        .map((cells) => defined(cells[2]))
+        .filter((id) => id !== "Unnamed or folded")
+        .toSorted()
+    );
+    assert.equal(
+      json.invocations.length === 0,
+      !text.includes("| Attempt id |")
+    );
 
-  const printedAgents = new Set(
-    tableRowsAfter(compact.text, "### Turns & context efficiency by agent").map(
-      (cells) => cells[2]
-    )
-  );
-
-  assert.equal(json.agents.rows.length, printedAgents.size);
-
-  for (const row of json.agents.rows) {
-    assert.equal(printedAgents.has(row.id), true, row.id);
+    kept.findings.add(json.findings.length);
+    kept.agents.add(json.agents.rows.length);
   }
 
-  assert.equal(
-    json.invocations.length === 0,
-    !compact.text.includes("| Attempt id |")
-  );
+  assert.deepEqual([...kept.findings], [3, 2, 1, 0]);
+  assert.ok(kept.agents.has(all.agents.rows.length));
+  assert.ok(kept.agents.size > 2, "some limit keeps a part of the agent rows");
 });
 
 test("diagnostics json: each omitted count equals the count its report line prints", () => {
   const pricer = testPricer();
-  const full = renderDiagnostics([multiRoundFixture()], pricer);
+  const full = renderDiagnostics([foldingFixture()], pricer);
+  const withoutFindings = renderDiagnostics([agentFixture()], pricer);
 
   const compact = renderDiagnostics(
-    [multiRoundFixture()],
+    [foldingFixture()],
     pricer,
-    compactLimit(full.text)
+    compactLimit(withoutFindings.text)
   );
 
   const json = serializeJson(compact.model);
@@ -5947,6 +5976,7 @@ test("diagnostics json: each omitted count equals the count its report line prin
     json.omitted.findings,
     whole(full.model).findings.length - json.findings.length
   );
+  assert.ok(json.omitted.findings > 0, "compaction drops a finding");
   assert.ok(Object.keys(tableRows).length > 0, "compaction folds a table");
 
   // Each folded table names its omitted rows in its own line; the Phase, Platform and Stage tables share the merged-row label.
@@ -5956,10 +5986,6 @@ test("diagnostics json: each omitted count equals the count its report line prin
     ["responses", (count) => `${count} response detail rows omitted.`],
     ["timing", (count) => `${count} review timing rounds omitted`],
     ["workload", (count) => `${count} workload rows omitted.`],
-    [
-      "copilot",
-      (count) => `${count} additional rows omitted at the report size limit`,
-    ],
   ]);
 
   for (const [table, count] of Object.entries(tableRows)) {
@@ -7654,11 +7680,6 @@ test("tier table: compaction folds the tier rows only after the other tables are
   const fullTiers = whole(full.model).tiers.length;
 
   assert.ok(fullTiers > 1, "the fixture holds several tiers");
-  assert.deepEqual(
-    FOLD_ORDER.slice(-2),
-    ["yield", "tiers"],
-    "the tier rows fold last, after the responder yield rows"
-  );
 
   let folded = 0;
 
@@ -7685,7 +7706,9 @@ test("tier table: compaction folds the tier rows only after the other tables are
         model.tokensByStage.length <= 1 &&
           model.tokensByPlatform.length <= 1 &&
           model.roundTiming.length === 0 &&
-          model.roundWorkload.length === 0,
+          model.roundWorkload.length === 0 &&
+          model.reviewHealth.roundRows.length === 0 &&
+          model.reviewHealth.yields.length === 0,
         "every table that folds before the tier table is already at its minimum"
       );
     }

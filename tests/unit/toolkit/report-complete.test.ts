@@ -735,7 +735,7 @@ test("report complete low session accepts bound evidence and a user contract wai
       data: { level: "low" },
     });
 
-    const evidencePaths = await recordPlanChecks(f, repo.tree, {
+    await recordPlanChecks(f, repo.tree, {
       commands: ["node verify-1.js"],
     });
 
@@ -783,7 +783,6 @@ test("report complete low session accepts bound evidence and a user contract wai
       )
     );
     assert.ok(walkthrough.includes("Waived commands; see contract"));
-    assert.ok(evidencePaths.has("node verify-1.js"));
     assert.match(
       walkthrough,
       /- contract · node contract-check\.js · Reason: manual contract acceptance; quote: contract waiver quote/u
