@@ -28,7 +28,7 @@ export interface CliOptions extends PackFixtureOptions {
   packs?: readonly Pack[];
 }
 
-export const USAGE = "Usage: path-bytes [--at <commit> | --report]\n";
+const USAGE = "Usage: path-bytes [--at <commit> | --report]\n";
 
 const readSkillFile: Read = (file) =>
   fs.readFileSync(
