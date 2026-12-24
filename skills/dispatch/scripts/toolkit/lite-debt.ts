@@ -15,10 +15,14 @@ import {
   integrationRecord,
   isSyncRepair,
   liteCoveredCommits,
+  generatedPaths,
   openingRows,
+  owedSyncReview,
   syncedRecords,
 } from "./integration-state.ts";
+import type { OwedSyncReview } from "./integration-state.ts";
 import { ToolError } from "./output.ts";
+import { boundPlan } from "./plan-view.ts";
 import { binding, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import { admission } from "./review-admission.ts";
@@ -235,7 +239,7 @@ const hasUnfinishedFullRound = (reviewDir: string, round: number) =>
   );
 
 /** The integration review's reviewed round, when a fix commit after it is named by no lite note and no unfinished round will review it. A round file that cannot be read owes nothing and comes back as a warning, so status keeps reporting. */
-export const owedCodeRound = (session: string, fold: Fold): OwedLiteResult => {
+const owedCodeRound = (session: string, fold: Fold): OwedLiteResult => {
   if (integrationRecord(fold) === undefined || integrationClosed(fold)) {
     return {};
   }
@@ -301,4 +305,41 @@ export const owedLite = (session: string, fold: Fold): OwedLiteResult => {
     }),
     ...(warnings.length > 0 && { warning: warnings.join("; ") }),
   };
+};
+
+/** The oldest owed lite review of any kind: a sync review, else what `owedLite` names. Reads files only. */
+export const nextOwedLite = (
+  session: string,
+  fold: Fold
+): OwedLiteResult & { sync?: OwedSyncReview } => {
+  if (
+    integrationRecord(fold) !== undefined &&
+    !integrationClosed(fold) &&
+    syncedRecords(fold).length > 0
+  ) {
+    const read = boundPlan(fold, readManifest(session).repositoryRoot);
+
+    if (read.state === "unreadable") {
+      throw new ToolError(
+        "invalid-input",
+        `Cannot read bound plan ${read.path}: ${errorMessage(read.error)}`
+      );
+    }
+
+    if (read.state !== "ok") {
+      throw new ToolError("lint-errors", read.reason);
+    }
+
+    const sync = owedSyncReview(
+      fold,
+      generatedPaths(read.plan),
+      reviewedSeqOf(session, fold)
+    );
+
+    if (sync) {
+      return { sync };
+    }
+  }
+
+  return owedLite(session, fold);
 };

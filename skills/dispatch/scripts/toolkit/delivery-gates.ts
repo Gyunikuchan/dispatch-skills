@@ -18,10 +18,10 @@ import { codeReviewOwed } from "./gates.ts";
 import { gitOk, isAncestor, readOnlyEnv, headCommit } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { preservedInspections } from "./inspection-sync.ts";
-import { generatedPaths, owedSyncReview } from "./integration-state.ts";
+import type { OwedSyncReview } from "./integration-state.ts";
 import { lateFixScope } from "./late-fix-paths.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
-import { owedCodeRound, reviewedSeqOf } from "./lite-debt.ts";
+import { nextOwedLite } from "./lite-debt.ts";
 import type { OwedLite } from "./lite-debt.ts";
 import { present } from "./narrow.ts";
 import { ToolError, refuse } from "./output.ts";
@@ -49,7 +49,8 @@ type DeliveryRoute =
   | "sync-review-pending"
   | "verification-pending"
   | "review-settled"
-  | "fix-review-lite-pending";
+  | "fix-review-lite-pending"
+  | "focus-required";
 
 /** Every refusal reason of the gates that `deliveryReadiness` reads. */
 export const DELIVERY_REASONS = [
@@ -60,6 +61,7 @@ export const DELIVERY_REASONS = [
   "sync-review-required",
   "fix-review-lite-required",
   "verification-required",
+  "focus-required",
 ] as const;
 
 type DeliveryReason = (typeof DELIVERY_REASONS)[number];
@@ -377,9 +379,7 @@ const checksBlock = (
       };
 };
 
-const syncReviewBlock = (
-  owed: NonNullable<ReturnType<typeof owedSyncReview>>
-): DeliveryBlock => ({
+const syncReviewBlock = (owed: OwedSyncReview): DeliveryBlock => ({
   reason: "sync-review-required",
   route: "sync-review-pending",
   message: `Sync merge ${owed.merge} needs a lite review; run brief fix-review-lite, rule on its claims, append the skeleton that the brief returns, then rerun worktree deliver; owed for ${[
@@ -436,7 +436,7 @@ export const rejectionBlock = (states: readonly RejectionState[]) => {
 /**
  * The first delivery gate that fails, or null when `worktree deliver` would pass its policy gates; it appends nothing.
  * Both callers read the same gates in one order, so status routes the step that deliver would refuse. A missing automated row comes first; inspection rows, then the user's `manual-complete` rows, wait behind every step that can move the integration tree, so a later re-check cannot invalidate them.
- * Focus moves no tree, so it follows the predicate: deliver refuses it after this passes, and status routes `focus-required`.
+ * Focus moves no tree, so it comes last.
  */
 export const deliveryReadiness = async (
   ctx: Pick<HandlerContext, "deps" | "session" | "manifest" | "phases">,
@@ -481,20 +481,14 @@ export const deliveryReadiness = async (
   }
 
   // A lite review can move the integration tree, so both precede the proof gates and the inspection and manual-complete rows.
-  const owed = owedSyncReview(
-    fold,
-    generatedPaths(plan),
-    reviewedSeqOf(ctx.session, fold)
-  );
+  const { sync, owed } = nextOwedLite(ctx.session, fold);
 
-  if (owed) {
-    return syncReviewBlock(owed);
+  if (sync) {
+    return syncReviewBlock(sync);
   }
 
-  const { owed: owedCode } = owedCodeRound(ctx.session, fold);
-
-  if (owedCode?.kind === "code") {
-    return owedCodeBlock(owedCode);
+  if (owed?.kind === "code") {
+    return owedCodeBlock(owed);
   }
 
   if (!currentRuntimeVerification(fold)) {
@@ -529,10 +523,22 @@ export const deliveryReadiness = async (
     };
   }
 
-  return missingBlock;
+  if (missingBlock) {
+    return missingBlock;
+  }
+
+  const focus = focusRefusal(fold, plan);
+
+  return focus
+    ? {
+        reason: "focus-required",
+        route: "focus-required",
+        message: focus.message,
+      }
+    : null;
 };
 
-/** The policy gates a new delivery passes before any caller-branch write; a rerun of the same write skips them. */
+/** The policy gates a new delivery passes before any caller-branch write, so nothing lands unproven; a rerun of the same write skips them. */
 export const deliveryGates = async (
   ctx: HandlerContext,
   tx: LedgerTransaction,
@@ -542,12 +548,5 @@ export const deliveryGates = async (
 
   if (block) {
     refuse(block.reason, block.message);
-  }
-
-  // The gates refuse before any caller-branch write, so a missing focus never lands unproven.
-  const focus = focusRefusal(tx.fold, loadPlan(tx.fold, ctx.manifest));
-
-  if (focus) {
-    throw focus;
   }
 };

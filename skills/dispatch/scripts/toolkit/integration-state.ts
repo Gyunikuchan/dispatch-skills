@@ -112,7 +112,7 @@ export const generatedPaths = (plan: ParsedPlan | undefined) =>
       .map((change) => change.path)
   );
 
-interface OwedSyncReview {
+export interface OwedSyncReview {
   /** The merge commit of the sync that owes the review. */
   merge: string;
   /** Hand-resolved paths of the sync: a `resolved` path that the plan does not mark `[GENERATED]`. */

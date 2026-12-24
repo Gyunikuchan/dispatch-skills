@@ -2231,7 +2231,6 @@ test("delivery passes on a manual-complete of the current tree and asks again af
 const riskPlan = (risk: string) =>
   withHeader(PLAN, { risk: `${risk} — gate fixture` });
 
-// The deliver gates: the readiness predicate, then the focus rule.
 const gates = async (s: Gates) => {
   await deliveryGates(
     {
