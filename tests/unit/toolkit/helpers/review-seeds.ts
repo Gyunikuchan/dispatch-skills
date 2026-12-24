@@ -3,9 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { artifactHash } from "../../../../skills/dispatch/scripts/toolkit/artifacts.ts";
+import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { appendOne } from "../../../helpers/append-one.ts";
 import { planOf } from "../../../helpers/artifacts.ts";
 import {
+  both,
   defined,
   dictionaryOf,
   jsonObject,
@@ -386,6 +388,59 @@ export const rewriteRound = (
   const metadata = readJson(file, dictionaryOf(jsonValue));
   change(metadata);
   fs.writeFileSync(file, JSON.stringify(metadata));
+};
+
+const seededSlot = (platform: string, index: number) => ({
+  slot: `${platform}[0]`,
+  platform,
+  model: "fake",
+  index,
+  reserve: false,
+});
+
+/** A full round, a confirmation-only round with no repository check, and the user's grant of one rerun. */
+export const seedGrantedRerun = async (
+  f: ReviewFixture,
+  confirmationPlatforms = ["claude", "agy"]
+) => {
+  seedCompletedRound(f, 1, []);
+  rewriteRound(f, 1, (metadata) => {
+    metadata["roster"] = [seededSlot("claude", 0), seededSlot("agy", 1)];
+  });
+
+  const first = narrow(
+    f.read(1, "round.json"),
+    both(jsonObject, withFields({ target: text }))
+  );
+
+  seedConfirmationRound(f, 2, {
+    ...first,
+    generation: 1,
+    roster: confirmationPlatforms.map(seededSlot),
+    scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
+    mode: "confirmation",
+  });
+
+  const second = narrow(f.read(2, "findings.json"), jsonObject);
+  fs.writeFileSync(
+    path.join(f.directory, "round-2", "findings.json"),
+    JSON.stringify({
+      ...second,
+      asOfSeq: 1,
+      repositoryCheck: { state: "unavailable", reason: "fixture" },
+    })
+  );
+  await appendRecords(
+    f.session,
+    {
+      kind: "note",
+      by: "user",
+      quote: "Grant one rerun",
+      key: `repository-rerun:${PLAN_REVIEW}:2:1`,
+      data: { text: "Grant one rerun" },
+    },
+    f.deps
+  );
 };
 
 export const runPlan = async (

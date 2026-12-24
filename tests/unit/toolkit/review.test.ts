@@ -5,11 +5,9 @@ import path from "node:path";
 import { mock, test } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
-  both,
   defined,
   flag,
   jsonObject,
@@ -43,11 +41,10 @@ import {
   seedRound,
   seededFinding,
   seedCompletedRound,
+  seedGrantedRerun,
   seedAcceptedCeiling,
   worktreeRun,
   VALID_TASK_PLAN,
-  seedConfirmationRound,
-  rewriteRound,
 } from "./helpers/review-seeds.ts";
 import type { ReviewFixture } from "./helpers/review-seeds.ts";
 
@@ -1332,57 +1329,7 @@ test("non-code rerun scope names changed headings only with a prior snapshot", a
     const f = await fixture();
 
     try {
-      seedCompletedRound(f, 1, []);
-      rewriteRound(f, 1, (metadata) => {
-        metadata["roster"] = [
-          {
-            slot: "claude[0]",
-            platform: "claude",
-            model: "fake",
-            index: 0,
-            reserve: false,
-          },
-          {
-            slot: "agy[0]",
-            platform: "agy",
-            model: "fake",
-            index: 1,
-            reserve: false,
-          },
-        ];
-      });
-
-      const first = narrow(
-        f.read(1, "round.json"),
-        both(jsonObject, withFields({ target: text }))
-      );
-
-      seedConfirmationRound(f, 2, {
-        ...first,
-        generation: 1,
-        scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
-        mode: "confirmation",
-      });
-      const second = narrow(f.read(2, "findings.json"), jsonObject);
-      fs.writeFileSync(
-        path.join(f.directory, "round-2", "findings.json"),
-        JSON.stringify({
-          ...second,
-          asOfSeq: 1,
-          repositoryCheck: { state: "unavailable", reason: "fixture" },
-        })
-      );
-      await appendRecords(
-        f.session,
-        {
-          kind: "note",
-          by: "user",
-          quote: "Grant one rerun",
-          key: `repository-rerun:${PLAN_REVIEW}:2:1`,
-          data: { text: "Grant one rerun" },
-        },
-        f.deps
-      );
+      await seedGrantedRerun(f);
       fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
       planDelegate(f, CLEAN);
       const third = await f.call();
@@ -1400,58 +1347,8 @@ test("non-code rerun scope names changed headings only with a prior snapshot", a
     const f = await fixture();
 
     try {
-      seedCompletedRound(f, 1, []);
-      rewriteRound(f, 1, (metadata) => {
-        metadata["roster"] = [
-          {
-            slot: "claude[0]",
-            platform: "claude",
-            model: "fake",
-            index: 0,
-            reserve: false,
-          },
-          {
-            slot: "agy[0]",
-            platform: "agy",
-            model: "fake",
-            index: 1,
-            reserve: false,
-          },
-        ];
-      });
-
-      const first = narrow(
-        f.read(1, "round.json"),
-        both(jsonObject, withFields({ target: text }))
-      );
-
-      seedConfirmationRound(f, 2, {
-        ...first,
-        generation: 1,
-        scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
-        mode: "confirmation",
-      });
-      const second = narrow(f.read(2, "findings.json"), jsonObject);
-      fs.writeFileSync(
-        path.join(f.directory, "round-2", "findings.json"),
-        JSON.stringify({
-          ...second,
-          asOfSeq: 1,
-          repositoryCheck: { state: "unavailable", reason: "fixture" },
-        })
-      );
+      await seedGrantedRerun(f);
       fs.rmSync(path.join(f.directory, "round-2", "target.snapshot.md"));
-      await appendRecords(
-        f.session,
-        {
-          kind: "note",
-          by: "user",
-          quote: "Grant one rerun",
-          key: `repository-rerun:${PLAN_REVIEW}:2:1`,
-          data: { text: "Grant one rerun" },
-        },
-        f.deps
-      );
       planDelegate(f, CLEAN);
       const third = await f.call();
       assert.equal(third.exit, 0, JSON.stringify(third));
