@@ -104,7 +104,7 @@ describe("toolkit CLI contract", () => {
           return { exit: 0, stdout: head, stderr: "" };
         }
 
-        if (args[0] === "diff" || args[0] === "ls-files") {
+        if (["diff", "ls-files", "status"].includes(args[0] ?? "")) {
           return { exit: 0, stdout: "", stderr: "" };
         }
 

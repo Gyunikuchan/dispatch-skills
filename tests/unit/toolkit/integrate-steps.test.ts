@@ -370,7 +370,7 @@ describe("integrate steps on the Git model", () => {
     }
   });
 
-  it("refuses a change that is staged and then reverted, before the integrate step or check run records anything", async () => {
+  it("refuses a change that is staged and then reverted, before the integrate step, check run or commit records anything", async () => {
     const r = await checkRepo();
 
     try {
@@ -395,6 +395,14 @@ describe("integrate steps on the Git model", () => {
 
       assert.equal(checked.output.reason, "integration-dirty");
       assert.equal(rowsOf(r, "evidence").length, 0);
+
+      const committed = await r.run(["worktree", "commit", "--reason", "fix"]);
+
+      assert.equal(committed.output.reason, "no-changes");
+      assert.match(
+        committed.output.summary,
+        /staged changes; run git reset in/u
+      );
     } finally {
       r.cleanup();
     }

@@ -1,6 +1,12 @@
 import { sortedJson } from "../lib/json.ts";
 import { formatFixCommit, isFixFor, parseFixCommit } from "./fix-commit.ts";
-import { changedPaths, gitOk, headCommit, headMessage } from "./git.ts";
+import {
+  changedPaths,
+  gitOk,
+  headCommit,
+  headMessage,
+  isClean,
+} from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload, readRequiredReason } from "./input.ts";
 import {
@@ -85,7 +91,12 @@ const commitFix = async (
           (made.reviewFix === undefined ||
             sortedJson(made.reviewFix) !== sortedJson(reviewFix)))
       ) {
-        refuse("no-changes");
+        refuse(
+          "no-changes",
+          (await isClean(ctx.deps, cwd))
+            ? undefined
+            : `The files match HEAD, but the index still holds staged changes; run git reset in ${cwd} to clear them`
+        );
       }
 
       recorded = made.reviewFix;
