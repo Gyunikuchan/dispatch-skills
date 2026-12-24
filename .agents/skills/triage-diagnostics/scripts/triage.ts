@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
+import { formatCost } from "../../../../skills/dispatch/scripts/lib/cost.ts";
 import {
   errorMessage,
   toPosixPath,
@@ -13,7 +14,6 @@ import type {
   JsonValue,
 } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { isEntry } from "../../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
-import { formatCost } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/components.ts";
 import {
   retroObservations,

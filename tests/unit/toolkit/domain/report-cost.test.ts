@@ -2,14 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  resolvePricing,
   sumCost,
   costRangeOf,
-} from "../../../../skills/dispatch/scripts/lib/pricing.ts";
-import type {
-  Cost,
-  Pricer,
-} from "../../../../skills/dispatch/scripts/lib/pricing.ts";
+} from "../../../../skills/dispatch/scripts/lib/cost.ts";
+import type { Cost } from "../../../../skills/dispatch/scripts/lib/cost.ts";
+import { resolvePricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
+import type { Pricer } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import type { DispatchRole } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import type {
   InvocationFacts,

@@ -1,4 +1,4 @@
-import { sumCost } from "../../lib/pricing.ts";
+import { sumCost } from "../../lib/cost.ts";
 import type { Pricer } from "../../lib/pricing.ts";
 import type { HostRole, HostUsageFacts } from "../../lib/usage/rows.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";

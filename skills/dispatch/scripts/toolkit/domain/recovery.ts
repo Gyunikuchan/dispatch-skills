@@ -1,7 +1,8 @@
+import { sumCost } from "../../lib/cost.ts";
+import type { Cost } from "../../lib/cost.ts";
 import { isFailureClass } from "../../lib/failure-class.ts";
 import { hasText } from "../../lib/json.ts";
-import { sumCost } from "../../lib/pricing.ts";
-import type { Cost, Pricer } from "../../lib/pricing.ts";
+import type { Pricer } from "../../lib/pricing.ts";
 import type { CostCoverage } from "./cost-coverage.ts";
 import { costCoverage } from "./cost-coverage.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";

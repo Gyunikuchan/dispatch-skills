@@ -1,5 +1,6 @@
-import { sumCost, costRangeOf } from "../../lib/pricing.ts";
-import type { Cost, Pricer } from "../../lib/pricing.ts";
+import { sumCost, costRangeOf } from "../../lib/cost.ts";
+import type { Cost } from "../../lib/cost.ts";
+import type { Pricer } from "../../lib/pricing.ts";
 import { HOST_ROLES } from "../../lib/usage/rows.ts";
 import type { CallEvidence, CoverageReason } from "../../lib/usage/rows.ts";
 import {

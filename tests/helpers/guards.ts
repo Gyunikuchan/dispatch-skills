@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-import type { Cost } from "../../skills/dispatch/scripts/lib/pricing.ts";
+import type { Cost } from "../../skills/dispatch/scripts/lib/cost.ts";
 
 export type JsonValue =
   | boolean
