@@ -53,6 +53,7 @@ import {
   costValueOf,
   shareValueOf,
 } from "./report-values.ts";
+import { collectionCountsText, warningLines } from "./report-warnings.ts";
 import { responseTableGroups } from "./response-rows.ts";
 import { RETRO_REJECTIONS } from "./retro-notes.ts";
 import { plural } from "./sanitize.ts";
@@ -1275,11 +1276,8 @@ export const renderDiagnostics = (
   const {
     hostsText,
     osText,
-    collectionPartial,
-    collectionState,
-    collectionCounts,
     retroStates,
-    warnings,
+    provenance: { collection },
   } = data;
 
   const hasHostRows = runs.some((run) =>
@@ -1299,10 +1297,10 @@ export const renderDiagnostics = (
       ? "- Full conversation totals: host/subagent rows cover recorded host sessions in their windows; full collection and storage loss are unobservable."
       : "- Full conversation totals unavailable: CLI launches only; full collection and storage loss are unobservable.",
     `- Host retro: ${retroStates} · ${sum(collected.map((r) => r.values.length)) ?? 0} accepted · ${sum(collected.map((r) => r.rejected)) ?? 0} rejected${retroRejections.length ? ` (${retroRejections.join(", ")})` : ""}`,
-    `- Collection health: ${collectionState} · ${collectionCounts}`,
+    `- Collection health: ${collection.state} · ${collectionCountsText(collection)}`,
   ];
 
-  const toolkitCallsText = `Captured toolkit calls ${countText(summaryValues.toolkitCalls)}${collectionPartial ? " (partial)" : ""} (excl. report/diagnostics)`;
+  const toolkitCallsText = `Captured toolkit calls ${countText(summaryValues.toolkitCalls)}${collection.state === "partial" ? " (partial)" : ""} (excl. report/diagnostics)`;
 
   const { waste } = summaryValues;
 
@@ -1490,7 +1488,7 @@ export const renderDiagnostics = (
 
   const leadTail = (view: CompactedView) => [
     `- Waste / recovery: ${wasteText} · extra ${countText(summaryValues.recovery.extraLaunches)} · superseded ${countText(summaryValues.recovery.supersededLaunches)} · nudge ${countText(summaryValues.recovery.nudges)} · wrap-up ${countText(summaryValues.recovery.wrapUps)} · writer relaunches ${countText(summaryValues.recovery.writerRelaunches)}${failedText(recovery)}${churn ? ` · review churn ${churn}` : ""}`,
-    ...warnings,
+    ...warningLines(data),
     "",
     ...findingLines(view),
     "### Spend & Turns by Role",

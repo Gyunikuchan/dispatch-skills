@@ -21,7 +21,6 @@ import { sanitizeFacts } from "./diagnostics-facts.ts";
 import type { RunFacts } from "./diagnostics-facts.ts";
 import { heuristics } from "./diagnostics-heuristics.ts";
 import type { CostContext } from "./diagnostics-heuristics.ts";
-import { partialCoverageWarning } from "./diagnostics-json.ts";
 import { LIST_CAPS } from "./diagnostics-types.ts";
 import type {
   CollectionHealthValues,
@@ -35,7 +34,7 @@ import type {
   SummaryValues,
   TurnRowValues,
 } from "./diagnostics-types.ts";
-import { DASH, num } from "./format.ts";
+import { DASH } from "./format.ts";
 import { invocationRowsOf } from "./invocation-rows.ts";
 import { recoveryOf } from "./recovery.ts";
 import {
@@ -77,6 +76,7 @@ import {
   TIER_LABELS,
   tierOf,
 } from "./report-vocabulary.ts";
+import { warningLines } from "./report-warnings.ts";
 import {
   agentResponseValuesOf,
   agentRowsOf,
@@ -85,7 +85,6 @@ import {
 } from "./response-rows.ts";
 import type { ResponseEvidence } from "./response-rows.ts";
 import { groundingPhaseOf, retroObservations } from "./retro-notes.ts";
-import { plural } from "./sanitize.ts";
 import { sum } from "./usage-math.ts";
 import {
   cacheHitOf,
@@ -597,8 +596,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   const collected = (key: keyof RunFacts["collection"]) =>
     sum(runs.map((r) => r.collection[key]));
 
-  const collectionCounts = `corrupt ${num(collected("corrupt"))} · unreadable ${num(collected("unreadable"))} · incomplete ${num(collected("incomplete"))} · storage-failed ${num(collected("storageFailed"))}`;
-
   const retroStates = unique(runs.map((run) => run.retroState));
 
   const reconcile = reconcileChecks({
@@ -619,36 +616,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
         )
     ).length,
   });
-
-  const warnings = [
-    ...(pricer ? [] : ["- Rate warning: rate table unavailable"]),
-    ...(rateBasis.originCounts.override > 0
-      ? [
-          `- Rate warning: ${plural(rateBasis.originCounts.override, "override rate")} applied`,
-        ]
-      : []),
-    ...(scope.partial ? [partialCoverageWarning(scope.reasons)] : []),
-    ...reconcile.flatMap((r) =>
-      r.passed
-        ? []
-        : [
-            `- Coverage warning: reconcile ${r.check}: ${r.values[0]} != ${r.values[1]}`,
-          ]
-    ),
-    ...(runs.some((r) =>
-      (r.hostUsages ?? []).some((host) => host.unavailable !== undefined)
-    )
-      ? [`- Host warning: ${hostsText}`]
-      : []),
-    ...(collectionPartial
-      ? [`- Collection warning: partial · ${collectionCounts}`]
-      : []),
-    ...(runs.some((r) =>
-      ["invalid", "malformed", "unreadable"].includes(r.retroState)
-    )
-      ? [`- Retro warning: ${retroStates}`]
-      : []),
-  ];
 
   const builds = runs.flatMap((run) => run.provenance);
 
@@ -707,11 +674,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     hostsText,
     osText: cappedText(osCut),
     dayText,
-    collectionPartial,
-    collectionState,
-    collectionCounts,
     retroStates,
-    warnings,
     reconcile,
     provenance,
     responses,
@@ -817,7 +780,7 @@ export const reportModel = ({
   return {
     truncated: false,
     provenance: data.provenance,
-    warnings: data.warnings,
+    warnings: warningLines(data),
     reconcile: data.reconcile,
     summary: data.summaryValues,
     reviewHealth: {

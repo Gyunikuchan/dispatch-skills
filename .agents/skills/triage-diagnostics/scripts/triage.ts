@@ -15,10 +15,15 @@ import type {
 import { isEntry } from "../../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import { formatCost } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/components.ts";
-import {
-  hasPartialCoverage,
-  parseDiagnostics,
+import { parseDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
+import type {
+  Stored,
+  StoredReport,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
+import type {
+  CostValue,
+  TextValue,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import {
   DASH,
   formatDuration,
@@ -28,6 +33,7 @@ import {
   TIERS,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/report-vocabulary.ts";
 import type { DispatchTier } from "../../../../skills/dispatch/scripts/toolkit/domain/report-vocabulary.ts";
+import { hasPartialCoverage } from "../../../../skills/dispatch/scripts/toolkit/domain/report-warnings.ts";
 import {
   groundingPhaseOf,
   retroObservations,
@@ -35,6 +41,10 @@ import {
   shippedRule,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/retro-notes.ts";
 import type { RetroRejection } from "../../../../skills/dispatch/scripts/toolkit/domain/retro-notes.ts";
+
+type StoredSummary = NonNullable<StoredReport["summary"]>;
+
+type StoredRebuilds = NonNullable<StoredSummary["cacheRebuilds"]>;
 
 interface TriageFinding {
   code: string;
@@ -168,6 +178,7 @@ const runEnd = (
   return start === null ? null : new Date(start + (spanMs ?? 0));
 };
 
+/** Takes the summary of a report of any schema version. */
 const parseSpanMs = (summary: unknown) => {
   const span = isRecord(summary) ? summary["captureSpanMs"] : null;
 
@@ -230,7 +241,9 @@ interface Skipped {
   skipped: string;
 }
 
-type ReportEntry = { folder: string; report: JsonObject } | Skipped;
+type ReportEntry =
+  | { folder: string; report: JsonObject & StoredReport }
+  | Skipped;
 
 const parseReport = (folder: string, text: string): ReportEntry => ({
   folder,
@@ -244,8 +257,8 @@ const parseSession = (folder: string, text: string): Session => {
     return entry;
   }
 
-  const parsed = entry.report;
-  const { findings } = parsed;
+  const report: StoredReport = entry.report;
+  const { findings, summary } = report;
 
   if (!Array.isArray(findings)) {
     return { folder, skipped: "malformed: findings is not an array" };
@@ -255,8 +268,8 @@ const parseSession = (folder: string, text: string): Session => {
     return {
       folder,
       findings: findings.map(parseFinding),
-      spanMs: parseSpanMs(parsed["summary"]),
-      startMs: parseStartMs(parsed["provenance"]),
+      spanMs: parseSpanMs(summary),
+      startMs: parseStartMs(report.provenance),
     };
   } catch (error) {
     return {
@@ -362,27 +375,8 @@ const renderSections = (entries: ReportEntry[], key: string) =>
     )
     .join("\n");
 
-interface FailedCheck {
-  check: string;
-  values: JsonValue[];
-}
-
-const failedChecks = (report: JsonObject): FailedCheck[] => {
-  const { reconcile } = report;
-
-  return Array.isArray(reconcile)
-    ? reconcile.flatMap((item) =>
-        isRecord(item) && item["passed"] === false && isText(item["check"])
-          ? [
-              {
-                check: item["check"],
-                values: Array.isArray(item["values"]) ? item["values"] : [],
-              },
-            ]
-          : []
-      )
-    : [];
-};
+const failedChecks = ({ reconcile = [] }: StoredReport) =>
+  reconcile.filter(({ passed }) => passed === false);
 
 /** Lists each session's failed reconciliation checks; a session with none prints nothing, a skipped one prints its skip line. */
 const renderReconcile = (entries: ReportEntry[]) => {
@@ -392,8 +386,8 @@ const renderReconcile = (entries: ReportEntry[]) => {
     }
 
     return failedChecks(entry.report).map(
-      ({ check, values }) =>
-        `${entry.folder}: reconcile ${check}: ${values.map(String).join(" != ")}`
+      ({ check, values = [] }) =>
+        `${entry.folder}: reconcile ${check}: ${values.join(" != ")}`
     );
   });
 
@@ -402,89 +396,77 @@ const renderReconcile = (entries: ReportEntry[]) => {
     : `${lines.join("\n")}\n`;
 };
 
-const field = (value: unknown, key: string) =>
-  isRecord(value) ? value[key] : undefined;
+const textOf = (text: Stored<TextValue> | undefined) =>
+  text?.state === "value" ? (text.value ?? null) : null;
 
-const numberOf = (value: unknown) =>
-  typeof value === "number" && Number.isFinite(value) ? value : null;
-
-const textOf = (value: unknown) => {
-  const text = field(value, "value");
-
-  return isText(text) ? text : null;
-};
-
-const costOf = (value: unknown): CostRange | null => {
-  const low = numberOf(field(value, "low"));
-  const high = numberOf(field(value, "high"));
-
-  return low === null || high === null ? null : { low, high };
-};
+const costOf = (cost: Stored<CostValue> | undefined): CostRange | null =>
+  cost !== undefined &&
+  "low" in cost &&
+  cost.low !== undefined &&
+  cost.high !== undefined
+    ? { low: cost.low, high: cost.high }
+    : null;
 
 /** A measured rebuild count of 0 costs 0, also when no cost is stored for it. */
-const rebuildCostOf = (rebuilds: unknown) =>
-  costOf(field(rebuilds, "cost")) ??
-  (field(field(rebuilds, "count"), "value") === 0 ? { low: 0, high: 0 } : null);
+const rebuildCostOf = ({ cost, count }: StoredRebuilds) =>
+  costOf(cost) ??
+  (count?.state === "exact" && count.value === 0 ? { low: 0, high: 0 } : null);
 
-const elapsedOf = (span: unknown) => {
-  const ms = parseSpanMs({ captureSpanMs: span });
+const elapsedOf = (summary: StoredSummary) => {
+  const ms = parseSpanMs(summary);
 
   return ms === null
     ? null
-    : { ms, lowerBound: field(span, "state") === "lowerBound" };
+    : { ms, lowerBound: summary.captureSpanMs?.state === "lowerBound" };
+};
+
+const runRowOf = (
+  folder: string,
+  startMs: number | null,
+  summary: StoredSummary,
+  { tiers = [], reviewHealth, warnings = [] }: StoredReport
+): RunRow => {
+  const { cacheRebuilds = {} } = summary;
+
+  return {
+    date: startMs === null ? null : new Date(startMs).toISOString(),
+    session: folder,
+    runs: summary.runs ?? null,
+    verb: textOf(summary.verb),
+    level: textOf(summary.level),
+    cost: costOf(summary.cost),
+    tiers: Object.fromEntries(
+      TIERS.map((tier) => [
+        tier,
+        costOf(tiers.find((entry) => entry.tier === tier)?.cost),
+      ])
+    ),
+    cacheRebuilds: rebuildCostOf(cacheRebuilds),
+    cacheRebuildsPartial: cacheRebuilds.partial === true,
+    elapsed: elapsedOf(summary),
+    reviewRounds: reviewHealth?.rounds ?? null,
+    accepted: reviewHealth?.yieldTotal?.accepted ?? null,
+    coverage: hasPartialCoverage(warnings) ? "partial" : "complete",
+  };
 };
 
 const parseRunRow = (
   folder: string,
-  report: JsonObject
+  report: StoredReport
 ): { row: RunRow; startMs: number | null } | Skipped => {
-  const { tiers, reviewHealth } = report;
-  const totals = report["summary"];
+  const { summary } = report;
 
-  if (!isRecord(totals)) {
+  if (!isRecord(summary)) {
     return { folder, skipped: "malformed: summary is not an object" };
   }
 
-  let startMs: number | null;
-
   try {
-    startMs = parseStartMs(report["provenance"]) ?? folderStart(folder);
+    const startMs = parseStartMs(report.provenance) ?? folderStart(folder);
+
+    return { startMs, row: runRowOf(folder, startMs, summary, report) };
   } catch (error) {
-    return {
-      folder,
-      skipped: `malformed: ${errorMessage(error)}`,
-    };
+    return { folder, skipped: `malformed: ${errorMessage(error)}` };
   }
-
-  const rebuilds = totals["cacheRebuilds"];
-  const tierRows = Array.isArray(tiers) ? tiers : [];
-
-  const tierCost = (tier: DispatchTier) =>
-    costOf(
-      field(
-        tierRows.find((entry) => field(entry, "tier") === tier),
-        "cost"
-      )
-    );
-
-  return {
-    startMs,
-    row: {
-      date: startMs === null ? null : new Date(startMs).toISOString(),
-      session: folder,
-      runs: numberOf(totals["runs"]),
-      verb: textOf(totals["verb"]),
-      level: textOf(totals["level"]),
-      cost: costOf(totals["cost"]),
-      tiers: Object.fromEntries(TIERS.map((tier) => [tier, tierCost(tier)])),
-      cacheRebuilds: rebuildCostOf(rebuilds),
-      cacheRebuildsPartial: field(rebuilds, "partial") === true,
-      elapsed: elapsedOf(totals["captureSpanMs"]),
-      reviewRounds: numberOf(field(reviewHealth, "rounds")),
-      accepted: numberOf(field(field(reviewHealth, "yieldTotal"), "accepted")),
-      coverage: hasPartialCoverage(report) ? "partial" : "complete",
-    },
-  };
 };
 
 /** One row per readable session, newest first; a session without a start sorts last. */
@@ -653,34 +635,33 @@ const elapsedCell = (elapsed: RunRow["elapsed"]) =>
     ? DASH
     : `${elapsed.lowerBound ? "≥" : ""}${formatDuration(elapsed.ms)}`;
 
-const runCells = (run: RunRow) => [
-  run.date?.slice(0, 10) ?? DASH,
-  cell(run.session),
-  run.runs ?? DASH,
-  cell(run.verb ?? DASH),
-  cell(run.level ?? DASH),
-  costCell(run.cost),
-  ...TIERS.map((tier) => costCell(run.tiers[tier] ?? null)),
-  `${costCell(run.cacheRebuilds)}${run.cacheRebuilds !== null && run.cacheRebuildsPartial ? " (partial)" : ""}`,
-  elapsedCell(run.elapsed),
-  run.reviewRounds ?? DASH,
-  run.accepted ?? DASH,
-  run.coverage,
-];
-
-const RUN_COLUMNS = [
-  "Date",
-  "Session",
-  "Runs",
-  "Verb",
-  "Level",
-  "Cost",
-  ...TIERS.map((tier) => TIER_LABELS[tier]),
-  "Cache rebuilds",
-  "Elapsed",
-  "Review rounds",
-  "Accepted",
-  "Coverage",
+/** The columns of the `--view runs` table: each header with its cell. */
+const RUN_COLUMNS: readonly (readonly [
+  header: string,
+  cellOf: (run: RunRow) => string | number,
+])[] = [
+  ["Date", (run) => run.date?.slice(0, 10) ?? DASH],
+  ["Session", (run) => cell(run.session)],
+  ["Runs", (run) => run.runs ?? DASH],
+  ["Verb", (run) => cell(run.verb ?? DASH)],
+  ["Level", (run) => cell(run.level ?? DASH)],
+  ["Cost", (run) => costCell(run.cost)],
+  ...TIERS.map(
+    (tier) =>
+      [
+        TIER_LABELS[tier],
+        (run: RunRow) => costCell(run.tiers[tier] ?? null),
+      ] as const
+  ),
+  [
+    "Cache rebuilds",
+    (run) =>
+      `${costCell(run.cacheRebuilds)}${run.cacheRebuilds !== null && run.cacheRebuildsPartial ? " (partial)" : ""}`,
+  ],
+  ["Elapsed", (run) => elapsedCell(run.elapsed)],
+  ["Review rounds", (run) => run.reviewRounds ?? DASH],
+  ["Accepted", (run) => run.accepted ?? DASH],
+  ["Coverage", (run) => run.coverage],
 ];
 
 const tableRow = (cells: (string | number)[]) => `| ${cells.join(" | ")} |`;
@@ -688,9 +669,11 @@ const tableRow = (cells: (string | number)[]) => `| ${cells.join(" | ")} |`;
 const renderRuns = ({ sessions, skipped }: ReturnType<typeof runsOf>) => {
   const lines = [
     `# Diagnostics runs: ${sessions.length} sessions, ${skipped.length} skipped`,
-    tableRow(RUN_COLUMNS),
+    tableRow(RUN_COLUMNS.map(([header]) => header)),
     tableRow(RUN_COLUMNS.map(() => "---")),
-    ...sessions.map((run) => tableRow(runCells(run))),
+    ...sessions.map((run) =>
+      tableRow(RUN_COLUMNS.map(([, cellOf]) => cellOf(run)))
+    ),
   ];
 
   if (sessions.some((run) => (run.runs ?? 0) > 1)) {
