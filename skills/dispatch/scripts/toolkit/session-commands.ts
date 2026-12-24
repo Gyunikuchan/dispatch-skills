@@ -535,7 +535,11 @@ const reprobeUsage = (error: unknown) =>
     ? new ToolError("usage", error.message)
     : error;
 
-export const quotaReprobe = ({ command, repo }: SessionInput): SessionReply => {
+export const quotaReprobe = ({
+  command,
+  repo,
+  deps,
+}: SessionInput): SessionReply => {
   const platform = present(command.platform, "--platform");
   const mode = requiredText(command, "mode");
   const key = { platform, model: command.flags["model"] ?? null, mode };
@@ -546,7 +550,7 @@ export const quotaReprobe = ({ command, repo }: SessionInput): SessionReply => {
       throw new ToolError("usage", "Quota session ownership mismatch");
     }
 
-    reprobeCli(quotaStore(session), key, Date.now());
+    reprobeCli(quotaStore(session), key, deps.clock());
   } catch (error) {
     throw reprobeUsage(error);
   }

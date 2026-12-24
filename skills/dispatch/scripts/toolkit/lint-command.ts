@@ -315,7 +315,7 @@ const lintFixed = async (ctx: HandlerContext, artifactPath: string) =>
     })
   );
 
-const refuse = (message: string) =>
+const confirmRefusal = (message: string) =>
   new ToolError("invalid-input", `--confirm ${message}`);
 
 /** A user gate covers only recorded text: the newest bind hash, edit `after` or approval since the bind. A confirm repeats one of them, so it is no source; a bind with none refuses. */
@@ -334,7 +334,7 @@ const confirmSpec = async (
   quote: string
 ) => {
   if (quote.trim() === "" || /[\r\n]/u.test(quote)) {
-    throw refuse("needs the user's quote as one nonblank line");
+    throw confirmRefusal("needs the user's quote as one nonblank line");
   }
 
   const { repositoryRoot } = ctx.manifest;
@@ -347,7 +347,9 @@ const confirmSpec = async (
         ? artifactKind(artifactPath) !== "spec"
         : !sameFile(path.resolve(repositoryRoot, bound), artifactPath)
     ) {
-      throw refuse("applies only to the bound spec, or a spec before any bind");
+      throw confirmRefusal(
+        "applies only to the bound spec, or a spec before any bind"
+      );
     }
 
     const value = lintBound(tx.fold, artifactPath, repositoryRoot);
@@ -357,7 +359,7 @@ const confirmSpec = async (
     }
 
     if (bound !== undefined && recordedSpecHash(tx.fold) !== value.hash) {
-      throw refuse(
+      throw confirmRefusal(
         "needs recorded text; run lint run --edit, or rebind with a fresh key when the bind stored no spec hash"
       );
     }
@@ -373,7 +375,7 @@ const confirmSpec = async (
 
     // A line separator in the quote would end the Status line, so refuse before any record if the stamp moves the hash.
     if (artifactHash("spec", stamped) !== value.hash) {
-      throw refuse("would change the spec hash; drop line separators");
+      throw confirmRefusal("would change the spec hash; drop line separators");
     }
 
     const confirm = await tx.append({
@@ -431,10 +433,6 @@ const readLintEditFields = (ctx: HandlerContext) => {
       : error;
   }
 };
-
-/** The `lint run` grammar; its positional refusal quotes it. */
-export const LINT_RUN_ARGUMENTS =
-  "lint run <artifact> --session <session> [--edit <fields.json|-> | --json <json|-> | --class <class> --rationale <text> --affects <id[,id...]> --diff-ref <ref>] [--confirm <quote>] [--fix-review-lite] [--fix] [--cycle <n>]";
 
 // oxlint-disable-next-line eslint/complexity -- lint-run branches per artifact errors, edit payload, and brief flag.
 export const lintRun = async (ctx: HandlerContext) => {

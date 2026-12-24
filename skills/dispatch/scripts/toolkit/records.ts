@@ -224,10 +224,13 @@ const repositoryPath = check(
 
 const incrementId = check("an increment ID I<nn>", isIncrementId);
 
-const describe = (fields: Fields) =>
-  `an object with ${Object.entries(fields)
+const fieldNames = (fields: Fields, separator: string) =>
+  Object.entries(fields)
     .map(([key, rule]) => (isOptional(rule) ? `${key}?` : key))
-    .join(", ")}`;
+    .join(separator);
+
+const describe = (fields: Fields) =>
+  `an object with ${fieldNames(fields, ", ")}`;
 
 const assertFields: <F extends Fields>(
   value: unknown,
@@ -1316,12 +1319,7 @@ const phaseData = (
   stored: boolean
 ): DataContract => {
   const phaseSummary = Object.entries(phases)
-    .map(
-      ([phase, { fields }]) =>
-        `${phase}(${Object.entries(fields)
-          .map(([key, rule]) => (isOptional(rule) ? `${key}?` : key))
-          .join(",")})`
-    )
+    .map(([phase, { fields }]) => `${phase}(${fieldNames(fields, ",")})`)
     .join(", ");
 
   const phaseShape = `an object with phase: ${phaseSummary}`;

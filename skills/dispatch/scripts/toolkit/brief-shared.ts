@@ -110,7 +110,7 @@ export const resolveHost = (ctx: HandlerContext) => {
   };
 };
 
-export type Resolved = ReturnType<typeof resolveHost>;
+type Resolved = ReturnType<typeof resolveHost>;
 
 /** The role's dispatch rules for the host platform; a missing utility entry renders the unconfigured line. */
 export const dispatchRulesFor = (

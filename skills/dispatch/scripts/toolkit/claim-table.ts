@@ -80,6 +80,8 @@ export const uncoveredReqs = (
   return reqIds.filter((id) => !covered.has(id));
 };
 
+const ROW_TEXT_KEYS = ["action", "observed", "reason", "issue"] as const;
+
 const ROW_KEYS = [
   "id",
   "req",
@@ -87,14 +89,9 @@ const ROW_KEYS = [
   "grade",
   "evidence",
   "source",
-  "action",
-  "observed",
-  "reason",
-  "issue",
+  ...ROW_TEXT_KEYS,
   "cycle",
 ];
-
-const ROW_TEXT_KEYS = ["action", "observed", "reason", "issue"] as const;
 
 const CITATION = /^(?<file>.+?)(?::(?<from>[1-9]\d*)(?:-(?<to>[1-9]\d*))?)?$/u;
 

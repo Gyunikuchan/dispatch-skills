@@ -34,7 +34,7 @@ import type { HintRule } from "./hints.ts";
 import { abort, continueIntegration } from "./integrate.ts";
 import { land } from "./land.ts";
 import { ledgerAppend, ledgerQuery } from "./ledger-command.ts";
-import { LINT_RUN_ARGUMENTS, lintRun } from "./lint-command.ts";
+import { lintRun } from "./lint-command.ts";
 import {
   STRUCTURED_SUMMARY_MAX_BYTES,
   SUMMARY_MAX_BYTES,
@@ -114,6 +114,9 @@ const alternatives = (items: readonly string[], word: "and" | "or") =>
   items.length === 1
     ? String(items[0])
     : `${items.slice(0, -1).join(", ")} ${word} ${String(items.at(-1))}`;
+
+const LINT_RUN_ARGUMENTS =
+  "lint run <artifact> --session <session> [--edit <fields.json|-> | --json <json|-> | --class <class> --rationale <text> --affects <id[,id...]> --diff-ref <ref>] [--confirm <quote>] [--fix-review-lite] [--fix] [--cycle <n>]";
 
 const callTableIntro = (): readonly string[] => [
   "A subagent assigned a map may run `lint run` on that map only, without `--edit`; the host runs other tools. Paths: artifact from repo root, record/question from cwd.",
