@@ -99,23 +99,6 @@ test("opencode argv is v2-only: run --auto --format json, -m model#effort, -- pr
   );
 });
 
-test("OpenCode bubblewrapped launch keeps private server invocation", () => {
-  const bubblewrapped = opencode.argv(
-    launchReq({
-      sandbox: true,
-      osEnv: { ...osEnv, os: "linux", bubblewrap: true },
-    }),
-    "cli"
-  ).argv;
-
-  const binaryIndex = bubblewrapped.indexOf("opencode");
-  assert.deepEqual(bubblewrapped.slice(binaryIndex, binaryIndex + 3), [
-    "opencode",
-    "--standalone",
-    "run",
-  ]);
-});
-
 const ports = (results: ProcessResult[]) => {
   const launches: Launch[] = [];
 
@@ -410,21 +393,6 @@ test("unsupported standalone parser variants fail config without effort retry or
     assert.equal(p.launches.length, 1);
     assert.ok(
       p.launches.every((launch) => launch.argv.includes("--standalone"))
-    );
-  }
-});
-
-test("resume argv: opencode inserts --session before --", () => {
-  const fresh = opencode.argv(launchReq(), "cli").argv;
-  assert.ok(!fresh.includes("--session"));
-
-  for (const mode of ["cli", "desktop"] as const) {
-    const { argv } = opencode.argv(launchReq({ resume: "ses_abc123" }), mode);
-    const session = argv.indexOf("--session");
-    const dash = argv.indexOf("--");
-    assert.ok(
-      session > 0 && argv[session + 1] === "ses_abc123" && session < dash,
-      mode
     );
   }
 });

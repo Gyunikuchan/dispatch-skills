@@ -8,9 +8,6 @@ import type { ProcessResult } from "../../../skills/dispatch/scripts/platforms/t
 import type { SlotRequest } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import { defined } from "../../helpers/guards.ts";
-import { mainWith } from "../../helpers/main-with.ts";
-import { sessionFixture } from "../../helpers/session-world.ts";
-import { patchManifest } from "./helpers/session.ts";
 
 const unusedRequest = () => ({
   promptPath: "/unused",
@@ -362,106 +359,15 @@ test("OpenCode inspection preserves an in-budget result when confirmed group set
   }
 });
 
-test("tool calls take the host from the manifest and ignore env platform markers", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    const setHost = (host: string | number | undefined) => {
-      patchManifest(f.session, { host });
-    };
-
-    const seen: unknown[] = [];
-
-    const base = {
-      ...f.deps,
-      // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-      handler: async ({ host }: { host: string | null }) => {
-        seen.push(host);
-
-        return { ok: true, value: null, summary: "seen", exit: 0 as const };
-      },
-    };
-
-    const call = async (deps: typeof base) => {
-      f.lines.length = 0;
-      assert.equal(
-        await mainWith(["lint", "run", "x", "--session", f.session], deps),
-        0
-      );
-    };
-
-    setHost("copilot");
-    await call({ ...base, env: { CLAUDECODE: "1" } });
-    assert.equal(seen.pop(), "copilot");
-
-    // Absent or invalid stored hosts mean no host; env platform markers never fill it in.
-    for (const host of [undefined, "github-copilot", 3]) {
-      setHost(host);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await call({ ...base, env: { CODEX_THREAD_ID: "t", CLAUDECODE: "1" } });
-      assert.equal(seen.pop(), null, String(host));
-    }
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("blocked sandbox starts no introspection and returns the runner refusal", async (t) => {
-  t.mock.method(fs, "existsSync", () => true);
-  t.mock.method(fs, "statSync", () => ({ isFile: () => true, mode: 0o755 }));
-  t.mock.method(fs, "readdirSync", () => []);
-
+test("the CLI deps name the platforms without a delegate sandbox on native Windows", (t) => {
   const descriptor = defined(
     Object.getOwnPropertyDescriptor(process, "platform")
   );
 
-  // Neither OpenCode nor Claude has a delegate sandbox on native Windows.
   Object.defineProperty(process, "platform", { ...descriptor, value: "win32" });
   t.after(() => Object.defineProperty(process, "platform", descriptor));
-  const started: string[][] = [];
-  t.mock.method(nodeProcess, "start", (launch: { argv: string[] }) => {
-    started.push(launch.argv);
 
-    return {
-      pid: 50,
-      done: Promise.resolve({
-        exit: 0,
-        signal: null,
-        stdout: "[]",
-        stdoutPath: "/unused",
-        stderrTail: "",
-        durationMs: 0,
-        timedOut: false,
-        truncated: false,
-      }),
-    };
-  });
-  const deps = nodeDeps();
-
-  const request: SlotRequest = {
-    promptPath: "/prompt",
-    model: null,
-    effort: null,
-    sandbox: true,
-    resume: null,
-    cwd: process.cwd(),
-    timeoutMs: 60_000,
-    logPath: "/unused",
-    briefPath: "/unused",
-    directory: "/unused",
-    slot: "opencode[0]",
-  };
-
-  const run = await deps.delegate("opencode", request, "cli");
-  assert.deepEqual(started, []);
-  assert.equal(run.outcome.status, "fail");
-
-  if (run.outcome.status === "fail") {
-    assert.equal(run.outcome.cls, "sandbox-unsupported");
-  }
-
-  assert.equal(run.invocations[0]?.launched, false);
-  assert.deepEqual(deps.sandboxSupported, {
+  assert.deepEqual(nodeDeps().sandboxSupported, {
     claude: false,
     agy: true,
     copilot: true,

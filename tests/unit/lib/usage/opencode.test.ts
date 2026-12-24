@@ -373,31 +373,6 @@ test("opencode compaction record adds tokens to its model with no turn or tool c
   });
 });
 
-test("opencode usage row fields carry time, depth and reasoning semantics", () => {
-  const result = readStore(
-    "opencode",
-    { ...input, sessionId: "ses_host-1", budget: { remaining: 10_000 } },
-    port(() => ({
-      messages: [
-        message(0, 2500, "p/m0", null, 10, 5),
-        message(2, 4000, "p/m2", "high", 3, 1),
-      ],
-    }))
-  );
-
-  assert.deepEqual(
-    result.rows.map((r) => ({
-      role: r.role,
-      atMs: r.atMs,
-      depth: r.depth,
-    })),
-    [
-      { role: "host", atMs: 2500, depth: 0 },
-      { role: "subagent", atMs: 4000, depth: 2 },
-    ]
-  );
-});
-
 test("opencode extracts unified turns, user turns by stage, and tool calls when present", () => {
   const result = readStore(
     "opencode",

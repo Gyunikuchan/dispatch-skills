@@ -125,7 +125,6 @@ test("utility validates entries, requires context-limit, and rejects context-lim
 
   assert.deepEqual(validateConfig(valid), []);
 
-  // Missing, non-positive, or fractional limit, and unknown keys
   const invalidCases: [unknown, RegExp][] = [
     [
       { bogus: { model: "fast-explorer", "context-limit": 300_000 } },
@@ -175,7 +174,6 @@ test("utility validates entries, requires context-limit, and rejects context-lim
     );
   }
 
-  // context-limit in coding entry is an unrecognized key
   assert.match(
     validateConfig({
       ...minimal,
@@ -186,7 +184,6 @@ test("utility validates entries, requires context-limit, and rejects context-lim
     /coding\.codex\.low has unrecognized key "context-limit"/u
   );
 
-  // An omitted utility or coding table is empty
   const loaded = parsedFile((file) =>
     file.endsWith("config.jsonc") ? JSON.stringify(minimal) : null
   );
@@ -288,19 +285,20 @@ test("write-concurrency keeps the configured value when optional tables are null
   );
 });
 
-test("write-concurrency falls back to the default when no config file exists", () => {
-  assert.equal(configuredWrites(null), DEFAULT_WRITE_CONCURRENCY);
-});
-
-test("write-concurrency falls back to the default for an unparsable, non-object or invalid config", () => {
+test("write-concurrency falls back to the default for a missing, unparsable, non-object or invalid config", () => {
   for (const text of [
+    null,
     "{",
     "[]",
     JSON.stringify({ ...minimal, "write-concurrency": 0 }),
     JSON.stringify({ "write-concurrency": 2 }),
     '{"unknown":true}',
   ]) {
-    assert.equal(configuredWrites(text), DEFAULT_WRITE_CONCURRENCY, text);
+    assert.equal(
+      configuredWrites(text),
+      DEFAULT_WRITE_CONCURRENCY,
+      String(text)
+    );
   }
 });
 

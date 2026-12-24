@@ -7,6 +7,9 @@ import {
   launchLine,
   summaryLaunch,
 } from "../../../skills/dispatch/scripts/toolkit/host-config.ts";
+import { mainWith } from "../../helpers/main-with.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { patchManifest } from "./helpers/session.ts";
 
 test("launchLine and summaryLaunch use one host-neutral format", () => {
   assert.equal(
@@ -52,5 +55,49 @@ test("hostOf accepts exactly the registry platform ids", () => {
     const manifest = { host } as Parameters<typeof hostOf>[0];
 
     assert.equal(hostOf(manifest), null, String(host));
+  }
+});
+
+test("tool calls take the host from the manifest and ignore env platform markers", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const setHost = (host: string | number | undefined) => {
+      patchManifest(f.session, { host });
+    };
+
+    const seen: unknown[] = [];
+
+    const base = {
+      ...f.deps,
+      // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
+      handler: async ({ host }: { host: string | null }) => {
+        seen.push(host);
+
+        return { ok: true, value: null, summary: "seen", exit: 0 as const };
+      },
+    };
+
+    const call = async (deps: typeof base) => {
+      f.lines.length = 0;
+      assert.equal(
+        await mainWith(["lint", "run", "x", "--session", f.session], deps),
+        0
+      );
+    };
+
+    setHost("copilot");
+    await call({ ...base, env: { CLAUDECODE: "1" } });
+    assert.equal(seen.pop(), "copilot");
+
+    // Absent or invalid stored hosts mean no host; env platform markers never fill it in.
+    for (const host of [undefined, "github-copilot", 3]) {
+      setHost(host);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await call({ ...base, env: { CODEX_THREAD_ID: "t", CLAUDECODE: "1" } });
+      assert.equal(seen.pop(), null, String(host));
+    }
+  } finally {
+    f.cleanup();
   }
 });
