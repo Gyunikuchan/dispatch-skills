@@ -9,32 +9,20 @@ import type {
 import { addOmitted, midOf, sumCostValues } from "./report-values.ts";
 import { sum } from "./usage-math.ts";
 
-/** Attempt rows print only in the appendix and agent rows only in the agent table, so a report that drops one counts its cited rows as omitted. */
+/** Attempt rows print only in the appendix, so a report without it counts the cited ones as omitted. Agent rows need no count: compaction drops every finding before it folds the agent table. */
 export const printedSourcesOf = (
   sources: FindingSources,
-  appendixPrinted: boolean,
-  agentsPrinted = true
-): FindingSources => {
-  if (sources.state === "notRecorded") {
-    return sources;
-  }
-
-  const agents = agentsPrinted ? (sources.agents ?? []) : [];
-
-  const dropped =
-    (appendixPrinted ? 0 : sources.attempts.length) +
-    (sources.agents?.length ?? 0) -
-    agents.length;
-
-  return dropped === 0
+  appendixPrinted: boolean
+): FindingSources =>
+  sources.state === "notRecorded" ||
+  appendixPrinted ||
+  sources.attempts.length === 0
     ? sources
     : {
         ...sources,
-        attempts: appendixPrinted ? sources.attempts : [],
-        ...(sources.agents !== undefined && { agents }),
-        omitted: addOmitted(sources.omitted, dropped),
+        attempts: [],
+        omitted: addOmitted(sources.omitted, sources.attempts.length),
       };
-};
 
 export const findingValuesOf = (f: Finding): FindingValues => ({
   ...f,

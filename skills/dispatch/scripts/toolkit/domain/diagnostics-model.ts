@@ -26,6 +26,7 @@ import { LIST_CAPS } from "./diagnostics-types.ts";
 import type {
   CollectionHealthValues,
   CountValue,
+  Finding,
   GroundingRowValues,
   ProvenanceValues,
   ReconcileId,
@@ -42,13 +43,15 @@ import {
   printedFindingsOf,
   printedSourcesOf,
 } from "./report-findings.ts";
+import type { PrintedFinding } from "./report-findings.ts";
 import {
   FOLD_ORDER,
   accountingRowsOf,
+  cutTable,
   sectionsOf,
   phaseValuesOf,
 } from "./report-sections.ts";
-import type { Fold, FoldTable } from "./report-sections.ts";
+import type { Fold, FoldableTable, FoldTable } from "./report-sections.ts";
 import {
   NOT_APPLICABLE_COUNT,
   UNAVAILABLE_COUNT,
@@ -80,6 +83,7 @@ import {
   agentValuesOf,
   responseEvidence,
 } from "./response-rows.ts";
+import type { ResponseEvidence } from "./response-rows.ts";
 import { groundingPhaseOf, retroObservations } from "./retro-notes.ts";
 import { plural } from "./sanitize.ts";
 import { sum } from "./usage-math.ts";
@@ -716,20 +720,22 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     recovery,
     hostTurnsComplete,
     roleRows: spendRowsOf(roleGroups),
-    tierRows: spendRowsOf(tiersShown),
     stageRows: spendRowsOf(stageGroups),
     summaryValues,
     drivers,
     sections,
     accountingRows,
     pricer,
-    counts: {
-      ...sections.counts,
-      accounting: Math.min(accountingRows.length, MAX_RESPONSE_AGENTS),
-      tiers: tiersShown.length,
-    } satisfies Record<FoldTable, number>,
+    tables: {
+      ...sections.tables,
+      accounting: cutTable(accountingRows, MAX_RESPONSE_AGENTS),
+      tiers: cutTable(spendRowsOf(tiersShown)),
+    } satisfies Record<FoldTable, FoldableTable<unknown>>,
   };
 };
+
+const agentKeyOf = ({ run, id }: Pick<ResponseEvidence, "run" | "id">) =>
+  `${run}\0${id}`;
 
 /** What a compacted report prints: the appendix or not, the best `keep` findings, and the rows that each folded table keeps. */
 export interface Shown {
@@ -738,29 +744,74 @@ export interface Shown {
   fold: Fold;
 }
 
-/** The JSON model of a compacted report: the rows the text keeps, with each fold's omitted rows counted. */
-export const reportModel = (
+/** The compacted report that the text and the JSON both format: the rows each table keeps, and the kept findings with the sources that still print. */
+export const compactedView = (
   data: ReturnType<typeof reportData>,
   { appendixPrinted, keep, fold }: Shown
-): ReportModel => {
-  const { runs, findings, sections, drivers, counts } = data;
+) => {
+  const { tables, findings } = data;
 
-  // Each folded table holds the rows it kept; the rest print as one merged row, so its omitted count is the rest.
-  const tableRows = Object.fromEntries(
+  const omittedRows: Fold = Object.fromEntries(
     FOLD_ORDER.flatMap((table) =>
       fold[table] === undefined
         ? []
-        : [[table, counts[table] - fold[table]] as const]
+        : [[table, tables[table].count - fold[table]] as const]
     )
   );
 
-  const keptCauses = findings.slice(0, keep).flatMap((f) => f.causes);
+  const rows = {
+    responses: tables.responses.at(fold.responses),
+    timing: tables.timing.at(fold.timing),
+    workload: tables.workload.at(fold.workload),
+    accounting: tables.accounting.at(fold.accounting),
+    phase: tables.phase.at(fold.phase),
+    stage: tables.stage.at(fold.stage),
+    platform: tables.platform.at(fold.platform),
+    health: tables.health.at(fold.health),
+    yield: tables.yield.at(fold.yield),
+    tiers: tables.tiers.at(fold.tiers),
+  } satisfies Record<FoldTable, readonly object[]>;
 
-  const keptAgents = new Set(
-    sections.responseAgentRows
-      .slice(0, fold.responses)
-      .flatMap((group) => group.entries.map((e) => `${e.run}\0${e.id}`))
+  const printedAgents = new Set(
+    rows.responses.flatMap(({ entries }) => entries.map(agentKeyOf))
   );
+
+  const printedCause = (cause: Finding): Finding => ({
+    ...cause,
+    sources: printedSourcesOf(cause.sources, appendixPrinted),
+  });
+
+  return {
+    data,
+    appendixPrinted,
+    rows,
+    omittedRows,
+    findings: findings
+      .slice(0, keep)
+      .map(({ causes: [first, ...more], ...finding }): PrintedFinding => ({
+        ...finding,
+        causes: [printedCause(first), ...more.map(printedCause)],
+      })),
+    omittedFindings: findings
+      .slice(keep)
+      .reduce((n, f) => n + f.causes.length, 0),
+    agentRows: data.agentRows.filter((a) => printedAgents.has(agentKeyOf(a))),
+  };
+};
+
+export type CompactedView = ReturnType<typeof compactedView>;
+
+/** The JSON model of a compacted report. */
+export const reportModel = ({
+  data,
+  appendixPrinted,
+  rows,
+  omittedRows,
+  findings,
+  omittedFindings,
+  agentRows,
+}: CompactedView): ReportModel => {
+  const { sections, drivers } = data;
 
   // NOTE: the key order is the diagnostics JSON key order; serializeDiagnostics spreads this object.
   return {
@@ -769,55 +820,46 @@ export const reportModel = (
     warnings: data.warnings,
     reconcile: data.reconcile,
     summary: data.summaryValues,
-    reviewHealth: sections.reviewHealthValues(fold),
+    reviewHealth: {
+      ...sections.reviewHeader,
+      roundRows: rows.health,
+      yields: rows.yield.map((y) => y.value),
+      yieldTotal: sections.yieldTotal,
+      pastCap: sections.pastCap,
+      choices: sections.choices,
+    },
     roles: data.roleRows.map((r) => r.value),
-    tiers: data.tierRows.slice(0, fold.tiers).map((r) => r.value),
+    tiers: rows.tiers.map((r) => r.value),
     stages: data.stageRows.map((r) => r.value),
     costDrivers: drivers?.drivers ?? [],
     grounding: sections.groundingValues,
-    tokensByPlatform: sections.platformValues(fold),
-    tokensByStage: sections.stageValues(fold),
-    phases: sections.phaseRows(fold).map(phaseValuesOf),
+    tokensByPlatform: rows.platform,
+    tokensByStage: rows.stage,
+    phases: rows.phase.map(phaseValuesOf),
     recovery: data.recovery.values,
-    roundTiming: sections.timing.slice(0, fold.timing).flat(),
-    roundWorkload: sections.workload
-      .slice(0, fold.workload)
-      .map((round) => round.value),
+    roundTiming: rows.timing.flat(),
+    roundWorkload: rows.workload.map((round) => round.value),
     agents: {
-      rows: data.agentRows
-        .filter((a) => keptAgents.has(`${a.run}\0${a.id}`))
-        .map(agentValuesOf),
+      rows: agentRows.map(agentValuesOf),
       noLabel: data.noLabel,
-      responseRows: sections.responseAgentRows
-        .slice(0, fold.responses)
-        .map(agentResponseValuesOf),
+      responseRows: rows.responses.map(agentResponseValuesOf),
     },
-    findings: keptCauses.map((f) =>
-      findingValuesOf({
-        ...f,
-        sources: printedSourcesOf(
-          f.sources,
-          appendixPrinted,
-          fold.responses !== 0
-        ),
-      })
-    ),
+    findings: findings.flatMap((f) => f.causes.map(findingValuesOf)),
     invocations: appendixPrinted
-      ? invocationRowsOf(runs).map(({ value }) => value)
+      ? invocationRowsOf(data.runs).map(({ value }) => value)
       : [],
     omitted: {
       ...sections.omitted,
       hosts: data.hostCut.omitted,
       osValues: data.osCut.omitted,
-      findings:
-        findings.reduce((n, f) => n + f.causes.length, 0) - keptCauses.length,
+      findings: omittedFindings,
       costDrivers: drivers?.more?.count ?? 0,
       costDriversUnpriced: drivers?.more?.unpriced ?? 0,
       remainderByTier: (drivers?.more?.byTier ?? []).map(({ tier, cost }) => ({
         tier,
         cost: costValueOf(cost),
       })),
-      tableRows,
+      tableRows: omittedRows,
     },
   };
 };

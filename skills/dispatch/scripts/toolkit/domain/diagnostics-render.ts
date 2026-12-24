@@ -5,8 +5,8 @@ import { MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
 import { knownSourceNotes, rateNotes, basesOf } from "./cost-coverage.ts";
 import type { costDriversOf } from "./cost-drivers.ts";
 import type { RunFacts } from "./diagnostics-facts.ts";
-import { reportData, reportModel } from "./diagnostics-model.ts";
-import type { Shown } from "./diagnostics-model.ts";
+import { compactedView, reportData, reportModel } from "./diagnostics-model.ts";
+import type { CompactedView, Shown } from "./diagnostics-model.ts";
 import { CATEGORIES, DIAGNOSTIC_LIMITS } from "./diagnostics-types.ts";
 import type {
   PastCapRowValues,
@@ -33,7 +33,6 @@ import type {
 import { num, pct, DASH, formatDuration, NA } from "./format.ts";
 import { invocationRowsOf } from "./invocation-rows.ts";
 import { foldDetails } from "./markdown-structure.ts";
-import { printedSourcesOf } from "./report-findings.ts";
 import type { PrintedFinding } from "./report-findings.ts";
 import {
   ADVISORY_BUDGET,
@@ -44,7 +43,6 @@ import {
 } from "./report-sections.ts";
 import type {
   accountingRowsOf,
-  Fold,
   Sections,
   PhaseRow,
 } from "./report-sections.ts";
@@ -99,9 +97,9 @@ const tokenCells = (t: Totals | undefined) =>
 const capMarkerLines = (prefix: string, omitted: number) =>
   omitted === 0 ? [] : [`${prefix} ${omittedAtCap(omitted)}`];
 
-const foldNote = (kept: number | undefined, total: number, label: string) =>
-  kept !== undefined && kept < total
-    ? ["", `${total - kept} ${label} omitted.`]
+const foldNote = (omitted: number | undefined, label: string) =>
+  omitted !== undefined && omitted > 0
+    ? ["", `${omitted} ${label} omitted.`]
     : [];
 
 const sourceOf = (f: Finding) =>
@@ -461,11 +459,9 @@ const criticalMarkOf = (slot: { critical: boolean; lowerBound: boolean }) => {
 
 const roundTimingLines = (
   rounds: Sections["timing"],
-  limit: number | undefined,
+  omitted: number,
   singleRun: boolean
 ) => {
-  const kept = rounds.slice(0, limit ?? rounds.length);
-
   const lines = [
     "### Review round timing",
     "",
@@ -481,7 +477,7 @@ const roundTimingLines = (
     ]),
   ];
 
-  for (const round of kept) {
+  for (const round of rounds) {
     for (const slot of round) {
       lines.push(
         row([
@@ -500,11 +496,8 @@ const roundTimingLines = (
     }
   }
 
-  if (kept.length < rounds.length) {
-    lines.push(
-      "",
-      `${rounds.length - kept.length} review timing rounds omitted`
-    );
+  if (omitted > 0) {
+    lines.push("", `${omitted} review timing rounds omitted`);
   }
 
   lines.push("");
@@ -726,8 +719,6 @@ const sectionText = (
     run.phases.some((p) => p.wallMs !== undefined)
   );
 
-  const yieldLines = s.yieldEntries.map(yieldLineOf);
-
   const pastCapLineOf = (line: PastCapRowValues) =>
     `- Rounds past cap: ${singleRun ? "" : `run ${line.run} `}${line.review} (cap ${line.cap}): ${cappedText({ kept: line.rounds.map((r) => `R${r.round} ${r.cause}`), omitted: line.omittedEntries })}`;
 
@@ -739,8 +730,8 @@ const sectionText = (
       : `- Step-backs: ${label}: ${cappedText({ kept: choice.steps.map((st) => `R${st.round} ${st.outcome}`), omitted: choice.omittedEntries })}`;
   };
 
-  const choiceBullets = (choices: readonly ReviewChoiceRowValues[]) => [
-    ...choices.map(choiceLineOf),
+  const choices = [
+    ...s.choices.map(choiceLineOf),
     ...capMarkerLines("- Fix choices:", s.omitted.fixChoiceLines),
     ...capMarkerLines("- Step-backs:", s.omitted.stepBackLines),
   ];
@@ -756,19 +747,18 @@ const sectionText = (
       rulingsCellOf(v),
     ]);
 
-  const reviewHealth = (fold: Fold) => {
+  const reviewHealth = ({ rows, omittedRows }: CompactedView) => {
     if (!s.hasReviewHealth) {
       return [];
     }
 
-    const health = s.reviewHealthValues(fold);
-    const choices = choiceBullets(health.choices);
+    const health = s.reviewHeader;
     const out: string[] = ["## Review health", ""];
 
     if (health.rounds > 0) {
       out.push(
         `- ${plural(health.reviews, "review")} · ${plural(health.rounds, "round")} · Host turns ${countText(health.hostTurns)} · Reviewer turns ${countText(health.reviewerTurns)}`,
-        ...health.pastCap.map(pastCapLineOf),
+        ...s.pastCap.map(pastCapLineOf),
         ...capMarkerLines("- Rounds past cap:", s.omitted.roundsPastCapLines),
         ...choices,
         "",
@@ -781,8 +771,8 @@ const sectionText = (
           ":From fixes",
           "Rulings",
         ]),
-        ...health.roundRows.map(healthRowOf),
-        ...foldNote(fold.health, health.rounds, "review round rows"),
+        ...rows.health.map(healthRowOf),
+        ...foldNote(omittedRows.health, "review round rows"),
         ""
       );
     }
@@ -791,7 +781,7 @@ const sectionText = (
       out.push(...choices, "");
     }
 
-    if (yieldLines.length) {
+    if (s.yieldEntries.length) {
       out.push(
         "### Responder yield",
         "",
@@ -811,9 +801,9 @@ const sectionText = (
           ":Cost / accepted",
           "Notes",
         ]),
-        ...yieldLines.slice(0, fold.yield),
-        yieldTotalLineOf(health.yieldTotal),
-        ...foldNote(fold.yield, yieldLines.length, "yield rows"),
+        ...rows.yield.map(yieldLineOf),
+        yieldTotalLineOf(s.yieldTotal),
+        ...foldNote(omittedRows.yield, "yield rows"),
         ""
       );
     }
@@ -852,7 +842,7 @@ const sectionText = (
     ];
   };
 
-  const tier2Cost = (fold: Fold) =>
+  const tier2Cost = ({ rows }: CompactedView) =>
     folded("Cost & token breakdown (platform, stage, model, and metadata)", [
       ...metadataLines,
       "",
@@ -860,9 +850,7 @@ const sectionText = (
       "",
       ...tableOrEmpty(
         ["Platform", ...tokenColumns],
-        s
-          .platformValues(fold)
-          .map((r) => row([r.platform, ...tokenRowCells(r)])),
+        rows.platform.map((r) => row([r.platform, ...tokenRowCells(r)])),
         DASH
       ),
       "",
@@ -872,25 +860,23 @@ const sectionText = (
       "",
       ...tableOrEmpty(
         ["Stage", "Platform", "Role", "Model", "Effort", ...tokenColumns],
-        s
-          .stageValues(fold)
-          .map((r) =>
-            row([
-              r.stage,
-              r.platform,
-              r.role,
-              r.model,
-              r.effort.state === "value" ? r.effort.value : DASH,
-              ...tokenRowCells(r),
-            ])
-          ),
+        rows.stage.map((r) =>
+          row([
+            r.stage,
+            r.platform,
+            r.role,
+            r.model,
+            r.effort.state === "value" ? r.effort.value : DASH,
+            ...tokenRowCells(r),
+          ])
+        ),
         DASH
       ),
     ]);
 
-  const tier2Efficiency = (fold: Fold) => {
-    const kept = s.responseAgentRows.slice(0, fold.responses);
-    const showRecovery = fold.responses === undefined || fold.responses > 0;
+  const tier2Efficiency = ({ rows, omittedRows }: CompactedView) => {
+    const omitted = omittedRows.responses ?? 0;
+    const showRecovery = omitted === 0 || rows.responses.length > 0;
 
     return folded("Turn & context efficiency (by stage, role, and agent)", [
       ...(showRecovery
@@ -925,7 +911,7 @@ const sectionText = (
         ":Cache hit",
         ":LLM turns",
       ]),
-      ...kept.map((entry) =>
+      ...rows.responses.map((entry) =>
         row([
           entry.stage,
           entry.role,
@@ -940,10 +926,10 @@ const sectionText = (
           countText(entry.llmTurns),
         ])
       ),
-      ...(kept.length < s.responseAgentRows.length
+      ...(omitted > 0
         ? [
             "",
-            `${s.responseAgentRows.length - kept.length} response detail rows omitted. Stage totals include them.`,
+            `${omitted} response detail rows omitted. Stage totals include them.`,
           ]
         : []),
       "",
@@ -951,9 +937,7 @@ const sectionText = (
     ]);
   };
 
-  const tier2Execution = (fold: Fold) => {
-    const { timing, workload } = s;
-
+  const tier2Execution = ({ rows, omittedRows }: CompactedView) => {
     const recovered = recoveryLines(runs);
 
     const out: string[] = [
@@ -972,7 +956,7 @@ const sectionText = (
         ":Coverage",
         ":Cost",
       ]),
-      ...foldShortPhases(s.phaseRows(fold)).map((r) => {
+      ...foldShortPhases(rows.phase).map((r) => {
         const value = phaseValuesOf(r);
 
         return row([
@@ -988,20 +972,22 @@ const sectionText = (
       "",
     ];
 
-    if (timing.length) {
-      out.push(...roundTimingLines(timing, fold.timing, singleRun));
+    if (s.timing.length) {
+      out.push(
+        ...roundTimingLines(rows.timing, omittedRows.timing ?? 0, singleRun)
+      );
     }
 
-    if (workload.length) {
+    if (s.workload.length) {
       const storageFailed =
         sum(runs.map((run) => run.collection.storageFailed)) ?? 0;
 
-      const eligible = workload.filter((round) => round.budgeted);
+      const eligible = s.workload.filter((round) => round.budgeted);
       const over = eligible.filter((round) => round.overBudget);
 
       let overText = "";
 
-      if (fold.workload === undefined) {
+      if (omittedRows.workload === undefined) {
         overText = over
           .map(
             ({ value }) =>
@@ -1024,23 +1010,21 @@ const sectionText = (
           ":Host turns",
           ":Reviewer turns",
         ]),
-        ...workload
-          .slice(0, fold.workload)
-          .map(({ value, callsByPhase }) =>
-            row([
-              ...(singleRun ? [] : [String(value.run)]),
-              value.review,
-              String(value.round),
-              `${countText(value.callsTotal)}${callsByPhase.length ? `: ${callsByPhase.map((p) => `${p.key} ${num(p.count)}`).join(" · ")}` : ""}`,
-              countText(value.hostTokens),
-              countText(value.hostTurns),
-              countText(value.reviewerTurns),
-            ])
-          ),
+        ...rows.workload.map(({ value, callsByPhase }) =>
+          row([
+            ...(singleRun ? [] : [String(value.run)]),
+            value.review,
+            String(value.round),
+            `${countText(value.callsTotal)}${callsByPhase.length ? `: ${callsByPhase.map((p) => `${p.key} ${num(p.count)}`).join(" · ")}` : ""}`,
+            countText(value.hostTokens),
+            countText(value.hostTurns),
+            countText(value.reviewerTurns),
+          ])
+        ),
         "",
         "Observed toolkit calls only (`report`, `diagnostics`, and outside-window work excluded).",
-        ...(fold.workload !== undefined && fold.workload < workload.length
-          ? [`${workload.length - fold.workload} workload rows omitted.`]
+        ...((omittedRows.workload ?? 0) > 0
+          ? [`${omittedRows.workload} workload rows omitted.`]
           : []),
         ...(eligible.length
           ? [
@@ -1277,7 +1261,7 @@ export const renderDiagnostics = (
 
   const fits = (text: string) => fitsReport(text, reportBytes);
   const data = reportData(input, pricer);
-  const { runs, retro, findings, cover, summaryValues } = data;
+  const { runs, retro, cover, summaryValues } = data;
   const { total, rateBasis } = cover;
   const recovery = data.recovery.values;
   const collected = retro.filter((r) => r !== undefined);
@@ -1422,14 +1406,14 @@ export const renderDiagnostics = (
 
   const churn = churnText(recovery.reviewChurn);
 
-  const tierLines = (fold: Fold) =>
-    data.tierRows.length === 0
+  const tierLines = ({ rows, omittedRows }: CompactedView) =>
+    data.tables.tiers.count === 0
       ? []
       : [
           "### Spend & Turns by Tier",
           "",
           ...tableHeader(["Tier", ...spendColumns]),
-          ...data.tierRows.slice(0, fold.tiers).map((r) => {
+          ...rows.tiers.map((r) => {
             const { value } = r;
 
             const notes = [
@@ -1446,18 +1430,16 @@ export const renderDiagnostics = (
               ].join(" · ")
             );
           }),
-          ...foldNote(fold.tiers, data.tierRows.length, "tier rows"),
+          ...foldNote(omittedRows.tiers, "tier rows"),
           "",
         ];
 
-  // `keep` is the number of printed findings that the report keeps.
-  const findingLines = (keep: number, appendixPrinted: boolean) => {
-    if (!findings.length) {
+  const findingLines = ({ findings: kept, omittedFindings }: CompactedView) => {
+    if (!data.findings.length) {
       return ["## Findings", "", "No findings.", ""];
     }
 
     const lines = ["## Findings", ""];
-    const kept = findings.slice(0, keep);
 
     if (kept.length > 0) {
       lines.push(
@@ -1487,10 +1469,7 @@ export const renderDiagnostics = (
           `Finding details (${kept.length})`,
           kept.flatMap((finding, i) =>
             findingDetailLines(finding, i + 1, (f) => {
-              const sources = sourcesTextOf(
-                printedSourcesOf(f.sources, appendixPrinted),
-                runs.length > 1
-              );
+              const sources = sourcesTextOf(f.sources, runs.length > 1);
 
               return `- Source: ${sourceOf(f)} · run ${f.run ?? DASH} · ${sources}`;
             })
@@ -1499,12 +1478,9 @@ export const renderDiagnostics = (
       );
     }
 
-    if (keep < findings.length) {
+    if (omittedFindings > 0) {
       lines.push(
-        `${plural(
-          findings.slice(keep).reduce((n, f) => n + f.causes.length, 0),
-          "lower-ranked finding"
-        )} omitted at the report size limit.`,
+        `${plural(omittedFindings, "lower-ranked finding")} omitted at the report size limit.`,
         ""
       );
     }
@@ -1512,11 +1488,11 @@ export const renderDiagnostics = (
     return lines;
   };
 
-  const leadTail = (fold: Fold, keep: number, appendixPrinted: boolean) => [
+  const leadTail = (view: CompactedView) => [
     `- Waste / recovery: ${wasteText} · extra ${countText(summaryValues.recovery.extraLaunches)} · superseded ${countText(summaryValues.recovery.supersededLaunches)} · nudge ${countText(summaryValues.recovery.nudges)} · wrap-up ${countText(summaryValues.recovery.wrapUps)} · writer relaunches ${countText(summaryValues.recovery.writerRelaunches)}${failedText(recovery)}${churn ? ` · review churn ${churn}` : ""}`,
     ...warnings,
     "",
-    ...findingLines(keep, appendixPrinted),
+    ...findingLines(view),
     "### Spend & Turns by Role",
     "",
     ...tableHeader(["Role", ...spendColumns]),
@@ -1531,7 +1507,7 @@ export const renderDiagnostics = (
       )
     ),
     "",
-    ...tierLines(fold),
+    ...tierLines(view),
     "### Spend & Turns by Stage",
     "",
     ...(data.hostTurnsComplete
@@ -1560,31 +1536,38 @@ export const renderDiagnostics = (
   const sections = sectionText(data, metadataLines);
 
   const tail = appendix(runs);
-  const { counts } = data;
 
-  const assemble = ({ appendixPrinted, keep, fold }: Shown) =>
-    [
+  const assemble = (next: Shown) => {
+    const view = compactedView(data, next);
+
+    return [
       ...leadHead,
-      ...leadTail(fold, keep, appendixPrinted),
-      ...sections.reviewHealth(fold),
+      ...leadTail(view),
+      ...sections.reviewHealth(view),
       ...sections.groundingLines(),
       ...glossaryLines,
-      ...sections.tier2Cost(fold),
-      ...sections.tier2Efficiency(fold),
-      ...sections.tier2Execution(fold),
+      ...sections.tier2Cost(view),
+      ...sections.tier2Efficiency(view),
+      ...sections.tier2Execution(view),
       ...accountingLines(
-        data.accountingRows,
-        counts.accounting,
-        fold.accounting
+        view.rows.accounting,
+        view.omittedRows.accounting ?? 0,
+        data.accountingRows.length
       ),
-      ...(appendixPrinted
+      ...(next.appendixPrinted
         ? tail
         : folded("Invocations, provenance, and configuration", [
             "Omitted at the report size limit.",
           ])),
     ].join("\n");
+  };
 
-  let shown: Shown = { appendixPrinted: true, keep: findings.length, fold: {} };
+  let shown: Shown = {
+    appendixPrinted: true,
+    keep: data.findings.length,
+    fold: {},
+  };
+
   let text = assemble(shown);
 
   const show = (next: Partial<Shown>) => {
@@ -1596,7 +1579,11 @@ export const renderDiagnostics = (
     show({ appendixPrinted: false });
   }
 
-  for (let keep = findings.length - 1; !fits(text) && keep >= 0; keep -= 1) {
+  for (
+    let keep = data.findings.length - 1;
+    !fits(text) && keep >= 0;
+    keep -= 1
+  ) {
     show({ keep });
   }
 
@@ -1605,7 +1592,9 @@ export const renderDiagnostics = (
       break;
     }
 
-    if (!counts[table]) {
+    const { count } = data.tables[table];
+
+    if (count === 0) {
       continue;
     }
 
@@ -1620,7 +1609,7 @@ export const renderDiagnostics = (
 
     let lo = 0;
 
-    for (let hi = fitsAt(0) ? counts[table] - 1 : 0; lo < hi;) {
+    for (let hi = fitsAt(0) ? count - 1 : 0; lo < hi;) {
       const mid = Math.floor((lo + hi + 1) / 2);
 
       if (fitsAt(mid)) {
@@ -1645,28 +1634,28 @@ export const renderDiagnostics = (
 
   const model: ReportModel = truncated
     ? { truncated: true }
-    : reportModel(data, shown);
+    : reportModel(compactedView(data, shown));
 
   return { text, model };
 };
 
 const accountingLines = (
-  values: ReturnType<typeof accountingRowsOf>,
-  count: number,
-  keep = count
+  rows: ReturnType<typeof accountingRowsOf>,
+  foldedRows: number,
+  total: number
 ) => {
-  if (!values.length) {
+  if (total === 0) {
     return [];
   }
 
+  const beyondCap = total - rows.length - foldedRows;
+
   const reasons = [
-    ...(values.length > count
-      ? [
-          `${values.length - count} beyond the ${MAX_RESPONSE_AGENTS}-row detail cap`,
-        ]
+    ...(beyondCap > 0
+      ? [`${beyondCap} beyond the ${MAX_RESPONSE_AGENTS}-row detail cap`]
       : []),
-    ...(keep < count
-      ? [`${count - keep} additional rows omitted at the report size limit`]
+    ...(foldedRows > 0
+      ? [`${foldedRows} additional rows omitted at the report size limit`]
       : []),
   ];
 
@@ -1685,28 +1674,26 @@ const accountingLines = (
       "Multiplier",
       "Billing state / coverage",
     ]),
-    ...values
-      .slice(0, keep)
-      .map((v) =>
-        row([
-          v.stage,
-          v.role,
-          v.agent ?? "Other or unknown actors",
-          v.model || DASH,
-          v.effort ?? DASH,
-          v.depth === undefined ? DASH : String(v.depth),
-          `${v.evidence.tokens} / ${v.evidence.lineage} / ${v.evidence.actor}`,
-          v.evidence.billing.totalNanoAiu === undefined
-            ? DASH
-            : String(v.evidence.billing.totalNanoAiu),
-          v.evidence.billing.multipliers?.join(", ") ?? DASH,
-          `${v.evidence.billing.statuses?.join(", ") ?? DASH} / ${v.evidence.billing.coverage}`,
-        ])
-      ),
-    ...(keep < values.length
+    ...rows.map((v) =>
+      row([
+        v.stage,
+        v.role,
+        v.agent ?? "Other or unknown actors",
+        v.model || DASH,
+        v.effort ?? DASH,
+        v.depth === undefined ? DASH : String(v.depth),
+        `${v.evidence.tokens} / ${v.evidence.lineage} / ${v.evidence.actor}`,
+        v.evidence.billing.totalNanoAiu === undefined
+          ? DASH
+          : String(v.evidence.billing.totalNanoAiu),
+        v.evidence.billing.multipliers?.join(", ") ?? DASH,
+        `${v.evidence.billing.statuses?.join(", ") ?? DASH} / ${v.evidence.billing.coverage}`,
+      ])
+    ),
+    ...(rows.length < total
       ? [
           "",
-          `Detail coverage partial: ${values.length - keep} accounting rows omitted (${reasons.join("; ")}); measured token and cost rollups retain all rows.`,
+          `Detail coverage partial: ${total - rows.length} accounting rows omitted (${reasons.join("; ")}); measured token and cost rollups retain all rows.`,
         ]
       : []),
   ]);
