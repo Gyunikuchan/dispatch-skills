@@ -4,7 +4,7 @@ import type {
   SlotRunOf,
   RoundGeneration,
 } from "./diagnostics-rounds.ts";
-import { modelName } from "./diagnostics-rounds.ts";
+import { recordedModel } from "./diagnostics-rounds.ts";
 import type {
   InvocationFacts,
   RunFacts,
@@ -142,7 +142,7 @@ export const reviewYieldFacts = (
             rowOf({
               kind: native ? "native" : "platform",
               platform: actor.platform,
-              model: modelName(actor.model ?? served?.model),
+              model: recordedModel(actor.model ?? served?.model),
               effort: served?.effort ?? responder?.effort ?? null,
             })
           ),

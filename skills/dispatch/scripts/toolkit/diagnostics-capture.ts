@@ -26,6 +26,7 @@ import { opt } from "./domain/defined.ts";
 import {
   delegateAgentId,
   REFUSED_REQUESTS,
+  UNRECORDED_NAME,
 } from "./domain/diagnostic-events.ts";
 import type { DiagnosticEvent } from "./domain/diagnostic-events.ts";
 import type { CapturedInvocation } from "./domain/diagnostics-facts.ts";
@@ -190,7 +191,7 @@ const launchFacts = (row: Invocation, launch: Launch): CapturedInvocation => {
 
   const unnamedModel =
     SPECS[row.platform].invocationAttribution?.measured === "measured-only"
-      ? "unavailable"
+      ? UNRECORDED_NAME
       : "default";
 
   return {
@@ -246,8 +247,8 @@ const applyEvent = (rows: CapturedInvocation[], event: DiagnosticEvent) => {
     slot: event.slot,
     attempt: event.attempt,
     ...opt("targetSlot", targetSlot),
-    platform: event.platform ?? "unavailable",
-    model: event.model ?? "unavailable",
+    platform: event.platform ?? UNRECORDED_NAME,
+    model: event.model ?? UNRECORDED_NAME,
     launched: false as const,
     surface,
     outcome,

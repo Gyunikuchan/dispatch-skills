@@ -19,6 +19,7 @@ import {
 import {
   generatedPaths,
   owedSyncReview,
+  completionNote,
 } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
@@ -32,7 +33,6 @@ import {
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { completionNote } from "../../../skills/dispatch/scripts/toolkit/report.ts";
 import { appendOne } from "../../helpers/append-one.ts";
 import { planOf, withHeader } from "../../helpers/artifacts.ts";
 import {

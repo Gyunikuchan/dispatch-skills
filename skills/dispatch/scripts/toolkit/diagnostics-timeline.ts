@@ -9,6 +9,7 @@ import type {
   placesOf,
 } from "./diagnostics-rounds.ts";
 import { opt } from "./domain/defined.ts";
+import { reviewSubjectOf } from "./domain/diagnostic-events.ts";
 import { completeDelegateResponses } from "./domain/diagnostics-facts.ts";
 import type { RoundWorkload } from "./domain/diagnostics-facts.ts";
 import { reviewSubjectPrefix, liteNoteKeyPrefix } from "./domain/ids.ts";
@@ -156,7 +157,7 @@ interface RoundWindow {
 
 /** Host milestone name for a round; the review hash keeps it within the phase key gate. */
 const roundPhase = ({ key, round }: ReviewedRound) =>
-  `round-${key.slice(7)}-${round}`;
+  `round-${reviewSubjectOf(key)}-${round}`;
 
 /** The host milestones of the windows: each round, then the time outside every round. */
 export const roundMilestones = (

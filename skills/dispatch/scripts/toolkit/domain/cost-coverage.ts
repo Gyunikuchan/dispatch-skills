@@ -221,7 +221,6 @@ export const costCoverage = (
 
   const rateBasis = {
     tableAsOf: pricer?.meta.asOf ?? null,
-    effectiveDay: days.length === 1 ? (days[0] ?? null) : null,
     effectiveDays: days,
     origins,
     matches,
