@@ -183,7 +183,6 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
 
     assert.equal(readManifest(defined(explicit.path)).sessionId, "chosen");
 
-    // Quota preconditions and store faults
     const quotaArgs = [
       "session",
       "quota-reprobe",

@@ -1262,7 +1262,6 @@ test("refusal names the section for a resolved action and the call table otherwi
 
     assert.equal(writeFault.help, "status show");
 
-    // Gate refusal.
     const file = f.artifact("bad.plan.md", "# Work\n");
     const gated = await refused(4, ["lint", "run", file]);
     assert.equal(gated.reason, "lint-errors");

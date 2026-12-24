@@ -2029,7 +2029,6 @@ const doneOutcomes: SlotOutcome[] = [
   },
 ];
 
-/** The `findings.json` body that `finalizeRound` returns, with a `cause` from round 2. */
 const pastCapLines = (report: string) =>
   report.split("\n").filter((line) => line.startsWith("- Rounds past cap:"));
 
@@ -6288,7 +6287,7 @@ interface TranscriptFamily {
 
 const buffer = (lines: string[]) => Buffer.from(lines.join("\n"));
 
-/** A Claude store holding each session's transcript and the agent transcripts under it; `reads` and `statFailures` expose the port's use. */
+/** A Claude store holding each session's transcript and the agent transcripts under it; `reads` and `failAfterStats` expose the port's use. */
 const claudeFamilyFs = (family: TranscriptFamily) => {
   const reads: string[] = [];
   const stats = new Map<string, number>();

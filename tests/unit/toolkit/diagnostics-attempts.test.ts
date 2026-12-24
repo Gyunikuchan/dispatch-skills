@@ -1426,7 +1426,6 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
     const reportPath = writeDiagnosticsPair(f.session, [facts]).path;
     const report = fs.readFileSync(reportPath, "utf-8");
 
-    // Tokens by stage should render resolved models without (configured)
     assert.match(report, /### Tokens by stage/u);
     assert.match(
       report,
@@ -1439,7 +1438,6 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
     assert.doesNotMatch(report, /gemini-4-argon \(configured\)/u);
     assert.doesNotMatch(report, /gemini-3.8-flash \(configured\)/u);
 
-    // Appendix should suppress redundant (reported: X) when equal to configured model
     assert.doesNotMatch(report, /gemini-4-argon \(reported: gemini-4-argon\)/u);
   } finally {
     f.cleanup();
