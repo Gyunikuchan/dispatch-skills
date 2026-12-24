@@ -91,7 +91,6 @@ const baseMilestones = (
   return stages.toSorted((a, b) => a.atMs - b.atMs);
 };
 
-/** Cycle intervals [brief, record] in ms, with overlapping or touching ones merged so `stageAt` sees one run. */
 const verificationIntervals = (fold: Fold) => {
   const spans = verificationCycles(fold).flatMap((entry) => {
     const start = entry.start && Date.parse(entry.start.at);
@@ -121,7 +120,6 @@ const verificationIntervals = (fold: Fold) => {
 };
 
 // SECTION: stage overlay
-/** Verification intervals replace the base stage between their brief and record; the end milestone resumes the base stage. */
 export const stageMilestones = (
   fold: Fold,
   captures: readonly StoredCapture[],
@@ -147,7 +145,6 @@ export const stageMilestones = (
 
 // SECTION: round windows
 
-/** The span one review round held, with the calls that started in it. */
 interface RoundWindow {
   round: ReviewedRound;
   start: number;
@@ -155,11 +152,10 @@ interface RoundWindow {
   captures: StoredCapture[];
 }
 
-/** Host milestone name for a round; the review hash keeps it within the phase key gate. */
+/** The review hash keeps the name within the phase key gate. */
 const roundPhase = ({ key, round }: ReviewedRound) =>
   `round-${reviewSubjectOf(key)}-${round}`;
 
-/** The host milestones of the windows: each round, then the time outside every round. */
 export const roundMilestones = (
   windows: readonly RoundWindow[]
 ): PhaseMilestone[] =>
@@ -168,11 +164,7 @@ export const roundMilestones = (
     { phase: "outside", atMs: close + 1 },
   ]);
 
-/**
- * The window of each round that a review call started, in start order.
- * Each window closes at its last run, ruling or fix-review-lite note, before the next round starts.
- * A capture belongs to the window holding its start, so closed windows never change on a later render.
- */
+/** A capture belongs to the window holding its start, and a window closes before the next round starts, so closed windows never change on a later render. */
 export const roundWindows = (
   captures: readonly StoredCapture[],
   places: ReturnType<typeof placesOf>,
@@ -257,7 +249,6 @@ export const roundWindows = (
 
 // SECTION: round workload
 
-/** The reviewer turns of a round, and how many reviewer runs have no complete turn count. */
 const reviewerTurnsOf = (round: ReviewedRound, runOf: SlotRunOf) => {
   const measured: number[] = [];
   let unmeasured = 0;
@@ -324,7 +315,6 @@ const callsOf = (captures: readonly StoredCapture[]) => {
   return { total: phases.reduce((sum, p) => sum + p.count, 0), phases };
 };
 
-/** Per round, its reviewer turns, and for a round with a window its calls and host tokens. */
 export const roundWorkloadOf = (
   rounds: readonly ReviewedRound[],
   windows: readonly RoundWindow[],

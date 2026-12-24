@@ -33,10 +33,8 @@ import type { Fold } from "./records.ts";
 import { rowsOf } from "./records.ts";
 import type { slotRecord } from "./review-state.ts";
 
-/** The first finding id a `duplicate` ruling's rationale names. */
 const RATIONALE_FINDING = new RegExp(FINDING_ID_SOURCE, "u");
 
-/** A finding of one round generation, before its duplicate ruling or a later generation settles the issue it counts under. */
 interface IssueDraft {
   key: string;
   severity: Severity;
@@ -47,7 +45,6 @@ interface IssueDraft {
   next?: IssueDraft;
 }
 
-/** A completed slot's parsed reply; `null` when the slot has none. */
 const replyOf = (
   kind: ReturnType<typeof reviewKindOf>,
   outcome: SlotOutcome
@@ -70,7 +67,6 @@ const replyOf = (
   return parsed.ok ? parsed : null;
 };
 
-/** The CLI launch that answered for a slot: the last one of the responder's platform and model, or the last one when no responder is stored. */
 const servedBy = (
   launches: readonly InvocationFacts[],
   responder: ReturnType<typeof slotRecord>["responder"]

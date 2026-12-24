@@ -207,7 +207,6 @@ const reportedModelsOf = (raw: JsonObject, clean: Usage | undefined) => {
   };
 };
 
-/** One launch or native slot as its toolkit call saw it. */
 export const capturedInvocation = refine(
   object({
     platform: orElse(token, DASH),
@@ -291,7 +290,6 @@ export const capturedInvocation = refine(
 
 export type CapturedInvocation = Infer<typeof capturedInvocation>;
 
-/** Where the run's review rounds put a launch. */
 const placement = object({
   phase: orElse(phaseKey, ""),
   /** The review round that owns the launch's subject; absent outside review launches. */
@@ -356,21 +354,19 @@ const reviewFacts = object({
   rejected: zero,
   duplicate: optional(zero),
   deferred: optional(zero),
-  /** Findings without a ruling. */
   open: optional(zero),
   raised: optional(object({ MUST: zero, SHOULD: zero, CONSIDER: zero })),
   recurring: optional(count),
   /** Sits on a review's last round; it is the driver's own convergence result, never a re-derivation. */
   reraised: optional(someOf(itemId)),
-  /** The phase's resolved round cap, on every round. */
   cap: optional(cap),
   /** The saved round cause's primary; absent on round 1, older sessions and invalid values. */
   cause: optional(oneOf(ROUND_CAUSES)),
-  /** Findings whose origin is `fix-induced`; present only when nonzero. */
+  /** Present only when nonzero. */
   fixInduced: optional(positive),
 });
 
-/** Built from ledger rulings alone; `stepBacks` keeps ledger order, repeats included. */
+/** `stepBacks` keeps ledger order, repeats included. */
 const reviewChoiceFacts = refine(
   object({
     phase: phaseKey,
@@ -433,7 +429,6 @@ const roundWorkload = object({
   hostTokens: optional(count),
   /** The round's host counters per `model#effort`, with bands; set whenever `hostTokens` is. */
   hostModels: optional(modelMap),
-  /** The host platform that `hostModels` prices at. */
   hostPlatform: optional(token),
   reviewerTurns: optional(count),
   /** Reviewer launches without a turn count; a native slot counts as one. */
@@ -523,7 +518,7 @@ export const yieldRowKey = (
   row: Pick<YieldRowFacts, "kind" | "platform" | "model" | "effort">
 ) => [row.kind, row.platform, row.model ?? "", row.effort ?? ""].join("\0");
 
-/** The reviewer row that a review launch counts under; `undefined` outside the review rounds and for one that never ran. */
+/** `undefined` outside the review rounds and for a launch that never ran. */
 export const yieldRowOf = (i: InvocationFacts) => {
   const native = i.surface === "native";
 

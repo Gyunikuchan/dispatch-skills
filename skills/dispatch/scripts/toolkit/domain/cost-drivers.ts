@@ -30,7 +30,6 @@ import {
 } from "./usage-units.ts";
 import type { Unit } from "./usage-units.ts";
 
-/** The sum of a remainder's printed shares; a remainder with no numeric share keeps the state its groups share. */
 const sharesSumOf = (
   shares: readonly (number | typeof NA | null)[]
 ): number | typeof NA | null => {
@@ -46,7 +45,6 @@ const sharesSumOf = (
 const shareRank = (share: number | string | null) =>
   typeof share === "number" ? share : -1;
 
-/** Each value of `keyOf` with its share of the units' cost midpoint, or of their tokens when unpriced, largest first. */
 const breakdownOf = (units: readonly Unit[], keyOf: (u: Unit) => string) => {
   const groups = [...Map.groupBy(units, keyOf).values()];
   const shares = computeShares(groups.map(costBasisOf));
@@ -56,7 +54,6 @@ const breakdownOf = (units: readonly Unit[], keyOf: (u: Unit) => string) => {
     .toSorted((a, b) => shareRank(b.share) - shareRank(a.share));
 };
 
-// NOTE: Delegates group by platform, model and effort; a host or subagent by its label, else by run, platform, role and Dispatch role.
 const driverKeyOf = (u: Unit) => {
   if (u.launch !== undefined) {
     return ["delegate", u.platform, u.model, u.effort].join("\0");
@@ -69,7 +66,7 @@ const driverKeyOf = (u: Unit) => {
   ).join("\0");
 };
 
-/** The rebuilds of the units: `undefined` where none rebuilt and a unit cannot show it. */
+/** `undefined` where none rebuilt and a unit cannot show it. */
 export const rebuildTotalOf = (units: readonly Unit[]) => {
   const tallies = units.flatMap((u) => u.rebuilds ?? []);
   const count = tallies.reduce((n, t) => n + t.count, 0);
@@ -137,7 +134,7 @@ const driverOf = (key: string, units: Unit[]) => {
   };
 };
 
-/** The rebuild cost of one run and the host or subagent that paid most of it; only host units hold a tally. */
+/** Only host units hold a tally. */
 export const rebuildContextOf = (units: readonly Unit[]) => {
   const own = units.filter((u) => u.rebuilds !== undefined);
   const total = rebuildTotalOf(own)?.cost;
@@ -169,7 +166,6 @@ export const rebuildContextOf = (units: readonly Unit[]) => {
       };
 };
 
-/** The order of every cost table: priced before unpriced, then cost midpoint, then tokens. */
 export const byCost = (
   a: { cost: Cost; tokens: number },
   b: { cost: Cost; tokens: number }
@@ -178,7 +174,6 @@ export const byCost = (
   (midOrNone(b.cost) ?? 0) - (midOrNone(a.cost) ?? 0) ||
   b.tokens - a.tokens;
 
-/** The entries in cost order, each with its share and cumulative share. */
 const rankByCost = <
   T extends { key: string; cost: Cost; tokens: number; hasUsage: boolean },
 >(
@@ -247,7 +242,7 @@ const partValuesOf = (cost: Cost): CostDriverValues["parts"] => {
   };
 };
 
-/** Every cost driver ranked, plus the rows the table prints; `null` with no priced cost or tokens. */
+/** `null` with no priced cost or tokens. */
 export const costDriversOf = (units: readonly Unit[]) => {
   const all = [...Map.groupBy(units, driverKeyOf)].map(([key, own]) =>
     driverOf(key, own)
@@ -284,7 +279,6 @@ export const costDriversOf = (units: readonly Unit[]) => {
   const restShare = sharesSumOf(rest.map((g) => g.share));
   const unpriced = rest.filter((g) => !g.cost.priced).length;
 
-  // The `N more` row has no identity cells; its numbers are over all the units it holds.
   const remainder =
     rest.length === 0
       ? []

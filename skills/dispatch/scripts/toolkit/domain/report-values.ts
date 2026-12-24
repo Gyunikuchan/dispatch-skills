@@ -18,7 +18,6 @@ export const UNAVAILABLE_COUNT: CountValue = { state: "unavailable" };
 
 export const NOT_APPLICABLE_COUNT: CountValue = { state: "notApplicable" };
 
-/** Sums the units that have a value; each unit without one, and each extra unmeasured unit, adds to `unmeasured`. */
 export const countOf = (
   unitValues: readonly (number | undefined)[],
   extraUnmeasured = 0

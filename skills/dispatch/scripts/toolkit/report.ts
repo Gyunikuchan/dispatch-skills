@@ -176,7 +176,6 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
     });
   }
 
-  // The trees exist only for a readable checkout, which is also where the preservation walk reads Git.
   const preserved =
     current === null || integrationPath === null
       ? undefined
@@ -272,7 +271,7 @@ const parseNameStatus = (bytes: string) => {
   return changes;
 };
 
-/** Names each plan command as executed, waived by the user or unrun, from the `contract` row; only a passed command counts as executed, and the rest never read as run. An `inspect` or `review` criterion reads as inspected or declared but unrun. */
+/** Only a passed command counts as executed; every other one never reads as run. */
 const verificationContextOf = (
   plan: ParsedPlan,
   statuses: readonly CriterionStatus[]
@@ -670,7 +669,6 @@ export const reportRender = async (ctx: HandlerContext) => {
   return publishReport(ctx, facts, "rendered", diagnostics);
 };
 
-/** The step that completes each missing criterion, by evidence class; `check run` covers all the others. */
 const nextActions = (plan: ParsedPlan, missing: readonly string[]) => {
   const rows = checks(plan).filter((row) => missing.includes(row.criterion));
   const rulings = inspectionSubjects(rows, missing);

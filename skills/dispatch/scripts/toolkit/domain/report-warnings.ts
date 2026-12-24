@@ -24,7 +24,6 @@ interface WarningFacts {
   retroStates: string;
 }
 
-/** The Summary's warning lines, which the text and the JSON share. */
 export const warningLines = ({
   runs,
   pricer,

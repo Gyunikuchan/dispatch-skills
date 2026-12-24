@@ -108,7 +108,6 @@ export interface FoldableTable<R> {
   at: (keep: number | undefined) => R[];
 }
 
-/** A table that drops the rows past the fold, and past `cap`. */
 export const cutTable = <R>(
   rows: readonly R[],
   cap = rows.length
@@ -197,7 +196,6 @@ const byUnitCost = (a: Foldable, b: Foldable) =>
     { cost: sumCost(costsOf(b.units)), tokens: b.tokens }
   );
 
-/** A usage group of the stage token table; a merged row carries its own coverage text. */
 const tokenRowOf = (g: ReturnType<typeof unitGroupsOf>[number]) => ({
   ...g,
   samples: unitSamples(g.units),
@@ -315,7 +313,6 @@ const timingValuesOf = (
 /** The calls and host turns a lightweight fix review should stay within. */
 export const ADVISORY_BUDGET = { calls: 10, hostTurns: 25 } as const;
 
-/** A workload row with what only the text prints: the calls per phase, and the advisory budget that a lightweight fix review has. */
 const workloadRowOf = (round: RoundWorkload, run: number, review: string) => ({
   value: {
     run,
@@ -334,7 +331,6 @@ const workloadRowOf = (round: RoundWorkload, run: number, review: string) => ({
     (round.hostTurns ?? 0) > ADVISORY_BUDGET.hostTurns,
 });
 
-/** The rows and list cuts of the sections below the Summary; `diagnostics-render.ts` formats them per fold. */
 // oxlint-disable-next-line eslint/complexity -- section rows branch per run phase shape, review record presence, and unit-row coverage.
 export const sectionsOf = (
   runs: readonly RunFacts[],
@@ -409,7 +405,6 @@ export const sectionsOf = (
     }
   }
 
-  // Rows of equal cost keep the workflow order, and the unattributed stage stays last.
   const tokenRows: TokenRow[] = unitGroupsOf(allUnits)
     .map(tokenRowOf)
     .toSorted(
@@ -699,7 +694,6 @@ export const sectionsOf = (
     ),
   };
 
-  // The timing, workload and round rows follow one review order.
   const timing: RoundTimingRowValues[][] = [];
   const workload: ReturnType<typeof workloadRowOf>[] = [];
   const pastCapRows: PastCapRowValues[] = [];
@@ -786,7 +780,6 @@ export const sectionsOf = (
 
   const pastCapCut = capList(pastCapRows, LIST_CAPS.roundsPastCapLines);
 
-  // Fix choices and Step-backs lines interleave in print order; each kind keeps its own line cap.
   const choiceLines = runs.flatMap((run, runIndex) =>
     (run.reviewChoices ?? []).flatMap((choice) => {
       const at = { run: runIndex + 1, review: phaseName(run, choice.phase) };

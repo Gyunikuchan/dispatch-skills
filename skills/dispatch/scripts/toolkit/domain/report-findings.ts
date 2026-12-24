@@ -29,14 +29,12 @@ export const findingValuesOf = (f: Finding): FindingValues => ({
   code: f.source === "retro" ? (f.id ?? f.source) : f.source,
 });
 
-/** One printed finding: the causes that share a heuristic and component, and their summed stake. */
 export interface PrintedFinding {
   category: Category;
   stake: Stake;
   causes: [Finding, ...Finding[]];
 }
 
-/** The summed costs of the causes, else their summed times. */
 const stakeSumOf = (causes: readonly Finding[]): Stake => {
   const cost = sumCostValues(
     causes.flatMap((f) => ("low" in f.stake ? [f.stake] : []))
@@ -51,7 +49,6 @@ const stakeSumOf = (causes: readonly Finding[]): Stake => {
   return ms === undefined ? { state: "unavailable" } : { ms };
 };
 
-// Costs rank above times, and times above findings with neither.
 const stakeRankOf = (stake: Stake): [number, number] => {
   if ("low" in stake) {
     return [2, midOf(stake)];
@@ -69,7 +66,6 @@ const byStake = (a: { stake: Stake }, b: { stake: Stake }) => {
 
 const isNote = ({ causes }: PrintedFinding) => causes[0].source === "retro";
 
-/** Merges the causes of one heuristic and component, the largest stake first and a retro finding standing alone. Retro notes rank first, by category; the other findings follow by stake, then category; equal ones keep the order raised. */
 export const printedFindingsOf = (
   raised: readonly Finding[]
 ): PrintedFinding[] => {

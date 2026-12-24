@@ -9,7 +9,6 @@ export const sum = (values: readonly (number | undefined)[]) =>
     ? values.reduce<number>((a, v) => a + (v ?? 0), 0)
     : undefined;
 
-/** The cache reads of the items and the input they are a share of: input, cache reads and cache writes. */
 export const cacheReadsOf = (
   items: readonly { input: number; cacheRead?: number; cacheWrite?: number }[]
 ) => {
@@ -30,14 +29,13 @@ export const uncached = (u: ModelUsage, platform: string | null | undefined) =>
   u.output +
   (reasoningApart(platform) ? (u.reasoning ?? 0) : 0);
 
-/** A launch of a platform CLI; a native reviewer run and a skipped attempt have no usage of their own. */
+/** A native reviewer run and a skipped attempt have no usage of their own. */
 export const isLaunchedCli = ({ surface, launched }: InvocationFacts) =>
   surface === "cli" && launched;
 
 export const measured = (i: InvocationFacts) =>
   isLaunchedCli(i) ? i.usage : undefined;
 
-/** Tokens a row bills: reasoning adds to the total only when the platform counts it apart from output. */
 export const billedTokens = (
   u: Counters,
   platform: string | null | undefined

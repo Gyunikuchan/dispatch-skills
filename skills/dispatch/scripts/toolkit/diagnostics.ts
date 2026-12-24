@@ -47,7 +47,6 @@ import { readRetro, retroWarning } from "./retro.ts";
 import { verificationCycles } from "./verification-state.ts";
 import { launches } from "./writer-state.ts";
 
-/** A verb from the artifacts alone: writer tasks, then the latest bind's plan or design, then review rounds, verification cycles, a confirmed or bound spec. */
 const verbOf = (
   fold: Fold,
   tasked: boolean,
@@ -89,7 +88,7 @@ const aggregateOutcome = (values: (string | undefined)[]) => {
   return others.length > 0 ? "mixed" : only;
 };
 
-/** Earliest start to latest recorded end; a lower bound when a capture with the latest start has no end. */
+/** A lower bound when a capture with the latest start has no end. */
 const captureSpanOf = (
   captures: readonly StoredCapture[]
 ): RunFacts["captureSpan"] => {
@@ -113,15 +112,13 @@ const captureSpanOf = (
     : { start, end, ...(open && { lowerBound: true as const }) };
 };
 
-/** The rendering host's context; `envOnly` reads only the rendering host's session and adds no unread records. */
 interface HostRenderContext extends Pick<HandlerContext, "manifest" | "host"> {
   deps: HostPorts & { skillRoot?: string };
   envOnly?: true;
-  /** Spans of host sessions that other runs of the same report count; this run drops the rows inside them. */
   excludeWindows?: readonly HostWindow[];
 }
 
-/** The launch scope of an increment's design session: the `child-orchestrator` records of its captures under the design folder name; `undefined` for any other session or an unreadable design. */
+/** `undefined` for a session that is not a design increment, or an unreadable design. */
 const designScopeOf = (
   fold: Fold,
   { manifest }: HostRenderContext
@@ -154,7 +151,7 @@ interface RunRead {
   hostLog: HostReadLog;
 }
 
-/** Reads the host sessions of a run; a read failure leaves its record unavailable and never gates rendering. */
+/** A read failure leaves the record unavailable and never gates rendering. */
 const hostsOf = (
   session: string,
   fold: Fold,
@@ -210,7 +207,6 @@ const verificationOf = (
   };
 };
 
-/** When the run started: its first capture, else the creation of its session, else nothing when the manifest is refused. */
 const startOf = (
   session: string,
   [first]: readonly StoredCapture[],
@@ -237,7 +233,6 @@ const startOf = (
   return { startedAt: startedAtInstant.slice(0, 10), startedAtInstant };
 };
 
-/** Writer launches after the first of each task. */
 const relaunchesOf = (fold: Fold, tasks: ReadonlySet<string>) =>
   [...tasks].reduce(
     (sum, task) =>
@@ -267,7 +262,6 @@ const provenanceOf = (captures: readonly StoredCapture[]) => {
     .map(([, snapshot]) => snapshot);
 };
 
-/** The report's phases: one per review and one per other call, with the wall time of their finished calls; the milestones place host work in them. */
 const phasesOf = (
   captures: readonly StoredCapture[],
   rounds: readonly ReviewedRound[],
@@ -281,7 +275,6 @@ const phasesOf = (
   );
 
   const milestones: PhaseMilestone[] = [];
-  // The captures are in start order, so the first call of a phase sets its place.
   const starts = new Map<string, number>();
 
   for (const capture of captures) {
@@ -326,7 +319,6 @@ const phasesOf = (
   };
 };
 
-/** Joins the facts of one run from its captures, review rounds, ledger and host sessions, independently of the strict walkthrough reader. */
 const readRun = (
   session: string,
   fold: Fold,
@@ -464,7 +456,6 @@ export const sessionFacts = (...run: Parameters<typeof readRun>) =>
 const windowsOf = (runs: readonly RunRead[]) =>
   runs.flatMap(({ hostLog }) => hostLog.map(({ window }) => window));
 
-/** A written report: its path, and the warning when the report was written but its JSON was not. */
 interface DiagnosticsWritten {
   path: string;
   warning?: string;
@@ -522,7 +513,6 @@ export const optionalDiagnostics = (
 
     const runs = [own, ...siblings];
 
-    // A report of one run has no second run to repeat a row.
     const shared =
       siblings.length > 0
         ? rowsInSeveralRuns(runs.map(({ hostLog }) => hostLog))
@@ -542,7 +532,6 @@ export const optionalDiagnostics = (
   }
 };
 
-/** The run of each completed increment of a design session, in ledger order; a session that cannot be read adds one warning naming its increment. */
 const incrementRuns = (
   fold: Fold,
   { manifest, host, deps }: HostRenderContext

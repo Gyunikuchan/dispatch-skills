@@ -68,7 +68,7 @@ const md = (text: string) => text.replaceAll(/<(?=[A-Za-z/!?])/gu, "&lt;");
 const cell = (text: string) => md(text).replaceAll("|", String.raw`\|`);
 const row = (cells: readonly string[]) => `| ${cells.map(cell).join(" | ")} |`;
 
-/** A collapsed block followed by one blank line; `foldDetails` adds the blank line before `</details>`, so trailing blanks of `body` are dropped. */
+/** `foldDetails` adds the blank line before `</details>`, so trailing blanks of `body` are dropped. */
 const folded = (summary: string, body: readonly string[]) => {
   const end = body.findLastIndex((line) => line !== "") + 1;
 
@@ -123,7 +123,6 @@ export const countText = (count: CountValue, limited = false) => {
   return NA;
 };
 
-/** The Source line's sources: each cited list, the record kind, and `omitted` unless it is an exact zero. */
 const sourcesTextOf = (sources: FindingSources, multiRun: boolean) => {
   if (sources.state === "notRecorded") {
     return "not recorded";
@@ -216,7 +215,6 @@ const shareBar = (share: CountValue) => {
 const isShortPhase = (r: PhaseRow) =>
   !r.pinned && r.outcome === "ok" && r.wallMs !== undefined && r.wallMs < 1000;
 
-/** The phases of one run that ended `ok` in under 1 s share one row, which names each; `all phases` and `unattributed phase` are pinned. */
 const foldShortPhases = (rows: readonly PhaseRow[]) =>
   rows.flatMap<PhaseRow>((r) => {
     if (!isShortPhase(r)) {
@@ -251,7 +249,6 @@ const sourceCountsText = (counts: Readonly<Record<string, number>>) =>
     n > 0 ? [`${num(n)} ${source}`] : []
   );
 
-// The Coverage cell's counts come from the row's `counts` field; notes text stays beside them.
 const roleCoverageNotesOf = (
   runs: readonly RunFacts[],
   {
@@ -393,7 +390,6 @@ const costDriverLines = (
         ),
         rebuildCellOf(g.rebuilds),
         [
-          // NOTE: the remainder row is the last row; it names its cost per tier.
           ...(more !== undefined && idx === drivers.display.length - 1
             ? more.byTier.map((t) => `${t.tier} ${costText(t.cost)}`)
             : []),
@@ -624,7 +620,6 @@ const raisedCellOf = (raised: ReviewRoundRowValues["raised"]) => {
     : raisedText(raised);
 };
 
-/** Each ruling that occurs in a round, and its findings without one as `open`. */
 const rulingsCellOf = (v: ReviewRoundRowValues) => {
   if (!("value" in v.accepted)) {
     return DASH;
@@ -643,7 +638,6 @@ const rulingsCellOf = (v: ReviewRoundRowValues) => {
   return parts.join(" · ") || "none";
 };
 
-/** The Total row sums Raised and counts each distinct issue once; its Rounds, Exclusive, Shared, Runtime and cost cells have no total. */
 const yieldTotalLineOf = (total: ReviewYieldTotalValues) =>
   row([
     "Total",
@@ -1176,7 +1170,6 @@ const appendix = (runs: readonly RunFacts[]) => {
 // NOTE: The byte cut keeps 256 bytes for its closing line, so a smaller limit cannot hold a cut report.
 const MIN_REPORT_BYTES = 4096;
 
-/** One aggregate line across runs; the stage table carries the verification tokens and cost. */
 const verificationLine = (runs: readonly RunFacts[]) => {
   const parts = runs.flatMap((run) =>
     run.verification ? [run.verification] : []
@@ -1247,7 +1240,7 @@ const findingDetailLines = (
   ];
 };
 
-/** Renders the session report from every run's facts; compaction drops the Appendix, then lower-ranked findings, then folds Tier-2 details before Tier-1 yield. */
+/** Compaction drops the Appendix, then lower-ranked findings, then folds Tier-2 details before Tier-1 yield. */
 // oxlint-disable-next-line eslint/complexity -- report assembly branches per host/provenance presence and compaction tier.
 export const renderDiagnostics = (
   input: readonly RunFacts[],
@@ -1304,7 +1297,6 @@ export const renderDiagnostics = (
 
   const wasteText = `${costValueText(waste.cost)}${waste.costPartial ? " (partial)" : ""} · share ${ratioText(waste.share)}`;
 
-  // The columns after the first of the Role, Tier and Stage tables.
   const spendColumns = [
     "Share",
     ":Cost",

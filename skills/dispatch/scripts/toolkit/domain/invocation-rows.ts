@@ -77,7 +77,6 @@ const modelOf = (i: InvocationFacts) => {
 export const attemptIdOf = (run: RunFacts, i: InvocationFacts) =>
   String(run.invocations.indexOf(i) + 1);
 
-/** Each invocation with its row values; the appendix also prints the token counts and configured settings of the invocation. */
 export const invocationRowsOf = (runs: readonly RunFacts[]) =>
   runs.flatMap((run, index) =>
     run.invocations.map((invocation) => ({

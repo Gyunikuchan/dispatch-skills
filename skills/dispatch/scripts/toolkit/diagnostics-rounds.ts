@@ -30,7 +30,6 @@ import {
 import { readStored } from "./stored-file.ts";
 import type { Stored } from "./stored-file.ts";
 
-/** One generation of a round: the subject hash its launches carry, its directory, and its slot outcomes. */
 export interface RoundGeneration {
   generation: number;
   subject: string;
@@ -43,7 +42,6 @@ export interface ReviewedRound extends Pick<
   ReviewRound,
   "review" | "round" | "cap" | "roster" | "findings"
 > {
-  /** The review's phase key in the report. */
   key: string;
   kind: ReturnType<typeof reviewKindOf>;
   current: RoundGeneration;
@@ -53,7 +51,7 @@ export interface ReviewedRound extends Pick<
 const keyOf = (session: string, review: string) =>
   reviewKey(diagnosticSubject(reviewDirectory(session, review)));
 
-/** Every review round by review and number; `report` gets each file or directory that is malformed or cannot be read. */
+/** `report` gets each file or directory that is malformed or cannot be read. */
 export const readReviewedRounds = (
   session: string,
   report: (problem: "corrupt" | "unreadable") => void
@@ -144,7 +142,7 @@ export const readReviewedRounds = (
     .toSorted((a, b) => a.review.localeCompare(b.review) || a.round - b.round);
 };
 
-/** The first model of a roster entry, descriptor or responder, else `UNRECORDED_NAME`; a null model means the actor ran unconfigured. */
+/** A null model means the actor ran unconfigured. */
 export const recordedModel = (
   model: string | readonly string[] | null | undefined
 ) => {
@@ -172,14 +170,13 @@ export const recordedAsNative = ({
 }: ReturnType<typeof slotRecord>) =>
   responder?.native ?? (outcome?.state === "native" || target?.native === true);
 
-/** The key of one roster slot of one generation; a reserve's launch counts for the slot it serves. */
+/** A reserve's launch counts for the slot it serves. */
 export const slotRunKey = (row: {
   subject?: string | undefined;
   slot?: string | undefined;
   targetSlot?: string | undefined;
 }) => JSON.stringify([row.subject, row.targetSlot ?? row.slot]);
 
-/** Answers who ran one roster slot of one round generation, from its stored outcome and every launch that served it. */
 export const slotRuns = (invocations: readonly InvocationFacts[]) => {
   const rows = Map.groupBy(invocations, slotRunKey);
 
@@ -205,7 +202,6 @@ export const slotRuns = (invocations: readonly InvocationFacts[]) => {
 
 export type SlotRunOf = ReturnType<typeof slotRuns>;
 
-/** Per round, each active slot with its attempts and the reserve that answered for it. */
 export const roundTimingOf = (
   rounds: readonly ReviewedRound[],
   runOf: SlotRunOf

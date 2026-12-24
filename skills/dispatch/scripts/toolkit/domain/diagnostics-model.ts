@@ -102,7 +102,7 @@ import {
 } from "./usage-units.ts";
 import type { Unit, PricedRun } from "./usage-units.ts";
 
-/** The rows of a Role, Tier or Stage table: `value` holds the fields that the table and the JSON share; `gaps` and `reasons` only feed the printed Coverage cell. */
+/** `gaps` and `reasons` only feed the printed Coverage cell. */
 const spendRowsOf = <V extends object>(
   groups: readonly {
     cost: Cost;
@@ -114,7 +114,6 @@ const spendRowsOf = <V extends object>(
     reasons: readonly string[];
   }[]
 ) => {
-  // Rows of equal cost keep their present order, and the unattributed stage stays last.
   const isLast = ({ own }: { own: V }) =>
     "stage" in own &&
     typeof own.stage === "string" &&
@@ -139,7 +138,7 @@ const spendRowsOf = <V extends object>(
   }));
 };
 
-/** Earliest span start to latest span end, never summed; a lower bound when a span is one or a run has none beside a span. */
+/** A lower bound when a span is one or a run has none beside a span. */
 const captureSpanOf = (runs: readonly RunFacts[]): CountValue => {
   const spans = runs.flatMap((run) => run.captureSpan ?? []);
 
@@ -172,9 +171,8 @@ const effectiveDayText = (days: readonly (string | null)[]) => {
 /** What the five reconciliation checks compare; each `expected` pair holds two numbers that independent sources must agree on. */
 interface ReconcileInput {
   usageCountedOnce: number;
-  /** Cents: the printed driver rows plus the remainder, and the run's priced total. */
+  /** Cents. */
   driverCents: readonly [number, number];
-  /** The distinct issues the findings files hold, and the Total Unique the yield rows build. */
   yieldIssues: readonly [number, number];
   yieldUnresolved: number;
   roundsWithoutCritical: number;
@@ -200,7 +198,6 @@ export const reconcileChecks = (input: ReconcileInput): ReconcileValues[] => [
 const centsOf = (costs: readonly Cost[]) =>
   Math.round(100 * costs.reduce((n, c) => n + (midOrNone(c) ?? 0), 0));
 
-/** Every value of the report before compaction, from each run's sanitized facts. */
 // oxlint-disable-next-line eslint/complexity -- the report values branch per role, stage, tier, coverage and provenance rule.
 export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   const runs = input.map(sanitizeFacts);
@@ -240,7 +237,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   const agentRows = agentRowsOf(responses, pricer);
   const recovery = recoveryOf(priced, pricer, cover);
 
-  // A run's findings weigh its own host and subagent groups, agents and past-cap review churn against its own priced cost.
   const costContextOf = (
     { units, total }: PricedRun,
     idx: number
@@ -373,7 +369,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     };
   });
 
-  // A Stage or Tier row's Coverage cell: counts and delegate reasons from its own units, gaps from `gapRoles`.
   const groupCoverageOf = (
     units: readonly Unit[],
     gapRoles: readonly string[]
@@ -456,7 +451,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     };
   });
 
-  // Tier table: the Role table's rows regrouped by routing tier, so each column sums to the Role table's. A host gap belongs to the host tier and a subagent gap to the unknown tier.
+  // A host gap belongs to the host tier and a subagent gap to the unknown tier.
   const tierGroups = TIERS.flatMap((tier) => {
     const tRows = allTurnRows.filter((r) => tierOf(r) === tier);
     const tUnits = allUnits.filter((u) => tierOf(u) === tier);
@@ -495,7 +490,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     ];
   });
 
-  // The tier table prints only beside subagents or delegates.
   const tiersShown = allTurnRows.some((r) => r.role !== "host")
     ? tierGroups
     : [];
@@ -701,14 +695,12 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
 const agentKeyOf = ({ run, id }: Pick<ResponseEvidence, "run" | "id">) =>
   `${run}\0${id}`;
 
-/** What a compacted report prints: the appendix or not, the best `keep` findings, and the rows that each folded table keeps. */
 export interface Shown {
   appendixPrinted: boolean;
   keep: number;
   fold: Fold;
 }
 
-/** The compacted report that the text and the JSON both format: the rows each table keeps, and the kept findings with the sources that still print. */
 export const compactedView = (
   data: ReturnType<typeof reportData>,
   { appendixPrinted, keep, fold }: Shown
@@ -765,7 +757,6 @@ export const compactedView = (
 
 export type CompactedView = ReturnType<typeof compactedView>;
 
-/** The JSON model of a compacted report. */
 export const reportModel = ({
   data,
   appendixPrinted,

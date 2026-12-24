@@ -48,7 +48,6 @@ import type { UsageSample } from "./usage-math.ts";
 export const unrecordedOf = (rows: readonly { unrecorded?: object }[]) =>
   new Set(rows.flatMap((r) => r.unrecorded ?? [])).size;
 
-/** LLM turns, tool calls and tool turns of turn rows, each with the same extra gap units and one per launch with an unrecorded step. */
 export const usageCountsOf = (
   rows: readonly {
     usage?: { turns?: number; toolCalls?: number; toolTurns?: number };
@@ -80,7 +79,6 @@ const hasAnyToken = (u: ModelUsage) =>
   (u.cacheWrite ?? 0) > 0 ||
   (u.reasoning ?? 0) > 0;
 
-/** A cache share is partial when the scope is, a unit has no usage or an unrecorded step, or a unit has tokens and no cache-read counter. */
 const cacheMissing = (
   units: readonly { usage?: ModelUsage | undefined; unrecorded?: object }[],
   scopePartial: boolean
@@ -147,7 +145,6 @@ export interface Unit {
   rebuildCost?: Cost;
 }
 
-/** The usage samples of the units that report usage; token columns and cost read the same units. */
 export const unitSamples = (units: readonly Unit[]): UsageSample[] =>
   units.flatMap((u) =>
     u.usage ? [{ usage: u.usage, platform: u.platform }] : []
@@ -185,7 +182,6 @@ export const priceUnit = (
   };
 };
 
-/** The host stage a phase reports. */
 export const hostStageOfPhase = (phase: string | undefined) =>
   STAGE_ORDER.find((stage) => stage === phase);
 
@@ -296,7 +292,6 @@ export const invocationUnits = (
     for (const [key, part] of Object.entries(usage.models)) {
       const split = splitUsageKey(key);
 
-      // A `<model>#<effort>` key renders an empty part as `—`.
       out.push(
         split.effort === undefined
           ? unit(key, effort, part)
@@ -355,10 +350,8 @@ const hostUnitOf = (
   cost: priceUnit(pricer, h.model, h, platform, run.startedAt),
 });
 
-/** The label of each agent of a run that has responses, in first-seen order; the agents past the label cap have none. */
 export const agentLabelsOf = (run: RunFacts) => {
   const labels = new Map<string, string>();
-  // NOTE: each label prefix numbers from 1 independently; MAX_RESPONSE_AGENTS still caps all labels together.
   const ordinals = new Map<string, number>();
   const unlabelled = new Set<string>();
 
@@ -392,7 +385,6 @@ export const agentLabelsOf = (run: RunFacts) => {
   return { labels, unlabelled: unlabelled.size };
 };
 
-/** The units of one run; its agent labels carry the run prefix of a multi-run report. */
 export const unitsOf = (
   run: RunFacts,
   pricer: Pricer | undefined,
@@ -431,14 +423,12 @@ export const unitsOf = (
   return [...hostUnits, ...delegateUnits];
 };
 
-/** A run, its units and their summed cost; each launch is priced once here. */
 export interface PricedRun {
   run: RunFacts;
   units: readonly Unit[];
   total: Cost;
 }
 
-/** Agent labels are qualified by run, as the agent table prints them. */
 export const pricedRunsOf = (
   runs: readonly RunFacts[],
   pricer: Pricer | undefined
@@ -449,7 +439,6 @@ export const pricedRunsOf = (
     return { run, units, total: sumCost(costsOf(units)) };
   });
 
-/** Unified turn rows across host, subagents, delegates, and delegate-child responses without duplicating cost/tokens. */
 // oxlint-disable-next-line eslint/complexity -- rows branch per unit usage, response role and coverage.
 export const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
   const out: TurnRow[] = units.map((u) => ({
@@ -511,7 +500,7 @@ export const costsOf = (units: readonly { cost?: Cost | undefined }[]) =>
   units.flatMap((u) => u.cost ?? []);
 
 const largestRemainder = (exact: readonly number[]) => {
-  // Largest remainder: floor each part, then give the residual points to the largest fractions.
+  // Largest remainder.
   const parts = exact.map(Math.floor);
   const fraction = (k: number) => defined(exact[k]) - defined(parts[k]);
 
@@ -573,7 +562,6 @@ export const roleLabelOf = (row: {
 }): RoleLabel =>
   row.role === "host" ? "host" : (row.dispatchRole ?? "unknown");
 
-/** The one Dispatch role of a group's records; records that disagree give `unknown`. */
 export const groupDispatchRole = (
   entries: readonly Parameters<typeof roleLabelOf>[0][]
 ): RoleLabel => {
@@ -662,7 +650,7 @@ export const sourceOfUsage = (item: UsageEvidence) => {
   return item.usageSource ?? "legacy source unknown";
 };
 
-/** Launches by usage source, in the order the report prints them. */
+/** In the order the report prints them. */
 export const sourcesOf = (items: readonly UsageEvidence[]) => {
   const counts = {
     session: 0,

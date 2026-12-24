@@ -54,7 +54,6 @@ export const agentValuesOf = (agentRow: AgentRow): AgentRowValues => ({
 export type ResponseEvidence = Omit<DelegateResponseFacts, "role"> & {
   role: "host" | "subagent" | "delegate";
   models?: Record<string, DiagnosticModelUsage>;
-  // NOTE: run and id are set only on a labelled identity; an unlabelled row has neither.
   run?: number;
   id?: string;
   // The platform of the entry's host record; a delegate entry has no counters to price.
@@ -172,7 +171,6 @@ export const responseEvidence = (runs: readonly RunFacts[]) => {
       unknown("delegate");
     }
 
-    // A run's identities are never shared with another run.
     unlabelled += agents.unlabelled;
     hiding += recordsHidingAgentsOf(run);
   }
@@ -261,7 +259,7 @@ export const groupResponseRows = (
   });
 };
 
-/** The entries' summed cost; `undefined` unless each entry has complete counters and every model priced. */
+/** `undefined` unless each entry has complete counters and every model priced. */
 const entriesCostOf = (
   entries: readonly ResponseEvidence[],
   pricer: Pricer | undefined
@@ -340,7 +338,6 @@ const entriesUsageOf = (
   };
 };
 
-/** The cost and usage values of a delegate agent row, from the units of its launches; its cost needs every unit priced. */
 const launchUsageOf = (units: readonly Unit[]) => ({
   cost: sumCostIfAll(units.map((u) => u.cost)),
   tokens: countOf(
@@ -351,7 +348,6 @@ const launchUsageOf = (units: readonly Unit[]) => ({
   llmTurns: unitTurnsOf(units),
 });
 
-/** The rendered response groups: the stored totals, with each count as a count value over the group's rows. An agent-detail group also holds its model, cost and usage, and those groups sort by cost midpoint (unpriced last), then observed turns; the other groups sort by observed turns (unmeasured last), with the unattributed stage last. */
 export const responseTableGroups = (
   rows: readonly ResponseEvidence[],
   agentDetail: boolean,
@@ -400,7 +396,6 @@ export const responseTableGroups = (
   );
 };
 
-/** The labelled identities of the rows, each with its records, in first-seen order. */
 const identityGroupsOf = (rows: readonly ResponseEvidence[]) => {
   const identities = new Map<
     string,
@@ -427,7 +422,7 @@ const identityGroupsOf = (rows: readonly ResponseEvidence[]) => {
   return [...identities.values()];
 };
 
-/** Each labelled identity of each run: its Dispatch role, and its cost over all its records when every one is priced. A delegate's subagent has no cost. */
+/** A delegate's subagent has no cost. */
 export const agentRowsOf = (
   rows: readonly ResponseEvidence[],
   pricer: Pricer | undefined
