@@ -32,9 +32,7 @@ export const coolQuota = (
   f: { session: string; deps: Pick<CliDeps, "clock"> },
   key: QuotaKey
 ) => {
-  cliHealth(
-    quotaStore(f.session, readManifest(f.session).repositoryRoot)
-  ).quotaFailed(key, f.deps.clock());
+  cliHealth(quotaStore(f.session)).quotaFailed(key, f.deps.clock());
 };
 
 /** The review group of a fan-out call: round 1 of `code`, unpinned, with no session to resume. */

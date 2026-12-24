@@ -12,14 +12,13 @@ const job = narrow(
   parseJson(process.argv[3] ?? ""),
   withFields({
     kind: text,
-    repositoryRoot: text,
     platform: text,
     name: text,
     at: numeric,
   })
 );
 
-const store = quotaStore(process.argv[2] ?? "", job.repositoryRoot);
+const store = quotaStore(process.argv[2] ?? "");
 
 const publish = () => {
   switch (job.kind) {

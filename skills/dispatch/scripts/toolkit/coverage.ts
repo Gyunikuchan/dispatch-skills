@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { quotaStore } from "../lib/quota-store.ts";
-import { readManifest } from "../lib/session.ts";
 import { deadCliBreakerOpen } from "../policy/quota.ts";
 import { cliHealth } from "./cli-health.ts";
 import { coverageIdPrefix } from "./domain/ids.ts";
@@ -307,9 +306,7 @@ export const liveCoverageSlots = (
     return unchanged;
   }
 
-  const health = cliHealth(
-    quotaStore(session, readManifest(session).repositoryRoot)
-  );
+  const health = cliHealth(quotaStore(session));
 
   const skipped = candidates.filter((slot) => {
     const platform = rosters

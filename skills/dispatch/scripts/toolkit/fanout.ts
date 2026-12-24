@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { quotaStore } from "../lib/quota-store.ts";
-import { readManifest } from "../lib/session.ts";
 import { slotRoute } from "../policy/roster.ts";
 import type { RosterSlot } from "../policy/roster.ts";
 import { cliHealth } from "./cli-health.ts";
@@ -224,9 +223,7 @@ const openGeneration = (
 
   const voice = cliVoice(input, deps, {
     ...(wrapUp && { wrapUp }),
-    health: cliHealth(
-      quotaStore(session, readManifest(session).repositoryRoot)
-    ),
+    health: cliHealth(quotaStore(session)),
     deadline,
     emit,
     beginAttempt: (logical) => {

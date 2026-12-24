@@ -1,4 +1,4 @@
-import { keyTuple } from "../lib/quota-record.ts";
+import { quotaKeyTuple } from "../lib/quota-record.ts";
 import type {
   DeadCliEntry,
   DeadCliKey,
@@ -31,7 +31,7 @@ export const cliHealth = (store: QuotaStore) => {
   >();
 
   const quotaOf = (key: QuotaKey, now: number) => {
-    const id = keyTuple(key.platform, key.model, key.mode);
+    const id = quotaKeyTuple(key);
     let known = quotas.get(id);
 
     if (known === undefined) {

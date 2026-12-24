@@ -100,13 +100,13 @@ const setup = () => {
     now: new Date("2026-10-19T00:00:00Z"),
   }).path;
 
-  const store = quotaStore(sessionDir, repo);
+  const store = quotaStore(sessionDir);
 
   const cooling = (clock: number) => cliHealth(store).quotaCooling(key, clock);
 
   /** Runs `body` in its own process, where `store` is this session's store and `x` is `value`. */
   const subprocess = async (body: string, value: JsonValue) => {
-    const script = `import { quotaStore } from ${JSON.stringify(storeUrl)}; import { cliHealth } from ${JSON.stringify(healthUrl)}; const store=quotaStore(${JSON.stringify(sessionDir)}, ${JSON.stringify(repo)}); const x=JSON.parse(process.argv[1]); ${body}`;
+    const script = `import { quotaStore } from ${JSON.stringify(storeUrl)}; import { cliHealth } from ${JSON.stringify(healthUrl)}; const store=quotaStore(${JSON.stringify(sessionDir)}); const x=JSON.parse(process.argv[1]); ${body}`;
 
     const result = await execute(
       process.execPath,
@@ -168,7 +168,7 @@ describe("quota state survives sessions and reprobe races", () => {
       }).path;
 
       assert.equal(
-        cliHealth(quotaStore(other, f.repo)).quotaCooling(key, now + 1),
+        cliHealth(quotaStore(other)).quotaCooling(key, now + 1),
         false
       );
       assert.equal(f.cooling(now + HOUR), false);

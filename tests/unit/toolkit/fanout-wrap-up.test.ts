@@ -4,7 +4,6 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { quotaStore } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
-import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import type {
   DelegateRequest,
   RunOutcome,
@@ -119,8 +118,7 @@ const harness = () => {
     return found;
   };
 
-  const store = () =>
-    quotaStore(f.session, readManifest(f.session).repositoryRoot);
+  const store = () => quotaStore(f.session);
 
   return { f, clock, calls, call, dir, input, store };
 };

@@ -11,7 +11,7 @@ import { isPlatformId, normalizePlatform } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import type { QuotaKey } from "../lib/quota-record.ts";
-import { isQuotaScopeError, quotaStore } from "../lib/quota-store.ts";
+import { isQuotaKeyError, quotaStore } from "../lib/quota-store.ts";
 import { hostSessionId } from "../lib/session-id.ts";
 import { statePath } from "../lib/session-paths.ts";
 import {
@@ -23,6 +23,7 @@ import {
   scanSession,
   SESSION_ROOT,
   sessionFolders,
+  sessionOwnershipFault,
   sessionRootPath,
 } from "../lib/session.ts";
 import { withBindHashes } from "./append-rules.ts";
@@ -545,9 +546,9 @@ export interface SessionInput {
   deps: CliDeps;
 }
 
-// Only these store and manifest refusals name a caller mistake; any other reprobe error is a fault.
+// Only these key and manifest refusals name a caller mistake; any other reprobe error is a fault.
 const reprobeUsage = (error: unknown) =>
-  isQuotaScopeError(error) || isManifestError(error)
+  isQuotaKeyError(error) || isManifestError(error)
     ? new ToolError("usage", error.message)
     : error;
 
@@ -555,10 +556,14 @@ export const quotaReprobe = ({ command, repo }: SessionInput): SessionReply => {
   const platform = sessionPlatform(command, "platform");
   const mode = sessionFlag(command, "mode");
   const key = { platform, model: command.flags["model"] ?? null, mode };
-  const store = quotaStore(sessionFlag(command, "session-dir"), repo);
+  const session = sessionFlag(command, "session-dir");
 
   try {
-    reprobeCli(store, key, Date.now());
+    if (sessionOwnershipFault(session, repo, readManifest(session))) {
+      throw new ToolError("usage", "Quota session ownership mismatch");
+    }
+
+    reprobeCli(quotaStore(session), key, Date.now());
   } catch (error) {
     throw reprobeUsage(error);
   }
