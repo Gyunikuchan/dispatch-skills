@@ -65,7 +65,6 @@ const submitOnly = async (f: Pick<ReviewRepo, "run">, task = "T1") =>
     handler: taskStep(submit),
   });
 
-// Sets up a native review round for T1 with one clean reviewer and one review level.
 const nativeRound = async (f: ReviewRepo) => {
   f.deps.skillRoot = copySkill(path.join(f.session, "checkout-skill"), {
     reasoning: {
@@ -80,7 +79,6 @@ const nativeRound = async (f: ReviewRepo) => {
   await f.approveLow();
 };
 
-// Creates T1 with a candidate edit to src/file.ts, then submits it without integrating; returns the task worktree.
 const submitCandidate = async (f: ReviewRepo) => {
   const made = await f.run(["worktree", "create", "T1"]);
 

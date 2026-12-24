@@ -141,7 +141,6 @@ export const repair = async (r: Repo, files: Record<string, string | null>) => {
   return integrationHead(r);
 };
 
-// The no-target `brief fix-review-lite` of a session: its result fields, brief text and diff text.
 export const syncBrief = async (r: Repo) => {
   const result = await r.run(["brief", "fix-review-lite"]);
 
@@ -160,6 +159,5 @@ export const syncBrief = async (r: Repo) => {
   };
 };
 
-// The labelled sections of a sync diff file, one title per section.
 export const sectionTitles = (diff: string) =>
   diff.split("\n").filter((line) => line.startsWith("=== "));

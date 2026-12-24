@@ -148,7 +148,6 @@ const reviewAndAccept = async (f: Repo, g: Second) => {
 // SECTION: bookkeeping flags
 const planFile = (f: Repo) => path.join(f.root, "work.plan.md");
 
-// Edits the plan and writes the edit fields from the bound hash.
 const fixPlan = (f: Repo, g: Second) => {
   const before = currentHashes(f.root, binding(foldLedger(g.session))).plan;
 
@@ -192,7 +191,6 @@ const FIXED_FINDING = {
   proposedFix: "Correct the file",
 };
 
-// The integration holds a finished round 1 with one accepted finding.
 const reviewedIntegration = async (files?: Record<string, string>) => {
   const r = await prepared(files);
 
@@ -396,7 +394,6 @@ test("brief fix-review-lite on a real repository lists, diffs and searches liter
       /3 citations, 1 unresolved, 3 withheld/u
     );
 
-    // The diff is the real git diff of the round input against the governed plan.
     const diff = fs.readFileSync(briefVal.diffPath, "utf-8");
 
     assert.match(diff, /^\+See `-x:1`, `foo\(:1`, `a\.b\[1\]\.txt:1`/mu);

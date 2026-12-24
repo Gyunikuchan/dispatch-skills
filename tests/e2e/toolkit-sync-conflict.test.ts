@@ -56,7 +56,6 @@ describe("sync conflict in integration", { concurrency: true }, () => {
         action: "worktree deliver",
       });
 
-      // Integration-writing actions wait for the sync.
       const integrated = await r.run(["worktree", "land", "T1"], undefined, {
         handler: taskStep(integrate),
       });
@@ -67,7 +66,6 @@ describe("sync conflict in integration", { concurrency: true }, () => {
       refused(committed, "sync-pending");
       assert.match(JSON.stringify(committed.output), /worktree deliver/u);
 
-      // An unresolved path refuses again and adds no record.
       const records = foldLedger(r.session).records.length;
 
       refused(await deliver(r), "sync-conflict");
@@ -109,7 +107,6 @@ describe("sync conflict in integration", { concurrency: true }, () => {
       );
       assert.equal(r.git(["show", `${merged}:src/file.ts`]), "resolved");
 
-      // The next call syncs the later commit from the previous target.
       refused(await deliver(r), "checks-required");
 
       const resynced = defined(rows(r, "synced").at(-1), "second sync").data;

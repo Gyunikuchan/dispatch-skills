@@ -123,7 +123,6 @@ describe("toolkit delivery and cleanup", () => {
         "later edit"
       );
       assert.equal(rows(r, "delivered").length, 1);
-      // A repeat delivery returns the recorded identities and appends no record.
       assert.equal(foldLedger(r.session).records.length, recorded);
 
       const unowned = path.join(r.root, "outside");

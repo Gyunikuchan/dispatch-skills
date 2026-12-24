@@ -137,7 +137,6 @@ export const assertMatchesSource = (r: Repo, from: string, source: string) => {
   }
 };
 
-// SECTION: commit-side helpers
 export const subject = "deliver increment";
 
 export const message = (r: Pick<Repo, "session">) => {
