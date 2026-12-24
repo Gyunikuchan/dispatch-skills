@@ -452,7 +452,6 @@ test("bound code review supersedes unrecorded plan and design edits during nativ
         });
       f.config(true);
       f.deps.liveness = {};
-      // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
       f.caller.host = "codex";
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const first = await f.call("code", "integration");

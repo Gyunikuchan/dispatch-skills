@@ -1,4 +1,4 @@
-import { ToolError } from "./output.ts";
+import { ToolError } from "../lib/tool-error.ts";
 
 /** Skips the relative link check; prefer `renderTemplate`. */
 export const fillSlots = (

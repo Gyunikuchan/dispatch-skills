@@ -3,6 +3,7 @@ import path from "node:path";
 
 import type { Level } from "../lib/level.ts";
 import { lastSeq } from "../lib/session-db.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import type { Pins, Roster } from "../policy/roster.ts";
 import { contextMapOf } from "./artifacts.ts";
 import { loadRejections } from "./confirmations.ts";
@@ -21,7 +22,7 @@ import type { HandlerContext, NativeFailure } from "./handler.ts";
 import { withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import type { OwedRoundResult } from "./lite-debt.ts";
-import { refuse, ToolError } from "./output.ts";
+import { refuse } from "./output.ts";
 import { ceilingOptions, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { admission } from "./review-admission.ts";

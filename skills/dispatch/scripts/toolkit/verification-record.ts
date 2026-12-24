@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { readManifest } from "../lib/session.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { readSpec } from "./artifacts.ts";
 import {
   assembleTable,
@@ -17,7 +18,6 @@ import { resolveIncrement } from "./domain/design.ts";
 import { requirementRefs } from "./domain/ids.ts";
 import { HTTPS_LINK } from "./domain/relative-path.ts";
 import { present } from "./narrow.ts";
-import { ToolError } from "./output.ts";
 import { noOwnRowWarnings, noReqListWarning } from "./proof-view.ts";
 import { assertVerificationClosure, binding } from "./records.ts";
 import type { Fold, RecordInput } from "./records.ts";

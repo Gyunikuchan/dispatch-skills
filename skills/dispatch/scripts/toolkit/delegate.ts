@@ -6,6 +6,7 @@ import type { Level } from "../lib/level.ts";
 import { isLevel } from "../lib/level.ts";
 import { writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import { statePath } from "../lib/session-paths.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import type { Pins } from "../policy/roster.ts";
 import { delegatePrompt } from "./domain/prompt.ts";
 import { sanitizeText } from "./domain/sanitize.ts";
@@ -23,7 +24,6 @@ import type { HandlerContext } from "./handler.ts";
 import { readNativeFailures, readTextPayload } from "./input.ts";
 import { foldLedger } from "./ledger.ts";
 import { withLease } from "./lock.ts";
-import { ToolError } from "./output.ts";
 
 interface DelegateKeyInput extends Overrides {
   host: string | null;
@@ -134,7 +134,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
       {
         dir,
         slots: [...slots.targets, ...slots.reserves],
-        prompt: (slot) => delegatePrompt(question, "", slot.native),
+        prompt: (slot) => delegatePrompt(question, slot.native),
         cwd: manifest.repositoryRoot,
         sessionRoot: session,
         validate(raw) {

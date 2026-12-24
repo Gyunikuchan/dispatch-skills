@@ -7,6 +7,7 @@ import { errorMessage } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import { readManifest, recordHost } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { runCall } from "./call.ts";
 import { isToolAction } from "./capture-store.ts";
 import type { ToolAction } from "./capture-store.ts";
@@ -36,7 +37,6 @@ import {
   printReply,
   stepPrefix,
   STRUCTURED_SUMMARY_MAX_BYTES,
-  ToolError,
   toolFailure,
   writeResult,
 } from "./output.ts";

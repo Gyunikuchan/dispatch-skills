@@ -1,5 +1,8 @@
 import path from "node:path";
 
+/** Repository-relative with forward slashes. */
+export const SESSION_ROOT = ".scratch/dispatch-skills";
+
 export const STATE_DIR = ".state";
 
 type StateEntry =

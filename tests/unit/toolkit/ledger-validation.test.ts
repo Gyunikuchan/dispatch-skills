@@ -1871,7 +1871,6 @@ test("an accepted review ruling needs a fix choice: proposed or alternative with
   ]) {
     assert.throws(
       () => validateRecord(fixChoice(data)),
-      // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
       (error) => {
         const failure = narrow(error, toolFailure);
         assert.equal(failure.reason, "invalid-record");
@@ -1905,7 +1904,6 @@ test("a fix choice on any other ruling is refused unless it is empty", () => {
     for (const fix of ["proposed", "alternative: reason"]) {
       assert.throws(
         () => validateRecord(fixChoice({ ...data, fix })),
-        // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
         (error) => {
           const failure = narrow(error, toolFailure);
           assert.equal(failure.reason, "invalid-record");
@@ -1941,7 +1939,6 @@ test("a review ruling subject that the grammar cannot parse refuses on append an
 
     assert.throws(
       () => validateRecord(fixChoice(data)),
-      // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
       (error) => {
         const failure = narrow(error, toolFailure);
         assert.equal(failure.reason, "invalid-record");
@@ -2112,7 +2109,6 @@ test("a batch with an accepted ruling of a marked round needs its step-back outc
 
     await assert.rejects(
       appendRecords(f.session, [accepted(1), accepted(2)], f.deps),
-      // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.rejects validator must stay synchronous
       (error) => {
         const failure = narrow(error, toolFailure);
         assert.equal(failure.reason, "invalid-record");

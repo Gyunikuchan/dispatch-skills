@@ -1,6 +1,7 @@
 import { errorMessage } from "../lib/fs-ext.ts";
 import { readTextIfPresent } from "../lib/node-fs-ext.ts";
 import { readManifest } from "../lib/session.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { artifactHash } from "./artifacts.ts";
 import { governedText } from "./domain/document-lint.ts";
 import { nextNoteOrdinal, parseLiteNote } from "./domain/fix-review-lite.ts";
@@ -21,7 +22,6 @@ import {
   syncedRecords,
 } from "./integration-state.ts";
 import type { OwedSyncReview } from "./integration-state.ts";
-import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
 import { binding, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";

@@ -2,6 +2,7 @@ import fs from "node:fs";
 
 import type { PhasePolicy } from "../lib/config-types.ts";
 import { inheritsModelEffort } from "../lib/platform-registry.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { pendingRejectionWarnings } from "./confirmations.ts";
 import { storedPath } from "./contained-path.ts";
 import type { StoredPath } from "./contained-path.ts";
@@ -43,7 +44,6 @@ import { lintLine } from "./lint.ts";
 import { owedLite, owedLiteRound } from "./lite-debt.ts";
 import type { OwedRound } from "./lite-debt.ts";
 import { present } from "./narrow.ts";
-import { ToolError } from "./output.ts";
 import { boundPlan, checks } from "./plan-view.ts";
 import type { Check } from "./plan-view.ts";
 import { proofWarnings } from "./proof-view.ts";
@@ -304,7 +304,6 @@ const compactLateFixes = (fold: Fold) => {
   return fixes.length > 0 ? { lateFixes: counts } : {};
 };
 
-// oxlint-disable-next-line eslint/complexity -- status assembly branches per ledger-record kind, review directory entry, and admission outcome.
 const statusReport = async (
   session: string,
   repositoryRoot: string,
@@ -641,7 +640,6 @@ const completedDesign = async (
     : view;
 };
 
-// oxlint-disable-next-line eslint/complexity -- task phase precedence scans seven ordered tiers across plan tasks.
 const taskPhaseReason = (
   plan: ParsedPlan,
   writers: WriterStatus[],

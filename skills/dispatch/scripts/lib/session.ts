@@ -18,13 +18,12 @@ import {
   writeManifestBody,
 } from "./session-db.ts";
 import type { SeedRow } from "./session-db.ts";
-import { statePath } from "./session-paths.ts";
+import { SESSION_ROOT, statePath } from "./session-paths.ts";
 import { ToolError } from "./tool-error.ts";
 
 /** Names the files of the retired session layout; only the legacy check reads them. */
 const MANIFEST = "manifest.json";
 const LEDGER_FILE = "ledger.jsonl";
-export const SESSION_ROOT = ".scratch/dispatch-skills";
 const CLAIM_WAIT_MS = 5000;
 const SLUG_MAX = 40;
 

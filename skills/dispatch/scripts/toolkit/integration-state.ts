@@ -172,7 +172,6 @@ export const owedSyncReview = (
     }
   }
 
-  // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the early-exit and valued branches.
   return undefined;
 };
 

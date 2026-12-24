@@ -369,7 +369,6 @@ test("codex sums distinct turns with uncached input", () => {
   assert.equal(equalTurns?.output, 20);
 });
 
-// eslint-disable-next-line eslint/complexity -- scenario matrix test keeps all cases in one place.
 test("agy model and effort normalization and gen_metadata attribution", () => {
   // 1. normalizeAgyModelEffort
   // display-name effort precedence over rawEffort and rawModel suffix

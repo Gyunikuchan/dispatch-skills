@@ -97,7 +97,6 @@ test("Copilot host folding preserves bounded actors and unknown effort", () => {
 
 const input = {
   ...unnamedQuery,
-  // eslint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps the host query env contract.
   env: (_: string): string | undefined => undefined,
 };
 

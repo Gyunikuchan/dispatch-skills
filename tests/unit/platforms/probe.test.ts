@@ -49,7 +49,6 @@ const deps = (
   cwd: "/work",
   exists: () => true,
   discovery: {
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- fixture/mock boundary: values are validated by helpers before use.
     resolve: (platform: PlatformId) => ({
       status: "path" as const,
       path: platform,

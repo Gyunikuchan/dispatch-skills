@@ -1,8 +1,8 @@
 import { isNonBlank, isRecord } from "../lib/json.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
 import type { DirectFieldSpec } from "./input.ts";
-import { ToolError } from "./output.ts";
 
 interface ValueForm {
   readonly accepts: string;

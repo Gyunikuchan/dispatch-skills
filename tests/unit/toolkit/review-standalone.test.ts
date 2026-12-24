@@ -89,7 +89,6 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
   try {
     f.config(true);
     f.deps.liveness = {};
-    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
     f.caller.host = "codex";
     const calls: { argv: string[]; env: NodeJS.ProcessEnv | undefined }[] = [];
 

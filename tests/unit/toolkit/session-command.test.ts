@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
 import { parseSessionCommand } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
-import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import type { SessionCommand } from "../../../skills/dispatch/scripts/toolkit/session-commands.ts";
 
 const isUsage = (error: unknown) =>

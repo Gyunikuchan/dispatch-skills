@@ -13,6 +13,7 @@ import {
   initSession,
   readManifest,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { parseSessionCommand } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { confirmGate } from "../../../skills/dispatch/scripts/toolkit/gates.ts";
@@ -21,7 +22,6 @@ import {
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   binding,
   bindPaths,

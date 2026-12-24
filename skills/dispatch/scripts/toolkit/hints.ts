@@ -187,8 +187,7 @@ const completedReviewHint = (value: unknown, bound: BoundPaths) => {
   }
 
   return bound.design === undefined
-    ? // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-      undefined
+    ? undefined
     : "Review clean — help approval — present the design for user approval";
 };
 

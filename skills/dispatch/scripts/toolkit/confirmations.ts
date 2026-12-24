@@ -4,6 +4,7 @@ import path from "node:path";
 import { errorMessage } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import type { Manifest } from "../lib/session.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import {
   rejectionId,
   reviewKindOf,
@@ -24,7 +25,6 @@ import {
 import type { Finding } from "./domain/types.ts";
 import { savedOutcome } from "./fanout/store.ts";
 import { present } from "./narrow.ts";
-import { ToolError } from "./output.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import { applicableReviewIds } from "./review-binding.ts";

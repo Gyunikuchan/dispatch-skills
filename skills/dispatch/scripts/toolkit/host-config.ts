@@ -5,8 +5,8 @@ import type { Level } from "../lib/level.ts";
 import { isPlatformId } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import type { Manifest } from "../lib/session.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { resolveLevel } from "../policy/roster.ts";
-import { ToolError } from "./output.ts";
 
 export const hostOf = ({ host }: Pick<Manifest, "host">) =>
   host !== undefined && isPlatformId(host) ? host : null;

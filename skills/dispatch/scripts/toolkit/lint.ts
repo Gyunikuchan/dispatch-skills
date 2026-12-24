@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { toPosixPath } from "../lib/fs-ext.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
 import type { ArtifactKind } from "./artifacts.ts";
 import { repositoryFile, repositoryReader } from "./contained-path.ts";
@@ -31,9 +32,8 @@ import {
 } from "./domain/plan-trace.ts";
 import { parseSpec } from "./domain/spec.ts";
 import type { GoverningPin, ParsedPlan } from "./domain/types.ts";
-import { diffPaths, gitPaths, readOnlyEnv, refCommit } from "./git.ts";
+import { diffPaths, gitPaths, refCommit } from "./git.ts";
 import type { GitDeps } from "./git.ts";
-import { ToolError } from "./output.ts";
 import type { BoundPaths } from "./records.ts";
 
 interface LintArtifactOptions {
@@ -343,12 +343,7 @@ export const lintContextMapFile = async (
   }
 
   const [entries, differing] = await Promise.all([
-    gitPaths(
-      deps,
-      repositoryRoot,
-      ["ls-tree", "-r", "--name-only", "-z", sha],
-      readOnlyEnv()
-    ),
+    gitPaths(deps, repositoryRoot, ["ls-tree", "-r", "--name-only", "-z", sha]),
     diffPaths(deps, repositoryRoot, { from: sha }),
   ]);
 

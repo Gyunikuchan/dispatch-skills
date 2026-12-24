@@ -1206,7 +1206,6 @@ test("review yield prices an observed route and keeps redacted mixed usage in th
       )
     );
 
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
     const { text } = renderDiagnostics([facts], pricer);
     assert.match(
       text,

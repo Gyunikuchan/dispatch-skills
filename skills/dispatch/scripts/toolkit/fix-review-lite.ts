@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { errorMessage } from "../lib/fs-ext.ts";
 import { readTextIfPresent } from "../lib/node-fs-ext.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { acceptedFixes } from "./accepted-fixes.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
 import {
@@ -68,7 +69,7 @@ import {
   reviewedSeqOf,
 } from "./lite-debt.ts";
 import type { Fix } from "./lite-debt.ts";
-import { ToolError, warningCount } from "./output.ts";
+import { warningCount } from "./output.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import { binding, rowsOf } from "./records.ts";
 import { boundReviews, roundApplies } from "./review-binding.ts";

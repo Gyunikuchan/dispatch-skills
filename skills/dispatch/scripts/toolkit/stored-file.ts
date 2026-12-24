@@ -1,7 +1,7 @@
 import fs from "node:fs";
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
-import { ToolError } from "./output.ts";
+import { ToolError } from "../lib/tool-error.ts";
 
 // Readers return what they found; each caller decides whether a missing, malformed, unreadable or wrong-shaped file refuses, warns, counts or is skipped.
 

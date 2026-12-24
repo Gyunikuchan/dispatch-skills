@@ -536,7 +536,6 @@ const indexFile = (cwd: string, env: NodeJS.ProcessEnv | undefined) => {
  * Unmodelled commands, options and revision syntax throw.
  * `tests/helpers/git-contract.ts` pins the behaviour against real Git.
  */
-// oxlint-disable-next-line eslint/max-lines-per-function -- one closure holds the object store every command reads.
 export const gitModel = (ignored: readonly string[] = []) => {
   const blobs = new Map<string, Buffer>();
   // A tree maps each file path under it to its blob id.

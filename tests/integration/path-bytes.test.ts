@@ -241,7 +241,7 @@ test("report renders every actor pack through its renderer", async () => {
     ["review prompt (plan)", [FIXTURE.planFile]],
     ["review prompt (plan, native slot)", [FIXTURE.planFile]],
     ["review prompt (design)", [FIXTURE.designFile]],
-    ["delegate prompt", ["# Delegate", FIXTURE.delegate.question]],
+    ["delegate prompt", ["# Delegate", FIXTURE.delegate]],
   ];
 
   assert.deepEqual(

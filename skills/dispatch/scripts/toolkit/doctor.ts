@@ -13,6 +13,7 @@ import type { Level, LevelMap } from "../lib/level.ts";
 import { isPlatformId } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { pricingProblems } from "../lib/pricing.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { probePlatforms } from "../platforms/probe.ts";
 import type { ProbeDeps } from "../platforms/probe.ts";
 import { resolveLevel, sandboxBlockedPlatforms } from "../policy/roster.ts";
@@ -21,7 +22,6 @@ import { recordedLevel } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
 import { configOf, withLaunch, writeConcurrency } from "./host-config.ts";
 import { foldLedger } from "./ledger.ts";
-import { ToolError } from "./output.ts";
 
 /** Every reason of an `ok: false` report, by rank: the first that applies wins. */
 export const DOCTOR_REASONS = [

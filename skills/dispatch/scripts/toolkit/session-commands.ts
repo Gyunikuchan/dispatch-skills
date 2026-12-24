@@ -12,7 +12,7 @@ import { hostOsOf } from "../lib/platform.ts";
 import type { QuotaKey } from "../lib/quota-record.ts";
 import { isQuotaKeyError, quotaStore } from "../lib/quota-store.ts";
 import { hostSessionId } from "../lib/session-id.ts";
-import { statePath } from "../lib/session-paths.ts";
+import { statePath, SESSION_ROOT } from "../lib/session-paths.ts";
 import {
   initSession,
   isManifestError,
@@ -20,11 +20,11 @@ import {
   readManifest,
   recordHost,
   scanSession,
-  SESSION_ROOT,
   sessionFolders,
   sessionOwnershipFault,
   sessionRootPath,
 } from "../lib/session.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { sameContent } from "./append-rules.ts";
 import { renderOrchestratorBrief } from "./brief-orchestrator.ts";
 import { runCall } from "./call.ts";
@@ -40,7 +40,6 @@ import { designGates, incrementBoard } from "./increments.ts";
 import { appendRecords, seedRows } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
-import { ToolError } from "./output.ts";
 import { isPhase, latest } from "./records.ts";
 import type { LedgerRecord, RecordInput } from "./records.ts";
 import { resumeStatus } from "./status.ts";

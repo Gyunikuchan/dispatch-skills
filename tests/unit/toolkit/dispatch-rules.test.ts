@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
+import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
 import {
   DISPATCH_RULES_ROLES,
   renderDispatchRules,
@@ -13,7 +14,6 @@ import type {
   DispatchRulesInput,
   DispatchRulesRole,
 } from "../../../skills/dispatch/scripts/toolkit/dispatch-rules.ts";
-import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { copySkill } from "../../helpers/skill-copy.ts";
 
 const skillRoot = path.resolve("skills/dispatch");

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { statePath } from "../lib/session-paths.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { artifactKind, contextMapOf } from "./artifacts.ts";
 import {
   briefQuality,
@@ -34,7 +35,6 @@ import {
   capSummary,
   refuse,
   summaryWithItems,
-  ToolError,
   warningCount,
 } from "./output.ts";
 import { plannedBrief, requirePlan } from "./plan-view.ts";

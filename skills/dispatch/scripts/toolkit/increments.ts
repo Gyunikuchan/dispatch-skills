@@ -2,11 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { PhasePolicy } from "../lib/config-types.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
 import type { ParsedDesign } from "./domain/types.ts";
 import { confirmGate, designApprovalCurrent } from "./gates.ts";
 import { currentSnapshot } from "./ledger.ts";
-import { ToolError } from "./output.ts";
 import { binding, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 

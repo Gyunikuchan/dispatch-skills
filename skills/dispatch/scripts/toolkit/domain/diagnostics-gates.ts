@@ -191,7 +191,7 @@ export const isoInstant: Gate<string> = (v) => {
 };
 
 /** One-line host or validator text, or undefined when empty, oversized, or carrying a prohibited locator. */
-export const safeText = (v: unknown) =>
+export const gatedLine = (v: unknown) =>
   isNonBlank(v) &&
   Buffer.byteLength(v) <= DIAGNOSTIC_LIMITS.fieldBytes &&
   locatorFree(v)

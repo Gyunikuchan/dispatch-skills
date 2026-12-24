@@ -1,4 +1,5 @@
 import { statePath } from "../lib/session-paths.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import {
   diffPaths,
   git,
@@ -10,7 +11,7 @@ import {
 } from "./git.ts";
 import type { CliDeps } from "./handler.ts";
 import { present } from "./narrow.ts";
-import { ToolError, refuse } from "./output.ts";
+import { refuse } from "./output.ts";
 
 /** The checkout a session delivers into; Git judges its content through temporary indexes in `session`. */
 export interface CallerTree {

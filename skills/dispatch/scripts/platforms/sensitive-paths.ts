@@ -156,7 +156,6 @@ const basename = (file: string) => file.split(/[/\\]/u).pop() ?? file;
 const worktreeRoot = (root: string) => path.join(root, SESSION_WORKTREES);
 
 /** Also matches the realpath (symlink target); an artifact of the session at `session` is exempt from the word patterns. */
-// oxlint-disable-next-line eslint/complexity -- denylist checks enumerate every file, directory, and path-key branch; refactor deferred.
 export const findSensitiveMatch = (
   file: string,
   fs: ScopeFs,

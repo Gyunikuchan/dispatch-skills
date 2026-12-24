@@ -2,6 +2,7 @@ import { configProblems, goodName } from "../../lib/config.ts";
 import type { ConfigFile } from "../../lib/config.ts";
 import { errorMessage } from "../../lib/fs-ext.ts";
 import { hostSandboxHelp } from "../../lib/platform.ts";
+import { ToolError } from "../../lib/tool-error.ts";
 import { parsePins, resolveRoster, slotRoute } from "../../policy/roster.ts";
 import type {
   Pins,
@@ -11,7 +12,7 @@ import type {
 } from "../../policy/roster.ts";
 import type { HandlerContext } from "../handler.ts";
 import { present } from "../narrow.ts";
-import { clipBytes, summaryWithItems, ToolError } from "../output.ts";
+import { clipBytes, summaryWithItems } from "../output.ts";
 import { nativeSummaryItems } from "./store.ts";
 import type { cliWaveState, fallbacksOf, NativeOutcome } from "./store.ts";
 
@@ -166,7 +167,6 @@ export const underfillNote = (roster: { underfill?: Underfill }) => {
     return "";
   }
 
-  // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- an empty exclusion list renders as "none".
   return `; underfill ${u.resolved}/${u.configured} targets, host ${u.host ?? "undetected"}, excluded native-only: ${u.excluded.join(", ") || "none"}${u.sandboxUnsupported !== undefined && u.sandboxUnsupported.length > 0 ? `, sandbox unsupported: ${u.sandboxUnsupported.join(", ")}` : ""}`;
 };
 

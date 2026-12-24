@@ -375,7 +375,6 @@ const testedLines = (
 
 // SECTION: shared proof body
 /** The summary file keeps the raw record fields inline; without `verificationContext` the body claims no automated check. */
-// oxlint-disable-next-line eslint/complexity -- one branch per proof field that is visible or folded.
 const proofSection = (
   proof: ProofView,
   {

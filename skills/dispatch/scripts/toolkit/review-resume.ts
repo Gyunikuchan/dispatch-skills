@@ -124,7 +124,6 @@ const awaitsAdjudication = (
 };
 
 /** A torn slot or reply path is unreadable state, which the caller's catch reports. */
-// oxlint-disable-next-line eslint/complexity -- slot scan branches per file name, slot state, roster match, and reply path.
 const openNativeSlot = (session: string, saved: Round, roundDir: string) => {
   const generation = reviewPointer(
     session,

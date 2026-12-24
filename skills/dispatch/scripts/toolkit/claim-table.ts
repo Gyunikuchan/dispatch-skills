@@ -2,13 +2,13 @@
 
 import { isNonBlank, isRecord } from "../lib/json.ts";
 import type { JsonObject, JsonValue } from "../lib/json.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { isConcernId, isIssueId, requirementRefs } from "./domain/ids.ts";
 import {
   HTTPS_LINK,
   isEvidencePath,
   isPlainPath,
 } from "./domain/relative-path.ts";
-import { ToolError } from "./output.ts";
 
 export const GRADES = [
   "observed",

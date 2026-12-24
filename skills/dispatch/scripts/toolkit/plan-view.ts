@@ -4,12 +4,12 @@ import path from "node:path";
 import { errorMessage, toPosixPath } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import type { Manifest } from "../lib/session.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { parseReview } from "./domain/plan-criteria.ts";
 import { parsePlan } from "./domain/plan-parse.ts";
 import { selectTaskBrief } from "./domain/plan-views.ts";
 import { skipsToolEvidence } from "./domain/types.ts";
 import type { ParsedPlan } from "./domain/types.ts";
-import { ToolError } from "./output.ts";
 import { binding } from "./records.ts";
 import type { Fold } from "./records.ts";
 

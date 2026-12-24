@@ -3836,7 +3836,6 @@ test("review run refuses lint errors on a superseded plan round and keeps the ro
   const f = await fixture();
 
   try {
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
     f.deps.delegate = async (platform, request, mode) => {
       await Promise.resolve();
       f.launches.push({ platform, request, mode });
@@ -4305,7 +4304,6 @@ const nativeOnlyHost = (f: RoundFixture) => {
       },
     })
   );
-  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
   f.caller.host = "codex";
 };
 
@@ -4395,7 +4393,6 @@ test("review run returns every lint warning with the round that it starts or sup
       if (native) {
         f.config(true);
         f.deps.liveness = {};
-        // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
         f.caller.host = "codex";
       }
 

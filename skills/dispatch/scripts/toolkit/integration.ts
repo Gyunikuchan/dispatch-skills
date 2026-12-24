@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { samePath } from "../lib/fs-ext.ts";
 import { SESSION_WORKTREES } from "../lib/session-paths.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import {
   gitOk,
   headBranch,
@@ -22,7 +23,7 @@ import {
 } from "./integration-state.ts";
 import type { IntegrateRow } from "./integration-state.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
-import { refuse, ToolError } from "./output.ts";
+import { refuse } from "./output.ts";
 import { requireBoundPlan } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";

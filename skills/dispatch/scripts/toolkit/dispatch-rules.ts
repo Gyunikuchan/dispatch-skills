@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { errorMessage } from "../lib/fs-ext.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
-import { ToolError } from "./output.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { isRelativeLinkTarget, renderTemplate } from "./template-blocks.ts";
 
 export const DISPATCH_RULES_ROLES = [

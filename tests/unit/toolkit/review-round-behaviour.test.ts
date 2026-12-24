@@ -134,7 +134,6 @@ test("review rounds gate skip native pending and all failed slots", async () => 
     assert.equal(fs.existsSync(path.join(f.directory, "round-1")), false);
     f.config(true);
     f.deps.liveness = {};
-    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
     f.caller.host = "codex";
     const pending = await f.call();
     assert.equal(pending.exit, 4);
@@ -806,7 +805,6 @@ test("a late native reply to a superseded generation is ignored and the new gene
   try {
     n.config(true);
     n.deps.liveness = {};
-    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
     n.caller.host = "codex";
     const first = await n.call();
 
@@ -898,7 +896,6 @@ const underfillFixture = async () => {
       },
     })
   );
-  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
   f.caller.host = "codex";
 
   return f;
@@ -933,7 +930,6 @@ test("review rounds drop the deadline sentence from a native-only reviewer promp
         },
       })
     );
-    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
     f.caller.host = "codex";
 
     const pending = await f.call();

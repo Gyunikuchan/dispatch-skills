@@ -1,7 +1,7 @@
 import { sha256 } from "../lib/hash.ts";
 import { sortedJson } from "../lib/json.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { present } from "./narrow.ts";
-import { ToolError } from "./output.ts";
 import { validateReviewFix } from "./records.ts";
 import type { ReviewFix } from "./records.ts";
 

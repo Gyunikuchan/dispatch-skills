@@ -698,7 +698,6 @@ const recoveryLines = (runs: readonly RunFacts[]) => {
   return ["- Explicit review recovery (logical slots per call)", ...lines];
 };
 
-// oxlint-disable-next-line eslint/complexity -- section text branches per run count and fold state.
 const sectionText = (
   {
     runs,

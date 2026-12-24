@@ -12,6 +12,7 @@ import {
   SESSION_DB_VERSION,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import { SESSION_ROOT } from "../../../skills/dispatch/scripts/lib/session-paths.ts";
 import {
   canonicalRepositoryRoot,
   findRepoRoot,
@@ -23,7 +24,6 @@ import {
   reactivateSession,
   recordHost,
   scanSession,
-  SESSION_ROOT,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
 import type { Manifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";

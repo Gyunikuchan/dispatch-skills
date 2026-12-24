@@ -135,18 +135,13 @@ export interface InterRound {
   fixes?: readonly AcceptedFix[];
 }
 
-export const delegatePrompt = (
-  question: string,
-  context: string,
-  native = false
-) =>
+export const delegatePrompt = (question: string, native: boolean) =>
   [
     "# Delegate",
     "",
     "### Objective",
     question.trim() || "(empty question)",
     "",
-    ...(context.trim() ? ["### Context", context.trim(), ""] : []),
     "### Evidence",
     "Work read-only: output only your reply; launch no subagents. Cite each claim with `<file>:L<line>` or a command you ran.",
     "",

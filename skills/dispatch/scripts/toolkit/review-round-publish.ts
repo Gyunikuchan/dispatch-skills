@@ -8,6 +8,7 @@ import {
   writeAtomic,
   writeJsonAtomic,
 } from "../lib/node-fs-ext.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { enclosingSymbol } from "./domain/code-symbol.ts";
 import {
   isUnresolvedLocus,
@@ -24,12 +25,7 @@ import { diffPaths, git, readOnlyEnv } from "./git.ts";
 import type { CliDeps } from "./handler.ts";
 import { withLedger } from "./ledger-append.ts";
 import type { OwedRoundResult } from "./lite-debt.ts";
-import {
-  clipBytes,
-  summaryWithItems,
-  SUMMARY_MAX_BYTES,
-  ToolError,
-} from "./output.ts";
+import { clipBytes, summaryWithItems, SUMMARY_MAX_BYTES } from "./output.ts";
 import { loadPlan, ownedPaths } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
 import {
@@ -176,7 +172,6 @@ const roundInputs = (
 
 // SECTION: Settle and finalize
 
-// oxlint-disable-next-line eslint/complexity -- settling branches per all-failed state, integration target, checkout report and round cause scope.
 export const settleRound = async (
   view: RoundView,
   round: Round,

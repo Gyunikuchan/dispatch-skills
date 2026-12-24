@@ -8,6 +8,7 @@ import { isRecord, sortedJson } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import { statePath } from "../lib/session-paths.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import {
   currentTree,
   isCleanTree,
@@ -18,7 +19,7 @@ import type { CliDeps, HandlerContext } from "./handler.ts";
 import { refreshIntegration } from "./integration.ts";
 import { appendRecords, withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
-import { summaryWithItems, ToolError, warningCount } from "./output.ts";
+import { summaryWithItems, warningCount } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";

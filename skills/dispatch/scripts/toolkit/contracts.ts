@@ -3,6 +3,7 @@ import {
   normalizePlatform,
   PLATFORMS,
 } from "../lib/platform-registry.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { SPECS } from "../platforms/index.ts";
 import { renderOrchestratorBrief } from "./brief-orchestrator.ts";
 import { renderExplorerBrief } from "./brief-utility.ts";
@@ -35,11 +36,7 @@ import { abort, continueIntegration } from "./integrate.ts";
 import { land } from "./land.ts";
 import { ledgerAppend, ledgerQuery } from "./ledger-command.ts";
 import { lintRun } from "./lint-command.ts";
-import {
-  STRUCTURED_SUMMARY_MAX_BYTES,
-  SUMMARY_MAX_BYTES,
-  ToolError,
-} from "./output.ts";
+import { STRUCTURED_SUMMARY_MAX_BYTES, SUMMARY_MAX_BYTES } from "./output.ts";
 import { recordSchemas } from "./records.ts";
 import { reportComplete, reportRender } from "./report.ts";
 import { CODE_TARGETS } from "./review-capture.ts";

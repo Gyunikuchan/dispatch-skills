@@ -1,3 +1,4 @@
+import { ToolError } from "../lib/tool-error.ts";
 import { boundRejections } from "./confirmations.ts";
 import type { RejectionState } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
@@ -24,7 +25,7 @@ import type { LedgerTransaction } from "./ledger-append.ts";
 import { nextOwedLite } from "./lite-debt.ts";
 import type { OwedLite } from "./lite-debt.ts";
 import { present } from "./narrow.ts";
-import { ToolError, refuse } from "./output.ts";
+import { refuse } from "./output.ts";
 import { checks, loadPlan } from "./plan-view.ts";
 import { latest, openEscalations, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";

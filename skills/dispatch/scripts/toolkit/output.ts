@@ -8,8 +8,6 @@ import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { statePath } from "../lib/session-paths.ts";
 import { ToolError } from "../lib/tool-error.ts";
 
-export { ToolError } from "../lib/tool-error.ts";
-
 export interface ToolResult {
   ok: boolean;
   summary: string;

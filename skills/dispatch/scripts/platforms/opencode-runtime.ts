@@ -100,7 +100,6 @@ export const effectiveOpencodeLaunch = (
   sources: JsonValue
 ) => {
   if (!Array.isArray(sources)) {
-    // oxlint-disable-next-line unicorn/prefer-type-error -- missing native config is an operational failure, not a type misuse; TypeError would misclassify it.
     throw launchError("config", "native config sources unavailable");
   }
 
@@ -131,7 +130,6 @@ export const effectiveOpencodeLaunch = (
   return { ...req, model, endpoint: endpointOf(config, model?.split("/")[0]) };
 };
 
-// oxlint-disable-next-line eslint/complexity -- bounded introspection has one branch per failure class; refactor deferred.
 export const readNativeOpencodeConfig = async (
   binary: string,
   req: DelegateRequest,

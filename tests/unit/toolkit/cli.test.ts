@@ -8,6 +8,7 @@ import {
   writeManifestBody,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { actionContract } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import {
@@ -24,7 +25,6 @@ import {
   stepPrefix,
   SUMMARY_MAX_BYTES,
   summaryWithItems,
-  ToolError,
   STRUCTURED_SUMMARY_MAX_BYTES,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";

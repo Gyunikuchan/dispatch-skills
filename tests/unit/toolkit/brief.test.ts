@@ -345,7 +345,6 @@ describe("writer brief", () => {
       assert.equal(missing.output.reason, "missing-approval");
       await f.approve();
       await recordLevel(f, "medium");
-      // oxlint-disable-next-line eslint/no-useless-call -- f.call is the fixture invocation method, not Function.prototype.call
       const unknown = await f.call("UNKNOWN");
       assert.equal(unknown.exit, 1);
       assert.equal(unknown.output.reason, "invalid-input");
@@ -667,7 +666,6 @@ describe("writer brief", () => {
     try {
       await f.approve();
       await f.launch("T2");
-      // oxlint-disable-next-line eslint/no-useless-call -- f.call is the fixture invocation method, not Function.prototype.call
       const result = await f.call("T2");
       assert.equal(result.exit, 0, JSON.stringify(result.output));
 

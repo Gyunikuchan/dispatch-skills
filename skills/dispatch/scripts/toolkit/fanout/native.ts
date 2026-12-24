@@ -173,7 +173,6 @@ export const nativeVoice = (
       const text = readTextIfPresent(native.replyPath);
 
       if (text === null) {
-        // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the missing-file and validated branches.
         return undefined;
       }
 

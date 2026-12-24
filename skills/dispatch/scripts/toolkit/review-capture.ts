@@ -5,6 +5,7 @@ import path from "node:path";
 import { errorMessage, toPosixPath, within } from "../lib/fs-ext.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { statePath } from "../lib/session-paths.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { artifactHash } from "./artifacts.ts";
 import { governedText } from "./domain/document-lint.ts";
 import { isArtifactReviewKind } from "./domain/ids.ts";
@@ -20,7 +21,6 @@ import {
   integrationRecord,
 } from "./integration-state.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";
-import { ToolError } from "./output.ts";
 import { loadPlan, plannedBrief, requireBoundPlan } from "./plan-view.ts";
 import { binding } from "./records.ts";
 import type { Fold } from "./records.ts";
@@ -219,7 +219,6 @@ interface CaptureRequest {
   readonly spec?: unknown;
 }
 
-// oxlint-disable-next-line eslint/complexity -- capture branches per spec-input shape, review kind, and revision state.
 export const captureReviewTarget = async (
   { session, manifest, deps }: SessionScope,
   { kind, artifact, requested, target, spec: named }: CaptureRequest

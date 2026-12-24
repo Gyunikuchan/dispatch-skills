@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import { nodeErrorCode } from "../../../skills/dispatch/scripts/lib/fs-ext.ts";
+import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
 import { testedTree } from "../../../skills/dispatch/scripts/toolkit/evidence.ts";
 import {
   git,
@@ -19,7 +20,6 @@ import type {
   GitDeps,
   GitResult,
 } from "../../../skills/dispatch/scripts/toolkit/git.ts";
-import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 
 const SILENT = 4_294_967_295;
 const silent: GitResult = { exit: SILENT, stdout: "", stderr: "" };
@@ -139,7 +139,6 @@ describe("silent Git exit on Windows", () => {
     ];
 
     for (const c of cases) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
       const f = scripted("win32", [{ exit: c.exit, stdout: "", stderr: "" }]);
       // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
       const message = await fault(c.run(f.deps));
@@ -341,10 +340,8 @@ describe("Git spawn failure", () => {
 
   test("a Windows read retries a transient spawn EPERM, EAGAIN or EBUSY and succeeds", async () => {
     for (const code of ["EPERM", "EAGAIN", "EBUSY"]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
       const f = scripted("win32", [spawnError(code), ok("abc\n")]);
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
       assert.equal(
         // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
         await gitOk(f.deps, CWD, ["rev-parse", "HEAD"]),

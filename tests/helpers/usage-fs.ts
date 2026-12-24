@@ -30,7 +30,6 @@ export const usageFs = (
   return {
     reads,
     list(dir: string) {
-      // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
       const prefix = path.normalize(dir) + path.sep;
       const names = new Set<string>();
 
@@ -48,19 +47,16 @@ export const usageFs = (
       return [...names];
     },
     stat(file: string) {
-      // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
       const data = entries.get(path.normalize(file));
 
       return data
         ? {
             size: data.length,
-            // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
             mtimeMs: mtimes.get(path.normalize(file)) ?? 10_000,
           }
         : null;
     },
     read(file: string, max: number) {
-      // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
       const name = path.normalize(file);
       reads.push(name);
       const data = entries.get(name);
@@ -69,7 +65,6 @@ export const usageFs = (
         throw new Error(`Missing fixture file ${file}`);
       }
 
-      // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
       return data.subarray(0, max);
     },
     decompress: null,

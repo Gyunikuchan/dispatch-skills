@@ -1,12 +1,13 @@
 import fs from "node:fs";
 
+import { ToolError } from "../lib/tool-error.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
 import { assertHandWritten, withPostFold } from "./ledger-append.ts";
 import { foldLedger, queryLedger } from "./ledger.ts";
 import { assertLintClean } from "./lint.ts";
 import { present } from "./narrow.ts";
-import { summaryWithItems, ToolError, warningCount } from "./output.ts";
+import { summaryWithItems, warningCount } from "./output.ts";
 import { isPhase } from "./records.ts";
 import type { LedgerRecord } from "./records.ts";
 import { boundReviews } from "./review-binding.ts";

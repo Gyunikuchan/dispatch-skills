@@ -1,5 +1,6 @@
 import { sortedJson } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { artifactKind, readSpec } from "./artifacts.ts";
 import type { ArtifactKind } from "./artifacts.ts";
 import { normalizeBindPath } from "./bind-path.ts";
@@ -22,7 +23,6 @@ import type { GitDeps } from "./git.ts";
 import { integrationCheckout } from "./integration-state.ts";
 import { currentHashes } from "./ledger.ts";
 import { present } from "./narrow.ts";
-import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
 import { danglingConcernWarning, storedConcernSubjects } from "./proof-view.ts";
 import {
@@ -73,7 +73,6 @@ const refuseCorrection: (why: string) => never = (why) => {
 };
 
 /** Fails closed when the finding is unreadable. */
-// oxlint-disable-next-line eslint/complexity -- correction validation branches per record shape, stored finding, and impact transition.
 const checkCorrection = (
   session: string,
   fold: Fold,

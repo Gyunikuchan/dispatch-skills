@@ -53,7 +53,6 @@ const contained = <T>(body: () => T | undefined): T | undefined => {
   try {
     return body();
   } catch {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the body and failed branches.
     return undefined;
   }
 };

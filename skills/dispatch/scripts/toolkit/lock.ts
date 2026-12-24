@@ -6,7 +6,7 @@ import { isNonBlank, isRecord } from "../lib/json.ts";
 import { readTextIfPresent } from "../lib/node-fs-ext.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import { writeDb } from "../lib/session-db.ts";
-import { ToolError } from "./output.ts";
+import { ToolError } from "../lib/tool-error.ts";
 
 export interface LockOwner {
   pid: number;
@@ -153,7 +153,6 @@ const activeBreaker = (breaker: string, deps: LockDeps) => {
   }
 };
 
-// oxlint-disable-next-line eslint/complexity -- acquisition branches per breaker slot, stale-owner liveness, and deadline retry.
 export const withLockFile = async <T>(
   lock: string,
   deps: LockDeps,

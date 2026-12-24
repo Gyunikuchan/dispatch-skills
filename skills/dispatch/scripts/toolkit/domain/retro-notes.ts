@@ -1,7 +1,7 @@
 import { isRecord } from "../../lib/json.ts";
 import { COMPONENTS } from "./components.ts";
 import { opt } from "./defined.ts";
-import { ITEM_ID_FORM, itemId, safeText } from "./diagnostics-gates.ts";
+import { ITEM_ID_FORM, itemId, gatedLine } from "./diagnostics-gates.ts";
 import { CATEGORIES, DIAGNOSTIC_LIMITS } from "./diagnostics-types.ts";
 import type { Category } from "./diagnostics-types.ts";
 import { headingSlug, sectionOf } from "./markdown-structure.ts";
@@ -51,7 +51,7 @@ const componentOf = (v: unknown) =>
 
 /** The normalized rule of a note by its form alone: `none`, or a shipped `.md` component and a heading anchor; `undefined` for any other value. */
 export const ruleOfForm = (v: unknown) => {
-  const text = safeText(v);
+  const text = gatedLine(v);
 
   if (text === undefined || text === "none") {
     return text;
@@ -122,9 +122,9 @@ export const retroObservations = (value: unknown) => {
 
     const component = componentOf(row["component"]);
     const category = categoryOf(row["category"]);
-    const evidence = safeText(row["evidence"]);
-    const impact = safeText(row["impact"]);
-    const proposedFix = safeText(row["proposedFix"]);
+    const evidence = gatedLine(row["evidence"]);
+    const impact = gatedLine(row["impact"]);
+    const proposedFix = gatedLine(row["proposedFix"]);
 
     if (index >= DIAGNOSTIC_LIMITS.observations) {
       reject("over cap");

@@ -1,6 +1,7 @@
 import type { JsonObject } from "../lib/json.ts";
 import { insertLedgerRows, writeDb } from "../lib/session-db.ts";
 import { readManifest } from "../lib/session.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import {
   appendRule,
   bindDecision,
@@ -18,7 +19,6 @@ import { foldLedger } from "./ledger.ts";
 import { LOCK_WAIT_MS, withLease } from "./lock.ts";
 import type { LockDeps } from "./lock.ts";
 import { present } from "./narrow.ts";
-import { ToolError } from "./output.ts";
 import { defaultKey, validateRecord } from "./records.ts";
 import type { Fold, Hashes, LedgerRecord, RecordInput } from "./records.ts";
 

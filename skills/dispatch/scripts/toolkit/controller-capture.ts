@@ -10,12 +10,12 @@ import { generateSkillHashes } from "../lib/integrity.ts";
 import { renameRetrying } from "../lib/node-fs-ext.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { reactivateSession, readManifest } from "../lib/session.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { containedSessionPath } from "./contained-path.ts";
 import { doctorReport } from "./doctor.ts";
 import { isGitObjectId } from "./domain/ids.ts";
 import { gitOk, gitRaw, isIgnored, refCommit } from "./git.ts";
 import type { GitDeps } from "./git.ts";
-import { ToolError } from "./output.ts";
 
 const SKILL_TREE = "skills/dispatch";
 

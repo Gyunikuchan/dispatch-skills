@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { isEntry } from "./lib/node-fs-ext.ts";
 import { AmbiguousSessionIdentityError, findRepoRoot } from "./lib/session.ts";
+import { ToolError } from "./lib/tool-error.ts";
 import { main as toolkitMain } from "./toolkit/cli.ts";
 import {
   isSessionAction,
@@ -17,7 +18,7 @@ import {
 } from "./toolkit/domain/markdown-structure.ts";
 import type { CliDeps } from "./toolkit/handler.ts";
 import { nodeDeps } from "./toolkit/node-deps.ts";
-import { printReply, ToolError, toolFailure } from "./toolkit/output.ts";
+import { printReply, toolFailure } from "./toolkit/output.ts";
 
 // SECTION: Help
 const printHelp = (heading: string, deps: CliDeps) => {

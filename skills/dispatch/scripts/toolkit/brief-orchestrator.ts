@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { inheritsModelEffort } from "../lib/platform-registry.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { contextMapOf } from "./artifacts.ts";
 import {
   dispatchRulesFor,
@@ -19,7 +20,6 @@ import type { HandlerContext } from "./handler.ts";
 import { designGates, incrementBoard } from "./increments.ts";
 import { foldLedger } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
-import { ToolError } from "./output.ts";
 import { rowsOf } from "./records.ts";
 
 const flagText = (ctx: HandlerContext, flag: string) => {

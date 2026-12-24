@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { errorMessage, toPosixPath } from "../lib/fs-ext.ts";
 import { isPositiveInteger } from "../lib/json.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import {
   briefQuality,
   briefShortPath,
@@ -36,7 +37,6 @@ import {
 import { lateFixScope, testTouchedPaths } from "./late-fix-paths.ts";
 import { appendRecords } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
-import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
 import { binding, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { SESSION_WORKTREES } from "../lib/session-paths.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { currentTree, isCleanTree } from "./evidence.ts";
 import {
   changedPaths,
@@ -19,7 +20,7 @@ import { withPostFold } from "./ledger-append.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
-import { result, refuse, ToolError } from "./output.ts";
+import { result, refuse } from "./output.ts";
 import { loadPlan, ownedPaths, taskSection } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";

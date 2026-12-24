@@ -5,6 +5,7 @@ import { describe, test } from "node:test";
 
 import { readConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
 import { renderVerifierBrief } from "../../../skills/dispatch/scripts/toolkit/brief-verifier.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { commit } from "../../../skills/dispatch/scripts/toolkit/commit.ts";
@@ -14,7 +15,6 @@ import {
   readTextPayload,
 } from "../../../skills/dispatch/scripts/toolkit/input.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { cleanSpec, planOf, FILE_PLAN } from "../../helpers/artifacts.ts";
 import {

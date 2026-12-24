@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { readTextIfPresent } from "../lib/node-fs-ext.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { resolveWrapUp } from "../policy/roster.ts";
 import type { RosterSlot } from "../policy/roster.ts";
 import { repositoryReader } from "./contained-path.ts";
@@ -25,7 +26,6 @@ import {
 } from "./fanout/launch.ts";
 import type { SlotOutcome, Validation } from "./fanout/store.ts";
 import { integratedTasks } from "./integration-state.ts";
-import { ToolError } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import {
   confirmationPrompt,

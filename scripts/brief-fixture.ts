@@ -12,8 +12,10 @@ import {
 } from "../skills/dispatch/scripts/lib/fs-ext.ts";
 import { isRecord } from "../skills/dispatch/scripts/lib/json.ts";
 import { createSessionDb } from "../skills/dispatch/scripts/lib/session-db.ts";
-import { statePath } from "../skills/dispatch/scripts/lib/session-paths.ts";
-import { SESSION_ROOT } from "../skills/dispatch/scripts/lib/session.ts";
+import {
+  statePath,
+  SESSION_ROOT,
+} from "../skills/dispatch/scripts/lib/session-paths.ts";
 import type { GitDeps } from "../skills/dispatch/scripts/toolkit/git.ts";
 import { stubDeps } from "../tests/helpers/cli-deps.ts";
 import { sessionManifest } from "../tests/helpers/session-world.ts";
@@ -523,10 +525,7 @@ export const briefRenders = (fixture: BriefFixture): BriefRender[] => {
       async () => await brief(["brief", "fix-review-lite", layout.planPath])
     ),
     onIntegration("delegate", () =>
-      kit.prompt.delegatePrompt(
-        FIXTURE.delegate.question,
-        FIXTURE.delegate.context
-      )
+      kit.prompt.delegatePrompt(FIXTURE.delegate, false)
     ),
     reviewRender(fixture, "code", "integration", {
       planPath: layout.planPath,

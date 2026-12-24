@@ -1,9 +1,9 @@
 import { errorMessage } from "../lib/fs-ext.ts";
 import { isRecord, parseJson } from "../lib/json.ts";
 import { ledgerRecords, readDb } from "../lib/session-db.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { artifactHash } from "./artifacts.ts";
 import { readRepositoryFile } from "./contained-path.ts";
-import { ToolError } from "./output.ts";
 import { artifactKinds, KINDS, validateRecord } from "./records.ts";
 import type { BoundPaths, Fold, Hashes, LedgerRecord } from "./records.ts";
 

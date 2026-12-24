@@ -3,13 +3,13 @@ import path from "node:path";
 
 import { errorMessage, stripBom } from "../lib/fs-ext.ts";
 import { parseJson } from "../lib/json.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import {
   BLOCKED_MARKER,
   failureReasonEvidence,
   parseBlockedReply,
 } from "./domain/blocker.ts";
 import type { CliDeps, HandlerContext, NativeFailure } from "./handler.ts";
-import { ToolError } from "./output.ts";
 
 interface PayloadInput {
   readonly args: HandlerContext["args"];

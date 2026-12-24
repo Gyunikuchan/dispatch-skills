@@ -2,6 +2,7 @@ import path from "node:path";
 
 import { toPosixPath } from "../lib/fs-ext.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { boundRejections } from "./confirmations.ts";
 import type { RejectionState } from "./confirmations.ts";
 import { readRepositoryFile } from "./contained-path.ts";
@@ -40,7 +41,6 @@ import {
 import { withLedger } from "./ledger-append.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
-import { ToolError } from "./output.ts";
 import { checks, loadPlan, ownedPaths } from "./plan-view.ts";
 import { proofView } from "./proof-view.ts";
 import type { ProofView } from "./proof-view.ts";
@@ -206,7 +206,6 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
   const risk = plan.risk.level;
 
   const planStem =
-    // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- empty stems and titles fall through to the walkthrough default.
     path.basename(planPath).replace(/\.plan\.md$/iu, "") ||
     // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- empty stems and titles fall through to the walkthrough default.
     plan.title ||

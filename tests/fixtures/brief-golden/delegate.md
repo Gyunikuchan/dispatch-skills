@@ -3,9 +3,6 @@
 ### Objective
 Which module owns the fixture state?
 
-### Context
-The fixture has one module.
-
 ### Evidence
 Work read-only: output only your reply; launch no subagents. Cite each claim with `<file>:L<line>` or a command you ran.
 

@@ -10,6 +10,7 @@ import type {
   JsonValue,
 } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { isEntry } from "../../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
+import { SESSION_ROOT } from "../../../../skills/dispatch/scripts/lib/session-paths.ts";
 import { parseDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import type {
   Stored,
@@ -111,7 +112,6 @@ interface RunRow {
   coverage: "partial" | "complete";
 }
 
-const DEFAULT_DIR = ".scratch/dispatch-skills";
 const EVIDENCE_PER_GROUP = 3;
 const SESSIONS_SHOWN = 3;
 
@@ -597,7 +597,7 @@ const printRetro = (
   try {
     retro = loadRetro(
       ports,
-      values.dir ?? DEFAULT_DIR,
+      values.dir ?? SESSION_ROOT,
       values.session,
       gitChangedSince(ports)
     );
@@ -663,7 +663,7 @@ const printSlice = (
   let entries: ReportEntry[];
 
   try {
-    entries = loadReports(ports, values.dir ?? DEFAULT_DIR, values.session);
+    entries = loadReports(ports, values.dir ?? SESSION_ROOT, values.session);
   } catch (error) {
     return reportUnreadableDir(ports, error);
   }
@@ -777,7 +777,7 @@ export const main = (argv: string[], ports: Ports = defaultPorts) => {
   let sessions: Session[];
 
   try {
-    sessions = loadSessions(ports, values.dir ?? DEFAULT_DIR);
+    sessions = loadSessions(ports, values.dir ?? SESSION_ROOT);
   } catch (error) {
     return reportUnreadableDir(ports, error);
   }

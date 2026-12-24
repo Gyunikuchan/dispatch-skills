@@ -756,7 +756,6 @@ test("session init on each host finds its earlier session through the host's own
         f.lines.length = 0;
 
         assert.equal(
-          // oxlint-disable-next-line eslint/no-await-in-loop -- each run reads the output of the one before it
           await entryMain(
             ["session", "init", "--objective", "origin", "--host", host],
             { ...f.deps, env, cwd: () => f.root }

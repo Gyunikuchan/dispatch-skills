@@ -4,6 +4,7 @@ import path from "node:path";
 import { isRecord, sortedJson } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { readManifest } from "../lib/session.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
 import type { ArtifactKind } from "./artifacts.ts";
 import { briefSummary } from "./brief-shared.ts";
@@ -19,7 +20,7 @@ import type { AppendResult, LedgerDeps } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import { fixPlan, lintArtifact, lintContextMapFile, lintLine } from "./lint.ts";
 import { present } from "./narrow.ts";
-import { inStep, stepPrefix, summaryWithItems, ToolError } from "./output.ts";
+import { inStep, stepPrefix, summaryWithItems } from "./output.ts";
 import {
   binding,
   EDIT_INPUT_FIELDS,

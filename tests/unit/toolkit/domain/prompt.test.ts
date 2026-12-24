@@ -1636,12 +1636,11 @@ test("reviewPrompt and delegatePrompt drop the deadline sentence only for a nati
     assert.equal(native, lines.toSpliced(at, 1).join("\n"), kind);
   }
 
-  const cli = delegatePrompt("Why?", "");
+  const cli = delegatePrompt("Why?", false);
 
   assert.match(cli, DEADLINE_SENTENCE);
-  assert.equal(delegatePrompt("Why?", "", false), cli);
 
-  const native = delegatePrompt("Why?", "", true);
+  const native = delegatePrompt("Why?", true);
 
   assert.doesNotMatch(native, DEADLINE_SENTENCE);
   assert.match(native, /say what remains unknown\.\n\n### Output/u);

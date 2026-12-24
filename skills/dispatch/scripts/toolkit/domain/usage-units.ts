@@ -439,7 +439,6 @@ export const pricedRunsOf = (
     return { run, units, total: sumCost(costsOf(units)) };
   });
 
-// oxlint-disable-next-line eslint/complexity -- rows branch per unit usage, response role and coverage.
 export const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
   const out: TurnRow[] = units.map((u) => ({
     platform: u.platform,

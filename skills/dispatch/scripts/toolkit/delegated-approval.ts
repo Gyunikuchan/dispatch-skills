@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { SESSION_DB } from "../lib/session-db.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { loadRejections } from "./confirmations.ts";
 import { repositoryFile } from "./contained-path.ts";
 import { reviewId } from "./domain/ids.ts";
@@ -18,7 +19,6 @@ import {
 import { foldLedger } from "./ledger.ts";
 import { lintArtifact } from "./lint.ts";
 import { present } from "./narrow.ts";
-import { ToolError } from "./output.ts";
 import { openEscalations, rowsOf } from "./records.ts";
 import type { BoundPaths, Fold, Hashes, RecordInput } from "./records.ts";
 import { finishedPlanRound } from "./review-state.ts";

@@ -18,6 +18,7 @@ import {
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
 import { stageAt } from "../../../skills/dispatch/scripts/lib/usage/read.ts";
 import type { StoredCapture } from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
 import {
@@ -50,7 +51,6 @@ import {
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {

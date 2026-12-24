@@ -3,10 +3,10 @@ import path from "node:path";
 
 import { toPosixPath, within } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { artifactKind } from "./artifacts.ts";
 import { parseClaimDocument } from "./claim-table.ts";
 import { sessionRegularFile } from "./contained-path.ts";
-import { ToolError } from "./output.ts";
 import { cycleOfPath, parseCycle, reportRel } from "./verification-layout.ts";
 
 const refuse = (message: string): never => {

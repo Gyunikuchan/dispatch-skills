@@ -9,7 +9,7 @@ import {
 } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import { hostOsOf } from "../lib/platform.ts";
-import { ToolError } from "./output.ts";
+import { ToolError } from "../lib/tool-error.ts";
 
 export interface GitResult {
   exit: number;

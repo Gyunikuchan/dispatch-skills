@@ -1,3 +1,4 @@
+import { ToolError } from "../lib/tool-error.ts";
 import { requireGate } from "./gates.ts";
 import {
   git,
@@ -21,7 +22,7 @@ import { withPostFold } from "./ledger-append.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
-import { refuse, result, ToolError } from "./output.ts";
+import { refuse, result } from "./output.ts";
 import { loadPlan, taskSection } from "./plan-view.ts";
 import { binding } from "./records.ts";
 import type { Fold } from "./records.ts";

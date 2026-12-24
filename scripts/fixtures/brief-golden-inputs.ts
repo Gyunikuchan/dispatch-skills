@@ -189,10 +189,7 @@ export const BRIEF_GOLDEN_INPUTS = {
     cycle: "1",
     constraints: "The first module serves the fixture state.",
   },
-  delegate: {
-    question: "Which module owns the fixture state?",
-    context: "The fixture has one module.",
-  },
+  delegate: "Which module owns the fixture state?",
 } as const;
 
 /** Ledger rows that open the writer gate: bind, user confirmation, level, open integration, approval, one launched task. */

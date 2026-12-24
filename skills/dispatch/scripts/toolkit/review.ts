@@ -4,6 +4,7 @@ import path from "node:path";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import { isLevel } from "../lib/level.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import { defaultReviewKind } from "./artifacts.ts";
 import {
   liteNoteKeyPrefix,
@@ -27,7 +28,7 @@ import { foldLedger } from "./ledger.ts";
 import { owedLiteRound } from "./lite-debt.ts";
 import { withLease } from "./lock.ts";
 import { present } from "./narrow.ts";
-import { inStep, ToolError } from "./output.ts";
+import { inStep } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import { binding } from "./records.ts";
 import type { Fold } from "./records.ts";

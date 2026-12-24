@@ -160,13 +160,10 @@ export const memFs = (
 
   return {
     files: map,
-    // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
     readText: (f: string) => map.get(f) ?? "",
     writeText: (f: string, t: string) => {
-      // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
       map.set(f, t);
     },
-    // eslint-disable-next-line typescript/no-unsafe-return, typescript/no-unsafe-member-access, typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
     realpath: (f: string) => links[f] ?? (map.has(f) ? f : null),
     readdir: (_dir: string): string[] => [],
   };

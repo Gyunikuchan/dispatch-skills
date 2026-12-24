@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { writeAtomic, writeJsonAtomic } from "../lib/node-fs-ext.ts";
+import { ToolError } from "../lib/tool-error.ts";
 import type { RosterSlot } from "../policy/roster.ts";
 import { rejectionRequest } from "./confirmations.ts";
 import type { ConfirmationRound } from "./confirmations.ts";
@@ -15,7 +16,6 @@ import { underfillNote } from "./fanout/launch.ts";
 import { diffPaths, inputDiff } from "./git.ts";
 import { assertLintClean } from "./lint.ts";
 import { present } from "./narrow.ts";
-import { ToolError } from "./output.ts";
 import { binding } from "./records.ts";
 import { rerunGranted } from "./repository-reports.ts";
 import { writeReviewerInput, writeRoundSnapshots } from "./review-capture.ts";
