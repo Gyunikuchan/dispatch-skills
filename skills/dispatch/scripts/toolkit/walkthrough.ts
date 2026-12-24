@@ -10,6 +10,7 @@ import {
 } from "./domain/document-lint.ts";
 import { formatDuration } from "./domain/format.ts";
 import { foldDetails, headingSlug } from "./domain/markdown-structure.ts";
+import { HTTPS_LINK } from "./domain/relative-path.ts";
 import {
   cell,
   line,
@@ -169,7 +170,6 @@ const proofCode = (value: string) => code(stripControls(value));
 const cellText = (text: string) => text.replaceAll("|", String.raw`\|`);
 
 const IMAGE_EXTENSION = /\.(?:png|jpe?g|gif|webp|svg)$/iu;
-const HTTPS_ENTRY = /^https:\/\//iu;
 
 // oxlint-disable-next-line eslint/no-control-regex -- C0, DEL and C1 controls are escaped too, so a stored URL cannot break the Markdown destination.
 const HTTPS_UNSAFE = /[\u0000-\u001F\u007F-\u009F()<>|\\]/gu;
@@ -189,7 +189,7 @@ const LONE_SURROGATE = /[\uD800-\uDFFF]/gu;
 
 // A session path encodes per segment; an HTTPS entry keeps its text, so the decoded destination equals the stored URL.
 const destination = (entry: string) =>
-  HTTPS_ENTRY.test(entry)
+  HTTPS_LINK.test(entry)
     ? percentEncode(entry, HTTPS_UNSAFE).replaceAll("&", "&amp;")
     : entry
         .split("/")
@@ -206,7 +206,7 @@ const link = (entry: string, label: string, image = false) =>
 
 // A relative focus path may end in a `#fragment`, which stays a fragment; only the path part encodes per segment.
 const focusLink = (entry: string) => {
-  const hash = HTTPS_ENTRY.test(entry) ? -1 : entry.indexOf("#");
+  const hash = HTTPS_LINK.test(entry) ? -1 : entry.indexOf("#");
 
   return hash < 0
     ? link(entry, entry)
@@ -215,12 +215,12 @@ const focusLink = (entry: string) => {
 
 // Only a session path embeds as an image; an HTTPS entry stays a link.
 const embedsImage = (entry: string) =>
-  !HTTPS_ENTRY.test(entry) && IMAGE_EXTENSION.test(entry);
+  !HTTPS_LINK.test(entry) && IMAGE_EXTENSION.test(entry);
 
 const evidenceLink = (entry: string, embed = false) =>
   link(
     entry,
-    HTTPS_ENTRY.test(entry) ? entry : (entry.split("/").at(-1) ?? entry),
+    HTTPS_LINK.test(entry) ? entry : (entry.split("/").at(-1) ?? entry),
     embed && embedsImage(entry)
   );
 

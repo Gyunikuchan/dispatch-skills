@@ -23,6 +23,7 @@ import {
   criterionStatuses,
   currentTree,
   inspectionSubjects,
+  skipsCheckEvidence,
   verifiedStage,
 } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
@@ -286,10 +287,7 @@ const verificationContextOf = (
 
     if (state === "inspected") {
       inspected.add(check.criterion);
-    } else if (
-      check.evidenceClass === "inspect" ||
-      check.evidenceClass === "review"
-    ) {
+    } else if (skipsCheckEvidence(check)) {
       unrun.add(`${check.criterion} (${state ?? "missing"})`);
     }
   }
