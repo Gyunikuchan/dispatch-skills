@@ -697,7 +697,6 @@ test("doctor requires an alias-normalized coding entry for the host", async () =
       return readDoctorOutput(output.path);
     };
 
-    // Missing host writer entry (other host present)
     fs.writeFileSync(
       config,
       JSON.stringify({
@@ -719,7 +718,6 @@ test("doctor requires an alias-normalized coding entry for the host", async () =
       missing.config.problems.some((p: string) => p.includes("coding.codex"))
     );
 
-    // Alias key satisfies canonical host and normalizes coding key
     fs.writeFileSync(
       config,
       JSON.stringify({
@@ -1151,7 +1149,6 @@ test("doctor isolates ledger and integrity faults and ranks the reported reason"
     repairLedger(f.session);
     assert.equal(report().reason, "config-invalid");
 
-    // A missing manifest stays a warning.
     const unmanifested = doctorSkill(f.root, "unmanifested");
     fs.unlinkSync(path.join(unmanifested, "skill-hashes.json"));
 

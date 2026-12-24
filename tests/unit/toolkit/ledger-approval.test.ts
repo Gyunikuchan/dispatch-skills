@@ -719,7 +719,6 @@ test("integrate verification records validate outcomes and cycle identity", asyn
 });
 
 test("approval append warns about a pending MUST rejection and stays silent once it is confirmed", async () => {
-  // a pending MUST rejection warns and the approval still appends
   await scenario(async ({ f, hashes, approve }) => {
     await rejectMust(f);
     const approved = await approve(hashes());
@@ -729,7 +728,6 @@ test("approval append warns about a pending MUST rejection and stays silent once
     assert.equal(latest(foldLedger(f.session), "approval")?.seq, approved.seq);
   });
 
-  // an escalated rejection still blocks delivery, so it warns with its state
   await scenario(async ({ f, hashes, approve }) => {
     await rejectMust(f);
     await escalateRejection(f);
@@ -739,7 +737,6 @@ test("approval append warns about a pending MUST rejection and stays silent once
     ]);
   });
 
-  // a confirmed rejection raises no warning
   await scenario(async ({ f, hashes, approve }) => {
     await rejectMust(f);
     confirmRejection(f);
@@ -747,13 +744,11 @@ test("approval append warns about a pending MUST rejection and stays silent once
     assert.equal(approved.warnings, undefined);
   });
 
-  // no rejection raises no warning
   await scenario(async ({ hashes, approve }) => {
     const approved = await approve(hashes());
     assert.equal(approved.warnings, undefined);
   });
 
-  // an unreadable rejection state warns with its reason and the approval still appends
   await scenario(async ({ f, hashes, approve }) => {
     await rejectMust(f);
     corruptRejectionRound(f);
