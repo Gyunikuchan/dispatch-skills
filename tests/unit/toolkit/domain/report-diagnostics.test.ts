@@ -4,11 +4,9 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import type { PricedCost } from "../../../../skills/dispatch/scripts/lib/cost.ts";
 import { resolvePricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
-import type {
-  Pricer,
-  PricedCost,
-} from "../../../../skills/dispatch/scripts/lib/pricing.ts";
+import type { Pricer } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import type {
   HostResponseAggregate,
   HostUsageFacts,

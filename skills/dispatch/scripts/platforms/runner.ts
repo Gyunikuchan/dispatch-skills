@@ -3,7 +3,7 @@
 
 import { nodeErrorCode, toPosixPath } from "../lib/fs-ext.ts";
 import { hasText } from "../lib/json.ts";
-import { validSessionId } from "../lib/session.ts";
+import { validSessionId } from "../lib/session-id.ts";
 import type { SessionRead } from "../lib/usage/delegate.ts";
 import type { DelegateQuery, DiagnosticUsage } from "../lib/usage/rows.ts";
 import { measureLaunch } from "./measure.ts";

@@ -3,7 +3,7 @@
 
 import { hasText, isRecord } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
-import { validSessionId } from "../lib/session.ts";
+import { validSessionId } from "../lib/session-id.ts";
 import { CODEX_FIELDS, uncachedInput } from "../lib/usage/codex.ts";
 import { mapCounters, transcriptRows } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";

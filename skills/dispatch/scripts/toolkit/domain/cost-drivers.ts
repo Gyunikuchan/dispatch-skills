@@ -1,5 +1,5 @@
-import { sumCost } from "../../lib/pricing.ts";
-import type { Cost } from "../../lib/pricing.ts";
+import { sumCost } from "../../lib/cost.ts";
+import type { Cost } from "../../lib/cost.ts";
 import { defined } from "./defined.ts";
 import { LIST_CAPS } from "./diagnostics-types.ts";
 import type {

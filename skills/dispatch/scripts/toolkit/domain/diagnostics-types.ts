@@ -1,4 +1,4 @@
-import type { CostParts, CostRange, PricedCost } from "../../lib/pricing.ts";
+import type { CostParts, CostRange, PricedCost } from "../../lib/cost.ts";
 import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import type { DispatchTier } from "./report-vocabulary.ts";
 import type { SeverityCounts } from "./severity.ts";

@@ -1,7 +1,6 @@
 // The `session` command handlers, including those that read or write several sessions (`session seed-increment` and `session list`).
 
 import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
 
 import type { Phases } from "../lib/config-types.ts";
@@ -12,27 +11,20 @@ import { isPlatformId, normalizePlatform } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import type { QuotaKey } from "../lib/quota-record.ts";
-import { isQuotaScopeError, quotaStore } from "../lib/quota-store.ts";
+import { isQuotaKeyError, quotaStore } from "../lib/quota-store.ts";
+import { hostSessionId } from "../lib/session-id.ts";
 import { statePath } from "../lib/session-paths.ts";
 import {
-  canonicalRepositoryRoot,
-  CLAIM_WAIT_MS,
-  createSession,
-  folderName,
-  hostSessionId,
   initSession,
   isManifestError,
   reactivateSession,
   readManifest,
   recordHost,
-  safePathId,
-  safeTitle,
   scanSession,
   SESSION_ROOT,
   sessionFolders,
+  sessionOwnershipFault,
   sessionRootPath,
-  withSessionClaim,
-  workspaceSessionRoot,
 } from "../lib/session.ts";
 import { sameContent } from "./append-rules.ts";
 import { renderOrchestratorBrief } from "./brief-orchestrator.ts";
@@ -233,60 +225,35 @@ export const seedIncrement = async ({
 
   source.admit(increment);
 
-  const repo = canonicalRepositoryRoot(repositoryRoot);
-  const root = workspaceSessionRoot(repositoryRoot);
-  const sessionId = `${source.sessionId}-${increment}`;
   const slug = path.posix.basename(designPath).replace(/\.design\.md$/u, "");
   const objective = `Design increment ${increment} of ${designPath}`;
 
-  const located = withSessionClaim(
-    root,
-    sessionId,
-    repo,
-    CLAIM_WAIT_MS,
-    (existing) => {
-      if (existing !== undefined) {
-        verifySeededSession(existing, { increment, objective, seeds });
+  const located = initSession({
+    repositoryRoot,
+    sessionId: `${source.sessionId}-${increment}`,
+    sessionTitle: `${increment}-${slug}`,
+    now,
+    host,
+    increment,
+    objective,
+    records: seedRows([...seeds, ...edits], now.toISOString(), hashes),
+  });
 
-        return { dir: fs.realpathSync(existing), reused: true };
-      }
-
-      const title = `${increment}-${slug}`;
-      const instant = now.toISOString();
-
-      const dir = createSession(
-        root,
-        folderName(now, title),
-        (name) => ({
-          schemaVersion: 1,
-          folderName: name,
-          sessionId,
-          safeSessionId: safePathId(sessionId),
-          repositoryRoot: repo,
-          sessionTitle: safeTitle(title),
-          createdAt: instant,
-          host,
-          increment,
-          objective,
-        }),
-        seedRows([...seeds, ...edits], instant, hashes)
-      );
-
-      return { dir: fs.realpathSync(dir), reused: false };
-    }
-  );
+  if (located.reused) {
+    verifySeededSession(located.path, { increment, objective, seeds });
+  }
 
   // A reused session that a later spec edit left behind takes the recorded edits; its key dedupe skips those already present.
   if (
     located.reused &&
     edits.length > 0 &&
-    !confirmGate(foldLedger(located.dir), hashes.spec).allowed
+    !confirmGate(foldLedger(located.path), hashes.spec).allowed
   ) {
-    await appendRecords(located.dir, edits, deps);
+    await appendRecords(located.path, edits, deps);
   }
 
   // A crash after the session is created lands here on the next run, so the record is appended once.
-  const sessionDir = `${SESSION_ROOT}/${path.basename(located.dir)}`;
+  const sessionDir = `${SESSION_ROOT}/${path.basename(located.path)}`;
 
   const recorded = foldLedger(design).records.some(
     (item) =>
@@ -307,7 +274,7 @@ export const seedIncrement = async ({
   }
 
   return {
-    path: located.dir,
+    path: located.path,
     reused: located.reused,
     increment,
     designSession: design,
@@ -571,9 +538,9 @@ export interface SessionInput {
   deps: CliDeps;
 }
 
-// Only these store and manifest refusals name a caller mistake; any other reprobe error is a fault.
+// Only these key and manifest refusals name a caller mistake; any other reprobe error is a fault.
 const reprobeUsage = (error: unknown) =>
-  isQuotaScopeError(error) || isManifestError(error)
+  isQuotaKeyError(error) || isManifestError(error)
     ? new ToolError("usage", error.message)
     : error;
 
@@ -581,10 +548,14 @@ export const quotaReprobe = ({ command, repo }: SessionInput): SessionReply => {
   const platform = sessionPlatform(command, "platform");
   const mode = sessionFlag(command, "mode");
   const key = { platform, model: command.flags["model"] ?? null, mode };
-  const store = quotaStore(sessionFlag(command, "session-dir"), repo);
+  const session = sessionFlag(command, "session-dir");
 
   try {
-    reprobeCli(store, key, Date.now());
+    if (sessionOwnershipFault(session, repo, readManifest(session))) {
+      throw new ToolError("usage", "Quota session ownership mismatch");
+    }
+
+    reprobeCli(quotaStore(session), key, Date.now());
   } catch (error) {
     throw reprobeUsage(error);
   }

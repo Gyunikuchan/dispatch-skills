@@ -5,8 +5,9 @@ import path from "node:path";
 
 import { readConfig } from "./config.ts";
 import type { ReadFile } from "./config.ts";
-import { isRecord } from "./json.ts";
-import type { JsonValue } from "./json.ts";
+import { emptyParts, PART_KEYS } from "./cost.ts";
+import type { AppliedRateBasis, Cost, CostParts, CostReason } from "./cost.ts";
+import { isIsoDate, isRecord } from "./json.ts";
 import { readTextIfPresent } from "./node-fs-ext.ts";
 import { BAND_EDGES, OTHER_KEY, promptOf } from "./usage/bands.ts";
 import { addCounters, BANDS, splitUsageKey } from "./usage/rows.ts";
@@ -149,46 +150,6 @@ interface PriceEntry {
   periods?: Period[];
 }
 
-type CostReason =
-  | "unpriced model"
-  | "no usage"
-  | "tier unknown"
-  | "cache TTL unknown";
-
-interface AppliedRateBasis {
-  origin: "shipped" | "override";
-  match: "qualified" | "wildcard" | "generic";
-  effectiveDay: string | null;
-  periodFrom: string | null;
-}
-
-const PART_KEYS = ["input", "cacheWrite", "cacheRead", "output"] as const;
-
-/** A cost split by token class; the four sum to the cost's `low` and `high`. */
-export type CostParts = Record<(typeof PART_KEYS)[number], CostRange>;
-
-const emptyParts = (): CostParts => ({
-  input: { low: 0, high: 0 },
-  cacheWrite: { low: 0, high: 0 },
-  cacheRead: { low: 0, high: 0 },
-  output: { low: 0, high: 0 },
-});
-
-/** USD; `low` equals `high` unless a tier or cache TTL is unknown. */
-export interface CostRange {
-  low: number;
-  high: number;
-}
-
-export interface PricedCost extends CostRange {
-  priced: true;
-  reasons: Set<CostReason>;
-  rateBasis?: AppliedRateBasis;
-  parts?: CostParts;
-}
-
-export type Cost = PricedCost | { priced: false; reasons: Set<CostReason> };
-
 interface MatchedRate {
   entry: PriceEntry;
   origin: AppliedRateBasis["origin"];
@@ -244,16 +205,6 @@ const rateKeys = (r: unknown) =>
   Object.keys(isRecord(r) ? r : {})
     .toSorted()
     .join(",");
-
-export const isIsoDate = (v: JsonValue | undefined): v is string => {
-  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(v)) {
-    return false;
-  }
-
-  const d = new Date(`${v}T00:00:00Z`);
-
-  return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(v);
-};
 
 const tiersProblem = (
   tiers: unknown,
@@ -705,82 +656,4 @@ export const priceRebuilds = (
         reasons: new Set([...write.reasons, ...hit.reasons]),
       }
     : unpriced();
-};
-
-// SECTION: Rendering helpers
-
-/** The parts of the priced costs; undefined when one of them has no parts. */
-const sumParts = (priced: readonly PricedCost[]): CostParts | undefined => {
-  const total = emptyParts();
-
-  for (const { parts } of priced) {
-    if (!parts) {
-      return undefined;
-    }
-
-    for (const key of PART_KEYS) {
-      total[key].low += parts[key].low;
-      total[key].high += parts[key].high;
-    }
-  }
-
-  return total;
-};
-
-/** The sum of the priced costs, with the reasons of all; unpriced when none is priced. */
-export const sumCost = (costs: readonly Cost[]): Cost => {
-  const priced = costs.filter((c) => c.priced);
-  const reasons = new Set(costs.flatMap((c) => [...c.reasons]));
-
-  if (priced.length === 0) {
-    return { priced: false, reasons };
-  }
-
-  const parts = sumParts(priced);
-
-  return {
-    low: priced.reduce((total, c) => total + c.low, 0),
-    high: priced.reduce((total, c) => total + c.high, 0),
-    priced: true,
-    reasons,
-    ...(parts && { parts }),
-  };
-};
-
-/** The sum when there is at least one cost and every cost is priced. */
-export const sumCostIfAll = (
-  costs: readonly (Cost | undefined)[]
-): PricedCost | undefined => {
-  const priced = costs.flatMap((c) => (c?.priced === true ? [c] : []));
-
-  if (priced.length === 0 || priced.length < costs.length) {
-    return undefined;
-  }
-
-  const total = sumCost(priced);
-
-  return total.priced ? total : undefined;
-};
-
-const usd = (v: number) => {
-  if (v === 0) {
-    return "$0";
-  }
-
-  if (v < 0.01) {
-    return "$<0.01";
-  }
-
-  return `$${v.toFixed(2)}`;
-};
-
-/** The range of a cost for ranking and totals, where an unpriced one counts 0. */
-export const costRangeOf = (cost: Cost): CostRange =>
-  cost.priced ? { low: cost.low, high: cost.high } : { low: 0, high: 0 };
-
-/** `~$value`, or `~$low–$high` for a range. */
-export const formatCost = (cost: CostRange) => {
-  const [low, high] = [usd(cost.low), usd(cost.high)];
-
-  return low === high ? `~${low}` : `~${low}–${high}`;
 };

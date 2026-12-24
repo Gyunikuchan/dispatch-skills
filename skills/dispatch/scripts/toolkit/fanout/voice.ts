@@ -8,7 +8,7 @@ import {
 import type { FailureClass } from "../../lib/failure-class.ts";
 import { errorMessage } from "../../lib/fs-ext.ts";
 import { isPlatformId } from "../../lib/platform-registry.ts";
-import { validSessionId } from "../../lib/session.ts";
+import { validSessionId } from "../../lib/session-id.ts";
 import { SPECS } from "../../platforms/index.ts";
 import { CONTINUE_PROMPT } from "../../platforms/runner.ts";
 import type { RunOutcome, ModeId, Invocation } from "../../platforms/types.ts";

@@ -32,16 +32,12 @@ import {
 } from "./session-db.ts";
 import type { DocStore } from "./session-db.ts";
 import { STATE_DIR } from "./session-paths.ts";
-import { readManifest, sessionOwnershipFault } from "./session.ts";
 
-const QUOTA_SCOPE = "EQUOTA_SCOPE";
+const QUOTA_KEY = "EQUOTA_KEY";
 
-const quotaScopeError = (message: string) =>
-  Object.assign(new Error(message), { code: QUOTA_SCOPE });
-
-/** The caller named a quota store it may not use: a foreign session or an invalid key. */
-export const isQuotaScopeError = (error: unknown): error is Error =>
-  error instanceof Error && nodeErrorCode(error) === QUOTA_SCOPE;
+/** The caller named a key that no quota row can have. */
+export const isQuotaKeyError = (error: unknown): error is Error =>
+  error instanceof Error && nodeErrorCode(error) === QUOTA_KEY;
 
 /** Docs keys keep the session-relative name each record had as a file. */
 const QUOTA_ROOT = `${STATE_DIR}/quota/`;
@@ -59,7 +55,7 @@ const baseOf = (root: string, ...parts: readonly (string | null)[]) => {
     parts.some((part) => part !== null && !isNonBlank(part)) ||
     Buffer.byteLength(tuple) > KEY_LIMIT
   ) {
-    throw quotaScopeError("Invalid quota key");
+    throw Object.assign(new Error("Invalid quota key"), { code: QUOTA_KEY });
   }
 
   return `${root}${sha256(tuple)}`;
@@ -116,8 +112,8 @@ const sequenceGroups = (db: DatabaseSync, store: DocStore, prefix: string) => {
 };
 
 /** The rows of one key's sequence store, newest first. */
-const keyRows = (session: string, store: DocStore, base: string) =>
-  readDb(session, (db) => sequenceGroups(db, store, `${base}/`).get("") ?? []);
+const keyRows = (db: DatabaseSync, store: DocStore, base: string) =>
+  sequenceGroups(db, store, `${base}/`).get("") ?? [];
 
 /** `null` stands for a malformed row, so a reader can tell a gap from a short history. */
 const wellFormed = <T>(
@@ -128,48 +124,26 @@ const wellFormed = <T>(
     withinLimit(body) && is(body, seq) ? body : null
   );
 
-// NOTE: a `putDocOnce` hit takes the next seq, so concurrent writers never overwrite or share a seq.
-const claimSeq = <T extends object>(
+/** Stores `record` at the seq after the highest stored one; the write transaction covers the read, so concurrent writers never share a seq. */
+const appendRow = <T extends { seq: number }>(
   session: string,
   store: DocStore,
   base: string,
   record: (seq: number) => T
-): T => {
-  for (let seq = (keyRows(session, store, base)[0]?.seq ?? 0) + 1; ; seq += 1) {
-    const row = record(seq);
+): T =>
+  writeDb(session, (tx) => {
+    const row = record((keyRows(tx, store, base)[0]?.seq ?? 0) + 1);
 
-    if (
-      writeDb(
-        session,
-        (tx) => putDocOnce(tx, store, `${base}/${seq}.json`, row).inserted
-      )
-    ) {
-      return row;
-    }
-  }
-};
+    putDoc(tx, store, `${base}/${row.seq}.json`, row);
+
+    return row;
+  });
 
 // SECTION: Handle
 
-/** The quota and breaker rows of one session. Every call throws on a store fault or a session of another repository. */
-export const quotaStore = (sessionDir: string, repositoryRoot: string) => {
+/** The quota and breaker rows of one session. Every call throws on a store fault. */
+export const quotaStore = (sessionDir: string) => {
   const session = path.resolve(sessionDir);
-  let owned = false;
-
-  // Runs before any database opens, because a nested open on a real file waits on its own lock.
-  const ownedSession = () => {
-    if (
-      !owned &&
-      sessionOwnershipFault(session, repositoryRoot, readManifest(session)) !==
-        undefined
-    ) {
-      throw quotaScopeError("Quota session ownership mismatch");
-    }
-
-    owned = true;
-
-    return session;
-  };
 
   return {
     /** The key's generation marker; the first reader claims a fresh one and every racer adopts the stored winner. */
@@ -177,9 +151,9 @@ export const quotaStore = (sessionDir: string, repositoryRoot: string) => {
       const markerKey = `${quotaBase(key)}/generation.json`;
 
       const value =
-        readDb(ownedSession(), (db) => getDoc(db, "quota", markerKey)) ??
+        readDb(session, (db) => getDoc(db, "quota", markerKey)) ??
         writeDb(
-          ownedSession(),
+          session,
           (tx) => putDocOnce(tx, "quota", markerKey, freshGeneration(key)).body
         );
 
@@ -195,7 +169,7 @@ export const quotaStore = (sessionDir: string, repositoryRoot: string) => {
       const markerKey = `${quotaBase(key)}/generation.json`;
       const generation = freshGeneration(key);
 
-      writeDb(ownedSession(), (tx) => {
+      writeDb(session, (tx) => {
         putDoc(tx, "quota", markerKey, generation);
       });
 
@@ -205,7 +179,7 @@ export const quotaStore = (sessionDir: string, repositoryRoot: string) => {
     observations: (marker: QuotaGeneration, buckets: readonly number[]) => {
       const base = quotaBase(marker.key);
 
-      return readDb(ownedSession(), (db) =>
+      return readDb(session, (db) =>
         buckets.flatMap((bucket): QuotaObservation[] => {
           const value = getDoc(
             db,
@@ -228,7 +202,7 @@ export const quotaStore = (sessionDir: string, repositoryRoot: string) => {
       const docKey = `${quotaBase(marker.key)}/${marker.generation}.${bucket}.json`;
 
       return writeDb(
-        ownedSession(),
+        session,
         (tx) => putDocOnce(tx, "quota", docKey, row).inserted
       );
     },
@@ -236,10 +210,12 @@ export const quotaStore = (sessionDir: string, repositoryRoot: string) => {
     /** One key's empty-output rows, newest first. */
     emptyOutputs: (key: EmptyOutputKey) =>
       wellFormed(
-        keyRows(
-          ownedSession(),
-          "empty_output",
-          baseOf(EMPTY_OUTPUT_ROOT, key.platform, key.model)
+        readDb(session, (db) =>
+          keyRows(
+            db,
+            "empty_output",
+            baseOf(EMPTY_OUTPUT_ROOT, key.platform, key.model)
+          )
         ),
         (body, seq) => isEmptyOutputRecord(body, key, seq)
       ),
@@ -249,8 +225,8 @@ export const quotaStore = (sessionDir: string, repositoryRoot: string) => {
       kind: EmptyOutputRecord["kind"],
       observedAt: number
     ) =>
-      claimSeq(
-        ownedSession(),
+      appendRow(
+        session,
         "empty_output",
         baseOf(EMPTY_OUTPUT_ROOT, platform, model),
         (seq): EmptyOutputRecord => ({
@@ -266,17 +242,15 @@ export const quotaStore = (sessionDir: string, repositoryRoot: string) => {
     /** One slot's dead-CLI rows, newest first. */
     deadClis: (key: DeadCliKey) =>
       wellFormed(
-        keyRows(
-          ownedSession(),
-          "dead_cli",
-          baseOf(DEAD_CLI_ROOT, key.platform, key.slot)
+        readDb(session, (db) =>
+          keyRows(db, "dead_cli", baseOf(DEAD_CLI_ROOT, key.platform, key.slot))
         ),
         isDeadCliRecord
       ),
 
     /** The newest dead-CLI row of every slot that has a well-formed one. */
     latestDeadClis: () =>
-      readDb(ownedSession(), (db) =>
+      readDb(session, (db) =>
         [...sequenceGroups(db, "dead_cli", DEAD_CLI_ROOT).values()].flatMap(
           (rows) =>
             wellFormed(rows.slice(0, 1), isDeadCliRecord).filter(
@@ -290,8 +264,8 @@ export const quotaStore = (sessionDir: string, repositoryRoot: string) => {
       entry: DeadCliEntry,
       observedAt: number
     ) =>
-      claimSeq(
-        ownedSession(),
+      appendRow(
+        session,
         "dead_cli",
         baseOf(DEAD_CLI_ROOT, platform, slot),
         (seq): DeadCliRecord => ({

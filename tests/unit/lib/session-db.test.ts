@@ -8,7 +8,6 @@ import type { TestContext } from "node:test";
 
 import { parseJson } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
-  closeSessionDb,
   createSessionDb,
   fileSessionDbFactory,
   getDoc,
@@ -16,7 +15,6 @@ import {
   isBusy,
   ledgerRecords,
   listDocs,
-  openSessionDb,
   peekSessionDb,
   putDoc,
   putDocOnce,
@@ -309,10 +307,6 @@ describe("session database on the in-memory factory", () => {
       reset();
 
       assert.deepEqual(
-        toolError(() => openSessionDb(session)),
-        refusal
-      );
-      assert.deepEqual(
         toolError(() => readDb(session, () => 1)),
         refusal
       );
@@ -320,23 +314,9 @@ describe("session database on the in-memory factory", () => {
         toolError(() => writeDb(session, () => 1)),
         refusal
       );
-      assert.deepEqual(counts, { opens: 3, closes: 3 });
+      assert.deepEqual(counts, { opens: 2, closes: 2 });
     });
   }
-
-  test("a direct openSessionDb handle stays open until closeSessionDb closes it once", (t) => {
-    const { session, counts, reset } = memorySession(t);
-
-    createSessionDb(session, { manifest });
-    reset();
-
-    const db = openSessionDb(session);
-
-    assert.deepEqual(counts, { opens: 1, closes: 0 });
-    assert.deepEqual(rows(db, "SELECT id FROM manifest"), [{ id: 1 }]);
-    closeSessionDb(db);
-    assert.deepEqual(counts, { opens: 1, closes: 1 });
-  });
 
   test("peekSessionDb reads the version and manifest of a current and an older database without refusing and closes each handle", (t) => {
     const { session, counts, handles, reset } = memorySession(t);
@@ -502,7 +482,7 @@ describe("session database file", () => {
       { exit: 2, reason: "state-unreadable" }
     );
     assert.deepEqual(
-      toolError(() => openSessionDb(session)),
+      toolError(() => readDb(session, () => 1)),
       { exit: 2, reason: "state-unreadable" }
     );
     assert.deepEqual(counts, { opens: 0, closes: 0 });

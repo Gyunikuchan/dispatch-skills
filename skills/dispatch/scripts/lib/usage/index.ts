@@ -3,9 +3,8 @@ import zlib from "node:zlib";
 
 import { nodeErrorCode } from "../fs-ext.ts";
 import { hasText } from "../json.ts";
-import { sessionEnv } from "../platform-registry.ts";
 import type { PlatformId } from "../platform-registry.ts";
-import { validSessionId } from "../session.ts";
+import { rawHostSessionId, validSessionId } from "../session-id.ts";
 import { getSqlite } from "../sqlite.ts";
 import { readSessionTree } from "./adapters.ts";
 import {
@@ -563,8 +562,7 @@ export const readHostRaw = (
     return { rows: [], unavailable: "no adapter" };
   }
 
-  const sessionId =
-    namedSession ?? sessionEnv(platform).map(input.env).find(Boolean);
+  const sessionId = namedSession ?? rawHostSessionId(platform, input.env);
 
   if (!hasText(sessionId)) {
     return { rows: [], unavailable: "no host id" };

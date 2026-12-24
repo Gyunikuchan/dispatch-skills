@@ -2,7 +2,7 @@ import path from "node:path";
 
 import { hasText, isCount } from "../json.ts";
 import { responseBasis } from "../platform-registry.ts";
-import { validSessionId } from "../session.ts";
+import { validSessionId } from "../session-id.ts";
 import {
   note,
   readErrorReason,

@@ -4,6 +4,10 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 
 import {
+  formatCost,
+  costRangeOf,
+} from "../skills/dispatch/scripts/lib/cost.ts";
+import {
   errorMessage,
   nodeErrorCode,
   stripBom,
@@ -15,20 +19,14 @@ import {
   isPlatformId,
   sessionEnv,
 } from "../skills/dispatch/scripts/lib/platform-registry.ts";
-import {
-  formatCost,
-  resolvePricing,
-  costRangeOf,
-} from "../skills/dispatch/scripts/lib/pricing.ts";
+import { resolvePricing } from "../skills/dispatch/scripts/lib/pricing.ts";
 import type { Pricer } from "../skills/dispatch/scripts/lib/pricing.ts";
+import { validSessionId } from "../skills/dispatch/scripts/lib/session-id.ts";
 import {
   statePath,
   stateRel,
 } from "../skills/dispatch/scripts/lib/session-paths.ts";
-import {
-  readManifest,
-  validSessionId,
-} from "../skills/dispatch/scripts/lib/session.ts";
+import { readManifest } from "../skills/dispatch/scripts/lib/session.ts";
 import { ToolError } from "../skills/dispatch/scripts/lib/tool-error.ts";
 import { USAGE_ADAPTERS } from "../skills/dispatch/scripts/lib/usage/adapters.ts";
 import { findClaudeTranscript } from "../skills/dispatch/scripts/lib/usage/claude.ts";

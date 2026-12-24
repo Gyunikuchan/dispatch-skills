@@ -1,5 +1,5 @@
+import type { Cost, CostRange } from "../../lib/cost.ts";
 import { hasText } from "../../lib/json.ts";
-import type { Cost, CostRange } from "../../lib/pricing.ts";
 import type { ResponseCoverage } from "../../lib/usage/rows.ts";
 import type {
   CostValue,

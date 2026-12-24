@@ -8,22 +8,22 @@ import type { TestContext } from "node:test";
 
 import {
   createSessionDb,
+  readDb,
   SESSION_DB_VERSION,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import {
   canonicalRepositoryRoot,
-  createSession,
   findRepoRoot,
   folderName,
   FOLDER_NAME,
-  hostSessionId,
   initSession,
   isManifestError,
   readManifest,
   reactivateSession,
   recordHost,
   scanSession,
+  SESSION_ROOT,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
 import type { Manifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
@@ -78,6 +78,16 @@ const manifestFor = (name: string, sessionId: string): Manifest => ({
   sessionTitle: "demo",
   createdAt: now.toISOString(),
 });
+
+/** A folder under `root` whose session database holds the manifest of `sessionId`. */
+const sessionFolder = (root: string, name: string, sessionId: string) => {
+  const dir = path.join(root, name);
+
+  fs.mkdirSync(dir, { recursive: true });
+  createSessionDb(dir, { manifest: { ...manifestFor(name, sessionId) } });
+
+  return dir;
+};
 
 const refusalOf = (action: () => unknown) => {
   try {
@@ -207,7 +217,6 @@ test("held claim waits for the winner and reuses its folder", (t) => {
       sessionId: "c2",
       sessionTitle: "demo",
       now,
-      waitMs: 50,
     }).path,
     fs.realpathSync(winner)
   );
@@ -215,7 +224,7 @@ test("held claim waits for the winner and reuses its folder", (t) => {
   let elapsed = 0;
   t.mock.method(Date, "now", () => elapsed);
   t.mock.method(Atomics, "wait", () => {
-    elapsed += 10;
+    elapsed += 1000;
 
     return "timed-out";
   });
@@ -226,7 +235,6 @@ test("held claim waits for the winner and reuses its folder", (t) => {
         sessionId: "c2",
         sessionTitle: "demo",
         now,
-        waitMs: 30,
       }),
     /still claimed/u
   );
@@ -292,30 +300,31 @@ test("two sessions with one objective in one minute land in distinct folders", (
 });
 
 test("a failed database creation removes the reserved folder", (t) => {
-  const root = memoryRoot(t);
-  const sessions = path.join(root, "sessions");
-  fs.mkdirSync(sessions, { recursive: true });
+  const { root } = repo(t);
+  const sessions = path.join(root, SESSION_ROOT);
 
-  const name = "20260929T1754Z-demo";
+  const options = {
+    repositoryRoot: root,
+    sessionId: "s1",
+    sessionTitle: "demo",
+    now,
+  };
 
   const refusal = refusalOf(() =>
     // The duplicate seq violates the ledger primary key after the folder is reserved.
-    createSession(sessions, name, (folder) => manifestFor(folder, "s1"), [
-      seed(1),
-      seed(1),
-    ])
+    initSession({ ...options, records: [seed(1), seed(1)] })
   );
 
   assert.ok(refusal instanceof ToolError);
   assert.equal(refusal.reason, "state-unreadable");
-  assert.equal(fs.existsSync(path.join(sessions, name)), false);
+  // The claim is released too, or the retry would wait for it.
+  assert.deepEqual(fs.readdirSync(sessions), []);
 
-  const retry = createSession(sessions, name, (folder) =>
-    manifestFor(folder, "s1")
-  );
+  const retry = initSession({ ...options, records: [seed(1)] });
 
-  assert.equal(retry, path.join(sessions, name));
-  assert.equal(readManifest(retry).folderName, name);
+  assert.equal(retry.reused, false);
+  assert.equal(path.basename(retry.path), "20260929T1754Z-demo");
+  assert.equal(readManifest(retry.path).folderName, "20260929T1754Z-demo");
 });
 
 // SECTION: Gate and scan
@@ -365,8 +374,7 @@ test("a folder with a legacy file and no database refuses legacy-session and a f
 
 test("a manifest row whose body is not JSON keeps the manifest error", (t) => {
   const root = memoryRoot(t);
-  const name = "20260929T1754Z-demo";
-  const dir = createSession(root, name, (folder) => manifestFor(folder, "s1"));
+  const dir = sessionFolder(root, "20260929T1754Z-demo", "s1");
 
   writeDb(dir, (tx) => {
     tx.prepare("UPDATE manifest SET body = ? WHERE id = 1").run("{not json");
@@ -382,24 +390,32 @@ test("a manifest row whose body is not JSON keeps the manifest error", (t) => {
 
 test("scanSession classifies current, legacy and unreadable folders", (t) => {
   const root = memoryRoot(t);
-  const name = "20260929T1754Z-demo";
-
-  const current = createSession(root, name, (folder) =>
-    manifestFor(folder, "s1")
-  );
+  const current = sessionFolder(root, "20260929T1754Z-demo", "s1");
 
   const scanned = scanSession(current);
 
   assert.equal(scanned.kind, "current");
   assert.equal(scanned.kind === "current" && scanned.manifest.sessionId, "s1");
 
-  // A database older than the version asked for is legacy and keeps its manifest; a newer one is unreadable.
-  const older = scanSession(current, SESSION_DB_VERSION + 1);
+  // A database of an older version is legacy and keeps its manifest; a newer one is unreadable.
+  const versioned = (name: string, version: number) => {
+    const dir = sessionFolder(root, name, "s1");
+
+    readDb(dir, (db) => {
+      db.exec(`PRAGMA user_version = ${version}`);
+    });
+
+    return scanSession(dir);
+  };
+
+  const older = versioned("20260929T1754Z-older", SESSION_DB_VERSION - 1);
 
   assert.equal(older.kind, "legacy");
   assert.equal(older.kind === "legacy" && older.manifest?.sessionId, "s1");
-  assert.equal(scanSession(current, SESSION_DB_VERSION).kind, "current");
-  assert.equal(scanSession(current, SESSION_DB_VERSION - 1).kind, "unreadable");
+  assert.equal(
+    versioned("20260929T1754Z-newer", SESSION_DB_VERSION + 1).kind,
+    "unreadable"
+  );
 
   const legacy = legacyFolder(root, { "manifest.json": legacyManifestText });
   const legacyScan = scanSession(legacy);
@@ -417,34 +433,6 @@ test("scanSession classifies current, legacy and unreadable folders", (t) => {
 });
 
 // SECTION: Host
-
-const envOf = (values: Record<string, string>) => (name: string) =>
-  values[name];
-
-test("the host session id comes from that host's own variables, and an unsafe or absent id gives none", () => {
-  const nested = envOf({
-    CODEX_THREAD_ID: "codex-1",
-    CLAUDE_CODE_SESSION_ID: "claude-1",
-  });
-
-  assert.equal(hostSessionId("claude", nested), "claude-1");
-  assert.equal(hostSessionId("codex", nested), "codex-1");
-  assert.equal(hostSessionId("opencode", nested), undefined);
-  assert.equal(
-    hostSessionId("claude", envOf({ CLAUDE_CODE_SESSION_ID: "../bad" })),
-    undefined
-  );
-  assert.equal(
-    hostSessionId(
-      "copilot",
-      envOf({
-        COPILOT_CLI_SESSION_ID: "cli",
-        COPILOT_AGENT_SESSION_ID: "agent",
-      })
-    ),
-    "agent"
-  );
-});
 
 const sessionDir = (t: TestContext) => {
   const { root } = repo(t);

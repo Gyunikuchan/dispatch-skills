@@ -7,9 +7,8 @@ import { test } from "node:test";
 import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
 import { main as entryMain } from "../../../skills/dispatch/scripts/dispatch.ts";
 import {
-  closeSessionDb,
   createSessionDb,
-  openSessionDb,
+  readDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import {
   readManifest,
@@ -88,16 +87,15 @@ const legacyRepo = () => {
 
   const outdated = new Map<string, DatabaseSync>();
 
-  // The in-memory factory keeps a handle usable after `closeSessionDb`, so the dump can compare it before and after a refusal.
+  // The in-memory factory keeps a handle usable after its connection closes, so the dump can compare it before and after a refusal.
   const legacyDatabase = (name: string) => {
     const dir = path.join(sessions, name);
     fs.mkdirSync(dir, { recursive: true });
     createSessionDb(dir, { manifest: legacyManifest(name) });
 
-    const db = openSessionDb(dir);
+    const db = readDb(dir, (handle) => handle);
 
     db.exec("PRAGMA user_version = 1");
-    closeSessionDb(db);
     outdated.set(name, db);
 
     return dir;

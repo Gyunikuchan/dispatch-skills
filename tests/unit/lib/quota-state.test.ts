@@ -81,7 +81,7 @@ const setup = () => {
 
   const sessionDir = createSession(repo);
 
-  const store = quotaStore(sessionDir, repo);
+  const store = quotaStore(sessionDir);
 
   /** Whether a new wave at `clock` skips `target`. */
   const cooling = (target: QuotaKey = key, clock = now) =>
@@ -102,7 +102,6 @@ const setup = () => {
 
   return {
     root,
-    repo,
     sessionDir,
     store,
     memory,
@@ -166,6 +165,21 @@ const refuseWrites = (f: Fixture) => {
   };
 };
 
+/** Runs `work` once, right before the next write transaction begins, as another process may do then. */
+const beforeNextWrite = (f: Fixture, work: () => void) => {
+  const raw = f.memory.factory.open(f.sessionDir, "existing");
+  const exec = raw.exec.bind(raw);
+
+  raw.exec = (sql: string) => {
+    if (sql === "BEGIN IMMEDIATE") {
+      raw.exec = exec;
+      work();
+    }
+
+    exec(sql);
+  };
+};
+
 const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
 
 /** Makes the first claim of `docKey` meet `body`, as if another process had inserted it between the claimer's read and its insert; a claim that then finds the row keeps it. */
@@ -184,7 +198,7 @@ const competeFor = (
 
 // SECTION: session access
 
-test("a legacy session without session.db refuses quota access as legacy-session and skips no launch", () => {
+test("a legacy session without session.db refuses quota access and skips no launch", () => {
   const f = setup();
 
   try {
@@ -192,11 +206,11 @@ test("a legacy session without session.db refuses quota access as legacy-session
     fs.mkdirSync(legacy, { recursive: true });
     fs.writeFileSync(path.join(legacy, "manifest.json"), "{}");
 
-    const store = quotaStore(legacy, f.repo);
+    const store = quotaStore(legacy);
 
     assert.throws(() => store.generation(key), {
-      reason: "legacy-session",
-      exit: 4,
+      reason: "state-unreadable",
+      exit: 2,
     });
     assert.equal(cliHealth(store).quotaCooling(key, now), false);
   } finally {
@@ -205,35 +219,7 @@ test("a legacy session without session.db refuses quota access as legacy-session
 });
 
 test(
-  "a foreign repository root refuses every quota access and writes no row",
-  withFixture((f) => {
-    const otherRepo = path.join(f.root, "other-repo");
-    const foreign = quotaStore(f.sessionDir, otherRepo);
-
-    fs.mkdirSync(otherRepo);
-
-    for (const refused of [
-      () => foreign.generation(key),
-      () => foreign.renewGeneration(key),
-      () => foreign.appendEmptyOutput(emptyKey, "empty-output-reset", now),
-      () =>
-        foreign.appendDeadCli(
-          { platform: "codex", slot: "codex[0]" },
-          deadFailure,
-          now
-        ),
-    ]) {
-      assert.throws(refused, /Quota session ownership mismatch/u);
-    }
-
-    for (const store of ["quota", "empty_output", "dead_cli"] as const) {
-      assert.deepEqual(f.docs(store), [], store);
-    }
-  })
-);
-
-test(
-  "an invalid key raises the quota scope error and writes no row",
+  "an invalid key raises the quota key error and writes no row",
   withFixture((f) => {
     const blankTarget = { ...key, platform: " " };
     const longModel = { ...key, model: "m".repeat(2048) };
@@ -241,7 +227,7 @@ test(
     for (const target of [blankTarget, longModel]) {
       assert.throws(() => f.store.renewGeneration(target), {
         message: /Invalid quota key/u,
-        code: "EQUOTA_SCOPE",
+        code: "EQUOTA_KEY",
       });
       assert.equal(f.cooling(target), false);
     }
@@ -520,7 +506,7 @@ test(
 );
 
 test(
-  "a row inserted at the next seq between the read and the claim stays unchanged and the record lands one seq later",
+  "a row that another process commits just before the append keeps its seq and the record takes the next one",
   withFixture((f) => {
     const base = emptyOutputBase(emptyKey);
 
@@ -535,7 +521,9 @@ test(
       observedAt: now + 7,
     };
 
-    competeFor(f, "empty_output", `${base}/2.json`, competitor);
+    beforeNextWrite(f, () => {
+      f.put("empty_output", `${base}/2.json`, competitor);
+    });
 
     assert.equal(emptyOutput(f).seq, 3);
     assert.deepEqual(

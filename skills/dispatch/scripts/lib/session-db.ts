@@ -98,10 +98,6 @@ export const setSessionDbFactory = (next: SessionDbFactory | null) => {
 
 export const sessionDbExists = (session: string) => factory.exists(session);
 
-export const closeSessionDb = (db: DatabaseSync) => {
-  factory.close(db);
-};
-
 // SECTION: error mapping
 
 /** Whether `error` is SQLite's busy refusal; it reads the message only when the error carries no `errcode`. */
@@ -121,25 +117,22 @@ export const isBusy = (error: unknown) => {
 };
 
 /** The refusal for a version that this Dispatch cannot read, or null for the current version. */
-export const schemaRefusal = (
-  found: number,
-  current = SESSION_DB_VERSION
-): ToolError | null => {
-  if (found === current) {
+export const schemaRefusal = (found: number): ToolError | null => {
+  if (found === SESSION_DB_VERSION) {
     return null;
   }
 
-  if (found >= 1 && found < current) {
+  if (found >= 1 && found < SESSION_DB_VERSION) {
     return new ToolError(
       "legacy-session",
-      `Session database version ${found} is older than version ${current}; start a new session.`
+      `Session database version ${found} is older than version ${SESSION_DB_VERSION}; start a new session.`
     );
   }
 
   return unreadable(
     found === 0
       ? "Session database has no schema version; it was never initialised."
-      : `Session database version ${found} is newer than version ${current}; update Dispatch.`
+      : `Session database version ${found} is newer than version ${SESSION_DB_VERSION}; update Dispatch.`
   );
 };
 
@@ -262,9 +255,7 @@ const connect = (
     }
   });
 
-/** Opens an existing session database for the caller, who closes it with `closeSessionDb`; a refusal closes it first. */
-export const openSessionDb = (session: string) =>
-  connect(session, schemaRefusal).db;
+const openSessionDb = (session: string) => connect(session, schemaRefusal).db;
 
 /** Reads the schema version and, from version 1 on, the manifest body of any session database without a version refusal, so a caller can classify an older database; the handle closes before return. */
 export const peekSessionDb = (session: string) => {

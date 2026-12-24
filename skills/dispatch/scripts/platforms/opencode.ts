@@ -6,7 +6,7 @@
 import type { JsonObject } from "../lib/json.ts";
 import { hasText, isCount } from "../lib/json.ts";
 import { xdgDir } from "../lib/platform.ts";
-import { validSessionId } from "../lib/session.ts";
+import { validSessionId } from "../lib/session-id.ts";
 import { row, transcriptRows } from "../lib/usage/read.ts";
 import { addCounters } from "../lib/usage/rows.ts";
 import type { Counters } from "../lib/usage/rows.ts";

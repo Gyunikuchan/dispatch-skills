@@ -202,13 +202,7 @@ describe("session store across processes", () => {
       );
 
       const published = Promise.all(
-        publisherJobs.map(
-          async (job) =>
-            await mixed.publish(PUBLISHER, {
-              ...job,
-              repositoryRoot: f.root,
-            })
-        )
+        publisherJobs.map(async (job) => await mixed.publish(PUBLISHER, job))
       );
 
       const writing = Promise.all([appended, published]).finally(() => {

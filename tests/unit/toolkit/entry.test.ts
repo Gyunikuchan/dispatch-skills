@@ -53,7 +53,12 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { mainWith } from "../../helpers/main-with.ts";
-import { sessionFixture } from "../../helpers/session-world.ts";
+import {
+  createSession,
+  SESSION_FOLDER,
+  sessionFixture,
+  sessionManifest,
+} from "../../helpers/session-world.ts";
 import { copySkill } from "../../helpers/skill-copy.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import { listCaptures, patchManifest } from "./helpers/session.ts";
@@ -237,7 +242,7 @@ test("quota-reprobe resets the dead-CLI breaker", async () => {
   fs.mkdirSync(path.join(f.root, ".git"));
   const deps = { ...f.deps, cwd: () => f.root };
 
-  const store = quotaStore(f.session, f.root);
+  const store = quotaStore(f.session);
 
   const target = { platform: "codex", slot: "codex[0]" };
 
@@ -307,12 +312,44 @@ test("quota-reprobe refuses a folder without a session manifest as usage and wri
   }
 });
 
+test("quota-reprobe refuses a session of another repository or outside the session root as usage and keeps its rows", async () => {
+  const f = sessionFixture({ memory: true });
+  fs.mkdirSync(path.join(f.root, ".git"));
+  const deps = { ...f.deps, cwd: () => f.root };
+  const key = { platform: "codex", model: null, mode: "cli" };
+
+  try {
+    const foreign = createSession(path.join(f.root, "other-repo"));
+    const moved = path.join(f.root, "moved", SESSION_FOLDER);
+
+    fs.mkdirSync(moved, { recursive: true });
+    createSessionDb(moved, { manifest: sessionManifest(f.root) });
+
+    for (const session of [foreign, moved]) {
+      const health = () => cliHealth(quotaStore(session));
+
+      health().quotaFailed(key, 1);
+      f.lines.length = 0;
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      assert.equal(await entryMain(reprobeArgs(session), deps), 1);
+
+      const refused = f.output();
+
+      assert.equal(refused.reason, "usage");
+      assert.match(refused.summary, /Quota session ownership mismatch/u);
+      assert.equal(health().quotaCooling(key, 2), true);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("quota-reprobe closes only the empty-output breaker of its platform and model", async () => {
   const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"));
   const deps = { ...f.deps, cwd: () => f.root };
 
-  const store = quotaStore(f.session, f.root);
+  const store = quotaStore(f.session);
 
   const target = { platform: "codex", model: "m" };
   const nullModel = { platform: "codex", model: null };
@@ -336,7 +373,7 @@ test("quota-reprobe starts a new generation, so a stored quota failure stops ski
   fs.mkdirSync(path.join(f.root, ".git"));
   const deps = { ...f.deps, cwd: () => f.root };
 
-  const store = quotaStore(f.session, f.root);
+  const store = quotaStore(f.session);
 
   const key = { platform: "codex", model: null, mode: "cli" } as const;
   const at = 360_000_100;

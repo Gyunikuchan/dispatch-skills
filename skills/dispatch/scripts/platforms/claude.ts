@@ -3,7 +3,7 @@
 
 import { hasText, isCount, isRecord, parseJson } from "../lib/json.ts";
 import type { JsonObject, JsonValue } from "../lib/json.ts";
-import { validSessionId } from "../lib/session.ts";
+import { validSessionId } from "../lib/session-id.ts";
 import { boundModels } from "../lib/usage/bands.ts";
 import {
   CLAUDE_FIELDS,

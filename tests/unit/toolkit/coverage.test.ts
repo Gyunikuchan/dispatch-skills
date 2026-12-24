@@ -11,7 +11,6 @@ import {
   putDoc,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/session.ts";
 import {
   coverageState,
   liveCoverageSlots,
@@ -597,7 +596,7 @@ test("reran lists the open slots that already count a whole-target rerun", () =>
 });
 
 const breakerStore = (t: ReturnType<typeof tree>) => {
-  const store = quotaStore(t.session, canonicalRepositoryRoot(t.root));
+  const store = quotaStore(t.session);
 
   return {
     // The failed rounds that trip the breaker of `slot` for any round after them.

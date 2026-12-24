@@ -1,7 +1,5 @@
-import type {
-  CostRange,
-  Pricer,
-} from "../skills/dispatch/scripts/lib/pricing.ts";
+import type { CostRange } from "../skills/dispatch/scripts/lib/cost.ts";
+import type { Pricer } from "../skills/dispatch/scripts/lib/pricing.ts";
 import type { ResponseCoverage } from "../skills/dispatch/scripts/lib/usage/rows.ts";
 import type { CostCoverage } from "../skills/dispatch/scripts/toolkit/domain/cost-coverage.ts";
 import type { RunFacts } from "../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
