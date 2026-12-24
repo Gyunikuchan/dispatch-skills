@@ -10,6 +10,7 @@ import {
   splitSections,
   structuralLines,
 } from "./markdown-structure.ts";
+import type { ReviewKind } from "./types.ts";
 
 /** The trimmed text between one `<!-- slot:<name> -->` pair; a missing, unclosed or repeated pair throws, so a markup edit cannot silently change a render. */
 export const slotText = (markdown: string, name: string) => {
@@ -264,6 +265,8 @@ const SHARED_FAMILIES = [
   "usability",
 ] as const;
 
+export const TAGS_WITHOUT_FAMILY = ["standards", "adjacent"] as const;
+
 const FAMILY_LINE = /^- \*\*(?<family>[^*]+)\*\* —/u;
 
 export const familiesIn = (text: string) =>
@@ -303,6 +306,10 @@ export const REQUIRED_RULES_BY_CONSUMER = {
   ],
   explorer: [],
 } as const satisfies Record<QualityConsumer, readonly string[]>;
+
+export type ReviewTag =
+  | (typeof REQUIRED_RULES_BY_CONSUMER)[ReviewKind][number]
+  | (typeof TAGS_WITHOUT_FAMILY)[number];
 
 // NOTE: the audience tag of these sections' bullets is mandatory; other sections default to every reader.
 const TAGGED_SECTIONS = new Set(["shared", "spec", "testing"]);

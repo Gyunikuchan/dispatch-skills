@@ -287,6 +287,47 @@ export const findClaudeTranscript = (
     : { unavailable: failure ?? "host id file missing" };
 };
 
+/**
+ * The subagent transcripts of the host transcript at `file`, nested ones included.
+ * A folder that cannot be listed throws, unless `onUnlisted` takes it.
+ * @yields {{ file: string, id: string, folders: readonly string[] }} One transcript; `folders` leads to it from the subagent folder.
+ */
+export function* subagentFiles(
+  { file, sessionId }: { file: string; sessionId: string },
+  fs: Pick<HostUsageFs, "list">,
+  onUnlisted?: () => void
+): Generator<{ file: string; id: string; folders: readonly string[] }> {
+  const walk = function* walk(
+    dir: string,
+    folders: readonly string[]
+  ): ReturnType<typeof subagentFiles> {
+    let names: string[] = [];
+
+    try {
+      names = fs.list(dir);
+    } catch (error) {
+      if (!onUnlisted) {
+        throw error;
+      }
+
+      onUnlisted();
+    }
+
+    for (const name of names) {
+      const entry = path.join(dir, name);
+      const id = /^agent-(?<id>.*)\.jsonl$/u.exec(name)?.groups?.["id"];
+
+      if (id !== undefined) {
+        yield { file: entry, id, folders };
+      } else if (!name.endsWith(".jsonl")) {
+        yield* walk(entry, [...folders, name]);
+      }
+    }
+  };
+
+  yield* walk(path.join(path.dirname(file), sessionId, "subagents"), []);
+}
+
 const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
   const notes: HostNotes = {};
   const calls: ModelCall[] = [];
@@ -355,40 +396,26 @@ const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
     }
   };
 
-  const walkSubagents = (dir: string, depth: number) => {
-    let names: string[];
-
-    try {
-      names = fs.list(dir);
-    } catch {
-      note(notes, "subagent", "unreadable files");
-
-      return;
-    }
-
-    for (const name of names) {
-      if (readGap(notes, "subagent") === "stopped") {
-        break;
-      }
-
-      const entryPath = path.join(dir, name);
-      const id = /^agent-(?<id>.*)\.jsonl$/u.exec(name)?.groups?.["id"];
-
-      if (id !== undefined) {
-        readSubagent(entryPath, id, depth);
-      } else if (!name.endsWith(".jsonl")) {
-        walkSubagents(entryPath, name === "subagents" ? depth : depth + 1);
-      }
-    }
-  };
-
   read(found.file, "host", 0, query.sessionId);
 
   if (readGap(notes, "host") !== "stopped") {
-    walkSubagents(
-      path.join(path.dirname(found.file), query.sessionId, "subagents"),
-      1
+    const files = subagentFiles(
+      { file: found.file, sessionId: query.sessionId },
+      fs,
+      () => {
+        note(notes, "subagent", "unreadable files");
+      }
     );
+
+    for (const { file, id, folders } of files) {
+      const nested = folders.filter((name) => name !== "subagents");
+
+      readSubagent(file, id, 1 + nested.length);
+
+      if (readGap(notes, "subagent") === "stopped") {
+        break;
+      }
+    }
   }
 
   return result;

@@ -10,7 +10,7 @@ import {
   tagOf,
   UNRESOLVED_LOCUS,
 } from "./finding-identity.ts";
-import { REQUIRED_RULES_BY_CONSUMER } from "./prompt.ts";
+import { REQUIRED_RULES_BY_CONSUMER, TAGS_WITHOUT_FAMILY } from "./prompt.ts";
 import { sanitizeText } from "./sanitize.ts";
 import { IMPACTS, TRIGGERS, severityOf } from "./severity.ts";
 import { FINDING_ORIGINS } from "./types.ts";
@@ -22,8 +22,6 @@ const SECTION_LOCUS = /^§\s+\S.*$/u;
 
 const CODE_LOCUS =
   /^(?!\/)(?![A-Za-z]:)(?!.*(?:^|\/)\.\.(?:\/|$))[^:\\\r\n]+:L[1-9]\d*$/u;
-
-export const TAGS_WITHOUT_FAMILY = ["standards", "adjacent"] as const;
 
 const reviewTags = (kind: ReviewKind): ReadonlySet<string> =>
   new Set([...REQUIRED_RULES_BY_CONSUMER[kind], ...TAGS_WITHOUT_FAMILY]);

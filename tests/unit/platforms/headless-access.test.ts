@@ -15,8 +15,6 @@ import { tickingElapsed } from "./helpers/runner-harness.ts";
 
 const env = (os: OsEnv["os"], bubblewrap = false) => ({
   os,
-  arch: "x64",
-  wsl: false,
   bubblewrap,
   argvLimit: 100_000,
   home: "/h",
@@ -273,7 +271,6 @@ test("opencode bwrap binds cwd writable before a brief directory that stays read
 
 const okResult: ProcessResult = {
   exit: 0,
-  signal: null,
   stdout: '{"result":"ok","session_id":"s1"}',
   stdoutPath: "/r/log",
   stderrTail: "",

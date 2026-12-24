@@ -1098,12 +1098,7 @@ export const launchDelegate = async (
 
     return await runLaunches(run);
   } catch (error) {
-    // NOTE: the original error object is rethrown unchanged; it only gains the attempts so far for the slot row.
     record(call, undefined, { launched: false, outcome: "launch-failed" });
-
-    if (error !== null && typeof error === "object") {
-      Object.assign(error, { invocations: [...call.invocations] });
-    }
 
     throw error;
   }

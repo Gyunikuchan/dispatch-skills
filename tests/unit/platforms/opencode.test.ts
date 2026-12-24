@@ -42,8 +42,6 @@ const EMPTY_TOKENS: JsonObject = {
 
 const osEnv = {
   os: "darwin",
-  arch: "arm64",
-  wsl: false,
   bubblewrap: false,
   argvLimit: 100_000,
   home: "/h",
@@ -141,7 +139,6 @@ const ports = (results: ProcessResult[]) => {
 
 const result = (stdout: string, exit = 0, stderrTail = "") => ({
   exit,
-  signal: null,
   stdout,
   stdoutPath: "/log",
   stderrTail,

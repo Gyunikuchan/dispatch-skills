@@ -16,6 +16,7 @@ import {
   GUARDRAIL_HEADER,
 } from "../../../skills/dispatch/scripts/platforms/sensitive-paths.ts";
 import type {
+  Invocation,
   DelegateRequest,
   ProcessResult,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
@@ -621,22 +622,24 @@ test("stable spill: failed writes to both paths throw the stableBriefPath error 
     throw new Error(file === STABLE_BRIEF ? "stable boom" : "fallback boom");
   };
 
+  const outcomes: string[] = [];
+
   await assert.rejects(
     launchDelegate(
       claude,
-      { ...req, stableBriefPath: STABLE_BRIEF },
+      {
+        ...req,
+        stableBriefPath: STABLE_BRIEF,
+        onInvocation: (row) => {
+          outcomes.push(row.outcome);
+        },
+      },
       "cli",
       h.ports
     ),
-    (error: unknown) => {
-      assert.ok(error instanceof Error);
-      assert.equal(error.message, "stable boom");
-      assert.ok("invocations" in error);
-      assert.match(JSON.stringify(error.invocations), /launch-failed/u);
-
-      return true;
-    }
+    { message: "stable boom" }
   );
+  assert.deepEqual(outcomes, ["launch-failed"]);
   assert.equal(h.launches.length, 0);
 });
 
@@ -648,7 +651,7 @@ test("timeout on POSIX: SIGTERM to the group, SIGKILL after 1 s, partial output 
   assert.deepEqual(h.signals, ["-50:SIGTERM"]);
   h.clock.advance(1000);
   assert.deepEqual(h.signals, ["-50:SIGTERM", "-50:SIGKILL"]);
-  h.finish(ok({ exit: null, signal: "SIGKILL", stdout: "partial" }));
+  h.finish(ok({ exit: null, stdout: "partial" }));
   const done = await run;
   assert.equal(done.result?.timedOut, true);
   assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
@@ -887,21 +890,24 @@ test("launchDelegate records one invocation per launch attempt, including the ef
     throw new Error("spawn EACCES");
   };
 
-  const error = await launchDelegate(
-    claude,
-    { ...req, model: "sonnet" },
-    "cli",
-    throwingHarness.ports
-    // eslint-disable-next-line promise/prefer-catch -- explicit deferred rejection is the pattern under test.
-  ).then(
-    () => null,
-    (error_: unknown) => error_
-  );
+  const rows: Invocation[] = [];
 
-  assert.ok(
-    typeof error === "object" && error !== null && "invocations" in error
+  await assert.rejects(
+    launchDelegate(
+      claude,
+      {
+        ...req,
+        model: "sonnet",
+        onInvocation: (row) => {
+          rows.push(row);
+        },
+      },
+      "cli",
+      throwingHarness.ports
+    ),
+    { message: "spawn EACCES" }
   );
-  assert.deepEqual(error.invocations, [
+  assert.deepEqual(rows, [
     {
       platform: "claude",
       model: "sonnet",

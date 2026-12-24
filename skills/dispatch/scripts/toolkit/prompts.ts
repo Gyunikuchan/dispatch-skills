@@ -13,17 +13,14 @@ import {
   qualityBar,
   settledSection,
   showsDefectWhole,
+  TAGS_WITHOUT_FAMILY,
 } from "./domain/prompt.ts";
 import type {
   InterRound,
   SettledEntry,
   UserDecision,
 } from "./domain/prompt.ts";
-import {
-  requestAliases,
-  REVIEW_TAGS_BY_KIND,
-  TAGS_WITHOUT_FAMILY,
-} from "./domain/review-reply.ts";
+import { requestAliases, REVIEW_TAGS_BY_KIND } from "./domain/review-reply.ts";
 import type { ReviewKind } from "./domain/types.ts";
 import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";

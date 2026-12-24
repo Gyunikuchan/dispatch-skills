@@ -8,7 +8,7 @@ import {
   stripGeneratedMarkers,
   TOOL_ACTIONS,
 } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
-import { DELIVERY_REASONS } from "../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
+import { DELIVERY_REASONS } from "../../skills/dispatch/scripts/toolkit/domain/delivery-reasons.ts";
 import {
   CONCERN_SUBJECT,
   COVERAGE_ID,
@@ -126,9 +126,10 @@ test("the toolkit reference names every refusal code that a script raises, and t
   assert.deepEqual(
     [
       ...raised.filter(({ code }) => !namesCode(reference, code)),
-      ...[...delivery.map(({ code }) => code), ...DELIVERY_REASONS].filter(
-        (code) => !namesCode(help, code)
-      ),
+      ...[
+        ...delivery.map(({ code }) => code),
+        ...Object.keys(DELIVERY_REASONS),
+      ].filter((code) => !namesCode(help, code)),
     ],
     []
   );

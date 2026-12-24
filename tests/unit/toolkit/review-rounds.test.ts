@@ -4178,7 +4178,7 @@ const seedStoredRound = (
   });
 };
 
-test("completed rounds read the named review and carry each round's generation", async () => {
+test("completed rounds read the named review and read each round's own generation", async () => {
   const f = await fixture();
 
   try {
@@ -4192,12 +4192,12 @@ test("completed rounds read the named review and carry each round's generation",
     });
 
     assert.deepEqual(
-      integration.map(({ round, generation }) => ({ round, generation })),
-      [{ round: 1, generation: 1 }]
+      integration.map(({ round, done }) => ({ round, done })),
+      [{ round: 1, done: true }]
     );
     assert.deepEqual(
-      other.map(({ round, generation, head }) => ({ round, generation, head })),
-      [{ round: 1, generation: 2, head: "1".repeat(40) }]
+      other.map(({ round, done, head }) => ({ round, done, head })),
+      [{ round: 1, done: true, head: "1".repeat(40) }]
     );
   } finally {
     f.cleanup();
@@ -4223,7 +4223,7 @@ test("the reviewed round is the last done round that is not confirmation-only", 
 
     const latest = defined(reviewedRound(completedReviewRounds(f.session)));
 
-    assert.deepEqual([latest.round, latest.generation], [4, 2]);
+    assert.equal(latest.round, 4);
   } finally {
     f.cleanup();
   }

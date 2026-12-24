@@ -76,8 +76,8 @@ interface DesignBinding {
   increment: string;
 }
 
-const traceDefect = (message: string, line: number | null = null) =>
-  lint("design-traceability", line, message);
+const traceDefect = (message: string) =>
+  lint("design-traceability", null, message);
 
 const approvedTraceDefects = (
   plan: ParsedPlan,

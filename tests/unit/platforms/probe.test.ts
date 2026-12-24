@@ -17,8 +17,6 @@ import { scriptedProbeSpawn } from "./helpers/scripted-probe.ts";
 const makeOsEnv = (os: OsEnv["os"], bubblewrap = false) => ({
   os,
   bubblewrap,
-  arch: "x64",
-  wsl: false,
   argvLimit: 10_000,
   home: "/home/probe",
   path: [],

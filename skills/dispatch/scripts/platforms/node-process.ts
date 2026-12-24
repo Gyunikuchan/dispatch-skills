@@ -197,11 +197,7 @@ export const nodeProcess: ProcessPort = {
       let settled = false;
 
       // 'error' and 'close' can both fire; settle once.
-      const finish = (
-        exit: number | null,
-        signal: string | null,
-        extra = ""
-      ) => {
+      const finish = (exit: number | null, extra = "") => {
         if (settled) {
           return;
         }
@@ -216,7 +212,6 @@ export const nodeProcess: ProcessPort = {
         fs.closeSync(log);
         resolve({
           exit,
-          signal,
           stdout: Buffer.concat(chunks).toString("utf-8"),
           stdoutPath: io.logPath,
           stderrTail: (stderr + extra).slice(-STDERR_TAIL),
@@ -227,10 +222,10 @@ export const nodeProcess: ProcessPort = {
       };
 
       child.once("error", (error) => {
-        finish(null, null, `\n${error.message}`);
+        finish(null, `\n${error.message}`);
       });
-      child.once("close", (code, signal) => {
-        finish(code, signal);
+      child.once("close", (code) => {
+        finish(code);
       });
     });
 

@@ -995,7 +995,16 @@ describe("worktree cleanup on the Git model", () => {
             : options
         );
 
-      let restoreFailures = 0;
+      let waits = 0;
+
+      const wait = t.mock.method(Atomics, "wait", () => {
+        waits += 1;
+
+        return "timed-out";
+      });
+
+      let held = true;
+      let refused = false;
       const original = fs.renameSync;
 
       // The memory FS cannot rename a directory, so the mock moves it entry by entry.
@@ -1014,13 +1023,16 @@ describe("worktree cleanup on the Git model", () => {
 
           if (
             same(target, writer.dir) &&
-            source.startsWith(`.${path.basename(writer.dir)}.cleanup-`) &&
-            restoreFailures < 2
+            source.startsWith(`.${path.basename(writer.dir)}.cleanup-`)
           ) {
-            restoreFailures += 1;
-            throw Object.assign(new Error("simulated restore refusal"), {
-              code: "EPERM",
-            });
+            // Without a holder, each move back is refused once.
+            refused = held || !refused;
+
+            if (refused) {
+              throw Object.assign(new Error("simulated restore refusal"), {
+                code: "EPERM",
+              });
+            }
           }
 
           copy(from.toString(), target);
@@ -1031,7 +1043,7 @@ describe("worktree cleanup on the Git model", () => {
       try {
         const partial = await w.cleanup();
 
-        assert.equal(restoreFailures, 2);
+        assert.ok(waits > 0);
         assert.equal(partial.exit, 2, JSON.stringify(partial));
         assert.equal(partial.reason, "cleanup-incomplete");
 
@@ -1049,15 +1061,25 @@ describe("worktree cleanup on the Git model", () => {
         assert.ok(await w.isRegistered(writer.dir));
         assert.equal(await w.ref(abandonedRef("test", "T1", 1)), saved);
 
+        held = false;
+        refused = false;
+        waits = 0;
+
         const retry = await w.cleanup();
 
         assert.equal(retry.exit, 0, JSON.stringify(retry));
+        assert.equal(
+          waits,
+          2,
+          "the move from the recovery path and the move of the probe each ride out one refusal"
+        );
         assert.ok(!fs.existsSync(writer.dir));
         assert.ok(!fs.existsSync(recovery));
         assert.ok(!(await w.isRegistered(writer.dir)));
         assert.equal(await w.ref(abandonedRef("test", "T1", 1)), saved);
       } finally {
         rename.mock.restore();
+        wait.mock.restore();
       }
     } finally {
       w.f.cleanup();

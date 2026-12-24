@@ -2,6 +2,7 @@ import { ToolError } from "../lib/tool-error.ts";
 import { boundRejections } from "./confirmations.ts";
 import type { RejectionState } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
+import type { DeliveryReason } from "./domain/delivery-reasons.ts";
 import { INTEGRATION_REVIEW } from "./domain/ids.ts";
 import {
   findingRulings,
@@ -52,19 +53,6 @@ type DeliveryRoute =
   | "review-settled"
   | "fix-review-lite-pending"
   | "focus-required";
-
-export const DELIVERY_REASONS = [
-  "review-confirmation-required",
-  "review-required",
-  "coverage-required",
-  "checks-required",
-  "sync-review-required",
-  "fix-review-lite-required",
-  "verification-required",
-  "focus-required",
-] as const;
-
-type DeliveryReason = (typeof DELIVERY_REASONS)[number];
 
 export interface DeliveryBlock {
   reason: DeliveryReason;

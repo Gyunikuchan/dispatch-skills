@@ -410,7 +410,6 @@ interface RoundedFinding {
 export interface CompletedRound {
   round: number;
   head: string;
-  generation: number;
   startSeq: number;
   /** Whether a slot of the current generation finished; false for a confirmation round, which only re-asks rejections. */
   done: boolean;
@@ -523,7 +522,7 @@ const roundHeader = (
 };
 
 /**
- * Every round of one review (the integration review by default) that kept a findings file, oldest first, with its reviewed head, generation, start and findings.
+ * Every round of one review (the integration review by default) that kept a findings file, oldest first, with its reviewed head, start and findings.
  * A round without a findings file never finalized and is skipped. Strict reads refuse a stored file that cannot be trusted as `review-corrupt`;
  * lenient reads drop such a round (or finding) instead. An I/O error on a round file is rethrown in both modes.
  */
@@ -556,7 +555,6 @@ export const completedReviewRounds = (
         {
           round: number,
           head,
-          generation,
           startSeq,
           done: mode !== "confirmation" && hasDoneSlot(dir, generation, strict),
           findings: roundedFindings(findings, strict),

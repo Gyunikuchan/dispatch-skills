@@ -121,7 +121,7 @@ test("silent delegate times out idle after the idle window, before the overall d
   assert.deepEqual(h.signals, []);
   h.clock.advance(30_000);
   assert.deepEqual(h.signals, ["-50:SIGTERM"]);
-  h.finish(ok({ exit: null, signal: "SIGTERM", stdout: "partial" }));
+  h.finish(ok({ exit: null, stdout: "partial" }));
   const done = await run;
   assert.equal(done.result?.timedOut, true);
   assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
@@ -155,7 +155,6 @@ test("resume: stall resumes once after idle or empty-output with continue prompt
       h.finish(
         ok({
           exit: null,
-          signal: "SIGTERM",
           stdout: "SESS partial",
           timedOut: true,
           idleMs: IDLE_TIMEOUT_MS,
@@ -202,7 +201,6 @@ test("resume: stall resumes once after idle or empty-output with continue prompt
 const idleStall = () =>
   ok({
     exit: null,
-    signal: "SIGTERM",
     stdout: "partial",
     timedOut: true,
     idleMs: IDLE_TIMEOUT_MS,
@@ -522,7 +520,6 @@ test("resume: stall skips resume when unresumable", async () => {
       name: "overall-deadline timeout",
       result: ok({
         exit: null,
-        signal: "SIGTERM",
         stdout: "partial",
         timedOut: true,
       }),
@@ -871,7 +868,6 @@ test("resume: stall: copilot preset flag on fresh launch only", async () => {
   h.finish(
     ok({
       exit: null,
-      signal: "SIGTERM",
       stdout: "partial output",
       timedOut: true,
       idleMs: IDLE_TIMEOUT_MS,
@@ -1345,7 +1341,7 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
     assert.deepEqual(h.signals, []);
     h.clock.advance(10_000);
     assert.deepEqual(h.signals, ["-50:SIGTERM"]);
-    h.finish(ok({ exit: null, signal: "SIGTERM" }));
+    h.finish(ok({ exit: null }));
     await run;
   }
 
@@ -1377,7 +1373,7 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
     assert.deepEqual(h.signals, []);
     h.clock.advance(10_000);
     assert.deepEqual(h.signals, ["-50:SIGTERM"]);
-    h.finish(ok({ exit: null, signal: "SIGTERM" }));
+    h.finish(ok({ exit: null }));
     // eslint-disable-next-line no-await-in-loop
     await run;
   }
@@ -1406,7 +1402,7 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
     assert.deepEqual(h.signals, []);
     h.clock.advance(10_000);
     assert.deepEqual(h.signals, ["-50:SIGTERM"]);
-    h.finish(ok({ exit: null, signal: "SIGTERM" }));
+    h.finish(ok({ exit: null }));
     await run;
   }
 
@@ -1433,7 +1429,7 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
     await flush();
     h.line("end");
     h.clock.advance(60_000);
-    h.finish(ok({ exit: null, signal: "SIGTERM", stdout: "partial" }));
+    h.finish(ok({ exit: null, stdout: "partial" }));
     await flush();
     await flush();
     h.clock.advance(170_000);
@@ -1465,7 +1461,7 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
     assert.deepEqual(h.signals, []);
     h.clock.advance(10_000);
     assert.deepEqual(h.signals, ["-50:SIGTERM"]);
-    h.finish(ok({ exit: null, signal: "SIGTERM" }));
+    h.finish(ok({ exit: null }));
     await run;
   }
 });

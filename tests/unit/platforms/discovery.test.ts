@@ -12,8 +12,6 @@ import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
 
 const env: OsEnv = {
   os: "linux",
-  arch: "x64",
-  wsl: false,
   bubblewrap: false,
   argvLimit: 100_000,
   home: "/h",

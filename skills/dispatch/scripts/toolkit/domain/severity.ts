@@ -3,6 +3,7 @@
 import { isRecord } from "../../lib/json.ts";
 import type { JsonObject } from "../../lib/json.ts";
 import { reviewSubject, reviewSubjectPrefix } from "./ids.ts";
+import type { ReviewTag } from "./prompt.ts";
 
 export const IMPACTS = ["critical", "blocks", "degrades", "minor"] as const;
 export const TRIGGERS = ["realistic", "contrived"] as const;
@@ -70,7 +71,10 @@ export const severityOf = (impact: Impact, trigger: Trigger) =>
   TABLE[impact][trigger];
 
 // Categories whose findings stay kept at any rating: a convention or simplicity defect needs no reachable trigger.
-const KEPT_CATEGORIES = new Set(["standards", "maintainability"]);
+const KEPT_CATEGORIES: ReadonlySet<string> = new Set<ReviewTag>([
+  "standards",
+  "maintainability",
+]);
 
 /** The rubric tells reviewers to omit these findings. */
 export const isOmittedRating = (

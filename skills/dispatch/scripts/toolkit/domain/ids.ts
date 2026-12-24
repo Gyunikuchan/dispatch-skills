@@ -50,9 +50,6 @@ export const criterionHeading = (text: string) => {
     : null;
 };
 
-export const incrementId = (ordinal: number) =>
-  `I${String(ordinal).padStart(2, "0")}`;
-
 export const findingId = (round: number, ordinal: number) =>
   `R${round}-F${String(ordinal).padStart(3, "0")}`;
 

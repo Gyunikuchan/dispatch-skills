@@ -36,8 +36,6 @@ type OsId = "win32" | "darwin" | "linux";
 
 export interface OsEnv {
   os: OsId;
-  arch: string;
-  wsl: boolean;
   bubblewrap: boolean;
   /** Conservative per-argv-element ceiling in bytes. */
   argvLimit: number;
@@ -52,8 +50,6 @@ type EnvGet = (name: string) => string | undefined;
 
 interface OsInput {
   os: string;
-  arch: string;
-  release: string;
   home: string;
   env: EnvGet;
   bubblewrap: boolean;
@@ -77,18 +73,11 @@ const argvLimitFor = (osId: OsId) => (osId === "win32" ? 24_000 : 100_000);
 export const osFacts = (input: OsInput) => {
   const osId = toOs(input.os);
 
-  const wsl =
-    osId === "linux" &&
-    (Boolean(input.env("WSL_DISTRO_NAME")) ||
-      /microsoft/iu.test(input.release));
-
   const sep = osId === "win32" ? ";" : ":";
   const rawPath = input.env("PATH") ?? input.env("Path") ?? "";
 
   return {
     os: osId,
-    arch: input.arch,
-    wsl,
     bubblewrap: osId === "linux" && input.bubblewrap,
     argvLimit: argvLimitFor(osId),
     home: input.home,
@@ -117,8 +106,6 @@ export const currentOs: () => OsEnv = () => {
 
   return osFacts({
     os: process.platform,
-    arch: process.arch,
-    release: nodeOs.release(),
     home: nodeOs.homedir(),
     env: processEnv,
     bubblewrap,

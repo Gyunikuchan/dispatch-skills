@@ -180,7 +180,7 @@ export const codeReviewRequired = (
   level: Level
 ) => phasePlan(policy, level).runs;
 
-interface Overrides {
+export interface Overrides {
   model?: string;
   effort?: string;
 }

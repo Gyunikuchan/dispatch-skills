@@ -4,7 +4,6 @@ import { describe, test } from "node:test";
 import {
   findingId,
   FINDING_ID_SOURCE,
-  incrementId,
   isIncrementId,
   isIssueId,
   liteNoteKey,
@@ -28,10 +27,9 @@ describe("document IDs", () => {
     assert.doesNotMatch("R2-F7", FINDING);
   });
 
-  test("incrementId writes IDs the increment grammar accepts", () => {
-    assert.equal(incrementId(1), "I01");
-    assert.equal(incrementId(100), "I100");
-    assert.ok(isIncrementId(incrementId(100)));
+  test("the increment grammar accepts two digits or more", () => {
+    assert.ok(isIncrementId("I01"));
+    assert.ok(isIncrementId("I100"));
     assert.ok(!isIncrementId("I1"));
   });
 

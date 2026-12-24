@@ -36,6 +36,7 @@ import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { observe } from "../helpers/call-context.ts";
 import { stubDeps } from "../helpers/cli-deps.ts";
 import { defined, errorCode } from "../helpers/guards.ts";
+import { reportingDelegate } from "../helpers/reporting-delegate.ts";
 import { saveRound } from "../helpers/review-round.ts";
 import { useMemorySessionDb } from "../helpers/session-db.ts";
 import { sessionManifest, createSession } from "../helpers/session-world.ts";
@@ -447,12 +448,19 @@ test("a pre-session denial counts only in the headline and free text never count
       ],
       [denialLine(E0 + 7500, "config")]
     );
+    writeText(
+      path.join(
+        fx.claudeConfig,
+        "projects/project-a/host-1/subagents/workflows/run-1/agent-2.jsonl"
+      ),
+      `${denialLine(E0 + 7600, "config")}\n`
+    );
     const side = measureOne(fx, { session, host: "claude" });
     assert.deepEqual(side.denials, {
-      config: 3,
+      config: 4,
       hook: 1,
       other: 1,
-      inWindow: { config: 2, hook: 1, other: 1 },
+      inWindow: { config: 3, hook: 1, other: 1 },
     });
   } finally {
     fx.cleanup();
@@ -792,28 +800,24 @@ test("Matched comparisons disclose cost scope and basis", async () => {
           deps: cliDeps({
             skillRoot,
             clock: () => now,
-            delegate: async () => {
-              await Promise.resolve();
-
-              return {
-                outcome: {
-                  status: "ok",
-                  text: "answer",
-                  sessionId: null,
+            delegate: reportingDelegate(() => ({
+              outcome: {
+                status: "ok",
+                text: "answer",
+                sessionId: null,
+              },
+              invocations: [
+                {
+                  platform: "opencode",
+                  model: "route/m",
+                  effort: null,
+                  mode: "cli",
+                  launched: true,
+                  outcome: "ok",
+                  usage: { ...defined(parsed.usage), provenance: "session" },
                 },
-                invocations: [
-                  {
-                    platform: "opencode",
-                    model: "route/m",
-                    effort: null,
-                    mode: "cli",
-                    launched: true,
-                    outcome: "ok",
-                    usage: { ...defined(parsed.usage), provenance: "session" },
-                  },
-                ],
-              };
-            },
+              ],
+            })),
           }),
         },
         "review run",

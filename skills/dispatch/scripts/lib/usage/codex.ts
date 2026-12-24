@@ -142,12 +142,10 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
     role: HostRole,
     depth: number,
     totals: Set<number>,
-    actor: string,
-    initialModel = "",
-    initialEffort: string | null = null
+    actor: string
   ) => {
-    let model = initialModel;
-    let effort = initialEffort;
+    let model = "";
+    let effort: string | null = null;
     let hasResponseItems = false;
     let pendingToolCalls = 0;
     const fileCalls: ModelCall[] = [];

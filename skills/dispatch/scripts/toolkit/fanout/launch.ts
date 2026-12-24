@@ -5,6 +5,7 @@ import { hostSandboxHelp } from "../../lib/platform.ts";
 import { ToolError } from "../../lib/tool-error.ts";
 import { parsePins, resolveRoster, slotRoute } from "../../policy/roster.ts";
 import type {
+  Overrides,
   Pins,
   Roster,
   RosterInput,
@@ -31,11 +32,6 @@ export const parsePinsFlag = (raw: unknown): Pins | null => {
     throw new ToolError("invalid-input", errorMessage(error));
   }
 };
-
-export interface Overrides {
-  model?: string;
-  effort?: string;
-}
 
 const readOverrides = (values: HandlerContext["values"]) => {
   const overrides: Overrides = {};

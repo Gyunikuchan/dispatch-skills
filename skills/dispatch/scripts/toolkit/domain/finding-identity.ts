@@ -2,6 +2,7 @@
 
 import { toPosixPath } from "../../lib/fs-ext.ts";
 import { documentIds, findingId } from "./ids.ts";
+import type { ReviewTag } from "./prompt.ts";
 import { isOmittedRating } from "./severity.ts";
 import type { DraftFinding, Finding, FindingOrigin } from "./types.ts";
 
@@ -93,10 +94,10 @@ const MERGE_LINE_WINDOW = 15;
 const MATCH_JACCARD = 0.3;
 
 // NOTE: reviewers split one defect across neighbouring tags; every other category, `intent` and `uncategorized` included, is its own group.
-const CATEGORY_GROUPS: readonly (readonly string[])[] = [
-  ["correctness", "reliability", "compatibility"],
-  ["maintainability", "standards", "operability"],
-  ["architecture", "decomposition"],
+const CATEGORY_GROUPS: readonly ReadonlySet<string>[] = [
+  new Set<ReviewTag>(["correctness", "reliability", "compatibility"]),
+  new Set<ReviewTag>(["maintainability", "standards", "operability"]),
+  new Set<ReviewTag>(["architecture", "decomposition"]),
 ];
 
 const STOPWORDS: ReadonlySet<string> = new Set([
@@ -244,7 +245,7 @@ export const matchFinding = (a: MatchKey, b: MatchKey) =>
 const matchCrossReviewer = (a: MatchKey, b: MatchKey) =>
   (a.category === b.category ||
     CATEGORY_GROUPS.some(
-      (group) => group.includes(a.category) && group.includes(b.category)
+      (group) => group.has(a.category) && group.has(b.category)
     )) &&
   sameLocation(a.locus, b.locus, MERGE_LINE_WINDOW) &&
   similarity(a.text, b.text) >= MATCH_JACCARD;

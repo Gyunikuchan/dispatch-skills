@@ -864,8 +864,6 @@ test("doctor run --probe preserves static doctor output and wires sandboxRequire
       osEnv: {
         os: "win32",
         bubblewrap: false,
-        arch: "x64",
-        wsl: false,
         argvLimit: 10_000,
         home: "/home/probe",
         path: [],
@@ -1290,8 +1288,6 @@ test("a failing probe keeps an earlier doctor reason", async () => {
       osEnv: {
         os: "linux",
         bubblewrap: false,
-        arch: "x64",
-        wsl: false,
         argvLimit: 10_000,
         home: "/home/probe",
         path: [],

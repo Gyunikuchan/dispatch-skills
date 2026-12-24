@@ -78,8 +78,6 @@ export const withSettings = (spec: PlatformSpec): PlatformSpec => ({
 
 export const posix: OsEnv = {
   os: "linux",
-  arch: "x64",
-  wsl: false,
   bubblewrap: true,
   argvLimit: 100_000,
   home: "/h",
@@ -142,7 +140,6 @@ export const req: DelegateRequest = {
 
 export const ok = (over: Partial<ProcessResult> = {}) => ({
   exit: 0,
-  signal: null,
   stdout: '{"result":"R"}',
   stdoutPath: "/r/log",
   stderrTail: "",
