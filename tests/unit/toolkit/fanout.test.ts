@@ -50,6 +50,7 @@ import {
   text as stringField,
   withFields,
 } from "../../helpers/guards.ts";
+import { reportingDelegate } from "../../helpers/reporting-delegate.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import {
   coolQuota,
@@ -1200,18 +1201,18 @@ test("no-report resume retries the session report and defers other verdicts", as
         : { ok: false, cls: "no-report", reason };
 
     const texts = ["Draft one", "Draft two", "FINAL"];
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (platform, request, mode) => {
+    f.deps.delegate = reportingDelegate((platform, request, mode) => {
       f.launches.push({ platform, request, mode });
       const index = f.launches.length - 1;
       fs.appendFileSync(request.logPath, `launch ${index + 1}\n`);
 
-      return Promise.resolve({
+      return {
         outcome: {
           status: "ok",
           text: defined(texts[index]),
           sessionId: index === 0 ? "session-one" : null,
         },
+        stallResumes: index < 2 ? ["session-one"] : [],
         // A report resume launch is itself a nudge; only later stall resumes count against the runner limit.
         invocations: [
           {
@@ -1237,8 +1238,8 @@ test("no-report resume retries the session report and defers other verdicts", as
               ]
             : []),
         ],
-      });
-    };
+      };
+    });
 
     const outcomes = await fanOutcomes(
       {
@@ -1412,8 +1413,7 @@ test("the no-report resume limit resets for the next model", async () => {
         ? { ok: true, text }
         : { ok: false, cls: "no-report", reason };
 
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (platform, request, mode) => {
+    f.deps.delegate = reportingDelegate((platform, request, mode) => {
       f.launches.push({ platform, request, mode });
       now += 100;
 
@@ -1438,26 +1438,15 @@ test("the no-report resume limit resets for the next model", async () => {
         },
       ];
 
-      return Promise.resolve(
-        request.model === "second"
-          ? {
-              outcome: {
-                status: "ok",
-                text: "FINAL",
-                sessionId: null,
-              },
-              invocations,
-            }
-          : {
-              outcome: {
-                status: "ok",
-                text: "draft",
-                sessionId: "first-session",
-              },
-              invocations,
-            }
-      );
-    };
+      return {
+        outcome:
+          request.model === "second"
+            ? { status: "ok", text: "FINAL", sessionId: null }
+            : { status: "ok", text: "draft", sessionId: "first-session" },
+        invocations,
+        stallResumes: ["first-session"],
+      };
+    });
 
     const outcomes = await fanOutcomes(
       {
@@ -8639,8 +8628,7 @@ test("saved session usage: an unknown baseline resumes and passes its window end
       })
     );
     let calls = 0;
-    f.deps.delegate = async (_p, req) => {
-      await Promise.resolve();
+    f.deps.delegate = reportingDelegate((_p, req) => {
       calls += 1;
       assert.equal(req.resume, "thread_none");
 
@@ -8677,7 +8665,7 @@ test("saved session usage: an unknown baseline resumes and passes its window end
         },
         invocations: [],
       };
-    };
+    });
 
     const check = (text: string): Validation =>
       text === "invalid"
@@ -8706,6 +8694,84 @@ test("saved session usage: an unknown baseline resumes and passes its window end
   }
 });
 
+test("a relaunch without the rejected effort leaves the stall resume count unchanged", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const dir = path.join(f.session, "effort-relaunch");
+    const logs = path.join(dir, "logs");
+
+    fs.mkdirSync(logs, { recursive: true });
+    fs.writeFileSync(
+      path.join(logs, "codex[0].state.json"),
+      JSON.stringify({
+        physicalSlot: "codex[0]",
+        platform: "codex",
+        model: "good",
+        position: { model: 0, mode: 0 },
+        pending: "stall",
+        resumesUsed: 0,
+        reportResumes: 0,
+        sessionId: "thread_effort",
+        origin: "own",
+        mode: "cli",
+        baseline: { known: true },
+      })
+    );
+
+    // Both launches of the first call resume the saved session, so both rows carry the nudge mark and neither is a stall resume.
+    f.deps.delegate = reportingDelegate((platform, request, mode) => {
+      f.launches.push({ platform, request, mode });
+
+      const row = {
+        platform,
+        model: request.model,
+        mode,
+        launched: true,
+        nudge: true as const,
+      };
+
+      return {
+        outcome: {
+          status: "ok",
+          text: f.launches.length === 1 ? "draft" : "FINAL",
+          sessionId: "thread_effort",
+        },
+        invocations:
+          f.launches.length === 1
+            ? [
+                { ...row, effort: "high", outcome: "config" },
+                { ...row, effort: null, outcome: "ok" },
+              ]
+            : [],
+      };
+    });
+
+    const outcomes = await fanOutcomes(
+      {
+        dir,
+        slots: [{ ...slot("codex"), effort: "high" }],
+        prompt: "question",
+        validate: (text: string): Validation =>
+          text === "FINAL"
+            ? { ok: true, text }
+            : { ok: false, cls: "no-report", reason: "missing" },
+        review: reviewLaunch(f),
+      },
+      f
+    );
+
+    assert.equal(outcomes[0]?.state, "done");
+    assert.deepEqual(
+      f.launches.map((launch) => launch.request.resumesUsed),
+      [1, 1],
+      "only the resume of the interrupted call counts"
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("wrap-up resume leaves the stall resume count unchanged", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -8717,8 +8783,7 @@ test("wrap-up resume leaves the stall resume count unchanged", async () => {
         ? { ok: true, text }
         : { ok: false, cls: "no-report", reason };
 
-    f.deps.delegate = async (platform, request, mode) => {
-      await Promise.resolve();
+    f.deps.delegate = reportingDelegate((platform, request, mode) => {
       f.launches.push({ platform, request, mode });
 
       if (f.launches.length === 1) {
@@ -8755,7 +8820,7 @@ test("wrap-up resume leaves the stall resume count unchanged", async () => {
         outcome: { status: "ok", text: "FINAL", sessionId: null },
         invocations: [],
       };
-    };
+    });
 
     const outcomes = await fanOutcomes(
       {

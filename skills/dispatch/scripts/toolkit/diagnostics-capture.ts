@@ -413,7 +413,6 @@ export const observeCall = (
     const writer = captureWriter(session);
     const recovery = recoveryTracker();
     const attempts = new Map<string, number>();
-    const seen = new WeakSet<object>();
     let saved = writer.save(record);
 
     const save = () => {
@@ -422,44 +421,30 @@ export const observeCall = (
       return saved;
     };
 
-    const collect = (rows: unknown, request: SlotRequest) => {
+    const collect = (row: Invocation, request: SlotRequest) => {
       contained(() => {
         const { directory, slot, targetSlot } = request;
         const key = JSON.stringify([directory, slot]);
 
-        const entries: readonly unknown[] = Array.isArray(rows) ? rows : [];
+        const attempt = (attempts.get(key) ?? 0) + 1;
+        attempts.set(key, attempt);
 
-        const fresh = entries.filter(
-          // Runner metadata is trusted past this check; `contained` holds any malformed row.
-          (row): row is Invocation =>
-            typeof row === "object" && row !== null && !seen.has(row)
+        record.invocations.push(
+          launchFacts(row, {
+            session,
+            directory,
+            slot,
+            ...opt("targetSlot", targetSlot),
+            attempt,
+            stage,
+          })
         );
 
-        for (const row of fresh) {
-          const attempt = (attempts.get(key) ?? 0) + 1;
-          attempts.set(key, attempt);
-
-          record.invocations.push(
-            launchFacts(row, {
-              session,
-              directory,
-              slot,
-              ...opt("targetSlot", targetSlot),
-              attempt,
-              stage,
-            })
-          );
-
-          if (row.launched) {
-            recovery.launch(directory, targetSlot ?? slot);
-          }
-
-          seen.add(row);
+        if (row.launched) {
+          recovery.launch(directory, targetSlot ?? slot);
         }
 
-        if (Array.isArray(rows) && (fresh.length > 0 || !saved)) {
-          save();
-        }
+        save();
       });
     };
 
@@ -504,35 +489,25 @@ export const observeCall = (
         ...deps,
         async delegate(platform, request, mode) {
           try {
-            const result = await deps.delegate(
+            return await deps.delegate(
               platform,
               {
                 ...request,
                 collectUsage: true,
                 collectLifecycle: true,
                 onInvocation(row) {
-                  collect([row], request);
+                  collect(row, request);
 
                   contained(() => request.onInvocation?.(row));
                 },
               },
               mode
             );
-
-            collect(result.invocations, request);
-
-            return result;
-          } catch (error) {
-            collect(
-              typeof error === "object" &&
-                error !== null &&
-                "invocations" in error
-                ? error.invocations
-                : undefined,
-              request
-            );
-
-            throw error;
+          } finally {
+            // A row whose own write failed gets a second try before the call goes on.
+            if (!saved) {
+              save();
+            }
           }
         },
       },

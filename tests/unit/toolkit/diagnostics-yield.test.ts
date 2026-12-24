@@ -24,6 +24,7 @@ import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { observe } from "../../helpers/call-context.ts";
 import { defined } from "../../helpers/guards.ts";
+import { reportingDelegate } from "../../helpers/reporting-delegate.ts";
 import {
   saveSlot,
   slotPath,
@@ -1074,7 +1075,7 @@ test("Claude per model reasoning survives the observer capture", async () => {
     const { counters } = defined(claude.report(stdout).usage);
     const usage = { ...counters, provenance: "stdout" as const };
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = () =>
+    f.deps.delegate = reportingDelegate(() =>
       Promise.resolve({
         outcome: {
           status: "ok",
@@ -1092,7 +1093,8 @@ test("Claude per model reasoning survives the observer capture", async () => {
             usage,
           },
         ],
-      });
+      })
+    );
 
     const observer = defined(observe(f, "delegate run"));
 

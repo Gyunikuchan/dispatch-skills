@@ -9,6 +9,7 @@ import {
 } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { RunResult } from "../../../skills/dispatch/scripts/platforms/types.ts";
+import { reportingDelegate } from "../../helpers/reporting-delegate.ts";
 import { CLEAN, fixture, report } from "../../helpers/review-fixture.ts";
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -119,8 +120,7 @@ const rejected = async (answers = "claude", models = ["fake"]) => {
   const f = await fixture();
   writeConfig(f, models);
 
-  // oxlint-disable-next-line typescript/require-await -- the delegate port is asynchronous
-  f.deps.delegate = async (platform, request) => {
+  f.deps.delegate = reportingDelegate((platform, request) => {
     if (platform === "claude" && answers !== "claude") {
       return { outcome: fail("quota"), invocations: [] };
     }
@@ -145,7 +145,7 @@ const rejected = async (answers = "claude", models = ["fake"]) => {
         },
       ],
     };
-  };
+  });
 
   assert.equal(await exitOf(f), 0);
   await f.add("ruling", {

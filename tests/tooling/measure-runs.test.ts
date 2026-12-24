@@ -36,6 +36,7 @@ import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { observe } from "../helpers/call-context.ts";
 import { stubDeps } from "../helpers/cli-deps.ts";
 import { defined, errorCode } from "../helpers/guards.ts";
+import { reportingDelegate } from "../helpers/reporting-delegate.ts";
 import { saveRound } from "../helpers/review-round.ts";
 import { useMemorySessionDb } from "../helpers/session-db.ts";
 import { sessionManifest, createSession } from "../helpers/session-world.ts";
@@ -792,28 +793,24 @@ test("Matched comparisons disclose cost scope and basis", async () => {
           deps: cliDeps({
             skillRoot,
             clock: () => now,
-            delegate: async () => {
-              await Promise.resolve();
-
-              return {
-                outcome: {
-                  status: "ok",
-                  text: "answer",
-                  sessionId: null,
+            delegate: reportingDelegate(() => ({
+              outcome: {
+                status: "ok",
+                text: "answer",
+                sessionId: null,
+              },
+              invocations: [
+                {
+                  platform: "opencode",
+                  model: "route/m",
+                  effort: null,
+                  mode: "cli",
+                  launched: true,
+                  outcome: "ok",
+                  usage: { ...defined(parsed.usage), provenance: "session" },
                 },
-                invocations: [
-                  {
-                    platform: "opencode",
-                    model: "route/m",
-                    effort: null,
-                    mode: "cli",
-                    launched: true,
-                    outcome: "ok",
-                    usage: { ...defined(parsed.usage), provenance: "session" },
-                  },
-                ],
-              };
-            },
+              ],
+            })),
           }),
         },
         "review run",

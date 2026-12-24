@@ -10,6 +10,7 @@ import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
 import { measureLaunch } from "../../../skills/dispatch/scripts/platforms/measure.ts";
 import { nodeProcess } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
 import { NEW_SESSION } from "../../../skills/dispatch/scripts/platforms/types.ts";
+import type { LifecycleStep } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import {
   sessionFacts,
   writeDiagnosticsPair,
@@ -29,6 +30,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { mainWith } from "../../helpers/main-with.ts";
+import { reportingDelegate } from "../../helpers/reporting-delegate.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
@@ -141,18 +143,17 @@ test("OpenCode lifecycle steps survive failure without private data", async () =
     const seen = new Map<string, boolean | undefined>();
     f.deps.delegate = (platform, request) => {
       seen.set(platform, request.collectLifecycle);
-      throw Object.assign(new Error("private error"), {
-        invocations: [
-          {
-            platform,
-            model: "m",
-            mode: "cli",
-            launched: true,
-            outcome: "timeout",
-            lifecycleSteps: [...invalid, ...kept, ...rejected],
-          },
-        ],
+      request.onInvocation?.({
+        platform,
+        model: "m",
+        effort: null,
+        mode: "cli",
+        launched: true,
+        outcome: "timeout",
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion, anti-slop/require-safety-comment-for-type-assertion -- the rejected steps are outside the type on purpose
+        lifecycleSteps: [...invalid, ...kept, ...rejected] as LifecycleStep[],
       });
+      throw new Error("private error");
     };
 
     const observer = defined(observe(f, "delegate run"));
@@ -207,36 +208,35 @@ test("nudge marker persists only for boolean resume launches", async () => {
       minimalConfig({ diagnostics: true })
     );
     f.deps.skillRoot = skill;
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = () =>
-      Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: "answer",
-          sessionId: null,
+    f.deps.delegate = reportingDelegate(() => ({
+      outcome: {
+        status: "ok",
+        text: "answer",
+        sessionId: null,
+      },
+      invocations: [
+        {
+          platform: "codex",
+          model: "m",
+          mode: "cli",
+          effort: null,
+          launched: true,
+          outcome: "timeout",
+          durationMs: 10,
         },
-        invocations: [
-          {
-            platform: "codex",
-            model: "m",
-            mode: "cli",
-            effort: null,
-            launched: true,
-            outcome: "timeout",
-            durationMs: 10,
-          },
-          {
-            platform: "codex",
-            model: "m",
-            mode: "cli",
-            effort: null,
-            launched: true,
-            outcome: "ok",
-            durationMs: 10,
-            nudge: true,
-          },
-        ],
-      });
+        {
+          platform: "codex",
+          model: "m",
+          mode: "cli",
+          effort: null,
+          launched: true,
+          outcome: "ok",
+          durationMs: 10,
+          nudge: true,
+        },
+      ],
+      stallResumes: ["session"],
+    }));
 
     const observer = defined(observe(f, "delegate run"));
 
@@ -795,7 +795,7 @@ test("attempt rows persist once across callback and launch failure", async () =>
 
     g.deps.delegate = (_platform, request) => {
       request.onInvocation?.(row);
-      throw Object.assign(new Error("launch"), { invocations: [row] });
+      throw new Error("launch");
     };
 
     const observer = defined(observe(g, "delegate run"));
@@ -1185,7 +1185,7 @@ test("response evidence retains verified aliases across captures and distinguish
 
       assert.ok((responses?.length ?? 0) > 0);
       // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-      f.deps.delegate = async () => ({
+      f.deps.delegate = reportingDelegate(async () => ({
         outcome: {
           status: "ok",
           text: "answer",
@@ -1202,7 +1202,7 @@ test("response evidence retains verified aliases across captures and distinguish
             responses: defined(responses),
           },
         ],
-      });
+      }));
 
       const observer = defined(observe(f, "delegate run"));
 
@@ -1535,7 +1535,7 @@ test("review timing joins current generation and reserve attempts", async () => 
       outcomes: [],
     });
     // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-    f.deps.delegate = async () => ({
+    f.deps.delegate = reportingDelegate(async () => ({
       outcome: { status: "ok", text: "ok", sessionId: null },
       invocations: [
         {
@@ -1559,7 +1559,7 @@ test("review timing joins current generation and reserve attempts", async () => 
           endMs: 99,
         },
       ],
-    });
+    }));
 
     const observer = defined(observe(f, "review run", "plan"));
 
@@ -1669,7 +1669,7 @@ test("review timing drops a reserve responder once the target retries", async ()
       outcomes: [],
     });
     // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-    f.deps.delegate = async () => ({
+    f.deps.delegate = reportingDelegate(async () => ({
       outcome: { status: "ok", text: "ok", sessionId: null },
       invocations: [
         {
@@ -1683,7 +1683,7 @@ test("review timing drops a reserve responder once the target retries", async ()
           endMs: 30,
         },
       ],
-    });
+    }));
 
     const observer = defined(observe(f, "review run", "plan"));
 
@@ -1771,7 +1771,7 @@ test("review timing trusts a saved done outcome over a stale reserve launch", as
       ],
     });
     // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-    f.deps.delegate = async () => ({
+    f.deps.delegate = reportingDelegate(async () => ({
       outcome: { status: "ok", text: "ok", sessionId: null },
       invocations: [
         {
@@ -1785,7 +1785,7 @@ test("review timing trusts a saved done outcome over a stale reserve launch", as
           endMs: 30,
         },
       ],
-    });
+    }));
 
     const observer = defined(observe(f, "review run", "plan"));
 
@@ -1865,7 +1865,7 @@ test("review timing takes the responder from a saved done outcome without a rese
       ],
     });
     // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-    f.deps.delegate = async () => ({
+    f.deps.delegate = reportingDelegate(async () => ({
       outcome: { status: "ok", text: "ok", sessionId: null },
       invocations: [
         {
@@ -1879,7 +1879,7 @@ test("review timing takes the responder from a saved done outcome without a rese
           endMs: 30,
         },
       ],
-    });
+    }));
 
     const observer = defined(observe(f, "review run", "plan"));
 
@@ -2131,7 +2131,7 @@ test("links a completed explicit selection to observed logical slot work", async
           deps: {
             ...f.deps,
             // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-            delegate: async () => ({
+            delegate: reportingDelegate(async () => ({
               outcome: {
                 status: "ok",
                 text: "complete",
@@ -2147,7 +2147,7 @@ test("links a completed explicit selection to observed logical slot work", async
                   outcome: "ok",
                 },
               ],
-            }),
+            })),
           },
         },
         "review run",

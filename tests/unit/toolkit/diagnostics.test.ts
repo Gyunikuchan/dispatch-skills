@@ -69,6 +69,7 @@ import {
 } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
 import { mainWith } from "../../helpers/main-with.ts";
+import { reportingDelegate } from "../../helpers/reporting-delegate.ts";
 import {
   saveRound,
   slotPath,
@@ -164,7 +165,7 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
 
       f.deps.hostUsageFs = hostFs;
       // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-      f.deps.delegate = () =>
+      f.deps.delegate = reportingDelegate(() =>
         Promise.resolve({
           outcome: {
             status: "ok",
@@ -198,7 +199,8 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
               },
             },
           ],
-        });
+        })
+      );
 
       if (enabled) {
         const observer = defined(observe(f, "delegate run"));
@@ -1051,7 +1053,7 @@ test("diagnostic storage failure preserves durable attempts and reports one boun
     );
     f.deps.skillRoot = skill;
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = () =>
+    f.deps.delegate = reportingDelegate(() =>
       Promise.resolve({
         outcome: {
           status: "ok",
@@ -1068,7 +1070,8 @@ test("diagnostic storage failure preserves durable attempts and reports one boun
             outcome: "ok",
           },
         ],
-      });
+      })
+    );
 
     const observer = defined(observe(f, "delegate run"));
 
@@ -1198,7 +1201,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
     f.deps.modes = () => ["cli"];
     f.caller.host = "agy";
     // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-    f.deps.delegate = async () => ({
+    f.deps.delegate = reportingDelegate(async () => ({
       outcome: { status: "fail", cls: "auth", detail: "private" },
       invocations: [
         {
@@ -1211,7 +1214,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
           durationMs: 10,
         },
       ],
-    });
+    }));
 
     const second = defined(observe(f, "delegate run"));
 
@@ -2331,7 +2334,7 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
     let now = 0;
     f.deps.clock = () => now;
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (platform, request, mode) => {
+    f.deps.delegate = reportingDelegate((platform, request, mode) => {
       now += 1200;
 
       const outcome =
@@ -2368,7 +2371,7 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
           },
         ],
       });
-    };
+    });
 
     const handler: Handler = async ({ deps }) => {
       const value = await fanOutcomes(
@@ -2514,7 +2517,7 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
     let now = 0;
     f.deps.clock = () => now;
     // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-    f.deps.delegate = async () => {
+    f.deps.delegate = reportingDelegate(async () => {
       now += 1500;
 
       return {
@@ -2548,7 +2551,7 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
           },
         ],
       };
-    };
+    });
 
     const handler: Handler = async ({ deps }) => {
       await deps.delegate(
@@ -2626,19 +2629,17 @@ test("diagnostics preserve exception attempts and durable capture boundaries", a
     );
     f.deps.skillRoot = skill;
 
-    const error = Object.assign(new Error("private error"), {
-      invocations: [
-        {
-          platform: "claude",
-          model: "m",
-          mode: "cli",
-          launched: true,
-          outcome: "ok",
-        },
-      ],
-    });
+    const error = new Error("private error");
 
-    f.deps.delegate = () => {
+    f.deps.delegate = (_platform, request) => {
+      request.onInvocation?.({
+        platform: "claude",
+        model: "m",
+        effort: null,
+        mode: "cli",
+        launched: true,
+        outcome: "ok",
+      });
       throw error;
     };
 
@@ -3525,7 +3526,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       f.caller.host = "claude";
       f.deps.env = { CLAUDE_CODE_SESSION_ID: "host-thread-1" };
       // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-      f.deps.delegate = async () => ({
+      f.deps.delegate = reportingDelegate(async () => ({
         outcome: {
           status: "ok",
           text: "done",
@@ -3570,7 +3571,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
             ],
           },
         ],
-      });
+      }));
 
       const observer = defined(observe(f, "delegate run"));
 
@@ -5868,7 +5869,7 @@ test("launch record: review run and delegate run invocations hold the reviewer d
       f.deps.skillRoot = skill;
       f.deps.hostUsageFs = usageFs({});
       // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-      f.deps.delegate = () =>
+      f.deps.delegate = reportingDelegate(() =>
         Promise.resolve({
           outcome: {
             status: "ok",
@@ -5885,7 +5886,8 @@ test("launch record: review run and delegate run invocations hold the reviewer d
               outcome: "ok",
             },
           ],
-        });
+        })
+      );
 
       const observer = defined(observe(f, `${tool} run`, kind));
 

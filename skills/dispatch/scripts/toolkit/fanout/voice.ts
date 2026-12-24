@@ -11,7 +11,7 @@ import { isPlatformId } from "../../lib/platform-registry.ts";
 import { validSessionId } from "../../lib/session-id.ts";
 import { SPECS } from "../../platforms/index.ts";
 import { CONTINUE_PROMPT } from "../../platforms/launch-prompt.ts";
-import type { RunOutcome, ModeId, Invocation } from "../../platforms/types.ts";
+import type { RunOutcome, ModeId } from "../../platforms/types.ts";
 import { nextPosition } from "../../policy/cascade.ts";
 import { deadCliBreakerOpen } from "../../policy/quota.ts";
 import type { RosterSlot } from "../../policy/roster.ts";
@@ -285,24 +285,10 @@ export const cliVoice = (
 
       const nudge = nextNudge();
       const recover = launchToRecover;
-      const observed = new Set<Invocation>();
-      let resumeCallback = false;
 
       launchToRecover = undefined;
 
-      const recordUsage = (row: Invocation) => {
-        observed.add(row);
-        session.baseline = row.baseline ?? session.baseline;
-
-        // A row with the saved start is that launch's record, so the launch is no longer open.
-        if (openLaunch !== undefined && row.startMs === openLaunch.startMs) {
-          openLaunch = undefined;
-        }
-
-        checkpoint();
-      };
-
-      const { outcome, invocations } = await deps.delegate(
+      const { outcome } = await deps.delegate(
         platform,
         {
           promptPath,
@@ -328,7 +314,6 @@ export const cliVoice = (
               ),
             }),
           onResume: (id, count) => {
-            resumeCallback = true;
             session.sessionId = id;
             session.resumesUsed = count;
             session.pending = "stall";
@@ -339,9 +324,17 @@ export const cliVoice = (
             checkpoint();
           },
           onInvocation: (row) => {
-            if (!observed.has(row)) {
-              recordUsage(row);
+            session.baseline = row.baseline ?? session.baseline;
+
+            // A row with the saved start is that launch's record, so the launch is no longer open.
+            if (
+              openLaunch !== undefined &&
+              row.startMs === openLaunch.startMs
+            ) {
+              openLaunch = undefined;
             }
+
+            checkpoint();
           },
           sessionRoot: input.sessionRoot,
           directory: input.dir,
@@ -350,19 +343,6 @@ export const cliVoice = (
         },
         mode
       );
-
-      for (const row of invocations) {
-        if (!observed.has(row)) {
-          recordUsage(row);
-        }
-      }
-
-      // Fakes may return rows without invoking the callback. Wrap-up resumes ride outside the stall count.
-      if (!resumeCallback) {
-        session.resumesUsed += invocations
-          .slice(1)
-          .filter((row) => row.nudge === true && row.wrapUp !== true).length;
-      }
 
       session.sessionId =
         validSessionId(outcome.sessionId) ?? session.sessionId;
