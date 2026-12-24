@@ -152,7 +152,7 @@
   "scripts/toolkit/domain/blocker.ts": "6ef894c05189b36330ddb6299d66ea54ba2d3c69d5b09de8db3ed90914bfeac3",
   "scripts/toolkit/domain/citations.ts": "f0d80ead3b45f7e64504a51a8d07ecdd774214e4841d6f0bf480e79820e1d658",
   "scripts/toolkit/domain/code-symbol.ts": "f86c19e405b1763d44e9a39df01659ed067d43cf22b11fafcda2aad0652d4f59",
-  "scripts/toolkit/domain/components.ts": "ddca7d94c38ba30fcb38cbae330542051aaa38eb554a8f4ae3a22c088c726ea5",
+  "scripts/toolkit/domain/components.ts": "7861fc08eb0564e7bac988bf8051825e6a7b7bca0452d89132b04aa7d15f3140",
   "scripts/toolkit/domain/context.ts": "1d05f3689bd833ad5c14b13fda0deb0d2de8354037f1c18cb3f73753177aa3d8",
   "scripts/toolkit/domain/cost-coverage.ts": "a56f971a19e1826bd9ec4aae7e3d1fa7d7f5bbfaf631ae46c9e2a09b65cf5a1d",
   "scripts/toolkit/domain/cost-drivers.ts": "f4d7f8d415668c93e8b84fcab97c49d7979d0c34fa2c0ce20124eaf9a8cb1c56",
