@@ -1,7 +1,7 @@
 import { nodeErrorCode } from "../fs-ext.ts";
 import type { JsonObject, JsonValue } from "../json.ts";
 import { isCount, isRecord, parseJson } from "../json.ts";
-import { BASE_OPTIONAL_COUNTER_KEYS } from "./rows.ts";
+import { BASE_COUNTER_KEYS, BASE_OPTIONAL_COUNTER_KEYS } from "./rows.ts";
 import type {
   Counters,
   HostNote,
@@ -340,7 +340,8 @@ export type Row = JsonObject;
 
 export const row = (v: unknown) => (isRecord(v) ? v : null);
 
-const COUNTER_FIELDS: FieldMap = {
+/** A record that already names its counters as Dispatch does. */
+export const COUNTER_FIELDS: Required<FieldMap> = {
   input: "input",
   output: "output",
   cacheRead: "cacheRead",
@@ -361,8 +362,4 @@ export const baseCounters = (value: unknown): Counters | undefined => {
 };
 
 export const hasUsageTokens = (counts: Counters) =>
-  counts.input > 0 ||
-  counts.output > 0 ||
-  (counts.cacheRead ?? 0) > 0 ||
-  (counts.cacheWrite ?? 0) > 0 ||
-  (counts.reasoning ?? 0) > 0;
+  BASE_COUNTER_KEYS.some((key) => (counts[key] ?? 0) > 0);

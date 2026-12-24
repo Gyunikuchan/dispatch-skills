@@ -22,7 +22,12 @@ import type {
   Milestone,
   PhaseMilestone,
 } from "../lib/usage/rows.ts";
-import { COUNTER_KEYS, addCounters, usageKey } from "../lib/usage/rows.ts";
+import {
+  COUNTER_KEYS,
+  addCounters,
+  readGap,
+  usageKey,
+} from "../lib/usage/rows.ts";
 import type { StoredCapture } from "./capture-store.ts";
 import { hostThreadOf } from "./diagnostics-capture.ts";
 import type { RoundWorkload } from "./domain/diagnostics-facts.ts";
@@ -517,7 +522,7 @@ const unreadHostSessionCount = (reads: readonly SessionUsage[]) =>
         !facts.rows.some((row) => row.role === "host"))
   ).length;
 
-/** The rows' counters per `model#effort`, and whether reasoning sits in output when every row agrees; a row without bands drops the bands of its key, since a partial band split would misprice. */
+/** The rows' counters per `model#effort`; a row without bands drops the bands of its key, since a partial band split would misprice. */
 const hostModelsOf = (rows: readonly HostUsageRow[]) => {
   const models = new Map<string, ModelUsage>();
 
@@ -535,15 +540,7 @@ const hostModelsOf = (rows: readonly HostUsageRow[]) => {
     models.set(key, current ? mergeModelUsage(current, usage) : usage);
   }
 
-  const reasoningInOutput = rows[0]?.reasoningInOutput;
-
-  return {
-    ...(models.size > 0 && { hostModels: Object.fromEntries(models) }),
-    ...(reasoningInOutput !== undefined &&
-      rows.every((r) => r.reasoningInOutput === reasoningInOutput) && {
-        hostReasoningInOutput: reasoningInOutput,
-      }),
-  };
+  return models.size > 0 && { hostModels: Object.fromEntries(models) };
 };
 
 export interface HostReads {
@@ -558,7 +555,7 @@ export interface HostReads {
     phase: string
   ) => Pick<
     RoundWorkload,
-    "hostTokens" | "hostModels" | "hostReasoningInOutput" | "hostTurns"
+    "hostTokens" | "hostModels" | "hostPlatform" | "hostTurns"
   >;
 }
 
@@ -616,11 +613,14 @@ export const readHosts = (
 
       return {
         hostTokens: mine.reduce(
-          (sum, row) => sum + billedTokens(row, row.reasoningInOutput),
+          (sum, row) => sum + billedTokens(row, usage.facts.platform),
           0
         ),
         ...hostModelsOf(mine),
-        ...(Object.keys(usage.facts.notes?.host ?? {}).length === 0 &&
+        ...(usage.facts.platform !== null && {
+          hostPlatform: usage.facts.platform,
+        }),
+        ...(readGap(usage.facts.notes, "host") === undefined &&
           mine.every((row) => row.turns !== undefined) && {
             hostTurns: mine.reduce((sum, row) => sum + (row.turns ?? 0), 0),
           }),

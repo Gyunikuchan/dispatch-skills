@@ -188,7 +188,7 @@ export const copilot: SpecOf<"copilot"> = {
       argv.push("--reasoning-effort", req.effort);
     }
 
-    return { argv, stdin: null, env: {}, cwd: req.cwd };
+    return { argv, env: {}, cwd: req.cwd };
   },
   report: (stdout) => ({
     session: (ids) => copilotSession(stdout, ids),

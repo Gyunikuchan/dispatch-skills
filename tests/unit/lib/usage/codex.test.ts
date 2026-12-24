@@ -110,19 +110,18 @@ test("turns: codex counts resumed host and direct child usage row fields once by
       row.effort,
       row.depth,
       row.atMs,
-      row.reasoningInOutput,
       row.input,
       row.output,
       row.cacheRead,
       row.reasoning,
     ]),
     [
-      ["host", "m", "high", 0, 3000, true, 6, 5, 4, 2],
-      ["host", "m", "high", 0, 4000, true, 3, 2, 1, undefined],
-      ["host", "other", "low", 0, 5000, true, 6, 3, 0, undefined],
-      ["subagent", "m", "high", 1, 3000, true, 6, 5, 4, 2],
-      ["subagent", "m", "high", 1, 4000, true, 3, 2, 1, undefined],
-      ["subagent", "m", "high", 2, 3000, true, 6, 5, 4, 2],
+      ["host", "m", "high", 0, 3000, 6, 5, 4, 2],
+      ["host", "m", "high", 0, 4000, 3, 2, 1, undefined],
+      ["host", "other", "low", 0, 5000, 6, 3, 0, undefined],
+      ["subagent", "m", "high", 1, 3000, 6, 5, 4, 2],
+      ["subagent", "m", "high", 1, 4000, 3, 2, 1, undefined],
+      ["subagent", "m", "high", 2, 3000, 6, 5, 4, 2],
     ]
   );
 });

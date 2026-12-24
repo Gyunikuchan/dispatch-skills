@@ -75,8 +75,8 @@ export interface DelegateRequest {
   effort: string | null;
   sandbox: boolean;
   resume: string | null;
-  /** The prompt file holds only a nudge for the resumed session, so the runner sends it as one line; it never marks a resume with the original brief. */
-  inlineNudge?: true;
+  /** Sent as one line instead of the prompt file, to a resumed session that already holds the brief. */
+  nudge?: string;
   /** Resumes already spent in this model attempt; absent means 0. */
   resumesUsed?: number;
   /** An early stop for wrap-up that the caller times; only a fresh launch subscribes. */
@@ -117,7 +117,6 @@ export type LaunchRequest = DelegateRequest & {
 
 export interface Launch {
   argv: readonly string[];
-  stdin: string | null;
   env: Readonly<Record<string, string>>;
   cwd: string;
 }
@@ -277,7 +276,8 @@ export interface PlatformSpec {
   report: (stdout: string) => StdoutReport;
   /** Each launch must prove that its whole process tree is gone; ADR 0021 states which platforms need the proof. */
   confirmTeardown?: true;
-  stepEvent?: (line: string) => "step-start" | "step-end" | null;
+  /** True for a stdout line that ends a model step; without it, silence is not split into in-step and between-step time. */
+  endsStep?: (line: string) => boolean;
   /** The session store of a delegate in `mode`, where it differs from the host's. */
   storeDir?: (osEnv: OsEnv, mode: ModeId) => string;
   invocationAttribution?: {
@@ -308,6 +308,8 @@ export interface PlatformSpec {
   presetsSession?: true;
   /** The CLI writes nothing until exit (single JSON envelope), so silence is not idleness; only the deadline applies. */
   silentUntilExit?: true;
+  /** A launch stopped before its exit proves no session, not even the one it resumed, so no wrap-up can continue it. */
+  stopHidesSession?: true;
   /** Checks and reserves what the launch needs before `deadline` (epoch ms). */
   prepare?: (req: LaunchRequest, deadline: number) => Promise<Prelaunch>;
   /** Resolves the effective request from the CLI's native config before launch, and adds what it ran to `steps`. */
@@ -334,7 +336,8 @@ export interface Clock {
   every: (ms: number, fn: () => void) => () => void;
   /** One-shot timer; the returned stop cancels it before it fires. */
   after: (ms: number, fn: () => void) => () => void;
-  elapsed?: () => number;
+  /** Monotonic milliseconds, for a wait that must end although `now` stands still. */
+  elapsed: () => number;
 }
 
 export interface ProcessPort {

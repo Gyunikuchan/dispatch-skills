@@ -15,7 +15,7 @@ import type { FieldMap } from "../lib/usage/read.ts";
 import {
   addCounters,
   MAX_ACTUAL_MODELS,
-  soleModelUsage,
+  pickCounters,
 } from "../lib/usage/rows.ts";
 import type { MeasuredUsage } from "../lib/usage/rows.ts";
 import { inEditorExtensions, osJoin } from "./os-path.ts";
@@ -144,7 +144,7 @@ const sessionUsage = (
 
   total.models = boundModels(
     Object.fromEntries(
-      parts.map(({ name, part }) => [name, soleModelUsage(part)])
+      parts.map(({ name, part }) => [name, pickCounters(part)])
     )
   );
 
@@ -361,7 +361,7 @@ export const claude: SpecOf<"claude"> = {
       argv.push("--settings", SANDBOX_SETTINGS);
     }
 
-    return { argv, stdin: null, env: {}, cwd: req.cwd };
+    return { argv, env: {}, cwd: req.cwd };
   },
   report(stdout) {
     const envelope = parseEnvelope(stdout);

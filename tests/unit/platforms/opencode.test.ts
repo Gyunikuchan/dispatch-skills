@@ -14,7 +14,7 @@ import {
   prepareOpencode,
   PROXY_TRAP,
 } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
-import { runDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import { launchDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   DelegateRequest,
@@ -27,7 +27,11 @@ import { defined } from "../../helpers/guards.ts";
 import { opencodeDb } from "../../helpers/usage-db.ts";
 import type { OpencodeStore } from "../../helpers/usage-db.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
-import { sessionReadOf } from "./helpers/runner-harness.ts";
+import {
+  withSettings,
+  sessionReadOf,
+  tickingElapsed,
+} from "./helpers/runner-harness.ts";
 
 const EMPTY_TOKENS: JsonObject = {
   input: 0,
@@ -130,7 +134,12 @@ const ports = (results: ProcessResult[]) => {
       signal: () => {},
       settleGroup: async () => await Promise.resolve(true),
     },
-    clock: { now: () => 0, every: () => () => {}, after: () => () => {} },
+    clock: {
+      now: () => 0,
+      elapsed: tickingElapsed(),
+      every: () => () => {},
+      after: () => () => {},
+    },
     fs: {
       readText: () => "body",
       writeText: () => {},
@@ -201,7 +210,7 @@ test("`Variant unavailable` retries once without effort", async () => {
     result(jsonText("R")),
   ]);
 
-  const run = await runDelegate(opencode, base, "cli", p);
+  const run = await launchDelegate(withSettings(opencode), base, "cli", p);
   assert.equal(run.outcome.status, "ok");
   assert.equal(run.attempts, 2);
   // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
@@ -209,8 +218,8 @@ test("`Variant unavailable` retries once without effort", async () => {
   // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
   assert.ok(p.launches[1]?.argv.includes("lmstudio/qwen"));
 
-  const twice = await runDelegate(
-    opencode,
+  const twice = await launchDelegate(
+    withSettings(opencode),
     base,
     "cli",
     ports([
@@ -256,9 +265,9 @@ test("local endpoint: /models preflight, GPU lock held for the launch, WAN proxy
 
   const p = ports([result(jsonText("R"))]);
 
-  const run = await runDelegate(
+  const run = await launchDelegate(
     {
-      ...opencode,
+      ...withSettings(opencode),
       prepare: async (launch) => await prepareOpencode(launch, machine),
     },
     { ...base, endpoint: "http://127.0.0.1:1234/v1" },
@@ -396,7 +405,7 @@ test("unsupported standalone parser variants fail config without effort retry or
     );
     const p = ports([result("", 2, diagnostic)]);
     // eslint-disable-next-line no-await-in-loop
-    const run = await runDelegate(opencode, base, "cli", p);
+    const run = await launchDelegate(withSettings(opencode), base, "cli", p);
     assert.equal(run.outcome.status === "fail" && run.outcome.cls, "config");
     assert.equal(p.launches.length, 1);
     assert.ok(
@@ -573,7 +582,7 @@ test("opencode unavailable model and rejected login launch once; an unrecognized
   for (const [stream, launches] of cases) {
     const p = ports([result(stream, 1)]);
     // eslint-disable-next-line no-await-in-loop
-    const run = await runDelegate(opencode, base, "cli", p);
+    const run = await launchDelegate(withSettings(opencode), base, "cli", p);
     assert.equal(run.outcome.status, "fail", stream);
     assert.equal(p.launches.length, launches, stream);
   }
@@ -740,7 +749,6 @@ test("opencode large tool events keep usage", () => {
     reasoning: 0,
     cacheRead: 5,
     cacheWrite: 1,
-    reasoningInOutput: false,
   });
 });
 
@@ -895,7 +903,6 @@ test("opencode session read reports incomplete when DB attribution is unavailabl
     reasoning: 0,
     cacheRead: 1,
     cacheWrite: 0,
-    reasoningInOutput: false,
   };
 
   const partial = [
@@ -948,11 +955,11 @@ test("opencode session read reports incomplete when DB attribution is unavailabl
   );
 });
 
-test("step event classification recognizes only top-level step events", () => {
-  assert.equal(opencode.stepEvent?.('{"type":"step_start"}'), "step-start");
-  assert.equal(opencode.stepEvent?.('{"type":"step_finish"}'), "step-end");
-  assert.equal(opencode.stepEvent?.('{"type":"text"}'), null);
-  assert.equal(opencode.stepEvent?.("invalid"), null);
+test("only a top-level step_finish event ends a step", () => {
+  assert.equal(opencode.endsStep?.('{"type":"step_finish"}'), true);
+  assert.equal(opencode.endsStep?.('{"type":"step_start"}'), false);
+  assert.equal(opencode.endsStep?.('{"type":"text"}'), false);
+  assert.equal(opencode.endsStep?.("invalid"), false);
 });
 
 const gpuLockOf = (pid: number, host = os.hostname()) =>

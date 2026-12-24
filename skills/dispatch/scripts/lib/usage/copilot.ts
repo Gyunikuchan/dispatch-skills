@@ -2,7 +2,6 @@ import path from "node:path";
 
 import { hasText, isCount } from "../json.ts";
 import { responseBasis } from "../platform-registry.ts";
-import { validSessionId } from "../session-id.ts";
 import {
   note,
   readErrorReason,
@@ -11,7 +10,7 @@ import {
   row,
 } from "./read.ts";
 import type { Row } from "./read.ts";
-import { BASE_OPTIONAL_COUNTER_KEYS } from "./rows.ts";
+import { BASE_COUNTER_KEYS } from "./rows.ts";
 import type {
   CallEvidence,
   HostNotes,
@@ -43,10 +42,6 @@ const copilotStoreRoot = (home: string) => path.join(home, ".copilot");
 
 /* oxlint-disable eslint/complexity -- Copilot JSONL folding mirrors the on-disk event schema; refactor deferred to avoid behavior drift. */
 const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
-  if (validSessionId(query.sessionId) === null) {
-    return { calls: [], unavailable: "invalid host id" };
-  }
-
   const file = path.join(
     copilotStoreRoot(query.home),
     "session-state",
@@ -383,7 +378,7 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
     };
 
     if (
-      TOTAL_KEYS.some(
+      BASE_COUNTER_KEYS.some(
         (k) => !Number.isSafeInteger(totals[k] + (counters[k] ?? 0))
       ) ||
       !Number.isSafeInteger(input + output) ||
@@ -400,7 +395,7 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       continue;
     }
 
-    for (const k of TOTAL_KEYS) {
+    for (const k of BASE_COUNTER_KEYS) {
       totals[k] += counters[k] ?? 0;
     }
 
@@ -460,7 +455,6 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       ...time,
       model,
       effort,
-      reasoningInOutput: true,
       turns: 1,
       ...responseActorFor(actor, receipt.actorSupplied, query.sessionId),
       ...(hasText(graph.parent) && { parentActor: graph.parent }),
@@ -527,8 +521,6 @@ const configuration = (v: unknown) =>
   typeof v === "string" && v.length <= 256 && !/[\s`|<>]/u.test(v)
     ? v
     : undefined;
-
-const TOTAL_KEYS = ["input", "output", ...BASE_OPTIONAL_COUNTER_KEYS] as const;
 
 export const copilot: HostUsageAdapter = {
   storeRoot: copilotStoreRoot,

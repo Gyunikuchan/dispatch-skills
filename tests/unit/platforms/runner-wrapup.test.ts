@@ -5,11 +5,11 @@ import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
 import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
 import { codex } from "../../../skills/dispatch/scripts/platforms/codex.ts";
 import { copilot } from "../../../skills/dispatch/scripts/platforms/copilot.ts";
+import { CONTINUE_PROMPT } from "../../../skills/dispatch/scripts/platforms/launch-prompt.ts";
 import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import {
-  CONTINUE_PROMPT,
   IDLE_TIMEOUT_MS,
-  runDelegate,
+  launchDelegate,
 } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import { GUARDRAIL_HEADER } from "../../../skills/dispatch/scripts/platforms/sensitive-paths.ts";
 import type {
@@ -18,6 +18,7 @@ import type {
   ProcessResult,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import {
+  withSettings,
   flush,
   harness,
   makeNudgeSpec,
@@ -31,7 +32,7 @@ import {
 test("fresh and resumed launches state the same run deadline", async () => {
   const h = harness(posix);
 
-  const run = runDelegate(
+  const run = launchDelegate(
     claude,
     { ...req, timeoutMs: 1_800_000 },
     "cli",
@@ -62,7 +63,7 @@ test("fresh and resumed launches state the same run deadline", async () => {
     // resumed launch prompt states the same run deadline
     const resumed = harness(posix);
 
-    const resumedRun = runDelegate(
+    const resumedRun = launchDelegate(
       makeNudgeSpec("sess1"),
       { ...req, timeoutMs: 1_800_000 },
       "cli",
@@ -86,7 +87,7 @@ test("fresh and resumed launches state the same run deadline", async () => {
 test("wrap-up stop: Claude preset launch stops at deadline minus five and resumes with wrap-up", async () => {
   const h = harness(posix);
 
-  const run = runDelegate(
+  const run = launchDelegate(
     claude,
     { ...req, timeoutMs: 1_800_000 },
     "cli",
@@ -146,7 +147,7 @@ test("deadline notice: continue-resume omits wrap-up time once wrap-up instant h
     }),
   };
 
-  const run = runDelegate(
+  const run = launchDelegate(
     spec,
     { ...req, timeoutMs: 2_100_000 },
     "cli",
@@ -191,7 +192,7 @@ test("deadline notice: continue-resume omits wrap-up time once wrap-up instant h
 test("wrap-up stop: Codex thread event stops and resumes with wrap-up inside five minutes", async () => {
   const h = harness(posix);
 
-  const run = runDelegate(
+  const run = launchDelegate(
     codex,
     { ...req, timeoutMs: 1_800_000 },
     "cli",
@@ -237,7 +238,7 @@ test("wrap-up stop: Codex thread event stops and resumes with wrap-up inside fiv
 test("wrap-up stop: a run without a nameable session runs to the deadline kill", async () => {
   const h = harness(posix);
 
-  const run = runDelegate(
+  const run = launchDelegate(
     codex,
     { ...req, timeoutMs: 1_800_000 },
     "cli",
@@ -270,7 +271,7 @@ test("wrap-up stop: a run without a nameable session runs to the deadline kill",
 test("wrap-up stop: a run under ten minutes never stops early", async () => {
   const h = harness(posix);
 
-  const run = runDelegate(
+  const run = launchDelegate(
     codex,
     { ...req, timeoutMs: 9 * 60_000 },
     "cli",
@@ -314,7 +315,7 @@ test("wrap-up stop: a run under ten minutes never stops early", async () => {
 test("wrap-up stop: a fresh Antigravity launch never stops early", async () => {
   const h = harness(posix);
 
-  const run = runDelegate(
+  const run = launchDelegate(
     agy,
     { ...req, timeoutMs: 1_800_000 },
     "cli",
@@ -371,13 +372,12 @@ test("wrap-up stop: a stall-resumed Antigravity run is never stopped for wrap-up
           : "fresh",
         r.prompt,
       ],
-      stdin: null,
       env: {},
       cwd: r.cwd,
     }),
   };
 
-  const run = runDelegate(
+  const run = launchDelegate(
     spec,
     { ...req, timeoutMs: 1_800_000 },
     "cli",
@@ -407,7 +407,7 @@ test("wrap-up stop: a stall-resumed Antigravity run is never stopped for wrap-up
 });
 
 test("wrap-up stop: stall-resumed launch reuses resume id when partial log names no session", async () => {
-  for (const base of [claude, codex, opencode] as const) {
+  for (const base of [claude, codex, withSettings(opencode)] as const) {
     const h = harness(posix);
     let calls = 0;
 
@@ -433,14 +433,13 @@ test("wrap-up stop: stall-resumed launch reuses resume id when partial log names
       argv: (r: any) => ({
         // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
         argv: ["bin", r.resume ? `resume:${r.resume}` : "fresh", r.prompt],
-        stdin: null,
         env: {},
         // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
         cwd: r.cwd,
       }),
     };
 
-    const run = runDelegate(
+    const run = launchDelegate(
       // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
       spec,
       { ...req, timeoutMs: 1_800_000 },
@@ -484,7 +483,7 @@ test("wrap-up budget: wrap-up happens at most once per run", async () => {
   const h = harness(posix);
   const spec = makeNudgeSpec("sess1");
 
-  const run = runDelegate(
+  const run = launchDelegate(
     spec,
     { ...req, timeoutMs: 1_800_000 },
     "cli",
@@ -520,7 +519,7 @@ test("wrap-up budget: wrap-up after three stall resumes records nudge and wrapUp
   const resumes: string[] = [];
   const spec = makeNudgeSpec("sess1");
 
-  const run = runDelegate(
+  const run = launchDelegate(
     spec,
     {
       ...req,
@@ -603,13 +602,12 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
             : "fresh",
           r.prompt,
         ],
-        stdin: null,
         env: {},
         cwd: r.cwd,
       }),
     };
 
-    const run = runDelegate(
+    const run = launchDelegate(
       spec,
       { ...req, timeoutMs: 1_800_000 },
       "cli",
@@ -675,14 +673,13 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
 
       return {
         argv: ["bin", "fresh", r.prompt],
-        stdin: null,
         env: {},
         cwd: r.cwd,
       };
     },
   };
 
-  const argvRun = runDelegate(
+  const argvRun = launchDelegate(
     argvSpec,
     { ...req, timeoutMs: 1_800_000 },
     "cli",
@@ -708,7 +705,7 @@ test("wrap-up stop: Copilot with streamed output stops and resumes with wrap-up"
   const h = harness(posix);
   h.ports.nonce = () => "preset123";
 
-  const run = runDelegate(
+  const run = launchDelegate(
     copilot,
     { ...req, timeoutMs: 1_800_000 },
     "cli",
@@ -758,7 +755,7 @@ test("wrap-up stop: Copilot with streamed output stops and resumes with wrap-up"
 test("wrap-up stop: Copilot without streamed output runs to the deadline kill", async () => {
   const h = harness(posix);
 
-  const run = runDelegate(
+  const run = launchDelegate(
     copilot,
     { ...req, timeoutMs: 1_800_000 },
     "cli",
@@ -790,8 +787,8 @@ test("wrap-up stop: Copilot without streamed output runs to the deadline kill", 
 test("wrap-up stop: OpenCode session event stops and resumes with wrap-up", async () => {
   const h = harness(posix);
 
-  const run = runDelegate(
-    opencode,
+  const run = launchDelegate(
+    withSettings(opencode),
     { ...req, timeoutMs: 1_800_000 },
     "cli",
     h.ports
@@ -843,7 +840,7 @@ test("wrap-up stop: failed tree kill keeps the deadline kill and returns timeout
     signal(pid, sig);
   };
 
-  const run = runDelegate(
+  const run = launchDelegate(
     claude,
     { ...req, timeoutMs: 1_800_000 },
     "cli",
@@ -878,8 +875,8 @@ test("wrap-up stop: teardown failure returns timeout with no resume", async () =
     return false;
   };
 
-  const run = runDelegate(
-    opencode,
+  const run = launchDelegate(
+    withSettings(opencode),
     { ...req, timeoutMs: 1_800_000 },
     "cli",
     h.ports
@@ -920,7 +917,7 @@ test("wrap-up stop: teardown failure returns timeout with no resume", async () =
 test("wrap-up stop: sandbox-inactive result returns sandbox-unsupported with no resume", async () => {
   const h = harness(posix);
 
-  const run = runDelegate(
+  const run = launchDelegate(
     claude,
     { ...req, timeoutMs: 1_800_000, sandbox: true },
     "cli",
@@ -970,7 +967,7 @@ test("deadline notice: effort retry draws a fresh preset id and resumes send non
           claude.report(out.stdout).outcome(out, launch),
   });
 
-  const run = runDelegate(
+  const run = launchDelegate(
     // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
     spec,
     { ...req, model: "m", effort: "high" },
@@ -1020,7 +1017,7 @@ const inlinePrompt = (argv: readonly string[] | undefined) => {
 test("windows wrap-up resume reaches the model inline as one line with the guardrail reminder", async () => {
   const h = harness(windows);
 
-  const run = runDelegate(
+  const run = launchDelegate(
     claude,
     { ...req, timeoutMs: 1_800_000 },
     "cli",
@@ -1059,7 +1056,7 @@ test("windows wrap-up resume reaches the model inline as one line with the guard
 
 test("windows continue resume reaches the model inline as one line with the guardrail reminder", async () => {
   const h = harness(windows);
-  const run = runDelegate(makeNudgeSpec("sess1"), req, "cli", h.ports);
+  const run = launchDelegate(makeNudgeSpec("sess1"), req, "cli", h.ports);
 
   await flush();
   h.finish(ok({ exit: 1, stdout: "empty" }));
@@ -1077,13 +1074,15 @@ test("windows continue resume reaches the model inline as one line with the guar
 });
 
 test("windows report-retry launch with an inline nudge sends its instruction as one line", async () => {
-  const h = harness(windows, {
-    "/r/p.md": "Reply with only the final JSON report.",
-  });
+  const h = harness(windows, { "/r/p.md": "Original brief" });
 
-  const run = runDelegate(
+  const run = launchDelegate(
     makeNudgeSpec("sess1"),
-    { ...req, resume: "sess1", inlineNudge: true },
+    {
+      ...req,
+      resume: "sess1",
+      nudge: "Reply with only the final JSON report.",
+    },
     "cli",
     h.ports
   );
@@ -1093,6 +1092,7 @@ test("windows report-retry launch with an inline nudge sends its instruction as 
   assert.equal(h.launches[0]?.argv[1], "resume:sess1");
   const prompt = inlinePrompt(h.launches[0]?.argv);
   assert.ok(prompt.includes("Reply with only the final JSON report."));
+  assert.ok(!prompt.includes("Original brief"));
   assert.equal(h.fs.files.has("/r/brief.md"), false, "no spill file");
   h.finish(ok({ stdout: "FINAL" }));
   await run;
@@ -1107,14 +1107,14 @@ test("windows launches keep the full guardrail without an inline nudge", async (
     },
     {
       name: "invalid resume id",
-      over: { resume: "bad id", inlineNudge: true as const },
+      over: { resume: "bad id", nudge: "Continue" },
     },
   ];
 
   for (const { name, over } of cases) {
     const h = harness(windows, { "/r/p.md": "Original brief" });
 
-    const run = runDelegate(
+    const run = launchDelegate(
       makeNudgeSpec("sess1"),
       { ...req, ...over },
       "cli",
@@ -1183,7 +1183,7 @@ const startEarly = async (
 ) => {
   const h = harness(posix);
 
-  const run = runDelegate(
+  const run = launchDelegate(
     spec,
     {
       ...req,

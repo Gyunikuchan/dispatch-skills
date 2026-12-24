@@ -1,3 +1,4 @@
+import { reasoningApart } from "../../lib/platform-registry.ts";
 import { addCounters, tokenTotal } from "../../lib/usage/rows.ts";
 import type { Counters } from "../../lib/usage/rows.ts";
 import type { InvocationFacts } from "./diagnostics-facts.ts";
@@ -23,14 +24,11 @@ export const cacheReadsOf = (
 };
 
 /** Input, cache writes and output; reasoning adds only where the platform counts it apart from output. */
-export const uncached = (
-  u: ModelUsage,
-  reasoningInOutput: boolean | undefined
-) =>
+export const uncached = (u: ModelUsage, platform: string | null | undefined) =>
   u.input +
   (u.cacheWrite ?? 0) +
   u.output +
-  (reasoningInOutput === false ? (u.reasoning ?? 0) : 0);
+  (reasoningApart(platform) ? (u.reasoning ?? 0) : 0);
 
 /** A launch of a platform CLI; a native reviewer run and a skipped attempt have no usage of their own. */
 export const isLaunchedCli = ({ surface, launched }: InvocationFacts) =>
@@ -40,12 +38,14 @@ export const measured = (i: InvocationFacts) =>
   isLaunchedCli(i) ? i.usage : undefined;
 
 /** Tokens a row bills: reasoning adds to the total only when the platform counts it apart from output. */
-export const billedTokens = (u: Counters, reasoningInOutput?: boolean) =>
-  tokenTotal(u) + (reasoningInOutput === false ? (u.reasoning ?? 0) : 0);
+export const billedTokens = (
+  u: Counters,
+  platform: string | null | undefined
+) => tokenTotal(u) + (reasoningApart(platform) ? (u.reasoning ?? 0) : 0);
 
 export interface UsageSample {
   usage: ModelUsage;
-  reasoningInOutput?: boolean | undefined;
+  platform: string | null | undefined;
 }
 
 export interface Totals {
@@ -63,7 +63,7 @@ const totalsOf = (samples: readonly UsageSample[]) => {
 
   for (const s of samples) {
     addCounters(acc, s.usage);
-    all += billedTokens(s.usage, s.reasoningInOutput);
+    all += billedTokens(s.usage, s.platform);
   }
 
   return { ...acc, all };

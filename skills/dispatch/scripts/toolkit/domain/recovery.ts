@@ -154,7 +154,7 @@ const churnOfRun = (
             pricer,
             model,
             usage,
-            workload?.hostReasoningInOutput,
+            workload?.hostPlatform,
             run.startedAt
           ) ?? []
       );

@@ -630,19 +630,19 @@ test("cost pricing adds reasoning at the output rate only when the unit counts i
   const usage = { input: 0, output: 1000, reasoning: 500 };
   const inside = pricedOf(pricer.price("claude-opus-5-5", usage));
   near(inside.low, perMillion(1000, 20));
-  assert.deepEqual(pricer.price("claude-opus-5-5", usage, true), inside);
+  assert.deepEqual(pricer.price("claude-opus-5-5", usage, "claude"), inside);
   assert.deepEqual(
-    pricer.price("claude-opus-5-5", { input: 0, output: 1000 }, false),
+    pricer.price("claude-opus-5-5", { input: 0, output: 1000 }, "opencode"),
     inside,
     "no reasoning counter adds nothing"
   );
   near(
-    pricedOf(pricer.price("claude-opus-5-5", usage, false)).low,
+    pricedOf(pricer.price("claude-opus-5-5", usage, "opencode")).low,
     perMillion(1500, 20)
   );
 
   const banded = pricedOf(
-    pricer.price(haiku, { ...usage, bands: { le100k: usage } }, false)
+    pricer.price(haiku, { ...usage, bands: { le100k: usage } }, "opencode")
   );
 
   near(banded.low, perMillion(1500, 0.5));
@@ -656,7 +656,7 @@ test("cost pricing adds reasoning at the output rate only when the unit counts i
       bare.price(
         "gemini-4-hydrogen",
         { input: 0, output: 100_000, reasoning: 100_000 },
-        false
+        "opencode"
       )
     ).low,
     3

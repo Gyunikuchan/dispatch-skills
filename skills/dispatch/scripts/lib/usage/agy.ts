@@ -26,12 +26,10 @@ import type {
   StoreQuery,
   StoreRead,
 } from "./rows.ts";
+import { readGap } from "./rows.ts";
 
 /** How many steps or rows past a mismatch the resync searches for the next aligned pair. */
 const MAX_LOOKAHEAD = 3;
-
-/** Agy's output count includes its thinking tokens. */
-const REASONING_IN_OUTPUT = true;
 
 const ID_REGEX = /^[A-Za-z0-9-]+$/u;
 
@@ -439,7 +437,6 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
           : { model: fallbackModel, effort: null, modelAssumed: true }),
         depth,
         ...step.time,
-        reasoningInOutput: REASONING_IN_OUTPUT,
         ...(repeated
           ? { skipResponse: true }
           : {
@@ -476,7 +473,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
     0
   );
 
-  if (notes.host?.["read budget reached"] !== undefined) {
+  if (readGap(notes, "host") === "stopped") {
     return result;
   }
 
@@ -505,7 +502,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
   let depth = 1;
 
   while (currentQueue.length > 0) {
-    if (notes.subagent?.["read budget reached"] !== undefined) {
+    if (readGap(notes, "subagent") === "stopped") {
       break;
     }
 
@@ -543,7 +540,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
     const candidates: string[] = [];
 
     for (const childId of eligibleThisLevel) {
-      if (notes.subagent?.["read budget reached"] !== undefined) {
+      if (readGap(notes, "subagent") === "stopped") {
         break;
       }
 
@@ -556,7 +553,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
         depth
       );
 
-      if (notes.subagent?.["read budget reached"] !== undefined) {
+      if (readGap(notes, "subagent") === "stopped") {
         break;
       }
 

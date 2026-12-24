@@ -17,7 +17,7 @@ import {
   readTranscript,
   stageAt,
 } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
-import { soleModelUsage } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
+import { pickCounters } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import type {
   ModelCall,
   StoreQuery,
@@ -139,7 +139,6 @@ test("registry requires a registered host and its declared safe session id", () 
             effort: null,
             depth: 0,
             atMs: 0,
-            reasoningInOutput: true,
             input: q.budget.remaining,
             output: 0,
           },
@@ -539,7 +538,6 @@ test("index usage row fields project to the persisted HostUsageRow shape", () =>
     cacheRead: 1,
     atMs: 3000,
     depth: 0,
-    reasoningInOutput: true,
   };
 
   const result = readHostUsage(
@@ -561,7 +559,6 @@ test("index usage row fields project to the persisted HostUsageRow shape", () =>
       output: 2,
       cacheRead: 1,
       bands: { le100k: { input: 10, output: 2, cacheRead: 1 } },
-      reasoningInOutput: true,
     },
   ]);
 });
@@ -576,7 +573,6 @@ test("host phase: folds rows per stage, phase, role and key with bands and bound
       output: 1,
       atMs: 500,
       depth: 0,
-      reasoningInOutput: true,
     },
     {
       role: "host" as const,
@@ -586,7 +582,6 @@ test("host phase: folds rows per stage, phase, role and key with bands and bound
       output: 2,
       atMs: 1500,
       depth: 0,
-      reasoningInOutput: true,
     },
     {
       role: "host" as const,
@@ -596,7 +591,6 @@ test("host phase: folds rows per stage, phase, role and key with bands and bound
       output: 3,
       atMs: 2500,
       depth: 0,
-      reasoningInOutput: true,
     },
     {
       role: "host" as const,
@@ -606,7 +600,6 @@ test("host phase: folds rows per stage, phase, role and key with bands and bound
       output: 4,
       atMs: 3500,
       depth: 0,
-      reasoningInOutput: true,
     },
   ];
 
@@ -656,7 +649,6 @@ test("turns: host rows sum per key only when all inputs for that key carry turns
     output: 2,
     atMs: 3000,
     depth: 0,
-    reasoningInOutput: true,
   };
 
   const rows = [
@@ -695,7 +687,6 @@ test("Response counts retain stage and agent coverage while token totals reconci
     output: 2,
     atMs: 100,
     depth: 1,
-    reasoningInOutput: true,
   };
 
   const rows = [
@@ -764,7 +755,6 @@ test("response overflow keeps the observed count and same-subset input by stage"
     output: 2,
     atMs: 3000,
     depth: 1,
-    reasoningInOutput: true,
   };
 
   const rows = Array.from({ length: 34 }, (_, i) => ({
@@ -832,7 +822,6 @@ test("readHostUsage computes subagentCount across 40 distinct subagents before 3
     output: 2,
     atMs: 2500,
     depth: 0,
-    reasoningInOutput: true,
     turns: 1,
     toolCalls: 2,
     toolTurns: 1,
@@ -847,7 +836,6 @@ test("readHostUsage computes subagentCount across 40 distinct subagents before 3
     output: 1,
     atMs: 3000 + i,
     depth: i === 39 ? 3 : 1,
-    reasoningInOutput: true,
     turns: 1,
     toolCalls: 1,
     toolTurns: 1,
@@ -924,7 +912,6 @@ test("readHostUsage omits subagentCount, maxSubagentDepth, userTurns, and turn/t
     output: 2,
     atMs: 2500,
     depth: 0,
-    reasoningInOutput: true,
     turns: 1,
     toolCalls: 2,
     toolTurns: 1,
@@ -939,7 +926,6 @@ test("readHostUsage omits subagentCount, maxSubagentDepth, userTurns, and turn/t
     output: 1,
     atMs: 3000,
     depth: 2,
-    reasoningInOutput: true,
     turns: 1,
     toolCalls: 1,
     toolTurns: 1,
@@ -1011,7 +997,6 @@ test("foldHostRows excludes skipResponse rows from turns and tool sums", () => {
     output: 2,
     atMs: 1000,
     depth: 0,
-    reasoningInOutput: true,
     responseActor: "h",
   };
 
@@ -1048,7 +1033,6 @@ const agentRow = (actor: string, model: string, inputTokens: number) => ({
   cacheRead: 3,
   atMs: 3000,
   depth: 1,
-  reasoningInOutput: false,
   turns: 1,
   responseActor: actor,
 });
@@ -1184,7 +1168,6 @@ const namedRow = (
   output: 1,
   atMs,
   depth: role === "host" ? 0 : 1,
-  reasoningInOutput: true,
   turns: 1,
   responseActor: actor,
 });
@@ -1499,29 +1482,30 @@ test("stored facts keep an allowlisted host unavailable reason with no rows", ()
   assert.equal(facts.hostUsages?.[0]?.unavailable, "host id not captured");
 });
 
-test("a sole model keeps its cache-write total and TTL split", () => {
-  assert.deepEqual(
-    soleModelUsage({
-      input: 1,
-      output: 2,
-      cacheRead: 3,
-      cacheWrite: 7,
-      cacheWrite5m: 4,
-      cacheWrite1h: 3,
-      reasoning: 5,
-    }),
-    {
-      input: 1,
-      output: 2,
-      cacheRead: 3,
-      cacheWrite: 7,
-      cacheWrite5m: 4,
-      cacheWrite1h: 3,
-      reasoning: 5,
-    }
-  );
+test("picked counters keep every reported counter and nothing else", () => {
+  const record = {
+    turns: 9,
+    bands: {},
+    input: 1,
+    output: 2,
+    cacheRead: 3,
+    cacheWrite: 7,
+    cacheWrite5m: 4,
+    cacheWrite1h: 3,
+    reasoning: 5,
+  };
 
-  assert.deepEqual(soleModelUsage({ input: 1, output: 2 }), {
+  assert.deepEqual(pickCounters(record), {
+    input: 1,
+    output: 2,
+    cacheRead: 3,
+    cacheWrite: 7,
+    cacheWrite5m: 4,
+    cacheWrite1h: 3,
+    reasoning: 5,
+  });
+
+  assert.deepEqual(pickCounters({ input: 1, output: 2 }), {
     input: 1,
     output: 2,
   });
@@ -1681,7 +1665,6 @@ const call = (
   input: 0,
   output: 1,
   atMs,
-  reasoningInOutput: true,
   ...counts,
 });
 

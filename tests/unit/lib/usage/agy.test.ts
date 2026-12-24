@@ -294,7 +294,6 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       depth: 0,
       atMs: 1500,
       responseActor: hostId,
-      reasoningInOutput: true,
       input: 100,
       output: 10,
       cacheRead: 20,
@@ -311,7 +310,6 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       depth: 0,
       atMs: 3500,
       responseActor: hostId,
-      reasoningInOutput: true,
       input: 200,
       output: 25,
       cacheRead: 40,
@@ -328,7 +326,6 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       depth: 1,
       atMs: 2500,
       responseActor: child1Id,
-      reasoningInOutput: true,
       input: 50,
       output: 5,
       cacheRead: 10,
@@ -346,7 +343,6 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       depth: 1,
       atMs: 2800,
       responseActor: child2Id,
-      reasoningInOutput: true,
       input: 60,
       output: 6,
       reasoning: 4,
@@ -363,7 +359,6 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       depth: 2,
       atMs: 3200,
       responseActor: grandchildId,
-      reasoningInOutput: true,
       input: 30,
       output: 3,
       cacheRead: 5,
@@ -462,7 +457,6 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
       atMs: 1500,
       modelAssumed: true,
       responseActor: hostId,
-      reasoningInOutput: true,
       input: 150,
       output: 20,
     },
@@ -478,7 +472,6 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
       atMs: 2500,
       modelAssumed: true,
       responseActor: child1Id,
-      reasoningInOutput: true,
       input: 80,
       output: 10,
       dispatchRole: "unknown",
@@ -1173,6 +1166,6 @@ test("thinking tokens are part of output for host and subagent rows", () => {
 
   for (const r of result.rows) {
     assert.equal(r.reasoning, 160);
-    assert.equal(billedTokens(r, r.reasoningInOutput), 310);
+    assert.equal(billedTokens(r, "agy"), 310);
   }
 });

@@ -46,7 +46,6 @@ const subject: ProcessSubject = {
         program.missing === true
           ? ["dispatch-contract-missing-binary"]
           : [process.execPath, "-e", programScript(program)],
-      stdin: null,
       env: Object.fromEntries(
         Object.entries(process.env).filter(
           (entry): entry is [string, string] => entry[1] !== undefined

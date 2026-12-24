@@ -819,10 +819,7 @@ const hostEnvOf = (options: MeasureOptions, host: string, hostId: string) => {
 const hostTokensOf = (host: HostUsageFacts) =>
   host.rows
     .filter((row) => row.role === "host")
-    .reduce(
-      (total, row) => total + billedTokens(row, row.reasoningInOutput),
-      0
-    );
+    .reduce((total, row) => total + billedTokens(row, host.platform), 0);
 
 // SECTION: Denials
 

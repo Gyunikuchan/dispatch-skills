@@ -1636,7 +1636,6 @@ test("host platform edges render adapter coverage or explicit unavailability", (
               effort: null,
               depth: 0,
               atMs: 0,
-              reasoningInOutput: false,
               input: 17,
               output: 4,
               cacheRead: 2,
@@ -4697,7 +4696,6 @@ const opencodeUsage = (): HostUsageFacts => ({
       effort: null,
       input: 400,
       output: 50,
-      reasoningInOutput: false,
     },
   ],
   userTurns: 1,
@@ -4763,14 +4761,10 @@ test("host usage records aggregate like runs: an H10 finding names the platform 
   assert.match(text, /opencode host: cache-read share/u);
 });
 
-test("host usage records aggregate like runs: each agent prices with its own record's reasoningInOutput", () => {
+test("host usage records aggregate like runs: each agent prices with its own record's platform", () => {
   const reasoned = { input: 1000, output: 100, reasoning: 100 };
 
-  const record = (
-    platform: string,
-    agent: string,
-    reasoningInOutput: boolean
-  ): HostUsageFacts => ({
+  const record = (platform: string, agent: string): HostUsageFacts => ({
     platform,
     rows: [
       {
@@ -4780,7 +4774,6 @@ test("host usage records aggregate like runs: each agent prices with its own rec
         effort: null,
         input: 1,
         output: 1,
-        reasoningInOutput,
       },
     ],
     agentsDropped: false,
@@ -4789,8 +4782,8 @@ test("host usage records aggregate like runs: each agent prices with its own rec
 
   const subject = facts({
     hostUsages: [
-      record("claude", "subagent-1", true),
-      record("opencode", "subagent-2", false),
+      record("claude", "subagent-1"),
+      record("opencode", "subagent-2"),
     ],
   });
 
@@ -7453,12 +7446,12 @@ test("agent rows: one agent over two stages prices each row from its own entries
 
 test("H5: reasoning tokens outside the output count toward the dominant invocation", () => {
   const reasoning = invocation({
-    slot: "codex[0]",
+    slot: "opencode[0]",
+    platform: "opencode",
     usage: {
       input: 1000,
       output: 0,
       reasoning: 9000,
-      reasoningInOutput: false,
     },
   });
 

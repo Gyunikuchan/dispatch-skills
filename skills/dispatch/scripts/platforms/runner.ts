@@ -1,21 +1,25 @@
 // The one delegate runner: credential stripping, sensitive-file guardrail, argv spill, timeout with tree kill, output cap,
-// then `spec.report`.
+// then `spec.report`. `nextLaunch` chooses what follows each launch.
 
-import { nodeErrorCode, toPosixPath } from "../lib/fs-ext.ts";
+import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { hasText } from "../lib/json.ts";
 import { validSessionId } from "../lib/session-id.ts";
 import type { SessionRead } from "../lib/usage/delegate.ts";
 import type { DelegateQuery, DiagnosticUsage } from "../lib/usage/rows.ts";
-import { measureLaunch } from "./measure.ts";
-import { startOwned } from "./owned-process.ts";
 import {
-  KILL_ESCALATION_MS,
-  mustSpill,
-  sanitizeEnv,
-} from "./process-policy.ts";
+  CONTINUE_PROMPT,
+  deadlineNotice,
+  firstPrompt,
+  nudgeLine,
+  withPrompt,
+  WRAP_UP_PROMPT,
+} from "./launch-prompt.ts";
+import { measureLaunch } from "./measure.ts";
+import { nextLaunch, WRAP_UP_LEAD_MS } from "./next-launch.ts";
+import { startOwned } from "./owned-process.ts";
+import { KILL_ESCALATION_MS, sanitizeEnv } from "./process-policy.ts";
 import { failOutcome } from "./response.ts";
-import { formatSafetyPrompt, sessionScope } from "./sensitive-paths.ts";
-import { launchMarksOf, MAX_RESUMES, NEW_SESSION } from "./types.ts";
+import { launchMarksOf, NEW_SESSION } from "./types.ts";
 import type {
   Clock,
   DelegateRequest,
@@ -23,6 +27,7 @@ import type {
   Launch,
   LifecycleStep,
   LaunchRequest,
+  LaunchStart,
   ModeId,
   OsEnv,
   PlatformSpec,
@@ -31,15 +36,58 @@ import type {
   ProcessResult,
   RunOutcome,
   RunnerFs,
+  SessionBaseline,
   StdoutReport,
 } from "./types.ts";
 
-const invocationAttribution = (
-  spec: PlatformSpec,
-  model: string | null,
-  effort: string | null,
-  configuredEffort: string | null,
-  usage?: DiagnosticUsage
+export interface RunnerPorts {
+  process: ProcessPort;
+  clock: Clock;
+  fs: RunnerFs;
+  /** Reads one launch's own records from the platform's session store. */
+  readSession: (query: Omit<DelegateQuery, "fs" | "budget">) => SessionRead;
+  env: Readonly<Record<string, string | undefined>>;
+  osEnv: OsEnv;
+  /** Resolved executable for the mode (discovery); null when it is missing. */
+  binary: string | null;
+  nonce: () => string;
+}
+
+type Failure = Extract<RunOutcome, { status: "fail" }>;
+
+/** One delegate call: what it asks for, and the rows that journal its launches. */
+interface Call {
+  spec: PlatformSpec;
+  mode: ModeId;
+  /** The caller's request, or the effective one once the CLI's own settings are known. */
+  req: DelegateRequest;
+  ports: RunnerPorts;
+  /** One row per launch attempt, including the effort retry and attempts that never launched. */
+  invocations: Invocation[];
+  /** Steps that ran before the first launch and that no row holds yet. */
+  preflight: LifecycleStep[];
+  /** The effort of the next launch; null once the CLI rejected the requested one. */
+  effort: string | null;
+}
+
+/** The launches of one call, updated as each one starts and ends. */
+interface Run extends Call {
+  current: LaunchRequest;
+  attempts: number;
+  deadline: number;
+  wrapUpPossible: boolean;
+  /** The next launch is the wrap-up launch, which is always the last. */
+  wrappingUp: boolean;
+  softState: "triggered" | "skipped" | null;
+  baseline: SessionBaseline;
+  previousEndMs: number | null;
+}
+
+// SECTION: Invocation rows
+
+const attributionOf = (
+  { spec, req: { model }, effort }: Call,
+  usage: DiagnosticUsage | undefined
 ) => {
   const policy = spec.invocationAttribution;
 
@@ -51,7 +99,7 @@ const invocationAttribution = (
     return {
       model: usage?.actualModels?.[0] ?? null,
       effort: usage?.actualEffort ?? null,
-      ...(hasText(configuredEffort) && { configuredEffort }),
+      ...(hasText(effort) && { configuredEffort: effort }),
     };
   }
 
@@ -72,340 +120,573 @@ const notifyObserver = (notify: () => void) => {
   }
 };
 
-const recordInvocation = (
-  rows: Invocation[],
-  req: DelegateRequest,
-  row: Invocation
-) => {
-  rows.push(row);
+/** Tells the caller of one launch and returns its row. */
+const reportRow = (
+  call: Call,
+  facts: Omit<Invocation, "platform" | "model" | "effort" | "mode">
+): Invocation => {
+  const row: Invocation = {
+    platform: call.spec.id,
+    ...attributionOf(call, facts.usage),
+    mode: call.mode,
+    ...facts,
+  };
+
   notifyObserver(() => {
-    req.onInvocation?.(row);
+    call.req.onInvocation?.(row);
   });
+
+  return row;
 };
+
+/** Journals one launch of this call. Preflight ran once for the whole call, so only the first row takes its steps. */
+const record = (
+  call: Call,
+  steps: readonly LifecycleStep[] | undefined,
+  facts: Parameters<typeof reportRow>[1]
+) => {
+  const lifecycleSteps = [...call.preflight.splice(0), ...(steps ?? [])];
+
+  call.invocations.push(
+    reportRow(call, {
+      ...facts,
+      ...(lifecycleSteps.length > 0 && { lifecycleSteps }),
+    })
+  );
+};
+
+/** Ends the call on a launch that never started. */
+const refuse = (
+  call: Call,
+  outcome: Failure,
+  {
+    attempts = 0,
+    briefFile = null,
+    steps,
+  }: {
+    attempts?: number;
+    briefFile?: string | null;
+    steps?: readonly LifecycleStep[] | undefined;
+  } = {}
+) => {
+  record(call, steps, { launched: false, outcome: outcome.cls });
+
+  return {
+    outcome,
+    result: null,
+    attempts,
+    briefFile,
+    invocations: call.invocations,
+  };
+};
+
+// SECTION: Sessions
 
 interface Ended {
   result: ProcessResult;
   report: StdoutReport;
 }
 
-/** The row's lifecycle steps; preflight ran once for the whole call, so only the first row that this call launches takes it. */
-const lifecycleOf = (track: Attempts, steps: readonly LifecycleStep[] = []) => {
-  const lifecycleSteps = [...track.preflight.splice(0), ...steps];
-
-  return lifecycleSteps.length > 0 && { lifecycleSteps };
-};
-
-/* oxlint-disable eslint/complexity -- attempt loop enumerates every prepare, launch, resume, and coverage branch; refactor deferred. */
-const runAttempts = async (
-  spec: PlatformSpec,
-  req: DelegateRequest,
-  mode: ModeId,
-  ports: RunnerPorts,
-  track: Attempts
-) => {
-  const { invocations } = track;
-
-  const unlaunched = (
-    outcome: Extract<RunOutcome, { status: "fail" }>,
-    attempts: number,
-    briefFile: string | null,
-    steps?: LifecycleStep[]
-  ) => {
-    recordInvocation(invocations, req, {
-      platform: spec.id,
-      ...invocationAttribution(spec, req.model, track.effort, req.effort),
-      mode,
-      launched: false,
-      outcome: outcome.cls,
-      ...lifecycleOf(track, steps),
-    });
-
-    return { outcome, result: null, attempts, briefFile, invocations };
-  };
-
-  let deadline = ports.clock.now() + req.timeoutMs;
-  const runBudget = req.timeoutMs;
-  const wrapUpPossible = runBudget >= WRAP_UP_FLOOR_MS;
-
-  const deadlineLine = deadlineNotice(
-    deadline,
-    runBudget,
-    wrapUpPossible ? deadline - WRAP_UP_LEAD_MS : undefined
+/** The session that the current launch shows in its report, its stop and its ids. */
+const sessionOf = (
+  { current }: Run,
+  stdout: StdoutReport,
+  stop: Pick<ProcessResult, "stderrTail" | "idleMs" | "wrapUpStop">
+) =>
+  validSessionId(
+    stdout.session({
+      stderrTail: stop.stderrTail,
+      idleMs: stop.idleMs,
+      wrapUpStop: stop.wrapUpStop,
+      resume: current.resume,
+      sessionPreset: current.sessionPreset,
+    })
   );
 
-  const sandbox = req.sandbox && spec.sandbox !== undefined;
+/** The session that a wrap-up can resume once the current launch is stopped. */
+const wrapUpSession = (
+  run: Run,
+  stdout: StdoutReport,
+  stop: Parameters<typeof sessionOf>[2]
+) =>
+  sessionOf(run, stdout, stop) ??
+  (run.spec.stopHidesSession ? null : validSessionId(run.current.resume));
 
-  if (sandboxBlocked(spec, req.sandbox, ports.osEnv)) {
-    return unlaunched(
-      failOutcome(
-        "sandbox-unsupported",
-        `${spec.id} sandbox is unsupported on this host; set sandbox: false to run unsandboxed`
-      ),
-      0,
-      null
-    );
+const readSession = (
+  { spec, mode, req, ports }: Run,
+  launch: Pick<DelegateQuery, "sessionId" | "startMs" | "endMs" | "resumed">
+): SessionRead => {
+  try {
+    return ports.readSession({
+      ...launch,
+      platform: spec.id,
+      home: ports.osEnv.home,
+      env: (name) => ports.env[name],
+      cwd: req.cwd,
+      ...(spec.storeDir && { storeDir: spec.storeDir(ports.osEnv, mode) }),
+    });
+  } catch {
+    return { complete: false };
+  }
+};
+
+/** Reports the launch that an earlier process began without a row; its window ends where the resume window starts. */
+const reportInterrupted = (run: Run, open: LaunchStart, sessionId: string) => {
+  const endMs = run.ports.clock.now();
+
+  // An empty window cannot hold a record, so the read is skipped as unusable.
+  const { usage, coverage, baseline } = measureLaunch({
+    read:
+      endMs > open.startMs
+        ? readSession(run, {
+            sessionId,
+            startMs: open.startMs,
+            endMs,
+            resumed: open.nudge === true,
+          })
+        : { complete: false },
+    stdout: undefined,
+    ok: false,
+    baseline: run.baseline,
+  });
+
+  // Without a session record this launch keeps the baseline that its stdout report would have moved.
+  run.baseline = { ...(usage ? baseline : run.baseline), endMs };
+  run.previousEndMs = endMs;
+
+  reportRow(run, {
+    launched: true,
+    startMs: open.startMs,
+    endMs,
+    outcome: "timeout",
+    baseline: run.baseline,
+    ...launchMarksOf(open),
+    ...(usage && { usage }),
+    ...(coverage.length > 0 && { coverage }),
+  });
+};
+
+// SECTION: One launch
+
+const patchLaunch = (run: Run, fields: Partial<LaunchRequest>) => {
+  run.current = { ...run.current, ...fields };
+};
+
+const prepareOutcomeOf = (
+  pre: Prelaunch | undefined
+): LifecycleStep["outcome"] => {
+  if (pre?.kind !== "fail") {
+    return "ok";
   }
 
-  const session = sessionScope(req.sessionRoot, ports.fs);
+  return pre.outcome.cls === "timeout" ? "timeout" : "failed";
+};
 
-  const body = ports.fs.readText(req.promptPath);
+/** Waits past the end of the previous launch, so a resumed request never shares its boundary millisecond; true when the clock stood still. */
+const clockBehind = ({ ports: { clock }, deadline, previousEndMs }: Run) => {
+  if (previousEndMs === null) {
+    return false;
+  }
 
-  const scope = {
-    ...session,
-    workspaceRoot: req.cwd,
-  };
+  const waitStart = clock.elapsed();
 
-  // The deadline follows the body so the body stays a stable prefix across launches.
-  // A nudge for a resumed session is one line: the session holds the guardrail already, and on Windows a line break would spill the prompt to a file.
-  const guarded =
-    req.inlineNudge === true && validSessionId(req.resume) !== null
-      ? nudgeLine(deadlineLine, body.trim())
-      : formatSafetyPrompt(`${body}\n\n${deadlineLine}`, scope);
+  while (
+    clock.now() <= previousEndMs &&
+    clock.elapsed() - waitStart < 5 &&
+    clock.now() < deadline
+  ) {
+    // Spin until the clock advances or the 5 ms / deadline cap is reached.
+  }
 
-  const base: LaunchRequest = {
-    ...req,
-    sandbox,
-    binary: ports.binary,
-    prompt: guarded,
-    briefFile: null,
-    osEnv: ports.osEnv,
-  };
+  return clock.now() <= previousEndMs;
+};
 
-  // The initial launch prefers the per-slot stable file; any failure there falls back to `req.briefPath`.
-  const spillTo = (prompt: string, stable: string | undefined) => {
-    if (stable !== undefined) {
-      try {
-        ports.fs.writeText(stable, prompt);
+interface Launched {
+  kind: "ended";
+  result: ProcessResult;
+  startMs: number;
+  endMs: number;
+  /** The start time cannot separate this launch's records from the previous launch's. */
+  unseparated: boolean;
+  /** The session that the wrap-up stop named. */
+  named: string | null;
+}
 
-        return stable;
-      } catch (error) {
-        try {
-          ports.fs.writeText(req.briefPath, prompt);
+type Attempt =
+  | Launched
+  | { kind: "refused"; outcome: Failure }
+  | { kind: "threw"; error: unknown };
 
-          return req.briefPath;
-        } catch {
-          throw error;
-        }
-      }
-    }
+/** Prepares the current launch and runs it to its exit. */
+const launchCurrent = async (
+  run: Run,
+  marks: ReturnType<typeof launchMarksOf>,
+  steps: LifecycleStep[] | undefined
+): Promise<Attempt> => {
+  const { spec, req, mode, ports } = run;
+  const { clock } = ports;
+  const isResume = marks.nudge === true;
+  let pre: Prelaunch | undefined;
 
-    ports.fs.writeText(req.briefPath, prompt);
+  if (!isResume) {
+    run.baseline = NEW_SESSION;
+  }
 
-    return req.briefPath;
-  };
+  if (spec.presetsSession) {
+    patchLaunch(run, { sessionPreset: isResume ? null : ports.nonce() });
+  }
 
-  const preparePrompt = (
-    launch: LaunchRequest,
-    prompt: string,
-    stable?: string
-  ) => {
-    // The batch ceiling covers the whole command line, so fixed arguments spend budget too.
-    const reserved = bytes(
-      spec.argv({ ...launch, prompt: "" }, mode).argv.join(" ")
-    );
+  if (spec.prepare) {
+    const startMs = clock.now();
 
-    if (!mustSpill(prompt, ports.osEnv, ports.binary, reserved)) {
-      return { ...launch, prompt, briefFile: null };
-    }
-
-    const briefFile = spillTo(prompt, stable);
-
-    return { ...launch, prompt: spillPointer(briefFile), briefFile };
-  };
-
-  const resumeLaunch = (
-    launch: LaunchRequest,
-    resume: string,
-    timeoutMs: number,
-    instruction: string,
-    wrapUpAt?: number
-  ) => {
-    const prompt = nudgeLine(
-      deadlineNotice(deadline, timeoutMs, wrapUpAt),
-      instruction
-    );
-
-    return preparePrompt({ ...launch, resume, timeoutMs }, prompt);
-  };
-
-  const copyStalled = (result: ProcessResult, model: string | null) => {
     try {
-      const stalledPath = `${req.logPath}.stalled`;
-      let existing = "";
-
-      try {
-        existing = ports.fs.readText(stalledPath);
-      } catch (error) {
-        if (nodeErrorCode(error) !== "ENOENT") {
-          throw error;
-        }
-      }
-
-      const separator = existing && !existing.endsWith("\n") ? "\n" : "";
-      const header = `## ${spec.id} ${model ?? "unknown"} stalled`;
-      ports.fs.writeText(
-        stalledPath,
-        `${existing}${separator}${header}\n${result.stdout ?? ""}\n`
-      );
-    } catch {
-      // Best effort: a copy failure skips the copy, not the resume.
+      pre = await spec.prepare(run.current, run.deadline);
+    } catch (error) {
+      return { kind: "threw", error };
     }
-  };
 
-  let attempts = 0;
-  let current = preparePrompt(base, guarded, req.stableBriefPath);
-  let resumesUsed = req.resumesUsed ?? 0;
-  /** The stall that the current resume continues. */
-  let stalled: { outcome: RunOutcome; ended: Ended } | null = null;
-  // NOTE: codex reports a session before an empty exit, so a session id alone does not prove the stall is recoverable.
-  const MAX_EMPTY_OUTPUT_RESUMES = 1;
-  let emptyOutputStreak = 0;
-  const CAPACITY_WAIT_MS = 30_000;
-  const CAPACITY_WAIT_CAP_MS = 120_000;
-  let lastSessionId = validSessionId(req.resume);
+    steps?.push({
+      step: "prepare",
+      elapsedMs: Math.round(clock.now() - startMs),
+      budgetMs: Math.max(0, run.deadline - startMs),
+      outcome: prepareOutcomeOf(pre),
+    });
+  }
 
-  /** The launch that the wrap-up launch continues; once set, the next launch is the last. */
-  let wrapUpPrev: Ended | null = null;
-  let softState: "triggered" | "skipped" | null = null;
+  if (pre?.kind === "fail") {
+    return { kind: "refused", outcome: pre.outcome };
+  }
 
-  /** The session that the current launch shows in its report, its stop and its ids. */
-  const sessionOf = (
-    report: StdoutReport,
-    stop: Pick<ProcessResult, "stderrTail" | "idleMs" | "wrapUpStop">
-  ) =>
-    validSessionId(
-      report.session({
-        stderrTail: stop.stderrTail,
-        idleMs: stop.idleMs,
-        wrapUpStop: stop.wrapUpStop,
-        resume: current.resume,
-        sessionPreset: current.sessionPreset,
-      })
+  try {
+    const unseparated = isResume && clockBehind(run);
+    const remaining = run.deadline - clock.now();
+
+    if (remaining <= 0) {
+      return {
+        kind: "refused",
+        outcome: failOutcome(
+          "timeout",
+          "preparation exhausted delegate deadline"
+        ),
+      };
+    }
+
+    patchLaunch(run, { timeoutMs: remaining });
+
+    const launch = spec.argv(run.current, mode);
+    let named: string | null = null;
+
+    run.attempts += 1;
+
+    // A resumed launch starts after previousEndMs so a shared boundary millisecond stays with the earlier launch.
+    const startMs =
+      run.previousEndMs === null
+        ? clock.now()
+        : Math.max(clock.now(), run.previousEndMs + 1);
+
+    if (req.collectUsage === true) {
+      notifyObserver(() => {
+        req.onLaunch?.({ startMs, ...marks });
+      });
+    }
+
+    const result = await launchOnce(
+      {
+        ...launch,
+        env: { ...sanitizeEnv(ports.env), ...launch.env, ...pre?.env },
+      },
+      run.current,
+      ports,
+      spec,
+      steps,
+      {
+        runDeadline: run.deadline,
+        enabled: run.wrapUpPossible && !run.wrappingUp,
+        nameSession: () => {
+          named = wrapUpSession(
+            run,
+            spec.report(ports.fs.readText(run.current.logPath)),
+            { stderrTail: "", wrapUpStop: true }
+          );
+
+          return named;
+        },
+        soft: isResume ? undefined : softStopOf(run),
+      }
     );
 
-  const wrapUpSession = (...ended: Parameters<typeof sessionOf>) =>
-    sessionOf(...ended) ??
-    (spec.presetsSession === true || spec.silentUntilExit !== true
-      ? validSessionId(current.resume)
-      : null);
-
-  const finish = (outcome: RunOutcome, ended: Ended) => {
-    // A failed launch names its session so the caller can resume it on another model.
-    const sessionId =
-      outcome.status === "fail"
-        ? (sessionOf(ended.report, ended.result) ??
-          validSessionId(current.resume))
-        : null;
+    run.previousEndMs = clock.now();
 
     return {
-      outcome: sessionId === null ? outcome : { ...outcome, sessionId },
-      result: ended.result,
-      attempts,
-      briefFile: current.briefFile,
-      invocations,
+      kind: "ended",
+      result,
+      startMs,
+      endMs: run.previousEndMs,
+      unseparated,
+      named,
     };
-  };
-
-  const wrapUpTimeout = (prev: Ended) =>
-    finish(
-      failOutcome(
-        "timeout",
-        `wrap-up resume did not complete; partial output at ${prev.result.stdoutPath}`
-      ),
-      prev
-    );
-
-  // A launch that cannot start ends a wrap-up as its timeout and a stall resume as the stall; null leaves the fault to the caller.
-  const bail = () => {
-    if (wrapUpPrev) {
-      return wrapUpTimeout(wrapUpPrev);
-    }
-
-    return stalled && finish(stalled.outcome, stalled.ended);
-  };
-
-  // The capacity wait reuses the runner clock so every test harness keeps its existing ports.
-  const sleep = async (ms: number) => {
-    // oxlint-disable-next-line promise/avoid-new -- clock.after is callback-only; a deferred promise bridges it to async/await.
-    await new Promise<void>((resolve) => {
-      ports.clock.after(ms, resolve);
-    });
-  };
-
-  let baseline = req.baseline ?? NEW_SESSION;
-  let previousEndMs = baseline.endMs ?? null;
-
-  const readSession = (
-    launch: Pick<DelegateQuery, "sessionId" | "startMs" | "endMs" | "resumed">
-  ) => {
-    try {
-      return ports.readSession({
-        ...launch,
-        platform: spec.id,
-        home: ports.osEnv.home,
-        env: (name) => ports.env[name],
-        cwd: req.cwd,
-        ...(spec.storeDir && { storeDir: spec.storeDir(ports.osEnv, mode) }),
-      });
-    } catch {
-      return { complete: false };
-    }
-  };
-
-  // SECTION: interrupted launch. An earlier process began this launch and recorded no row; its window ends where the resume window starts.
-  if (
-    req.collectUsage === true &&
-    req.openLaunch !== undefined &&
-    hasText(req.resume)
-  ) {
-    const open = req.openLaunch;
-    const endMs = ports.clock.now();
-
-    // An empty window cannot hold a record, so the read is skipped as unusable.
-    const measured = measureLaunch({
-      read:
-        endMs > open.startMs
-          ? readSession({
-              sessionId: req.resume,
-              startMs: open.startMs,
-              endMs,
-              resumed: open.nudge === true,
-            })
-          : { complete: false },
-      stdout: undefined,
-      ok: false,
-      baseline,
-    });
-
-    const { usage, coverage } = measured;
-
-    // Without a session record this launch keeps the baseline that its stdout report would have moved.
-    baseline = { ...(usage ? measured.baseline : baseline), endMs };
-
-    notifyObserver(() => {
-      req.onInvocation?.({
-        platform: spec.id,
-        ...invocationAttribution(
-          spec,
-          req.model,
-          track.effort,
-          req.effort,
-          usage
-        ),
-        mode,
-        launched: true,
-        startMs: open.startMs,
-        endMs,
-        outcome: "timeout",
-        baseline,
-        ...launchMarksOf(open),
-        ...(usage && { usage }),
-        ...(coverage.length > 0 && { coverage }),
-      });
-    });
-
-    previousEndMs = endMs;
+  } catch (error) {
+    return { kind: "threw", error };
+  } finally {
+    await pre?.release();
   }
+};
+
+/** The caller's early stop, which one call takes at most once. */
+const softStopOf = (run: Run): WrapUpPort["soft"] => {
+  const { softWrapUp } = run.req;
+
+  return softWrapUp === undefined || run.softState !== null
+    ? undefined
+    : {
+        cutoffMs: run.wrapUpPossible
+          ? run.deadline - WRAP_UP_LEAD_MS
+          : run.deadline,
+        subscribe: (arm) => softWrapUp.subscribe(arm),
+        onOutcome: (outcome) => {
+          run.softState = outcome.state;
+          notifyObserver(() => {
+            softWrapUp.onOutcome(outcome);
+          });
+        },
+      };
+};
+
+const responseOutcomeOf = (result: ProcessResult): LifecycleStep["outcome"] => {
+  if (result.timedOut) {
+    return "timeout";
+  }
+
+  return result.exit === 0 && !result.truncated ? "ok" : "failed";
+};
+
+/** Measures one ended launch and journals its row; `sessionId` is the session that the launch itself shows. */
+const recordLaunch = (
+  run: Run,
+  ended: Ended,
+  { startMs, endMs, unseparated }: Launched,
+  marks: ReturnType<typeof launchMarksOf>,
+  steps: LifecycleStep[] | undefined
+) => {
+  const { spec, req, current } = run;
+  const { result } = ended;
+  const outcome = settle(spec, current, ended);
+  const sessionId = sessionOf(run, ended.report, result);
+
+  steps?.push({
+    step: "response",
+    elapsedMs: Math.round(result.durationMs),
+    budgetMs: current.timeoutMs,
+    outcome: responseOutcomeOf(result),
+  });
+
+  // Cut output can end before the session id, so the ids the runner holds back it up.
+  const measuredId = result.truncated
+    ? (sessionId ??
+      validSessionId(current.resume) ??
+      validSessionId(current.sessionPreset))
+    : sessionId;
+
+  let read: SessionRead | undefined;
+
+  if (req.collectUsage === true) {
+    read =
+      unseparated || measuredId === null
+        ? { complete: false }
+        : readSession(run, {
+            sessionId: measuredId,
+            startMs,
+            endMs,
+            resumed: marks.nudge === true,
+          });
+  }
+
+  const { usage, coverage, baseline } = measureLaunch({
+    read,
+    stdout: result.truncated ? undefined : ended.report.usage,
+    ok: outcome.status === "ok",
+    baseline: run.baseline,
+  });
+
+  run.baseline = { ...baseline, endMs };
+
+  if (
+    !usage &&
+    spec.usageUnavailable &&
+    !coverage.includes(spec.usageUnavailable)
+  ) {
+    coverage.push(spec.usageUnavailable);
+  }
+
+  record(run, steps, {
+    launched: true,
+    durationMs: result.durationMs,
+    startMs,
+    endMs,
+    outcome: outcome.status === "ok" ? "ok" : outcome.cls,
+    baseline: run.baseline,
+    ...marks,
+    ...(usage && { usage }),
+    ...(read && {
+      responses: read.responses ?? [
+        { role: "delegate", basis: "unavailable", coverage: "unknown" },
+      ],
+      ...(read.agentsDropped && { agentsDropped: true }),
+      ...(coverage.length > 0 && { coverage }),
+    }),
+  });
+
+  return { outcome, sessionId };
+};
+
+// SECTION: One call
+
+/** Runs shorter than this never stop for wrap-up. */
+const WRAP_UP_FLOOR_MS = 10 * 60_000;
+
+/** Extends the call itself, so a launch that throws still finds the rows and the effort of its call. */
+const startRun = (call: Call, binary: string): Run => {
+  const { spec, mode, req, ports } = call;
+  const deadline = ports.clock.now() + req.timeoutMs;
+  const wrapUpPossible = req.timeoutMs >= WRAP_UP_FLOOR_MS;
+
+  const prompt = firstPrompt(
+    req,
+    deadlineNotice(
+      deadline,
+      req.timeoutMs,
+      wrapUpPossible ? deadline - WRAP_UP_LEAD_MS : undefined
+    ),
+    ports.fs
+  );
+
+  const baseline = req.baseline ?? NEW_SESSION;
+
+  return Object.assign(call, {
+    current: withPrompt(
+      spec,
+      mode,
+      {
+        ...req,
+        sandbox: req.sandbox && spec.sandbox !== undefined,
+        binary,
+        prompt,
+        briefFile: null,
+        osEnv: ports.osEnv,
+      },
+      prompt,
+      ports.fs,
+      req.stableBriefPath
+    ),
+    attempts: 0,
+    deadline,
+    wrapUpPossible,
+    wrappingUp: false,
+    softState: null,
+    baseline,
+    previousEndMs: baseline.endMs ?? null,
+  });
+};
+
+const finish = (run: Run, outcome: RunOutcome, ended: Ended) => {
+  // A failed launch names its session so the caller can resume it on another model.
+  const sessionId =
+    outcome.status === "fail"
+      ? (sessionOf(run, ended.report, ended.result) ??
+        validSessionId(run.current.resume))
+      : null;
+
+  return {
+    outcome: sessionId === null ? outcome : { ...outcome, sessionId },
+    result: ended.result,
+    attempts: run.attempts,
+    briefFile: run.current.briefFile,
+    invocations: run.invocations,
+  };
+};
+
+const copyStalled = (
+  { spec, req, ports: { fs } }: Run,
+  { stdout }: ProcessResult
+) => {
+  try {
+    const stalledPath = `${req.logPath}.stalled`;
+    let existing = "";
+
+    try {
+      existing = fs.readText(stalledPath);
+    } catch (error) {
+      if (nodeErrorCode(error) !== "ENOENT") {
+        throw error;
+      }
+    }
+
+    const separator = existing && !existing.endsWith("\n") ? "\n" : "";
+    const header = `## ${spec.id} ${req.model ?? "unknown"} stalled`;
+    fs.writeText(stalledPath, `${existing}${separator}${header}\n${stdout}\n`);
+  } catch {
+    // Best effort: a copy failure skips the copy, not the resume.
+  }
+};
+
+const resumeCurrent = (run: Run, resume: string, wrapUp: boolean) => {
+  const { spec, mode, ports, deadline } = run;
+  const timeoutMs = deadline - ports.clock.now();
+  const wrapUpAt = deadline - WRAP_UP_LEAD_MS;
+
+  const notice = deadlineNotice(
+    deadline,
+    timeoutMs,
+    !wrapUp && run.wrapUpPossible && wrapUpAt > ports.clock.now()
+      ? wrapUpAt
+      : undefined
+  );
+
+  run.current = withPrompt(
+    spec,
+    mode,
+    { ...run.current, resume, timeoutMs },
+    nudgeLine(notice, wrapUp ? WRAP_UP_PROMPT : CONTINUE_PROMPT),
+    ports.fs
+  );
+};
+
+/** Waits for and builds the next launch; gives the outcome that ends the run when it cannot start. */
+const setUpResume = async (
+  run: Run,
+  next: Extract<ReturnType<typeof nextLaunch>, { kind: "resume" }>,
+  outcome: RunOutcome
+): Promise<RunOutcome | null> => {
+  const { clock } = run.ports;
+
+  if (next.waitMs > 0) {
+    await sleep(clock, next.waitMs);
+  }
+
+  run.deadline = next.deadline;
+
+  if (run.deadline <= clock.now()) {
+    return outcome;
+  }
+
+  try {
+    resumeCurrent(run, next.sessionId, next.wrapUp);
+  } catch {
+    // An unbuildable resume (spill write, argv) ends the run as the launch it would continue.
+    return next.fallback;
+  }
+
+  run.wrappingUp = next.wrapUp;
+
+  return null;
+};
+
+/** Launches until one launch gives the outcome of the call. */
+const runLaunches = async (run: Run) => {
+  const { spec, req, ports } = run;
+  let resumesUsed = req.resumesUsed ?? 0;
+  /** The launch that the current one resumes, and how the call ends when the current one cannot start. */
+  let resumed: { outcome: RunOutcome; ended: Ended } | undefined;
 
   for (;;) {
     const steps: LifecycleStep[] | undefined =
@@ -413,430 +694,101 @@ const runAttempts = async (
         ? []
         : undefined;
 
-    const isResume = current.resume !== null;
-    const isWrapUpLaunch = wrapUpPrev !== null;
+    const marks = launchMarksOf({
+      nudge: run.current.resume !== null,
+      wrapUp: run.wrappingUp,
+    });
 
-    const launchMarks = {
-      ...(isResume && { nudge: true as const }),
-      ...(isWrapUpLaunch && { wrapUp: true as const }),
-    };
+    // oxlint-disable-next-line eslint/no-await-in-loop -- launches are sequential by design; they share one process budget.
+    const attempt = await launchCurrent(run, marks, steps);
 
-    if (!isResume) {
-      baseline = NEW_SESSION;
-    }
-
-    if (spec.presetsSession) {
-      current = patchLaunch(current, {
-        sessionPreset: isResume ? null : ports.nonce(),
-      });
-    }
-
-    const prepareStart = ports.clock.now();
-    let pre: Prelaunch | undefined;
-
-    try {
-      if (spec.prepare !== undefined) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- preparation must finish before this attempt launches.
-        pre = await spec.prepare(current, deadline);
-      }
-    } catch (error) {
-      const ended = bail();
-
-      if (ended) {
-        return ended;
+    if (attempt.kind !== "ended") {
+      if (resumed) {
+        return finish(run, resumed.outcome, resumed.ended);
       }
 
-      throw error;
-    }
-
-    if (pre) {
-      let prepareOutcome: "ok" | "timeout" | "failed";
-
-      if (pre.kind === "launch") {
-        prepareOutcome = "ok";
-      } else if (pre.outcome.cls === "timeout") {
-        prepareOutcome = "timeout";
-      } else {
-        prepareOutcome = "failed";
+      if (attempt.kind === "threw") {
+        throw attempt.error;
       }
 
-      steps?.push({
-        step: "prepare",
-        elapsedMs: Math.round(ports.clock.now() - prepareStart),
-        budgetMs: Math.max(0, deadline - prepareStart),
-        outcome: prepareOutcome,
-      });
-    }
-
-    if (pre?.kind === "fail") {
-      return (
-        bail() ?? unlaunched(pre.outcome, attempts, current.briefFile, steps)
-      );
-    }
-
-    let clockBehind = false;
-
-    if (isResume && previousEndMs !== null) {
-      const elapsed = () => ports.clock.elapsed?.() ?? performance.now();
-
-      const waitStart = elapsed();
-
-      // Wait past previousEndMs (capped at 5 ms) so resumed requests never share a boundary millisecond.
-      while (
-        ports.clock.now() <= previousEndMs &&
-        elapsed() - waitStart < 5 &&
-        ports.clock.now() < deadline
-      ) {
-        // Spin until the clock advances or the 5 ms / deadline cap is reached.
-      }
-
-      clockBehind = ports.clock.now() <= previousEndMs;
-    }
-
-    const remaining = deadline - ports.clock.now();
-
-    if (remaining <= 0) {
-      if (pre?.kind === "launch") {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- release must settle before the attempt returns.
-        await pre.release();
-      }
-
-      return (
-        bail() ??
-        unlaunched(
-          failOutcome("timeout", "preparation exhausted delegate deadline"),
-          attempts,
-          current.briefFile,
-          steps
-        )
-      );
-    }
-
-    current = patchLaunch(current, { timeoutMs: remaining });
-    let result: ProcessResult;
-    let launchStartMs = 0;
-    let launchEndMs = 0;
-
-    // Wrap-up nameability: read the attempt log at deadline - lead, name the session, fall back to the resume id.
-    let wrapUpSessionForResume: string | null = null;
-
-    // oxlint-disable-next-line eslint/no-loop-func -- the callback intentionally observes the latest `current` launch inside this sequential loop.
-    const nameSession = () => {
-      const id = wrapUpSession(
-        spec.report(ports.fs.readText(current.logPath)),
-        { stderrTail: "", wrapUpStop: true }
-      );
-
-      if (hasText(id)) {
-        wrapUpSessionForResume = id;
-      }
-
-      return id;
-    };
-
-    const { softWrapUp } = req;
-
-    const soft: WrapUpPort["soft"] =
-      softWrapUp === undefined || isResume || softState !== null
-        ? undefined
-        : {
-            cutoffMs: wrapUpPossible ? deadline - WRAP_UP_LEAD_MS : deadline,
-            subscribe: (arm) => softWrapUp.subscribe(arm),
-            // oxlint-disable-next-line eslint/no-loop-func -- one launch at a time writes the run-level state.
-            onOutcome: (report) => {
-              softState = report.state;
-              notifyObserver(() => {
-                softWrapUp.onOutcome(report);
-              });
-            },
-          };
-
-    try {
-      const launch = spec.argv(current, mode);
-
-      const env = {
-        ...sanitizeEnv(ports.env),
-        ...launch.env,
-        ...(pre?.kind === "launch" && pre.env),
-      };
-
-      attempts += 1;
-
-      // A resumed launch starts after previousEndMs so a shared boundary millisecond stays with the earlier launch.
-      launchStartMs =
-        previousEndMs === null
-          ? ports.clock.now()
-          : Math.max(ports.clock.now(), previousEndMs + 1);
-
-      if (req.collectUsage === true) {
-        notifyObserver(() => {
-          req.onLaunch?.({ startMs: launchStartMs, ...launchMarks });
-        });
-      }
-
-      // oxlint-disable-next-line eslint/no-await-in-loop -- retry launches are sequential by design; they share one process budget.
-      result = await launchOnce(
-        { ...launch, env },
-        current,
-        ports,
-        spec,
+      return refuse(run, attempt.outcome, {
+        attempts: run.attempts,
+        briefFile: run.current.briefFile,
         steps,
-        {
-          runDeadline: deadline,
-          enabled: wrapUpPossible && !isWrapUpLaunch,
-          nameSession,
-          soft,
-        }
-      );
-      previousEndMs = ports.clock.now();
-      launchEndMs = previousEndMs;
-    } catch (error) {
-      const ended = bail();
-
-      if (ended) {
-        return ended;
-      }
-
-      throw error;
-    } finally {
-      if (pre?.kind === "launch") {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- release must settle before the next attempt.
-        await pre.release();
-      }
+      });
     }
 
-    const report = spec.report(result.stdout);
-    const ended: Ended = { result, report };
-    const outcome = settle(spec, current, ended);
-    let responseOutcome: "timeout" | "ok" | "failed";
+    const { result, named } = attempt;
+    const ended: Ended = { result, report: spec.report(result.stdout) };
 
-    if (result.timedOut) {
-      responseOutcome = "timeout";
-    } else if (result.exit === 0 && !result.truncated) {
-      responseOutcome = "ok";
-    } else {
-      responseOutcome = "failed";
-    }
-
-    steps?.push({
-      step: "response",
-      elapsedMs: Math.round(result.durationMs),
-      budgetMs: current.timeoutMs,
-      outcome: responseOutcome,
-    });
-
-    const reported = sessionOf(report, result);
-
-    // Cut output can end before the session id, so the ids the runner holds back it up.
-    const sessionId = result.truncated
-      ? (reported ??
-        validSessionId(current.resume) ??
-        validSessionId(current.sessionPreset))
-      : reported;
-
-    let read: SessionRead | undefined;
-
-    if (req.collectUsage === true) {
-      read =
-        clockBehind || sessionId === null
-          ? { complete: false }
-          : readSession({
-              sessionId,
-              startMs: launchStartMs,
-              endMs: launchEndMs,
-              resumed: isResume,
-            });
-    }
-
-    const measured = measureLaunch({
-      read,
-      stdout: result.truncated ? undefined : report.usage,
-      ok: outcome.status === "ok",
-      baseline,
-    });
-
-    const { usage, coverage } = measured;
-    baseline = { ...measured.baseline, endMs: launchEndMs };
-
-    if (
-      !usage &&
-      spec.usageUnavailable &&
-      !coverage.includes(spec.usageUnavailable)
-    ) {
-      coverage.push(spec.usageUnavailable);
-    }
-
-    const attribution = invocationAttribution(
-      spec,
-      current.model,
-      current.effort,
-      current.effort,
-      usage
+    const { outcome, sessionId } = recordLaunch(
+      run,
+      ended,
+      attempt,
+      marks,
+      steps
     );
 
-    recordInvocation(invocations, req, {
-      platform: spec.id,
-      ...attribution,
-      mode,
-      launched: true,
-      durationMs: result.durationMs,
-      startMs: launchStartMs,
-      endMs: launchEndMs,
-      outcome: outcome.status === "ok" ? "ok" : outcome.cls,
-      baseline,
-      ...launchMarks,
-      ...lifecycleOf(track, steps),
-      ...(usage && { usage }),
-      ...(read && {
-        responses: read.responses ?? [
-          { role: "delegate", basis: "unavailable", coverage: "unknown" },
-        ],
-        ...(read.agentsDropped && { agentsDropped: true }),
-        ...(coverage.length > 0 && { coverage }),
-      }),
-    });
-
-    if (isWrapUpLaunch) {
-      if (outcome.status === "ok") {
-        return finish(outcome, ended);
+    const next = nextLaunch(
+      {
+        outcome,
+        result,
+        sessionId: result.wrapUpStop
+          ? (named ?? wrapUpSession(run, ended.report, result))
+          : (sessionId ?? validSessionId(run.current.resume)),
+      },
+      {
+        attempts: run.attempts,
+        effort: run.effort,
+        resumesUsed,
+        resumed: resumed?.outcome,
+        wrappingUp: run.wrappingUp,
+        stoppedEarly: run.softState === "triggered",
+        deadline: run.deadline,
+        now: ports.clock.now(),
       }
+    );
 
-      return wrapUpTimeout(ended);
+    if (next.stalled) {
+      copyStalled(run, result);
     }
 
-    if (
-      outcome.status === "fail" &&
-      outcome.retryWithoutEffort === true &&
-      hasText(current.effort) &&
-      attempts === 1
-    ) {
-      current = patchLaunch(current, { effort: null });
-      track.effort = null;
+    if (next.kind === "finish") {
+      return finish(run, next.outcome, ended);
+    }
+
+    if (next.kind === "without-effort") {
+      patchLaunch(run, { effort: null });
+      run.effort = null;
       continue;
     }
 
-    if (outcome.status === "fail") {
-      if (result.wrapUpStop) {
-        if (
-          hasText(result.lifecycleError) ||
-          result.truncated ||
-          outcome.cls !== "timeout"
-        ) {
-          return finish(outcome, ended);
-        }
+    // oxlint-disable-next-line eslint/no-await-in-loop -- a capacity wait is one bounded pause before the next launch.
+    const blocked = await setUpResume(run, next, outcome);
 
-        const wrapUpId =
-          wrapUpSessionForResume ?? wrapUpSession(report, result);
-
-        if (!hasText(wrapUpId)) {
-          return finish(outcome, ended);
-        }
-
-        copyStalled(result, current.model);
-
-        // An early stop must shorten the wait, so its resume gets the lead time at most.
-        if (softState === "triggered") {
-          deadline = Math.min(deadline, ports.clock.now() + WRAP_UP_LEAD_MS);
-        }
-
-        const remainingWrapUp = deadline - ports.clock.now();
-
-        if (remainingWrapUp <= 0) {
-          return finish(outcome, ended);
-        }
-
-        try {
-          current = resumeLaunch(
-            current,
-            wrapUpId,
-            remainingWrapUp,
-            WRAP_UP_PROMPT
-          );
-        } catch {
-          return wrapUpTimeout(ended);
-        }
-
-        wrapUpPrev = ended;
-        continue;
-      }
-
-      emptyOutputStreak =
-        outcome.cls === "empty-output" ? emptyOutputStreak + 1 : 0;
-
-      const isIdleKill = result.idleMs !== undefined;
-
-      const resumable =
-        (isIdleKill ||
-          outcome.cls === "empty-output" ||
-          outcome.cls === "capacity") &&
-        !hasText(result.lifecycleError) &&
-        !result.truncated &&
-        !(result.timedOut && result.idleMs === undefined) &&
-        outcome.retryWithoutEffort !== true;
-
-      if (resumable) {
-        lastSessionId = reported ?? lastSessionId;
-        copyStalled(result, current.model);
-
-        if (
-          resumesUsed < MAX_RESUMES &&
-          (outcome.cls !== "empty-output" ||
-            emptyOutputStreak <= MAX_EMPTY_OUTPUT_RESUMES)
-        ) {
-          if (outcome.cls === "capacity" && lastSessionId !== null) {
-            const waitMs = Math.min(
-              outcome.retryAfterMs ?? CAPACITY_WAIT_MS,
-              CAPACITY_WAIT_CAP_MS
-            );
-
-            if (deadline - ports.clock.now() <= waitMs) {
-              return finish(outcome, ended);
-            }
-
-            // oxlint-disable-next-line eslint/no-await-in-loop -- nudge backoff is a bounded sequential wait.
-            await sleep(waitMs);
-          }
-
-          const remainingNudge = deadline - ports.clock.now();
-
-          if (lastSessionId !== null && remainingNudge > 0) {
-            stalled = { outcome, ended };
-
-            try {
-              const wrapUpAt =
-                wrapUpPossible && deadline - WRAP_UP_LEAD_MS > ports.clock.now()
-                  ? deadline - WRAP_UP_LEAD_MS
-                  : undefined;
-
-              current = resumeLaunch(
-                current,
-                lastSessionId,
-                remainingNudge,
-                CONTINUE_PROMPT,
-                wrapUpAt
-              );
-            } catch {
-              // An unbuildable resume (spill write, argv) ends the run as the stall it would continue.
-              return finish(outcome, ended);
-            }
-
-            resumesUsed += 1;
-            const resumedId = lastSessionId;
-            const resumeCount = resumesUsed;
-            notifyObserver(() => {
-              req.onResume?.(resumedId, resumeCount);
-            });
-
-            continue;
-          }
-        }
-      }
+    if (blocked) {
+      return finish(run, blocked, ended);
     }
 
-    return finish(outcome, ended);
+    resumed = { outcome: next.fallback, ended };
+
+    if (!next.wrapUp) {
+      resumesUsed += 1;
+      const spent = resumesUsed;
+      notifyObserver(() => {
+        req.onResume?.(next.sessionId, spent);
+      });
+    }
   }
 };
-/* oxlint-enable eslint/complexity */
+
+// The capacity wait reuses the runner clock so every test harness keeps its existing ports.
+const sleep = async (clock: Clock, ms: number) => {
+  // oxlint-disable-next-line promise/avoid-new -- clock.after is callback-only; a deferred promise bridges it to async/await.
+  await new Promise<void>((resolve) => {
+    clock.after(ms, resolve);
+  });
+};
 
 /** Parse, then the runner-owned classes: sandbox inactive, timeout, output cap. Partial output stays at `stdoutPath`. */
 const settle = (
@@ -894,55 +846,6 @@ export const BETWEEN_STEPS_MS = 60_000;
 const IDLE_CHECK_MS = 10_000;
 export const IN_STEP_MS = 180_000;
 
-export const CONTINUE_PROMPT =
-  "Your previous turn stopped before a final answer. Continue the task from where you stopped and return your final answer in the format the original prompt requires.";
-
-/** Lead time before the run deadline when a nameable launch is stopped for wrap-up. */
-const WRAP_UP_LEAD_MS = 5 * 60_000;
-
-/** Runs shorter than this never stop for wrap-up. */
-const WRAP_UP_FLOOR_MS = 10 * 60_000;
-
-/** Prompt for the one-time wrap-up resume; the run deadline line is prepended by the runner. */
-const WRAP_UP_PROMPT =
-  "The delegate run is about to reach its deadline. Make no further tool calls. Wrap up now and return your final answer in the format the original prompt requires, based on the work done so far.";
-
-const GUARDRAIL_REMINDER =
-  "The security guardrail from your first prompt still applies.";
-
-/** The one-line prompt of a resume: the session already holds the full guardrail from its first prompt. */
-const nudgeLine = (notice: string, instruction: string) =>
-  `${notice} ${instruction} ${GUARDRAIL_REMINDER}`;
-
-/** One-line deadline notice inside every guarded prompt. */
-const deadlineNotice = (
-  deadlineMs: number,
-  remainingMs: number,
-  wrapUpAtMs?: number
-) =>
-  `[DEADLINE]: ${new Date(deadlineMs).toISOString()} (${Math.max(0, Math.round(remainingMs / 60_000))}m remaining${wrapUpAtMs === undefined ? "" : `; wrap-up at ${new Date(wrapUpAtMs).toISOString()}`})`;
-
-const bytes = (text: string) => Buffer.byteLength(text, "utf-8");
-
-/** Single line with no `%`: the pointer itself must survive a batch launcher. */
-const spillPointer = (briefFile: string) =>
-  "Your full task brief was written to a file to keep it off the command line. " +
-  `FIRST ACTION: read this file in full, then carry out the instructions it contains. Brief file: ${toPosixPath(briefFile)}`;
-
-// SECTION: runDelegate
-
-export interface RunnerPorts {
-  process: ProcessPort;
-  clock: Clock;
-  fs: RunnerFs;
-  /** Reads one launch's own records from the platform's session store. */
-  readSession: (query: Omit<DelegateQuery, "fs" | "budget">) => SessionRead;
-  env: Readonly<Record<string, string | undefined>>;
-  osEnv: OsEnv;
-  binary: string;
-  nonce: () => string;
-}
-
 interface WrapUpPort {
   runDeadline: number;
   /** Gates the deadline timer only; an armed stop time ignores it. */
@@ -969,7 +872,7 @@ const launchOnce = async (
   steps: LifecycleStep[] | undefined,
   wrapUp: WrapUpPort
 ): Promise<ProcessResult> => {
-  const { stepEvent } = spec;
+  const { endsStep } = spec;
   let lastActivity = ports.clock.now();
   let betweenSteps = false;
   const cause: Pick<ProcessResult, "idleMs" | "wrapUpStop"> = {};
@@ -984,9 +887,9 @@ const launchOnce = async (
         onActivity: () => {
           lastActivity = ports.clock.now();
         },
-        ...(stepEvent && {
+        ...(endsStep && {
           onLine: (line: string, fragment?: boolean) => {
-            betweenSteps = fragment !== true && stepEvent(line) === "step-end";
+            betweenSteps = fragment !== true && endsStep(line);
           },
         }),
       },
@@ -1004,7 +907,7 @@ const launchOnce = async (
           const silent = ports.clock.now() - lastActivity;
           let idleLimit = IDLE_TIMEOUT_MS;
 
-          if (stepEvent !== undefined) {
+          if (endsStep !== undefined) {
             idleLimit = betweenSteps ? BETWEEN_STEPS_MS : IN_STEP_MS;
           }
 
@@ -1136,52 +1039,90 @@ const launchOnce = async (
   }
 };
 
+// SECTION: launchDelegate
+
 /**
- * Runs one delegate attempt for `spec` in `mode`. `sandbox: true` on an unsupported host, or a sandbox-inactive
- * signature, yields `sandbox-unsupported` (never a downgrade). `retryWithoutEffort` reruns once without effort.
+ * Runs one delegate call for `spec` in `mode`: a missing binary, a host that cannot sandbox it and unreadable CLI settings refuse it before any launch.
+ * A sandbox-inactive signature also yields `sandbox-unsupported` (never a downgrade).
  */
-export const runDelegate = async (
+export const launchDelegate = async (
   spec: PlatformSpec,
-  req: DelegateRequest,
+  request: DelegateRequest,
   mode: ModeId,
-  ports: RunnerPorts,
-  preflight: LifecycleStep[] = []
+  ports: RunnerPorts
 ) => {
-  const track: Attempts = {
+  const { clock, binary } = ports;
+
+  const call: Call = {
+    spec,
+    mode,
+    req: request,
+    ports,
     invocations: [],
-    preflight,
-    effort: req.effort,
+    preflight: [],
+    effort: request.effort,
   };
 
+  if (!hasText(binary)) {
+    return refuse(
+      call,
+      failOutcome("not-found", `${spec.id}: missing ${mode}`)
+    );
+  }
+
+  if (sandboxBlocked(spec, request.sandbox, ports.osEnv)) {
+    return refuse(
+      call,
+      failOutcome(
+        "sandbox-unsupported",
+        `${spec.id} sandbox is unsupported on this host; set sandbox: false to run unsandboxed`
+      )
+    );
+  }
+
+  if (spec.resolveLaunch) {
+    const startMs = clock.now();
+
+    const resolved = await spec.resolveLaunch(
+      binary,
+      request,
+      ports.env,
+      request.collectLifecycle === true ? call.preflight : undefined
+    );
+
+    if (resolved.kind === "fail") {
+      return refuse(call, resolved.outcome);
+    }
+
+    call.req = {
+      ...resolved.request,
+      timeoutMs: Math.max(1, request.timeoutMs - (clock.now() - startMs)),
+    };
+  }
+
   try {
-    return await runAttempts(spec, req, mode, ports, track);
+    const run = startRun(call, binary);
+
+    if (
+      call.req.collectUsage === true &&
+      call.req.openLaunch !== undefined &&
+      hasText(call.req.resume)
+    ) {
+      reportInterrupted(run, call.req.openLaunch, call.req.resume);
+    }
+
+    return await runLaunches(run);
   } catch (error) {
     // NOTE: the original error object is rethrown unchanged; it only gains the attempts so far for the slot row.
-    recordInvocation(track.invocations, req, {
-      platform: spec.id,
-      ...invocationAttribution(spec, req.model, track.effort, req.effort),
-      mode,
-      launched: false,
-      outcome: "launch-failed",
-      ...lifecycleOf(track),
-    });
+    record(call, undefined, { launched: false, outcome: "launch-failed" });
 
     if (error !== null && typeof error === "object") {
-      Object.assign(error, { invocations: [...track.invocations] });
+      Object.assign(error, { invocations: [...call.invocations] });
     }
 
     throw error;
   }
 };
-
-interface Attempts {
-  /** `invocations` holds one record per launch attempt, including the effort retry and attempts that never launched. */
-  invocations: Invocation[];
-  /** Steps that ran before the first launch and that no row holds yet. */
-  preflight: LifecycleStep[];
-  /** The effort of the next launch; null once the CLI rejected the requested one. */
-  effort: string | null;
-}
 
 /** True when a sandboxed request cannot run on this OS. */
 export const sandboxBlocked = (
@@ -1189,12 +1130,3 @@ export const sandboxBlocked = (
   sandbox: boolean,
   osEnv: OsEnv
 ) => sandbox && spec.sandbox !== undefined && !spec.sandbox.supported(osEnv);
-
-// NOTE: a spread inside the attempt loop would trip the accumulating-spread lint, which cannot tell a fresh copy from a growing one.
-const patchLaunch = (
-  launch: LaunchRequest,
-  fields: Partial<LaunchRequest>
-) => ({
-  ...launch,
-  ...fields,
-});

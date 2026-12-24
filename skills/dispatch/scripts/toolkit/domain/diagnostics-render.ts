@@ -1118,7 +1118,7 @@ const appendix = (runs: readonly RunFacts[]) => {
         ? totals([
             {
               usage: launched,
-              reasoningInOutput: i.usage?.reasoningInOutput,
+              platform: i.platform,
             },
           ])
         : undefined;

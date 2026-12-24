@@ -8,12 +8,8 @@ import { validSessionId } from "../lib/session-id.ts";
 import { agyProfileRoot, normalizeAgyModelEffort } from "../lib/usage/agy.ts";
 import { mapCounters, row } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";
-import {
-  addCounters,
-  emptyModelMap,
-  soleModelUsage,
-} from "../lib/usage/rows.ts";
-import type { DiagnosticModelUsage, MeasuredUsage } from "../lib/usage/rows.ts";
+import { addCounters, emptyModelMap, pickCounters } from "../lib/usage/rows.ts";
+import type { DiagnosticModelUsage } from "../lib/usage/rows.ts";
 import { osDirname, osJoin } from "./os-path.ts";
 import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
 import type {
@@ -96,13 +92,12 @@ const envelopeModels = (value: unknown) => {
 
 const envelopeUsage = (envelope: JsonObject): StdoutUsage | undefined => {
   const reported = row(envelope["usage"]);
-  const counters = mapCounters(reported, AGY_FIELDS);
+  const usage = mapCounters(reported, AGY_FIELDS);
 
-  if (!counters) {
+  if (!usage) {
     return undefined;
   }
 
-  const usage: MeasuredUsage = { ...counters, reasoningInOutput: true };
   const model = textOf(envelope["model"], reported?.["model"]);
   const effort = textOf(envelope["effort"], reported?.["effort"]);
   const named = normalizeAgyModelEffort(model, effort);
@@ -146,7 +141,7 @@ const envelopeUsage = (envelope: JsonObject): StdoutUsage | undefined => {
       ...usage,
       ...(hasText(named.model) && {
         actualModels: [named.model],
-        models: { [named.model]: soleModelUsage(usage) },
+        models: { [named.model]: pickCounters(usage) },
       }),
       actualEffort: named.effort,
     },
@@ -252,6 +247,7 @@ export const agy: SpecOf<"agy"> = {
 
   // `--output-format json` prints one envelope at exit.
   silentUntilExit: true,
+  stopHidesSession: true,
   storeDir: (osEnv, mode) => agyProfileRoot(osEnv.home, profileOf(mode)),
   argv(req, mode) {
     const seconds = Math.max(1, Math.ceil(req.timeoutMs / 1000));
@@ -285,7 +281,6 @@ export const agy: SpecOf<"agy"> = {
 
     return {
       argv,
-      stdin: null,
       env: { [PROFILE_ENV]: profileOf(mode) },
       cwd: req.cwd,
     };

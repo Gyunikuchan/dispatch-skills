@@ -2,9 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { within } from "../lib/fs-ext.ts";
+import { nodeRunnerFs } from "../platforms/node-process.ts";
 import { findSensitiveMatch } from "../platforms/sensitive-paths.ts";
 import { capped, differingFixes } from "./accepted-fixes.ts";
-import { realpathOrNull } from "./contained-path.ts";
 import { addedCitations, safePathspec } from "./domain/fix-review-lite.ts";
 import { parsePlan } from "./domain/plan-parse.ts";
 import type { InterRound } from "./domain/prompt.ts";
@@ -81,7 +81,7 @@ export const resolveCitations = ({
       return "session";
     }
 
-    const real = realpathOrNull(abs);
+    const real = nodeRunnerFs.realpath(abs);
 
     if (real === null) {
       return "no match";
@@ -95,7 +95,7 @@ export const resolveCitations = ({
       return "not a file";
     }
 
-    if (findSensitiveMatch(abs, realpathOrNull)) {
+    if (findSensitiveMatch(abs, nodeRunnerFs)) {
       return "sensitive";
     }
 
@@ -129,7 +129,7 @@ export const resolveCitations = ({
 
       if (matches.length === 1) {
         const match = present(matches[0], "citation match");
-        const real = realpathOrNull(path.resolve(root, match));
+        const real = nodeRunnerFs.realpath(path.resolve(root, match));
 
         if (
           real !== null &&
@@ -186,10 +186,7 @@ export const sensitiveScan = (
       continue;
     }
 
-    const sensitive = findSensitiveMatch(
-      path.resolve(root, rel),
-      realpathOrNull
-    );
+    const sensitive = findSensitiveMatch(path.resolve(root, rel), nodeRunnerFs);
 
     if (!(sensitive || unrenderable.has(rel))) {
       continue;

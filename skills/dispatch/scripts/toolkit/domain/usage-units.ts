@@ -127,7 +127,6 @@ export interface Unit {
   effort: string;
   configured: boolean;
   usage?: ModelUsage;
-  reasoningInOutput?: boolean;
   coverage?: readonly CoverageReason[];
   usageSource?: InvocationFacts["usageSource"];
   /** One object per launch whose session usage lacks a step, shared by its units, so a count adds the launch once. */
@@ -151,7 +150,7 @@ export interface Unit {
 /** The usage samples of the units that report usage; token columns and cost read the same units. */
 export const unitSamples = (units: readonly Unit[]): UsageSample[] =>
   units.flatMap((u) =>
-    u.usage ? [{ usage: u.usage, reasoningInOutput: u.reasoningInOutput }] : []
+    u.usage ? [{ usage: u.usage, platform: u.platform }] : []
   );
 
 interface TurnRow {
@@ -160,7 +159,6 @@ interface TurnRow {
   role: string;
   dispatchRole?: DispatchRole;
   usage?: ModelUsage;
-  reasoningInOutput?: boolean;
   cost: Cost | undefined;
   limited?: boolean;
   unrecorded?: object;
@@ -170,7 +168,7 @@ export const priceUnit = (
   pricer: Pricer | undefined,
   model: string,
   usage: ModelUsage | undefined,
-  inOutput: boolean | undefined,
+  platform: string | null | undefined,
   onDate: string | undefined
 ): Cost | undefined => {
   if (!pricer) {
@@ -178,7 +176,7 @@ export const priceUnit = (
   }
 
   if (usage && model !== DASH) {
-    return pricer.price(model, usage, inOutput, onDate);
+    return pricer.price(model, usage, platform, onDate);
   }
 
   return {
@@ -271,7 +269,6 @@ export const invocationUnits = (
       configured,
       ...(cleanPart && { usage: cleanPart }),
       ...opt("dispatchRole", i.dispatchRole),
-      ...opt("reasoningInOutput", usage?.reasoningInOutput),
       ...opt("coverage", i.coverage),
       ...opt("usageSource", i.usageSource),
       ...opt("unrecorded", unrecorded),
@@ -279,7 +276,7 @@ export const invocationUnits = (
         pricer,
         configured ? model.slice(model.lastIndexOf("/") + 1) : model,
         cleanPart,
-        usage?.reasoningInOutput,
+        i.platform,
         onDate
       ),
     };
@@ -355,8 +352,7 @@ const hostUnitOf = (
   ...opt("dispatchRole", h.dispatchRole),
   ...(hasText(h.agent) && { agent: `${runPrefix}${h.agent}` }),
   ...(h.advisor === true && { advisor: true as const }),
-  ...opt("reasoningInOutput", h.reasoningInOutput),
-  cost: priceUnit(pricer, h.model, h, h.reasoningInOutput, run.startedAt),
+  cost: priceUnit(pricer, h.model, h, platform, run.startedAt),
 });
 
 /** The label of each agent of a run that has responses, in first-seen order; the agents past the label cap have none. */
@@ -462,7 +458,6 @@ export const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
     role: u.role,
     ...opt("dispatchRole", u.dispatchRole),
     ...(u.usage && { usage: u.usage }),
-    ...opt("reasoningInOutput", u.reasoningInOutput),
     cost: u.cost,
     ...opt("unrecorded", u.unrecorded),
   }));
@@ -589,11 +584,11 @@ export const groupDispatchRole = (
   return roles.size === 1 && only !== undefined ? only : "unknown";
 };
 
-type SpendRow = Pick<Unit, "cost" | "usage" | "reasoningInOutput">;
+type SpendRow = Pick<Unit, "cost" | "usage" | "platform">;
 
 export const tokensOf = (units: readonly SpendRow[]) =>
   units.reduce(
-    (n, u) => n + (u.usage ? billedTokens(u.usage, u.reasoningInOutput) : 0),
+    (n, u) => n + (u.usage ? billedTokens(u.usage, u.platform) : 0),
     0
   );
 

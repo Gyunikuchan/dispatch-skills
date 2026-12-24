@@ -4,6 +4,8 @@ import { test } from "node:test";
 import { transcriptRows } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
 import {
   addCounters,
+  BASE_COUNTER_KEYS,
+  sameCounters,
   splitUsageKey,
   tokenTotal,
   usageKey,
@@ -149,4 +151,15 @@ test("transcript rows skip blank lines and yield undefined for a bad line", () =
     [{ a: 1 }, undefined, null, { b: 2 }]
   );
   assert.deepEqual([...transcriptRows("")], []);
+});
+
+test("an unreported counter equals a reported zero, and the key set can leave out the cache-write split", () => {
+  const whole = { input: 1, output: 2, cacheWrite: 7 };
+
+  assert.ok(sameCounters(whole, { ...whole, reasoning: 0 }));
+  assert.ok(!sameCounters(whole, { ...whole, reasoning: 1 }));
+  assert.ok(!sameCounters(whole, { ...whole, cacheWrite5m: 7 }));
+  assert.ok(
+    sameCounters(whole, { ...whole, cacheWrite5m: 7 }, BASE_COUNTER_KEYS)
+  );
 });

@@ -4,15 +4,15 @@ import { test } from "node:test";
 import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
 import { codex } from "../../../skills/dispatch/scripts/platforms/codex.ts";
 import { copilot } from "../../../skills/dispatch/scripts/platforms/copilot.ts";
+import { CONTINUE_PROMPT } from "../../../skills/dispatch/scripts/platforms/launch-prompt.ts";
 import { nodeProcess } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
 import {
   opencode,
   prepareOpencode,
 } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import {
-  CONTINUE_PROMPT,
   IDLE_TIMEOUT_MS,
-  runDelegate,
+  launchDelegate,
 } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import { GUARDRAIL_HEADER } from "../../../skills/dispatch/scripts/platforms/sensitive-paths.ts";
 import type {
@@ -23,6 +23,7 @@ import type {
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { defined } from "../../helpers/guards.ts";
 import {
+  withSettings,
   flush,
   harness,
   makeNudgeSpec,
@@ -60,7 +61,13 @@ test("Copilot retry clears only the rejected per-attempt configured effort", asy
         : copilot.report(out.stdout).outcome(out, launch),
   });
 
-  const pending = runDelegate(spec, { ...req, effort: "high" }, "cli", h.ports);
+  const pending = launchDelegate(
+    spec,
+    { ...req, effort: "high" },
+    "cli",
+    h.ports
+  );
+
   await flush();
   h.finish(ok());
   await flush();
@@ -100,7 +107,7 @@ const makeCapacitySpec = (retryAfterMs?: number) =>
 test("silent delegate times out idle after the idle window, before the overall deadline", async () => {
   const h = harness(posix);
 
-  const run = runDelegate(
+  const run = launchDelegate(
     codex,
     { ...req, timeoutMs: 4 * IDLE_TIMEOUT_MS },
     "cli",
@@ -133,7 +140,7 @@ test("resume: stall resumes once after idle or empty-output with continue prompt
     const spec = makeNudgeSpec("sess1");
     const rows: Invocation[] = [];
 
-    const run = runDelegate(
+    const run = launchDelegate(
       spec,
       // eslint-disable-next-line typescript/strict-void-return -- mock callback intentionally returns void through a wrapper.
       { ...req, onInvocation: (row) => rows.push(row) },
@@ -205,7 +212,7 @@ test("resume: idle stall retries to the cap with the last valid session id", asy
   for (const launches of [3, 4]) {
     const h = harness(posix);
 
-    const run = runDelegate(
+    const run = launchDelegate(
       makeNudgeSpec("sess1"),
       { ...req, resumesUsed: 4 - launches },
       "cli",
@@ -246,7 +253,7 @@ test("resume: idle stall retries to the cap with the last valid session id", asy
     session: () => ((call += 1) === 1 ? "sess1" : null),
   });
 
-  const run = runDelegate(spec, req, "cli", h.ports);
+  const run = launchDelegate(spec, req, "cli", h.ports);
   await flush();
   h.finish(idleStall());
   await flush();
@@ -263,7 +270,7 @@ test("resume: idle stall retries to the cap with the last valid session id", asy
 
 test("resume: empty-output caps consecutive resumes at one even with a session id", async () => {
   const h = harness(posix);
-  const run = runDelegate(makeNudgeSpec("sess1"), req, "cli", h.ports);
+  const run = launchDelegate(makeNudgeSpec("sess1"), req, "cli", h.ports);
 
   await flush();
   h.finish(ok({ exit: 1, stdout: "empty one" }));
@@ -286,7 +293,7 @@ test("resume: empty-output caps consecutive resumes at one even with a session i
 
 test("resume: empty-output streak restarts after an idle stall", async () => {
   const h = harness(posix);
-  const run = runDelegate(makeNudgeSpec("sess1"), req, "cli", h.ports);
+  const run = launchDelegate(makeNudgeSpec("sess1"), req, "cli", h.ports);
 
   await flush();
   h.finish(ok({ exit: 1, stdout: "empty one" }));
@@ -308,7 +315,7 @@ test("resume: empty-output streak restarts after an idle stall", async () => {
 test("resume: a requested resume is marked as a nudge and an effort retry is not", async () => {
   const initial = harness(posix);
 
-  const initialRun = runDelegate(
+  const initialRun = launchDelegate(
     makeNudgeSpec("sess1"),
     { ...req, resume: "prior" },
     "cli",
@@ -336,7 +343,7 @@ test("resume: a requested resume is marked as a nudge and an effort retry is not
           },
   });
 
-  const run = runDelegate(
+  const run = launchDelegate(
     spec,
     { ...req, model: "m", effort: "high" },
     "cli",
@@ -359,7 +366,7 @@ test("resume: capacity waits bounded delay then resumes or skips without time", 
     // explicit retryAfterMs waits then resumes with the continue prompt
     const h = harness(posix);
 
-    const run = runDelegate(
+    const run = launchDelegate(
       makeCapacitySpec(30_000),
       { ...req, timeoutMs: 200_000 },
       "cli",
@@ -391,7 +398,7 @@ test("resume: capacity waits bounded delay then resumes or skips without time", 
   ] as const) {
     const h = harness(posix);
 
-    const run = runDelegate(
+    const run = launchDelegate(
       makeCapacitySpec(retryAfterMs),
       { ...req, timeoutMs: 200_000 },
       "cli",
@@ -422,7 +429,7 @@ test("resume: capacity waits bounded delay then resumes or skips without time", 
     // remaining time at or below retryAfterMs makes no resume launch
     const h = harness(posix);
 
-    const run = runDelegate(
+    const run = launchDelegate(
       makeCapacitySpec(30_000),
       { ...req, timeoutMs: 10_000 },
       "cli",
@@ -448,7 +455,7 @@ test("resume: stall skips resume when unresumable", async () => {
     // no session id
     const h = harness(posix);
     const spec = makeNudgeSpec(null);
-    const run = runDelegate(spec, req, "cli", h.ports);
+    const run = launchDelegate(spec, req, "cli", h.ports);
     await flush();
     h.finish(ok({ exit: 1, stdout: "empty" }));
     await flush();
@@ -483,15 +490,20 @@ test("resume: stall skips resume when unresumable", async () => {
       argv: (r: any) => ({
         // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
         argv: ["bin", r.resume ? `resume:${r.resume}` : "fresh", r.prompt],
-        stdin: null,
         env: {},
         // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
         cwd: r.cwd,
       }),
     };
 
-    // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-    const run = runDelegate(spec, { ...req, timeoutMs: 5000 }, "cli", h.ports);
+    const run = launchDelegate(
+      // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
+      spec,
+      { ...req, timeoutMs: 5000 },
+      "cli",
+      h.ports
+    );
+
     await flush();
     h.finish(ok({ exit: 1, stdout: "empty" }));
     const done = await run;
@@ -518,7 +530,7 @@ test("resume: stall skips resume when unresumable", async () => {
     },
   ] as const) {
     const h = harness(posix);
-    const run = runDelegate(makeNudgeSpec("sess1"), req, "cli", h.ports);
+    const run = launchDelegate(makeNudgeSpec("sess1"), req, "cli", h.ports);
     // eslint-disable-next-line no-await-in-loop
     await flush();
     h.finish(result);
@@ -538,7 +550,7 @@ test("resume prompt is one line with the guardrail reminder and continue prompt,
 
   const spec = makeNudgeSpec("sess1");
 
-  const run = runDelegate(spec, req, "cli", h.ports);
+  const run = launchDelegate(spec, req, "cli", h.ports);
 
   await flush();
   h.finish(ok({ exit: 1, stdout: "empty" }));
@@ -558,7 +570,7 @@ test("resume prompt is one line with the guardrail reminder and continue prompt,
       "/r/p.md": "x".repeat(110_000),
     });
 
-    const spilledRun = runDelegate(
+    const spilledRun = launchDelegate(
       makeNudgeSpec("sess1"),
       req,
       "cli",
@@ -585,7 +597,7 @@ test("resume: stall: two stalled launches in one slot both kept in stalled", asy
   const spec = makeNudgeSpec("sess1");
 
   for (let i = 0; i < 2; i += 1) {
-    const run = runDelegate(spec, req, "cli", h.ports);
+    const run = launchDelegate(spec, req, "cli", h.ports);
     // eslint-disable-next-line no-await-in-loop
     await flush();
     h.finish(ok({ exit: 1, stdout: `empty ${i}` }));
@@ -618,7 +630,7 @@ test("resume: stall: first stall with missing or unreadable stalled file still n
       return realRead(f);
     };
 
-    const run = runDelegate(makeNudgeSpec("sess1"), req, "cli", h.ports);
+    const run = launchDelegate(makeNudgeSpec("sess1"), req, "cli", h.ports);
     // eslint-disable-next-line no-await-in-loop
     await flush();
     h.finish(ok({ exit: 1, stdout: "empty" }));
@@ -654,7 +666,6 @@ const parse = (out: ProcessResult) =>
 const argv = (r: any) => ({
   // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
   argv: ["bin", r.resume ? `resume:${r.resume}` : "fresh", r.prompt],
-  stdin: null,
   env: {},
   // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
   cwd: r.cwd,
@@ -691,7 +702,7 @@ test("resume: stall resume setup failure returns stalled outcome", async () => {
     };
 
     // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-    const run = runDelegate(spec, req, "cli", h.ports);
+    const run = launchDelegate(spec, req, "cli", h.ports);
     await flush();
     h.finish(ok({ exit: 1, stdout: "empty" }));
     const done = await run;
@@ -730,8 +741,14 @@ test("resume: stall resume setup failure returns stalled outcome", async () => {
       argv,
     };
 
-    // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-    const run = runDelegate(spec, { ...req, timeoutMs: 5000 }, "cli", h.ports);
+    const run = launchDelegate(
+      // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
+      spec,
+      { ...req, timeoutMs: 5000 },
+      "cli",
+      h.ports
+    );
+
     await flush();
     h.finish(ok({ exit: 1, stdout: "empty" }));
     const done = await run;
@@ -762,7 +779,6 @@ test("resume: stall resume setup failure returns stalled outcome", async () => {
         return {
           // eslint-disable-next-line typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
           argv: ["bin", "fresh", r.prompt],
-          stdin: null,
           env: {},
           // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
           cwd: r.cwd,
@@ -771,7 +787,7 @@ test("resume: stall resume setup failure returns stalled outcome", async () => {
     };
 
     // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-    const run = runDelegate(spec, req, "cli", h.ports);
+    const run = launchDelegate(spec, req, "cli", h.ports);
     await flush();
     h.finish(ok({ exit: 1, stdout: "empty" }));
     const done = await run;
@@ -796,7 +812,7 @@ test("resume: stall resume setup failure returns stalled outcome", async () => {
       return realStart(launch, io);
     };
 
-    const run = runDelegate(spec, req, "cli", h.ports);
+    const run = launchDelegate(spec, req, "cli", h.ports);
     await flush();
     h.finish(ok({ exit: 1, stdout: "empty" }));
     const done = await run;
@@ -816,7 +832,7 @@ test("stable spill: an in-run continue resume goes inline and leaves the stable 
     stableBriefPath: stable,
   };
 
-  const run = runDelegate(makeNudgeSpec("sess1"), request, "cli", h.ports);
+  const run = launchDelegate(makeNudgeSpec("sess1"), request, "cli", h.ports);
 
   await flush();
   const initial = h.fs.files.get(stable) ?? "";
@@ -843,7 +859,7 @@ test("resume: stall: copilot preset flag on fresh launch only", async () => {
   const h = harness(posix);
   h.ports.nonce = () => "preset123";
 
-  const run = runDelegate(
+  const run = launchDelegate(
     copilot,
     { ...req, timeoutMs: 60_000 },
     "cli",
@@ -874,7 +890,7 @@ test("resume: stall: copilot preset flag on fresh launch only", async () => {
 test("silent-until-exit delegate is not idle-killed before its deadline", async () => {
   const h = harness(posix);
 
-  const run = runDelegate(
+  const run = launchDelegate(
     claude,
     { ...req, timeoutMs: 4 * IDLE_TIMEOUT_MS },
     "cli",
@@ -893,7 +909,7 @@ test("silent-until-exit delegate is not idle-killed before its deadline", async 
 test("active delegate is not idle while output keeps arriving", async () => {
   const h = harness(posix);
 
-  const run = runDelegate(
+  const run = launchDelegate(
     codex,
     { ...req, timeoutMs: 4 * IDLE_TIMEOUT_MS },
     "cli",
@@ -923,7 +939,7 @@ test("a launch reads the session store only while usage is collected, and ignore
       return { complete: false };
     };
 
-    const pending = runDelegate(
+    const pending = launchDelegate(
       withReport(claude, { usage: () => STDOUT_USAGE, session: () => "sess1" }),
       { ...req, collectUsage: scenario !== "disabled" },
       "cli",
@@ -955,7 +971,7 @@ test("a session read that throws leaves the outcome and the stdout usage in plac
     throw new Error("store");
   };
 
-  const pending = runDelegate(
+  const pending = launchDelegate(
     withReport(claude, { usage: () => STDOUT_USAGE, session: () => "sess1" }),
     { ...req, collectUsage: true },
     "cli",
@@ -989,9 +1005,11 @@ test("OpenCode settles its POSIX group after success, failure and timeout withou
           return confirmed;
         },
       });
-      const spec = scenario === "other-platform" ? claude : opencode;
 
-      const pending = runDelegate(spec, req, "cli", h.ports);
+      const spec =
+        scenario === "other-platform" ? claude : withSettings(opencode);
+
+      const pending = launchDelegate(spec, req, "cli", h.ports);
 
       // eslint-disable-next-line no-await-in-loop
       await flush();
@@ -1092,7 +1110,13 @@ test("OpenCode spawn failures with no PID preserve not-found without signaling o
       timeoutMs: timing === "deadline-race" ? 50 : req.timeoutMs,
     };
 
-    const pending = runDelegate(opencode, request, "cli", h.ports);
+    const pending = launchDelegate(
+      withSettings(opencode),
+      request,
+      "cli",
+      h.ports
+    );
+
     // eslint-disable-next-line no-await-in-loop
     await flush();
 
@@ -1223,11 +1247,11 @@ test("OpenCode lifecycle steps keep preparation, response and settlement separat
       ...(scenario === "offline" && { endpoint: "http://127.0.0.1:9/v1" }),
     };
 
-    const pending = runDelegate(
+    const pending = launchDelegate(
       scenario === "other-platform"
         ? claude
         : {
-            ...opencode,
+            ...withSettings(opencode),
             prepare: async (launch) =>
               await prepareOpencode(launch, {
                 fetchModels: async () => {
@@ -1305,11 +1329,10 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
 
     const spec = {
       ...makeNudgeSpec(null),
-      stepEvent: (line: string) =>
-        line === "end" ? ("step-end" as const) : null,
+      endsStep: (line: string) => line === "end",
     };
 
-    const run = runDelegate(
+    const run = launchDelegate(
       spec,
       { ...req, timeoutMs: 400_000 },
       "cli",
@@ -1332,11 +1355,10 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
 
     const spec = {
       ...makeNudgeSpec(null),
-      stepEvent: (line: string) =>
-        line === "end" ? ("step-end" as const) : null,
+      endsStep: (line: string) => line === "end",
     };
 
-    const run = runDelegate(
+    const run = launchDelegate(
       spec,
       { ...req, timeoutMs: 400_000 },
       "cli",
@@ -1366,11 +1388,10 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
 
     const spec = {
       ...makeNudgeSpec(null),
-      stepEvent: (line: string) =>
-        line === "end" ? ("step-end" as const) : null,
+      endsStep: (line: string) => line === "end",
     };
 
-    const run = runDelegate(
+    const run = launchDelegate(
       spec,
       { ...req, timeoutMs: 400_000 },
       "cli",
@@ -1399,11 +1420,10 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
       report: withReport(makeNudgeSpec("sess1"), {
         session: () => ((sessions += 1) === 1 ? "sess1" : null),
       }).report,
-      stepEvent: (line: string) =>
-        line === "end" ? ("step-end" as const) : null,
+      endsStep: (line: string) => line === "end",
     };
 
-    const run = runDelegate(
+    const run = launchDelegate(
       spec,
       { ...req, timeoutMs: 400_000 },
       "cli",
@@ -1428,10 +1448,10 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
 
     const spec = {
       ...makeNudgeSpec(null),
-      stepEvent: defined(opencode.stepEvent),
+      endsStep: defined(opencode.endsStep),
     };
 
-    const run = runDelegate(
+    const run = launchDelegate(
       spec,
       { ...req, timeoutMs: 400_000 },
       "cli",
@@ -1465,7 +1485,7 @@ const runQuotaFailure = async (
 ) => {
   const h = harness(posix);
 
-  const pending = runDelegate(
+  const pending = launchDelegate(
     quotaSpec(sessionId),
     { ...req, resume },
     "cli",

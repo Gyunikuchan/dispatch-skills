@@ -133,7 +133,7 @@ export const cacheRebuilds = (rows: readonly UsageRow[]) => {
   return tallies;
 };
 
-/** Folds per-request rows into per-`model#effort` banded counters; `reasoningInOutput` is set only when every row agrees. */
+/** Folds per-request rows into per-`model#effort` banded counters. */
 export const foldRows = (rows: readonly UsageRow[]) => {
   const total: Counters = { input: 0, output: 0 };
   const models: Record<string, BandedCounters> = {};
@@ -152,21 +152,17 @@ export const foldRows = (rows: readonly UsageRow[]) => {
     addCounters(bandEntry, row);
   }
 
-  let reasoningInOutput: boolean | undefined;
+  return { total, models };
+};
 
-  if (rows.length > 0) {
-    if (rows.every((r) => r.reasoningInOutput)) {
-      reasoningInOutput = true;
-    } else if (rows.every((r) => !r.reasoningInOutput)) {
-      reasoningInOutput = false;
-    }
-  }
+/** The key that holds a row in models that `boundModels` returned. */
+export const boundedKeyOf = (
+  models: Record<string, Counters>,
+  row: Pick<UsageRow, "model" | "effort">
+) => {
+  const key = usageKey(row.model, row.effort);
 
-  return {
-    total,
-    models,
-    ...(reasoningInOutput !== undefined && { reasoningInOutput }),
-  };
+  return Object.hasOwn(models, key) ? key : OTHER_KEY;
 };
 
 /** Keeps at most `MAX_MODEL_KEYS` largest keys by `tokenTotal` (ties by ascending key) and merges the rest into `other`. */

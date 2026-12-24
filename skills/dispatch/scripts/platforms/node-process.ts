@@ -15,6 +15,7 @@ import type { Clock, ProcessPort, ProcessResult, RunnerFs } from "./types.ts";
 
 export const nodeClock: Clock = {
   now: () => Date.now(),
+  elapsed: () => performance.now(),
   every: (ms, fn) => {
     const timer = setInterval(fn, ms);
 
@@ -121,15 +122,10 @@ export const nodeProcess: ProcessPort = {
       child = spawnTree(command, args, {
         cwd: launch.cwd,
         env: launch.env,
-        stdin: launch.stdin === null ? "ignore" : "pipe",
       });
     } catch (error) {
       fs.closeSync(log);
       throw error;
-    }
-
-    if (launch.stdin !== null) {
-      child.stdin?.end(launch.stdin);
     }
 
     const lines = io.onLine ? stdoutLines(io.onLine) : null;

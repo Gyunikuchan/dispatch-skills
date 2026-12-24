@@ -4,10 +4,15 @@
 // Bubblewrap sandbox on Linux only; elsewhere `sandbox: true` is `sandbox-unsupported`.
 
 import type { JsonObject } from "../lib/json.ts";
-import { hasText, isCount } from "../lib/json.ts";
+import { hasText } from "../lib/json.ts";
 import { xdgDir } from "../lib/platform.ts";
 import { validSessionId } from "../lib/session-id.ts";
-import { row, transcriptRows } from "../lib/usage/read.ts";
+import {
+  COUNTER_FIELDS,
+  mapCounters,
+  row,
+  transcriptRows,
+} from "../lib/usage/read.ts";
 import { addCounters } from "../lib/usage/rows.ts";
 import type { Counters } from "../lib/usage/rows.ts";
 import {
@@ -71,35 +76,14 @@ const opencodeDesktopCandidates = (env: OsEnv) => {
 };
 
 /** The tokens of one `step_finish` event, whose `input` already excludes cache reads; undefined when a counter is malformed. */
-const stepCounters = (event: JsonObject): Counters | undefined => {
+const stepCounters = (event: JsonObject) => {
   const tokens = row(row(event["part"])?.["tokens"]);
-  const input = tokens?.["input"];
-  const output = tokens?.["output"];
+  const cache = row(tokens?.["cache"]);
 
-  if (!tokens || !isCount(input) || !isCount(output)) {
-    return undefined;
-  }
-
-  const cache = row(tokens["cache"]);
-  const counters: Counters = { input, output };
-
-  for (const [key, value] of [
-    ["reasoning", tokens["reasoning"]],
-    ["cacheRead", cache?.["read"]],
-    ["cacheWrite", cache?.["write"]],
-  ] as const) {
-    if (value === undefined) {
-      continue;
-    }
-
-    if (!isCount(value)) {
-      return undefined;
-    }
-
-    counters[key] = value;
-  }
-
-  return counters;
+  return mapCounters(
+    { ...tokens, cacheRead: cache?.["read"], cacheWrite: cache?.["write"] },
+    COUNTER_FIELDS
+  );
 };
 
 /** JSON mode: text replies and failure messages come only from their own events; tool and reasoning payloads never classify. */
@@ -436,21 +420,11 @@ export const opencode: SpecOf<"opencode"> = {
       };
     }
   },
-  stepEvent(line) {
+  endsStep(line) {
     try {
-      const type = row(JSON.parse(line))?.["type"];
-
-      if (type === "step_start") {
-        return "step-start";
-      }
-
-      if (type === "step_finish") {
-        return "step-end";
-      }
-
-      return null;
+      return row(JSON.parse(line))?.["type"] === "step_finish";
     } catch {
-      return null;
+      return false;
     }
   },
   modes: [
@@ -514,7 +488,6 @@ export const opencode: SpecOf<"opencode"> = {
 
     return {
       argv: req.sandbox ? bwrapArgv(req, inner) : inner,
-      stdin: null,
       env: {},
       cwd: req.cwd,
     };
@@ -524,7 +497,7 @@ export const opencode: SpecOf<"opencode"> = {
 
     return {
       usage: events.counters && {
-        counters: { ...events.counters, reasoningInOutput: false },
+        counters: events.counters,
         covers: "launch",
         observed: true,
       },

@@ -84,18 +84,12 @@ const DENYLIST_BLOCK =
   `[DENIED BASENAME WORDS] (tested on the file name; any character other than ASCII letters and digits separates words, e.g. api_token.txt and client-secrets.json): ${regexLiterals(SENSITIVE_BASENAME_PATTERNS)}\n` +
   `[DENIED DIRECTORIES]: ${regexLiterals(SENSITIVE_DIR_PATTERNS)}`;
 
-export const denylist = () => ({
-  block: DENYLIST_BLOCK,
-  extensions: DENIED_EXTENSIONS,
-  file: SENSITIVE_FILE_PATTERNS,
-  basename: SENSITIVE_BASENAME_PATTERNS,
-  directory: SENSITIVE_DIR_PATTERNS,
-});
+type ScopeFs = Pick<RunnerFs, "realpath" | "readdir">;
 
 export const GUARDRAIL_HEADER = "[SECURITY GUARDRAIL]";
 
 /** Where the word-pattern exemption applies; worktree roots stay excluded because they hold host source. */
-export interface SessionScope {
+interface SessionScope {
   sessionRoot?: string;
   sessionRealRoot?: string;
   worktreeRealRoot?: string;
@@ -104,14 +98,17 @@ export interface SessionScope {
 
 export const formatSafetyPrompt = (
   raw: string,
-  scope: {
-    workspaceRoot?: string;
-  } & SessionScope = {}
+  fs: ScopeFs,
+  {
+    workspaceRoot,
+    sessionRoot,
+  }: { workspaceRoot?: string; sessionRoot?: string | undefined } = {}
 ) => {
+  const scope = sessionScope(sessionRoot, fs);
   const lines: string[] = [];
 
-  if (hasText(scope.workspaceRoot)) {
-    lines.push(`[PRIMARY WORKSPACE]: ${scope.workspaceRoot}`);
+  if (hasText(workspaceRoot)) {
+    lines.push(`[PRIMARY WORKSPACE]: ${workspaceRoot}`);
   }
 
   // NOTE: only the word patterns yield inside one directory; the other denied patterns still apply there, and worktrees hold host source.
@@ -158,21 +155,21 @@ const basename = (file: string) => file.split(/[/\\]/u).pop() ?? file;
 
 const worktreeRoot = (root: string) => path.join(root, SESSION_WORKTREES);
 
-/** 'file' | 'dir' when `file` or its realpath (symlink target) matches the denylist, else null. */
+/** 'file' | 'dir' when `file` or its realpath (symlink target) matches the denylist, else null; an artifact of the session at `session` is exempt from the word patterns. */
 // oxlint-disable-next-line eslint/complexity -- denylist checks enumerate every file, directory, and path-key branch; refactor deferred.
 export const findSensitiveMatch = (
   file: string,
-  realpath: (file: string) => string | null,
-  session: SessionScope = {}
+  fs: ScopeFs,
+  session?: string
 ) => {
   const {
     sessionRoot,
     sessionRealRoot = sessionRoot,
     worktreeRealRoot,
     worktreeRoots = [],
-  } = session;
+  } = sessionScope(session, fs);
 
-  const real = realpath(file);
+  const real = fs.realpath(file);
   const candidates = real === null || real === file ? [file] : [file, real];
 
   // NOTE: an unresolvable path gets no exemption: a symlink may point at a real secret outside the session.
@@ -184,19 +181,14 @@ export const findSensitiveMatch = (
       ? lexicalWorktree
       : worktreeRoot(sessionRealRoot);
 
-  const resolvedWorktree =
-    worktreeRealRoot ??
-    (lexicalWorktree ? realpath(lexicalWorktree) : null) ??
-    "";
-
   const resolvedPhysical = physicalWorktree
-    ? (realpath(physicalWorktree) ?? "")
+    ? (fs.realpath(physicalWorktree) ?? "")
     : "";
 
   const underWorktree = [
     lexicalWorktree,
     physicalWorktree,
-    resolvedWorktree,
+    worktreeRealRoot ?? "",
     resolvedPhysical,
     ...worktreeRoots,
   ]
@@ -239,7 +231,10 @@ export const findSensitiveMatch = (
 };
 
 /** Failed checkout discovery removes the exemption rather than failing open. */
-export const sessionScope = (sessionRoot: string | undefined, fs: RunnerFs) => {
+const sessionScope = (
+  sessionRoot: string | undefined,
+  fs: ScopeFs
+): SessionScope => {
   if (sessionRoot === undefined) {
     return {};
   }

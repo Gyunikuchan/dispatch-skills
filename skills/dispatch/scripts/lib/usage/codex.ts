@@ -25,6 +25,7 @@ import type {
   StoreQuery,
   StoreRead,
 } from "./rows.ts";
+import { readGap } from "./rows.ts";
 
 const codexStoreRoot: HostUsageAdapter["storeRoot"] = (home, env) => {
   const codexHome = env(storeEnv("codex"));
@@ -236,7 +237,6 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
         effort,
         depth,
         ...time,
-        reasoningInOutput: true,
         turns: 1,
         toolCalls,
         toolTurns: toolCalls > 0 ? 1 : 0,
@@ -336,12 +336,12 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
       break;
     }
 
-    if (notes.host?.["read budget reached"] !== undefined) {
+    if (readGap(notes, "host") === "stopped") {
       return result;
     }
   }
 
-  if (notes.host?.["read budget reached"] !== undefined) {
+  if (readGap(notes, "host") === "stopped") {
     return result;
   }
 
@@ -418,7 +418,7 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
       incomplete.add(f.id);
     }
 
-    if (notes.subagent?.["read budget reached"] !== undefined) {
+    if (readGap(notes, "subagent") === "stopped") {
       break;
     }
   }
@@ -426,10 +426,7 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
   let pending = deferred;
   const deferredIncomplete = new Set<string>();
 
-  while (
-    pending.length > 0 &&
-    notes.subagent?.["read budget reached"] === undefined
-  ) {
+  while (pending.length > 0 && readGap(notes, "subagent") !== "stopped") {
     const next: Deferred[] = [];
     let added = false;
 
@@ -456,7 +453,7 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
         deferredIncomplete.add(item.f.id);
       }
 
-      if (notes.subagent?.["read budget reached"] !== undefined) {
+      if (readGap(notes, "subagent") === "stopped") {
         break;
       }
     }

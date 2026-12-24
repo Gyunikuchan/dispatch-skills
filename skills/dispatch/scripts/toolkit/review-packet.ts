@@ -1,8 +1,8 @@
 import path from "node:path";
 
 import { toPosixPath } from "../lib/fs-ext.ts";
+import { nodeRunnerFs } from "../platforms/node-process.ts";
 import { findSensitiveMatch } from "../platforms/sensitive-paths.ts";
-import { realpathOrNull } from "./contained-path.ts";
 import { excludeSpec } from "./domain/fix-review-lite.ts";
 import { safeText } from "./domain/sanitize.ts";
 import { CONTENT_DIFF_FLAGS, diffPaths, git, readOnlyEnv } from "./git.ts";
@@ -281,7 +281,7 @@ const textPacket = (
   const recovery = "in the inter-round diff";
   const file = path.resolve(root, artifact);
 
-  if (findSensitiveMatch(file, realpathOrNull, { sessionRoot: session })) {
+  if (findSensitiveMatch(file, nodeRunnerFs, session)) {
     return renderPacket(recovery, [], 1);
   }
 

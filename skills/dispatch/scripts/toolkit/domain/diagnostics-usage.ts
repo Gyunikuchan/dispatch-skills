@@ -7,15 +7,16 @@ import {
   ACTIVITY_KEYS,
   addCounters,
   BANDS,
-  BASE_OPTIONAL_COUNTER_KEYS,
+  BASE_COUNTER_KEYS,
+  COUNTER_KEYS,
   HOST_NOTES,
   HOST_RESPONSE_BASES,
   HOST_ROLES,
   HOST_UNAVAILABLE,
   MAX_RESPONSE_AGENTS,
-  OPTIONAL_COUNTER_KEYS,
   RESPONSE_COVERAGES,
   RESPONSE_STAGES,
+  sameCounters,
   splitUsageKey,
   STAGE_ORDER,
   withoutActivity,
@@ -131,9 +132,7 @@ const bandsOf = (raw: unknown, expected: Counters) => {
 
   return bands !== undefined &&
     Object.keys(bands).length > 0 &&
-    (["input", "output", ...OPTIONAL_COUNTER_KEYS] as const).every(
-      (key) => summed[key] === expected[key]
-    )
+    COUNTER_KEYS.every((key) => summed[key] === expected[key])
     ? bands
     : undefined;
 };
@@ -260,12 +259,7 @@ const addUpTo = (actors: readonly ActorUsage[], base: Counters) => {
     addCounters(total, actor);
   }
 
-  return (
-    actors.length > 0 &&
-    (["input", "output", ...BASE_OPTIONAL_COUNTER_KEYS] as const).every(
-      (key) => (total[key] ?? 0) === (base[key] ?? 0)
-    )
-  );
+  return actors.length > 0 && sameCounters(total, base, BASE_COUNTER_KEYS);
 };
 
 // SECTION: Usage
@@ -273,7 +267,6 @@ const addUpTo = (actors: readonly ActorUsage[], base: Counters) => {
 /** Saved usage whose counters validate; `input` excludes cache reads on every platform; `models` holds per-model counters, with `<model>#<effort>` keys when effort varies. */
 export const normalizeUsage = refine(
   object({
-    reasoningInOutput: optional(boolean),
     evidence: optional(callEvidence),
     actors: optional(listOf(actorUsage)),
     models: optional(modelMap),
@@ -434,7 +427,6 @@ const hostRow: Gate<HostUsageRow> = refine(
     parent: optional(responseAgent),
     dispatchRole: optional(dispatchRole),
     maxDepth: optional(count),
-    reasoningInOutput: optional(boolean),
     rebuilds: optional(cacheRebuilds),
   } satisfies FieldsOf<Omit<HostUsageRow, keyof ModelUsage>>),
   ({ dispatchRole: launched, maxDepth, ...row }, raw) => {

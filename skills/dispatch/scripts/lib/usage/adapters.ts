@@ -4,7 +4,7 @@ import { claudeCode } from "./claude.ts";
 import { codex } from "./codex.ts";
 import { copilot } from "./copilot.ts";
 import { opencode } from "./opencode.ts";
-import { LIMITED_RESPONSE_BASES } from "./rows.ts";
+import { LIMITED_RESPONSE_BASES, readGap } from "./rows.ts";
 import type {
   HostUsageAdapter,
   HostUsageFs,
@@ -63,7 +63,7 @@ export const readSessionTree = (
       }),
     ...(silent &&
       all.unavailable === undefined &&
-      all.notes?.host?.["read budget reached"] === undefined && {
+      readGap(all.notes, "host") !== "stopped" && {
         unavailable: "no usage records",
       }),
   };

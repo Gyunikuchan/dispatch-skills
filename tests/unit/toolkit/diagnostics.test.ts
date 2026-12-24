@@ -2950,7 +2950,6 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
                 input: 100,
                 output: 20,
                 reasoning: 30,
-                reasoningInOutput: false,
               },
             },
           ],
@@ -2978,7 +2977,6 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
                 input: 200,
                 output: 10,
                 reasoning: 40,
-                reasoningInOutput: true,
               },
             },
           ],
@@ -6176,7 +6174,6 @@ const verifierLeadCall = (atMs: number) => ({
   output: 10,
   atMs,
   depth: 1,
-  reasoningInOutput: false,
   turns: 1,
   responseActor: "v",
 });
@@ -6716,7 +6713,7 @@ test("a round keeps the parent's host tokens when the rendering session is its a
     assert.equal(facts.hostUsages?.length, 1);
     assert.equal(facts.unreadHostSessions, undefined);
     assert.equal(row.hostTokens, 11);
-    assert.equal(row.hostReasoningInOutput, true);
+    assert.equal(row.hostPlatform, "claude");
     assert.deepEqual(row.hostModels?.["m#"]?.bands?.le100k, {
       input: 10,
       output: 1,
@@ -7069,13 +7066,13 @@ test("the allowlist keeps the new counters and verbs and drops invalid ones", ()
             bands: { le100k: { input: 4, output: 1 } },
           },
         },
-        hostReasoningInOutput: false,
+        hostPlatform: "opencode",
       },
       {
         review: `review-${"a".repeat(16)}`,
         round: 2,
         hostModels: { "m#": { input: -1, output: 1 } },
-        hostReasoningInOutput: "yes",
+        hostPlatform: 1,
       },
     ],
     phases: [],
@@ -7101,9 +7098,9 @@ test("the allowlist keeps the new counters and verbs and drops invalid ones", ()
       bands: { le100k: { input: 4, output: 1 } },
     },
   });
-  assert.equal(clean.roundWorkload?.[0]?.hostReasoningInOutput, false);
+  assert.equal(clean.roundWorkload?.[0]?.hostPlatform, "opencode");
   assert.equal(clean.roundWorkload?.[1]?.hostModels, undefined);
-  assert.equal(clean.roundWorkload?.[1]?.hostReasoningInOutput, undefined);
+  assert.equal(clean.roundWorkload?.[1]?.hostPlatform, undefined);
   assert.equal(
     sanitizeFacts({ verb: "ship", phases: [], invocations: [], reviews: [] })
       .verb,
@@ -7114,8 +7111,8 @@ test("the allowlist keeps the new counters and verbs and drops invalid ones", ()
 test("uncached tokens add reasoning only where the platform counts it apart from output", () => {
   const usage = { input: 10, cacheWrite: 4, output: 3, reasoning: 5 };
 
-  assert.equal(uncached(usage, false), 22);
-  assert.equal(uncached(usage, true), 17);
+  assert.equal(uncached(usage, "opencode"), 22);
+  assert.equal(uncached(usage, "claude"), 17);
   assert.equal(uncached(usage, undefined), 17);
 });
 
@@ -7129,7 +7126,6 @@ const readLogOf = (...times: number[]): HostReadLog => [
       atMs,
       input: 1,
       output: 1,
-      reasoningInOutput: false,
     })),
   },
 ];

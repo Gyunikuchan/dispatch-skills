@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { validSessionId } from "../../../skills/dispatch/scripts/lib/session-id.ts";
 import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
-import { runDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import { launchDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   Launch,
@@ -12,6 +12,7 @@ import type {
   ProcessResult,
   RunOutcome,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
+import { tickingElapsed } from "./helpers/runner-harness.ts";
 
 const req: LaunchRequest = {
   promptPath: "/p",
@@ -95,7 +96,12 @@ function runnerPorts(
       signal: () => {},
       settleGroup: async () => await Promise.resolve(true),
     },
-    clock: { now: () => 0, every: () => () => {}, after: () => () => {} },
+    clock: {
+      now: () => 0,
+      elapsed: tickingElapsed(),
+      every: () => () => {},
+      after: () => () => {},
+    },
     fs: {
       readText: () => "P",
       writeText: () => {},
@@ -241,7 +247,7 @@ test("mode-cascade classes are declared per platform: agy token/subscription/exe
 });
 
 test("coverage list: copilot usage unavailable coverage", async () => {
-  const run = await runDelegate(
+  const run = await launchDelegate(
     SPECS.copilot,
     { ...req, collectUsage: true },
     "cli",
@@ -264,7 +270,7 @@ test("copilot unsupported sandbox host startup warning fails closed in the runne
     out(`${COPILOT_UNSUPPORTED_HOST_WARNING}\r\nA response`),
   ]) {
     // eslint-disable-next-line no-await-in-loop
-    const run = await runDelegate(
+    const run = await launchDelegate(
       SPECS.copilot,
       { ...req, sandbox: true, effort: null },
       "cli",
@@ -317,7 +323,7 @@ test("copilot retries an effort rejection once without the effort flag", async (
     const ports = runnerPorts(out("", 1, diagnostic), out("ok"));
 
     // eslint-disable-next-line no-await-in-loop
-    const run = await runDelegate(
+    const run = await launchDelegate(
       SPECS.copilot,
       { ...req, effort: "high" },
       "cli",

@@ -69,6 +69,13 @@ export const withReport = (
   };
 };
 
+/** `spec` with the CLI's own settings already read, so a test drives only the launches. */
+export const withSettings = (spec: PlatformSpec): PlatformSpec => ({
+  ...spec,
+  resolveLaunch: async (_binary, request) =>
+    await Promise.resolve({ kind: "launch", request }),
+});
+
 export const posix: OsEnv = {
   os: "linux",
   arch: "x64",
@@ -166,6 +173,17 @@ export const memFs = (
 };
 
 /** Manual clock: timers fire only when the test advances time. */
+/** Each read is one millisecond later, so a bounded wait ends without real time. */
+export const tickingElapsed = () => {
+  let ticks = 0;
+
+  return () => {
+    ticks += 1;
+
+    return ticks;
+  };
+};
+
 const manualClock = () => {
   let now = 0;
 
@@ -174,6 +192,7 @@ const manualClock = () => {
 
   return {
     now: () => now,
+    elapsed: tickingElapsed(),
     every: (ms: number, fn: () => void) => {
       const t = { at: now + ms, ms, fn, live: true };
       timers.push(t);
@@ -320,7 +339,6 @@ export const makeNudgeSpec = (sessionId: string | null) =>
           r.resume !== null && r.resume !== "" ? `resume:${r.resume}` : "fresh",
           r.prompt,
         ],
-        stdin: null,
         env: {},
         cwd: r.cwd,
       }),

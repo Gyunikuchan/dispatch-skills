@@ -132,7 +132,7 @@ export const nodeProbeSpawn: ProbeSpawnPort = async (
   await new Promise((resolve) => {
     const windows = process.platform === "win32";
     const env = sanitizeEnv(process.env);
-    const child = spawnTree(binary, args, { cwd, env, stdin: "ignore" });
+    const child = spawnTree(binary, args, { cwd, env });
 
     const stdout = cappedStream(stdoutCapBytes);
     const stderr = cappedStream();

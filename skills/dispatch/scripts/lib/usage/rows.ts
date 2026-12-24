@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
+import { hasText } from "../json.ts";
 import {
   hasLimitedResponses,
   PLATFORMS,
@@ -20,6 +21,37 @@ export const HOST_NOTES = [
   "unreadable files",
   "unverified candidates",
 ] as const;
+
+/** What a noted fault costs a read: `stopped` ends it, so later sessions are missing too; `partial` loses records; `unrecorded` loses only token counts, so the sums stay a lower bound. */
+type ReadGap = "unrecorded" | "partial" | "stopped";
+
+const NOTE_GAPS: Readonly<Record<HostNote, ReadGap>> = {
+  "subagents over size cap": "partial",
+  "read budget reached": "stopped",
+  "too many candidates": "partial",
+  "zstd unavailable": "partial",
+  "unparsed lines": "partial",
+  "unrecorded steps": "unrecorded",
+  "unreadable files": "partial",
+  "unverified candidates": "partial",
+};
+
+const GAP_ORDER: readonly ReadGap[] = ["stopped", "partial", "unrecorded"];
+
+/** The worst gap that the notes state for one role, or for the whole read; undefined when they state none. */
+export const readGap = (
+  notes: HostNotes | undefined,
+  role?: HostRole
+): ReadGap | undefined =>
+  GAP_ORDER.find((gap) =>
+    HOST_NOTES.some(
+      (name) =>
+        NOTE_GAPS[name] === gap &&
+        (role === undefined ? HOST_ROLES : [role]).some(
+          (of) => notes?.[of]?.[name] !== undefined
+        )
+    )
+  );
 
 export const HOST_UNAVAILABLE = [
   "no adapter",
@@ -73,6 +105,13 @@ export const COUNTER_KEYS = [
   "input",
   "output",
   ...OPTIONAL_COUNTER_KEYS,
+] as const;
+
+/** The counters without the cache-write lifetime split, which a store can leave out or state wrongly. */
+export const BASE_COUNTER_KEYS = [
+  "input",
+  "output",
+  ...BASE_OPTIONAL_COUNTER_KEYS,
 ] as const;
 
 /** Activity counters: summed only when both sides report them, and dropped from stdout usage, which holds no trusted call counts. */
@@ -181,7 +220,6 @@ export type MeasuredUsage = Counters & {
   actualModels?: string[];
   models?: Record<string, DiagnosticModelUsage>;
   actualEffort?: string | null;
-  reasoningInOutput?: boolean;
   turns?: number;
   toolCalls?: number;
   toolTurns?: number;
@@ -230,7 +268,6 @@ export type ModelCall = Counters & {
   /** The time of the message's first record, when the store writes one message in several. */
   firstAtMs?: number;
   wholeSecond?: true;
-  reasoningInOutput: boolean;
   turns?: number;
   toolCalls?: number;
   toolTurns?: number;
@@ -255,7 +292,6 @@ export type HostUsageRow = {
   effort: string | null;
 } & Counters & {
     bands?: Bands;
-    reasoningInOutput?: boolean;
     turns?: number;
     toolCalls?: number;
     toolTurns?: number;
@@ -420,16 +456,26 @@ export interface ModelMap<V> {
   [key: string]: V;
 }
 
-/** The counters of a model that owns the whole usage: input, output, and the cache reads, cache writes (with their TTL split) and reasoning when reported. */
-export const soleModelUsage = (usage: Counters): DiagnosticModelUsage => ({
-  input: usage.input,
-  output: usage.output,
-  ...(usage.cacheRead !== undefined && { cacheRead: usage.cacheRead }),
-  ...(usage.cacheWrite !== undefined && { cacheWrite: usage.cacheWrite }),
-  ...(usage.cacheWrite5m !== undefined && { cacheWrite5m: usage.cacheWrite5m }),
-  ...(usage.cacheWrite1h !== undefined && { cacheWrite1h: usage.cacheWrite1h }),
-  ...(usage.reasoning !== undefined && { reasoning: usage.reasoning }),
-});
+/** The token counters of a usage record without its other fields; an unreported counter stays absent. */
+export const pickCounters = (usage: Counters): Counters => {
+  const { input, output } = usage;
+  const picked: Counters = { input, output };
+
+  for (const key of OPTIONAL_COUNTER_KEYS) {
+    if (usage[key] !== undefined) {
+      picked[key] = usage[key];
+    }
+  }
+
+  return picked;
+};
+
+/** Whether two usages agree on `keys`; an unreported counter counts as 0. */
+export const sameCounters = (
+  a: Counters,
+  b: Counters,
+  keys: readonly (keyof Counters)[] = COUNTER_KEYS
+) => keys.every((key) => (a[key] ?? 0) === (b[key] ?? 0));
 
 /** A prototype-free map, so a model named like an `Object.prototype` member stays an ordinary key. */
 export const emptyModelMap = <V>() => {
@@ -523,22 +569,15 @@ export const activitySum = (rows: readonly ModelCall[], key: ActivityKey) =>
     : undefined;
 
 /** A response group's tool totals; each stays reportable only while every row in the group reports it. */
-export interface ToolTally {
+interface ToolTally {
   toolCalls: number;
   toolTurns: number;
   allToolCalls: boolean;
   allToolTurns: boolean;
 }
 
-export const toolTally = (): ToolTally => ({
-  toolCalls: 0,
-  toolTurns: 0,
-  allToolCalls: true,
-  allToolTurns: true,
-});
-
 /** Counts one row into a response group: its turns as observed (an absent count is one turn), the uncached input and cache-write sums (both dropped once either is not a safe integer) and the tool totals. */
-export const tallyRow = (
+const tallyRow = (
   group: { observed?: number; uncachedInput?: number; cacheWrite?: number },
   tally: ToolTally,
   row: Pick<
@@ -578,8 +617,72 @@ export const tallyRow = (
   }
 };
 
-/** The tool totals that every row of the group reported. */
-export const toolTotals = (tally: ToolTally) => ({
-  ...(tally.allToolCalls && { toolCalls: tally.toolCalls }),
-  ...(tally.allToolTurns && { toolTurns: tally.toolTurns }),
-});
+interface ResponseGroup<R, H> {
+  response: H & Parameters<typeof tallyRow>[0];
+  members: R[];
+  counted: number;
+  tally: ToolTally;
+}
+
+/** Folds rows into one response group per distinct head. A skipped row opens and joins its group, but counts no response. */
+export const foldResponses = <R extends ModelCall, H extends object>(
+  rows: readonly R[],
+  headOf: (row: R) => H
+) => {
+  const groups = new Map<string, ResponseGroup<R, H>>();
+
+  for (const row of rows) {
+    const head = headOf(row);
+    const key = JSON.stringify(head);
+
+    const group: ResponseGroup<R, H> = groups.get(key) ?? {
+      response: { ...head, observed: 0, uncachedInput: 0 },
+      members: [],
+      counted: 0,
+      tally: {
+        toolCalls: 0,
+        toolTurns: 0,
+        allToolCalls: true,
+        allToolTurns: true,
+      },
+    };
+
+    groups.set(key, group);
+    group.members.push(row);
+
+    if (!row.skipResponse) {
+      group.counted += 1;
+      tallyRow(group.response, group.tally, row);
+    }
+  }
+
+  return [...groups.values()].map(({ tally, ...group }) => ({
+    ...group,
+    /** The tool totals that every counted row reports. */
+    tools: {
+      ...(tally.allToolCalls && { toolCalls: tally.toolCalls }),
+      ...(tally.allToolTurns && { toolTurns: tally.toolTurns }),
+    },
+  }));
+};
+
+/** A label for each of the first `room` agents of the rows, in row order. */
+export const labelActors = <R extends ModelCall>(
+  rows: readonly R[],
+  room: number,
+  nextLabel: (row: R) => string
+) => {
+  const labels = new Map<string, string>();
+
+  for (const row of rows) {
+    if (
+      hasText(row.responseActor) &&
+      !labels.has(row.responseActor) &&
+      labels.size < room
+    ) {
+      labels.set(row.responseActor, nextLabel(row));
+    }
+  }
+
+  return labels;
+};
