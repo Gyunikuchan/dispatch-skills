@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { errorMessage, toPosixPath } from "../lib/fs-ext.ts";
+import { errorMessage, toPosixPath, within } from "../lib/fs-ext.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { statePath } from "../lib/session-paths.ts";
 import { artifactHash } from "./artifacts.ts";
@@ -166,14 +166,10 @@ export const worktreeSnapshot = async (
 ) => {
   const base = await resolveRevision(deps, cwd, "HEAD");
 
-  const relative = toPosixPath(
-    path.relative(fs.realpathSync(cwd), fs.realpathSync(session))
-  );
-
-  const inside =
-    relative !== ".." &&
-    !relative.startsWith("../") &&
-    !path.isAbsolute(relative);
+  const checkout = fs.realpathSync(cwd);
+  const own = fs.realpathSync(session);
+  const relative = toPosixPath(path.relative(checkout, own));
+  const inside = within(checkout, own);
 
   const index = statePath(session, "tmp", `${crypto.randomUUID()}.index`);
 

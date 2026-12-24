@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 
 import { quotaStore } from "../lib/quota-store.ts";
@@ -20,7 +19,7 @@ import {
   isWholeTargetRound,
   reviewDirectory,
   reviewGenerationDirectory,
-  reviewGenerationNumber,
+  reviewGenerations,
   savedRounds,
 } from "./review-state.ts";
 import { readStoredAs, valueOrRefuse } from "./stored-file.ts";
@@ -89,11 +88,7 @@ const coverageRounds = (session: string, fold: Fold, review: string) => {
 
     const attempts = [];
 
-    for (const gen of fs
-      .readdirSync(dir)
-      .map(reviewGenerationNumber)
-      .filter((generation) => generation !== undefined)
-      .toSorted((left, right) => left - right)) {
+    for (const gen of reviewGenerations(dir)) {
       const read = readStoredAs(
         attemptsFile(reviewGenerationDirectory(dir, gen)),
         isFailedAttempts

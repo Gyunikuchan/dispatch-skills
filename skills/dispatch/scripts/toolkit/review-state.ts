@@ -86,11 +86,17 @@ const reviewRoundNumber = (name: string) => {
   return match ? Number(match[1]) : undefined;
 };
 
-export const reviewGenerationNumber = (name: string) => {
+const reviewGenerationNumber = (name: string) => {
   const match = /^gen-(?<cap1>\d+)$/u.exec(name);
 
   return match ? Number(match[1]) : undefined;
 };
+
+/** The generation numbers under a round directory, ascending. */
+export const reviewGenerations = (roundDir: string) =>
+  entriesOrEmpty(roundDir)
+    .flatMap(({ name }) => reviewGenerationNumber(name) ?? [])
+    .toSorted((left, right) => left - right);
 
 export const reviewRoundEntries = (names: readonly string[]) =>
   names

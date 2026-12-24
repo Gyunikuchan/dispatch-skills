@@ -36,7 +36,7 @@ import { wrapUpCoordinator } from "./fanout/wrap-up.ts";
 import type { CallObserver, CliDeps, HandlerContext } from "./handler.ts";
 
 /** What a fan-out needs of the call that runs it. */
-export type FanOutCall = Pick<HandlerContext, "host" | "deps" | "observer">;
+type FanOutCall = Pick<HandlerContext, "host" | "deps" | "observer">;
 
 /** A wave puts the native voices in the host's hands before any long CLI run starts; a round whose voices are all of one kind needs none. */
 const phaseOf = (

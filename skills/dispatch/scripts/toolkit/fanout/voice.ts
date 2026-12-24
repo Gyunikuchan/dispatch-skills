@@ -639,7 +639,7 @@ export const cliVoice = (
     physical: RosterSlot,
     logicalSlot: string,
     promptPath: string,
-    nativeFallback = false
+    nativeFallback: boolean
   ): Promise<VoiceOutcome> => {
     const wrapUpSlot = ports.wrapUp?.(logicalSlot);
     let answered = false;

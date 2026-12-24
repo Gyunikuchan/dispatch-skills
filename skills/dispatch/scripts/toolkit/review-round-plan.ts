@@ -25,7 +25,6 @@ import { plannedNewPaths, reviewerLookups } from "./review-lookups.ts";
 import { diffPacket } from "./review-packet.ts";
 import {
   captureTarget,
-  rejectionStates,
   rulingRows,
   rulingSnapshot,
 } from "./review-round-view.ts";
@@ -406,7 +405,8 @@ const planGeneration = async (
 
   const warnings = skipped.map((slot) => `${slot} skipped (dead-cli-breaker)`);
 
-  const requests = rejectionStates(view.env)
+  const requests = cache
+    .rejections()
     .filter((state) => state.state === "pending")
     .map((state) =>
       rejectionRequest({
