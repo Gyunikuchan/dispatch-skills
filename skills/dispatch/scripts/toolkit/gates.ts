@@ -2,6 +2,7 @@ import type { PhasePolicy } from "../lib/config-types.ts";
 import { DEFAULT_LEVEL, isLevel, isUserLevel } from "../lib/level.ts";
 import type { Level } from "../lib/level.ts";
 import { codeReviewRequired, planApprovalRequired } from "../policy/roster.ts";
+import { refuse } from "./output.ts";
 import { artifactKinds, binding, latest, rowsOf } from "./records.ts";
 import type { Fold, Hashes, LedgerRecord } from "./records.ts";
 
@@ -201,6 +202,19 @@ export const gate = (
   }
 
   return { allowed: true };
+};
+
+/** Refuses with the whole decision while the plan gate blocks. */
+export const requireGate = (
+  fold: Fold,
+  current: Hashes,
+  policy: PhasePolicy | undefined
+) => {
+  const decision = gate(fold, current, policy);
+
+  if (!decision.allowed) {
+    refuse(decision.reason, JSON.stringify(decision));
+  }
 };
 
 export const latestDesignApproval = (fold: Fold) =>

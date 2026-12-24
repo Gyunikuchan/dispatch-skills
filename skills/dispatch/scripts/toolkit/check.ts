@@ -18,10 +18,11 @@ import type { CliDeps, HandlerContext } from "./handler.ts";
 import { refreshIntegration } from "./integration.ts";
 import { appendRecords, withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
-import { refuse, summaryWithItems, ToolError, warningCount } from "./output.ts";
+import { summaryWithItems, ToolError, warningCount } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
+import { requireClean } from "./session-checkout.ts";
 
 // cmd.exe must receive the plan command without Node's argument quoting.
 const runShell = async (deps: CliDeps, command: string, cwd: string) =>
@@ -346,12 +347,11 @@ export const checkRun = async (ctx: HandlerContext) => {
   const cwd = await openIntegration(ctx);
 
   // A dirty start gives every command evidence that `dirty` rejects, so the run refuses before it spends the time.
-  if (!isCleanTree(await currentTree(deps, session, cwd))) {
-    refuse(
-      "integration-dirty",
-      "check run refused: the integration checkout holds uncommitted work; commit or discard it, then rerun"
-    );
-  }
+  await requireClean(
+    deps,
+    cwd,
+    "check run refused: the integration checkout holds uncommitted work; commit or discard it, then rerun"
+  );
 
   const env: RunEnv = {
     session,

@@ -1,6 +1,5 @@
-import { gate } from "./gates.ts";
+import { requireGate } from "./gates.ts";
 import {
-  changedPaths,
   git,
   gitOk,
   gitRaw,
@@ -27,7 +26,8 @@ import { loadPlan, taskSection } from "./plan-view.ts";
 import { binding } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { abandonedRef } from "./refs.ts";
-import { candidate, isStale } from "./writers.ts";
+import { requireClean, uncommittedMessage } from "./session-checkout.ts";
+import { candidate, isStale } from "./writer-state.ts";
 
 const plannedTask = (ctx: HandlerContext) => {
   const id = present(ctx.args[0], "the task ID argument");
@@ -37,16 +37,19 @@ const plannedTask = (ctx: HandlerContext) => {
 };
 
 const checkGate = (ctx: HandlerContext, fold: Fold) => {
-  const checked = gate(
+  requireGate(
     fold,
     currentHashes(ctx.manifest.repositoryRoot, binding(fold)),
     ctx.phases["plan-review"]
   );
-
-  if (!checked.allowed) {
-    refuse(checked.reason, JSON.stringify(checked));
-  }
 };
+
+/** Refuses a cherry-pick in progress that Dispatch did not start for the task. */
+const refuseForeignPick = (rerun: string): never =>
+  refuse(
+    "integration-dirty",
+    `The integration worktree holds a cherry-pick that is not of this task; finish or abort it there, then rerun ${rerun}`
+  );
 
 /** The commit that a stopped cherry-pick applies; undefined with none in progress. */
 const cherryHead = async (ctx: HandlerContext, cwd: string) =>
@@ -158,6 +161,7 @@ export const integrate = async (ctx: HandlerContext, id: string) =>
 
     const hash = launch.finished.data.candidate;
 
+    const rerun = `worktree land ${id}`;
     const active = pendingIntegration(tx.fold);
     const cwd = await ensureIntegration(tx, ctx);
 
@@ -169,21 +173,17 @@ export const integrate = async (ctx: HandlerContext, id: string) =>
       }
 
       if (pick.kind === "foreign") {
-        refuse("integration-dirty");
+        refuseForeignPick(rerun);
       }
 
       if (pick.kind === "committed") {
         return await done(tx, id, pick.commit);
       }
     } else if ((await cherryHead(ctx, cwd)) !== undefined) {
-      refuse("integration-dirty");
+      refuseForeignPick(rerun);
     }
 
-    const dirty = await changedPaths(ctx.deps, cwd, "HEAD");
-
-    if (dirty.length > 0) {
-      refuse("integration-dirty");
-    }
+    await requireClean(ctx.deps, cwd, uncommittedMessage(rerun));
 
     if (
       isStale(

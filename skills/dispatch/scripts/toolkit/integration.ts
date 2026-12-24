@@ -3,7 +3,6 @@ import path from "node:path";
 
 import { samePath } from "../lib/fs-ext.ts";
 import { SESSION_WORKTREES } from "../lib/session-paths.ts";
-import { currentTree, isCleanTree } from "./evidence.ts";
 import {
   gitOk,
   headBranch,
@@ -20,12 +19,14 @@ import {
   pendingIntegration,
   pendingSync,
 } from "./integration-state.ts";
+import type { IntegrateRow } from "./integration-state.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
 import { refuse, ToolError } from "./output.ts";
 import { requireBoundPlan } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { integrationBranch } from "./refs.ts";
+import { requireClean, restoreCheckout } from "./session-checkout.ts";
 
 /** Refuses while a task pick other than that of `task` owns the integration worktree. */
 export const refuseIntegrationPending = (fold: Fold, task?: string) => {
@@ -45,6 +46,27 @@ export const refuseSyncPending = (fold: Fold) => {
     );
   }
 };
+
+/** The caller branch that an opening records as its destination. */
+const attached = (branch: string | null) => {
+  if (branch === null) {
+    throw new ToolError("caller-detached", "Caller HEAD is detached");
+  }
+
+  return branch;
+};
+
+const recordOpening = async (
+  tx: LedgerTransaction,
+  opening: Omit<IntegrateRow<"opened">["data"], "phase">,
+  key?: string
+) =>
+  await tx.append({
+    kind: "integrate",
+    by: "tool",
+    ...(key !== undefined && { key }),
+    data: { phase: "opened", ...opening },
+  });
 
 /** The absolute path of the integration checkout; the first call creates the checkout and records it, and a later one restores a missing directory. */
 export const ensureIntegration = async (
@@ -67,18 +89,13 @@ export const ensureIntegration = async (
 
   if (record) {
     if (!fs.existsSync(cwd)) {
-      await gitOk(deps, root, ["worktree", "prune"]);
-      await gitOk(deps, root, ["worktree", "add", cwd, branch]);
+      await restoreCheckout(deps, root, cwd, { branch });
     }
 
     return cwd;
   }
 
-  const caller = await headBranch(deps, root);
-
-  if (caller === null) {
-    throw new ToolError("caller-detached", "Caller HEAD is detached");
-  }
+  const caller = attached(await headBranch(deps, root));
 
   const worktrees = await listWorktrees(deps, root);
 
@@ -109,16 +126,11 @@ export const ensureIntegration = async (
 
   const base = await headCommit(deps, cwd);
 
-  await tx.append({
-    kind: "integrate",
-    by: "tool",
-    data: {
-      phase: "opened",
-      path: relative,
-      branch,
-      base,
-      dest: { path: root, branch: caller },
-    },
+  await recordOpening(tx, {
+    path: relative,
+    branch,
+    base,
+    dest: { path: root, branch: caller },
   });
 
   return cwd;
@@ -163,7 +175,7 @@ export const refreshIntegration = async (
   tx: LedgerTransaction,
   ctx: HandlerContext
 ) => {
-  const { session, manifest, deps } = ctx;
+  const { manifest, deps } = ctx;
   const root = manifest.repositoryRoot;
   const cwd = await ensureIntegration(tx, ctx);
   const lag = await checkoutLag(deps, root, tx.fold, cwd);
@@ -172,16 +184,13 @@ export const refreshIntegration = async (
     return cwd;
   }
 
-  if (lag.branch === null) {
-    throw new ToolError("caller-detached", "Caller HEAD is detached");
-  }
+  const caller = attached(lag.branch);
 
-  if (!isCleanTree(await currentTree(deps, session, cwd))) {
-    refuse(
-      "integration-dirty",
-      "The caller moved and the integration checkout holds uncommitted work; commit or discard it, then rerun"
-    );
-  }
+  await requireClean(
+    deps,
+    cwd,
+    "The caller moved and the integration checkout holds uncommitted work; commit or discard it, then rerun"
+  );
 
   await gitOk(deps, cwd, ["reset", "--keep", lag.head]);
   await deps.hook?.("refresh:after-move");
@@ -189,18 +198,16 @@ export const refreshIntegration = async (
   const { path: relative, branch } = lag.opened;
 
   // NOTE: the default key hashes the data, so a caller that returns to an earlier commit would dedupe to the old opening.
-  await tx.append({
-    kind: "integrate",
-    by: "tool",
-    key: `integrate:opened:${tx.fold.lastSeq}`,
-    data: {
-      phase: "opened",
+  await recordOpening(
+    tx,
+    {
       path: relative,
       branch,
       base: lag.head,
-      dest: { path: root, branch: lag.branch },
+      dest: { path: root, branch: caller },
     },
-  });
+    `integrate:opened:${tx.fold.lastSeq}`
+  );
 
   return cwd;
 };

@@ -16,8 +16,8 @@ import {
 } from "./domain/ids.ts";
 import { currentRating, IMPACTS, TRIGGERS } from "./domain/severity.ts";
 import { STEP_BACK_OUTCOMES, skipsToolEvidence } from "./domain/types.ts";
-import { currentTree, isCleanTree } from "./evidence.ts";
 import { approvalChain } from "./gates.ts";
+import { isClean, treeOf } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { integrationCheckout } from "./integration-state.ts";
 import { currentHashes } from "./ledger.ts";
@@ -322,9 +322,10 @@ export const integrationHeadTree = async (
   }
 
   try {
-    const current = await currentTree(deps, session, cwd);
-
-    return { tree: current.headTree, dirty: !isCleanTree(current) };
+    return {
+      tree: await treeOf(deps, cwd),
+      dirty: !(await isClean(deps, cwd)),
+    };
   } catch {
     return null;
   }

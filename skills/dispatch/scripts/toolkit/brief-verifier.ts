@@ -134,14 +134,13 @@ const cycleState = (fold: Fold) => {
   return { highest, recheckOpen };
 };
 
-/** Warns when `cycle` is neither the next cycle nor the latest one while its re-check stays open; a closing verification makes a repeat of the cycle warn again. */
-const cycleWarnings = (fold: Fold, cycle: number) => {
-  const { highest, recheckOpen } = cycleState(fold);
+type CycleState = ReturnType<typeof cycleState>;
 
-  return cycle === highest + 1 || (recheckOpen && cycle === highest)
+/** Warns when `cycle` is neither the next cycle nor the latest one while its re-check stays open; a closing verification makes a repeat of the cycle warn again. */
+const cycleWarnings = ({ highest, recheckOpen }: CycleState, cycle: number) =>
+  cycle === highest + 1 || (recheckOpen && cycle === highest)
     ? []
     : [`cycle ${cycle} is not the next cycle ${highest + 1}`];
-};
 
 // SECTION: Re-check test files
 
@@ -149,10 +148,9 @@ const cycleWarnings = (fold: Fold, cycle: number) => {
 const recheckTestFiles = async (
   ctx: HandlerContext,
   fold: Fold,
+  { highest, recheckOpen }: CycleState,
   cycle: number
 ): Promise<{ files: string[]; limited: boolean }> => {
-  const { highest, recheckOpen } = cycleState(fold);
-
   const pending = unaddressedFixes(fold);
 
   if (!recheckOpen || cycle !== highest || pending.length === 0) {
@@ -202,12 +200,11 @@ type DefaultKey = keyof typeof DEFAULT_SOURCE;
 /** The verifier values that a call may omit, from the open integration (checkout, base, cycle) and the `bind` record (spec); a value whose record is absent stays undefined. */
 const verifierDefaults = (
   ctx: HandlerContext,
-  fold: Fold
+  fold: Fold,
+  { highest, recheckOpen }: CycleState
 ): Record<DefaultKey, string | undefined> => {
   const opened = integrationRecord(fold);
   const checkout = integrationCheckout(ctx.session, fold);
-
-  const { highest, recheckOpen } = cycleState(fold);
 
   return {
     checkoutPath: checkout === null ? undefined : toPosixPath(checkout),
@@ -402,7 +399,8 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   );
 
   const fold = foldLedger(ctx.session);
-  const values = verifierValues(given, verifierDefaults(ctx, fold));
+  const cycles = cycleState(fold);
+  const values = verifierValues(given, verifierDefaults(ctx, fold, cycles));
   const cycle = requireCycle(values.cycle);
   const evidenceDir = path.join(ctx.session, VERIFICATION_DIR);
   const cycleDir = path.join(evidenceDir, values.cycle);
@@ -427,7 +425,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const scope = verifiedReqScope(ctx.session, fold);
   const revision = await revisionOf(ctx, values.checkoutPath);
   const credit = await creditedChecks(ctx, fold, values.checkoutPath);
-  const recheck = await recheckTestFiles(ctx, fold, cycle);
+  const recheck = await recheckTestFiles(ctx, fold, cycles, cycle);
   const run = nextRun(cycleDir);
   const dispatchRules = dispatchRulesFor(ctx, "verifier-lead", resolved);
 
@@ -488,7 +486,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       (entry) =>
         `${entry}; the append refuses this claims file until the claim gets a new row ID`
     ),
-    ...cycleWarnings(fold, cycle),
+    ...cycleWarnings(cycles, cycle),
   ];
 
   fs.mkdirSync(cycleDir, { recursive: true });

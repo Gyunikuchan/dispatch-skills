@@ -21,10 +21,7 @@ import type { HandlerContext } from "./handler.ts";
 /** Which explorer render a values object selects: `outputPath` selects a map, and a `.spec.context.md` map has no spec to scope against. */
 const explorerRender = (values: { outputPath?: string }) =>
   ({
-    kind:
-      values.outputPath !== undefined && values.outputPath !== ""
-        ? "map"
-        : "research",
+    kind: values.outputPath === undefined ? "research" : "map",
     preSpec: values.outputPath?.endsWith(".spec.context.md") ?? false,
   }) as const;
 
@@ -79,8 +76,11 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
     dispatchRules: solo ? "" : dispatchRulesFor(ctx, "explorer", resolved),
     friction: frictionRequest(ctx, "\n- "),
     quality: briefQuality(ctx.deps.skillRoot, "explorer"),
-    ...(values.outputPath !== undefined && values.outputPath !== ""
+    ...(values.outputPath === undefined
       ? {
+          replyLimit: RESEARCH_REPLY_LIMIT.toLocaleString("en-US"),
+        }
+      : {
           outputPath: values.outputPath,
           cliPath: cliPathFor(ctx.deps.skillRoot),
           session: ctx.session,
@@ -90,9 +90,6 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
             path.join(templatesDir(ctx.deps.skillRoot), "context-map.md"),
             "utf-8"
           ),
-        }
-      : {
-          replyLimit: RESEARCH_REPLY_LIMIT.toLocaleString("en-US"),
         }),
   };
 

@@ -73,8 +73,8 @@ import {
   testedHeadSeq,
   verifierOut,
 } from "./verification-state.ts";
-import { writerReportFile, writerStates } from "./writers.ts";
-import type { WriterState, WriterStatus } from "./writers.ts";
+import { writerReportFile, writerStates } from "./writer-state.ts";
+import type { WriterState, WriterStatus } from "./writer-state.ts";
 
 interface Unavailable {
   state: string;

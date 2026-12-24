@@ -57,7 +57,7 @@ import { binding, latest, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { entriesOrEmpty, readStored } from "./stored-file.ts";
 import { verificationCycles } from "./verification-state.ts";
-import { launches } from "./writers.ts";
+import { launches } from "./writer-state.ts";
 
 interface RetroRead {
   retroState: NonNullable<RunFacts["retroState"]>;

@@ -193,7 +193,8 @@ export const moveTree = async (
       deps,
       root,
       ["read-tree", "-m", "-u", mergeBase, target],
-      env
+      // The refusal below matches Git's English text.
+      { ...env, LC_ALL: "C" }
     );
 
     if (merged.exit) {

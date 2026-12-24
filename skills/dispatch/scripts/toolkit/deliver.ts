@@ -20,7 +20,6 @@ import {
   headCommit,
   headState,
   isAncestor,
-  isClean,
   isSparseCheckout,
   parentsOf,
   refCommit,
@@ -41,6 +40,7 @@ import type { LedgerTransaction } from "./ledger-append.ts";
 import { withLockFile } from "./lock.ts";
 import { capSummary, result, refuse } from "./output.ts";
 import { deliveredSourceRef } from "./refs.ts";
+import { requireClean, uncommittedMessage } from "./session-checkout.ts";
 
 const DELIVER_LOCK_WAIT_MS = 10_000;
 
@@ -140,9 +140,7 @@ const requireSource = async (deps: CliDeps, cwd: string, source: string) => {
     blockedRecovery("Integration source changed during delivery");
   }
 
-  if (!(await isClean(deps, cwd))) {
-    refuse("integration-dirty");
-  }
+  await requireClean(deps, cwd, uncommittedMessage("worktree deliver"));
 };
 
 /** An unlanded write of another source or base, whose own paths return to the caller HEAD before this delivery is written. */
@@ -478,7 +476,6 @@ const land = async (
 
   const noop = !entries.length;
 
-  await deps.hook?.("deliver:after-started");
   await deps.hook?.("deliver:before-apply");
   await requireSource(deps, cwd, source);
   await requireCallerFree(delivery, true);
@@ -583,18 +580,18 @@ const deliverOnce = async (
   // SECTION: gates
   const write = unlandedWrite(tx.fold);
 
-  // A rerun of the same write recovers under existing rules and skips the gates that its first call passed.
+  // A rerun of the same write skips the gates that its first call passed, but a rejection can follow that call.
   const resuming = write?.data.source === source && write.data.from === from;
-
-  const rejection = rejectionBlock(boundRejections(ctx, tx.fold));
-
-  if (rejection) {
-    refuse(rejection.reason, rejection.message);
-  }
 
   await requireSource(deps, cwd, source);
 
-  if (!resuming) {
+  if (resuming) {
+    const rejection = rejectionBlock(boundRejections(ctx, tx.fold));
+
+    if (rejection) {
+      refuse(rejection.reason, rejection.message);
+    }
+  } else {
     await deliveryGates(ctx, tx, cwd);
   }
 

@@ -10,6 +10,7 @@ import {
 } from "../lib/fs-ext.ts";
 import { gitCommonDir, headCommit } from "./git.ts";
 import type { GitDeps } from "./git.ts";
+import { isRegistered } from "./session-checkout.ts";
 
 /** A cleanup failure with the `code` that its reply row shows, and the recovery path that holds the worktree now. */
 export const cleanupFault = (
@@ -21,9 +22,6 @@ export const cleanupFault = (
     code,
     ...(recoveryPath !== undefined && { recoveryPath }),
   });
-
-export const isRegistered = (registered: readonly string[], cwd: string) =>
-  registered.some((p) => samePath(p, cwd));
 
 // SECTION: control link
 const unverifiable = (message: string) =>

@@ -1744,7 +1744,7 @@ describe("stepped outcomes", () => {
       assert.equal(unknown.exit, 1);
       assert.equal(unknown.out.reason, "invalid-input");
       assert.equal(unknown.out.step, undefined);
-      assert.match(unknown.out.summary, /Unknown task T9/u);
+      assert.match(unknown.out.summary, /Unknown task T9; valid: T1/u);
       assert.equal(foldLedger(f.session).records.length, records);
     } finally {
       f.cleanup();

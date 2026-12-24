@@ -130,6 +130,10 @@ const scriptedTreeRead = (
     return out(script.dirty ? "dirty\n" : `${treeAt(script, script.head)}\n`);
   }
 
+  if (command === "status") {
+    return out(script.dirty ? " M src/file.ts\n" : "");
+  }
+
   if (command === "ls-tree") {
     const listed = args.slice(4).map((file) => {
       const listing = script.listings[`${args[2]}:${file}`];

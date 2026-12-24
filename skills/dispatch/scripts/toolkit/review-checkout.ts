@@ -22,7 +22,7 @@ import type {
   RepositoryComparison,
 } from "./review-state.ts";
 import { readStored } from "./stored-file.ts";
-import { latestFinishedLaunch } from "./writers.ts";
+import { latestFinishedLaunch } from "./writer-state.ts";
 
 type CheckoutEntryMap = Record<string, string>;
 

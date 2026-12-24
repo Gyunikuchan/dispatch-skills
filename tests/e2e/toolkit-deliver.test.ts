@@ -334,7 +334,7 @@ describe("deliver coverage gate", () => {
 
     try {
       const crash = await deliver(r, (p) => {
-        if (p === "deliver:after-started") {
+        if (p === "deliver:before-apply") {
           throw new Error("injected");
         }
       });
