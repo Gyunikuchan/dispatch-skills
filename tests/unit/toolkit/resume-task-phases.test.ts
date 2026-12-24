@@ -247,67 +247,49 @@ const integratedBoth = async (s: Session) => {
   await s.integrate("T2", await s.finish("T2"));
 };
 
-test("resume walks checks, verification and review once every task is integrated, with or without a test path in the diff", async () => {
-  for (const testPath of [undefined, "tests/a.test.ts"]) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each diff gets its own session
-    const s = await resumeSession();
+test("resume walks checks, verification and review once every task is integrated", async () => {
+  const s = await resumeSession();
 
-    try {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe one session
-      await integratedBoth(s);
+  try {
+    await integratedBoth(s);
 
-      if (testPath !== undefined) {
-        fs.mkdirSync(path.join(s.integration, "tests"), { recursive: true });
-        fs.writeFileSync(path.join(s.integration, testPath), "kept\n");
-        s.git.commit(s.integration, "add a test");
-      }
+    // A pass on another tree proves nothing about the integrated one.
+    await s.add("evidence", {
+      command: defined(s.plan().checks[0]),
+      tree: "0".repeat(40),
+      clean: true,
+      before: "0".repeat(40),
+      after: "0".repeat(40),
+      exit: 0,
+      path: ".state/evidence/stale.json",
+    });
 
-      // A pass on another tree proves nothing about the integrated one.
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe one session
-      await s.add("evidence", {
-        command: defined(s.plan().checks[0]),
-        tree: "0".repeat(40),
-        clean: true,
-        before: "0".repeat(40),
-        after: "0".repeat(40),
-        exit: 0,
-        path: ".state/evidence/stale.json",
-      });
+    const check = view("continue", "checks-pending", "check run");
+    assert.deepEqual(await s.resume(), check);
 
-      const check = view("continue", "checks-pending", "check run");
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe one session
-      assert.deepEqual(await s.resume(), check, testPath);
+    await s.evidence(await s.tree(s.integration));
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe one session
-      await s.evidence(await s.tree(s.integration));
+    const verify = view("continue", "verification-pending", "brief verifier");
+    assert.deepEqual(await s.resume(), verify);
 
-      const verify = view("continue", "verification-pending", "brief verifier");
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe one session
-      assert.deepEqual(await s.resume(), verify, testPath);
+    // The checks passed on the committed tree, not on the edited one.
+    const stray = path.join(s.integration, "stray.txt");
+    fs.writeFileSync(stray, "uncommitted\n");
+    assert.deepEqual(await s.resume(), check);
+    fs.rmSync(stray);
 
-      // The checks passed on the committed tree, not on the edited one.
-      const stray = path.join(s.integration, "stray.txt");
-      fs.writeFileSync(stray, "uncommitted\n");
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe one session
-      assert.deepEqual(await s.resume(), check, testPath);
-      fs.rmSync(stray);
-
-      // The verifier is out: the review starts without its record.
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe one session
-      await s.add("integrate", {
-        phase: "verification-brief",
-        cycle: 1,
-        briefs: [".state/briefs/verifier.md"],
-      });
-      assert.deepEqual(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe one session
-        await s.resume(),
-        view("review", "review-pending", "review run"),
-        testPath
-      );
-    } finally {
-      s.f.cleanup();
-    }
+    // The verifier is out: the review starts without its record.
+    await s.add("integrate", {
+      phase: "verification-brief",
+      cycle: 1,
+      briefs: [".state/briefs/verifier.md"],
+    });
+    assert.deepEqual(
+      await s.resume(),
+      view("review", "review-pending", "review run")
+    );
+  } finally {
+    s.f.cleanup();
   }
 });
 

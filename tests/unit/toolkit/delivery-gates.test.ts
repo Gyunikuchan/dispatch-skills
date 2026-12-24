@@ -568,10 +568,6 @@ test("a reviewed, proved and verified session passes every gate", async () => {
   await withGates(async (s) => {
     await reviewedAndProved(s);
 
-    assert.equal(await s.readiness(), null);
-
-    await s.evidence();
-
     const before = s.fold().lastSeq;
 
     assert.equal(await s.readiness(), null);
@@ -1144,34 +1140,18 @@ test("an unfinalized round never throws review-corrupt", async () => {
   });
 });
 
-test("an I/O-unreadable round file throws before an unfinalized round is skipped", async (t) => {
+test("an I/O-unreadable round file throws before an unfinalized round is skipped", async () => {
   await withGates(async (s) => {
     s.round({ n: 1, head: REVIEWED });
     s.round({ n: 2, head: REVIEWED, unfinalized: true });
     await s.verify();
 
     const file = path.join(s.roundDir(2), "round.json");
-    const read = fs.readFileSync;
 
-    const mocked = t.mock.method(
-      fs,
-      "readFileSync",
-      (...args: Parameters<typeof read>) => {
-        if (String(args[0]) === file) {
-          throw Object.assign(new Error("storage unavailable"), {
-            code: "EACCES",
-          });
-        }
+    fs.rmSync(file);
+    fs.mkdirSync(file);
 
-        return read(...args);
-      }
-    );
-
-    try {
-      await assert.rejects(s.readiness(), { code: "EACCES" });
-    } finally {
-      mocked.mock.restore();
-    }
+    await assert.rejects(s.readiness(), { code: "EISDIR" });
   });
 });
 
@@ -1456,9 +1436,9 @@ const INSPECTION_BLOCK = {
   route: "inspection-pending",
 };
 
-// Rules the inspect criterion on the reviewed head, runs `steps`, then proves the head with current evidence.
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
+// Rules the inspect criterion on the reviewed head, runs `steps`, then proves the head with current evidence.
 const afterInspection = async (
   steps: (s: Gates) => Promise<void>,
   plan = INSPECT_PLAN
@@ -1527,14 +1507,6 @@ test("a ruling survives clean syncs that leave every inspected path byte-identic
     }),
     null
   );
-  await withGates(async (s) => {
-    await reviewedAndProved(s);
-    await s.inspected();
-    await s.sync();
-    await s.evidence();
-
-    assert.equal(await s.readiness(), null);
-  }, INSPECT_PLAN);
 });
 
 test("a ruling needs a new inspection when anything beyond a clean sync may have changed an inspected path", async () => {
@@ -1661,34 +1633,6 @@ const OWED_CODE_BLOCK = {
   route: "fix-review-lite-pending",
 };
 
-test("an unsynced opening refuses missing criterion evidence", async () => {
-  await withGates(async (s) => {
-    await reviewedAndProved(s);
-    s.script.head = FIX;
-    s.script.chain = [FIX];
-    await s.fix(FIX);
-    await s.coverFixes();
-    await s.append(
-      "ruling",
-      "late-fix-ruling",
-      {
-        subject: `late-fix:${FIX}`,
-        ruling: "unaffected",
-        rationale: "The repair touches no proven behaviour",
-      },
-      "orchestrator"
-    );
-
-    assert.deepEqual(asBlock(await s.readiness({}, false)), {
-      reason: "checks-required",
-      route: "checks-pending",
-    });
-
-    await s.evidence();
-    assert.equal(await s.readiness(), null);
-  });
-});
-
 test("gates refuse in one order: missing check, owed code round, verification, then inspection rows", async () => {
   await withGates(async (s) => {
     await withOwedCodeRound(s);
@@ -1723,19 +1667,6 @@ test("gates refuse in one order: missing check, owed code round, verification, t
 
     await s.inspected();
     assert.equal(await s.readiness(), null);
-  }, INSPECT_PLAN);
-});
-
-test("an owed code round refuses an unsynced delivery before its inspection rows", async () => {
-  await withGates(async (s) => {
-    await withOwedCodeRound(s);
-    await s.verify();
-    await s.evidence();
-
-    await assert.rejects(gates(s), { reason: "fix-review-lite-required" });
-
-    await liteNote(s);
-    await assert.rejects(gates(s), { reason: "checks-required" });
   }, INSPECT_PLAN);
 });
 

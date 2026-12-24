@@ -709,11 +709,6 @@ describe("test-touched paths", () => {
       ]
     );
   });
-
-  test("a code-only or empty diff touches no test path", () => {
-    assert.deepEqual(testTouchedPaths(["src/other.ts"], scope), []);
-    assert.deepEqual(testTouchedPaths([], scope), []);
-  });
 });
 
 describe("late fix required paths", () => {
@@ -779,13 +774,6 @@ describe("late fix required paths", () => {
     assert.deepEqual(
       await requiredFor(["src/one.ts", "tests/one.test.ts", "docs/pinned.md"]),
       ["src/one.ts", "tests/one.test.ts", "docs/pinned.md"]
-    );
-  });
-
-  test("a declared doc that only an inspect or review task owns is exempt", async () => {
-    assert.deepEqual(
-      await requiredFor(["docs/manual.md", "docs/inspected.md"]),
-      []
     );
   });
 

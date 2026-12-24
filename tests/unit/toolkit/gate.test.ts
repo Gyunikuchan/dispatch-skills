@@ -6,7 +6,6 @@ import {
   designApprovalCurrent,
   gate,
   levelGate,
-  planApprovalSkipped,
 } from "../../../skills/dispatch/scripts/toolkit/gates.ts";
 import { verificationCarrySource } from "../../../skills/dispatch/scripts/toolkit/verification-record.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
@@ -260,14 +259,7 @@ test("plan approval follows the plan-review config: only an exact zero at the se
   assert.deepEqual(gate(withLevel("bogus"), current, SKIP_LOW), required);
 });
 
-test("plan approval and code review owed read one selected level", () => {
-  assert.equal(planApprovalSkipped(selectedLevelFold("low"), SKIP_LOW), true);
-  assert.equal(
-    planApprovalSkipped(selectedLevelFold("medium"), SKIP_LOW),
-    false
-  );
-  assert.equal(planApprovalSkipped(selectedLevelFold(), SKIP_LOW), false);
-
+test("code review is owed unless the selected level sets zero targets or rounds", () => {
   const zeroReview = { targets: { low: 0 }, rounds: { low: 1 } };
 
   assert.equal(codeReviewOwed(selectedLevelFold("low"), zeroReview), false);

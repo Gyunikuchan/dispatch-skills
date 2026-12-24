@@ -20,7 +20,6 @@ import {
   admission,
   renderBudget,
 } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
-import { writeJson } from "../../helpers/files.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { memoryFs } from "../../helpers/memory-fs.ts";
 import {
@@ -199,7 +198,7 @@ const tree = () => {
     }
   };
 
-  return { root, session, put, write: writeJson, cleanup };
+  return { root, session, put, cleanup };
 };
 
 const user = (
@@ -756,453 +755,400 @@ test("liveCoverageSlots keeps an open slot when the breaker store cannot be read
 const budgetOf = (t: ReturnType<typeof tree>, ...records: LedgerRecord[]) =>
   admission(t.session, fold(...records), REVIEW).budget;
 
-test("coverage admission resolves rounds across caps, reruns and user decisions", () => {
-  const cases: { name: string; run: () => void }[] = [
-    {
-      name: "allows a rerun within the cap",
-      run: () => {
-        withTree((t) => {
-          t.put({ n: 1, roster: [A, B], done: [B], failed: [A], cap: 3 });
-          const budget = budgetOf(t);
-          assert.equal(budget.state, "allowed");
-          assert.deepEqual(budget.coverage, {
-            state: "readable",
-            open: [A],
-            decision: "rerun",
-          });
-          assert.match(
-            renderBudget(budget),
-            /coverage rerun, open: codex\[0\]/u
-          );
-        });
-      },
-    },
-    {
-      name: "carries no coverage key when nothing is open",
-      run: () => {
-        // No open slot and no round in flight: the budget carries no coverage key.
-        withTree((t) => {
-          t.put({ n: 1, roster: [A, B], done: [A, B], cap: 3 });
-          assert.equal("coverage" in budgetOf(t), false);
-        });
-      },
-    },
-    {
-      name: "stops at a user decision within the cap",
-      run: () => {
-        withTree((t) => {
-          t.put({
-            n: 1,
-            roster: [A, B, C, D],
-            done: [C, D],
-            failed: [A, B],
-            cap: 3,
-          });
-          t.put({
-            n: 2,
-            roster: [A, B],
-            failed: [A, B],
-            coverage: "open",
-            cap: 3,
-          });
-          const stopped = budgetOf(t);
-          assert.deepEqual(
-            [stopped.nextRound, stopped.state, stopped.coverage],
-            [
-              3,
-              "requires-coverage-decision",
-              { state: "readable", open: [A, B], decision: "user" },
-            ]
-          );
-        });
-      },
-    },
-    {
-      name: "admits one past-cap round and refuses a second",
-      run: () => {
-        withTree((t) => {
-          t.put({ n: 1, roster: [A, B, C], done: [B, C], failed: [A], cap: 1 });
-          const free = budgetOf(t);
-          assert.deepEqual(
-            [free.nextRound, free.state, free.coverage],
-            [
-              2,
-              "allowed",
-              { state: "readable", open: [A], decision: "rerun", use: "free" },
-            ]
-          );
-          // The free round ran and the slot failed again with a majority completed: the cap applies again.
-          t.put({
-            n: 2,
-            roster: [A],
-            failed: [A],
-            coverage: "open",
-            coverageUse: "free",
-            cap: 1,
-          });
-          const second = budgetOf(t);
-          assert.deepEqual(
-            [second.nextRound, second.state, second.coverage],
-            [
-              3,
-              "requires-continuation",
-              { state: "readable", open: [A], decision: "majority" },
-            ]
-          );
-        });
-      },
-    },
-    {
-      name: "requires a decision for a rerun after the coverage round was used",
-      run: () => {
-        withTree((t) => {
-          t.put({ n: 1, roster: [A, B, C], done: [B, C], failed: [A], cap: 1 });
-          t.put({
-            n: 2,
-            roster: [A],
-            done: [A],
-            coverage: "open",
-            coverageUse: "free",
-            cap: 1,
-          });
-          // A different slot fails for the first time in a later full-roster round; a granted ceiling keeps the round in range.
-          t.put({
-            n: 3,
-            roster: [A, B, C],
-            done: [A, C],
-            failed: [B],
-            coverage: "full",
-            cap: 1,
-          });
-
-          const ceiling = [
-            {
-              seq: 1,
-              key: "open",
-              at: "t",
-              kind: "escalation",
-              by: "tool",
-              data: {
-                id: `ceiling:${REVIEW}:3`,
-                state: "open",
-                summary: "ceiling 3 reached",
-              },
-            },
-            {
-              seq: 2,
-              key: "grant",
-              at: "t",
-              kind: "escalation",
-              by: "user",
-              quote: "go",
-              data: {
-                id: `ceiling:${REVIEW}:3`,
-                state: "resolved",
-                summary: "re-author: split",
-              },
-            },
-          ] satisfies LedgerRecord[];
-
-          const { budget } = admission(t.session, fold(...ceiling), REVIEW);
-          assert.deepEqual(
-            [budget.nextRound, budget.ceiling, budget.state, budget.coverage],
-            [
-              4,
-              5,
-              "requires-coverage-decision",
-              { state: "readable", open: [B], decision: "rerun" },
-            ]
-          );
-        });
-      },
-    },
-  ];
-
-  for (const item of cases) {
-    item.run();
-  }
+test("coverage admission allows a rerun within the cap", () => {
+  withTree((t) => {
+    t.put({ n: 1, roster: [A, B], done: [B], failed: [A], cap: 3 });
+    const budget = budgetOf(t);
+    assert.equal(budget.state, "allowed");
+    assert.deepEqual(budget.coverage, {
+      state: "readable",
+      open: [A],
+      decision: "rerun",
+    });
+    assert.match(renderBudget(budget), /coverage rerun, open: codex\[0\]/u);
+  });
 });
 
-test("coverage admission grants, reuses grants and reports state problems", () => {
-  const cases: { name: string; run: () => void }[] = [
-    {
-      name: "consumes one grant per granted round",
-      run: () => {
-        // Cap 2, ceiling 4: each granted round consumes one grant record.
-        withTree((t) => {
-          t.put({
-            n: 1,
-            roster: [A, B, C, D],
-            done: [C, D],
-            failed: [A, B],
-            cap: 2,
-          });
-          t.put({
-            n: 2,
-            roster: [A, B],
-            failed: [A, B],
-            coverage: "open",
-            cap: 2,
-          });
+test("coverage admission carries no coverage key when nothing is open", () => {
+  withTree((t) => {
+    t.put({ n: 1, roster: [A, B], done: [A, B], cap: 3 });
+    assert.equal("coverage" in budgetOf(t), false);
+  });
+});
 
-          const use = (...records: LedgerRecord[]) => {
-            const budget = budgetOf(t, ...records);
+test("coverage admission stops at a user decision within the cap", () => {
+  withTree((t) => {
+    t.put({
+      n: 1,
+      roster: [A, B, C, D],
+      done: [C, D],
+      failed: [A, B],
+      cap: 3,
+    });
+    t.put({
+      n: 2,
+      roster: [A, B],
+      failed: [A, B],
+      coverage: "open",
+      cap: 3,
+    });
+    const stopped = budgetOf(t);
+    assert.deepEqual(
+      [stopped.nextRound, stopped.state, stopped.coverage],
+      [
+        3,
+        "requires-coverage-decision",
+        { state: "readable", open: [A, B], decision: "user" },
+      ]
+    );
+  });
+});
 
-            return [
-              budget.nextRound,
-              budget.state,
-              budget.coverage?.state === "readable"
-                ? budget.coverage.use
-                : undefined,
-            ];
-          };
+test("coverage admission admits one past-cap round and refuses a second", () => {
+  withTree((t) => {
+    t.put({ n: 1, roster: [A, B, C], done: [B, C], failed: [A], cap: 1 });
+    const free = budgetOf(t);
+    assert.deepEqual(
+      [free.nextRound, free.state, free.coverage],
+      [
+        2,
+        "allowed",
+        { state: "readable", open: [A], decision: "rerun", use: "free" },
+      ]
+    );
+    // The free round ran and the slot failed again with a majority completed: the cap applies again.
+    t.put({
+      n: 2,
+      roster: [A],
+      failed: [A],
+      coverage: "open",
+      coverageUse: "free",
+      cap: 1,
+    });
+    const second = budgetOf(t);
+    assert.deepEqual(
+      [second.nextRound, second.state, second.coverage],
+      [
+        3,
+        "requires-continuation",
+        { state: "readable", open: [A], decision: "majority" },
+      ]
+    );
+  });
+});
 
-          assert.deepEqual(use(), [3, "requires-coverage-decision", undefined]);
-          assert.deepEqual(use(user(5, "grant: restored")), [
-            3,
-            "allowed",
-            "grant",
-          ]);
-          t.put({
-            n: 3,
-            roster: [A, B],
-            failed: [A, B],
-            coverage: "open",
-            coverageUse: "grant",
-            cap: 2,
-          });
-          assert.deepEqual(use(user(5, "grant: restored")), [
-            4,
-            "requires-coverage-decision",
-            undefined,
-          ]);
-          assert.deepEqual(
-            use(user(5, "grant: restored"), user(6, "grant: again")),
-            [4, "allowed", "grant"]
-          );
-          t.put({
-            n: 4,
-            roster: [A, B],
-            failed: [A, B],
-            coverage: "open",
-            coverageUse: "grant",
-            cap: 2,
-          });
-          assert.deepEqual(
-            use(
-              user(5, "grant: restored"),
-              user(6, "grant: again"),
-              user(7, "grant: third")
-            ),
-            [5, "requires-coverage-decision", undefined]
-          );
-        });
-      },
-    },
-    {
-      name: "keeps an early grant usable after the free round",
-      run: () => {
-        // A grant recorded before the free round stays usable afterwards.
-        withTree((t) => {
-          const early = user(1, "grant: restored");
-          t.put({
-            n: 1,
-            roster: [A, B, C, D],
-            done: [C, D],
-            failed: [A, B],
-            cap: 1,
-          });
-          const free = budgetOf(t, early);
-          assert.deepEqual(
-            [
-              free.state,
-              free.coverage?.state === "readable" && free.coverage.use,
-            ],
-            ["allowed", "free"]
-          );
-          t.put({
-            n: 2,
-            roster: [A, B],
-            failed: [A, B],
-            coverage: "open",
-            coverageUse: "free",
-            cap: 1,
-          });
-          const grant = budgetOf(t, early);
-          assert.deepEqual(
-            [
-              grant.nextRound,
-              grant.state,
-              grant.coverage?.state === "readable" && grant.coverage.use,
-            ],
-            [3, "allowed", "grant"]
-          );
-          t.put({
-            n: 3,
-            roster: [A, B],
-            failed: [A, B],
-            coverage: "open",
-            coverageUse: "grant",
-            cap: 1,
-          });
-          assert.deepEqual(
-            [
-              budgetOf(t, early).nextRound,
-              budgetOf(t, early).ceiling,
-              budgetOf(t, early).state,
-            ],
-            [4, 3, "requires-coverage-decision"]
-          );
-        });
-      },
-    },
-    {
-      name: "gives an accepted MUST its normal continuation",
-      run: () => {
-        withTree((t) => {
-          t.put({
-            n: 1,
-            roster: [A, B, C, D],
-            done: [C, D],
-            failed: [A, B],
-            cap: 1,
-          });
-          t.put({
-            n: 2,
-            roster: [A, B],
-            failed: [A, B],
-            coverage: "open",
-            coverageUse: "free",
-            cap: 1,
-            findings: [{ id: "R2-F001", severity: "MUST", sources: [] }],
-          });
+test("coverage admission requires a decision for a rerun after the coverage round was used", () => {
+  withTree((t) => {
+    t.put({ n: 1, roster: [A, B, C], done: [B, C], failed: [A], cap: 1 });
+    t.put({
+      n: 2,
+      roster: [A],
+      done: [A],
+      coverage: "open",
+      coverageUse: "free",
+      cap: 1,
+    });
+    // A different slot fails for the first time in a later full-roster round; a granted ceiling keeps the round in range.
+    t.put({
+      n: 3,
+      roster: [A, B, C],
+      done: [A, C],
+      failed: [B],
+      coverage: "full",
+      cap: 1,
+    });
 
-          const ruling: LedgerRecord = {
-            seq: 2,
-            key: "ruling",
-            at: "t",
-            kind: "ruling",
-            by: "orchestrator",
-            data: {
-              subject: `review:${REVIEW}:R2-F001`,
-              ruling: "accepted",
-              rationale: "fix",
-            },
-          };
+    const ceiling = [
+      {
+        seq: 1,
+        key: "open",
+        at: "t",
+        kind: "escalation",
+        by: "tool",
+        data: {
+          id: `ceiling:${REVIEW}:3`,
+          state: "open",
+          summary: "ceiling 3 reached",
+        },
+      },
+      {
+        seq: 2,
+        key: "grant",
+        at: "t",
+        kind: "escalation",
+        by: "user",
+        quote: "go",
+        data: {
+          id: `ceiling:${REVIEW}:3`,
+          state: "resolved",
+          summary: "re-author: split",
+        },
+      },
+    ] satisfies LedgerRecord[];
 
-          assert.equal(budgetOf(t).state, "requires-coverage-decision");
-          const accepted = budgetOf(t, ruling);
-          assert.deepEqual(
-            [accepted.state, accepted.coverage],
-            ["allowed", { state: "readable", open: [A, B], decision: "user" }]
-          );
-        });
-      },
-    },
-    {
-      name: "resumes a started round under its saved use",
-      run: () => {
-        withTree((t) => {
-          t.put({
-            n: 1,
-            roster: [A, B, C, D],
-            done: [D],
-            failed: [A, B, C],
-            cap: 1,
-          });
-          t.put({
-            n: 2,
-            roster: [A, B, C],
-            failed: [A, B],
-            native: [C],
-            coverage: "open",
-            coverageUse: "free",
-            cap: 1,
-            unfinished: true,
-          });
-          const before = budgetOf(t);
-          assert.deepEqual(
-            [before.nextRound, before.state, before.coverage],
-            [
-              2,
-              "allowed",
-              {
-                state: "readable",
-                open: [A, B, C],
-                decision: "rerun",
-                use: "free",
-              },
-            ]
-          );
-          const resumed = budgetOf(t, user(20, `accept: ${C}`));
-          assert.deepEqual(
-            [resumed.state, resumed.coverage],
-            [
-              "allowed",
-              {
-                state: "readable",
-                open: [A, B],
-                decision: "rerun",
-                use: "free",
-              },
-            ]
-          );
-        });
-      },
-    },
-    {
-      name: "reports unreadable state without throwing",
-      run: () => {
-        withTree((t) => {
-          t.put({ n: 1, roster: [A, B], done: [B], failed: [A], cap: 1 });
-          fs.rmSync(
-            path.join(
-              t.session,
-              ".state/reviews",
-              REVIEW,
-              "round-1/gen-1/attempts.json"
-            )
-          );
-          const budget = budgetOf(t);
-          assert.deepEqual(
-            [budget.state, budget.coverage],
-            ["requires-continuation", { state: "unreadable" }]
-          );
-          assert.match(renderBudget(budget), /coverage unreadable/u);
-          assert.match(
-            admission(t.session, fold(), REVIEW).unreadableCoverage ?? "",
-            /round-1.*codex\[0\]\.json$/u
-          );
-        });
-      },
-    },
-    {
-      name: "leaves plan and design budgets unchanged",
-      run: () => {
-        withTree((t) => {
-          for (const review of ["plan-work.plan", "design-work.design"]) {
-            saveRound(t.session, review, 1, {
-              metadata: { cap: 1, startSeq: 0 },
-              slots: [failedSlot(A)],
-              attempts: [failedAttempt(A, 1)],
-              findings: [],
-            });
-            assert.deepEqual(admission(t.session, fold(), review).budget, {
-              cap: 1,
-              ceiling: 3,
-              nextRound: 2,
-              asOfSeq: 0,
-              state: "requires-continuation",
-            });
-          }
-        });
-      },
-    },
-  ];
+    const { budget } = admission(t.session, fold(...ceiling), REVIEW);
+    assert.deepEqual(
+      [budget.nextRound, budget.ceiling, budget.state, budget.coverage],
+      [
+        4,
+        5,
+        "requires-coverage-decision",
+        { state: "readable", open: [B], decision: "rerun" },
+      ]
+    );
+  });
+});
 
-  for (const item of cases) {
-    item.run();
-  }
+test("coverage admission consumes one grant per granted round", () => {
+  // Cap 2, ceiling 4: each granted round consumes one grant record.
+  withTree((t) => {
+    t.put({
+      n: 1,
+      roster: [A, B, C, D],
+      done: [C, D],
+      failed: [A, B],
+      cap: 2,
+    });
+    t.put({
+      n: 2,
+      roster: [A, B],
+      failed: [A, B],
+      coverage: "open",
+      cap: 2,
+    });
+
+    const use = (...records: LedgerRecord[]) => {
+      const budget = budgetOf(t, ...records);
+
+      return [
+        budget.nextRound,
+        budget.state,
+        budget.coverage?.state === "readable" ? budget.coverage.use : undefined,
+      ];
+    };
+
+    assert.deepEqual(use(), [3, "requires-coverage-decision", undefined]);
+    assert.deepEqual(use(user(5, "grant: restored")), [3, "allowed", "grant"]);
+    t.put({
+      n: 3,
+      roster: [A, B],
+      failed: [A, B],
+      coverage: "open",
+      coverageUse: "grant",
+      cap: 2,
+    });
+    assert.deepEqual(use(user(5, "grant: restored")), [
+      4,
+      "requires-coverage-decision",
+      undefined,
+    ]);
+    assert.deepEqual(use(user(5, "grant: restored"), user(6, "grant: again")), [
+      4,
+      "allowed",
+      "grant",
+    ]);
+    t.put({
+      n: 4,
+      roster: [A, B],
+      failed: [A, B],
+      coverage: "open",
+      coverageUse: "grant",
+      cap: 2,
+    });
+    assert.deepEqual(
+      use(
+        user(5, "grant: restored"),
+        user(6, "grant: again"),
+        user(7, "grant: third")
+      ),
+      [5, "requires-coverage-decision", undefined]
+    );
+  });
+});
+
+test("coverage admission keeps an early grant usable after the free round", () => {
+  withTree((t) => {
+    const early = user(1, "grant: restored");
+    t.put({
+      n: 1,
+      roster: [A, B, C, D],
+      done: [C, D],
+      failed: [A, B],
+      cap: 1,
+    });
+    const free = budgetOf(t, early);
+    assert.deepEqual(
+      [free.state, free.coverage?.state === "readable" && free.coverage.use],
+      ["allowed", "free"]
+    );
+    t.put({
+      n: 2,
+      roster: [A, B],
+      failed: [A, B],
+      coverage: "open",
+      coverageUse: "free",
+      cap: 1,
+    });
+    const grant = budgetOf(t, early);
+    assert.deepEqual(
+      [
+        grant.nextRound,
+        grant.state,
+        grant.coverage?.state === "readable" && grant.coverage.use,
+      ],
+      [3, "allowed", "grant"]
+    );
+    t.put({
+      n: 3,
+      roster: [A, B],
+      failed: [A, B],
+      coverage: "open",
+      coverageUse: "grant",
+      cap: 1,
+    });
+    assert.deepEqual(
+      [
+        budgetOf(t, early).nextRound,
+        budgetOf(t, early).ceiling,
+        budgetOf(t, early).state,
+      ],
+      [4, 3, "requires-coverage-decision"]
+    );
+  });
+});
+
+test("coverage admission gives an accepted MUST its normal continuation", () => {
+  withTree((t) => {
+    t.put({
+      n: 1,
+      roster: [A, B, C, D],
+      done: [C, D],
+      failed: [A, B],
+      cap: 1,
+    });
+    t.put({
+      n: 2,
+      roster: [A, B],
+      failed: [A, B],
+      coverage: "open",
+      coverageUse: "free",
+      cap: 1,
+      findings: [{ id: "R2-F001", severity: "MUST", sources: [] }],
+    });
+
+    const ruling: LedgerRecord = {
+      seq: 2,
+      key: "ruling",
+      at: "t",
+      kind: "ruling",
+      by: "orchestrator",
+      data: {
+        subject: `review:${REVIEW}:R2-F001`,
+        ruling: "accepted",
+        rationale: "fix",
+      },
+    };
+
+    assert.equal(budgetOf(t).state, "requires-coverage-decision");
+    const accepted = budgetOf(t, ruling);
+    assert.deepEqual(
+      [accepted.state, accepted.coverage],
+      ["allowed", { state: "readable", open: [A, B], decision: "user" }]
+    );
+  });
+});
+
+test("coverage admission resumes a started round under its saved use", () => {
+  withTree((t) => {
+    t.put({
+      n: 1,
+      roster: [A, B, C, D],
+      done: [D],
+      failed: [A, B, C],
+      cap: 1,
+    });
+    t.put({
+      n: 2,
+      roster: [A, B, C],
+      failed: [A, B],
+      native: [C],
+      coverage: "open",
+      coverageUse: "free",
+      cap: 1,
+      unfinished: true,
+    });
+    const before = budgetOf(t);
+    assert.deepEqual(
+      [before.nextRound, before.state, before.coverage],
+      [
+        2,
+        "allowed",
+        {
+          state: "readable",
+          open: [A, B, C],
+          decision: "rerun",
+          use: "free",
+        },
+      ]
+    );
+    const resumed = budgetOf(t, user(20, `accept: ${C}`));
+    assert.deepEqual(
+      [resumed.state, resumed.coverage],
+      [
+        "allowed",
+        {
+          state: "readable",
+          open: [A, B],
+          decision: "rerun",
+          use: "free",
+        },
+      ]
+    );
+  });
+});
+
+test("coverage admission reports unreadable state without throwing", () => {
+  withTree((t) => {
+    t.put({ n: 1, roster: [A, B], done: [B], failed: [A], cap: 1 });
+    fs.rmSync(
+      path.join(
+        t.session,
+        ".state/reviews",
+        REVIEW,
+        "round-1/gen-1/attempts.json"
+      )
+    );
+    const budget = budgetOf(t);
+    assert.deepEqual(
+      [budget.state, budget.coverage],
+      ["requires-continuation", { state: "unreadable" }]
+    );
+    assert.match(renderBudget(budget), /coverage unreadable/u);
+    assert.match(
+      admission(t.session, fold(), REVIEW).unreadableCoverage ?? "",
+      /round-1.*codex\[0\]\.json$/u
+    );
+  });
+});
+
+test("coverage admission leaves plan and design budgets unchanged", () => {
+  withTree((t) => {
+    for (const review of ["plan-work.plan", "design-work.design"]) {
+      saveRound(t.session, review, 1, {
+        metadata: { cap: 1, startSeq: 0 },
+        slots: [failedSlot(A)],
+        attempts: [failedAttempt(A, 1)],
+        findings: [],
+      });
+      assert.deepEqual(admission(t.session, fold(), review).budget, {
+        cap: 1,
+        ceiling: 3,
+        nextRound: 2,
+        asOfSeq: 0,
+        state: "requires-continuation",
+      });
+    }
+  });
 });
 
 test("coverage decision stays rerun while a round is in flight, even with a majority", () => {
