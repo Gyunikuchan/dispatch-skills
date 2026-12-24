@@ -3,7 +3,8 @@ import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 
 import { isCount } from "../json.ts";
 import { xdgDir } from "../platform.ts";
-import { MAX_DESCENDANTS } from "./read.ts";
+import { mapCounters, MAX_DESCENDANTS } from "./read.ts";
+import type { FieldMap } from "./read.ts";
 
 export interface OpencodeMessage {
   depth: number;
@@ -49,13 +50,22 @@ interface OpencodeRow {
   [field: string]: SqlCell;
 }
 
-const optionalToken = (value: SqlCell): number | undefined | false => {
-  if (value === null || value === undefined) {
-    return undefined;
-  }
-
-  return isCount(value) ? value : false;
+const TOKEN_COLUMNS: FieldMap = {
+  input: "input",
+  output: "output",
+  cacheRead: "cache_read",
+  cacheWrite: "cache_write",
+  reasoning: "reasoning",
 };
+
+/** The token columns of one message; SQL gives null for a counter that the message leaves out. */
+const countersOf = (cells: OpencodeRow) =>
+  mapCounters(
+    Object.fromEntries(
+      Object.entries(cells).filter(([, value]) => value !== null)
+    ),
+    TOKEN_COLUMNS
+  );
 
 /** OpenCode's data directory, which holds its session database. */
 export const opencodeDataDir = (
@@ -250,7 +260,7 @@ const buildMessage = (
   }
 
   const createdMs = row["time_created"];
-  const { input, output, variant } = row;
+  const { variant } = row;
   const messageDepth = depths.get(sessionId);
 
   if (messageDepth === undefined || !isCount(createdMs)) {
@@ -262,15 +272,9 @@ const buildMessage = (
     return "unrecorded";
   }
 
-  if (!isCount(input) || !isCount(output)) {
-    return null;
-  }
+  const counters = countersOf(row);
 
-  const reasoning = optionalToken(row["reasoning"]);
-  const cacheRead = optionalToken(row["cache_read"]);
-  const cacheWrite = optionalToken(row["cache_write"]);
-
-  if (reasoning === false || cacheRead === false || cacheWrite === false) {
+  if (!counters) {
     return null;
   }
 
@@ -288,11 +292,7 @@ const buildMessage = (
         ? `${providerId}/${modelId}`
         : null,
     effort: typeof variant === "string" ? variant : null,
-    input,
-    output,
-    ...(reasoning !== undefined && { reasoning }),
-    ...(cacheRead !== undefined && { cacheRead }),
-    ...(cacheWrite !== undefined && { cacheWrite }),
+    ...counters,
     ...(compaction
       ? { compaction: true as const }
       : toolCallsOf(msgId, toolCounts)),

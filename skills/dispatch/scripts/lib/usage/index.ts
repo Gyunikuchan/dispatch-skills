@@ -23,6 +23,7 @@ import {
   mergeEvidence,
   HOST_ROLES,
   MAX_RESPONSE_AGENTS,
+  pickCounters,
   readGap,
   splitUsageKey,
   STAGE_ORDER,
@@ -259,17 +260,7 @@ const foldHostRows = (
         }),
         model,
         effort: hasText(effort) ? effort : null,
-        input: typed.input,
-        output: typed.output,
-        ...(typed.cacheRead !== undefined && { cacheRead: typed.cacheRead }),
-        ...(typed.cacheWrite !== undefined && { cacheWrite: typed.cacheWrite }),
-        ...(typed.cacheWrite5m !== undefined && {
-          cacheWrite5m: typed.cacheWrite5m,
-        }),
-        ...(typed.cacheWrite1h !== undefined && {
-          cacheWrite1h: typed.cacheWrite1h,
-        }),
-        ...(typed.reasoning !== undefined && { reasoning: typed.reasoning }),
+        ...pickCounters(typed),
         ...(typed.bands !== undefined && { bands: typed.bands }),
       };
 

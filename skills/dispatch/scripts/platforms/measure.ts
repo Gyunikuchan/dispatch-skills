@@ -6,7 +6,8 @@ import {
   COUNTER_KEYS,
   emptyModelMap,
   MAX_ACTUAL_MODELS,
-  soleModelUsage,
+  pickCounters,
+  sameCounters,
 } from "../lib/usage/rows.ts";
 import type {
   Counters,
@@ -157,7 +158,7 @@ const launchShare = (
     ...(actualModels && { actualModels }),
     ...(actualEffort !== undefined && { actualEffort }),
     ...(only !== undefined &&
-      others.length === 0 && { models: { [only]: soleModelUsage(share) } }),
+      others.length === 0 && { models: { [only]: pickCounters(share) } }),
   };
 };
 
@@ -186,7 +187,7 @@ const withGenerations = (
 
   if (only !== undefined && named.length === generations.length) {
     if (others.length === 0) {
-      models = { [only]: soleModelUsage(counters) };
+      models = { [only]: pickCounters(counters) };
     } else {
       const perModel = emptyModelMap<DiagnosticModelUsage>();
       const sum: Counters = { input: 0, output: 0 };
@@ -206,10 +207,7 @@ const withGenerations = (
       });
 
       // The split counts only when it adds up to the report.
-      if (
-        counted &&
-        COUNTER_KEYS.every((key) => (sum[key] ?? 0) === (counters[key] ?? 0))
-      ) {
+      if (counted && sameCounters(sum, counters)) {
         models = perModel;
       }
     }

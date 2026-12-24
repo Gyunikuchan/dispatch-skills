@@ -26,7 +26,12 @@ import type {
   StoreQuery,
   StoreRead,
 } from "./rows.ts";
-import { addCounters, readGap } from "./rows.ts";
+import {
+  addCounters,
+  BASE_COUNTER_KEYS,
+  readGap,
+  sameCounters,
+} from "./rows.ts";
 
 // The launch prompt of a subagent is its first user record. Other records (queued-command attachments) can precede it; an assistant record means a fork, which has none.
 const launchPromptOf = (text: string): string | undefined => {
@@ -458,7 +463,7 @@ const iterationCounters = (entry: unknown) => {
   return part;
 };
 
-/** Whether the calls add up to `top`; an absent optional counter counts as 0. */
+/** Whether the calls add up to `top`, whatever lifetime split of the cache writes each states. */
 const sumsTo = (parts: readonly Counters[], top: Counters) => {
   const sum: Counters = { input: 0, output: 0 };
 
@@ -466,13 +471,7 @@ const sumsTo = (parts: readonly Counters[], top: Counters) => {
     addCounters(sum, part);
   }
 
-  return (
-    parts.length > 0 &&
-    sum.input === top.input &&
-    sum.output === top.output &&
-    (sum.cacheRead ?? 0) === (top.cacheRead ?? 0) &&
-    (sum.cacheWrite ?? 0) === (top.cacheWrite ?? 0)
-  );
+  return parts.length > 0 && sameCounters(sum, top, BASE_COUNTER_KEYS);
 };
 
 /** Uses the main calls only when they add up to the top-level `usage`, so a call list that is absent or disagrees leaves the one top-level call. The advisor is never in the top level, so every valid advisor entry counts either way. */

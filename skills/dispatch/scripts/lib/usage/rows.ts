@@ -106,6 +106,13 @@ export const COUNTER_KEYS = [
   ...OPTIONAL_COUNTER_KEYS,
 ] as const;
 
+/** The counters without the cache-write lifetime split, which a store can leave out or state wrongly. */
+export const BASE_COUNTER_KEYS = [
+  "input",
+  "output",
+  ...BASE_OPTIONAL_COUNTER_KEYS,
+] as const;
+
 /** Activity counters: summed only when both sides report them, and dropped from stdout usage, which holds no trusted call counts. */
 export const ACTIVITY_KEYS = ["turns", "toolCalls", "toolTurns"] as const;
 
@@ -448,16 +455,26 @@ export interface ModelMap<V> {
   [key: string]: V;
 }
 
-/** The counters of a model that owns the whole usage: input, output, and the cache reads, cache writes (with their TTL split) and reasoning when reported. */
-export const soleModelUsage = (usage: Counters): DiagnosticModelUsage => ({
-  input: usage.input,
-  output: usage.output,
-  ...(usage.cacheRead !== undefined && { cacheRead: usage.cacheRead }),
-  ...(usage.cacheWrite !== undefined && { cacheWrite: usage.cacheWrite }),
-  ...(usage.cacheWrite5m !== undefined && { cacheWrite5m: usage.cacheWrite5m }),
-  ...(usage.cacheWrite1h !== undefined && { cacheWrite1h: usage.cacheWrite1h }),
-  ...(usage.reasoning !== undefined && { reasoning: usage.reasoning }),
-});
+/** The token counters of a usage record without its other fields; an unreported counter stays absent. */
+export const pickCounters = (usage: Counters): Counters => {
+  const { input, output } = usage;
+  const picked: Counters = { input, output };
+
+  for (const key of OPTIONAL_COUNTER_KEYS) {
+    if (usage[key] !== undefined) {
+      picked[key] = usage[key];
+    }
+  }
+
+  return picked;
+};
+
+/** Whether two usages agree on `keys`; an unreported counter counts as 0. */
+export const sameCounters = (
+  a: Counters,
+  b: Counters,
+  keys: readonly (keyof Counters)[] = COUNTER_KEYS
+) => keys.every((key) => (a[key] ?? 0) === (b[key] ?? 0));
 
 /** A prototype-free map, so a model named like an `Object.prototype` member stays an ordinary key. */
 export const emptyModelMap = <V>() => {

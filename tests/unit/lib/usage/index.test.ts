@@ -17,7 +17,7 @@ import {
   readTranscript,
   stageAt,
 } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
-import { soleModelUsage } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
+import { pickCounters } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import type {
   ModelCall,
   StoreQuery,
@@ -1482,29 +1482,30 @@ test("stored facts keep an allowlisted host unavailable reason with no rows", ()
   assert.equal(facts.hostUsages?.[0]?.unavailable, "host id not captured");
 });
 
-test("a sole model keeps its cache-write total and TTL split", () => {
-  assert.deepEqual(
-    soleModelUsage({
-      input: 1,
-      output: 2,
-      cacheRead: 3,
-      cacheWrite: 7,
-      cacheWrite5m: 4,
-      cacheWrite1h: 3,
-      reasoning: 5,
-    }),
-    {
-      input: 1,
-      output: 2,
-      cacheRead: 3,
-      cacheWrite: 7,
-      cacheWrite5m: 4,
-      cacheWrite1h: 3,
-      reasoning: 5,
-    }
-  );
+test("picked counters keep every reported counter and nothing else", () => {
+  const record = {
+    turns: 9,
+    bands: {},
+    input: 1,
+    output: 2,
+    cacheRead: 3,
+    cacheWrite: 7,
+    cacheWrite5m: 4,
+    cacheWrite1h: 3,
+    reasoning: 5,
+  };
 
-  assert.deepEqual(soleModelUsage({ input: 1, output: 2 }), {
+  assert.deepEqual(pickCounters(record), {
+    input: 1,
+    output: 2,
+    cacheRead: 3,
+    cacheWrite: 7,
+    cacheWrite5m: 4,
+    cacheWrite1h: 3,
+    reasoning: 5,
+  });
+
+  assert.deepEqual(pickCounters({ input: 1, output: 2 }), {
     input: 1,
     output: 2,
   });

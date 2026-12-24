@@ -10,7 +10,7 @@ import {
   row,
 } from "./read.ts";
 import type { Row } from "./read.ts";
-import { BASE_OPTIONAL_COUNTER_KEYS } from "./rows.ts";
+import { BASE_COUNTER_KEYS } from "./rows.ts";
 import type {
   CallEvidence,
   HostNotes,
@@ -378,7 +378,7 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
     };
 
     if (
-      TOTAL_KEYS.some(
+      BASE_COUNTER_KEYS.some(
         (k) => !Number.isSafeInteger(totals[k] + (counters[k] ?? 0))
       ) ||
       !Number.isSafeInteger(input + output) ||
@@ -395,7 +395,7 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       continue;
     }
 
-    for (const k of TOTAL_KEYS) {
+    for (const k of BASE_COUNTER_KEYS) {
       totals[k] += counters[k] ?? 0;
     }
 
@@ -521,8 +521,6 @@ const configuration = (v: unknown) =>
   typeof v === "string" && v.length <= 256 && !/[\s`|<>]/u.test(v)
     ? v
     : undefined;
-
-const TOTAL_KEYS = ["input", "output", ...BASE_OPTIONAL_COUNTER_KEYS] as const;
 
 export const copilot: HostUsageAdapter = {
   storeRoot: copilotStoreRoot,

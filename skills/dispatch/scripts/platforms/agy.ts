@@ -8,11 +8,7 @@ import { validSessionId } from "../lib/session.ts";
 import { agyProfileRoot, normalizeAgyModelEffort } from "../lib/usage/agy.ts";
 import { mapCounters, row } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";
-import {
-  addCounters,
-  emptyModelMap,
-  soleModelUsage,
-} from "../lib/usage/rows.ts";
+import { addCounters, emptyModelMap, pickCounters } from "../lib/usage/rows.ts";
 import type { DiagnosticModelUsage } from "../lib/usage/rows.ts";
 import { osDirname, osJoin } from "./os-path.ts";
 import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
@@ -145,7 +141,7 @@ const envelopeUsage = (envelope: JsonObject): StdoutUsage | undefined => {
       ...usage,
       ...(hasText(named.model) && {
         actualModels: [named.model],
-        models: { [named.model]: soleModelUsage(usage) },
+        models: { [named.model]: pickCounters(usage) },
       }),
       actualEffort: named.effort,
     },
