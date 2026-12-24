@@ -31,7 +31,7 @@ const dataTrailers = (prefix: string, text: string) =>
     encode(text).match(new RegExp(`.{1,${100 - prefix.length}}`, "gu")) ?? []
   ).map((chunk) => prefix + chunk);
 
-/** The message of a `fix(dispatch)` commit, one entry per paragraph. */
+/** One entry per paragraph. */
 export const formatFixCommit = ({
   session,
   why,
@@ -82,12 +82,10 @@ const parseReviewFix = (
 
 interface FixCommit {
   session: string;
-  /** The header text: the reason, clipped. */
   reason: string;
   reviewFix?: ReviewFix;
 }
 
-/** The parts of a commit message that `formatFixCommit` wrote, with LF or CRLF line ends; undefined for any other message. */
 export const parseFixCommit = (message: string): FixCommit | undefined => {
   const lines = message.split(/\r?\n/u);
 

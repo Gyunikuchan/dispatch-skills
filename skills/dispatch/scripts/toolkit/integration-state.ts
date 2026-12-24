@@ -18,7 +18,7 @@ export type IntegrateRow<P extends PhaseOf<"integrate">> = Extract<
 export const integrationRecord = (fold: Fold) =>
   rowsOf(fold, "integrate", "opened").at(-1);
 
-/** The open integration's checkout inside the session; null when none is open or its recorded path no longer resolves. */
+/** Null: no integration is open or its recorded path no longer resolves. */
 export const integrationCheckout = (session: string, fold: Fold) => {
   const opened = integrationRecord(fold);
 
@@ -35,7 +35,6 @@ export const integrationCheckout = (session: string, fold: Fold) => {
 
 export const openingSeq = (fold: Fold) => integrationRecord(fold)?.seq ?? 0;
 
-/** The `integrate` records of the opening in `phases`, oldest first. */
 export const openingRows = <P extends PhaseOf<"integrate">>(
   fold: Fold,
   ...phases: readonly [P, ...P[]]
@@ -57,7 +56,6 @@ interface LandedDelivery {
   commit: string;
 }
 
-/** The latest `delivered` record of the opening when it landed: a no-op, or a `committed` record for its source. */
 export const landedDelivery = (fold: Fold): LandedDelivery | undefined => {
   const record = openingRows(fold, "delivered").at(-1);
 
@@ -78,7 +76,6 @@ export const landedDelivery = (fold: Fold): LandedDelivery | undefined => {
     : undefined;
 };
 
-/** The write of this opening that no `committed` record or `withdrawn` record has ended: the latest `deliver-started` or `delivered` record after the latest `withdrawn` record. */
 export const unlandedWrite = (fold: Fold) => {
   const ended = openingRows(fold, "withdrawn").at(-1)?.seq ?? 0;
 
@@ -92,19 +89,18 @@ export const unlandedWrite = (fold: Fold) => {
 // SECTION: Caller sync
 export const syncedRecords = (fold: Fold) => openingRows(fold, "synced");
 
-/** The caller commit that the integration holds: `to` of the latest `synced` record, else the opening base. */
+/** The caller commit that the integration holds. */
 export const currentBase = (fold: Fold) =>
   textValue(
     syncedRecords(fold).at(-1)?.data.to ?? integrationRecord(fold)?.data.base
   );
 
-/** Every caller commit that the integration has held as its base: the opening base and each `synced` target. */
+/** Every caller commit that the integration has held as its base. */
 export const openingBases = (fold: Fold) => [
   textValue(integrationRecord(fold)?.data.base),
   ...syncedRecords(fold).map((row) => row.data.to),
 ];
 
-/** The plan paths marked `[GENERATED]`; empty without a readable plan. */
 export const generatedPaths = (plan: ParsedPlan | undefined) =>
   new Set(
     plan?.changes
@@ -125,7 +121,6 @@ export interface OwedSyncReview {
 export const isSyncRepair = (row: IntegrateRow<"fix">) =>
   row.data.reviewFix === undefined;
 
-/** The lite note kind that a key of the integration takes; undefined for any other key. */
 const integrationNoteKind = (key: string) => {
   if (parseLiteNoteKey(key)?.review === INTEGRATION_REVIEW) {
     return "code";
@@ -134,7 +129,6 @@ const integrationNoteKind = (key: string) => {
   return SYNC_REVIEW_KEY.parse(key) === null ? undefined : "sync";
 };
 
-/** The commits that the code and sync lite notes of the integration name: both debt routes read this one set. */
 export const liteCoveredCommits = (fold: Fold) =>
   new Set(
     rowsOf(fold, "note").flatMap((row) => {
@@ -146,7 +140,7 @@ export const liteCoveredCommits = (fold: Fold) =>
     })
   );
 
-/** The oldest sync whose lite review is owed: a hand-resolved path until a note names the merge, or a repair commit until a note names it or a full round after it (`reviewedSeq`) reads it. A later sync never clears it. `generated` lists the plan paths marked `[GENERATED]`; an empty set owes every resolved path. */
+/** A later sync never clears an owed review; `reviewedSeq` is the last full round, which reads earlier repairs. */
 export const owedSyncReview = (
   fold: Fold,
   generated: ReadonlySet<string>,
@@ -182,7 +176,6 @@ export const owedSyncReview = (
   return undefined;
 };
 
-/** The latest `sync-started` record that no later `synced` record of the same `to` and `head` ended. */
 export const pendingSync = (fold: Fold) => {
   const started = openingRows(fold, "sync-started").at(-1);
 
@@ -206,7 +199,6 @@ const integrationEnded = (fold: Fold, task: string, after: number) =>
       row.data.task === task
   );
 
-/** The tasks with a `done` record, in first-integration order. */
 export const integratedTasks = (fold: Fold) => [
   ...new Set(rowsOf(fold, "integrate", "done").map((row) => row.data.task)),
 ];

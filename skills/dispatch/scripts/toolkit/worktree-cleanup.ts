@@ -36,20 +36,18 @@ import { abandonedRef, candidateRef } from "./refs.ts";
 import { isRegistered, registeredPaths } from "./session-checkout.ts";
 import {
   cleanupFault,
-  hasPathEntry,
   probeWorktreeMove,
   recoverySibling,
   repairControlLink,
+  restoreStranded,
   strandedSibling,
   verifyRecovery,
+  worktreeBoundary,
 } from "./worktree-control.ts";
 import { writerLaunches } from "./writer-state.ts";
 import type { Launch } from "./writer-state.ts";
 
-/**
- * What makes the integration worktree terminal. `closed`: a `closed` record follows the opening. `source`: no launch is open or waits for integration, and a delivery landed, so the checkout is terminal once it holds this delivered source. Undefined: not terminal.
- * An abandoned candidate counts as settled because `worktree submit` keeps it at `candidateRef` and `integrate abandon` at `abandonedRef`; cleanup releases neither ref for it, so removing the checkout loses no candidate.
- */
+/** Undefined: not terminal. `source`: terminal once the checkout holds this delivered source. An abandoned candidate counts as settled, because cleanup releases no ref that keeps it. */
 export const integrationTerminal = (
   fold: Fold,
   all: readonly Launch[]
@@ -75,7 +73,7 @@ const TERMINAL_STATES: ReadonlySet<Launch["state"]> = new Set([
 
 // SECTION: reply rows
 
-/** A worktree that cleanup leaves in place; `code` marks a failure, which makes the cleanup incomplete. */
+/** `code` marks a failure. */
 interface KeptRow {
   path: string;
   reason: string;
@@ -85,7 +83,7 @@ interface KeptRow {
   recoveryPath?: string;
 }
 
-/** The optional diagnostic fields of a thrown value; a non-object has none. `gitExit` is only ever Git's own exit code (a `GitFault` or a raw Git result row), never a tool exit class. */
+/** `gitExit` is only ever Git's own exit code, never a tool exit class. */
 const errorFields = (
   error: unknown
 ): {
@@ -97,11 +95,9 @@ const errorFields = (
   recoveryPath?: unknown;
 } => (typeof error === "object" && error !== null ? error : {});
 
-/** A failed Git result as an error; `silent` is its message when Git printed nothing. */
 const gitRefusal = ({ exit, stdout, stderr }: GitResult, silent: string) =>
   Object.assign(new Error(stderr || stdout || silent), { gitExit: exit });
 
-/** `error` with the recovery path that holds the worktree, and `fallback` where it has no code of its own. */
 const strandedFault = (error: unknown, recovery: string, fallback: string) => {
   const { code, message } = errorFields(error);
 
@@ -112,7 +108,6 @@ const strandedFault = (error: unknown, recovery: string, fallback: string) => {
   );
 };
 
-/** A failed cleanup step. `reason` is the one of the reply row, and `cause` gives the row its code and message. */
 class StepError extends Error {
   reason: string;
   advice: string | undefined;
@@ -125,7 +120,6 @@ class StepError extends Error {
   }
 }
 
-/** The result of `work`; its error becomes the failure of the step that `reason` names. */
 const step = async <T>(reason: string, work: Promise<T> | (() => T)) => {
   try {
     return typeof work === "function" ? work() : await work;
@@ -134,7 +128,6 @@ const step = async <T>(reason: string, work: Promise<T> | (() => T)) => {
   }
 };
 
-/** The reply row of the worktree whose step failed; any other error is a fault of the command. */
 const failureRow = (
   session: string,
   relative: string,
@@ -187,7 +180,6 @@ const failureRow = (
   };
 };
 
-/** A step on the recovery sibling that holds the worktree now, so its failure names that path. */
 const recoveryStep = async (recovery: string, work: Promise<void>) => {
   try {
     await work;
@@ -206,7 +198,6 @@ interface CleanupView {
   session: string;
   safeSessionId: string;
   root: string;
-  /** The real path of the session's worktree folder. */
   boundary: string;
   fold: Fold;
   registered: string[];
@@ -214,7 +205,6 @@ interface CleanupView {
   /** The latest launch of each writer worktree. */
   writerAt: ReadonlyMap<string, Launch>;
   opened: ReturnType<typeof integrationRecord>;
-  /** The integration source of the landed delivery. */
   delivered: { seq: number; source: string } | undefined;
   settled: ReturnType<typeof integrationTerminal>;
 }
@@ -231,7 +221,7 @@ const cleanupView = async (
     session,
     safeSessionId: manifest.safeSessionId,
     root: manifest.repositoryRoot,
-    boundary: path.join(fs.realpathSync(session), SESSION_WORKTREES),
+    boundary: worktreeBoundary(session),
     fold,
     registered: await registeredPaths(deps, manifest.repositoryRoot),
     writers,
@@ -247,7 +237,7 @@ const integrationBranchHead = async (
   branch: string
 ) => await refCommit(deps, root, `refs/heads/${branch}`);
 
-/** Whether the working directory of this command is inside `target`; compares like with like, so a symlinked or junction parent still matches. */
+/** Compares like with like, so a symlinked or junction parent still matches. */
 const holdsCallerCwd = (deps: CliDeps, target: string) => {
   const caller = path.resolve((deps.cwd ?? process.cwd)());
   let physical: string | undefined;
@@ -266,27 +256,9 @@ const holdsCallerCwd = (deps: CliDeps, target: string) => {
 
 // SECTION: classify
 
-/** What the disk and Git show at an owned path, once a stranded recovery sibling is back in place. */
 type Inspection =
   | { state: "absent" | "deregistered" }
   | { state: "registered"; head: string };
-
-/** Moves the worktree back from the sibling that an interrupted removal left. */
-const restoreStranded = async (
-  { deps, root, boundary, registered }: CleanupView,
-  cwd: string,
-  recovery: string
-) => {
-  if (hasPathEntry(cwd)) {
-    throw cleanupFault(
-      "WORKTREE_RECOVERY_PATH_CONFLICT",
-      "Both the worktree path and its cleanup recovery path exist"
-    );
-  }
-
-  await verifyRecovery(deps, root, boundary, registered, cwd, recovery);
-  fs.renameSync(recovery, cwd);
-};
 
 const inspect = async (
   view: CleanupView,
@@ -320,7 +292,10 @@ const inspect = async (
   }
 
   if (recovery !== undefined) {
-    await recoveryStep(recovery, restoreStranded(view, cwd, recovery));
+    await recoveryStep(
+      recovery,
+      restoreStranded(deps, root, boundary, registered, cwd, recovery)
+    );
   }
 
   if (!fs.existsSync(cwd)) {
@@ -373,7 +348,6 @@ interface Kept {
 
 const keep = (row: KeptRow): Kept => ({ verdict: "keep", row });
 
-/** The result of `work`, or the kept row of the step that failed in it. */
 const attempt = async <T>(
   { session }: CleanupView,
   relative: string,
@@ -407,7 +381,6 @@ const isMergedRemnant = (
   );
 };
 
-/** Whether the missing integration checkout lost nothing; its branch stands in for its head. */
 const isSpentIntegration = async (view: CleanupView) => {
   const { opened, settled } = view;
 
@@ -424,7 +397,6 @@ const isSpentIntegration = async (view: CleanupView) => {
   return head === undefined || head === settled.source;
 };
 
-/** The ignored files of `cwd`, each folder that Git lists whole as one path. */
 const ignoredPaths = async (deps: CliDeps, cwd: string) => {
   const args = ["ls-files", "--others", "--ignored", "--exclude-standard"];
   const files = await gitPaths(deps, cwd, [...args, "-z"]);
@@ -444,7 +416,6 @@ const ignoredPaths = async (deps: CliDeps, cwd: string) => {
   ];
 };
 
-/** The commit that holds the work of an unmerged worktree: the candidate, else the abandoned snapshot, else the base of a launch without changes. */
 const keptCommit = async (
   { deps, root, safeSessionId }: CleanupView,
   writer: Launch
@@ -464,7 +435,7 @@ const keptCommit = async (
   );
 };
 
-/** The paths of a terminal worktree that no commit holds; null when removing it loses nothing. */
+/** Null: removing the worktree loses nothing. */
 const unpreservedPaths = async (
   { deps, session, root }: CleanupView,
   cwd: string,
@@ -544,7 +515,6 @@ const judge = async (view: CleanupView, relative: string, found: Inspection) =>
     ? await judgeRegistered(view, relative, found.head)
     : await judgeAbsent(view, relative);
 
-/** One verdict for each worktree that Git registers or the ledger owns, all before the first removal. In reply order: failed inspections, directories that Git no longer registers, then Git's own list. */
 const classify = async (view: CleanupView) => {
   const { session, registered, writers, opened } = view;
 
@@ -625,7 +595,6 @@ const removeDirectory = async (deps: CliDeps, dir: string) => {
   }
 };
 
-/** The error of a removal that Git refused or that did not run; undefined after a success. */
 const forceRemove = async (
   { deps, root }: CleanupView,
   cwd: string,
@@ -732,7 +701,6 @@ const removePreserved = async (
   }
 };
 
-/** Ends Git's registration of a worktree whose directory is gone. */
 const deregister = async (
   view: CleanupView,
   cwd: string,
@@ -777,7 +745,6 @@ const deregister = async (
   }
 };
 
-/** Deletes the integration branch while it still points at the delivered source. */
 const releaseBranch = async (
   view: CleanupView,
   branch: string,
@@ -803,7 +770,6 @@ const apply = async (
   const kept = verdicts.flatMap((v) => (v.verdict === "keep" ? [v.row] : []));
   const isKept = (relative: string) => kept.some((r) => r.path === relative);
 
-  /** Keeps the row of a failed step; false after a failure. */
   const settle = async (relative: string, work: Promise<unknown>) => {
     try {
       await work;

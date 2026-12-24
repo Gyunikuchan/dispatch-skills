@@ -46,7 +46,6 @@ const DELIVER_LOCK_WAIT_MS = 10_000;
 
 type Dest = IntegrateRow<"opened">["data"]["dest"];
 
-/** The move of the caller checkout from the current base to the integration source. */
 interface Delivery {
   caller: CallerTree;
   /** The integration worktree. */
@@ -171,7 +170,7 @@ const staleWrite = async (
   };
 };
 
-/** Refuses each caller change that the delivery would overwrite. With `resumed`, an earlier attempt may have written some delivered paths, so a path that still holds a tree of this delivery or of `stale` is ours. */
+/** With `resumed`, an earlier attempt may have written some delivered paths, so a path that still holds a tree of this delivery or of `stale` is ours. */
 const requireCallerFree = async (
   { caller, entries, paths, from, source, ref }: Delivery,
   resumed: boolean,
@@ -228,7 +227,6 @@ const requireCallerFree = async (
   );
 };
 
-/** The delivered paths whose caller content differs from the source. */
 const pathsOffSource = async ({ caller, source, paths }: Delivery) => {
   const equal = await pathsEqualTo(caller, source, paths);
 
@@ -293,7 +291,6 @@ const requireApplied = async (delivery: Delivery) => {
   }
 };
 
-/** The caller index as a tree, so a failed commit can restore it. */
 const indexTree = async ({ deps, root }: CallerTree) => {
   const out = await git(deps, root, ["write-tree"]);
 
@@ -307,7 +304,6 @@ const indexTree = async ({ deps, root }: CallerTree) => {
   return out.stdout.trim();
 };
 
-/** Commits the delivered source on the caller branch: preconditions block, checks after the commit refuse. */
 const commitSource = async (delivery: Delivery, message: string) => {
   const { caller, dest, from, source, paths } = delivery;
   const { deps, root } = caller;
@@ -437,7 +433,7 @@ const retainedSource = async (
   return retained;
 };
 
-/** Writes and commits one delivery. `write` is the recorded write that has not landed: this delivery resumes it when it moved the same trees, else withdraws it first. */
+/** `write` has not landed: this delivery resumes it when it moved the same trees, else withdraws it first. */
 const land = async (
   tx: LedgerTransaction,
   delivery: Delivery,
@@ -532,7 +528,6 @@ const land = async (
   });
 };
 
-// One delivery call: caller check, gates, then write and commit under the repository delivery lock. A rerun continues from the ledger records.
 const deliverOnce = async (
   ctx: HandlerContext,
   tx: LedgerTransaction,

@@ -81,7 +81,6 @@ const isDead = (owner: LockOwner, deps: LockDeps) =>
 const transient = (error: unknown, deps: LockDeps) =>
   isSharingRefusal(error, hostOsOf(deps));
 
-/** A transient refusal reads as not-yet-readable (`null`) so the wait loop polls again. */
 const read = (file: string, deps: LockDeps) => {
   try {
     return readTextIfPresent(file);
@@ -222,7 +221,7 @@ export const withLockFile = async <T>(
 const isLockHeld = (error: unknown) =>
   error instanceof ToolError && error.reason === "lock-held";
 
-/** One claim attempt in one transaction: a free or same-host dead-owner lease becomes ours; `previous` is the row it found, the dead owner on takeover or the live holder on refusal. */
+/** `previous` is the dead owner on takeover or the live holder on refusal. */
 const claimLease = (
   session: string,
   name: string,
@@ -268,7 +267,7 @@ const releaseLease = async (
   });
 };
 
-/** Serializes a long section across processes with a lease row in the session database; `fn` runs with no transaction open. */
+/** `fn` runs with no transaction open. */
 export const withLease = async <T>(
   session: string,
   name: string,

@@ -18,7 +18,7 @@ const matchesDeclared = (diffPath: string, declared: readonly string[]) => {
 
 const DOC_PATH = /\.(?:md|mdx|txt|rst|adoc)$/iu;
 
-/** The path sets that the late-fix rules read, derived once from the plan. `testPaths` holds the declared `Test paths:`, to which the standard test and test-support patterns add; `pinned` also holds the files of each task that owns a `check` criterion, because tests run against them; `declared` holds every task file. */
+/** `pinned` also holds the files of each task that owns a `check` criterion, because tests run against them. */
 export interface LateFixScope {
   testPaths: readonly string[];
   pinned: readonly string[];
@@ -50,7 +50,6 @@ export const lateFixScope = (plan: {
   };
 };
 
-/** True for a standard test or test-support path or a declared `Test paths:` entry: what a test run observes. */
 const isTestOwned = (file: string, scope: LateFixScope) => {
   const target = normalizePath(file);
 
@@ -61,7 +60,6 @@ const isTestOwned = (file: string, scope: LateFixScope) => {
   );
 };
 
-/** The changed test, test-support and `Test paths:` files, which a verifier brief names for a late fix. */
 export const testTouchedPaths = (
   paths: readonly string[],
   scope: LateFixScope

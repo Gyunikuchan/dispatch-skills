@@ -33,7 +33,6 @@ interface ProofConcern {
   disposition?: { ruling: string; rationale: string };
 }
 
-/** The selected verification record of one target kind, as ledger records give it; the renderer reads no file. */
 export interface ProofView {
   outcome: string;
   cycle: number;
@@ -44,7 +43,6 @@ export interface ProofView {
   report?: string;
   /** The other cycle and lane reports of the selected records. */
   reports: string[];
-  /** Re-checks that no verification or ruling has closed yet. */
   rechecks: { cycle: number; head: string; reason: string }[];
   artifacts: string[];
   rows: ClaimRow[];
@@ -71,7 +69,6 @@ export interface ProofView {
 const storedConcerns = (list: readonly VerificationRow[]) =>
   list.flatMap((record) => storedTable(record.data).concerns);
 
-/** The `concern:` subjects of every concern stored in a verification record of the fold. */
 export const storedConcernSubjects = (fold: Fold) =>
   new Set(
     storedConcerns(rowsOf(fold, "integrate", "verification")).map(
@@ -89,7 +86,7 @@ export const danglingConcernWarning = (
     ? []
     : [`concern subject ${subject} matches no stored concern`];
 
-/** The warning for a stored `concern:` ruling whose value is outside `RULINGS`; an append refuses that value, so only a stored row reaches it. */
+/** An append refuses such a value, so only a stored row reaches this warning. */
 const invalidConcernRulingWarning = (subject: string, ruling: string) =>
   isRuling(ruling)
     ? null
@@ -98,7 +95,7 @@ const invalidConcernRulingWarning = (subject: string, ruling: string) =>
 export const noReqListWarning = (spec: string) =>
   `spec ${spec} has no readable REQ list; REQ gaps not computed`;
 
-/** The warning for a verification whose own cycle adds no row to `rows`; a no-op record holds none. */
+/** A no-op record holds no row. */
 export const noOwnRowWarnings = (
   { cycle, outcome }: { cycle: number; outcome?: string },
   rows: readonly ClaimRow[]
@@ -107,7 +104,6 @@ export const noOwnRowWarnings = (
     ? []
     : [`cycle ${cycle} holds no claim row of its own`];
 
-/** Spec, REQ gap, cycle-row, renumbered-concern and concern-ruling warnings, re-derived from stored fields. */
 const recordWarnings = (
   fold: Fold,
   records: readonly VerificationRow[],
@@ -158,10 +154,9 @@ const recordWarnings = (
     }
   }
 
-  return [...new Set(warnings)];
+  return warnings;
 };
 
-/** Warns of each brief cycle with no verification record: with the integration when its first brief follows the opening, else with the other trees. */
 const pendingBriefWarnings = (fold: Fold, target: VerificationTarget) => {
   const opened = new Set(
     openingRows(fold, "verification-brief").map((row) => row.seq)
@@ -182,7 +177,6 @@ const pendingBriefWarnings = (fold: Fold, target: VerificationTarget) => {
     .map((entry) => `brief cycle ${entry.cycle} has no verification record`);
 };
 
-/** The warnings of one target: those of its records, of its briefs without a record and of its late fixes. */
 export const proofWarnings = (fold: Fold, target: VerificationTarget) => {
   const records = verificationRows(fold, target);
   const proof = proofOf(records);
@@ -215,7 +209,6 @@ export const proofView = (
 
   const table = storedTable(proof.data);
 
-  // Every report that a record of the view names, in record order, besides the one the proof names.
   const reports = [
     ...new Set(
       records

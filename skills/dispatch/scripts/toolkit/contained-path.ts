@@ -18,7 +18,6 @@ export const canonical = (file: string) => {
   }
 };
 
-/** The real path of a regular file inside the real repository root; undefined for a missing, unreadable or escaping path. */
 export const repositoryFile = (root: string, relative: string) => {
   let file: string | undefined;
 
@@ -35,7 +34,6 @@ export const repositoryFile = (root: string, relative: string) => {
   return file;
 };
 
-/** The UTF-8 text of a regular file inside the real repository root; null for a missing, unreadable or escaping path. */
 export const readRepositoryFile = (root: string, relative: string) => {
   const file = repositoryFile(root, relative);
 
@@ -46,7 +44,7 @@ export const readRepositoryFile = (root: string, relative: string) => {
   }
 };
 
-/** A memoised reader of repository files: null for an unsafe, escaping, missing or unreadable path. */
+/** Null: an unsafe, escaping, missing or unreadable path. */
 export const repositoryReader = (repositoryRoot: string) => {
   const cache = new Map<string, string | null>();
 
@@ -71,7 +69,7 @@ export type StoredPath =
 
 const refused = (reason: string) => ({ ok: false as const, reason });
 
-/** Checks that a stored path stays inside the session, lexically and through every link, before any use of it; a missing path is no refusal, but a broken link is. */
+/** A missing path is no refusal, but a broken link is. */
 export const storedPath = (session: string, relative: string): StoredPath => {
   const unreadable = (error: unknown) =>
     refused(`Stored path unreadable (${relative}): ${errorMessage(error)}`);
@@ -129,7 +127,6 @@ export const storedPath = (session: string, relative: string): StoredPath => {
   }
 };
 
-/** The real path of a stored path that must exist; it throws the refusal of `storedPath`. */
 export const containedSessionPath = (session: string, relative: string) => {
   const stored = storedPath(session, relative);
 
@@ -144,7 +141,6 @@ export const containedSessionPath = (session: string, relative: string) => {
   return stored.real;
 };
 
-/** The real path of a session-contained regular file, or undefined for a missing, escaping or unreadable path. */
 export const sessionRegularFile = (session: string, relative: string) => {
   let regular: string | undefined;
 

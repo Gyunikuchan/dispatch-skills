@@ -7,6 +7,7 @@ import {
   gitOk,
   headBranch,
   headCommit,
+  headState,
   isAncestor,
   listWorktrees,
   refCommit,
@@ -26,9 +27,9 @@ import { requireBoundPlan } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { integrationBranch } from "./refs.ts";
-import { requireClean, restoreCheckout } from "./session-checkout.ts";
+import { requireClean } from "./session-checkout.ts";
+import { restoreCheckout } from "./worktree-control.ts";
 
-/** Refuses while a task pick other than that of `task` owns the integration worktree. */
 export const refuseIntegrationPending = (fold: Fold, task?: string) => {
   const active = pendingIntegration(fold)?.data.task;
 
@@ -37,7 +38,6 @@ export const refuseIntegrationPending = (fold: Fold, task?: string) => {
   }
 };
 
-// A pending caller sync owns the integration worktree until `worktree deliver` completes it.
 export const refuseSyncPending = (fold: Fold) => {
   if (pendingSync(fold)) {
     refuse(
@@ -47,7 +47,6 @@ export const refuseSyncPending = (fold: Fold) => {
   }
 };
 
-/** The caller branch that an opening records as its destination. */
 const attached = (branch: string | null) => {
   if (branch === null) {
     throw new ToolError("caller-detached", "Caller HEAD is detached");
@@ -68,7 +67,6 @@ const recordOpening = async (
     data: { phase: "opened", ...opening },
   });
 
-/** The absolute path of the integration checkout; the first call creates the checkout and records it, and a later one restores a missing directory. */
 export const ensureIntegration = async (
   tx: LedgerTransaction,
   ctx: HandlerContext
@@ -89,7 +87,7 @@ export const ensureIntegration = async (
 
   if (record) {
     if (!fs.existsSync(cwd)) {
-      await restoreCheckout(deps, root, cwd, { branch });
+      await restoreCheckout(ctx, cwd, { branch });
     }
 
     return cwd;
@@ -136,7 +134,7 @@ export const ensureIntegration = async (
   return cwd;
 };
 
-/** The caller HEAD and branch, with the latest opening, that the unused checkout at `cwd` lags; null when nothing moved or the checkout is in use. An unused checkout is open and holds no writer launch, sync, delivery or commit that the caller lacks, so it moves without losing work. */
+/** Null: nothing moved or the checkout is in use. An unused checkout holds nothing that the caller lacks, so it moves without losing work. */
 export const checkoutLag = async (
   deps: CliDeps,
   root: string,
@@ -156,8 +154,7 @@ export const checkoutLag = async (
   }
 
   const { base, dest } = record.data;
-  const branch = await headBranch(deps, root);
-  const head = await headCommit(deps, root);
+  const { branch, head } = await headState(deps, root);
 
   if (head === base && branch === dest.branch) {
     return null;
@@ -170,7 +167,6 @@ export const checkoutLag = async (
     : null;
 };
 
-/** `ensureIntegration`, then moves an unused checkout to a moved caller HEAD and records it as a new opening. */
 export const refreshIntegration = async (
   tx: LedgerTransaction,
   ctx: HandlerContext

@@ -91,7 +91,7 @@ const recordSynced = async (
   );
 };
 
-// The paths that the sync owner changed: every conflict path, and every path in which the merge differs from the automatic merge, whoever changed it.
+// A path in which the merge differs from the automatic merge counts, whoever changed it.
 const resolvedPaths = async (
   deps: SyncDeps,
   tx: LedgerTransaction,
@@ -179,7 +179,6 @@ const commitMerge = async (deps: SyncDeps, cwd: string) => {
   }
 };
 
-// Records the start of a sync, or ends the call when the integration already holds `to`.
 const beginSync = async (
   deps: SyncDeps,
   tx: LedgerTransaction,
@@ -209,7 +208,7 @@ const beginSync = async (
   );
 };
 
-/** Brings the caller HEAD into the integration worktree, one recorded state per call, and always ends the call with a refusal: `checks-required` after a completed sync, `sync-conflict` or `recovery-blocked`. It never writes the caller. */
+/** Always ends the call with a refusal, `checks-required` after a completed sync, and never writes the caller. */
 export const syncCaller = async (
   deps: SyncDeps,
   tx: LedgerTransaction,

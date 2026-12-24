@@ -180,4 +180,34 @@ describe("toolkit writer worktrees", () => {
     assert.ok(!fs.existsSync(stranded));
     assert.ok(fs.existsSync(missing));
   });
+
+  it("restores a missing integration checkout from its own recovery sibling, so cleanup still completes", async (t) => {
+    const r = await toolkitRepo();
+
+    t.after(r.cleanup);
+
+    await r.run(["worktree", "create", "T1"]);
+    await r.run(["worktree", "abandon", "T1", "--reason", "restart"]);
+
+    const recovery = path.join(
+      path.dirname(r.integration),
+      `.${path.basename(r.integration)}.cleanup-recovery`
+    );
+
+    fs.renameSync(r.integration, recovery);
+
+    const created = await r.run(["worktree", "create", "T1"]);
+
+    assert.equal(created.exit, 0, JSON.stringify(created));
+    assert.ok(fs.existsSync(r.integration));
+    assert.ok(!fs.existsSync(recovery));
+
+    await r.run(["worktree", "abandon", "T1", "--reason", "restart"]);
+    await r.run(["worktree", "close", "--reason", "stop"]);
+
+    const cleaned = await r.run(["worktree", "cleanup"]);
+
+    assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
+    assert.ok(!fs.existsSync(r.integration));
+  });
 });

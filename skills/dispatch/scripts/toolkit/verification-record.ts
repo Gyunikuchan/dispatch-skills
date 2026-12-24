@@ -33,7 +33,6 @@ const refuseRecord = (message: string): never => {
   throw new ToolError("invalid-record", message);
 };
 
-/** The real path of a session-contained regular file; the refusal names the field and the path. */
 export const sessionFile = (session: string, field: string, relative: string) =>
   sessionRegularFile(session, relative) ??
   refuseRecord(
@@ -51,7 +50,7 @@ interface ScopedRows {
   reqs: VerifiedScope["reqs"];
 }
 
-/** The REQs that a verification record covers: an increment session's REQs from its bound design, or `{}` for every spec REQ. A `warning` marks the fallback to every spec REQ. */
+/** `{}` means every spec REQ; a `warning` marks the fallback to it. */
 export const verifiedReqScope = (
   session: string,
   fold: Fold
@@ -92,7 +91,6 @@ export const verifiedReqScope = (
       };
 };
 
-/** A row grades the scope unless it cites REQs and none lies in it. */
 const gradesScope = (reqs: VerifiedScope["reqs"], { req }: ClaimRow) => {
   const cited = requirementRefs(req);
 
@@ -103,7 +101,6 @@ const gradesScope = (reqs: VerifiedScope["reqs"], { req }: ClaimRow) => {
   );
 };
 
-/** The open issues that stay in scope: an issue leaves only when rows name it and every one of them lies outside the scope. */
 const openInScope = (
   open: readonly string[],
   rows: readonly ClaimRow[],
@@ -119,11 +116,10 @@ interface SpecIdentity {
   specHash?: string;
   /** The in-scope REQs that no in-scope row names; absent when the spec gives none. */
   gaps?: string[];
-  /** The warnings of a spec that cannot give its gaps. */
   notes: string[];
 }
 
-/** The spec's hash and its REQ gaps; an unreadable spec refuses, since rows stored under a wrong path never carry. */
+/** An unreadable spec refuses, since rows stored under a wrong path never carry. */
 const specIdentity = (
   session: string,
   fold: Fold,
@@ -159,14 +155,14 @@ const specIdentity = (
   return { specHash: read.hash, gaps, notes: [] };
 };
 
-// HTTPS links pass unchanged; nothing is fetched.
+// HTTPS links are never fetched.
 const checkReference = (session: string, field: string, relative: string) => {
   if (!HTTPS_LINK.test(relative)) {
     sessionFile(session, field, relative);
   }
 };
 
-/** The parsed claims or corrections file; an unreadable file refuses, and the row and evidence gaps go to `gaps`. */
+/** The row and evidence gaps go to `gaps`. */
 export const claimDocument = (
   session: string,
   kind: "claims" | "corrections",
@@ -200,13 +196,11 @@ export const claimDocument = (
   );
 };
 
-/** Existence of the named paths, then the parsed claims and corrections files. */
 const readVerificationFiles = (
   session: string,
-  data: VerificationInput["data"],
-  cycle: number
+  data: VerificationInput["data"]
 ) => {
-  const { report, corrections, claims: claimPaths = [] } = data;
+  const { cycle, report, corrections, claims: claimPaths = [] } = data;
 
   if (report !== undefined) {
     checkReference(session, "data.report", report);
@@ -261,13 +255,8 @@ const readVerificationFiles = (
   return { documents, correctionsDocument };
 };
 
-/** The reports of a record: each `report*.txt` file of its cycle folder in run order, then each explicit path not yet listed. */
-const recordReports = (
-  session: string,
-  cycle: number,
-  data: VerificationInput["data"]
-) => {
-  const folder = cycleRel(cycle);
+const recordReports = (session: string, data: VerificationInput["data"]) => {
+  const folder = cycleRel(data.cycle);
 
   return [
     ...new Set([
@@ -279,7 +268,6 @@ const recordReports = (
   ];
 };
 
-/** The fields the append adds: the table when the record stores one, the spec hash, and the REQ gaps of a record that is not no-op. */
 const appendedFields = (
   derived: string,
   named: boolean,
@@ -301,7 +289,6 @@ const appendedFields = (
   };
 };
 
-/** The latest earlier verification record of the same target and spec that is not no-op. */
 export const verificationCarrySource = (
   fold: Fold,
   { target, spec }: Pick<VerificationInput["data"], "target" | "spec">
@@ -310,15 +297,14 @@ export const verificationCarrySource = (
     (row) => row.data.spec === spec && row.data.outcome !== "no-op"
   );
 
-/** Carries the prior table, merges the named files, and refuses a reused claim ID. */
 const carryAndMerge = (
   session: string,
   fold: Fold,
   data: VerificationInput["data"],
   { documents, correctionsDocument }: ReturnType<typeof readVerificationFiles>,
-  { cycle, named, open }: { cycle: number; named: boolean; open: string[] }
+  named: boolean
 ) => {
-  const carries = named || open.length > 0;
+  const carries = named || data.open.length > 0;
 
   const scope = carries ? verifiedReqScope(session, fold) : {};
 
@@ -330,7 +316,7 @@ const carryAndMerge = (
     carried,
     documents,
     correctionsDocument,
-    cycle
+    data.cycle
   );
 
   if (assembled.reused.length > 0) {
@@ -352,8 +338,7 @@ export const prepareVerification = (
 
   const { documents, correctionsDocument } = readVerificationFiles(
     session,
-    data,
-    cycle
+    data
   );
 
   const named = documents.length > 0 || correctionsDocument !== undefined;
@@ -368,7 +353,7 @@ export const prepareVerification = (
     fold,
     data,
     { documents, correctionsDocument },
-    { cycle, named, open }
+    named
   );
 
   const { table, warnings } = assembled;
@@ -428,8 +413,7 @@ export const prepareVerification = (
     warnings.push(`REQ gaps: ${gaps.join(", ")}`);
   }
 
-  const reports =
-    derived === "no-op" ? [] : recordReports(session, cycle, data);
+  const reports = derived === "no-op" ? [] : recordReports(session, data);
 
   return {
     data: {
