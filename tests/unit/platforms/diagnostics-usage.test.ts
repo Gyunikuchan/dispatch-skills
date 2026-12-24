@@ -28,6 +28,7 @@ import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
 import { observe } from "../../helpers/call-context.ts";
 import { defined } from "../../helpers/guards.ts";
 import { readHostUsage, readStore } from "../../helpers/host-usage.ts";
+import { reportingDelegate } from "../../helpers/reporting-delegate.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import { agyDb, opencodeDb } from "../../helpers/usage-db.ts";
@@ -927,32 +928,28 @@ test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeCal
       JSON.stringify({ diagnostics: true })
     );
     f.deps.skillRoot = skill;
-    f.deps.delegate = async () => {
-      await Promise.resolve();
-
-      return {
-        outcome: {
-          status: "ok",
-          text: "done",
-          sessionId: "c-wrapup-1",
+    f.deps.delegate = reportingDelegate(() => ({
+      outcome: {
+        status: "ok",
+        text: "done",
+        sessionId: "c-wrapup-1",
+      },
+      invocations: [
+        {
+          platform: "claude",
+          model: "claude-haiku-5-5",
+          effort: null,
+          mode: "cli",
+          launched: true,
+          outcome: "ok",
+          wrapUp: true,
+          ...(sessionRead?.usage && {
+            usage: { ...sessionRead.usage, provenance: "session" as const },
+          }),
+          ...(sessionRead?.responses && { responses: sessionRead.responses }),
         },
-        invocations: [
-          {
-            platform: "claude",
-            model: "claude-haiku-5-5",
-            effort: null,
-            mode: "cli",
-            launched: true,
-            outcome: "ok",
-            wrapUp: true,
-            ...(sessionRead?.usage && {
-              usage: { ...sessionRead.usage, provenance: "session" as const },
-            }),
-            ...(sessionRead?.responses && { responses: sessionRead.responses }),
-          },
-        ],
-      };
-    };
+      ],
+    }));
 
     const observer = defined(observe(f, "delegate run"));
 
