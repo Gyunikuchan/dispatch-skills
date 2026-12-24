@@ -18,7 +18,7 @@ import {
   sectionRanges,
   structuralLines,
 } from "./domain/markdown-structure.ts";
-import { isFindingOrigin } from "./domain/report.ts";
+import { isFindingOrigin } from "./domain/review-reply.ts";
 import { cell, line, plural } from "./domain/sanitize.ts";
 import {
   currentSeverity,

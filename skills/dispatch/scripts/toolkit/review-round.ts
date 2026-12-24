@@ -21,6 +21,10 @@ import { failureReasonEvidence } from "./domain/blocker.ts";
 import { enclosingSymbol } from "./domain/code-symbol.ts";
 import { governedText } from "./domain/document-lint.ts";
 import {
+  isUnresolvedLocus,
+  parseCodeLocus,
+} from "./domain/finding-identity.ts";
+import {
   ceilingId,
   isArtifactReviewKind,
   INTEGRATION_REVIEW,
@@ -30,12 +34,10 @@ import {
 import { changedHeadings } from "./domain/markdown-structure.ts";
 import type { Settled } from "./domain/prompt.ts";
 import {
-  isUnresolvedLocus,
-  parseCodeLocus,
   parseReport,
   requestAliases,
   slotRequests,
-} from "./domain/report.ts";
+} from "./domain/review-reply.ts";
 import {
   acceptedFindings,
   effectiveSeverity,

@@ -1,17 +1,17 @@
 import { toPosixPath } from "../../lib/fs-ext.ts";
 import { defined } from "./defined.ts";
 import {
+  isUnresolvedLocus,
+  parseCodeLocus,
+  stripUnresolved,
+} from "./finding-identity.ts";
+import {
   CRITERION_ID_SOURCE,
   DEC_ID_SOURCE,
   documentIds,
   REQ_ID_SOURCE,
 } from "./ids.ts";
 import { structuralLines } from "./markdown-structure.ts";
-import {
-  isUnresolvedLocus,
-  parseCodeLocus,
-  stripUnresolved,
-} from "./report.ts";
 import type { ReviewKind } from "./types.ts";
 
 /** Where the findings of a round cluster: a plan or design section, a code declaration or file, a spec row. */

@@ -22,7 +22,7 @@ import type {
   Launch,
   ProcessResult,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { parseReport } from "../../../skills/dispatch/scripts/toolkit/domain/report.ts";
+import { parseReport } from "../../../skills/dispatch/scripts/toolkit/domain/review-reply.ts";
 import { defined } from "../../helpers/guards.ts";
 import { opencodeDb } from "../../helpers/usage-db.ts";
 import type { OpencodeStore } from "../../helpers/usage-db.ts";

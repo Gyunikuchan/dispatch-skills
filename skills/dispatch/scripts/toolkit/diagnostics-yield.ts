@@ -11,14 +11,14 @@ import type {
   YieldRowFacts,
 } from "./domain/diagnostics-facts.ts";
 import { yieldRowKey, yieldRowOf } from "./domain/diagnostics-facts.ts";
-import type { reviewKindOf } from "./domain/ids.ts";
-import { FINDING_ID_SOURCE, reviewSubject } from "./domain/ids.ts";
 import {
   matchFinding,
-  parseReport,
   collectFindings,
   identityKey,
-} from "./domain/report.ts";
+} from "./domain/finding-identity.ts";
+import type { reviewKindOf } from "./domain/ids.ts";
+import { FINDING_ID_SOURCE, reviewSubject } from "./domain/ids.ts";
+import { parseReport } from "./domain/review-reply.ts";
 import {
   isOmittedRating,
   latestRuling,

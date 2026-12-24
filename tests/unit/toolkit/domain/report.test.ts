@@ -17,12 +17,14 @@ import type {
   Finding,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import {
-  REVIEW_TAGS_BY_KIND,
   collectFindings,
   matchFinding,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/finding-identity.ts";
+import {
+  REVIEW_TAGS_BY_KIND,
   parseReport,
   requestAliases,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/report.ts";
+} from "../../../../skills/dispatch/scripts/toolkit/domain/review-reply.ts";
 import {
   IMPACTS,
   TRIGGERS,
