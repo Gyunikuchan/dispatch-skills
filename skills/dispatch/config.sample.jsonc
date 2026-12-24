@@ -200,6 +200,8 @@
       "rounds": { "low": 0, "medium": 2, "high": 3, "max": 5 },
       // Optional: use only these platforms (and all their targets).
       "only": ["claude", "agy", "copilot"],
+      // Reviewer order: "config-order" (default), "diversity-deep" (host platform last) or "diversity-broad" (platforms take turns, host last).
+      "order": "diversity-broad",
     },
     "code-review": {
       "targets": { "low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": "all" },

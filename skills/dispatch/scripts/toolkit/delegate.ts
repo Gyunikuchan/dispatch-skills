@@ -83,7 +83,8 @@ export const delegateRun = async (ctx: HandlerContext) => {
     roster: slots,
   } = resolveLaunch(
     ctx,
-    { level: selected },
+    // An unpinned run asks a platform other than the host first.
+    { level: selected, policy: { order: "diversity-deep" } },
     {
       overridesShapeRoster: true,
     }

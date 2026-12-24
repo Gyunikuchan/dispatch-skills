@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { REVIEWER_ORDERS } from "../../../skills/dispatch/scripts/lib/config-types.ts";
+import type { ReviewerOrder } from "../../../skills/dispatch/scripts/lib/config-types.ts";
 import { parseConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type {
@@ -135,10 +137,14 @@ const slotIds = (r: ReturnType<typeof resolveRoster>) =>
 
 // SECTION: Ordering and identity
 
-test("config-order: unpinned rosters follow config order with host last regardless of model or effort", () => {
+test("diversity-deep: unpinned rosters follow config order with host last regardless of model or effort", () => {
   const roster = resolveRoster({
     ...base,
-    policy: { rounds: { low: 1 }, targets: { low: "all" } },
+    policy: {
+      rounds: { low: 1 },
+      targets: { low: "all" },
+      order: "diversity-deep",
+    },
   });
 
   assert.deepEqual(slots(roster), [
@@ -163,7 +169,11 @@ test("config-order: unpinned rosters follow config order with host last regardle
     agy: { targets: [{ low: { model: "gemini-pro", effort: "low" } }] },
   });
 
-  const allPolicy = { rounds: { low: 1 }, targets: { low: "all" as const } };
+  const allPolicy = {
+    rounds: { low: 1 },
+    targets: { low: "all" as const },
+    order: "diversity-deep" as const,
+  };
 
   assert.deepEqual(
     slotIds(
@@ -205,8 +215,85 @@ test("config-order: unpinned rosters follow config order with host last regardle
   );
 });
 
+const example: RosterInput = {
+  level: "low",
+  reasoning: configured({
+    claude: { targets: [{ low: { model: "C1" } }] },
+    opencode: {
+      targets: [
+        { low: { model: "O1" } },
+        { low: { model: "O2" } },
+        { low: { model: "O3" } },
+      ],
+    },
+    codex: { targets: [{ low: { model: "X1" } }] },
+  }),
+  policy: { rounds: { low: 1 }, targets: { low: "all" } },
+  host: "claude",
+};
+
+const models = (list: ReturnType<typeof resolveRoster>["targets"]) =>
+  list.map((slot) => slot.model);
+
+const inOrder = (order: ReviewerOrder, targets: number | "all" = "all") => ({
+  ...example,
+  policy: { rounds: { low: 1 }, targets: { low: targets }, order },
+});
+
+test("reviewer-order: each value arranges the candidates, and config order is the default", () => {
+  const written = ["C1", "O1", "O2", "O3", "X1"];
+  const { policy: _policy, ...standalone } = example;
+
+  for (const [input, expected] of [
+    [example, written],
+    [{ ...standalone, pins: { kind: "all" } }, written],
+    [inOrder("config-order"), written],
+    [inOrder("diversity-deep"), ["O1", "O2", "O3", "X1", "C1"]],
+    [inOrder("diversity-broad"), ["O1", "X1", "C1", "O2", "O3"]],
+  ] as const) {
+    assert.deepEqual(models(resolveRoster(input).targets), expected);
+  }
+
+  assert.deepEqual(models(resolveRoster(standalone).targets), ["C1"]);
+});
+
+test("reviewer-order: the count cut, count pins and all pins follow the order", () => {
+  const two = resolveRoster(inOrder("diversity-broad", 2));
+  assert.deepEqual(models(two.targets), ["O1", "X1"]);
+  assert.equal(two.reserves[0]?.model, "C1");
+
+  const counted = resolveRoster({
+    ...inOrder("diversity-broad", 1),
+    pins: { kind: "count", count: 3 },
+  });
+
+  assert.deepEqual(models(counted.targets), ["O1", "X1", "C1"]);
+
+  const every = resolveRoster({
+    ...inOrder("diversity-broad", 1),
+    pins: { kind: "all" },
+  });
+
+  assert.deepEqual(models(every.targets), ["O1", "X1", "C1", "O2", "O3"]);
+});
+
+test("reviewer-order: a platform pin gives one roster under every value", () => {
+  for (const order of REVIEWER_ORDERS) {
+    const roster = resolveRoster({
+      ...inOrder(order),
+      pins: { kind: "platforms", keys: ["claude", "opencode"] },
+    });
+
+    assert.deepEqual(models(roster.targets), ["C1", "O1", "O2", "O3"], order);
+  }
+});
+
 test("grammar-target-identity: positional platform[index] slots; reserves follow targets", () => {
-  const roster = resolveRoster(base);
+  const roster = resolveRoster({
+    ...base,
+    policy: { ...base.policy, order: "diversity-deep" },
+  });
+
   assert.equal(roster.rounds, 2);
   assert.deepEqual(
     roster.targets.map((slot) => slot.slot),
@@ -252,9 +339,9 @@ test("grammar-override-collapse: -m/-e collapse each platform to one target carr
   assert.deepEqual(
     roster.targets.map((slot) => [slot.slot, slot.effort]),
     [
+      ["claude[0]", "high"],
       ["codex[0]", "high"],
       ["agy[0]", "high"],
-      ["claude[0]", "high"],
     ]
   );
 });
@@ -385,7 +472,12 @@ const ids = (roster: ReturnType<typeof resolveRoster>) => [
 // SECTION: Sandbox support
 
 test("sandbox-unsupported platform leaves targets and reserves unless opted out or pinned", () => {
-  const policy = { rounds: { low: 1 }, targets: { low: 2 } };
+  const policy = {
+    rounds: { low: 1 },
+    targets: { low: 2 },
+    order: "diversity-deep" as const,
+  };
+
   assert.deepEqual(ids(resolveRoster({ ...base, policy })), [
     ["codex[0]", "codex[1]"],
     ["agy[0]", "claude[0]", "claude[1]"],

@@ -36,12 +36,21 @@ export interface WrapUpEntry {
   peerGraceMinMs?: number;
 }
 
-/** Only an invalid config omits `targets` or `rounds`. */
+export const REVIEWER_ORDERS = [
+  "config-order",
+  "diversity-deep",
+  "diversity-broad",
+] as const;
+
+export type ReviewerOrder = (typeof REVIEWER_ORDERS)[number];
+
+/** Only an invalid config, or `delegate run`, omits `targets` or `rounds`. */
 export interface PhasePolicy {
   targets?: LevelMap<number | "all">;
   rounds?: LevelMap<number>;
   only?: readonly PlatformId[];
   wrapUp?: LevelMap<WrapUpEntry | false> | false;
+  order?: ReviewerOrder;
 }
 
 export const PHASES = ["plan-review", "code-review"] as const;

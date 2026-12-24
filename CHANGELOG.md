@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- **Breaking:** Reviewers now follow your config from top to bottom, so your host platform can review first. Set `"order": "diversity-deep"` in a review phase to keep the earlier order (host platform last).
+- Each review phase takes an `order` key: `config-order` (default), `diversity-deep` or `diversity-broad`, which makes platforms take turns ([Choose the reviewer order](skills/dispatch/references/readme/configuration.md#choose-the-reviewer-order)).
 - Reviews spend fewer fixes and rounds on rare or minor findings: reviewers rate a defect by how often expected use meets it, and your agent weighs the harm first, may turn down a finding that costs more to fix than it returns, and may fix only the part of a finding that is worth it. Delivery gates are unchanged.
 
 ## [0.9.3] - 2026-12-24

@@ -484,3 +484,45 @@ test("config accepts a per-level phase wrapUp and names an invalid one", () => {
     assert.match(problems[0] ?? "", /^phases\.code-review\.wrapUp/u);
   }
 });
+
+const orderProblems = (order: JsonValue) =>
+  validateConfig({
+    ...minimal,
+    phases: {
+      "code-review": { targets: { low: 1 }, rounds: { low: 1 }, order },
+    },
+  });
+
+test("config reads each phase's order and names an invalid one", () => {
+  const knobs = { targets: { low: 1 }, rounds: { low: 1 } };
+
+  const { config, problems } = parseConfig({
+    ...minimal,
+    phases: {
+      "plan-review": { ...knobs, order: "diversity-deep" },
+      "code-review": { ...knobs, order: "diversity-broad" },
+    },
+  });
+
+  assert.deepEqual(problems, []);
+  assert.equal(config.phases["plan-review"]?.order, "diversity-deep");
+  assert.equal(config.phases["code-review"]?.order, "diversity-broad");
+  assert.deepEqual(orderProblems("config-order"), []);
+
+  for (const order of [
+    "random",
+    "Config-Order",
+    "",
+    1,
+    null,
+    { low: "config-order" },
+  ]) {
+    const invalid = orderProblems(order);
+
+    assert.equal(invalid.length, 1, JSON.stringify(order));
+    assert.match(
+      invalid[0] ?? "",
+      /^phases\.code-review\.order .*config-order, diversity-deep, diversity-broad/u
+    );
+  }
+});

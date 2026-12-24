@@ -1,10 +1,11 @@
-// Review roster: level → phase policy (`targets`, `only`) → pins → host
-// demotion in config order → `-m`/`-e` collapse → native marking → reserves.
+// Review roster: level → phase policy (`targets`, `only`) → pins → the phase's
+// `order` → `-m`/`-e` collapse → count cut → reserves.
 
 import type {
   PhasePolicy,
   PlatformMap,
   ReasoningEntry,
+  ReviewerOrder,
   WrapUpEntry,
 } from "../lib/config-types.ts";
 import { LEVELS } from "../lib/level.ts";
@@ -238,6 +239,36 @@ const demote = (list: readonly Candidate[], host: PlatformId | null) => {
   return [...list.filter((item) => !own(item)), ...list.filter(own)];
 };
 
+/** Every value keeps one platform's targets in written order, because `platform[index]` slot identity counts them by position. */
+const arrange = (
+  list: readonly Candidate[],
+  host: PlatformId | null,
+  order: ReviewerOrder = "config-order"
+) => {
+  if (order === "config-order") {
+    return list;
+  }
+
+  const hostLast = demote(list, host);
+
+  if (order === "diversity-deep") {
+    return hostLast;
+  }
+
+  const taken = new Map<string, number>();
+
+  // Round robin: the stable sort keeps the platform sequence inside each turn.
+  return hostLast
+    .map((item) => {
+      const turn = taken.get(item.platform) ?? 0;
+      taken.set(item.platform, turn + 1);
+
+      return { item, turn };
+    })
+    .toSorted((a, b) => a.turn - b.turn)
+    .map(({ item }) => item);
+};
+
 /** `-m`/`-e` collapse each platform to its first candidate carrying the override. */
 const collapse = (
   list: readonly Candidate[],
@@ -420,9 +451,10 @@ export const resolveRoster = (input: RosterInput): Roster => {
     isBlocked(item, explicit, host, input.sandboxSupported);
 
   const ordered = collapse(
-    demote(
+    arrange(
       live.filter((item) => !blocked(item)),
-      host
+      host,
+      input.policy?.order
     ),
     input.overrides
   );

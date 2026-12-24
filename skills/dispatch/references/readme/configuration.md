@@ -15,7 +15,7 @@ If both files exist, `config.local.jsonc` is used on its own; settings are not m
 | `reasoning` | `delegate run` and reviews | Reasoning tier: platform targets and their model choices per level |
 | `coding` | Required for your host platform | Coding tier: native writer models per level; the default for plan tasks |
 | `utility` | Required for your host platform | Utility tier: one native model for explorers, utility workers and plan tasks that declare `- Tier: utility`, with `context-limit` (tokens); ignores the level. A launch on the utility tier is refused without this entry |
-| `phases` | Optional | Review target counts, rounds, platform filters and early wrap-up of slow reviewers |
+| `phases` | Optional | Review target counts, rounds, platform filters, reviewer order and early wrap-up of slow reviewers |
 | `pricing` | Optional | Model rates that replace or extend the shipped rates behind the cost estimates in `diagnostics.md` |
 
 The `write-concurrency` value must be a positive safe integer; omission defaults to `5`.
@@ -75,6 +75,28 @@ The optional `phases` setting controls how many independent targets review a cha
 The plan approval gate follows the same policy: a level whose `plan-review` targets entry is `0` skips it; every other level, including `low` without an entry, needs it. A zero never cascades to higher levels, so a sparse `{ "low": 0 }` leaves the rest at the default. Code review skips only a level with zero `rounds` or `targets`. The sample skips it at `low` with `"phases": { "plan-review": { "targets": { "low": 0 } } }`.
 
 Start with the sample's defaults. Increase breadth or rounds when the work needs more scrutiny, and keep review settings proportional to the change.
+
+### Choose the reviewer order
+
+`order`, in `plan-review` or `code-review`, sets how the eligible targets line up before the target count cuts the list: the first ones review and the rest are reserves, in the same order. One value covers every level of the phase.
+
+```jsonc
+{
+  "phases": {
+    "code-review": { "targets": { "low": 2 }, "rounds": { "low": 2 }, "order": "diversity-broad" },
+  },
+}
+```
+
+For a Claude Code host and a `reasoning` table that lists `claude` (target C1), then `opencode` (O1, O2, O3), then `codex` (X1):
+
+| `order` | Meaning | Result |
+| --- | --- | --- |
+| `config-order` (default) | Platforms and their targets as written | C1, O1, O2, O3, X1 |
+| `diversity-deep` | Host platform last; all targets of one platform before the next | O1, O2, O3, X1, C1 |
+| `diversity-broad` | Host platform last in the platform sequence; the first target of every platform, then the second, and so on | O1, X1, C1, O2, O3 |
+
+With two targets, `diversity-broad` picks O1 and X1, and C1 is the first reserve. Count and `all` pins follow `order`; a platform pin keeps its own order. A later round normally narrows to the first reviewer, so `order` also decides who reviews the fixes. `delegate run` ignores `order`; without a platform pin, it asks a platform other than the host first.
 
 ### Tune early wrap-up
 

@@ -4,7 +4,7 @@
 
 import path from "node:path";
 
-import { PHASES } from "./config-types.ts";
+import { PHASES, REVIEWER_ORDERS } from "./config-types.ts";
 import type {
   DispatchConfig,
   LaunchEntry,
@@ -552,7 +552,7 @@ const parseOnly = (
   return found.filter((platform) => platform !== undefined);
 };
 
-const PHASE_KEYS = ["targets", "rounds", "only", "wrapUp"];
+const PHASE_KEYS = ["targets", "rounds", "only", "wrapUp", "order"];
 
 const parsePhase = (
   where: string,
@@ -568,7 +568,7 @@ const parsePhase = (
     }
   }
 
-  const { targets, rounds, only, wrapUp } = policy;
+  const { targets, rounds, only, wrapUp, order } = policy;
   const parsed: PhasePolicy = {};
 
   if (wrapUp !== undefined) {
@@ -601,6 +601,18 @@ const parsePhase = (
 
   if (only !== undefined) {
     parsed.only = parseOnly(`${where}.only`, only, reasoning, problems);
+  }
+
+  if (order !== undefined) {
+    const known = REVIEWER_ORDERS.find((value) => value === order);
+
+    if (known === undefined) {
+      problems.push(
+        `${where}.order must be one of: ${REVIEWER_ORDERS.join(", ")} (${HINT}).`
+      );
+    } else {
+      parsed.order = known;
+    }
   }
 
   return parsed;

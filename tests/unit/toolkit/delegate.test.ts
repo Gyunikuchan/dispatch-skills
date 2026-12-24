@@ -1377,6 +1377,35 @@ const levelTargets = {
   ],
 };
 
+test("delegate run asks another platform first when the host is listed first, whatever the phases say", async () => {
+  const f = fixture();
+
+  try {
+    const phase = {
+      targets: { medium: 1 },
+      rounds: { medium: 1 },
+      order: "config-order",
+    };
+
+    fs.writeFileSync(
+      path.join(f.deps.skillRoot, "config.jsonc"),
+      JSON.stringify({
+        reasoning: { claude: levelTargets, codex: levelTargets },
+        phases: { "plan-review": phase, "code-review": phase },
+      })
+    );
+    f.script("codex", "answer", "Outside answer");
+    const result = await f.call("--host", "claude");
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
+    assert.deepEqual(
+      result.value.answers?.map((answer) => answer.slot),
+      ["codex[0]"]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("delegate run runs an explicit --level without a user level record", async () => {
   const f = fixture();
 
