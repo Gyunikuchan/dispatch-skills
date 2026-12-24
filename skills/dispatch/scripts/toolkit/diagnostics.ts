@@ -464,21 +464,21 @@ export const sessionFacts = (...run: Parameters<typeof readRun>) =>
 const windowsOf = (runs: readonly RunRead[]) =>
   runs.flatMap(({ hostLog }) => hostLog.map(({ window }) => window));
 
-/** A written report: its path, and the JSON warning when the report was written but its JSON was not. */
+/** A written report: its path, and the warning when the report was written but its JSON was not. */
 interface DiagnosticsWritten {
   path: string;
-  jsonWarning?: string;
+  warning?: string;
 }
 
-// NOTE: The warning names only the error code, never the path, and the 64-byte cap keeps it short in the result summary.
-const jsonWarningOf = (error: unknown) => {
+// NOTE: The warning names only the error code, never the message or path, and the 32-character cap keeps it short in the result summary.
+const failureText = (what: string, error: unknown) => {
   const code = nodeErrorCode(error);
   const named = code !== undefined && /^[A-Z0-9_]{1,32}$/u.test(code);
 
-  return `diagnostics.json not written (${named ? code : "error"})`;
+  return `${what} (${named ? code : "error"})`;
 };
 
-/** Writes the report and its JSON from one render: removes the earlier JSON, writes the report, then writes the JSON. */
+/** Writes the report and its JSON from one render, which comes first so that a failed one loses nothing; the earlier JSON goes before the report changes, so it never describes another report. */
 export const writeDiagnosticsPair = (
   session: string,
   runs: readonly RunFacts[],
@@ -487,10 +487,9 @@ export const writeDiagnosticsPair = (
   const output = path.join(session, "diagnostics.md");
   const json = path.join(session, "diagnostics.json");
 
-  fs.rmSync(json, { force: true });
-
   const rendered = renderDiagnostics(runs, pricer);
 
+  fs.rmSync(json, { force: true });
   writeAtomic(output, rendered.text);
 
   try {
@@ -498,17 +497,21 @@ export const writeDiagnosticsPair = (
 
     return { path: output };
   } catch (error) {
-    return { path: output, jsonWarning: jsonWarningOf(error) };
+    return {
+      path: output,
+      warning: failureText("diagnostics.json not written", error),
+    };
   }
 };
 
+/** Renders the report as an extra of another command: a failure gives no path and a warning, never an error. */
 export const optionalDiagnostics = (
   session: string,
   fold: Fold,
   outcome: string,
   host?: HostRenderContext & { deps: Pick<CliDeps, "skillRoot"> },
   siblings: readonly RunRead[] = []
-): DiagnosticsWritten | undefined => {
+): Partial<DiagnosticsWritten> => {
   try {
     const own = readRun(
       session,
@@ -534,9 +537,8 @@ export const optionalDiagnostics = (
       }),
       host && loadPricing(host.deps.skillRoot)
     );
-  } catch {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the written and failed branches.
-    return undefined;
+  } catch (error) {
+    return { warning: failureText("diagnostics render failed", error) };
   }
 };
 
@@ -607,18 +609,18 @@ export const diagnosticsRender = async ({
     increments.runs
   );
 
-  if (written === undefined) {
+  if (written.path === undefined) {
     return {
       ok: false,
       exit: 4,
       reason: "diagnostics-failed",
-      summary: "diagnostics render failed; existing diagnostics.md unchanged",
+      summary: `${written.warning}; existing diagnostics.md unchanged`,
       value: { path: null },
     };
   }
 
   const warning = joinWarnings(
-    written.jsonWarning,
+    written.warning,
     retroWarning(session, deps.skillRoot),
     ...increments.warnings
   );

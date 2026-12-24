@@ -658,7 +658,7 @@ const publishReport = (
   const complete = outcome === "complete";
 
   const warning = joinWarnings(
-    written?.jsonWarning,
+    written?.warning,
     complete && diagnostics
       ? retroWarning(ctx.session, ctx.deps.skillRoot)
       : undefined

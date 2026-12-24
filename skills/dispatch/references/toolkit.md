@@ -321,7 +321,7 @@ Refusals: unreadable or unknown artifact, `lint-errors`.
 
 Arguments: <!-- GENERATED: action:diagnostics-render -->`diagnostics render --session <session>`<!-- END GENERATED: action:diagnostics-render -->. No positional arguments.
 Result: `diagnostics.md` in the session folder, for the whole session, as `report complete` renders it. A design session (no `increment` in its manifest, latest `bind` has a `design`) also covers each completed increment's session; an unreadable one adds a `warnings` entry and the render succeeds. Format: [diagnostics format](diagnostics-format.md).
-Refusals: positional arguments; `diagnostics-failed` (exit 4) leaves the earlier `diagnostics.md`; a failed removal of an earlier `diagnostics.json` leaves it, and a failed report write after removal leaves none. Treat it as a non-blocking note.
+Refusals: positional arguments; `diagnostics-failed` (exit 4) leaves the earlier `diagnostics.md`; the earlier `diagnostics.json` stays after a failed render or a failed removal, and is gone after a failed report write. Treat it as a non-blocking note.
 
 ## Ledger records
 

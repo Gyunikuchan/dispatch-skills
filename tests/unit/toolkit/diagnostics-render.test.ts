@@ -566,8 +566,8 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
               fold,
               "complete",
               withHost ? host : undefined
-            )
-          ).path,
+            ).path
+          ),
           "utf-8"
         );
 
@@ -652,7 +652,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       assert.equal(output.reason, "diagnostics-failed");
       assert.equal(
         output.summary,
-        "diagnostics render failed; existing diagnostics.md unchanged"
+        "diagnostics render failed (error); existing diagnostics.md unchanged"
       );
       assert.equal(
         // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
@@ -2218,6 +2218,30 @@ test("json write: an earlier diagnostics.json that cannot be removed fails the r
     );
     assert.equal(f.output().reason, "diagnostics-failed");
     assert.equal(fs.readFileSync(report, "utf-8"), "older report\n");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("json write: a failed render keeps the earlier report and JSON", () => {
+  const f = jsonWriteFixture();
+
+  try {
+    const report = path.join(f.session, "diagnostics.md");
+    const stored = '{"schemaVersion":5}\n';
+
+    fs.writeFileSync(report, "older report\n");
+    fs.writeFileSync(renderedJsonPath(f.session), stored);
+
+    assert.throws(
+      () =>
+        writeDiagnosticsPair(f.session, [
+          Object.assign(structuredClone(EMPTY_RUN), { retroState: "bad" }),
+        ]),
+      TypeError
+    );
+    assert.equal(fs.readFileSync(report, "utf-8"), "older report\n");
+    assert.equal(fs.readFileSync(renderedJsonPath(f.session), "utf-8"), stored);
   } finally {
     f.cleanup();
   }
