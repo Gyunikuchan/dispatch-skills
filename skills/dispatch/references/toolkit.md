@@ -183,7 +183,7 @@ Gates, in order, the first failing one refuses (`status show` routes from the sa
 8. `checks-required` for a `missing` `inspect` then `review` criterion: an `inspection:SC<n>` ruling (`inspect`), the user's `manual-complete` (`review`) last, since a fix or re-check moves the tree and stales them.
 9. `focus-required` (plan Risk `med` or `high` without a latest `focus` record of at least three bullets).
 
-A `focus-required` or earlier gate refuses before the call writes the caller branch (`status show --resume` routes `focus-required`). A rerun of a started write skips every gate after `integration-dirty`.
+A `focus-required` or earlier gate refuses before the call writes the caller branch (`status show --resume` routes `focus-required`). A rerun of a started write skips every gate after `review-confirmation-required`.
 
 Inspection carry. A `met` `inspection:SC<n>` ruling stays `inspected` across clean syncs only (no `resolved` path, no fix or repair commit) when every path the criterion or its `Review:` lines name is byte-identical; a directory covers its files, a task file counts only when named. Each `Review:` line needs an `artifact:`, `file:` or `path:` part naming only existing paths; a glob, glued text or failed Git read keeps `missing`.
 
