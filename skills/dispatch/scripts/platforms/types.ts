@@ -308,6 +308,8 @@ export interface PlatformSpec {
   presetsSession?: true;
   /** The CLI writes nothing until exit (single JSON envelope), so silence is not idleness; only the deadline applies. */
   silentUntilExit?: true;
+  /** A launch stopped before its exit proves no session, not even the one it resumed, so no wrap-up can continue it. */
+  stopHidesSession?: true;
   /** Checks and reserves what the launch needs before `deadline` (epoch ms). */
   prepare?: (req: LaunchRequest, deadline: number) => Promise<Prelaunch>;
   /** Resolves the effective request from the CLI's native config before launch, and adds what it ran to `steps`. */

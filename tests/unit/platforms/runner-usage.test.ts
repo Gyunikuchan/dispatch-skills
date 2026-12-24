@@ -12,7 +12,7 @@ import { copilot } from "../../../skills/dispatch/scripts/platforms/copilot.ts";
 import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import {
   IDLE_TIMEOUT_MS,
-  runDelegate,
+  launchDelegate,
 } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
@@ -29,6 +29,7 @@ import { defined } from "../../helpers/guards.ts";
 import { agyDb, opencodeDb } from "../../helpers/usage-db.ts";
 import type { OpencodeStore } from "../../helpers/usage-db.ts";
 import {
+  withSettings,
   flush,
   harness,
   makeNudgeSpec,
@@ -71,8 +72,8 @@ test("OpenCode invocation rows attribute measured or launch model, effort, and w
       return read;
     };
 
-    const pending = runDelegate(
-      opencode,
+    const pending = launchDelegate(
+      withSettings(opencode),
       { ...req, collectUsage: true, model: "launch/model", effort: "high" },
       "cli",
       h.ports
@@ -110,8 +111,11 @@ test("OpenCode invocation rows attribute measured or launch model, effort, and w
 const windows = async (firstMs: number, pauseMs: number, resumeMs = 0) => {
   const h = harness(posix);
 
-  const pending = runDelegate(
-    withReport(opencode, { session: () => "sess1", outcome: nudgeOutcome }),
+  const pending = launchDelegate(
+    withReport(withSettings(opencode), {
+      session: () => "sess1",
+      outcome: nudgeOutcome,
+    }),
     {
       ...req,
       collectUsage: true,
@@ -155,7 +159,7 @@ test("Claude resume records per-launch fallback usage alongside cumulative model
 
   const baseline = { known: true, counted: { input: 10, output: 5 } };
 
-  const pending = runDelegate(
+  const pending = launchDelegate(
     claude,
     { ...req, collectUsage: true, resume: "session", baseline },
     "cli",
@@ -191,7 +195,7 @@ test("resumed launch subtracts usage already recorded for its session", async ()
     models: { m: { input: 10, output: 5 } },
   };
 
-  const pending = runDelegate(
+  const pending = launchDelegate(
     claude,
     {
       ...req,
@@ -248,7 +252,7 @@ test("runner reports each attempt and each resume as it happens", async () => {
   const h = harness(posix);
   const events: unknown[] = [];
 
-  const run = runDelegate(
+  const run = launchDelegate(
     makeNudgeSpec("sess1"),
     {
       ...req,
@@ -286,7 +290,7 @@ test("runner reports each attempt and each resume as it happens", async () => {
 
   const rows: Invocation[] = [];
   await assert.rejects(
-    runDelegate(
+    launchDelegate(
       makeNudgeSpec("sess1"),
       {
         ...req,
@@ -312,7 +316,7 @@ test("the session baseline reaches the observer without diagnostics", async () =
     usage: () => ({ covers: "session", counters: { input: 9, output: 3 } }),
   });
 
-  const run = runDelegate(
+  const run = launchDelegate(
     spec,
     {
       ...req,
@@ -355,7 +359,7 @@ async function runAgyResumed(
     { usage: () => usages[Math.min((call += 1) - 1, usages.length - 1)] }
   );
 
-  const pending = runDelegate(
+  const pending = launchDelegate(
     spec,
     {
       ...req,
@@ -508,7 +512,7 @@ test("session window: complete session read records session provenance, bands, a
     return 1;
   };
 
-  const pending = runDelegate(
+  const pending = launchDelegate(
     claude,
     { ...req, collectUsage: true, model: "haiku" },
     "cli",
@@ -569,8 +573,8 @@ test("session window: incomplete read falls back to stdout with transcript unava
       }),
     ].join("\n");
 
-    const pending = runDelegate(
-      opencode,
+    const pending = launchDelegate(
+      withSettings(opencode),
       { ...req, collectUsage: true },
       "cli",
       h.ports
@@ -607,7 +611,7 @@ test("session window: incomplete read falls back to stdout with transcript unava
       modelUsage: { m: { inputTokens: 10, outputTokens: 2 } },
     });
 
-    const pending = runDelegate(
+    const pending = launchDelegate(
       claude,
       { ...req, collectUsage: false, onInvocation: () => {} },
       "cli",
@@ -655,7 +659,7 @@ const opencodeSessionFs = (store: OpencodeStore) =>
   memUsageFs({}, { readDb: opencodeDb("ses_oc_1", () => store) });
 
 const opencodeReporting = (input: number) =>
-  withReport(opencode, {
+  withReport(withSettings(opencode), {
     usage: () => ({ covers: "launch", counters: { input, output: 0 } }),
   });
 
@@ -708,8 +712,8 @@ test("OpenCode launch coverage and usage source name what the session and stdout
     const h = harness(posix);
     h.ports.readSession = storeOf(opencodeSessionFs(row.read));
 
-    const pending = runDelegate(
-      row.spec ?? opencode,
+    const pending = launchDelegate(
+      row.spec ?? withSettings(opencode),
       { ...req, collectUsage: true },
       "cli",
       h.ports
@@ -746,7 +750,7 @@ test("interrupted launch: a recovered window with an unrecorded step reports it,
     [[], "no usage", undefined],
   ] as const) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- each case runs on its own harness in order.
-    const { delivered } = await continueInterrupted(opencode, {
+    const { delivered } = await continueInterrupted(withSettings(opencode), {
       usageFs: {
         readDb: opencodeDb(INTERRUPTED_SESSION, () => ({
           atMs: RECOVERED_RECORD_MS,
@@ -781,7 +785,7 @@ test("usage baseline: Claude three-launch chain (session, result.usage, modelUsa
   const files: Record<string, string> = {};
   h.ports.readSession = storeOf(memUsageFs(files));
 
-  const pending = runDelegate(
+  const pending = launchDelegate(
     claude,
     { ...req, collectUsage: true },
     "cli",
@@ -851,7 +855,7 @@ test("usage baseline: unmeasured middle or first launch leaves later cumulative 
     const h = harness(posix);
     h.ports.readSession = storeOf(memUsageFs({}));
 
-    const pending = runDelegate(
+    const pending = launchDelegate(
       claude,
       { ...req, collectUsage: true },
       "cli",
@@ -914,7 +918,7 @@ test("usage baseline: unmeasured middle or first launch leaves later cumulative 
     const h = harness(posix);
     h.ports.readSession = storeOf(memUsageFs({}));
 
-    const pending = runDelegate(
+    const pending = launchDelegate(
       claude,
       { ...req, collectUsage: true },
       "cli",
@@ -974,7 +978,7 @@ test("Delegate response counts exclude resumed overlap at the launch boundary", 
     return (elapsed += 0.5);
   };
 
-  const pending = runDelegate(
+  const pending = launchDelegate(
     claude,
     { ...req, collectUsage: true },
     "cli",
@@ -1044,7 +1048,7 @@ test("Delegate response counts exclude resumed overlap at the launch boundary", 
     return e2;
   };
 
-  const p2 = runDelegate(
+  const p2 = launchDelegate(
     claude,
     {
       ...req,
@@ -1084,7 +1088,7 @@ test("session window: clock behind past 5 ms launches before deadline with incom
   let elapsed = 0;
   h.ports.clock.elapsed = () => (elapsed += 2);
 
-  const pending = runDelegate(
+  const pending = launchDelegate(
     claude,
     {
       ...req,
@@ -1122,7 +1126,7 @@ test("session window: a Claude launch stopped for wrap-up is measured through it
     })
   );
 
-  const pending = runDelegate(
+  const pending = launchDelegate(
     claude,
     { ...req, collectUsage: true, timeoutMs: 1_800_000 },
     "cli",
@@ -1159,7 +1163,7 @@ test("usage baseline: a fresh relaunch without effort counts its own session rep
       stdout.includes("FINAL") ? ofSession({ input: 9, output: 3 }) : undefined,
   });
 
-  const pending = runDelegate(
+  const pending = launchDelegate(
     spec,
     { ...req, collectUsage: true, effort: "high" },
     "cli",
@@ -1181,7 +1185,7 @@ test("Valid fallback survives an invalid transcript", async () => {
   const h = harness(posix);
   h.ports.readSession = () => ({ complete: false, invalidCounters: true });
 
-  const pending = runDelegate(
+  const pending = launchDelegate(
     claude,
     { ...req, collectUsage: true },
     "cli",
@@ -1238,7 +1242,7 @@ for (const fixture of [
     const h = harness(posix);
     h.ports.readSession = storeOf(memUsageFs());
 
-    const pending = runDelegate(
+    const pending = launchDelegate(
       claude,
       { ...req, collectUsage: true },
       "cli",
@@ -1279,7 +1283,7 @@ test("a valid launch-window response measures zero even on failure", async () =>
     })
   );
 
-  const pending = runDelegate(
+  const pending = launchDelegate(
     claude,
     { ...req, collectUsage: true },
     "cli",
@@ -1310,7 +1314,7 @@ test("an unchanged cumulative report retains its resume baseline without proving
   const h = harness(posix);
   const counted = { input: 9, output: 3 };
 
-  const pending = runDelegate(
+  const pending = launchDelegate(
     withReport(makeNudgeSpec("sess1"), { usage: () => ofSession(counted) }),
     {
       ...req,
@@ -1416,7 +1420,7 @@ const continueInterrupted = async (
     return read(seen);
   };
 
-  const pending = runDelegate(
+  const pending = launchDelegate(
     withReport(spec, { outcome: () => OK_OUTCOME }),
     {
       ...req,
@@ -1674,7 +1678,7 @@ test("interrupted launch: a stalled resume reports each launch start to the laun
   const h = harness(posix);
   const starts: { startMs: number; nudge?: true }[] = [];
 
-  const pending = runDelegate(
+  const pending = launchDelegate(
     claude,
     {
       ...req,
@@ -1791,7 +1795,7 @@ test("interrupted launch: without usage collection there is no launch observer c
     return { complete: false };
   };
 
-  const pending = runDelegate(
+  const pending = launchDelegate(
     claude,
     {
       ...req,
@@ -1995,21 +1999,24 @@ test("interrupted launch: an OpenCode recovered window and resume window each ho
     readDb: opencodeDb(INTERRUPTED_SESSION, () => ({ messages })),
   };
 
-  const { done, delivered } = await continueInterrupted(opencode, {
-    usageFs,
-    stdout: OPENCODE_STDOUT,
-    afterRecovered: () => {
-      messages.push({
-        sessionId: "ses_0",
-        depth: 0,
-        createdMs: RESUME_RECORD_MS,
-        model: "opencode-model",
-        effort: null,
-        input: 200,
-        output: 20,
-      });
-    },
-  });
+  const { done, delivered } = await continueInterrupted(
+    withSettings(opencode),
+    {
+      usageFs,
+      stdout: OPENCODE_STDOUT,
+      afterRecovered: () => {
+        messages.push({
+          sessionId: "ses_0",
+          depth: 0,
+          createdMs: RESUME_RECORD_MS,
+          model: "opencode-model",
+          effort: null,
+          input: 200,
+          output: 20,
+        });
+      },
+    }
+  );
 
   assert.equal(delivered[0]?.usage?.input, 100);
   assert.equal(delivered[0]?.usage?.provenance, "session");
@@ -2022,7 +2029,7 @@ test("Codex resumed stdout fallback records the delta of the cumulative thread t
   const h = harness(posix);
   h.ports.readSession = storeOf(memUsageFs({}));
 
-  const pending = runDelegate(
+  const pending = launchDelegate(
     withReport(codex, { outcome: () => OK_OUTCOME }),
     {
       ...req,
@@ -2080,7 +2087,7 @@ test("a cut launch takes its usage from the session, never from the cut output",
       usage: () => ofSession({ input: 900, output: 90 }),
     });
 
-    const pending = runDelegate(
+    const pending = launchDelegate(
       spec,
       { ...req, onInvocation: () => {}, ...fields },
       "cli",

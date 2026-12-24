@@ -247,6 +247,7 @@ export const agy: SpecOf<"agy"> = {
 
   // `--output-format json` prints one envelope at exit.
   silentUntilExit: true,
+  stopHidesSession: true,
   storeDir: (osEnv, mode) => agyProfileRoot(osEnv.home, profileOf(mode)),
   argv(req, mode) {
     const seconds = Math.max(1, Math.ceil(req.timeoutMs / 1000));

@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { launchDelegate } from "../../../skills/dispatch/scripts/platforms/launch.ts";
+import { normalizeAgyModelEffort } from "../../../skills/dispatch/scripts/lib/usage/agy.ts";
+import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
+import { copilot } from "../../../skills/dispatch/scripts/platforms/copilot.ts";
 import { failOutcome } from "../../../skills/dispatch/scripts/platforms/response.ts";
+import { launchDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   Invocation,
   PlatformSpec,
@@ -188,5 +191,32 @@ test("preflight steps go once to the first row that this call launches, never to
       rows.map((row) => row.lifecycleSteps?.map(({ step }) => step)),
       [...(openLaunch ? [undefined] : []), ["debug-config"], undefined]
     );
+  }
+});
+
+test("a run that never launched attributes its row as a launched one without usage", async () => {
+  for (const [spec, model, identity] of [
+    [copilot, "m", { model: null, effort: null, configuredEffort: "high" }],
+    [agy, "gemini-3-pro", normalizeAgyModelEffort("gemini-3-pro", "high")],
+  ] as const) {
+    const h = harness(posix);
+
+    // eslint-disable-next-line no-await-in-loop
+    const run = await launchDelegate(
+      spec,
+      { ...req, model, effort: "high" },
+      "cli",
+      { ...h.ports, binary: null }
+    );
+
+    assert.deepEqual(run.invocations, [
+      {
+        platform: spec.id,
+        ...identity,
+        mode: "cli",
+        launched: false,
+        outcome: "not-found",
+      },
+    ]);
   }
 });

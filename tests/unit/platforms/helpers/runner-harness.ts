@@ -69,6 +69,13 @@ export const withReport = (
   };
 };
 
+/** `spec` with the CLI's own settings already read, so a test drives only the launches. */
+export const withSettings = (spec: PlatformSpec): PlatformSpec => ({
+  ...spec,
+  resolveLaunch: async (_binary, request) =>
+    await Promise.resolve({ kind: "launch", request }),
+});
+
 export const posix: OsEnv = {
   os: "linux",
   arch: "x64",

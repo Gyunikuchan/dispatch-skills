@@ -14,7 +14,7 @@ import {
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import type { DocStore } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { CONTINUE_PROMPT } from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import { CONTINUE_PROMPT } from "../../../skills/dispatch/scripts/platforms/launch-prompt.ts";
 import { GUARDRAIL_HEADER } from "../../../skills/dispatch/scripts/platforms/sensitive-paths.ts";
 import type {
   Invocation,

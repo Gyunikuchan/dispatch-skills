@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { PLATFORMS } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
-import { runDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import { launchDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   ModeId,
@@ -342,7 +342,7 @@ test("delegates-sandbox-strict: sandbox on an unsupported host fails the slot wi
   ] as const) {
     const p = ports(osEnv);
     // eslint-disable-next-line no-await-in-loop
-    const run = await runDelegate(SPECS[id], delegate, "cli", p);
+    const run = await launchDelegate(SPECS[id], delegate, "cli", p);
     assert.equal(
       run.outcome.status === "fail" && run.outcome.cls,
       "sandbox-unsupported",
@@ -356,7 +356,7 @@ test("delegates-sandbox-strict: sandbox on an unsupported host fails the slot wi
     stderrTail: "Sandbox disabled: sandbox is not active on this host",
   });
 
-  const run = await runDelegate(SPECS.claude, delegate, "cli", inactive);
+  const run = await launchDelegate(SPECS.claude, delegate, "cli", inactive);
   assert.equal(
     run.outcome.status === "fail" && run.outcome.cls,
     "sandbox-unsupported"
@@ -369,7 +369,7 @@ test("delegates-sandbox-strict: sandbox on an unsupported host fails the slot wi
     stderrTail: "error: unexpected argument '--sandbox' found",
   });
 
-  const rejected = await runDelegate(SPECS.codex, delegate, "cli", codex);
+  const rejected = await launchDelegate(SPECS.codex, delegate, "cli", codex);
   assert.equal(
     rejected.outcome.status === "fail" && rejected.outcome.cls,
     "sandbox-unsupported"

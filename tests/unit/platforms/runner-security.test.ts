@@ -10,7 +10,7 @@ import {
   resolveComSpec,
   sanitizeEnv,
 } from "../../../skills/dispatch/scripts/platforms/process-policy.ts";
-import { runDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import { launchDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import {
   findSensitiveMatch,
   formatSafetyPrompt,
@@ -21,6 +21,7 @@ import type {
   ProcessResult,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import {
+  withSettings,
   flush,
   harness,
   memFs,
@@ -59,7 +60,7 @@ test("delegates-credential-stripping: the delegate env keeps the whitelist and d
     }
   );
   const h = harness(posix);
-  const run = runDelegate(claude, req, "cli", h.ports);
+  const run = launchDelegate(claude, req, "cli", h.ports);
   await flush();
   h.finish(ok());
   await run;
@@ -93,7 +94,7 @@ test("delegates-config-home: each platform's config home passes; a host-only usa
 
 test("delegates-sensitive-file-guardrail: launched prompts prepend the guardrail to the request", async () => {
   const h = harness(posix);
-  const run = runDelegate(claude, req, "cli", h.ports);
+  const run = launchDelegate(claude, req, "cli", h.ports);
   await flush();
   h.finish(ok());
   await run;
@@ -133,7 +134,7 @@ test("guarded order: guard, body, then the deadline", async () => {
 
   const h = harness(posix, { "/r/p.md": "BODY" });
 
-  const run = runDelegate(
+  const run = launchDelegate(
     claude,
     { ...req, sessionRoot: session },
     "cli",
@@ -387,7 +388,7 @@ test("a relocated checkout keeps session word patterns denied and the prompt nam
 
   assert.equal(sessionMatch(h.fs, file), "file");
 
-  const run = runDelegate(
+  const run = launchDelegate(
     claude,
     { ...req, sessionRoot: "/sessions/s1" },
     "cli",
@@ -416,7 +417,7 @@ test("an unresolved or unreadable checkout removes the session exemption", async
     h.fs.readdir = readdir;
     assert.equal(sessionMatch(h.fs, file), "file");
 
-    const run = runDelegate(
+    const run = launchDelegate(
       claude,
       { ...req, sessionRoot: "/sessions/s1" },
       "cli",
@@ -495,7 +496,7 @@ test("safety prompt states session exemption", async () => {
 
   const h = harness(posix);
 
-  const run = runDelegate(
+  const run = launchDelegate(
     claude,
     { ...req, sessionRoot: session },
     "cli",
@@ -518,7 +519,7 @@ test("oversize and Windows shim-unsafe prompts spill to the brief file", async (
   assert.equal(mustSpill("100%", windows, "C:/bin/claude.exe"), true);
   assert.equal(mustSpill("short", windows, "C:/bin/claude.exe"), false);
   const h = harness({ ...posix, argvLimit: 50 });
-  const run = runDelegate(claude, req, "cli", h.ports);
+  const run = launchDelegate(claude, req, "cli", h.ports);
   await flush();
   h.finish(ok());
   const done = await run;
@@ -531,7 +532,7 @@ test("oversize and Windows shim-unsafe prompts spill to the brief file", async (
 test("Windows Claude exe receives a one-line pointer to the complete prompt", async () => {
   const h = harness(windows, { "/r/p.md": "Review it\nReply exactly: hi" });
   h.ports.binary = "C:/bin/claude.exe";
-  const pending = runDelegate(claude, req, "cli", h.ports);
+  const pending = launchDelegate(claude, req, "cli", h.ports);
   await flush();
   h.finish(ok());
   const done = await pending;
@@ -552,7 +553,7 @@ const spilledLaunch = async (
   h: ReturnType<typeof harness>,
   request: DelegateRequest
 ) => {
-  const run = runDelegate(claude, request, "cli", h.ports);
+  const run = launchDelegate(claude, request, "cli", h.ports);
   await flush();
   h.finish(ok());
   const done = await run;
@@ -636,7 +637,7 @@ test("stable spill: failed writes to both paths throw the stableBriefPath error 
   };
 
   await assert.rejects(
-    runDelegate(
+    launchDelegate(
       claude,
       { ...req, stableBriefPath: STABLE_BRIEF },
       "cli",
@@ -656,7 +657,7 @@ test("stable spill: failed writes to both paths throw the stableBriefPath error 
 
 test("timeout on POSIX: SIGTERM to the group, SIGKILL after 1 s, partial output kept (fake clock)", async () => {
   const h = harness(posix);
-  const run = runDelegate(claude, req, "cli", h.ports);
+  const run = launchDelegate(claude, req, "cli", h.ports);
   await flush();
   h.clock.advance(5000);
   assert.deepEqual(h.signals, ["-50:SIGTERM"]);
@@ -675,7 +676,7 @@ test("timeout on POSIX: SIGTERM to the group, SIGKILL after 1 s, partial output 
 test("timeout on Windows kills the process tree with taskkill /T /F", async () => {
   assert.deepEqual(killArgv(50), ["taskkill", "/pid", "50", "/T", "/F"]);
   const h = harness(windows);
-  const run = runDelegate(claude, req, "cli", h.ports);
+  const run = launchDelegate(claude, req, "cli", h.ports);
   await flush();
   h.clock.advance(5000);
   assert.deepEqual(h.launches[1]?.argv, ["taskkill", "/pid", "50", "/T", "/F"]);
@@ -707,7 +708,12 @@ test("OpenCode Windows timeout waits for its owned taskkill process", async () =
 
   let settled = false;
 
-  const pending = runDelegate(opencode, req, "cli", h.ports).then((result) => {
+  const pending = launchDelegate(
+    withSettings(opencode),
+    req,
+    "cli",
+    h.ports
+  ).then((result) => {
     settled = true;
 
     return result;
@@ -764,7 +770,7 @@ test("parsed success retains process timeout and truncation failures", async () 
     ["truncated", "buffer"],
   ] as const) {
     const h = harness(posix);
-    const pending = runDelegate(claude, req, "cli", h.ports);
+    const pending = launchDelegate(claude, req, "cli", h.ports);
     // eslint-disable-next-line no-await-in-loop
     await flush();
     h.finish(ok({ [limit]: true }));
@@ -779,7 +785,7 @@ test("parsed success retains process timeout and truncation failures", async () 
   }
 
   const capped = harness(posix);
-  const second = runDelegate(claude, req, "cli", capped.ports);
+  const second = launchDelegate(claude, req, "cli", capped.ports);
   await flush();
   capped.finish(ok({ exit: 1, stdout: "x".repeat(100), truncated: true }));
   const out = await second;
@@ -816,7 +822,7 @@ test("runner waits for asynchronous lease release before returning", async () =>
     },
   };
 
-  const pending = runDelegate(spec, req, "cli", h.ports).then((value) => {
+  const pending = launchDelegate(spec, req, "cli", h.ports).then((value) => {
     settled = true;
 
     return value;
@@ -832,7 +838,7 @@ test("runner waits for asynchronous lease release before returning", async () =>
   assert.equal((await pending).outcome.status, "ok");
 });
 
-test("runDelegate records one invocation per launch attempt, including the effort retry", async () => {
+test("launchDelegate records one invocation per launch attempt, including the effort retry", async () => {
   const h = harness(posix);
 
   const spec = withReport(claude, {
@@ -848,7 +854,7 @@ test("runDelegate records one invocation per launch attempt, including the effor
         : claude.report(out.stdout).outcome(out, launch),
   });
 
-  const run = runDelegate(
+  const run = launchDelegate(
     spec,
     { ...req, model: "sonnet", effort: "high" },
     "cli",
@@ -897,7 +903,7 @@ test("runDelegate records one invocation per launch attempt, including the effor
     throw new Error("spawn EACCES");
   };
 
-  const error = await runDelegate(
+  const error = await launchDelegate(
     claude,
     { ...req, model: "sonnet" },
     "cli",

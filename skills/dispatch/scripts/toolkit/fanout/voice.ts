@@ -10,7 +10,7 @@ import { errorMessage } from "../../lib/fs-ext.ts";
 import { isPlatformId } from "../../lib/platform-registry.ts";
 import { validSessionId } from "../../lib/session.ts";
 import { SPECS } from "../../platforms/index.ts";
-import { CONTINUE_PROMPT } from "../../platforms/runner.ts";
+import { CONTINUE_PROMPT } from "../../platforms/launch-prompt.ts";
 import type { RunOutcome, ModeId, Invocation } from "../../platforms/types.ts";
 import { nextPosition } from "../../policy/cascade.ts";
 import { deadCliBreakerOpen } from "../../policy/quota.ts";

@@ -14,7 +14,7 @@ import { nodeProcess } from "../../skills/dispatch/scripts/platforms/node-proces
 import { readNativeOpencodeConfig } from "../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
 import { opencode } from "../../skills/dispatch/scripts/platforms/opencode.ts";
 import { nodeProbeSpawn } from "../../skills/dispatch/scripts/platforms/probe.ts";
-import { runDelegate } from "../../skills/dispatch/scripts/platforms/runner.ts";
+import { launchDelegate } from "../../skills/dispatch/scripts/platforms/runner.ts";
 import type { RunnerPorts } from "../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   DelegateRequest,
@@ -22,6 +22,7 @@ import type {
   RunnerFs,
 } from "../../skills/dispatch/scripts/platforms/types.ts";
 import { defined, listOf, narrow, text } from "../helpers/guards.ts";
+import { withSettings } from "../unit/platforms/helpers/runner-harness.ts";
 import { removeReleasedTree } from "./helpers/released-tree.ts";
 
 type Scenario =
@@ -473,8 +474,11 @@ test("OpenCode private runs settle a timeout, an output cap and an exit that lea
 
           const startedAt = Date.now();
 
-          const result = await runDelegate(
-            { ...opencode, outputCapBytes: scenario === "cap" ? 64 : 1024 },
+          const result = await launchDelegate(
+            withSettings({
+              ...opencode,
+              outputCapBytes: scenario === "cap" ? 64 : 1024,
+            }),
             fixture.request,
             "cli",
             ports
@@ -619,8 +623,8 @@ test("OpenCode closed-stdio descendants expose the accepted Windows limit and se
           const startedAt = Date.now();
 
           if (family === "run") {
-            const result = await runDelegate(
-              opencode,
+            const result = await launchDelegate(
+              withSettings(opencode),
               fixture.request,
               "cli",
               runnerPorts(fixture.binary, fixture.request.promptPath)
@@ -753,8 +757,8 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
             request = { ...request, collectLifecycle: true };
           }
 
-          const run = await runDelegate(
-            opencode,
+          const run = await launchDelegate(
+            withSettings(opencode),
             request,
             "cli",
             runnerPorts(

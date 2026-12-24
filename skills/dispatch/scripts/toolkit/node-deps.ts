@@ -14,14 +14,13 @@ import { nodeHostUsageFs } from "../lib/usage/index.ts";
 import { MAX_TOTAL_BYTES } from "../lib/usage/read.ts";
 import { createNodeDiscovery } from "../platforms/discovery.ts";
 import { SPECS } from "../platforms/index.ts";
-import { launchDelegate } from "../platforms/launch.ts";
 import {
   nodeClock,
   nodeProcess,
   nodeRunnerFs,
 } from "../platforms/node-process.ts";
 import { nodeProbeSpawn } from "../platforms/probe.ts";
-import { sandboxBlocked } from "../platforms/runner.ts";
+import { launchDelegate, sandboxBlocked } from "../platforms/runner.ts";
 import type { CliDeps } from "./handler.ts";
 import { present } from "./narrow.ts";
 
