@@ -22,7 +22,12 @@ import type {
   Milestone,
   PhaseMilestone,
 } from "../lib/usage/rows.ts";
-import { COUNTER_KEYS, addCounters, usageKey } from "../lib/usage/rows.ts";
+import {
+  COUNTER_KEYS,
+  addCounters,
+  readGap,
+  usageKey,
+} from "../lib/usage/rows.ts";
 import type { StoredCapture } from "./capture-store.ts";
 import { hostThreadOf } from "./diagnostics-capture.ts";
 import type { RoundWorkload } from "./domain/diagnostics-facts.ts";
@@ -616,7 +621,7 @@ export const readHosts = (
         ...(usage.facts.platform !== null && {
           hostPlatform: usage.facts.platform,
         }),
-        ...(Object.keys(usage.facts.notes?.host ?? {}).length === 0 &&
+        ...(readGap(usage.facts.notes, "host") === undefined &&
           mine.every((row) => row.turns !== undefined) && {
             hostTurns: mine.reduce((sum, row) => sum + (row.turns ?? 0), 0),
           }),

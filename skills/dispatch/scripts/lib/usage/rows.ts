@@ -21,6 +21,37 @@ export const HOST_NOTES = [
   "unverified candidates",
 ] as const;
 
+/** What a noted fault costs a read: `stopped` ends it, so later sessions are missing too; `partial` loses records; `unrecorded` loses only token counts, so the sums stay a lower bound. */
+type ReadGap = "unrecorded" | "partial" | "stopped";
+
+const NOTE_GAPS: Readonly<Record<HostNote, ReadGap>> = {
+  "subagents over size cap": "partial",
+  "read budget reached": "stopped",
+  "too many candidates": "partial",
+  "zstd unavailable": "partial",
+  "unparsed lines": "partial",
+  "unrecorded steps": "unrecorded",
+  "unreadable files": "partial",
+  "unverified candidates": "partial",
+};
+
+const GAP_ORDER: readonly ReadGap[] = ["stopped", "partial", "unrecorded"];
+
+/** The worst gap that the notes state for one role, or for the whole read; undefined when they state none. */
+export const readGap = (
+  notes: HostNotes | undefined,
+  role?: HostRole
+): ReadGap | undefined =>
+  GAP_ORDER.find((gap) =>
+    HOST_NOTES.some(
+      (name) =>
+        NOTE_GAPS[name] === gap &&
+        (role === undefined ? HOST_ROLES : [role]).some(
+          (of) => notes?.[of]?.[name] !== undefined
+        )
+    )
+  );
+
 export const HOST_UNAVAILABLE = [
   "no adapter",
   "no host id",

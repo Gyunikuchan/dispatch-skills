@@ -23,6 +23,7 @@ import {
   mergeEvidence,
   HOST_ROLES,
   MAX_RESPONSE_AGENTS,
+  readGap,
   splitUsageKey,
   STAGE_ORDER,
   tallyRow,
@@ -308,7 +309,7 @@ const foldHostResponses = (
     firstMilestone = Math.min(firstMilestone, stage.atMs);
   }
 
-  const hasHostNotes = Object.keys(result.notes?.host ?? {}).length > 0;
+  const hostGap = readGap(result.notes, "host");
   let agentsDropped = false;
 
   const groups = new Map<
@@ -342,7 +343,7 @@ const foldHostResponses = (
     const coverage =
       source.limited === true ||
       hasText(result.unavailable) ||
-      result.notes?.[role] !== undefined ||
+      readGap(result.notes, role) !== undefined ||
       agent === undefined
         ? "partial"
         : "complete";
@@ -375,7 +376,7 @@ const foldHostResponses = (
 
   const aggregates = [...groups.values()].map(
     ({ aggregate, members, tools }) => {
-      if (aggregate.coverage === "complete" && !hasHostNotes) {
+      if (aggregate.coverage === "complete" && hostGap === undefined) {
         Object.assign(aggregate, toolTotals(tools));
       }
 
@@ -394,10 +395,8 @@ const foldHostResponses = (
 
   for (const role of HOST_ROLES) {
     const incomplete =
-      result.notes?.[role] !== undefined ||
-      (role === "host"
-        ? hasText(result.unavailable)
-        : result.notes?.host?.["read budget reached"] !== undefined);
+      readGap(result.notes, role) !== undefined ||
+      (role === "host" ? hasText(result.unavailable) : hostGap === "stopped");
 
     if (incomplete && !aggregates.some((group) => group.role === role)) {
       aggregates.push({
@@ -449,7 +448,7 @@ const userTurnsOf = (
   if (
     !userMessages ||
     unavailable !== undefined ||
-    Object.keys(notes?.host ?? {}).length > 0
+    readGap(notes, "host") !== undefined
   ) {
     return {};
   }
@@ -600,10 +599,10 @@ export const foldHostUsage = (
     const { unavailable, notes } = res;
 
     const hostComplete =
-      unavailable === undefined && Object.keys(notes?.host ?? {}).length === 0;
+      unavailable === undefined && readGap(notes, "host") === undefined;
 
     const subagentComplete =
-      hostComplete && Object.keys(notes?.subagent ?? {}).length === 0;
+      hostComplete && readGap(notes, "subagent") === undefined;
 
     const subagentRows = res.rows.filter((r) => r.role === "subagent");
 

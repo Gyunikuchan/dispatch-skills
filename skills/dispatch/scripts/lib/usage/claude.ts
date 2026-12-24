@@ -26,7 +26,7 @@ import type {
   StoreQuery,
   StoreRead,
 } from "./rows.ts";
-import { addCounters } from "./rows.ts";
+import { addCounters, readGap } from "./rows.ts";
 
 // The launch prompt of a subagent is its first user record. Other records (queued-command attachments) can precede it; an assistant record means a fork, which has none.
 const launchPromptOf = (text: string): string | undefined => {
@@ -364,7 +364,7 @@ const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
     }
 
     for (const name of names) {
-      if (notes.subagent?.["read budget reached"] !== undefined) {
+      if (readGap(notes, "subagent") === "stopped") {
         break;
       }
 
@@ -381,7 +381,7 @@ const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
 
   read(found.file, "host", 0, query.sessionId);
 
-  if (notes.host?.["read budget reached"] === undefined) {
+  if (readGap(notes, "host") !== "stopped") {
     walkSubagents(
       path.join(path.dirname(found.file), query.sessionId, "subagents"),
       1

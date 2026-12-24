@@ -20,6 +20,7 @@ import {
   mergeEvidence,
   MAX_ACTUAL_MODELS,
   MAX_RESPONSE_AGENTS,
+  readGap,
   tallyRow,
   toolTally,
   toolTotals,
@@ -191,7 +192,7 @@ const responseCounts = (
     }
 
     if (
-      result.notes?.subagent &&
+      readGap(result.notes, "subagent") !== undefined &&
       !out.some((group) => group.role === "subagent")
     ) {
       out.push({ role: "subagent", basis: "unavailable", coverage: "unknown" });
@@ -258,17 +259,14 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
     return { complete: false };
   }
 
-  const noteKeys = Object.values(result.notes ?? {}).flatMap((roleNotes) =>
-    Object.keys(roleNotes ?? {})
-  );
-
-  const unrecorded = noteKeys.includes("unrecorded steps");
+  const gap = readGap(result.notes);
+  const unrecorded = gap === "unrecorded";
 
   const { calls: rows } = result;
 
   // Descendant-only rows can still supply usage when the root has no accepted records.
   const incomplete =
-    noteKeys.some((key) => key !== "unrecorded steps") ||
+    (gap !== undefined && !unrecorded) ||
     (hasText(result.unavailable) &&
       result.unavailable !== "no usage records") ||
     (rows.length === 0 && !unrecorded) ||
@@ -300,11 +298,11 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
     return { complete: false, invalidCounters: true, ...attributed };
   }
 
-  const gap: Pick<SessionRead, "unrecordedSteps"> =
+  const lowerBound: Pick<SessionRead, "unrecordedSteps"> =
     unrecorded && !incomplete ? { unrecordedSteps: true } : {};
 
-  if (gap.unrecordedSteps === true && rows.length === 0) {
-    return { complete: false, ...gap, ...attributed };
+  if (lowerBound.unrecordedSteps === true && rows.length === 0) {
+    return { complete: false, ...lowerBound, ...attributed };
   }
 
   const folded = foldRows(rows);
@@ -365,7 +363,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
 
   return {
     complete: !incomplete && !unrecorded,
-    ...gap,
+    ...lowerBound,
     ...attributed,
     usage: {
       ...folded.total,

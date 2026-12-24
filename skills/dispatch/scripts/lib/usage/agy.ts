@@ -26,6 +26,7 @@ import type {
   StoreQuery,
   StoreRead,
 } from "./rows.ts";
+import { readGap } from "./rows.ts";
 
 /** How many steps or rows past a mismatch the resync searches for the next aligned pair. */
 const MAX_LOOKAHEAD = 3;
@@ -472,7 +473,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
     0
   );
 
-  if (notes.host?.["read budget reached"] !== undefined) {
+  if (readGap(notes, "host") === "stopped") {
     return result;
   }
 
@@ -501,7 +502,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
   let depth = 1;
 
   while (currentQueue.length > 0) {
-    if (notes.subagent?.["read budget reached"] !== undefined) {
+    if (readGap(notes, "subagent") === "stopped") {
       break;
     }
 
@@ -539,7 +540,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
     const candidates: string[] = [];
 
     for (const childId of eligibleThisLevel) {
-      if (notes.subagent?.["read budget reached"] !== undefined) {
+      if (readGap(notes, "subagent") === "stopped") {
         break;
       }
 
@@ -552,7 +553,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
         depth
       );
 
-      if (notes.subagent?.["read budget reached"] !== undefined) {
+      if (readGap(notes, "subagent") === "stopped") {
         break;
       }
 
