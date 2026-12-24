@@ -24,11 +24,8 @@ import { loadPlan, ownedPaths, taskSection } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { abandonedRef, candidateRef } from "./refs.ts";
-import {
-  isRegistered,
-  registeredPaths,
-  restoreCheckout,
-} from "./session-checkout.ts";
+import { isRegistered, registeredPaths } from "./session-checkout.ts";
+import { restoreCheckout } from "./worktree-control.ts";
 import { effectiveTier, launches, writerBriefFile } from "./writer-state.ts";
 import type { Launch } from "./writer-state.ts";
 
@@ -151,7 +148,7 @@ const reopen = async (input: CreateInput, previous: Launch) => {
     );
   }
 
-  await restoreCheckout(ctx.deps, ctx.manifest.repositoryRoot, cwd, {
+  await restoreCheckout(ctx, cwd, {
     commit: previous.record.data.base.commit,
   });
 

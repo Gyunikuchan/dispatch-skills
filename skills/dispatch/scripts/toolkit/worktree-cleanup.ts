@@ -36,12 +36,13 @@ import { abandonedRef, candidateRef } from "./refs.ts";
 import { isRegistered, registeredPaths } from "./session-checkout.ts";
 import {
   cleanupFault,
-  hasPathEntry,
   probeWorktreeMove,
   recoverySibling,
   repairControlLink,
+  restoreStranded,
   strandedSibling,
   verifyRecovery,
+  worktreeBoundary,
 } from "./worktree-control.ts";
 import { writerLaunches } from "./writer-state.ts";
 import type { Launch } from "./writer-state.ts";
@@ -231,7 +232,7 @@ const cleanupView = async (
     session,
     safeSessionId: manifest.safeSessionId,
     root: manifest.repositoryRoot,
-    boundary: path.join(fs.realpathSync(session), SESSION_WORKTREES),
+    boundary: worktreeBoundary(session),
     fold,
     registered: await registeredPaths(deps, manifest.repositoryRoot),
     writers,
@@ -271,23 +272,6 @@ type Inspection =
   | { state: "absent" | "deregistered" }
   | { state: "registered"; head: string };
 
-/** Moves the worktree back from the sibling that an interrupted removal left. */
-const restoreStranded = async (
-  { deps, root, boundary, registered }: CleanupView,
-  cwd: string,
-  recovery: string
-) => {
-  if (hasPathEntry(cwd)) {
-    throw cleanupFault(
-      "WORKTREE_RECOVERY_PATH_CONFLICT",
-      "Both the worktree path and its cleanup recovery path exist"
-    );
-  }
-
-  await verifyRecovery(deps, root, boundary, registered, cwd, recovery);
-  fs.renameSync(recovery, cwd);
-};
-
 const inspect = async (
   view: CleanupView,
   relative: string
@@ -320,7 +304,10 @@ const inspect = async (
   }
 
   if (recovery !== undefined) {
-    await recoveryStep(recovery, restoreStranded(view, cwd, recovery));
+    await recoveryStep(
+      recovery,
+      restoreStranded(deps, root, boundary, registered, cwd, recovery)
+    );
   }
 
   if (!fs.existsSync(cwd)) {

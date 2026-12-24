@@ -7,6 +7,7 @@ import {
   gitOk,
   headBranch,
   headCommit,
+  headState,
   isAncestor,
   listWorktrees,
   refCommit,
@@ -26,7 +27,8 @@ import { requireBoundPlan } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { integrationBranch } from "./refs.ts";
-import { requireClean, restoreCheckout } from "./session-checkout.ts";
+import { requireClean } from "./session-checkout.ts";
+import { restoreCheckout } from "./worktree-control.ts";
 
 /** Refuses while a task pick other than that of `task` owns the integration worktree. */
 export const refuseIntegrationPending = (fold: Fold, task?: string) => {
@@ -89,7 +91,7 @@ export const ensureIntegration = async (
 
   if (record) {
     if (!fs.existsSync(cwd)) {
-      await restoreCheckout(deps, root, cwd, { branch });
+      await restoreCheckout(ctx, cwd, { branch });
     }
 
     return cwd;
@@ -156,8 +158,7 @@ export const checkoutLag = async (
   }
 
   const { base, dest } = record.data;
-  const branch = await headBranch(deps, root);
-  const head = await headCommit(deps, root);
+  const { branch, head } = await headState(deps, root);
 
   if (head === base && branch === dest.branch) {
     return null;

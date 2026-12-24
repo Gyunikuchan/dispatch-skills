@@ -8,9 +8,15 @@ import {
   toPosixPath,
   within,
 } from "../lib/fs-ext.ts";
-import { gitCommonDir, headCommit } from "./git.ts";
+import { SESSION_WORKTREES } from "../lib/session-paths.ts";
+import { git, gitCommonDir, gitOk, headCommit } from "./git.ts";
 import type { GitDeps } from "./git.ts";
-import { isRegistered } from "./session-checkout.ts";
+import type { HandlerContext } from "./handler.ts";
+import { isRegistered, registeredPaths } from "./session-checkout.ts";
+
+/** The real path of the session's worktree folder. */
+export const worktreeBoundary = (session: string) =>
+  path.join(fs.realpathSync(session), SESSION_WORKTREES);
 
 /** A cleanup failure with the `code` that its reply row shows, and the recovery path that holds the worktree now. */
 export const cleanupFault = (
@@ -196,6 +202,68 @@ export const verifyRecovery = async (
   }
 
   await headCommit(deps, recovery);
+};
+
+/** Moves the worktree back from the sibling that an interrupted removal left. */
+export const restoreStranded = async (
+  deps: GitDeps,
+  root: string,
+  boundary: string,
+  registered: readonly string[],
+  cwd: string,
+  recovery: string
+) => {
+  if (hasPathEntry(cwd)) {
+    throw cleanupFault(
+      "WORKTREE_RECOVERY_PATH_CONFLICT",
+      "Both the worktree path and its cleanup recovery path exist"
+    );
+  }
+
+  await verifyRecovery(deps, root, boundary, registered, cwd, recovery);
+  fs.renameSync(recovery, cwd);
+};
+
+/** Restores the session worktree whose directory `cwd` is gone: from its recovery sibling while Git still registers it, else by a new checkout of `target`. */
+export const restoreCheckout = async (
+  {
+    deps,
+    session,
+    manifest,
+  }: Pick<HandlerContext, "deps" | "session" | "manifest">,
+  cwd: string,
+  target: { branch: string } | { commit: string }
+) => {
+  const root = manifest.repositoryRoot;
+  const recovery = strandedSibling(cwd);
+
+  if (recovery !== undefined) {
+    const registered = await registeredPaths(deps, root);
+
+    if (isRegistered(registered, cwd)) {
+      await restoreStranded(
+        deps,
+        root,
+        worktreeBoundary(session),
+        registered,
+        cwd,
+        recovery
+      );
+
+      return;
+    }
+  }
+
+  // NOTE: `worktree prune` would also end the registration of another worktree's recovery sibling; a refusal means that Git registers nothing here.
+  await git(deps, root, ["worktree", "remove", "--force", cwd]);
+
+  await gitOk(deps, root, [
+    "worktree",
+    "add",
+    ...("branch" in target
+      ? [cwd, target.branch]
+      : ["--detach", cwd, target.commit]),
+  ]);
 };
 
 /** Moves the worktree to its recovery sibling and back: Windows refuses the move while a process holds a path in it. */

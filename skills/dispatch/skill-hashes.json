@@ -236,7 +236,7 @@
   "scripts/toolkit/inspection-sync.ts": "9fa9d2dac193ae59de7b23cc0caaf4876084bf1096bf62de339e4bc7775f94a9",
   "scripts/toolkit/integrate.ts": "0aa93172cf0b77f5f8bb4c5ee44d8a6b9d3ed0e52362e586219cd0d653888706",
   "scripts/toolkit/integration-state.ts": "7245f7deb938a85f21d56f3563a64211e3fe6d87d64fdfef22737cf74560f47d",
-  "scripts/toolkit/integration.ts": "f7664a59b400a28293679c0e7950a176c975594c6795589adbea4ab909d31f2f",
+  "scripts/toolkit/integration.ts": "81bb2eefe5670d565ecf952e412787a8a57fee34c863859eb0ab44787431d000",
   "scripts/toolkit/land.ts": "8c5b040f29ebc742790b7dedccb9bfcd37976e004ca6288d8bb1a8b2f5ad27ad",
   "scripts/toolkit/late-fix-paths.ts": "ceb874ba06760693b21b2643811a79cf6efc5522b0c3d1554fb5d6a0bb16d2af",
   "scripts/toolkit/ledger-append.ts": "0fbcc712cb1f74628ebd2c634024f6833892300dbdafc3855437420d825ff8d3",
@@ -272,7 +272,7 @@
   "scripts/toolkit/review-round.ts": "b1991ad878d673daaff456e0e90dd20a81769c53ef784e163a452349f433f12a",
   "scripts/toolkit/review-state.ts": "2ccc9418a94a3d136ef689cf0276de59468e8a5157db61503f3a0cc69fa15873",
   "scripts/toolkit/review.ts": "ef472c0736e69204062d4e38371effa7dd0060da19763002464a3742e431e857",
-  "scripts/toolkit/session-checkout.ts": "747a01ee20a1c9ef2cfcb373d92fbf8308c211e48fc05302e575fbb80a0567aa",
+  "scripts/toolkit/session-checkout.ts": "6c483c34e0e58b646c3c343ed8a281b51b1b47d9fec4942e8d9d81bf8ec985bf",
   "scripts/toolkit/session-commands.ts": "abe8b308348b711adc842a0a39a0199cd284ad955ff02b642ffedb6934fc4974",
   "scripts/toolkit/session-scope.ts": "7bd431887431959a7e0889c1fc6dad2c1317bc867cb0b3bf4102f007d337e6b4",
   "scripts/toolkit/status.ts": "dd125aafc7ad5d3ab7d7055be9663de3c7216e9829ae8626f3a7d1dd80ec9e5b",
@@ -282,8 +282,8 @@
   "scripts/toolkit/verification-record.ts": "02b22f62e158a6bdef2f5f1f7e128a84f511ddd473aec0dca2f67d5d4d03bc7b",
   "scripts/toolkit/verification-state.ts": "b3b488ba08dff24d86798efdd87bb19d32f2817f366ebe5bd2137e5365956b18",
   "scripts/toolkit/walkthrough.ts": "6fa4ff4c95c2d57bc338932fd172c101385a7cc5c01fbf64d440c125b63af86a",
-  "scripts/toolkit/worktree-cleanup.ts": "d42093730004efa97aa57fc0d88f84f9c532735d03df7e8097aa2815a0920568",
-  "scripts/toolkit/worktree-control.ts": "41d7b92fadb4f6aabea6d538ccd0e19505c6c9061c30e393ceaa316562855c7b",
+  "scripts/toolkit/worktree-cleanup.ts": "2569f9ec8ee412c68f305a35e30e6e686d34b7b47252e78290d65c863f65c12f",
+  "scripts/toolkit/worktree-control.ts": "c791bf1cfd7c13bef6e00cdf33dc73c6b93c87d7ae351a6e577d0ec10d493acf",
   "scripts/toolkit/writer-state.ts": "a127c505c90885e39d876c33bac921a69f355a09b44fc05e9e40218eefdac9e1",
-  "scripts/toolkit/writers.ts": "3b644ce11aabc869c46cd16ae601f4fc423dfdeb72b276afb45ee32aa3f45874"
+  "scripts/toolkit/writers.ts": "975e42b3aec7c46608531ca999ffc0b0fe3dd2893681ca497cd5fec02ca86934"
 }
