@@ -158,7 +158,7 @@ export const resolveRevision = async (
   return result.stdout.trim();
 };
 
-/** HEAD and a commit of the working tree on top of it, tracked changes and new files included and the session folder left out; the temporary index leaves the repository index untouched. */
+/** The session folder is left out; the temporary index leaves the repository index untouched. */
 export const worktreeSnapshot = async (
   deps: GitDeps,
   cwd: string,

@@ -39,11 +39,10 @@ import {
 
 export const NO_CHANGE = "No change since the reviewed round input";
 
-/** The next ordinal of the lite notes recorded for one round of a review; 1 means none yet. */
+/** 1 means none yet. */
 export const nextLiteOrdinal = (fold: Fold, review: string, round: number) =>
   nextNoteOrdinal(fold.records, liteNoteKeyPrefix(review, round));
 
-/** The spec and artifact text a round's brief reads; refuses with the reason a round cannot be briefed. */
 export const briefSources = (
   round: NonNullable<ReturnType<typeof latestArtifactRound>>,
   artifact: string
@@ -82,14 +81,14 @@ export interface OwedRoundResult {
   warning?: string;
 }
 
-/** An owed lite review of a review round; a code review also names the commits that no note covers, oldest first. */
+/** `commits` are the ones that no note covers, oldest first. */
 export type OwedLite =
   | (OwedRound & { kind: "code"; commits: string[] })
   | (OwedRound & { kind: "plan" | "design" });
 
 interface OwedLiteResult {
   owed?: OwedLite;
-  /** The absolute path of the plan or design that the owed review checks; absent for a code review. */
+  /** Absent for a code review. */
   artifact?: string;
   warning?: string;
 }
@@ -104,7 +103,7 @@ const reviewedByNextRound = (session: string, fold: Fold, review: string) => {
   }
 };
 
-/** Whether the newest lite note of a round clears its debt: it parses, names the `current` governed hash, and is either a reviewed note or a skipped note that the tool minted. Older notes and a legacy note clear nothing. */
+/** Only a reviewed note, or a skipped note that the tool minted, clears the debt; older and legacy notes clear nothing. */
 const liteNoteClears = (
   fold: Fold,
   review: string,
@@ -125,7 +124,7 @@ const liteNoteClears = (
   );
 };
 
-/** The round of a bound plan or design whose accepted fixes still lack a current lite note: the newest completed round only, since the brief and `--note` address no other. A batch that the next admitted round reviews comes back as `followup` instead. A round the brief cannot render is not owed and comes back as a warning. */
+/** Only the newest completed round counts, since the brief and `--note` address no other; a round the brief cannot render is not owed and comes back as a warning. */
 const owedArtifactRound = (
   session: string,
   fold: Fold,
@@ -185,7 +184,6 @@ export const owedLiteRound = (session: string, fold: Fold): OwedRoundResult => {
 
 // SECTION: code lite debt
 
-/** One recorded fix commit: its reason, and the review findings it names; a plain fix names none. */
 export const fixOf = ({
   data: { commit, reason, reviewFix },
 }: Extract<LedgerRecord<"integrate">, { data: { phase: "fix" } }>) => ({
@@ -216,7 +214,7 @@ const integrationReviewed = (session: string, fold: Fold) =>
     })
   );
 
-/** The `startSeq` of the integration review's reviewed round; 0 without one, or when a round file cannot be read. */
+/** 0 without a reviewed round, or when a round file cannot be read. */
 export const reviewedSeqOf = (session: string, fold: Fold) => {
   try {
     return integrationReviewed(session, fold)?.startSeq ?? 0;
@@ -226,7 +224,7 @@ export const reviewedSeqOf = (session: string, fold: Fold) => {
   }
 };
 
-/** Whether a round after `round` is a full round that has not finalized. It reviews the fixes on its rerun, and the coverage gate holds delivery until then. */
+/** A full round that has not finalized reviews the fixes on its rerun, and the coverage gate holds delivery until then. */
 const hasUnfinishedFullRound = (reviewDir: string, round: number) =>
   savedRounds(reviewDir).some(
     (saved) =>
@@ -238,7 +236,7 @@ const hasUnfinishedFullRound = (reviewDir: string, round: number) =>
       !saved.complete
   );
 
-/** The integration review's reviewed round, when a fix commit after it is named by no lite note and no unfinished round will review it. A round file that cannot be read owes nothing and comes back as a warning, so status keeps reporting. */
+/** A round file that cannot be read owes nothing and comes back as a warning, so status keeps reporting. */
 const owedCodeRound = (session: string, fold: Fold): OwedLiteResult => {
   if (integrationRecord(fold) === undefined || integrationClosed(fold)) {
     return {};
@@ -282,7 +280,6 @@ const owedCodeRound = (session: string, fold: Fold): OwedLiteResult => {
   }
 };
 
-/** The oldest owed lite review of a round: the integration review's code debt, else the bound plan or design round. Reads files only. */
 export const owedLite = (session: string, fold: Fold): OwedLiteResult => {
   const code = owedCodeRound(session, fold);
 

@@ -11,7 +11,6 @@ import type { Round } from "./review-state.ts";
 
 export interface BoundReview {
   kind: "plan" | "design";
-  /** The absolute path of the bound artifact. */
   artifact: string;
   review: string;
 }

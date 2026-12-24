@@ -59,7 +59,6 @@ const readOverrides = (values: HandlerContext["values"]) => {
   return overrides;
 };
 
-/** The reasoning table that staffs a fan-out, which cannot run without a valid config. */
 const reasoningOf = (file: ConfigFile) => {
   if (file.state !== "ok") {
     throw new Error(configProblems(file).join(" "));
@@ -89,11 +88,7 @@ const assertModelPinnable = (
   return only;
 };
 
-/**
- * The fan-out launch preamble of review and delegate: pins, overrides and the roster.
- * With `overridesShapeRoster` (delegate) every slot takes the overrides, so a `--model` roster must stay on one platform;
- * without it (review) the roster keeps its breadth and only slots on `modelPlatform` take the model.
- */
+/** With `overridesShapeRoster` (delegate) every slot takes the overrides, so a `--model` roster must stay on one platform; without it (review) only slots on `modelPlatform` take the model. */
 export const resolveLaunch = (
   {
     values,
@@ -144,7 +139,6 @@ export const resolveLaunch = (
   return { pins, overrides, modelPlatform, roster };
 };
 
-/** Refuse CLI fan-out before state writes when the host runs in a sandbox that blocks platform delegates. */
 export const assertHostNotSandboxed = (
   { host, deps }: Pick<HandlerContext, "host" | "deps">,
   { targets, reserves }: Roster,
@@ -218,7 +212,7 @@ const nativePendingNote = (
   return `${count} ${noun}; wait for every retained handle to finish or be reported, launch any slot without a handle, then rerun to consume; ${replyHint}`;
 };
 
-/** The reply of a call that hands native voices to the host; `before` and `after` surround the pending note in its summary. */
+/** `before` and `after` surround the pending note in its summary. */
 export const nativePendingReply = <T>(
   native: readonly NativeOutcome[],
   wave: ReturnType<typeof cliWaveState>,

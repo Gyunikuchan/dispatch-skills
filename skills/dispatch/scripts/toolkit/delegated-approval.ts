@@ -26,7 +26,7 @@ import { finishedPlanRound } from "./review-state.ts";
 const delegationRefusal = (why: string) =>
   new ToolError("invalid-record", `delegated approval refused: ${why}`);
 
-/** The canonical real directory of the session at a repository-relative path; undefined without a session database file inside the repository. The native form fixes the letter case that Windows leaves free, so two paths to one directory compare equal. */
+/** The native form fixes the letter case that Windows leaves free, so two paths to one directory compare equal. */
 const sessionAt = (root: string, relative: string) => {
   const file = repositoryFile(root, `${relative}/${SESSION_DB}`);
 
@@ -35,7 +35,7 @@ const sessionAt = (root: string, relative: string) => {
     : fs.realpathSync.native(path.dirname(file));
 };
 
-/** Why no settled plan review covers the plan, or undefined when one does: the last finished round that reaches the plan hash through recorded non-intent edits leaves no MUST finding open, and only a rejection that the review confirmed settles a MUST. */
+/** Why no settled plan review covers the plan, or undefined when one does; only a rejection that the review confirmed settles a MUST. */
 const planReviewGap = (
   session: string,
   fold: Fold,
@@ -81,7 +81,7 @@ const planReviewGap = (
     : `MUST finding ${open.id} of plan review round ${round.number} is not settled`;
 };
 
-/** Judges only an approval with `delegatedFrom`: refuses a delegated child plan approval unless the seeding design session holds the user's `allIncrements` approval with the same quote, the bound plan lints without errors, no escalation is open and a settled plan review covers the plan. */
+/** A delegated child plan approval needs the user's own `allIncrements` approval with the same quote, a clean plan, no open escalation and a settled plan review. */
 export const checkDelegatedApproval = (
   session: string,
   root: string,

@@ -26,7 +26,6 @@ export interface BlockedAttempt {
   reasonHash: string;
 }
 
-/** A CLI model that failed in a slot's cascade. */
 export interface VoiceFailure {
   platform: string;
   model: string | null;
@@ -43,7 +42,7 @@ export type Validation =
       blocked?: { reason: string; reasonHash: string };
     };
 
-/** Why a voice gave no answer; `reason` is the text shown to the host. */
+/** `reason` is the text shown to the host. */
 export interface VoiceEnd {
   cls: FailureClass;
   reason: string;
@@ -83,7 +82,7 @@ export type NativeOutcome = Extract<SlotOutcome, { state: "native" }>;
 
 export type FailedOutcome = Extract<SlotOutcome, { state: "failed" }>;
 
-/** The model a voice tries first; null leaves the choice to the platform. */
+/** Null leaves the choice to the platform. */
 export const firstModelOf = ({
   model,
 }: {
@@ -149,7 +148,6 @@ export interface ReviewLaunch {
 
 export interface FanOutInput {
   dir: string;
-  /** The targets, then the reserve. */
   slots: readonly RosterSlot[];
   prompt: string | ((slot: RosterSlot) => string);
   validate: (text: string, logicalSlot: string) => Validation;
@@ -180,7 +178,6 @@ export const nativePromptName = (slot: string) => `${slot}.native.md`;
 
 export const attemptsFile = (dir: string) => path.join(dir, "attempts.json");
 
-/** One failed attempt of a review slot; coverage counts them. */
 interface FailedAttempt {
   slot: string;
   seq: number;
@@ -198,7 +195,7 @@ export const isFailedAttempts = (value: unknown): value is FailedAttempt[] =>
       typeof item["wholeTarget"] === "boolean"
   );
 
-/** Appends one failed attempt. It precedes the failed slot file, because coverage reads a failed slot without an entry as unreadable. */
+/** Precedes the failed slot file, because coverage reads a failed slot without an entry as unreadable. */
 export const appendFailedAttempt = (dir: string, attempt: FailedAttempt) => {
   const file = attemptsFile(dir);
 
@@ -213,7 +210,6 @@ const ATTEMPT_ID = new RegExp(
   "u"
 );
 
-/** A native attempt ID `<physical slot>#<nonce>`. */
 export const attemptId = (slot: string, nonce: string) => `${slot}#${nonce}`;
 
 export const attemptSlot = (attempt: string) => attempt.split("#")[0] ?? "";
@@ -228,7 +224,7 @@ export const parseAttemptId = (value: unknown) => {
     : undefined;
 };
 
-/** One generation's fan-out state; a torn, null or non-object file is unreadable, and any read error other than ENOENT is rethrown. */
+/** A torn, null or non-object file is unreadable; any read error other than ENOENT is rethrown. */
 export const readFanoutState = (
   dir: string
 ):

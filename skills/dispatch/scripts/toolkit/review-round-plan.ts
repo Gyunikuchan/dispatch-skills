@@ -44,14 +44,12 @@ import {
 } from "./review-state.ts";
 import type { Round, RoundMode } from "./review-state.ts";
 
-/** The round that a call runs, with the notices that planning it raised. */
 interface RoundPlan {
   round: Round;
   warnings: string[];
   lintWarnings: string[];
 }
 
-/** Who reviews a new generation, before confirmation requests add their source slots. */
 interface Staffing {
   targets: readonly RosterSlot[];
   mode: Exclude<RoundMode, "confirmation">;
@@ -78,7 +76,6 @@ const savedSlot = (view: RoundView, round: Round | null, name: string) =>
 const latestSubstantive = ({ earlier }: RoundView) =>
   earlier.findLast(({ metadata }) => metadata.mode !== "confirmation");
 
-// The corrected severities of the findings whose latest ruling accepts them.
 const acceptedSeverities = (
   view: RoundView,
   value: ConfirmationRound | undefined
@@ -390,7 +387,7 @@ const noReviewer = ({ cap, roster, level }: ReviewRoundEnv) =>
       )}`
     : `Review at ${level} has no reviewers; raise the level to continue`;
 
-/** The round of the generation after `saved` with its warnings, or the refusal of an unstaffed one; writes nothing. */
+/** Refuses an unstaffed round; writes nothing. */
 // oxlint-disable-next-line eslint/complexity -- the plan branches per confirmation state, spare, overrides and optional field.
 const planGeneration = async (
   view: RoundView,
@@ -627,7 +624,6 @@ export const refuseIfMoved = async (
   return current;
 };
 
-/** Starts generation 1, supersedes a moved round or keeps the saved one. */
 export const chooseRound = async (
   view: RoundView,
   saved: Round | null,

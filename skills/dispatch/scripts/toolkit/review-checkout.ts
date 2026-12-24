@@ -49,11 +49,9 @@ interface StoredEntry {
   fingerprint: string;
 }
 
-/** What one round compares: its folder, and the checkouts that its reviewers could edit. */
 export interface CheckoutCheck {
   deps: GitDeps;
   session: string;
-  /** The round folder. */
   dir: string;
   dirs: readonly string[];
 }

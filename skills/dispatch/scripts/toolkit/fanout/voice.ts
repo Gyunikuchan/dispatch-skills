@@ -128,7 +128,6 @@ export const cliVoice = (
       );
     };
 
-    // The voice ends before any of its models launches.
     const unlaunched = (
       cls: FailureClass,
       reason: string,
@@ -266,7 +265,6 @@ export const cliVoice = (
       allDead = undefined;
     }
 
-    /** What the next launch says instead of the whole prompt: a request for the report, or a nudge to continue. */
     const nextNudge = () => {
       if (session.pending === "report") {
         return fs.readFileSync(reportPromptPath, "utf-8");

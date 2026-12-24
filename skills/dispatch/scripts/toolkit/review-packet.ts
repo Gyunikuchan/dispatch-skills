@@ -168,7 +168,6 @@ const renderPacket = (
 
 type PacketSource =
   | {
-      /** The checkout that captured `base..head`. */
       cwd: string;
       base: string;
       head: string;
@@ -308,7 +307,7 @@ const textPacket = (
   );
 };
 
-/** The changed files and whole hunks a review prompt carries, or "": a failed build never refuses the round. Git excludes every sensitive path from each call that prints content or counts, so only their number appears. */
+/** Git excludes every sensitive path from each call that prints content or counts, so only their number appears. */
 export const diffPacket = async ({
   deps,
   root,

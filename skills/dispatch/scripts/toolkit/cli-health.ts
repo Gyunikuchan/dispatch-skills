@@ -80,7 +80,7 @@ export const cliHealth = (store: QuotaStore) => {
       );
     },
 
-    /** The slot's failed rounds since its latest reset, newest first. */
+    /** Newest first. */
     deadCliFailures: (key: DeadCliKey) =>
       deadCliFailures(failOpen(() => store.deadClis(key), [])),
 

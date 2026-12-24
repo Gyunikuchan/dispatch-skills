@@ -100,7 +100,6 @@ const reviewerArtifactFor = (
 
 // SECTION: Fan-out
 
-/** Launches or resumes the reviewers; a native descriptor returns the pending result, and a moved target or ruling supersedes and refuses. */
 // oxlint-disable-next-line eslint/complexity -- fan-out branches per prompt kind, reply validation, target move and native pending.
 const fanOutRound = async (
   view: RoundView,

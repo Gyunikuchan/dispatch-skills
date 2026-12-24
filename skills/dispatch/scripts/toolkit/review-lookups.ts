@@ -44,7 +44,7 @@ export const plannedNewPaths = (source: string) => {
   );
 };
 
-/** Sorts each citation the diff adds into kept, unresolved or withheld; `unrenderable` names the listed paths to keep out of any search. A missing path in `planned` is a file the plan will create, so it is none of these. */
+/** `unrenderable` names the listed paths to keep out of any search; a missing path in `planned` is a file the plan will create, so it is in no list. */
 export const resolveCitations = ({
   root,
   diff,
@@ -171,7 +171,7 @@ export const resolveCitations = ({
   return { kept: [...kept], unresolved, withheld, unrenderable };
 };
 
-/** Flagged listed paths drop out of a search: the sessions root, then each sensitive or unrenderable listed path (glob-rendered when unsafe); an unsafe sensitive one is also withheld. Scans afresh on every call, so no result outlives its diff. */
+/** The paths to keep out of a search; it scans afresh on every call, so no result outlives its diff. */
 export const sensitiveScan = (
   root: string,
   listing: readonly string[],
@@ -206,7 +206,7 @@ export const sensitiveScan = (
 const cappedItems = (items: readonly string[]) =>
   capped(items.map((item) => clipBytes(safeText(item), 400)));
 
-/** Round-2+ lookups: the citations the governed-text diff adds with their check, and the fix choices accepted since the last review. They never narrow a review, so a failed build yields no lines. */
+/** Lookups never narrow a review, so a failed build yields no lines. */
 export const reviewerLookups = async ({
   deps,
   root,
@@ -224,7 +224,6 @@ export const reviewerLookups = async ({
   patch: string | undefined;
   fold: Fold;
   review: string;
-  /** The findings accepted since the last review. */
   findings: readonly object[];
   /** The paths that the reviewed plan creates, which a citation may name before they exist. */
   planned?: ReadonlySet<string>;

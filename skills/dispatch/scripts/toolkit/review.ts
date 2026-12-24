@@ -47,7 +47,7 @@ import {
 
 // SECTION: fix-review-lite note
 
-/** Appends the settled batch note when it belongs to this review and its latest completed round; the append dedupes an exact retry. */
+/** The append dedupes an exact retry. */
 const appendNote = async (
   ctx: HandlerContext,
   review: string,
@@ -133,7 +133,6 @@ export const requestedReviewKind = (
   return typeof kind === "string" ? kind : defaultReviewKind(args[0] ?? "");
 };
 
-/** Whether `id` names a task of the bound plan. */
 const isBoundTask = ({ manifest }: HandlerContext, fold: Fold, id: string) => {
   if (!binding(fold)) {
     return false;
