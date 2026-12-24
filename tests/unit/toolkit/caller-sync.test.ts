@@ -193,7 +193,7 @@ test("deliver refuses caller-moved without a write when the caller is on another
 
         s.script(caller);
 
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each case observes one output line
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the cases share one session
         const refused = await s.deliver();
 
         assert.equal(refused.exit, 4, label);
@@ -282,7 +282,7 @@ test("deliver refuses a Git older than 2.38 or without a version number before a
         { holds: false, version: { stdout, exit } }
       );
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case observes one output line
+      // oxlint-disable-next-line eslint/no-await-in-loop -- the cases share one session
       const refused = await s.deliver();
 
       assert.equal(refused.output.reason, reason, stdout);

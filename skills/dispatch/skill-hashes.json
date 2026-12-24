@@ -169,7 +169,7 @@
   "scripts/toolkit/domain/diagnostics-heuristics.ts": "48e07251b0c689a982a27213e446e1706dc3e120c257029832be5418dab0a35b",
   "scripts/toolkit/domain/diagnostics-json.ts": "ad634885fc502b7e1d29132816f53e6fd5810cfb0ac8ed40e32332e81fad932e",
   "scripts/toolkit/domain/diagnostics-model.ts": "da2b40c18c0bf7ef9a78a24fe561c66e3e05ab6a530753fa13ed217a856f9c62",
-  "scripts/toolkit/domain/diagnostics-render.ts": "42d7494120ecf914788de2ca5caece189da79ce2a61142cd1a9d396b351523dd",
+  "scripts/toolkit/domain/diagnostics-render.ts": "6365403881e95554836249fba31af5cec0def670363c974043f177b5b6a0baf7",
   "scripts/toolkit/domain/diagnostics-types.ts": "53af2ae5ba935b9b7a2d623e1bea1667729fd65c6d396090043beae3c8f05f59",
   "scripts/toolkit/domain/diagnostics-usage.ts": "6721508578eaf7bd569f1e088efb8b06f274a1adb27daad953e88e8181c0273b",
   "scripts/toolkit/domain/document-lint.ts": "4a4df13b0216371c273730295dca78e35c4d0035c9c2821f6a2653d753aab570",

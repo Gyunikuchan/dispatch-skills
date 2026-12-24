@@ -172,7 +172,7 @@ describe("toolkit CLI contract", () => {
       ] as const) {
         const argv = value === undefined ? [option] : [option, value];
 
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the cases share one session
         const { exit, output } = await callTool(f, [...action, ...argv]);
         const { reason, summary } = output;
 
@@ -600,7 +600,7 @@ describe("toolkit CLI contract", () => {
           /from --json is not valid JSON: .+/u,
         ],
       ] as const) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the cases share one session
         const { output } = await expectCall(
           f,
           1,
@@ -1420,7 +1420,7 @@ describe("stepped outcomes", () => {
         ["note", "invalid-input", "ledger append"],
         ["review", "level-pending", "review run"],
       ] as const) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the cases share one session
         const { exit, output: out } = await handled(
           f,
           ["worktree", "land", "T1"],
@@ -1608,7 +1608,7 @@ describe("stepped outcomes", () => {
         ["clipped", undefined, long, undefined],
         ["clipped stepped", "review", long, undefined],
       ] as const) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the cases share one session
         const { exit, output: out } = await handled(
           f,
           ["worktree", "land", "T1"],
@@ -1762,7 +1762,7 @@ describe("bookkeeping flags", () => {
       ];
 
       for (const [label, args, payload] of cases) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the cases share one session
         const { exit, output: out } = await reviewWithNote(f, args, payload);
 
         assert.equal(exit, 1, label);

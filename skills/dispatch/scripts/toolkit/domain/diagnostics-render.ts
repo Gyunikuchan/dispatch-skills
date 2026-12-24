@@ -1240,7 +1240,6 @@ const findingDetailLines = (
 };
 
 /** Compaction drops the Appendix, then lower-ranked findings, then folds Tier-2 details before Tier-1 yield. */
-// oxlint-disable-next-line eslint/complexity -- report assembly branches per host/provenance presence and compaction tier.
 export const renderDiagnostics = (
   input: readonly RunFacts[],
   pricer?: Pricer,

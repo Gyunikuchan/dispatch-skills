@@ -313,7 +313,7 @@ test("a review cache reuses reads until the ledger moves or a round file is writ
 
 test("review rounds see a ruling appended during fan-out and a hook write through the cached ledger", async () => {
   for (const point of ["fanout:after-slot", "review:after-pending"]) {
-    // oxlint-disable-next-line eslint/no-shadow, eslint/no-await-in-loop -- local fixture binding intentionally mirrors shared name; sequential awaits build and observe fixture state
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     const f = await fixture();
 
     try {
