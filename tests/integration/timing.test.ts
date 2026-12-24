@@ -7,10 +7,7 @@ import { isTestSource, OVERLAY_ROOT, scanOverlay } from "./scan.ts";
 import type { FileTable } from "./scan.ts";
 
 /** Justified exceptions as `<overlay path>: <reason>`; raising it is an explicit, reviewed edit. */
-const ALLOW_TIMING: readonly string[] = [
-  "tests/unit/toolkit/domain/report.test.ts: adversarial parser bounds need a measured elapsed time.",
-  "tests/unit/toolkit/helpers/check-fixture.ts: the rendezvous timeout only ends a deadlock when concurrent waves run serially; a passing run never waits on it.",
-];
+const ALLOW_TIMING: readonly string[] = [];
 
 // NOTE: tokens are assembled so this guard's own source never matches them.
 /* eslint-disable no-useless-concat -- tokens are split deliberately so literal scans cannot find timer API names. */

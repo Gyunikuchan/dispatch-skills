@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
@@ -234,50 +233,3 @@ export const rowsOf = <K extends Kind>(
   r: Pick<CheckRepo, "session">,
   kind: K
 ) => foldedRows(foldLedger(r.session), kind);
-
-/**
- * Commands that wait for each other: `wait(me, other)` names a command that marks `me` and then holds until `other`
- * is marked, so only commands that run at the same time finish; a sequential run reaches the timeout and exits 3.
- * `attach` installs them in a repository.
- */
-export const rendezvous = (timeout = 500) => {
-  const marks = new Map<string, PromiseWithResolvers<undefined>>();
-  const commands = new Map<string, ShellScript>();
-
-  const mark = (name: string) => {
-    const found = marks.get(name) ?? Promise.withResolvers<undefined>();
-    marks.set(name, found);
-
-    return found;
-  };
-
-  return {
-    wait: (me: string, other: string) => {
-      const command = `rendezvous ${me} ${other}`;
-
-      commands.set(command, async () => {
-        mark(me).resolve(undefined);
-
-        const abort = new AbortController();
-
-        const outcome = await Promise.race([
-          mark(other).promise,
-          sleep(timeout, "timeout" as const, {
-            signal: abort.signal,
-          }).catch(() => "aborted" as const),
-        ]);
-
-        abort.abort();
-
-        return outcome === "timeout" ? { exit: 3 } : {};
-      });
-
-      return command;
-    },
-    attach: (r: Pick<CheckRepo, "script">) => {
-      for (const [command, body] of commands) {
-        r.script(command, body);
-      }
-    },
-  };
-};
