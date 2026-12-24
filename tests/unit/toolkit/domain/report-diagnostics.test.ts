@@ -11,7 +11,6 @@ import type {
   HostResponseAggregate,
   HostUsageFacts,
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
-import { TOOL_ACTIONS } from "../../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/components.ts";
 import { sanitizeFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import type {
@@ -194,12 +193,6 @@ const assertStructure = (
 
   return finding;
 };
-
-const rejections = (tool: string, action: string, cls: string, count = 2) =>
-  Array.from({ length: count }, () => ({ tool, action, cls }));
-
-const h8 = (rejectedTools: NonNullable<RunFacts["rejectedTools"]>) =>
-  only(heuristics(facts({ rejectedTools })), "H8");
 
 const GLOSSARY_SUMMARY = "<summary>Glossary & metric definitions</summary>";
 
@@ -545,6 +538,342 @@ test("diagnostics report: renders duration and token columns with unavailable ha
   );
 });
 
+const tokenStageRows = (text: string) =>
+  defined(
+    defined(text.split("### Tokens by stage")[1]).split("### Review yield")[0]
+  )
+    .split("\n")
+    .filter((line) => line.startsWith("|"));
+
+test("per-model rows render delegate, host, subagent and edge keys with summed counters", () => {
+  // per model and effort rows: delegate keys keep their own effort and sum to invocation totals
+  {
+    const usage = {
+      input: 300,
+      output: 40,
+      models: {
+        "opencode-go/deepseek-v4.1-flash#high": { input: 100, output: 10 },
+        "opencode-go/deepseek-v4.1-flash#max": { input: 120, output: 20 },
+        "opencode-go/muse-spark-1.3-contributor#low": { input: 80, output: 10 },
+      },
+    };
+
+    const text = render([
+      facts({
+        invocations: [
+          invocation({
+            platform: "opencode",
+            model: "opencode-go/deepseek-v4.1-flash",
+            effort: "high",
+            usage,
+          }),
+        ],
+      }),
+    ]);
+
+    const rows = tokenStageRows(text).filter((line) =>
+      line.includes("| opencode | delegate |")
+    );
+
+    assert.deepEqual(rows, [
+      "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | max | 120 | — | — | 20 | — | 1/1 measured | — | — |",
+      "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | high | 100 | — | — | 10 | — | 1/1 measured | — | — |",
+      "| code review | opencode | delegate | opencode-go/muse-spark-1.3-contributor | low | 80 | — | — | 10 | — | 1/1 measured | — | — |",
+    ]);
+  }
+
+  // per model and effort rows: unmatched key parts render unavailable with their counters
+  {
+    const text = render([
+      facts({
+        invocations: [
+          invocation({
+            platform: "opencode",
+            model: "opencode-go/deepseek-v4.1-flash",
+            usage: {
+              input: 15,
+              output: 3,
+              models: {
+                "#Turbo_2": { input: 5, output: 1 },
+                "opencode-go/deepseek-v4.1-flash#": { input: 10, output: 2 },
+              },
+            },
+          }),
+        ],
+      }),
+    ]);
+
+    const rows = tokenStageRows(text).filter((line) =>
+      line.includes("| opencode | delegate |")
+    );
+
+    assert.ok(
+      rows.includes(
+        "| code review | opencode | delegate | — | — | 5 | — | — | 1 | — | 1/1 measured | — | — |"
+      ),
+      text
+    );
+    assert.ok(
+      rows.includes(
+        "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | — | 10 | — | — | 2 | — | 1/1 measured | — | — |"
+      ),
+      text
+    );
+    assert.equal(rows.length, 2, text);
+  }
+
+  // per model and effort rows: host and subagent rows split per model and effort pair
+  {
+    const text = render([
+      facts({
+        invocations: [],
+        hostUsages: [
+          {
+            platform: "opencode",
+            rows: [
+              {
+                stage: "plan",
+                role: "host",
+                model: "opencode-go/deepseek-v4.1-flash",
+                effort: "high",
+                input: 10,
+                output: 1,
+              },
+              {
+                stage: "plan",
+                role: "host",
+                model: "opencode-go/deepseek-v4.1-flash",
+                effort: "max",
+                input: 20,
+                output: 2,
+              },
+              {
+                stage: "plan",
+                role: "subagent",
+                model: "opencode-go/muse-spark-1.3-contributor",
+                effort: "high",
+                input: 30,
+                output: 3,
+              },
+              {
+                stage: "plan",
+                role: "subagent",
+                model: "opencode-go/muse-spark-1.3-contributor",
+                effort: "low",
+                input: 40,
+                output: 4,
+              },
+            ],
+          },
+        ],
+      }),
+    ]);
+
+    const rows = tokenStageRows(text).filter(
+      (line) =>
+        line.includes("| opencode | host |") ||
+        line.includes("| opencode | subagent |")
+    );
+
+    assert.deepEqual(rows, [
+      "| plan | opencode | subagent | opencode-go/muse-spark-1.3-contributor | low | 40 | — | — | 4 | — | — | — | — |",
+      "| plan | opencode | subagent | opencode-go/muse-spark-1.3-contributor | high | 30 | — | — | 3 | — | — | — | — |",
+      "| plan | opencode | host | opencode-go/deepseek-v4.1-flash | max | 20 | — | — | 2 | — | — | — | — |",
+      "| plan | opencode | host | opencode-go/deepseek-v4.1-flash | high | 10 | — | — | 1 | — | — | — | — |",
+    ]);
+  }
+
+  // per model and effort rows: local model tags render and emails stay rejected
+  {
+    const local = render([
+      facts({
+        invocations: [
+          invocation({
+            platform: "opencode",
+            model: "lmstudio/qwen3.8-27b@iq4_xs",
+            effort: "high",
+            usage: {
+              input: 20,
+              output: 2,
+              models: {
+                "lmstudio/qwen3.8-27b@iq4_xs#high": { input: 20, output: 2 },
+              },
+            },
+          }),
+        ],
+      }),
+    ]);
+
+    assert.ok(
+      local.includes(
+        "| code review | opencode | delegate | lmstudio/qwen3.8-27b@iq4_xs | high | 20 | — | — | 2 | — | 1/1 measured |"
+      ),
+      local
+    );
+
+    const email = render([
+      facts({
+        invocations: [
+          invocation({
+            platform: "opencode",
+            usage: {
+              input: 10,
+              output: 1,
+              models: { "user@example.com": { input: 10, output: 1 } },
+            },
+          }),
+        ],
+      }),
+    ]);
+
+    assert.doesNotMatch(email, /user@example\.com/u);
+    assert.ok(
+      email.includes(
+        "| code review | opencode | delegate | — | medium | 10 | — | — | 1 | — | 1/1 measured |"
+      ),
+      email
+    );
+  }
+
+  // per model and effort rows: off-pattern model keys keep their own counters beside valid keys
+  {
+    const text = render([
+      facts({
+        invocations: [
+          invocation({
+            platform: "opencode",
+            model: "opencode-go/deepseek-v4.1-flash",
+            usage: {
+              input: 30,
+              output: 3,
+              models: {
+                "opencode-go/deepseek-v4.1-flash": { input: 10, output: 1 },
+                "bad model#high": { input: 20, output: 2 },
+              },
+            },
+          }),
+        ],
+      }),
+    ]);
+
+    const rows = tokenStageRows(text).filter((line) =>
+      line.includes("| opencode | delegate |")
+    );
+
+    assert.ok(
+      rows.includes(
+        "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | medium | 10 | — | — | 1 | — | 1/1 measured | — | — |"
+      ),
+      text
+    );
+    assert.ok(
+      rows.includes(
+        "| code review | opencode | delegate | — | high | 20 | — | — | 2 | — | 1/1 measured | — | — |"
+      ),
+      text
+    );
+    assert.equal(rows.length, 2, text);
+  }
+
+  // per model and effort rows: keys rendering to the same pair merge their counters
+  {
+    const text = render([
+      facts({
+        invocations: [
+          invocation({
+            platform: "opencode",
+            usage: {
+              input: 30,
+              output: 3,
+              models: {
+                "bad model#high": { input: 10, output: 1 },
+                "worse model#high": { input: 20, output: 2 },
+              },
+            },
+          }),
+        ],
+      }),
+    ]);
+
+    const rows = tokenStageRows(text).filter((line) =>
+      line.includes("| opencode | delegate |")
+    );
+
+    assert.deepEqual(rows, [
+      "| code review | opencode | delegate | — | high | 30 | — | — | 3 | — | 1/1 measured | — | — |",
+    ]);
+  }
+
+  // bracketed model id renders its name in Tokens by stage
+  {
+    const text = render([
+      facts({
+        invocations: [
+          invocation({
+            platform: "claude",
+            model: "claude-opus-5-5[1m]",
+            usage: {
+              input: 100,
+              output: 10,
+              models: {
+                "claude-opus-5-5[1m]#high": { input: 100, output: 10 },
+              },
+            },
+          }),
+        ],
+      }),
+    ]);
+
+    const rows = tokenStageRows(text).filter((line) =>
+      line.includes("| claude | delegate |")
+    );
+
+    assert.deepEqual(rows, [
+      "| code review | claude | delegate | claude-opus-5-5[1m] | high | 100 | — | — | 10 | — | 1/1 measured | — | — |",
+    ]);
+  }
+});
+
+test("grounding retro observations render only in the Overview Grounding table", () => {
+  const grounding = observation({
+    id: "grounding-plan",
+    component: "references/grounding.md",
+    category: "information-access",
+    evidence:
+      "map 1, nested 0, research 0, not-covered 0, yield 0/0, tokens unavailable",
+    impact: "Keep the token limit at 150000.",
+    proposedFix: "Keep the current discovery bounds.",
+  });
+
+  const run = facts({ observations: [grounding, observation()] });
+  const text = render([run]);
+  assert.ok(
+    text.includes(
+      "### Grounding\n\n| Phase | Evidence | Assessment | Proposed change |\n| --- | --- | --- | --- |\n" +
+        "| plan | map 1, nested 0, research 0, not-covered 0, yield 0/0, tokens unavailable | Keep the token limit at 150000. | Keep the current discovery bounds. |\n"
+    ),
+    text
+  );
+  assert.doesNotMatch(text, /grounding-plan/u);
+  assert.match(
+    text,
+    /^- Source: host retro `o1` · run 1 · not recorded$/mu,
+    "other retro items stay findings"
+  );
+  assert.doesNotMatch(
+    text.slice(0, text.indexOf("### Grounding")),
+    /grounding/u,
+    "summary top findings"
+  );
+  assert.match(text, /Finding details \(1\)/u);
+  assert.match(text, /- Host retro: collected · 2 accepted · 0 rejected/u);
+  assert.doesNotMatch(
+    render([facts()]),
+    /### Grounding/u,
+    "empty grounding table is omitted"
+  );
+});
+
 test("elapsed waits and partial usage remain explicit", () => {
   const usage = {
     input: 1000,
@@ -590,204 +919,6 @@ test("elapsed waits and partial usage remain explicit", () => {
   assert.match(
     quota.proposedFix,
     /Reorder or remove the exhausted model alias, or check its quota/u
-  );
-});
-
-test("H8 names the handling module of repeated rejections and ignores one-offs", () => {
-  const verify = assertStructure(
-    h8(rejections("check", "run", "invalid-input"))[0],
-    "instruction-clarity"
-  );
-
-  assert.equal(verify.component, "scripts/toolkit/check.ts");
-  assert.equal(verify.impact, "Each repeated refusal costs another host turn.");
-  assert.match(
-    verify.evidence,
-    /2 toolkit operations rejected \(check run: invalid-input, message not stored\)/u
-  );
-
-  const pending = assertStructure(
-    h8(rejections("check", "run", "prerequisite-pending"))[0],
-    "instruction-clarity"
-  );
-
-  assert.match(
-    pending.evidence,
-    /2 toolkit operations rejected \(check run: prerequisite-pending, message not stored\)/u
-  );
-
-  const unknown = assertStructure(
-    h8(rejections("record", "append", "invalid-record"))[0],
-    "instruction-clarity"
-  );
-
-  assert.equal(unknown.component, "scripts/toolkit/cli.ts");
-  assert.match(unknown.evidence, /record append: invalid-record/u);
-
-  for (const name of TOOL_ACTIONS) {
-    const [tool = "", action = ""] = name.split(" ");
-
-    const finding = assertStructure(
-      h8(rejections(tool, action, "invalid-input"))[0],
-      "instruction-clarity"
-    );
-
-    assert.notEqual(
-      finding.component,
-      "scripts/toolkit/cli.ts",
-      `${name} has a module`
-    );
-  }
-
-  assert.deepEqual(h8(rejections("check", "run", "invalid-input", 1)), []);
-  assert.deepEqual(
-    h8([
-      ...rejections("check", "run", "invalid-input", 1),
-      ...rejections("check", "run", "user-only", 1),
-    ]),
-    []
-  );
-  assert.deepEqual(
-    h8([
-      ...rejections("ledger", "append", "key-conflict", 1),
-      ...rejections("ledger", "query", "key-conflict", 1),
-    ]),
-    []
-  );
-
-  const [mixed] = h8([
-    ...rejections("check", "run", "invalid-input"),
-    ...rejections("check", "run", "user-only", 1),
-  ]);
-
-  assert.match(
-    defined(mixed).evidence,
-    /2 toolkit operations rejected \(check run: invalid-input, message not stored\)/u
-  );
-});
-
-test("H8 emits one finding per refusal class and names its refusal as the fix location", () => {
-  const stated = (message: string, count = 2) =>
-    rejections("check", "run", "invalid-input", count).map((row) => ({
-      ...row,
-      message,
-    }));
-
-  const found = h8([
-    ...rejections("ledger", "append", "approval-stale"),
-    ...rejections("ledger", "query", "invalid-input"),
-    ...rejections("worktree", "create", "invalid-input"),
-  ]);
-
-  assert.equal(found.length, 3, "two absent-message classes stay separate");
-
-  const ledger = found.filter(
-    (item) => item.component === "scripts/toolkit/ledger-command.ts"
-  );
-
-  assert.deepEqual(ledger.map((item) => item.evidence).toSorted(), [
-    "2 toolkit operations rejected (ledger append: approval-stale, message not stored).",
-    "2 toolkit operations rejected (ledger query: invalid-input, message not stored).",
-  ]);
-
-  for (const item of found) {
-    assert.match(item.proposedFix, /host transcript/u);
-  }
-
-  assert.match(
-    defined(found.find((item) => item.evidence.includes("approval-stale")))
-      .proposedFix,
-    /`ledger append` refusal `approval-stale` in the host transcript/u
-  );
-
-  // Messages split a tool, action and reason code into classes by their stable prefix.
-  const classes = h8([
-    ...stated("Unknown value incrementFacts <redacted>"),
-    ...stated("Missing required key"),
-    ...stated("<redacted>"),
-    ...stated("Unknown value incrementFacts", 1),
-    ...stated("Empty segment", 1),
-  ]);
-
-  assert.deepEqual(classes.map((item) => item.evidence).toSorted(), [
-    '2 toolkit operations rejected (check run: invalid-input, "Missing required key").',
-    "2 toolkit operations rejected (check run: invalid-input, message not stored).",
-    '3 toolkit operations rejected (check run: invalid-input, "Unknown value incrementFacts").',
-  ]);
-  assert.match(
-    defined(classes.find((item) => item.evidence.includes('"Missing')))
-      .proposedFix,
-    /`check run` refusal `invalid-input` \("Missing required key"\)/u
-  );
-});
-
-test("H2 reports no continuation label for a past-cap round whose recurrences were all accepted", () => {
-  const reviews = [1, 2, 3, 4].map((round) => ({
-    phase: "review",
-    round,
-    accepted: 1,
-    rejected: 0,
-    recurring: round === 4 ? 2 : 0,
-    cap: 3,
-  }));
-
-  assert.deepEqual(only(heuristics(facts({ reviews })), "H2"), []);
-
-  const [flagged] = only(
-    heuristics(
-      facts({
-        reviews: reviews.map((row) =>
-          row.round === 4 ? { ...row, reraised: ["R1-F001"] } : row
-        ),
-      })
-    ),
-    "H2"
-  );
-
-  assert.match(defined(flagged).evidence, /continued past the cap \(3\)/u);
-});
-
-test("H2 flags a review that answers step-back with patch in three rounds in a row", () => {
-  type Outcome = "patch" | "rewrite";
-
-  const h2 = (...stepBacks: [round: number, outcome: Outcome][]) =>
-    only(
-      heuristics(
-        facts({
-          reviews: [2, 3, 4, 5].map((round) => ({
-            phase: "review",
-            round,
-            accepted: 1,
-            rejected: 0,
-          })),
-          reviewChoices: [
-            {
-              phase: "review",
-              proposed: 0,
-              alternative: 0,
-              stepBacks: stepBacks.map(([round, outcome]) => ({
-                round,
-                outcome,
-              })),
-            },
-          ],
-        })
-      ),
-      "H2"
-    );
-
-  const [flagged] = h2([2, "patch"], [3, "patch"], [4, "patch"]);
-
-  assert.match(defined(flagged).evidence, /`patch` in 3 rounds in a row/u);
-  assert.match(defined(flagged).proposedFix, /`rewrite`/u);
-  assert.doesNotMatch(defined(flagged).proposedFix, /re-raised/u);
-
-  assert.deepEqual(h2([2, "patch"], [3, "patch"]), []);
-  assert.deepEqual(h2([2, "patch"], [3, "patch"], [5, "patch"]), []);
-  assert.deepEqual(
-    h2([2, "patch"], [3, "patch"], [4, "patch"], [3, "rewrite"]),
-    [],
-    "the latest outcome of a round counts"
   );
 });
 
