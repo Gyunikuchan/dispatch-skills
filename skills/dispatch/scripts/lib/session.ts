@@ -13,7 +13,6 @@ import {
   readDb,
   readManifestBody,
   SESSION_DB,
-  SESSION_DB_VERSION,
   schemaRefusal,
   sessionDbExists,
   writeDb,
@@ -23,42 +22,11 @@ import type { SeedRow } from "./session-db.ts";
 import { statePath } from "./session-paths.ts";
 import { ToolError } from "./tool-error.ts";
 
-const waitForClaim = (
-  root: string,
-  sessionId: string,
-  repo: string,
-  claim: string,
-  waitMs: number
-) => {
-  const deadline = Date.now() + waitMs;
-  const pause = new Int32Array(new SharedArrayBuffer(4));
-
-  for (;;) {
-    const found = matchingSession(root, sessionId, repo);
-
-    if (found !== undefined) {
-      return fs.realpathSync(found);
-    }
-
-    if (!fs.existsSync(claim)) {
-      return null;
-    }
-
-    if (Date.now() >= deadline) {
-      throw new Error(
-        `Session initialization is still claimed at ${claim}; inspect the path and retry.`
-      );
-    }
-
-    Atomics.wait(pause, 0, 0, 10);
-  }
-};
-
 /** Names the files of the retired session layout; only the legacy check reads them. */
 const MANIFEST = "manifest.json";
 const LEDGER_FILE = "ledger.jsonl";
 export const SESSION_ROOT = ".scratch/dispatch-skills";
-export const CLAIM_WAIT_MS = 5000;
+const CLAIM_WAIT_MS = 5000;
 const SLUG_MAX = 40;
 
 export const FOLDER_NAME = /^\d{8}T\d{4}Z-[a-z0-9]+(?:-[a-z0-9]+)*$/u;
@@ -114,10 +82,10 @@ export const canonicalRepositoryRoot = (root: string) => {
 
 // SECTION: Naming grammar
 
-export const safePathId = (value: string) =>
+const safePathId = (value: string) =>
   SAFE_ID.test(value) ? value : sha256(value).slice(0, 12);
 
-export const safeTitle = (value: string) => {
+const safeTitle = (value: string) => {
   const title = value
     .normalize("NFKD")
     .toLowerCase()
@@ -161,7 +129,7 @@ const ensureDir = (dir: string) => {
 export const sessionRootPath = (repositoryRoot: string) =>
   path.join(fs.realpathSync(repositoryRoot), SESSION_ROOT);
 
-export const workspaceSessionRoot = (repositoryRoot: string) =>
+const workspaceSessionRoot = (repositoryRoot: string) =>
   ensureDir(sessionRootPath(repositoryRoot));
 
 // Validates the identity fields only; the writer owns the rest of the shape.
@@ -252,18 +220,15 @@ const legacyFileManifest = (dir: string) => {
   }
 };
 
-/** Classifies one folder without the gate's refusals: legacy files, or a database older than `current`, are legacy with the manifest they still hold; a reserved folder without a database, an uncommitted creation or any other fault is unreadable. */
-export const scanSession = (
-  dir: string,
-  current = SESSION_DB_VERSION
-): SessionScan => {
+/** Classifies one folder without the gate's refusals: legacy files, or a database older than the current version, are legacy with the manifest they still hold; a reserved folder without a database, an uncommitted creation or any other fault is unreadable. */
+export const scanSession = (dir: string): SessionScan => {
   try {
     if (isLegacySession(dir)) {
       return { kind: "legacy", manifest: legacyFileManifest(dir) };
     }
 
     const { version, manifest } = peekSessionDb(dir);
-    const refusal = schemaRefusal(version, current);
+    const refusal = schemaRefusal(version);
 
     if (refusal === null) {
       return { kind: "current", manifest: checkedManifest(manifest, dir) };
@@ -347,12 +312,12 @@ export const recordHost = (sessionDir: string, host: string) => {
   }
 };
 
-/** Reserves `<root>/<baseName>[-<n>]` with `mkdir`, then creates the scratch folder that the host rules and briefs name and writes the database with the manifest for that name and the seed rows in one transaction; returns the folder. The caller holds `withSessionClaim`, so one `sessionId` has one creator; a failed creation removes the reserved folder. */
-export const createSession = (
+/** Reserves `<root>/<baseName>[-<n>]` with `mkdir`, then creates the scratch folder that the host rules and briefs name and writes the database with the manifest for that name and the seed rows in one transaction; returns the folder. The caller holds the claim, so one `sessionId` has one creator; a failed creation removes the reserved folder. */
+const createSession = (
   root: string,
   baseName: string,
   manifest: (folderName: string) => Manifest,
-  records: readonly SeedRow[] = []
+  records: readonly SeedRow[]
 ) => {
   for (let n = 0; ; n += 1) {
     const name = n === 0 ? baseName : `${baseName}-${n}`;
@@ -381,13 +346,29 @@ export const createSession = (
   }
 };
 
-interface InitOptions {
+/** Whether this process now holds the claim directory; false while another creator holds it. */
+const takeClaim = (claim: string) => {
+  try {
+    fs.mkdirSync(claim, { mode: 0o700 });
+
+    return true;
+  } catch (error) {
+    if (isEexist(error)) {
+      return false;
+    }
+
+    throw error;
+  }
+};
+
+interface InitOptions extends Pick<
+  Manifest,
+  "sessionId" | "sessionTitle" | "host" | "objective" | "increment"
+> {
   repositoryRoot: string;
-  sessionId: string;
-  sessionTitle: string;
-  objective?: string;
   now: Date;
-  waitMs?: number;
+  /** The ledger rows that a new session starts with. */
+  records?: readonly SeedRow[];
 }
 
 interface SessionLocation {
@@ -396,88 +377,78 @@ interface SessionLocation {
 }
 
 /**
- * Finds or creates the chat's session folder. A published folder for the same identity is reactivated;
+ * Finds or creates the session folder of one identity. A published folder for the same identity is reused as it is;
  * creation is collision-safe: an exclusive claim directory serialises creators, and a same-minute name
  * collision with another identity takes a numeric title suffix.
  */
-export const initSession: (options: InitOptions) => SessionLocation = (
-  options
-) => {
-  const repo = canonicalRepositoryRoot(options.repositoryRoot);
-  const root = workspaceSessionRoot(options.repositoryRoot);
-  const found = matchingSession(root, options.sessionId, repo);
+export const initSession = ({
+  repositoryRoot,
+  sessionId,
+  sessionTitle,
+  now,
+  records = [],
+  ...details
+}: InitOptions): SessionLocation => {
+  const repo = canonicalRepositoryRoot(repositoryRoot);
+  const root = workspaceSessionRoot(repositoryRoot);
+  const safeSessionId = safePathId(sessionId);
+  const claim = path.join(root, `.claim-${safeSessionId}`);
+  const deadline = Date.now() + CLAIM_WAIT_MS;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
 
-  if (found !== undefined) {
-    return { path: fs.realpathSync(found), reused: true };
-  }
+  const published = (): SessionLocation | undefined => {
+    const found = matchingSession(root, sessionId, repo);
 
-  return withSessionClaim(
-    root,
-    options.sessionId,
-    repo,
-    options.waitMs ?? CLAIM_WAIT_MS,
-    (raced) => {
-      if (raced !== undefined) {
-        return { path: fs.realpathSync(raced), reused: true };
+    return found === undefined
+      ? undefined
+      : { path: fs.realpathSync(found), reused: true };
+  };
+
+  const create = (): SessionLocation => {
+    const title = safeTitle(sessionTitle);
+
+    const dir = createSession(
+      root,
+      folderName(now, title),
+      (name) => ({
+        schemaVersion: 1,
+        folderName: name,
+        sessionId,
+        safeSessionId,
+        repositoryRoot: repo,
+        sessionTitle: title,
+        createdAt: now.toISOString(),
+        ...details,
+      }),
+      records
+    );
+
+    return { path: fs.realpathSync(dir), reused: false };
+  };
+
+  for (;;) {
+    const found = published();
+
+    if (found !== undefined) {
+      return found;
+    }
+
+    if (takeClaim(claim)) {
+      try {
+        // Another creator may have published and released between the search and the claim.
+        return published() ?? create();
+      } finally {
+        fs.rmSync(claim, { recursive: true, force: true });
       }
+    }
 
-      const baseTitle = safeTitle(options.sessionTitle);
-      const instant = options.now.toISOString();
-
-      const dir = createSession(
-        root,
-        folderName(options.now, baseTitle),
-        (name) => ({
-          schemaVersion: 1,
-          folderName: name,
-          sessionId: options.sessionId,
-          safeSessionId: safePathId(options.sessionId),
-          repositoryRoot: repo,
-          sessionTitle: baseTitle,
-          ...(options.objective !== undefined && {
-            objective: options.objective,
-          }),
-          createdAt: instant,
-        })
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `Session initialization is still claimed at ${claim}; inspect the path and retry.`
       );
-
-      return { path: fs.realpathSync(dir), reused: false };
-    }
-  );
-};
-
-/**
- * Runs `body` under the exclusive claim for `sessionId`, with the session another creator published before the claim
- * was held; a creator that waited for a claim and found the session gets it without holding the claim.
- */
-export const withSessionClaim = <T>(
-  root: string,
-  sessionId: string,
-  repo: string,
-  waitMs: number,
-  body: (existing: string | undefined) => T
-): T => {
-  const claim = path.join(root, `.claim-${safePathId(sessionId)}`);
-
-  try {
-    fs.mkdirSync(claim, { mode: 0o700 });
-  } catch (error) {
-    if (!isEexist(error)) {
-      throw error;
     }
 
-    // Another creator holds the claim: reuse its folder once published, or retry after it releases.
-    const appeared = waitForClaim(root, sessionId, repo, claim, waitMs);
-
-    return appeared === null
-      ? withSessionClaim(root, sessionId, repo, waitMs, body)
-      : body(appeared);
-  }
-
-  try {
-    return body(matchingSession(root, sessionId, repo));
-  } finally {
-    fs.rmSync(claim, { recursive: true, force: true });
+    Atomics.wait(pause, 0, 0, 10);
   }
 };
 

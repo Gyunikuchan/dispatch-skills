@@ -1,7 +1,6 @@
 // The `session` command handlers, including those that read or write several sessions (`session seed-increment` and `session list`).
 
 import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
 
 import type { Phases } from "../lib/config-types.ts";
@@ -16,23 +15,15 @@ import { isQuotaScopeError, quotaStore } from "../lib/quota-store.ts";
 import { hostSessionId } from "../lib/session-id.ts";
 import { statePath } from "../lib/session-paths.ts";
 import {
-  canonicalRepositoryRoot,
-  CLAIM_WAIT_MS,
-  createSession,
-  folderName,
   initSession,
   isManifestError,
   reactivateSession,
   readManifest,
   recordHost,
-  safePathId,
-  safeTitle,
   scanSession,
   SESSION_ROOT,
   sessionFolders,
   sessionRootPath,
-  withSessionClaim,
-  workspaceSessionRoot,
 } from "../lib/session.ts";
 import { withBindHashes } from "./append-rules.ts";
 import { renderOrchestratorBrief } from "./brief-orchestrator.ts";
@@ -239,62 +230,37 @@ export const seedIncrement = async ({
 
   source.admit(increment);
 
-  const repo = canonicalRepositoryRoot(repositoryRoot);
-  const root = workspaceSessionRoot(repositoryRoot);
-  const sessionId = `${source.sessionId}-${increment}`;
   const slug = path.posix.basename(designPath).replace(/\.design\.md$/u, "");
   const objective = `Design increment ${increment} of ${designPath}`;
 
-  const located = withSessionClaim(
-    root,
-    sessionId,
-    repo,
-    CLAIM_WAIT_MS,
-    (existing) => {
-      if (existing !== undefined) {
-        verifySeededSession(existing, { increment, objective, seeds });
+  const located = initSession({
+    repositoryRoot,
+    sessionId: `${source.sessionId}-${increment}`,
+    sessionTitle: `${increment}-${slug}`,
+    now,
+    host,
+    increment,
+    objective,
+    records: stampRecords([...seeds, ...edits], 1, now.toISOString()).map(
+      (row) => (row.kind === "bind" ? withBindHashes(row, hashes) : row)
+    ),
+  });
 
-        return { dir: fs.realpathSync(existing), reused: true };
-      }
-
-      const title = `${increment}-${slug}`;
-      const instant = now.toISOString();
-
-      const dir = createSession(
-        root,
-        folderName(now, title),
-        (name) => ({
-          schemaVersion: 1,
-          folderName: name,
-          sessionId,
-          safeSessionId: safePathId(sessionId),
-          repositoryRoot: repo,
-          sessionTitle: safeTitle(title),
-          createdAt: instant,
-          host,
-          increment,
-          objective,
-        }),
-        stampRecords([...seeds, ...edits], 1, instant).map((row) =>
-          row.kind === "bind" ? withBindHashes(row, hashes) : row
-        )
-      );
-
-      return { dir: fs.realpathSync(dir), reused: false };
-    }
-  );
+  if (located.reused) {
+    verifySeededSession(located.path, { increment, objective, seeds });
+  }
 
   // A reused session that a later spec edit left behind takes the recorded edits; its key dedupe skips those already present.
   if (
     located.reused &&
     edits.length > 0 &&
-    !confirmGate(foldLedger(located.dir), hashes.spec).allowed
+    !confirmGate(foldLedger(located.path), hashes.spec).allowed
   ) {
-    await appendRecords(located.dir, edits, deps);
+    await appendRecords(located.path, edits, deps);
   }
 
   // A crash after the session is created lands here on the next run, so the record is appended once.
-  const sessionDir = `${SESSION_ROOT}/${path.basename(located.dir)}`;
+  const sessionDir = `${SESSION_ROOT}/${path.basename(located.path)}`;
 
   const recorded = foldLedger(design).records.some(
     (item) =>
@@ -315,7 +281,7 @@ export const seedIncrement = async ({
   }
 
   return {
-    path: located.dir,
+    path: located.path,
     reused: located.reused,
     increment,
     designSession: design,
