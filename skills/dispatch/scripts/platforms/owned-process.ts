@@ -26,30 +26,22 @@ const startTreeKill = (
   return null;
 };
 
-const waitWithin = async <T>(promise: Promise<T>, ms: number) =>
-  // oxlint-disable-next-line promise/avoid-new -- deferred wraps setTimeout with clearTimeout teardown; timers/promises delay cannot cancel the timer.
-  await new Promise<T | null>((resolve, reject) => {
-    const timer = setTimeout(
-      () => {
-        resolve(null);
-      },
-      Math.max(0, ms)
-    );
+const waitWithin = async <T>(clock: Clock, promise: Promise<T>, ms: number) => {
+  let cancel: (() => void) | undefined;
 
-    // oxlint-disable-next-line promise/catch-or-return, promise/prefer-catch -- two-arg then settles one deferred; a catch chain would split the resolve/reject teardown paths.
-    promise.then(
-      // oxlint-disable-next-line promise/always-return -- callbacks settle the outer deferred via resolve/reject; a return value would fork an unobserved promise.
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- reason forwarded verbatim from the wrapped promise; wrapping would change caller-observed identity.
-        reject(error);
-      }
-    );
+  // oxlint-disable-next-line promise/avoid-new -- a timer callback resolves this deferred; no async boundary exists to await.
+  const expired = new Promise<null>((resolve) => {
+    cancel = clock.after(Math.max(0, ms), () => {
+      resolve(null);
+    });
   });
+
+  try {
+    return await Promise.race([promise, expired]);
+  } finally {
+    cancel?.();
+  }
+};
 
 interface OwnedOptions {
   io: Parameters<ProcessPort["start"]>[1];
@@ -154,8 +146,8 @@ export const startOwned = (
     const since = clock.now();
 
     const [result, killed] = await Promise.all([
-      waitWithin(done, budgetMs),
-      killer === null ? null : waitWithin(killer, budgetMs),
+      waitWithin(clock, done, budgetMs),
+      killer === null ? null : waitWithin(clock, killer, budgetMs),
     ]);
 
     let unconfirmed: string | undefined;
