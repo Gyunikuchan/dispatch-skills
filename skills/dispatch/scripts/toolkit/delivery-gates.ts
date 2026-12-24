@@ -3,9 +3,9 @@ import type { RejectionState } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
 import { INTEGRATION_REVIEW } from "./domain/ids.ts";
 import {
-  effectiveSeverity,
   findingRulings,
   gatingSeverity,
+  rejectionSettles,
 } from "./domain/severity.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import {
@@ -137,10 +137,7 @@ const unsettledMust = (
     const { ruling: kind, rationale } = ruling.data;
 
     if (kind === "rejected") {
-      return (
-        effectiveSeverity(finding, history) !== "MUST" ||
-        confirmed.has(finding.id)
-      );
+      return rejectionSettles(finding, history, confirmed);
     }
 
     if (kind === "duplicate") {

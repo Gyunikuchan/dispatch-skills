@@ -230,6 +230,19 @@ export const gatingSeverity = (
     : finding.severity;
 };
 
+/** Whether a rejection closes the finding; only one that the review confirmed closes a MUST. */
+export const rejectionSettles = (
+  finding: {
+    id: string;
+    severity: Severity;
+    impact?: unknown;
+    trigger?: unknown;
+  },
+  rulings: readonly Ruling[],
+  confirmed: ReadonlySet<string>
+) =>
+  effectiveSeverity(finding, rulings) !== "MUST" || confirmed.has(finding.id);
+
 export const currentRating = (
   finding: { impact?: unknown; trigger?: unknown },
   rulings: readonly Ruling[]

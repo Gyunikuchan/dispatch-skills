@@ -6,9 +6,9 @@ import { loadRejections } from "./confirmations.ts";
 import { repositoryFile } from "./contained-path.ts";
 import { reviewId } from "./domain/ids.ts";
 import {
-  effectiveSeverity,
   findingRulings,
   gatingSeverity,
+  rejectionSettles,
 } from "./domain/severity.ts";
 import {
   approvalChain,
@@ -71,8 +71,7 @@ const planReviewGap = (
       !(
         ruling?.data.ruling === "rejected" &&
         ruling.data.rationale.trim() !== "" &&
-        (effectiveSeverity(finding, history) !== "MUST" ||
-          confirmed.has(finding.id))
+        rejectionSettles(finding, history, confirmed)
       )
     );
   });
