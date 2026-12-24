@@ -28,21 +28,18 @@ export interface AuthoredTaskRow {
   source: string;
 }
 
-/** The nonblank lines of the first Task Map section: its header, its delimiter, then its rows. */
 const taskMapEntries = (lines: readonly StructuralLine[]) => {
   const [map] = sectionsNamed(lines, PLAN_HEADINGS.taskMap);
 
   return map?.body.filter((entry) => entry.text.trim()) ?? [];
 };
 
-/** The cells of a Task Map row, or null when the line is not a pipe-delimited row. */
 const rowCells = (source: string) => {
   const row = source.trim();
 
   return row.startsWith("|") && row.endsWith("|") ? splitRow(row) : null;
 };
 
-/** A Task Map ID cell as the parser keys it: no code ticks, upper case. */
 const idCell = (cell: string) =>
   cell.replaceAll(/^`|`$/gu, "").trim().toUpperCase();
 
@@ -135,7 +132,6 @@ const taskMapList = (
   return [...new Set(values.filter((item) => isId(item)))];
 };
 
-/** The authored header and delimiter rows, and each task row; `rows` is empty when the table is unusable. */
 export const parseTaskMap = (
   lines: readonly StructuralLine[],
   out: LintDefect[]
@@ -257,7 +253,6 @@ export const parseTaskMap = (
   };
 };
 
-/** A summary table that repeats Task Map IDs duplicates the map; the summary should link the map instead. */
 export const lintGlanceRestatesTaskMap = (
   lines: readonly StructuralLine[],
   rows: readonly { id: string }[],
@@ -298,7 +293,6 @@ const taskHeadingTitles = (lines: readonly StructuralLine[]) => {
   return titles;
 };
 
-/** Replaces the Task Map title of each row with its `### T<n> — <title>` heading's title; other cells keep their bytes. */
 export const syncTaskMapTitles = (source: string) => {
   const parts = source.split("\n");
   const lines = structuralLines(source);

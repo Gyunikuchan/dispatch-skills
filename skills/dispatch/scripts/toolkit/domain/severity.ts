@@ -54,10 +54,8 @@ export const RATED_RULINGS: readonly FindingRuling[] = [
   "deferred",
 ];
 
-/** The rating dimensions a ruling may override, each folded on its own. */
 const RATING_DIMENSIONS = ["impact", "trigger"] as const;
 
-/** A ruling that settles a fix or a rejection. */
 export const isDecisiveRuling = (data: unknown) =>
   isRecord(data) &&
   (data["ruling"] === "accepted" || data["ruling"] === "rejected");
@@ -74,7 +72,7 @@ export const severityOf = (impact: Impact, trigger: Trigger) =>
 // Categories whose findings stay kept at any rating: a convention or simplicity defect needs no reachable trigger.
 const KEPT_CATEGORIES = new Set(["standards", "maintainability"]);
 
-/** True for a contrived `degrades` or `minor` finding outside the kept categories: the rubric tells reviewers to omit it. */
+/** The rubric tells reviewers to omit these findings. */
 export const isOmittedRating = (
   impact: Impact | undefined,
   trigger: Trigger | undefined,
@@ -123,7 +121,6 @@ export const findingRulings = <Row extends LedgerRow>(
   );
 };
 
-/** The ruling in force on a finding at ledger seq `throughSeq`. */
 export const latestRuling = <Row extends LedgerRow>(
   rows: readonly Row[],
   review: string,
@@ -131,7 +128,6 @@ export const latestRuling = <Row extends LedgerRow>(
   throughSeq = Infinity
 ) => findingRulings(rows, review, id).findLast((row) => row.seq <= throughSeq);
 
-/** The findings whose latest ruling accepts them, with that ruling and its history; `since` keeps only rulings recorded after that ledger seq. */
 export const acceptedFindings = <Row extends LedgerRow, Finding extends object>(
   rulings: readonly Row[],
   review: string,
@@ -169,7 +165,6 @@ const overrides = <Value>(
     return isValue(value) ? [value] : [];
   });
 
-/** Folds each dimension independently in ledger order: a ruling's valid value replaces only its own dimension. */
 const ratingFrom = (
   finding: { impact?: unknown; trigger?: unknown },
   rulings: readonly Ruling[]
@@ -246,7 +241,6 @@ export const currentRating = (
   };
 };
 
-/** The rating the rulings changed, with its severity; undefined when none differs from the finding's own. */
 export const refutedRating = (
   finding: { impact?: unknown; trigger?: unknown },
   rulings: readonly Ruling[]
@@ -260,7 +254,6 @@ export const refutedRating = (
     : undefined;
 };
 
-/** The severity of a stored finding after its rulings; a stored severity outside the vocabulary stays as stored, and an absent one reads `unknown`. */
 export const currentSeverity = (
   finding: { severity?: unknown; impact?: unknown; trigger?: unknown },
   rulings: readonly Ruling[]

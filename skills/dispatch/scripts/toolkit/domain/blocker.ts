@@ -18,7 +18,6 @@ export const parseBlockedReply = (text: string) => {
 export const failureReasonDisplay = (raw: string) =>
   sanitizeText(raw).slice(0, 200) || "(reason removed by sanitizer)";
 
-/** Keep only the display-safe reason and an identity shared across reply surfaces. */
 export const failureReasonEvidence = (raw: string) => ({
   reason: failureReasonDisplay(raw),
   reasonHash: sha256(raw),

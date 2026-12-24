@@ -74,7 +74,6 @@ interface Block {
   body: readonly StructuralLine[];
 }
 
-/** Lints every `heading` section; a repeat is a defect, and its blocks still lint so no ID or acceptance gap hides. */
 const lintIds = (
   lines: readonly StructuralLine[],
   heading: string,
@@ -160,7 +159,6 @@ const lintIds = (
   return blocks;
 };
 
-/** The spec around its header `> **Status:**` line, which stands before the first `##` heading; null without one. */
 export const splitSpecStatus = (source: string) => {
   const [head = ""] = source.split(/^(?=## )/mu);
   const line = /^> \*\*Status:\*\*.*/mu.exec(head);
@@ -174,10 +172,8 @@ export const splitSpecStatus = (source: string) => {
   );
 };
 
-/** The status text that records the user's confirmation. */
 export const specApproval = (quote: string) => `approved by user — "${quote}"`;
 
-/** The source with its header Status line replaced by the approval stamp. */
 export const withSpecApproval = (
   source: string,
   quote: string,
@@ -190,12 +186,11 @@ export const withSpecApproval = (
     : `${parts.before}> **Status:** ${specApproval(quote)} (${date})${parts.after}`;
 };
 
-/** Parses and lints a spec; any defect fails the parse. Prose is not scanned for IDs. */
+/** Prose is not scanned for IDs. */
 export const parseSpec = (source: string) => {
   const lines = structuralLines(source);
   const defects: LintDefect[] = [];
 
-  // Empty optional sections may be absent, but `Decisions` is required once a DEC block exists.
   const optional = new Set<string>([
     SPEC_HEADINGS.background,
     SPEC_HEADINGS.openQuestions,

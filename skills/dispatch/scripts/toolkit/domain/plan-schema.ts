@@ -12,7 +12,7 @@ import { GLANCE_HEADING } from "./glance.ts";
 import { TASK_ID_SOURCE } from "./ids.ts";
 import type { SkippableText } from "./types.ts";
 
-/** The plan's `##` sections in template order; every section is optional to the order lint. */
+/** In template order. */
 export const PLAN_HEADINGS = {
   glance: GLANCE_HEADING,
   background: "## Background",
@@ -36,7 +36,6 @@ export const AGENT_CONSTRAINTS_HEADING = "### Constraints";
 export const CHECKS_HEADING = "### Checks & Seams";
 export const TRACEABILITY_HEADING = "### Technical-Design Traceability";
 
-/** The entries that `### Technical-Design Traceability` requires. */
 export const TRACE_FIELDS = {
   revision: "Approved revision",
   inherited: "Increment ID and inherited contract",
@@ -58,7 +57,6 @@ export const PROSE_PLACEHOLDER = new RegExp(
 const unnamed = (pattern: RegExp) =>
   pattern.source.replaceAll(/\(\?<[A-Za-z]\w*>/gu, "(");
 
-/** Parent forms: a governing spec pinned by checksum or a design increment. */
 const PARENT_VALUE = new RegExp(
   `(?:${unnamed(SPEC_PIN_VALUE)})|(?:${unnamed(DESIGN_PIN_VALUE)})`,
   "u"

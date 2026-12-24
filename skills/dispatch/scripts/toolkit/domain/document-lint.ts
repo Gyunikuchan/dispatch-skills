@@ -24,7 +24,6 @@ export const governedText = (source: string) =>
 export const SPEC_PIN_VALUE =
   /^`(?<cap1>[^`\s]+\.spec\.md)` · sha256:(?<cap2>[0-9a-f]{64})$/u;
 
-/** A design increment pin: the second `Parent:` form of a plan. */
 export const DESIGN_PIN_VALUE = new RegExp(
   `^\`(?<cap1>[^\`\\s]+\\.design\\.md)\` · (?<cap2>${INCREMENT_ID_SOURCE})$`,
   "u"
@@ -47,7 +46,6 @@ export type Linter<Code extends string> = (
   message: string
 ) => LintDefect;
 
-/** A document kind's `lint(code, line, message)`: its own table rates each code, so one code has one severity per kind. */
 export const linter =
   <Code extends string>(
     table: Readonly<Record<Code, LintSeverity>>
@@ -64,7 +62,6 @@ type ProseCode = "section-order";
 
 type BoxCode = "missing-summary-box" | "summary-label";
 
-/** Each present `order` heading must follow every earlier-listed present heading; absent and unlisted `##` sections are ignored. */
 const lintSectionOrder = (
   lines: readonly StructuralLine[],
   order: readonly string[],
@@ -145,7 +142,6 @@ const boxEntries = (quoted: readonly StructuralLine[]) =>
       : [{ label, value: value.trim(), line, raw }];
   });
 
-/** The H1 that opens a document, and the `> **Label:** value` lines with optional blank quote separators after one blank line; each is null when absent. */
 export const parseHeader = (
   lines: readonly StructuralLine[]
 ): DocumentHeader => {
@@ -175,7 +171,6 @@ export const parseHeader = (
   };
 };
 
-/** The value of a summary label; a repeated label keeps the last value. */
 const boxValue = ({ box }: DocumentHeader, label: string) =>
   box?.entries.findLast((entry) => entry.label === label)?.value ?? "";
 
@@ -214,7 +209,6 @@ export const parseRisk = (header: DocumentHeader): Risk => {
   return { level: RISK_LEVELS.find((name) => name === level) ?? "low", reason };
 };
 
-/** The `- <name>: <value>` bullets of a block; a name in `known` takes that spelling. */
 export const labelledValues = (
   lines: readonly StructuralLine[],
   known: readonly string[]
@@ -270,7 +264,6 @@ const lintBoxEntry = (
   }
 };
 
-/** The summary box a document template fixes: its labels in order and the value rules beyond the shared ones. */
 interface BoxSchema {
   labels: readonly string[];
   rules: Readonly<Record<string, ValueRule>>;
@@ -330,7 +323,6 @@ const lintSummaryBox = (
 
 // SECTION: Document shell
 
-/** What a document template fixes for every kind: its `##` order and, except for a spec, its summary box. */
 export type DocumentSchema =
   | {
       sectionOrder: readonly string[];
@@ -343,7 +335,6 @@ export type DocumentSchema =
       box: BoxSchema;
     };
 
-/** The document's header, and the kind's own findings with the checks every document kind shares, as defects and warnings. */
 export const lintDocumentShell = (
   lines: readonly StructuralLine[],
   schema: DocumentSchema,
@@ -372,7 +363,6 @@ const FILLER = new Set([
   "included in the selected review scope",
 ]);
 
-/** Empty or a stock phrase. */
 export const isFillerNote = (note: string) => {
   const value = note
     .replaceAll(/\s+/gu, " ")

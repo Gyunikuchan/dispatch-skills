@@ -23,7 +23,6 @@ export const safeRelativePath = (value: string) => {
   );
 };
 
-/** An evidence or reference entry that names an HTTPS link, not a file. */
 export const HTTPS_LINK = /^https:\/\//iu;
 
 export const isEvidencePath = (value: unknown): value is string => {
@@ -61,12 +60,10 @@ interface LineRef {
   end: number;
 }
 
-/** A cited file, with its lines or whole. */
 export type FileRef = LineRef | { path: string; start: null; end: null };
 
 const LINE_REF = /^(?<cap1>.+):L?(?<cap2>\d+)(?:-L?(?<cap3>\d+))?$/u;
 
-/** Parses `path:line` or `path:start-end`, each line with or without an `L`; the path is everything before the last `:<line>`. */
 export const parseLineRef = (token: string): LineRef | null => {
   const [, file, start, end = start] = LINE_REF.exec(token) ?? [];
 

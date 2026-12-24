@@ -1,5 +1,4 @@
 // The single delegate-report parse path for every source.
-// Parse failures are named so the wave can fall back.
 
 import type { JsonObject, JsonValue } from "../../lib/json.ts";
 import { isNonBlank, isRecord, parseJson } from "../../lib/json.ts";
@@ -24,7 +23,6 @@ const SECTION_LOCUS = /^§\s+\S.*$/u;
 const CODE_LOCUS =
   /^(?!\/)(?![A-Za-z]:)(?!.*(?:^|\/)\.\.(?:\/|$))[^:\\\r\n]+:L[1-9]\d*$/u;
 
-/** The two review tags that no quality-bar family carries. */
 export const TAGS_WITHOUT_FAMILY = ["standards", "adjacent"] as const;
 
 const reviewTags = (kind: ReviewKind): ReadonlySet<string> =>
@@ -275,7 +273,6 @@ interface Confirmation {
   rationale: string;
 }
 
-/** A stored request and the finding-ID alias reviewers see in the prompt and reply with. */
 interface ExpectedRequest {
   requestId: string;
   alias: string;
@@ -390,7 +387,6 @@ const parseConfirmationItem = (item: JsonValue): ParseResult<Confirmation> => {
     : { ok: false, detail: CONFIRMATION_FAILURE };
 };
 
-/** A reply key is the finding-ID alias or the stored hash; the result carries the stored hash. */
 const parseConfirmations = (
   raw: JsonValue | undefined,
   expected: readonly ExpectedRequest[] | undefined
@@ -656,12 +652,7 @@ const consistencyFailure = (
   return null;
 };
 
-/**
- * Parses one delegate report. Failures: empty output; refusal; blocked (a `BLOCKED` report with a reason);
- * uncovered scope (no structured `{status, findings}` review of the requested scope). A nonempty
- * tag outside the shared vocabulary is recovered, not a failure: the finding becomes `uncategorized` with a
- * sanitized `originalTag`. A locus outside the kind's grammar is also recovered: the finding keeps it marked with `UNRESOLVED_LOCUS`. A finding key outside the finding fields is recovered too: its string values join `defect`, the key drops, and the result warns with the count; the retired `severity` field or a missing field fails.
- */
+/** An unknown tag, a locus outside the kind's grammar and an unknown finding key are recovered; any other fault fails the reply. */
 export const parseReport = (input: ReportInput): ReportResult => {
   const { kind, source } = input;
   const text = input.text.trim();

@@ -34,7 +34,6 @@ export const closesFence = (
 export const CODE_SPAN =
   /(?<!`)(?<cap1>`+)(?!`)(?<cap2>[\s\S]*?)(?<!`)\1(?!`)/gu;
 
-/** The text inside each code span. */
 export const codeSpans = (text: string) =>
   [...text.matchAll(CODE_SPAN)].map((match) => match[2] ?? "");
 
@@ -49,7 +48,6 @@ const commentOpenOutsideCode = (original: string, from: number) => {
   return opener ? from + opener.index : -1;
 };
 
-/** `line` with HTML comments removed, and whether a comment is still open at its end. */
 const stripComments = (line: string, inComment: boolean) => {
   let text = "";
   let cursor = 0;
@@ -83,13 +81,13 @@ const stripComments = (line: string, inComment: boolean) => {
   return { text, inComment: open };
 };
 
-/** A block quote or list item that is open around a line; `indent` is the column of the item's content. */
+/** `indent` is the column of the item's content. */
 type Container = { kind: "quote" } | { kind: "list"; indent: number };
 
 const QUOTE_MARKER = /^ {0,3}> ?/u;
 const LIST_MARKER = /^ {0,3}(?:[-*+]|\d+[.)]) +/u;
 
-/** The width of the prefix that keeps `text` in `container`; null when the line leaves it. */
+/** Null when the line leaves the container. */
 const prefixWidth = (text: string, container: Container, inFence: boolean) => {
   if (container.kind === "quote") {
     return QUOTE_MARKER.exec(text)?.[0].length ?? null;
@@ -124,7 +122,6 @@ const insideContainers = (
   return { rest, held: open.length };
 };
 
-/** The containers that the markers at the start of `text` open, and the text after them. */
 const openedContainers = (text: string) => {
   const opened: Container[] = [];
   let rest = text;
@@ -144,7 +141,6 @@ const openedContainers = (text: string) => {
   }
 };
 
-/** The lines of a document with the fences of its lists and block quotes recognised; loci are 1-based source lines. */
 export const structuralLines = (source: string): StructuralLine[] => {
   const open: Container[] = [];
   let fence: ReturnType<typeof openingFence> = null;
@@ -230,7 +226,6 @@ export const cellSpans = (row: string) => {
   return spans;
 };
 
-/** The trimmed cells of a table row, with each escaped pipe unescaped. */
 export const splitRow = (row: string) =>
   cellSpans(row).map(([start, end]) =>
     row.slice(start, end).trim().replaceAll("\\|", "|")
@@ -241,7 +236,6 @@ export const isDetailWrapper = (text: string) =>
     text.trim()
   );
 
-/** Whether `text` alone is a `<details>` or `<details open>` opener. */
 export const isDetailOpen = (text: string) =>
   /^<details(?: open)?>$/u.test(text.trim());
 
@@ -261,7 +255,6 @@ export const foldDetails = (
 
 // SECTION: Outline
 
-/** A heading with the lines beneath it. */
 interface Section {
   level: number;
   title: string;
@@ -272,7 +265,7 @@ interface Section {
 
 const HEADING = /^(?<marks>#{1,6})\s+(?<title>[^]*?)\s*$/u;
 
-/** The sections that the headings of the listed `levels` open, in document order; a heading of another level is body text. */
+/** A heading of an unlisted level is body text. */
 export const outline = (
   lines: readonly StructuralLine[],
   levels: readonly number[] = [1, 2, 3, 4, 5, 6]
@@ -294,7 +287,6 @@ export const outline = (
   });
 };
 
-/** The lines above the first heading of `level`, and the sections of that level. */
 export const splitSections = (
   lines: readonly StructuralLine[],
   level: number
@@ -311,13 +303,11 @@ export const splitSections = (
 const isNamed = (heading: string) => (section: Section) =>
   section.heading.text.trimEnd() === heading;
 
-/** Each `##` section with exactly this `heading` line. */
 export const sectionsNamed = (
   lines: readonly StructuralLine[],
   heading: string
 ) => outline(lines, [2]).filter(isNamed(heading));
 
-/** Each `###` section with exactly this `heading` line inside a `parentHeading` section; a `</details>` line also ends it. */
 export const subsectionsNamed = (
   lines: readonly StructuralLine[],
   parentHeading: string,
@@ -338,7 +328,6 @@ export const subsectionsNamed = (
       })
   );
 
-/** The lines outside each exact `heading` section. */
 export const withoutSection = (
   lines: readonly StructuralLine[],
   heading: string
@@ -356,11 +345,10 @@ export const withoutSection = (
 export const authoredText = (lines: readonly StructuralLine[]) =>
   lines.map(({ original }) => original).join("\n");
 
-/** A section as authored, from its heading line. */
 export const sectionText = ({ heading, body }: Section) =>
   authoredText([heading, ...body]).trimEnd();
 
-/** GitHub-style heading anchor: lowercase, punctuation dropped, each whitespace char a hyphen. */
+/** GitHub-style heading anchor. */
 export const headingSlug = (heading: string) =>
   heading
     .trim()
@@ -368,7 +356,6 @@ export const headingSlug = (heading: string) =>
     .replaceAll(/[^\p{L}\p{N}\s_-]/gu, "")
     .replaceAll(/\s/gu, "-");
 
-/** The text of the section whose heading slug is `anchor`; null when absent. */
 export const sectionOf = (text: string, anchor: string) => {
   const section = outline(structuralLines(text)).find(
     ({ title }) => headingSlug(title) === anchor
@@ -383,7 +370,6 @@ const helpSections = (text: string) =>
 export const helpHeadings = (text: string) =>
   helpSections(text).map(({ title }) => title);
 
-/** The `##` or `###` section whose heading equals `heading` (case-insensitive); null when absent. */
 export const helpSection = (text: string, heading: string) => {
   const key = heading.toLowerCase();
 
@@ -396,7 +382,6 @@ export const helpSection = (text: string, heading: string) => {
     : null;
 };
 
-/** The body of each `##` section, by title; a repeated title keeps the last body. */
 export const sectionBodies = (source: string) =>
   new Map(
     outline(structuralLines(source), [2]).map(({ title, body }) => [
@@ -405,7 +390,6 @@ export const sectionBodies = (source: string) =>
     ])
   );
 
-/** The body of each `##` and `###` section without its `###` sections, by title. */
 const ownBodies = (source: string) =>
   new Map(
     outline(structuralLines(source), [2, 3]).map(({ title, body }) => [
@@ -414,7 +398,6 @@ const ownBodies = (source: string) =>
     ])
   );
 
-/** The `##` and `###` titles whose own body differs between two texts, or that only one of them has. */
 export const changedHeadings = (before: string, after: string) => {
   const previous = ownBodies(before);
   const current = ownBodies(after);

@@ -5,7 +5,6 @@ import type { LintDefect } from "./document-lint.ts";
 import { lint, TRACE_FIELDS } from "./plan-schema.ts";
 import type { ParsedPlan, PlanChange } from "./types.ts";
 
-/** Whether an increment's path, directory or glob covers `file`, a path as the plan parser normalizes it. */
 const incrementPathMatches: (file: string, scope: string) => boolean = (
   file,
   scope
@@ -52,7 +51,7 @@ const incrementPathMatches: (file: string, scope: string) => boolean = (
   return new RegExp(`^${expression}$`, "u").test(file);
 };
 
-/** One finding per change path outside the increment's Paths, on that change's line: a bound design blocks it, a `Parent:` pin alone warns. */
+/** A bound design blocks an outside path; a `Parent:` pin alone warns. */
 export const outsideIncrementFindings = (
   changes: readonly PlanChange[],
   increment: string,

@@ -1,4 +1,3 @@
-/** Portable workspace-relative POSIX path, or the rejection reason. */
 export const normalizePlanPath = (raw: string) => {
   const trimmed = raw.trim();
 

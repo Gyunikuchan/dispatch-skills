@@ -16,7 +16,7 @@ import {
 } from "./relative-path.ts";
 import type { FileRef } from "./relative-path.ts";
 
-/** The map sections in template order, each with the reference that its entries need. */
+/** In template order. */
 const SECTION_REFS = {
   Map: "line",
   Flows: "line",
@@ -30,7 +30,7 @@ const SECTION_REFS = {
 
 type ContextSection = keyof typeof SECTION_REFS;
 
-/** Map byte budget rendered into the explorer brief; the warning threshold for context maps, below the failure threshold `MAP_HARD_LIMIT`. */
+/** Bytes. */
 export const DEFAULT_MAP_BUDGET = 16_384;
 export const MAP_HARD_LIMIT = 2 * DEFAULT_MAP_BUDGET;
 
@@ -107,7 +107,6 @@ export const parseContextMap = (source: string) => {
   const commit = COMMIT.exec(commitLine?.original ?? "")?.[1] ?? "";
 
   return {
-    /** Null for an absent or malformed value. */
     commit: /^[0-9a-f]{7,64}$/iu.test(commit) ? commit : null,
     commitLine: commitLine?.line ?? null,
     sections: keysOf(SECTION_REFS).map((section) => {
@@ -136,11 +135,9 @@ export const parseContextMap = (source: string) => {
 
 type ContextMap = ReturnType<typeof parseContextMap>;
 
-/** Every entry of the map, one per line, in section order. */
 export const mapEntries = (map: ContextMap) =>
   map.sections.flatMap((section) => section.entries);
 
-/** Every safe path that the map cites, once each. */
 export const citedPaths = (map: ContextMap) => [
   ...new Set(
     mapEntries(map)
@@ -262,7 +259,6 @@ const missingRefRequirement = (
     : null;
 };
 
-/** Checks map refs, invariant quotes and each cited path's Git status through the caller's readers. */
 export const lintContextMap = (
   { commit, commitLine, sections, bytes }: ContextMap,
   { pathStatus, readRepoFile }: ContextLintOptions

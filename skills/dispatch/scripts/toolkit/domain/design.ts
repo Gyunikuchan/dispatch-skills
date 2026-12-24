@@ -53,7 +53,6 @@ const lint = linter({
 
 const BOX_LABELS = ["Parent", "Decide", "Risk", "Increments"];
 
-/** The design's required `##` sections in template order. */
 const DESIGN_HEADINGS = {
   glance: GLANCE_HEADING,
   approach: "## Approach",
@@ -88,7 +87,7 @@ const INCREMENT_FIELDS = [
   "Rollback boundary",
 ];
 
-/** Contract fields of an increment; the relation fields and `Grounding leads` are optional, and an omitted relation reads as `none`. */
+/** The relation fields and `Grounding leads` are optional; an omitted relation reads as `none`. */
 const CONTRACT_FIELDS = [
   ...INCREMENT_FIELDS,
   "Parallel with",
@@ -142,7 +141,6 @@ const DETAIL_HEADING = new RegExp(
   "u"
 );
 
-/** The graph header must name GRAPH_COLUMNS in order, so no column is read from the wrong cell. */
 const graphHeaderDefects = (header: { text: string; line: number } | null) => {
   const cells = splitRow(header?.text ?? "");
 
@@ -166,7 +164,7 @@ type GraphRow = Pick<
   "id" | "summary" | "prerequisites" | "paths"
 >;
 
-/** `| I<nn> | <summary> | <prerequisites> | <paths> |` rows of the graph section only; row order is the scheduling order. */
+/** Row order is the scheduling order. */
 const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
   const defects: LintDefect[] = [];
   const rows: GraphRow[] = [];
@@ -321,7 +319,6 @@ const incrementDetails = (lines: readonly StructuralLine[]) => {
   return blocks;
 };
 
-/** Each `### AD-<n>` block folds its trade-offs and rejected alternatives; visible `Decision` and `Rationale` bullets alone need no fold. */
 const unfoldedDecisions = (lines: readonly StructuralLine[]) => {
   const decisions = sectionBody(lines, DESIGN_HEADINGS.decisions);
 
@@ -346,7 +343,7 @@ const unfoldedDecisions = (lines: readonly StructuralLine[]) => {
 
 // SECTION: Increment requirements
 
-/** The Approach bullets `REQ-<n> → <strategy> in `I01`` or `... in `I01`–`I04``: the REQs before the arrow and the increment refs after it. */
+/** `REQ-<n> → <strategy> in `I01`` or `... in `I01`–`I04``: the REQs before the arrow and the increment refs after it. */
 const approachMappings = (lines: readonly StructuralLine[]) => {
   const bullets: string[] = [];
 
@@ -381,11 +378,10 @@ const relationIds = (value = "") => {
   return ids.every(isIncrementId) ? ids : null;
 };
 
-/** The one pair rule: an increment runs beside `other` only when it admits it, and the parse refuses a pair whose sides disagree. */
+/** One side decides, because the parse refuses a pair whose sides disagree. */
 const admits = ({ parallelWith }: DesignIncrement, other: string) =>
   parallelWith === "all" || parallelWith.includes(other);
 
-/** Faults inside one increment's relations: unknown or own IDs, `all` beside conflicts, an ID in both fields. */
 const incrementMessages = (
   { id, parallelWith, conflictsWith }: DesignIncrement,
   ids: readonly string[]
@@ -419,7 +415,6 @@ const incrementMessages = (
   ];
 };
 
-/** Each pair must agree: both list each other in `Conflicts with` or neither does, and both admit each other in `Parallel with` or neither does. */
 const pairMessages = (increments: readonly DesignIncrement[]) =>
   increments.flatMap((left, index) =>
     increments.slice(index + 1).flatMap((right) => {
@@ -440,7 +435,6 @@ const pairMessages = (increments: readonly DesignIncrement[]) =>
     })
   );
 
-/** Whole-design check of the `Parallel with` and `Conflicts with` fields; an increment with an unreadable field joins no further check. */
 const parallelDefects = (increments: readonly DesignIncrement[]) => {
   const unreadable = increments.flatMap(({ id, contract }) =>
     (
@@ -476,7 +470,6 @@ const parallelDefects = (increments: readonly DesignIncrement[]) => {
   ].map((message) => lint("parallel-contract", null, message));
 };
 
-/** The `others` that cannot run beside `id`; an increment is never incompatible with itself. */
 export const incompatibleIncrements = (
   { increments }: ParsedDesign,
   id: string,
@@ -520,7 +513,6 @@ const boundaryTokenDefects = ({ id, contract }: DesignIncrement) =>
         ];
   });
 
-/** Faults of one increment's behaviour, required fields, fold and contract tokens. */
 const contractDefects = (increment: DesignIncrement, block: IncrementBlock) => {
   const { id, behaviour, contract } = increment;
 
@@ -558,7 +550,6 @@ const contractDefects = (increment: DesignIncrement, block: IncrementBlock) => {
   ];
 };
 
-/** The increments of a design with the faults of each contract; a row without its details block gets an empty contract. */
 const parseIncrements = (lines: readonly StructuralLine[]) => {
   const graph = parseIncrementGraph(lines);
   const blocks = incrementDetails(lines);
@@ -617,7 +608,7 @@ const parseIncrements = (lines: readonly StructuralLine[]) => {
   };
 };
 
-/** Parses and lints a design; any defect-severity diagnostic fails the parse and withholds the design but its increments, which a plan's paths can still be judged by. */
+/** A failed parse still returns the increments, because a plan's paths can be judged by them. */
 export const parseDesign = (source: string) => {
   const lines = structuralLines(source);
   const defects: LintDefect[] = [];

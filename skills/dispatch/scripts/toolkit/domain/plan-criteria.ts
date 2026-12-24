@@ -16,7 +16,6 @@ const FIELD =
 /** The trailing `(REQ-<n>[, REQ-<n>...] · <class>)` of a criterion line. */
 const NOTE = /\s*\((?<cap1>[^()]*)\)\s*$/u;
 
-/** Splits a criterion's text into its outcome, requirement IDs and evidence class; the tail may be absent or malformed, which the caller reports. */
 const readNote = (text: string) => {
   const note = NOTE.exec(text);
   const inner = note?.[1] ?? "";
@@ -39,7 +38,6 @@ const readNote = (text: string) => {
   };
 };
 
-/** The ID and note of a `[SC#]` line; null without an ID, which leaves nothing to map or prove. */
 const readHead = (text: string, line: number, out: LintDefect[]) => {
   const heading = criterionHeading(text);
 
@@ -100,7 +98,6 @@ const unexpectedLine = ({ text, line }: StructuralLine) =>
     `Unexpected line in Success Criteria: "${text.trim()}"; only [SC#] criterion lines and their Review:, Enforcement infeasibility: and Integration: fields belong here; commands go under ### Checks & Seams.`
   );
 
-/** The fields beneath a criterion line; any other line is a defect, so a retired syntax fails at its first line. */
 const readFields = (lines: readonly StructuralLine[], out: LintDefect[]) =>
   lines.flatMap((entry): Field[] => {
     const { text, line } = entry;
@@ -193,7 +190,6 @@ export const parseCriteria = (
     return text === undefined ? [] : [{ index, entry, text }];
   });
 
-  // A field above the first criterion belongs to none.
   out.push(
     ...section
       .slice(0, starts[0]?.index)
@@ -287,7 +283,6 @@ const REVIEW_MESSAGES: readonly (readonly [ReviewLabel, string])[] = [
   ],
 ];
 
-/** A person or the host reads an `inspect` or `review` criterion through its `Review:` lines; a `check` criterion has the plan commands and takes no `Review:`. */
 const reviewDefects = (
   {
     id,

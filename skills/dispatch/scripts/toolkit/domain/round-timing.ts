@@ -4,7 +4,6 @@ import type { UnmeasuredReason } from "./diagnostics-types.ts";
 
 export type RoundTiming = NonNullable<RunFacts["roundTiming"]>[number];
 
-/** Why a slot with no valid attempt is unmeasured: a native slot without a matched span, else a killed, unended or unlaunched CLI attempt. */
 const unmeasuredReasonOf = (
   attempts: RoundTiming["slots"][number]["attempts"]
 ): UnmeasuredReason => {
@@ -21,10 +20,7 @@ const unmeasuredReasonOf = (
   return started.length > 0 ? "no end" : "not launched";
 };
 
-/**
- * The one critical-path computation. A slot spans its earliest valid start to its latest valid end; the slot that ends last is critical,
- * and a round with an unmeasured slot marks it a lower bound. Offsets run from the round's first start, slack to the critical end.
- */
+/** A round with an unmeasured slot makes its critical path a lower bound. */
 export const timingSlotsOf = (round: RoundTiming) => {
   const spans = round.slots.map(({ attempts }) => {
     const valid = attempts.flatMap((a) =>

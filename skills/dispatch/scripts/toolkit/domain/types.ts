@@ -11,7 +11,7 @@ export const FINDING_ORIGINS = ["original", "fix-induced", "unknown"] as const;
 
 export type FindingOrigin = (typeof FINDING_ORIGINS)[number];
 
-/** Spec §7.7; `dupOf` names the first finding a duplicate repeats. */
+/** `dupOf` names the first finding a duplicate repeats. */
 export interface Finding {
   id: string;
   severity: Severity;

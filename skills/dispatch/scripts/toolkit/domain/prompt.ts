@@ -57,7 +57,6 @@ const head = (value: string) => value.split(/\r\n|\n|\r/u)[0] ?? "";
 
 const ROW_CLIP = 120;
 
-/** Whether the accepted row of `entry` prints its defect whole: a MUST row does, and any other row keeps its first line cut at `ROW_CLIP`. */
 export const showsDefectWhole = (entry: Settled) =>
   entry.severity === "MUST" ||
   (head(entry.defect) === entry.defect && entry.defect.length <= ROW_CLIP);
@@ -119,7 +118,6 @@ export const settledSection = (
   return `\n\n### Settled in earlier rounds\n${visible.map(row).join("\n")}\n`;
 };
 
-/** An accepted finding with the fix its ruling chose. */
 export interface AcceptedFix {
   id: string;
   choice: string;
@@ -217,7 +215,6 @@ export const extractTemplate = (
 
 // SECTION: Frame assembly
 
-/** Leading `<Name>` bullets and `## NAME` sections of a kind block; fences never open a section. */
 const parseKindBlock = (markdown: string) => {
   const blocks = splitSections(structuralLines(markdown), 2);
 
@@ -521,7 +518,6 @@ export const qualityBar = (
 ) =>
   `## quality\n\n${qualityCriteria(markdown, consumer, rotation, specStageMarkdown)}`;
 
-/** Fills every `<<slot:NAME>>` of the frame with the `## NAME` body of the kind block or a shared block; each slot needs exactly one such section. */
 export const assembleTemplate = (
   frameMarkdown: string,
   kindMarkdown: string,
@@ -587,7 +583,6 @@ export const assembleTemplate = (
 
 // SECTION: Substitution
 
-/** Substitutes declared placeholders; a missing declared value or an undeclared value name throws. */
 export const fillTemplate = (
   template: string,
   variables: readonly string[],

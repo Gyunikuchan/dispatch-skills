@@ -58,7 +58,6 @@ const skipUnreadableRef = (prefix: string) => {
   );
 };
 
-/** Validates backticked exact repo-relative `path:line` and `path:start-end` citations in governed plan/design sections. */
 export const lintCitations = (
   source: string,
   readRepoFile: (relPath: string) => string | null

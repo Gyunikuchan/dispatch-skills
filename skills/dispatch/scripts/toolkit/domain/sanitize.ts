@@ -18,7 +18,6 @@ const CONTROL = new RegExp(`${CSI}|${OSC}|${OTHER_CONTROLS}`, "gu");
 
 export const stripControls = (text: string) => text.replaceAll(CONTROL, "");
 
-/** Replaces HTML comment delimiters with inert entities so rendered Markdown never hides text. */
 export const neutralizeComments = (text: string) =>
   text.replaceAll("<!--", "&lt;!--").replaceAll(/--!?>/gu, "--&gt;");
 
@@ -34,7 +33,6 @@ export const line = (value: unknown) =>
 export const safeText = (value: string) =>
   value.replaceAll("{{", "{ {").replaceAll("}}", "} }").replaceAll("](", "] (");
 
-/** A path in a Markdown line or section title stays on one line and holds no backtick. */
 export const displayPath = (rel: string) =>
   rel
     .replaceAll("\r", String.raw`\r`)
@@ -46,10 +44,6 @@ export const cell = (value: unknown) =>
     .replaceAll("\\", String.raw`\\`)
     .replaceAll("|", String.raw`\|`);
 
-/**
- * One-line relay text: drops fenced blocks, tool-call lines, embedded tool markup, and control sequences;
- * keeps code-span contents without delimiters; neutralises comment markers.
- */
 export const sanitizeText = (text: string) => {
   const kept: string[] = [];
   let fence: ReturnType<typeof openingFence> = null;

@@ -6,7 +6,6 @@ import type { Glance } from "./types.ts";
 /** The summary section that the spec, the plan and the design templates share. */
 export const GLANCE_HEADING = "## At a Glance";
 
-/** The `What` text and the visuals of the first summary section; null without one. */
 export const parseGlance = (
   lines: readonly StructuralLine[]
 ): Glance | null => {

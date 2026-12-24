@@ -12,7 +12,7 @@ const SAFE_CHAR = /[A-Za-z0-9._/@+-]/u;
 export const safePathspec = (value: string) =>
   value !== "" && Array.from(value).every((char) => SAFE_CHAR.test(char));
 
-// Citations come only from added lines (`+`, not the `+++` header); removed and context lines carry no claim.
+// Removed and context lines carry no claim.
 export const addedCitations = (diff: string) => {
   const citations: FileRef[] = [];
 
@@ -72,7 +72,7 @@ export const consumerSearchText = (excludes: readonly string[]) =>
 
 export type LiteReviewKind = "plan" | "design" | "code" | "sync";
 
-/** The ledger note every lite review records: the part the tool reads. The orchestrator adds free text after `; `. A plan or design review passes the governed `hash` it reviewed, so only a note for the current text clears the debt. A code or sync review passes the `commits` that its brief shows, so the note clears only those. */
+/** The part of a lite review's ledger note that the tool reads; the orchestrator adds free text after `; `. The governed `hash` or the `commits` limit which debt it clears. */
 export const liteNoteSkeleton = (
   kind: LiteReviewKind,
   key: string,
@@ -87,7 +87,6 @@ export const liteNoteSkeleton = (
   },
 });
 
-/** The text of the note that the tool mints when only skippable text changed. */
 export const skippedNote = (hash: string, reason: string) =>
   `mode=skipped; hash=${hash}; reason=${reason}`;
 
@@ -98,11 +97,10 @@ const LITE_NOTE =
 // A skeleton field left unfilled: `<` opens it at a letter or digit and not after a word character, `>` closes it with no space before. `Map<string, T>` and `took <4 ms and >3 runs` are text.
 const PLACEHOLDER = /(?<!\w)<[A-Za-z0-9](?:[^<>]*[^<>\s])?>/u;
 
-/** The first placeholder in `text` outside code spans, or null: the one rule that the parser and the ledger share. */
 export const unfilledPlaceholder = (text: string) =>
   PLACEHOLDER.exec(text.replaceAll(CODE_SPAN, " "))?.[0] ?? null;
 
-/** The mode and governed hash of a plan or design lite note, or null for a code, sync or malformed note and for a reviewed note that holds a placeholder: the only reader of that note grammar. */
+/** Null for a code, sync or malformed note and for a reviewed note that holds a placeholder. */
 export const parseLiteNote = (text: unknown) => {
   const trimmed = typeof text === "string" ? text.trim() : "";
   const { mode, hash, kind } = LITE_NOTE.exec(trimmed)?.groups ?? {};
@@ -114,11 +112,9 @@ export const parseLiteNote = (text: unknown) => {
     : null;
 };
 
-// A code or sync note names its commits right after its kind, then ends or goes on with `; ` and free text.
 const COMMIT_NOTE =
   /^kind (?<kind>code|sync); commits=(?<commits>[^;\s]+)(?:;[\s\S]*)?$/u;
 
-/** The kind and commits of a code or sync lite note, or null for any other text, a malformed commit list and a note that holds a placeholder: the only reader of that note grammar. */
 export const parseCommitNote = (text: unknown) => {
   const trimmed = typeof text === "string" ? text.trim() : "";
   const { kind, commits } = COMMIT_NOTE.exec(trimmed)?.groups ?? {};
@@ -131,17 +127,17 @@ export const parseCommitNote = (text: unknown) => {
     : null;
 };
 
-/** Whether `key` is a plan, design or code lite note key or a sync review key: the keys whose notes clear a delivery gate. */
+/** The keys whose notes clear a delivery gate. */
 export const isLiteNoteKey = (key: unknown) =>
   parseLiteNoteKey(key) !== null || SYNC_REVIEW_KEY.parse(key) !== null;
 
-/** Whether a note under a lite key declares `mode=skipped`. Only `brief fix-review-lite --skip` proves a skip, so an external append of one is refused whoever the author. */
+/** Only `brief fix-review-lite --skip` proves a skip, so an external append of one is refused whoever the author. */
 export const isExternalSkippedNote = (key: string, text: unknown) =>
   parseLiteNoteKey(key) !== null &&
   typeof text === "string" &&
   /\bmode\s*=\s*skipped\b/iu.test(text);
 
-/** One more than the highest integer suffix of a note key under `prefix`, so a repeat review never reuses a key. */
+/** A repeat review never reuses a key. */
 export const nextNoteOrdinal = (
   records: readonly { kind: string; key: string }[],
   prefix: string
