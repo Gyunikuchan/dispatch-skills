@@ -30,9 +30,8 @@ const SECTION_REFS = {
 
 type ContextSection = keyof typeof SECTION_REFS;
 
-/** Bytes. */
+/** Map byte budget rendered into the explorer brief and the warning threshold for context maps. */
 export const DEFAULT_MAP_BUDGET = 16_384;
-export const MAP_HARD_LIMIT = 2 * DEFAULT_MAP_BUDGET;
 
 const lint = linter({
   "context-ref-unsafe": "defect",
@@ -44,7 +43,6 @@ const lint = linter({
   "context-uncommitted": "defect",
   "context-missing-section": "warning",
   "context-missing-ref": "warning",
-  "context-size": "defect",
   "context-size-warning": "warning",
 });
 
@@ -329,13 +327,7 @@ export const lintContextMap = (
     }
   }
 
-  if (bytes > MAP_HARD_LIMIT) {
-    add(
-      "context-size",
-      null,
-      `Context map is ${bytes} UTF-8 bytes; the hard limit is ${MAP_HARD_LIMIT}.`
-    );
-  } else if (bytes > DEFAULT_MAP_BUDGET) {
+  if (bytes > DEFAULT_MAP_BUDGET) {
     add(
       "context-size-warning",
       null,

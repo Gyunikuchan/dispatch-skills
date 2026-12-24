@@ -55,6 +55,61 @@ const SENSITIVE_BASENAME_PATTERNS: readonly RegExp[] = [
   /(?:^|[^a-z0-9])secrets?(?:[^a-z0-9]|$)/i,
 ];
 
+// NOTE: shell, SQL, config and data files stay denied, because they often hold literal credentials.
+const SOURCE_EXTENSIONS = [
+  "ts",
+  "tsx",
+  "mts",
+  "cts",
+  "js",
+  "jsx",
+  "mjs",
+  "cjs",
+  "vue",
+  "svelte",
+  "py",
+  "pyi",
+  "rb",
+  "php",
+  "go",
+  "rs",
+  "java",
+  "kt",
+  "kts",
+  "scala",
+  "groovy",
+  "clj",
+  "cs",
+  "fs",
+  "vb",
+  "c",
+  "h",
+  "cc",
+  "cpp",
+  "cxx",
+  "hh",
+  "hpp",
+  "m",
+  "mm",
+  "swift",
+  "dart",
+  "ex",
+  "exs",
+  "erl",
+  "hs",
+  "ml",
+  "lua",
+  "r",
+  "jl",
+  "zig",
+] as const;
+
+// oxlint-disable-next-line eslint/require-unicode-regexp -- see NOTE on SENSITIVE_BASENAME_PATTERNS.
+const SOURCE_FILE_PATTERN = new RegExp(
+  `\\.(?:${SOURCE_EXTENSIONS.join("|")})$`,
+  "i"
+);
+
 const SENSITIVE_DIR_PATTERNS: readonly RegExp[] = [
   /[/\\]\.ssh(?<rg1>[/\\]|$)/iu,
   /[/\\]\.gnupg(?<rg1>[/\\]|$)/iu,
@@ -82,6 +137,7 @@ const regexLiterals = (patterns: readonly RegExp[]) =>
 const DENYLIST_BLOCK =
   `[DENIED FILE PATTERNS]: ${regexLiterals(SENSITIVE_FILE_PATTERNS)}\n` +
   `[DENIED BASENAME WORDS] (tested on the file name; any character other than ASCII letters and digits separates words, e.g. api_token.txt and client-secrets.json): ${regexLiterals(SENSITIVE_BASENAME_PATTERNS)}\n` +
+  `[SOURCE FILES]: a file name that matches ${String(SOURCE_FILE_PATTERN)} is exempt from the denied basename words only; when the path is a symlink, its resolved file name must pass too.\n` +
   `[DENIED DIRECTORIES]: ${regexLiterals(SENSITIVE_DIR_PATTERNS)}`;
 
 type ScopeFs = Pick<RunnerFs, "realpath" | "readdir">;
@@ -155,6 +211,10 @@ const basename = (file: string) => file.split(/[/\\]/u).pop() ?? file;
 
 const worktreeRoot = (root: string) => path.join(root, SESSION_WORKTREES);
 
+const hasDeniedWord = (base: string) =>
+  !SOURCE_FILE_PATTERN.test(base) &&
+  SENSITIVE_BASENAME_PATTERNS.some((pattern) => pattern.test(base));
+
 /** Also matches the realpath (symlink target); an artifact of the session at `session` is exempt from the word patterns. */
 export const findSensitiveMatch = (
   file: string,
@@ -214,10 +274,7 @@ export const findSensitiveMatch = (
       return "file";
     }
 
-    if (
-      !sessionExempt &&
-      SENSITIVE_BASENAME_PATTERNS.some((pattern) => pattern.test(base))
-    ) {
+    if (!sessionExempt && hasDeniedWord(base)) {
       return "file";
     }
   }

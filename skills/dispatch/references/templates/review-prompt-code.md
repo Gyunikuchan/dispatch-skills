@@ -30,7 +30,7 @@ Anchor reuse findings on the new symbol, citing the existing equivalent as `path
 
 ## inspection
 
-Obey an explicit Git range in Scope. Otherwise inspect unstaged, staged and untracked source and text files, excluding `.scratch/`, generated, vendored and binary paths; when those are empty, use only the caller-supplied merge-base-to-`HEAD` range, never `HEAD~1`. Inspect the changed hunks and the tests needed to verify a claim. On a `Full review`, verify every caller of a changed shared invariant, contract or signature in this round, so later rounds do not find them one at a time. Use the repository's code-graph index (for example CodeGraph callers) when one exists, else search.
+Obey an explicit Git range in Scope. Otherwise inspect unstaged, staged and untracked source and text files, excluding `.scratch/`, generated, vendored and binary paths; when those are empty, use only the caller-supplied merge-base-to-`HEAD` range, never `HEAD~1`. Inspect the changed hunks and the tests needed to verify a claim. On a `Full review`, verify every caller of a changed shared invariant, contract or signature in this round, so later rounds do not find them one at a time. Use the repository's code index when one exists, else search.
 
 ## severity
 

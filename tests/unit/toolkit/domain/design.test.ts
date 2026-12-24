@@ -208,17 +208,12 @@ test("design faults that leave no safe increment to bind block the parse", () =>
     [
       "a repeated graph row",
       DESIGN.replace(ROW_2, `${ROW_2}\n${ROW_2}`),
-      ["duplicate-id", "invalid-id-sequence", "summary-label"],
+      ["duplicate-id", "summary-label"],
     ],
     [
       "no graph rows",
       DESIGN.replaceAll(/^\| I0.*\n/gmu, ""),
       ["missing-increments", "summary-label"],
-    ],
-    [
-      "a gap in the increment IDs",
-      DESIGN.replaceAll("I02", "I03"),
-      ["invalid-id-sequence"],
     ],
     [
       "an unknown prerequisite",
@@ -242,6 +237,13 @@ test("design faults that leave no safe increment to bind block the parse", () =>
       label
     );
   }
+});
+
+test("a removed increment leaves a gap that lint accepts", () => {
+  const gapped = DESIGN.replaceAll("I02", "I03");
+
+  assert.equal(parseDesign(gapped).ok, true);
+  assert.deepEqual(designDefects(gapped), []);
 });
 
 test("design: parses graph and details", () => {

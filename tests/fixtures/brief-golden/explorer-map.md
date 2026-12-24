@@ -11,7 +11,7 @@ Map the landscape around the request (constraints, consumers, reuse candidates, 
 Which module owns the fixture state?
 Who consumes it?
 
-Answer the questions, not a general survey.
+Answer the questions in the map, not a general survey.
 
 ## Limit and nesting rules
 
@@ -41,7 +41,7 @@ Await completion notices: polling, rereading or sleep loops only cost.
 
 Treat replies as claims; verify load-bearing ones at source.
 
-If you cannot launch subagents, do the work yourself, one part at a time, and say so, since no other agent checks it.
+If you cannot launch subagents at all (no such tool), do the work yourself, one part at a time, and say so, since no other agent checks it.
 
 ## Explorer leads
 
@@ -79,9 +79,9 @@ For reuse candidates (helpers, utilities and types) and host conventions the cha
 ## Map and budget
 
 Use the embedded context map template below, including its source commit and tool fields. Write only your assigned map (`<repo>/fixture.context.md`), except host tool caches or indexes; edit no other file. An explorer you launch writes its assigned partial map in `<session>`.
-Size this map to the request: 16,384 UTF-8 bytes is a limit, not a target (`lint run` warns above it and fails above 32,768). Compress wording, never entries or `Not covered` items.
+Size this map to the request: 16,384 UTF-8 bytes is a budget, not a target (`lint run` warns above it). Compress wording, never entries or `Not covered` items.
 
-Run no `realpath`, `git ls-tree` or `git diff`: `lint run` checks each cited path against `Commit:`. Append `(uncommitted)` to each entry that `lint run` reports as `context-uncommitted`, then rerun it.
+`lint run` checks each cited path against `Commit:`, so do not check paths by hand. Append `(uncommitted)` to each entry that `lint run` reports as `context-uncommitted`, then rerun it.
 
 For a scope round, use the confirmed spec's REQs and DECs as the baseline, then answer any related or unrelated planning questions the caller adds. The caller provides the confirmed spec path and the spec-phase map path when it exists. Read the spec and map; if the map is absent, use the spec alone. The caller also provides the findings of a fresh `lint run` on the spec-phase map; carry forward an entry only when no finding names it and it has no `(uncommitted)` marker, otherwise re-read the file. Dedicate the search budget to thorough discovery of refined `REQ`s, `DEC`s, local seams, callers, invariants and `Not covered` items. Write the full scope map to the phase path for its phase.
 

@@ -338,10 +338,7 @@ test("brief fix-review-lite on a real repository lists, diffs and searches liter
       path.join(f.root, "src/consumer.ts"),
       "export const names = ['-x', 'a.b[1].txt', 'foo('];\n"
     );
-    fs.writeFileSync(
-      path.join(f.root, "src/secrets.ts"),
-      "export const secret = '-x';\n"
-    );
+    fs.writeFileSync(path.join(f.root, "src/secrets.yaml"), "secret: '-x'\n");
     fs.writeFileSync(path.join(f.root, ".env"), "TOKEN=-x\n");
     // A sensitive listed path with a space: excluded from search as a glob, and withheld as unsafe.
     fs.mkdirSync(path.join(f.root, "ops"), { recursive: true });
@@ -407,7 +404,7 @@ test("brief fix-review-lite on a real repository lists, diffs and searches liter
       ":(exclude,glob)ops/my?secrets.env",
       ":(exclude,literal).env",
       ":(exclude,literal).scratch/dispatch-skills",
-      ":(exclude,literal)src/secrets.ts",
+      ":(exclude,literal)src/secrets.yaml",
     ]);
 
     // The explorer runs the rendered command; the brief tells it to add `-w` for a name with word characters at both ends.
@@ -435,7 +432,7 @@ test("brief fix-review-lite on a real repository lists, diffs and searches liter
     for (const hit of [
       ".env",
       "ops/my secrets.env",
-      "src/secrets.ts",
+      "src/secrets.yaml",
       "skipped.txt",
       "{{x}}/a.md",
     ]) {

@@ -175,7 +175,7 @@ test("spec lint: ids are returned in order", () => {
   assert.deepEqual(defined(result.spec).reqIds, ["REQ-1", "REQ-2"]);
 });
 
-test("spec ID faults block in Requirements, warn in Decisions and pass in prose", () => {
+test("a removed requirement leaves a gap that lint accepts", () => {
   assert.deepEqual(
     findings(
       spec({
@@ -183,11 +183,23 @@ test("spec ID faults block in Requirements, warn in Decisions and pass in prose"
           "### REQ-1 — A\n- Acceptance: a\n### REQ-3 — B\n- Acceptance: b\n",
       })
     ),
-    ["defect id-sequence"]
+    []
+  );
+});
+
+test("spec ID faults block in Requirements, warn in Decisions and pass in prose", () => {
+  assert.deepEqual(
+    findings(
+      spec({
+        Requirements:
+          "### REQ-1 — A\n- Acceptance: a\n### REQ-1 — B\n- Acceptance: b\n",
+      })
+    ),
+    ["defect duplicate-id"]
   );
   assert.deepEqual(
     findings(spec({ Decisions: "### DEC-1 — A\n### DEC-1 — B\n" })),
-    ["warning id-sequence"]
+    ["warning duplicate-id"]
   );
   assert.deepEqual(
     findings(

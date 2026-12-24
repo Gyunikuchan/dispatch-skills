@@ -12,7 +12,7 @@ Map the landscape around the request (constraints, consumers, reuse candidates, 
 
 {{questions}}
 
-Answer the questions, not a general survey.
+Answer the questions<!-- kind: map --> in the map<!-- /kind: map -->, not a general survey.
 
 <!-- nesting -->
 ## Limit and nesting rules
@@ -69,9 +69,9 @@ For reuse candidates (helpers, utilities and types) and host conventions the cha
 
 Use the embedded context map template below, including its source commit and tool fields. Write only your assigned map (`{{outputPath}}`), except host tool caches or indexes; edit no other file.<!-- nesting --> An explorer you launch writes its assigned partial map in `{{session}}`.<!-- /nesting -->
 
-Size this map to the request: {{mapBudget}} UTF-8 bytes is a limit, not a target (`lint run` warns above it and fails above {{mapHardLimit}}). Compress wording, never entries or `Not covered` items.
+Size this map to the request: {{mapBudget}} UTF-8 bytes is a budget, not a target (`lint run` warns above it). Compress wording, never entries or `Not covered` items.
 
-Run no `realpath`, `git ls-tree` or `git diff`: `lint run` checks each cited path against `Commit:`. Append `(uncommitted)` to each entry that `lint run` reports as `context-uncommitted`, then rerun it.
+`lint run` checks each cited path against `Commit:`, so do not check paths by hand. Append `(uncommitted)` to each entry that `lint run` reports as `context-uncommitted`, then rerun it.
 
 <!-- phase: scope -->
 For a scope round, use the confirmed spec's REQs and DECs as the baseline, then answer any related or unrelated planning questions the caller adds. The caller provides the confirmed spec path and the spec-phase map path when it exists. Read the spec and map; if the map is absent, use the spec alone. The caller also provides the findings of a fresh `lint run` on the spec-phase map; carry forward an entry only when no finding names it and it has no `(uncommitted)` marker, otherwise re-read the file. Dedicate the search budget to thorough discovery of refined `REQ`s, `DEC`s, local seams, callers, invariants and `Not covered` items. Write the full scope map to the phase path for its phase.
@@ -112,7 +112,7 @@ Write no files. Reply inline within {{replyLimit}} UTF-8 bytes, because the call
 
 - the distilled answer
 - the cited sources
-- open items: any unread remainder and unresolved dynamic dispatch{{friction}}
+- open items: what you did not read or settle, and why; unresolved dynamic dispatch{{friction}}
 <!-- nesting -->
 - the model and tokens of each explorer you launched, or `unavailable`
 

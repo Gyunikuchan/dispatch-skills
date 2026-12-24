@@ -196,6 +196,48 @@ test("delegates-sensitive-file-guardrail: sensitive symlink targets are checked 
   }
 });
 
+test("source files are exempt from the word patterns only", () => {
+  for (const name of [
+    "token.ts",
+    "refresh_token.py",
+    "client-secret.test.tsx",
+    "Secrets.CS",
+  ]) {
+    assert.equal(findSensitiveMatch(`/repo/${name}`, unresolved), null, name);
+  }
+
+  for (const name of [
+    "token.ts.txt",
+    "token.ts.bak",
+    "secret.json",
+    "secrets.yaml",
+    "set-secrets.sh",
+    "seed-token.sql",
+    // Long s: `iu` would fold it into `.ts`.
+    "token.tſ",
+    ".env.ts",
+    "id_rsa.py",
+  ]) {
+    assert.equal(findSensitiveMatch(`/repo/${name}`, unresolved), "file", name);
+  }
+
+  assert.equal(
+    findSensitiveMatch(
+      "/repo/token.ts",
+      scopeFs(() => "/repo/api_token.txt")
+    ),
+    "file",
+    "a source name does not hide a denied symlink target"
+  );
+  assert.equal(findSensitiveMatch("/home/u/.aws/token.ts", unresolved), "dir");
+
+  const prompt = formatSafetyPrompt("Review it", memFs({}));
+  assert.match(
+    prompt,
+    /^\[SOURCE FILES\]: .*\(\?:ts\|tsx\|.*\)\$\/i is exempt/mu
+  );
+});
+
 /** The patterns that the line of the prompt headed `label` lists. */
 const promptPatterns = (prompt: string, label: string) => {
   const line = defined(

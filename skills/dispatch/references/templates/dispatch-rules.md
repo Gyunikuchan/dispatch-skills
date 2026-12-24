@@ -31,7 +31,7 @@ Launch each research explorer read-only: a write-capable one can edit unreviewed
 <!-- /role: host, child-orchestrator, explorer -->
 
 <!-- role: host, child-orchestrator -->
-If the host cannot apply the launch or configured models run out, report a blocker with retained evidence and launch nothing.
+If the host cannot apply the launch or configured models run out, launch no substitute, because the user chose the models and their cost. Do an explorer's or utility worker's work yourself and tell the user what failed; for any other role, report a blocker with retained evidence.
 <!-- /role: host, child-orchestrator -->
 
 ## Await and continue
@@ -56,11 +56,11 @@ Treat replies as claims; verify load-bearing ones at source.
 <!-- /role: host, child-orchestrator, explorer, verifier-lead -->
 
 <!-- role: host, explorer, verifier-lead -->
-If you cannot launch subagents, do the work yourself, one part at a time, and say so, since no other agent checks it.
+If you cannot launch subagents at all (no such tool), do the work yourself, one part at a time, and say so, since no other agent checks it.
 <!-- /role: host, explorer, verifier-lead -->
 
 <!-- role: child-orchestrator -->
-Return `blocked` when you cannot launch native subagents in your own context; the parent then runs this increment itself.
+Return `blocked` when you cannot launch native subagents at all in your own context; the parent then runs this increment itself.
 <!-- /role: child-orchestrator -->
 
 ## Explorer leads
@@ -82,7 +82,7 @@ Keep your temporary files (scripts, data, backups) in `<session>/.state/scratch/
 
 Each role writes only inside its boundary; no role runs Git write commands ([Git boundary](../quality-bar.md#shared)). You launch:
 
-- Utility worker (Utility): launches nothing; writes assigned paths only; runs no toolkit except `lint run` on an assigned map and the commands an assigned `inspect` scenario names, these only with `--session` on a disposable copy of the session folder, under its own folder name in the assigned copy directory, writing only there and to the assigned output path.
+- Utility worker (Utility): launches nothing; writes assigned paths only; runs only the toolkit commands its brief assigns (e.g., `lint run` on an assigned map), never one that appends to the live session's ledger.
 - Writer (Coding or Utility): writes assigned task paths, or the integration worktree for a review or verification fix.
 - Reviewer or voice (Reasoning): launches nothing and reads directly; writes `replyPath` only.
 - Explorer lead or explorer, map or research (Utility): an explorer lead may launch explorers under its brief rule; each writes its assigned map only, partial maps included, and replies inline (research).

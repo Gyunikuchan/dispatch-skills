@@ -25,6 +25,7 @@
     "tests/**/*.ts",
     ".agents/skills/optimise-tests/**/*.ts",
     ".agents/skills/link-reader/**/*.ts",
+    ".agents/skills/refresh-pricing/**/*.ts",
     ".agents/skills/triage-diagnostics/**/*.ts"
   ]
 }
