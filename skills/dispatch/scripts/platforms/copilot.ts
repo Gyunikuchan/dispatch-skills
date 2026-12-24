@@ -47,8 +47,13 @@ const copilotDesktopCandidates = (env: OsEnv) => {
 const EFFORT_REJECTION =
   /^(?:error: invalid value '[^'\r\n]+' for '--reasoning-effort <level>'|Error: Model "[^"\r\n]+" does not support reasoning effort configuration \(requested: "[^"\r\n]+"\)\.)\r?$/imu;
 
-const UNSUPPORTED_HOST_WARNING =
-  /^Sandboxing is enabled but is not supported on this host\b[^\r\n]*(?:\r?\n|$)/iu;
+const UNSUPPORTED_HOST =
+  "Sandboxing is enabled but is not supported on this host";
+
+const UNSUPPORTED_HOST_WARNING = new RegExp(
+  `^${UNSUPPORTED_HOST}\\b[^\\r\\n]*(?:\\r?\\n|$)`,
+  "iu"
+);
 
 const classify = (text: string, checkSandbox = true) => {
   if (checkSandbox && isSandboxUnsupported(text)) {
@@ -158,8 +163,10 @@ export const copilot: SpecOf<"copilot"> = {
     },
   ],
   sandbox: {
-    inactive:
-      /(?:sandbox[^\n]*(?:not active|disabled)|sandboxing is enabled but is not supported on this host)/iu,
+    inactive: new RegExp(
+      `sandbox[^\\n]*(?:not active|disabled)|${UNSUPPORTED_HOST}`,
+      "iu"
+    ),
     supported: () => true,
   },
   modeCascadeOn: ["quota"],

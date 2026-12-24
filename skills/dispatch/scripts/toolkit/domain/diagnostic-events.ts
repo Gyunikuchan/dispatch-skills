@@ -4,7 +4,15 @@ import { DELIVERY_REASONS } from "./delivery-reasons.ts";
 
 /** Diagnostic id grammar: the capture and diagnostics modules mint these ids, and the sanitizer accepts exactly these shapes. */
 export const SUBJECT_ID = /^[a-f0-9]{16}$/u;
-export const REVIEW_KEY = /^review-[a-f0-9]{16}$/u;
+const REVIEW_KEY_FORM = "review-[a-f0-9]{16}";
+export const REVIEW_KEY = new RegExp(`^${REVIEW_KEY_FORM}$`, "u");
+
+/** An issue of one review generation: `<review key>/<round>/g<generation>/<issue id>`. */
+export const YIELD_ISSUE_KEY = new RegExp(
+  `^${REVIEW_KEY_FORM}/[0-9]{1,6}/g[0-9]{1,6}/[A-Za-z0-9._-]{1,40}$`,
+  "u"
+);
+
 export const DELEGATE_AGENT = /^delegate-(?:child-)?[a-f0-9]{16}$/u;
 export const DELEGATE_CHILD_PREFIX = "delegate-child-";
 

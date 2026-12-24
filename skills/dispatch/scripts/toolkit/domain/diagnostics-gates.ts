@@ -5,6 +5,7 @@ import {
   DELEGATE_AGENT,
   isActorAgent,
   REVIEW_KEY,
+  YIELD_ISSUE_KEY,
   SUBJECT_ID,
 } from "./diagnostic-events.ts";
 import { DIAGNOSTIC_LIMITS } from "./diagnostics-types.ts";
@@ -114,9 +115,7 @@ export const targetSlot = match(/^[A-Za-z0-9_-]{1,40}\[\d{1,3}\]$/u);
 export const configKey = match(/^[A-Za-z0-9_-]{1,40}$/u);
 export const version = match(/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]{1,32})?$/u);
 
-export const yieldIssueKey = match(
-  /^review-[0-9a-f]{16}\/[0-9]{1,6}\/g[0-9]{1,6}\/[A-Za-z0-9._-]{1,40}$/u
-);
+export const yieldIssueKey = match(YIELD_ISSUE_KEY);
 
 export const slotLabel = match(/^[A-Za-z0-9_.-]{1,40}(?:\[\d{1,3}\])?$/u);
 export const token = match(/^[a-z][a-z0-9-]{0,39}$/u);

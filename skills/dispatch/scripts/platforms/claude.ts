@@ -47,7 +47,12 @@ const MODEL_NOT_FOUND = /selected model|model\b[^\n]*\bnot found/iu;
 const CLI_OUTDATED =
   /claude_code_version_too_old|Claude Code \S+ does not support this model|unknown option '--permission-prompts'/iu;
 
-const ADVISORY = /^[^\n]*Sandbox disabled[^\n]*not active[^\n]*$/gimu;
+const SANDBOX_INACTIVE = /Sandbox disabled[^\n]*not active/iu;
+
+const ADVISORY = new RegExp(
+  `^[^\\n]*${SANDBOX_INACTIVE.source}[^\\n]*$`,
+  "gimu"
+);
 
 const exe = (env: OsEnv) => (env.os === "win32" ? ".exe" : "");
 
@@ -314,7 +319,7 @@ export const claude: SpecOf<"claude"> = {
     },
   ],
   sandbox: {
-    inactive: /Sandbox disabled[^\n]*not active/iu,
+    inactive: SANDBOX_INACTIVE,
 
     // Seatbelt on macOS, Bubblewrap on Linux/WSL2; native Windows has none.
     supported: (env) => env.os !== "win32",

@@ -34,6 +34,7 @@ import {
   subagentFiles,
 } from "../skills/dispatch/scripts/lib/usage/claude.ts";
 import { nodeHostUsageFs } from "../skills/dispatch/scripts/lib/usage/index.ts";
+import { readErrorReason } from "../skills/dispatch/scripts/lib/usage/read.ts";
 import type { HostUsageFacts } from "../skills/dispatch/scripts/lib/usage/rows.ts";
 import { readCaptures } from "../skills/dispatch/scripts/toolkit/capture-store.ts";
 import { diagnosticSubject } from "../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
@@ -190,9 +191,6 @@ const isStringValue = (value: unknown): value is string =>
 
 const isMissing = (error: unknown) =>
   ["ENOENT", "ENOTDIR"].includes(nodeErrorCode(error) ?? "");
-
-const readErrorReason = (error: unknown) =>
-  `read-error:${nodeErrorCode(error) ?? "EUNKNOWN"}`;
 
 const roundKey = (review: string, round: number) => `${review}\u0000${round}`;
 
