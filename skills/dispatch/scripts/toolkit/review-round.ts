@@ -52,7 +52,7 @@ import {
   underfillNote,
 } from "./fanout/launch.ts";
 import type { Overrides } from "./fanout/launch.ts";
-import { cliWaveState, fallbacksOf, wrapUpsOf } from "./fanout/store.ts";
+import { fallbacksOf, wrapUpsOf } from "./fanout/store.ts";
 import type { SlotOutcome, Validation } from "./fanout/store.ts";
 import { collectReplies, finalizeRound } from "./findings.ts";
 import type { Finalized, IntegrationMoves } from "./findings.ts";
@@ -74,6 +74,7 @@ import { loadPlan, ownedPaths } from "./plan-view.ts";
 import {
   confirmationPrompt,
   designContextSection,
+  REPORT_REQUEST,
   reviewPrompt,
 } from "./prompts.ts";
 import { binding, ceilingOptions, rowsOf } from "./records.ts";
@@ -1408,6 +1409,8 @@ const fanOutRound = async (
     outcomes: replies,
     ran,
     ignoredReports,
+    cliWave,
+    fallbacks,
   } = await fanOut(
     {
       dir: fanoutDir,
@@ -1421,6 +1424,7 @@ const fanOutRound = async (
         wholeTarget: isWholeTargetRound(round),
         spillDir,
         pinned: Boolean(pins),
+        reportRequest: REPORT_REQUEST,
         ...(previousGeneration !== undefined && {
           priorDir: reviewGenerationDirectory(previousDir, previousGeneration),
         }),
@@ -1452,17 +1456,15 @@ const fanOutRound = async (
     );
 
     const blocked = blockedReport(directory, n);
-    const wave = cliWaveState(fanoutDir);
-    const fallbacks = fallbacksOf(fanoutDir);
 
     return {
-      nativePending: nativePendingReply(native, wave, {
+      nativePending: nativePendingReply(native, cliWave, {
         value: {
           review,
           round: n,
           pending: native,
           ...warningValue,
-          ...(wave !== undefined && { cliWave: wave }),
+          ...(cliWave !== undefined && { cliWave }),
           ...(fallbacks.length && { fallbacks }),
           ...(ignoredReports.length && {
             ignoredFailureReports: ignoredReports,

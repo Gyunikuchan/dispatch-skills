@@ -1141,6 +1141,7 @@ test("a report retry after a mistyped confirmation ID carries the expected and u
         slots: [slot("claude")],
         prompt: "question",
         validate: check,
+        review: reviewLaunch(f),
       },
       f
     );
@@ -1219,6 +1220,7 @@ test("no-report resume retries the session report and defers other verdicts", as
         slots: [slot("claude")],
         prompt: "question",
         validate: check,
+        review: reviewLaunch(f),
       },
       f
     );
@@ -1302,6 +1304,7 @@ test("no-report resume retries the session report and defers other verdicts", as
         slots: [slot("claude")],
         prompt: "question",
         validate: check,
+        review: reviewLaunch(f),
       },
       f
     );
@@ -1358,6 +1361,7 @@ for (const item of [
           slots: [slot("claude")],
           prompt: "question",
           validate: check,
+          review: reviewLaunch(f),
         },
         f
       );
@@ -1440,6 +1444,7 @@ test("the no-report resume limit resets for the next model", async () => {
         slots: [slot("claude", ["first", "second"])],
         prompt: "question",
         validate: check,
+        review: reviewLaunch(f),
       },
       f
     );
@@ -8292,6 +8297,7 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
         slots: [slot("opencode")],
         prompt: "question",
         validate: check,
+        review: reviewLaunch(f),
       };
 
       await assert.rejects(fanOutcomes(input, f), /interrupted/u);
@@ -8371,6 +8377,7 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
         slots: [slot("opencode")],
         prompt: "question",
         validate: check,
+        review: reviewLaunch(f),
       };
 
       await assert.rejects(fanOutcomes(input, f), /interrupted/u);
@@ -8492,6 +8499,7 @@ test("saved session usage: new-layer record resumes without counting saved sessi
           slots: [slot("codex")],
           prompt: "question",
           validate: check,
+          review: reviewLaunch(f),
         },
         f
       );
@@ -8650,6 +8658,7 @@ test("saved session usage: an unknown baseline resumes and passes its window end
         slots: [slot("codex")],
         prompt: "question",
         validate: check,
+        review: reviewLaunch(f),
       },
       f
     );
@@ -8723,6 +8732,7 @@ test("wrap-up resume leaves the stall resume count unchanged", async () => {
         slots: [slot("claude")],
         prompt: "question",
         validate: check,
+        review: reviewLaunch(f),
       },
       f
     );

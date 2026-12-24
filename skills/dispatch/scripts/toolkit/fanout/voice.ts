@@ -50,8 +50,8 @@ const reportResumePromptPath = (promptPath: string) =>
   );
 
 // One line, so a Windows launch passes it inline instead of spilling it to a file; the runner adds the guardrail reminder.
-const reportResumePrompt = (reason: string) =>
-  `Your previous answer did not include a valid final report. Reply with only the final JSON report in the required format (a JSON object with "status" and "findings", plus "confirmations" with requestId (the assigned Request ID), decision and rationale for every assigned confirmation request), or {"status":"BLOCKED","reason":"<what you could not read, and why>"} if you cannot read the target or the governing spec. Do not repeat the review. Validation failure: ${reason.replaceAll(/\s*[\r\n]+\s*/gu, " ")}`;
+const reportResumePrompt = (request: string, reason: string) =>
+  `${request} Validation failure: ${reason.replaceAll(/\s*[\r\n]+\s*/gu, " ")}`;
 
 export const cliVoice = (
   input: Pick<
@@ -385,7 +385,10 @@ export const cliVoice = (
 
     /** Asks the same session for its missing report; false when it has none or its tries are spent. */
     const askForReport = (rejected: VoiceEnd) => {
+      const reportRequest = input.review?.reportRequest;
+
       if (
+        reportRequest === undefined ||
         rejected.cls !== "no-report" ||
         session.sessionId === null ||
         session.reportResumes >= MAX_REPORT_RESUMES ||
@@ -406,9 +409,11 @@ export const cliVoice = (
         // The log copy is evidence only; the resume proceeds without it.
       }
 
-      fs.writeFileSync(reportPromptPath, reportResumePrompt(rejected.reason), {
-        mode: 0o600,
-      });
+      fs.writeFileSync(
+        reportPromptPath,
+        reportResumePrompt(reportRequest, rejected.reason),
+        { mode: 0o600 }
+      );
 
       return true;
     };

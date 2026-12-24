@@ -20,6 +20,7 @@ import type {
   ReviewLaunch,
 } from "../../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
+import { REPORT_REQUEST } from "../../../../skills/dispatch/scripts/toolkit/prompts.ts";
 
 /** Writes `value` as one JSON line, creating its directory. */
 export const writeJson = (file: string, value: unknown) => {
@@ -45,6 +46,7 @@ export const reviewLaunch = (
   round: { review: "code", round: 1 },
   wholeTarget: true,
   spillDir: path.join(f.session, "spill"),
+  reportRequest: REPORT_REQUEST,
   pinned: false,
   ...extra,
 });

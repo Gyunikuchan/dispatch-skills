@@ -141,6 +141,8 @@ export interface ReviewLaunch {
   pinned: boolean;
   /** The generation directory of the round whose sessions a confirmation-only voice resumes. */
   priorDir?: string;
+  /** Asks a voice for the report that its answer lacks, in one line; the failed check follows it. */
+  reportRequest: string;
   /** When to wrap up a slow CLI voice early. */
   wrapUp?: WrapUpPolicy;
 }

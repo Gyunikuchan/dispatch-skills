@@ -18,7 +18,6 @@ import {
   underfillNote,
 } from "./fanout/launch.ts";
 import type { Overrides } from "./fanout/launch.ts";
-import { fallbacksOf, cliWaveState } from "./fanout/store.ts";
 import { levelGate, selectedLevel } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readNativeFailures, readTextPayload } from "./input.ts";
@@ -127,7 +126,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
 
     const dir = path.join(directory, `attempt-${attempt}`);
 
-    const { outcomes, ignoredReports } = await fanOut(
+    const { outcomes, ignoredReports, cliWave, fallbacks } = await fanOut(
       {
         dir,
         slots: [...slots.targets, ...slots.reserves],
@@ -167,9 +166,6 @@ export const delegateRun = async (ctx: HandlerContext) => {
 
     const native = outcomes.filter((outcome) => outcome.state === "native");
 
-    const wave = cliWaveState(dir);
-
-    const fallbacks = fallbacksOf(dir);
     const notes = `${fallbackNote(fallbacks)}${underfillNote(slots)}`;
 
     const value = {
@@ -177,7 +173,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
       failed,
       native,
       ...(fallbacks.length && { fallbacks }),
-      ...(wave !== undefined && { cliWave: wave }),
+      ...(cliWave !== undefined && { cliWave }),
       ...(ignoredReports.length && { ignoredFailureReports: ignoredReports }),
       ...(slots.underfill && { underfill: slots.underfill }),
     };
@@ -186,7 +182,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
     const summary = `${counts}${notes}`;
 
     if (native.length) {
-      return nativePendingReply(native, wave, {
+      return nativePendingReply(native, cliWave, {
         value,
         before: `${counts}: `,
         after: notes,

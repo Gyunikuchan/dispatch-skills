@@ -13,6 +13,8 @@ import { nextStep, physicalIn } from "./fanout/step.ts";
 import type { Phase, Step } from "./fanout/step.ts";
 import {
   assertSlotLabels,
+  cliWaveState,
+  fallbacksOf,
   firstModelOf,
   PROMPTS_DIR,
   readState,
@@ -476,5 +478,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
     ran,
     /** The reported attempts that no slot held when the call started. */
     ignoredReports,
+    cliWave: cliWaveState(dir),
+    fallbacks: fallbacksOf(dir),
   };
 };
