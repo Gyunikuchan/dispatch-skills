@@ -18,7 +18,6 @@ export const reviewRepo = async (...args: Parameters<typeof toolkitRepo>) => {
 
 export type ReviewRepo = Awaited<ReturnType<typeof reviewRepo>>;
 
-/** A review platform that finds nothing. */
 export const cleanReviewer: CliDeps["delegate"] = async () => {
   await Promise.resolve();
 

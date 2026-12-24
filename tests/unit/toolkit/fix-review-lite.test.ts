@@ -3528,9 +3528,51 @@ test("fix-review-lite sync brief: a repair is briefed alone once the merge and a
     const { exit, value, text } = await brief(f, null);
 
     assert.equal(exit, 0, text);
+    assert.equal(value?.["noteKey"], `sync-review:${SHA("c")}:2`);
     assert.deepEqual(narrow(value?.["noteSkeleton"], jsonObject)["data"], {
       text: `kind sync; commits=${SHA("9")}`,
     });
+    assert.equal(sectionLines(value).length, 1);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("fix-review-lite sync brief: a repair after a sync that the integration already held names no merge base", async () => {
+  const f = await fixture();
+
+  try {
+    await recordOpened(f, SHA("a"));
+    await appendRecords(
+      f.session,
+      {
+        kind: "integrate",
+        by: "tool",
+        data: {
+          phase: "synced",
+          from: SHA("a"),
+          to: SHA("b"),
+          head: SHA("c"),
+          merge: SHA("c"),
+        },
+      },
+      f.deps
+    );
+    await recordFix(f, SHA("9"));
+    syncGitStub(f, { exit: 0, stdout: "diff text\n", stderr: "" });
+
+    const { run } = f.deps;
+
+    f.deps.run = async (argv, options) =>
+      argv[1] === "rev-list"
+        ? out(`${SHA("c")} ${SHA("b")}\n`)
+        : await run(argv, options);
+
+    const { exit, value, text } = await brief(f, null);
+
+    assert.equal(exit, 0, text);
+    assert.equal(value?.["merge"], SHA("c"));
+    assert.doesNotMatch(text, /merge base/iu);
     assert.equal(sectionLines(value).length, 1);
   } finally {
     f.cleanup();

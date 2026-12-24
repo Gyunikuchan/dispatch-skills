@@ -4,7 +4,20 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { recordOpened, noOpVerification } from "../../helpers/ledger-setup.ts";
+import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  defined,
+  flag,
+  listOf,
+  parseJson,
+  text,
+  withFields,
+} from "../../helpers/guards.ts";
+import {
+  INTEGRATION_BRANCH,
+  recordOpened,
+  noOpVerification,
+} from "../../helpers/ledger-setup.ts";
 import { expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { landed } from "./helpers/delivery-world.ts";
@@ -400,6 +413,117 @@ describe("worktree deliver refusals on the Git model", () => {
       }
     });
   }
+});
+
+const SOURCE_REF = "refs/dispatch/test/delivered-source";
+
+/** The integration worktree and branch after a cleanup that found work it must keep. */
+const keepsIntegration = async (w: World) => {
+  await w.cleanup();
+  assert.ok(fs.existsSync(w.integration));
+  assert.ok(await w.has(`refs/heads/${INTEGRATION_BRANCH}`));
+};
+
+describe("worktree deliver records on the Git model", () => {
+  it("records a same-tree integration as a no-op, retains its source and makes no commit", async () => {
+    await withWorld(async (w) => {
+      await change(w, { "src/file.ts": "initial\n" });
+      await w.review();
+      await w.prove();
+      fs.writeFileSync(path.join(w.root, "src/file.ts"), "caller edit");
+
+      const source = await w.git(w.integration, "rev-parse", "HEAD");
+      const before = await callerState(w);
+
+      const { summary } = await w.deliverCli();
+
+      const first = parseJson(
+        defined(summary, "delivery"),
+        withFields({
+          commit: text,
+          committed: flag,
+          noop: flag,
+          paths: listOf(text),
+          source: text,
+        })
+      );
+
+      assert.deepEqual(first, {
+        ...first,
+        commit: w.base,
+        committed: false,
+        noop: true,
+        paths: [],
+        source,
+      });
+      assert.deepEqual(await callerState(w), before);
+
+      await w.deliverCli();
+      assert.deepEqual(
+        rowsOf(foldLedger(w.session), "integrate", "delivered").map(
+          ({ data }) => data.noop
+        ),
+        [true]
+      );
+      assert.equal(phases(w, "committed").length, 0);
+
+      await w.cleanup();
+      assert.ok(!(await w.has(`refs/heads/${INTEGRATION_BRANCH}`)));
+      assert.equal(await w.ref(SOURCE_REF), source);
+    });
+  });
+
+  it("refuses to move a source ref that the integration does not descend from", async () => {
+    await withWorld(async (w) => {
+      await w.review();
+      await w.prove();
+
+      const tree = await w.git(w.root, "rev-parse", "HEAD^{tree}");
+
+      const unrelated = await w.git(
+        w.root,
+        "commit-tree",
+        tree,
+        "-m",
+        "unrelated"
+      );
+
+      await w.setRef(SOURCE_REF, unrelated);
+      await refusesThen(w, "recovery-blocked");
+      assert.equal(await w.ref(SOURCE_REF), unrelated);
+      await keepsIntegration(w);
+    });
+  });
+
+  it("refuses a source that changed after its delivery landed", async () => {
+    await withWorld(async (w) => {
+      await w.deliver();
+      await change(w, { "src/file.ts": "later\n" });
+      await refusesThen(w, "recovery-blocked");
+      await keepsIntegration(w);
+    });
+  });
+
+  it("finishes a started delivery without a new pass of the gates", async () => {
+    await withWorld(async (w) => {
+      await w.review();
+      await w.prove();
+      await delivers(w);
+      await w.add(
+        "integrate",
+        {
+          phase: "verification-recheck",
+          cycle: 2,
+          head: await w.git(w.integration, "rev-parse", "HEAD"),
+          reason: "re-check",
+        },
+        undefined,
+        "orchestrator"
+      );
+      await delivers(w);
+      assert.equal(phases(w, "deliver-started").length, 1);
+    });
+  });
 });
 
 describe("worktree close", () => {

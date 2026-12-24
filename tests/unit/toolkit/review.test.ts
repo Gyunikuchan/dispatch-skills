@@ -838,6 +838,46 @@ test("native-first round runs native beside the cli wave", async () => {
   }
 });
 
+test("a call whose fan-out did no work reuses its capture and a call after fan-out work captures fresh", async () => {
+  const { f, run } = await nativeBesideCli();
+
+  try {
+    const git = f.deps.run;
+    let captures = 0;
+
+    f.deps.run = async (argv, options) => {
+      captures += argv.includes("commit-tree") ? 1 : 0;
+
+      return await git(argv, options);
+    };
+
+    const captured = async () => {
+      captures = 0;
+
+      const result = await run();
+
+      return { result, captures };
+    };
+
+    const launched = await captured();
+    const waved = await captured();
+    const replayed = await captured();
+
+    answer(replayed.result);
+
+    const done = await captured();
+
+    assert.equal(done.result.exit, 0, JSON.stringify(done.result.output));
+    // Launch and CLI wave capture before and after their work, a replay without a reply once, and a consumed reply also at finalization.
+    assert.deepEqual(
+      [launched, waved, replayed, done].map((call) => call.captures),
+      [2, 2, 1, 3]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("a re-entered round renders the diff packet it saved, not a fresh read", async () => {
   const { f, run } = await nativeBesideCli();
 

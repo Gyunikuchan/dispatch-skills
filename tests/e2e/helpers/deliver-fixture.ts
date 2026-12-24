@@ -10,10 +10,7 @@ import { toolkitRepo } from "./toolkit-repo.ts";
 
 export type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
-export type Session = Pick<
-  Repo,
-  "session" | "run" | "approveLow" | "seedDeliverable"
->;
+type Session = Pick<Repo, "session" | "run" | "approveLow" | "seedDeliverable">;
 
 export const ref = "refs/dispatch/test/delivered-source";
 
@@ -65,13 +62,13 @@ export const change = async (r: Repo) => {
 
 // A verified integration fix that is ready to deliver; each call gets its own copy of one build.
 export const ready = snapshot("deliver-ready", async () => {
-  const { r } = await prepared();
+  const { r, writer } = await prepared();
 
   const from = r.git(["rev-parse", "HEAD"]);
 
   const source = await change(r);
 
-  return { r, from, source };
+  return { r, from, source, writer };
 });
 
 export const caller = (r: Repo) => ({
@@ -137,10 +134,9 @@ export const assertMatchesSource = (r: Repo, from: string, source: string) => {
   }
 };
 
-// SECTION: commit-side helpers
 export const subject = "deliver increment";
 
-export const message = (r: Pick<Repo, "session">) => {
+const message = (r: Pick<Repo, "session">) => {
   const file = path.join(r.session, "message.txt");
 
   fs.writeFileSync(file, `${subject}\n`);

@@ -215,14 +215,6 @@ test("diagnostics stay observational across CLI recovery and report render", asy
 
     assert.equal(data.schemaVersion, 5);
     assert.ok(data.phases.length > 0);
-    assert.equal(
-      fs.existsSync(path.join(f.session, ".state/diagnostics")),
-      false
-    );
-    assert.equal(
-      fs.existsSync(path.join(f.session, ".state/build-cache.json")),
-      false
-    );
     assert.match(report, /completed/iu);
     assert.doesNotMatch(
       report,

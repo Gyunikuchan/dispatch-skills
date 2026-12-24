@@ -3,35 +3,26 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { canonicalRepositoryRoot } from "../../skills/dispatch/scripts/lib/session.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { defined, narrow } from "../helpers/guards.ts";
-import {
-  saveRound,
-  doneSlot,
-  failedSlot,
-  failedAttempt,
-} from "../helpers/review-round.ts";
-import { crashAt } from "../helpers/session-call.ts";
+import { narrow } from "../helpers/guards.ts";
 import {
   assertMatchesSource,
   caller,
-  change,
-  prepared,
+  deliverCommit,
+  deliveredPaths,
+  ready,
   ref,
+  subject,
 } from "./helpers/deliver-fixture.ts";
-import type { Repo } from "./helpers/deliver-fixture.ts";
-import { rows, deliveredGuard, each } from "./helpers/delivery-run.ts";
-import { deliver, toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { rows, deliveredGuard, gitHook } from "./helpers/delivery-run.ts";
 
 describe("toolkit delivery and cleanup", () => {
-  it("delivery lands the verified tree as one caller commit and retains the source ref", async () => {
-    const { r, writer } = await prepared();
+  it("lands the verified tree as one caller commit of exactly the delivered paths, runs hooks and retains the source ref", async () => {
+    const { r, from, source, writer } = await ready();
 
     try {
-      const from = r.git(["rev-parse", "HEAD"]);
-
-      const source = await change(r);
+      gitHook(r, "pre-commit", "echo ran > .git/hook-ran");
 
       const dirty = Buffer.from([1, 2, 0, 255, 13, 10]);
 
@@ -41,7 +32,7 @@ describe("toolkit delivery and cleanup", () => {
 
       const before = caller(r);
 
-      const first = await deliver(r);
+      const first = await deliverCommit(r);
 
       assert.equal(first.exit, 0, JSON.stringify(first));
 
@@ -51,6 +42,10 @@ describe("toolkit delivery and cleanup", () => {
       assert.equal(firstValue.from, from);
       assert.equal(firstValue.ref, ref);
       assert.equal(firstValue.committed, true);
+      assert.deepEqual(
+        firstValue.paths.toSorted(),
+        deliveredPaths(r, from, source).toSorted()
+      );
 
       const commit = r.git(["rev-parse", "HEAD"]);
 
@@ -61,6 +56,8 @@ describe("toolkit delivery and cleanup", () => {
         r.git(["rev-parse", `${source}^{tree}`])
       );
       assert.equal(caller(r).branch, before.branch);
+      assert.equal(r.git(["log", "-1", "--format=%s"]), subject);
+      assert.ok(fs.existsSync(path.join(r.root, ".git/hook-ran")));
       assert.deepEqual(fs.readFileSync(path.join(r.root, "keep.txt")), dirty);
       assert.equal(r.git(["rev-parse", ref]), source);
       assertMatchesSource(r, from, source);
@@ -90,34 +87,29 @@ describe("toolkit delivery and cleanup", () => {
         "ignored"
       );
 
-      const started = defined(rows(r, "deliver-started")[0], "started").data;
-
-      const done = defined(rows(r, "delivered")[0], "done").data;
-
-      assert.deepEqual(Object.keys(started).toSorted(), [
-        "dest",
-        "from",
-        "phase",
-        "source",
-      ]);
-      assert.deepEqual(Object.keys(done).toSorted(), [
-        "dest",
-        "from",
-        "phase",
-        "source",
-      ]);
-      assert.deepEqual(defined(rows(r, "committed")[0], "committed").data, {
-        phase: "committed",
-        commit,
+      const identity = {
+        dest: { path: canonicalRepositoryRoot(r.root), branch: before.branch },
+        from,
         source,
-      });
+      };
+
+      assert.deepEqual(
+        (["deliver-started", "delivered", "committed"] as const).flatMap(
+          (phase) => rows(r, phase).map((record) => record.data)
+        ),
+        [
+          { phase: "deliver-started", ...identity },
+          { phase: "delivered", ...identity },
+          { phase: "committed", commit, source },
+        ]
+      );
 
       fs.writeFileSync(path.join(r.root, "src/file.ts"), "later edit");
       fs.unlinkSync(path.join(r.root, "bin/blob.bin"));
 
       const recorded = foldLedger(r.session).records.length;
 
-      const again = await deliver(r);
+      const again = await deliverCommit(r);
 
       assert.equal(again.exit, 0);
 
@@ -131,7 +123,6 @@ describe("toolkit delivery and cleanup", () => {
         "later edit"
       );
       assert.equal(rows(r, "delivered").length, 1);
-      // A repeat delivery returns the recorded identities and appends no record.
       assert.equal(foldLedger(r.session).records.length, recorded);
 
       const unowned = path.join(r.root, "outside");
@@ -156,214 +147,6 @@ describe("toolkit delivery and cleanup", () => {
         r.git(["rev-parse", "--verify", `${source}^{commit}`]),
         source
       );
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("delivery of a same-tree integration records a no-op, retains the source ref and makes no commit", async () => {
-    const r = await toolkitRepo();
-
-    try {
-      await r.approveLow();
-
-      const checked = await r.run(["check", "run"]);
-
-      assert.equal(checked.exit, 0);
-
-      const from = r.git(["rev-parse", "HEAD"]);
-
-      r.git(["commit", "--allow-empty", "-m", "internal empty"], r.integration);
-
-      const source = r.git(["rev-parse", "HEAD"], r.integration);
-
-      fs.writeFileSync(path.join(r.root, "src/file.ts"), "caller edit");
-
-      const before = caller(r);
-
-      const first = await deliver(r);
-
-      assert.equal(first.exit, 0, JSON.stringify(first));
-
-      const firstValue = narrow(first.value, deliveredGuard);
-
-      assert.equal(firstValue.noop, true);
-      assert.equal(firstValue.committed, false);
-      assert.equal(firstValue.commit, from);
-      assert.equal(firstValue.source, source);
-      assert.equal(firstValue.from, from);
-      assert.deepEqual(firstValue.paths, []);
-      assert.deepEqual(caller(r), before);
-      assert.equal(
-        fs.readFileSync(path.join(r.root, "src/file.ts"), "utf-8"),
-        "caller edit"
-      );
-      assert.equal(r.git(["rev-parse", ref]), source);
-      assert.equal(
-        defined(rows(r, "delivered")[0], "delivered").data.noop,
-        true
-      );
-
-      const repeat = await deliver(r);
-
-      assert.equal(narrow(repeat.value, deliveredGuard).committed, false);
-      assert.equal(rows(r, "delivered").length, 1);
-      assert.equal(rows(r, "committed").length, 0);
-
-      const cleaned = await r.run(["worktree", "cleanup"]);
-
-      assert.equal(cleaned.exit, 0);
-      assert.equal(r.git(["rev-parse", ref]), source);
-      assert.equal(
-        r.git(["branch", "--list", "dispatch/test/integration"]),
-        ""
-      );
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("delivery recovery blocks a conflicting source ref and a source that changed after landing", async () => {
-    await each(["conflicting-ref", "changed-completed"], async (mode) => {
-      const { r } = await prepared();
-
-      try {
-        // An unrelated commit is not an ancestor of the source, so the ref cannot move forward.
-        const unrelated = r.git([
-          "commit-tree",
-          "-m",
-          "unrelated",
-          "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-        ]);
-
-        if (mode === "conflicting-ref") {
-          r.git(["update-ref", ref, unrelated]);
-        }
-
-        if (mode === "changed-completed") {
-          const delivered = await deliver(r);
-
-          assert.equal(delivered.exit, 0);
-          fs.writeFileSync(path.join(r.integration, "src/file.ts"), "later");
-
-          const committed = await r.run([
-            "worktree",
-            "commit",
-            "--reason",
-            "later",
-          ]);
-
-          assert.equal(committed.exit, 0);
-        }
-
-        const before = caller(r);
-
-        const bytes = fs.readFileSync(path.join(r.root, "src/file.ts"));
-
-        const retry = await deliver(r);
-
-        assert.equal(retry.exit, 4, mode + JSON.stringify(retry));
-        assert.equal(retry.output.reason, "recovery-blocked");
-        assert.deepEqual(caller(r), before);
-        assert.deepEqual(
-          fs.readFileSync(path.join(r.root, "src/file.ts")),
-          bytes
-        );
-
-        if (mode === "conflicting-ref") {
-          assert.equal(r.git(["rev-parse", ref]), unrelated);
-        }
-
-        await r.run(["worktree", "cleanup"]);
-        assert.ok(fs.existsSync(r.integration));
-        assert.ok(r.git(["branch", "--list", "dispatch/test/integration"]));
-      } finally {
-        r.cleanup();
-      }
-    });
-  });
-});
-
-// SECTION: coverage gate over saved code-integration rounds
-const [slotA, slotB, slotC] = ["codex[0]", "opencode[1]", "claude[2]"];
-
-// Writes a finished first round as `review run` leaves it, each failed slot with its failure entry.
-const coverageRound = (
-  r: Repo,
-  input: { roster: string[]; done: string[]; failed: string[] }
-) => {
-  const { lastSeq } = foldLedger(r.session);
-  const opener = defined(rows(r, "opened")[0], "opened");
-
-  saveRound(r.session, "code-integration", 1, {
-    metadata: {
-      cap: 3,
-      level: "low",
-      startSeq: 0,
-      scope: "Full review",
-      spec: {
-        path: path.join(r.root, "work.spec.md"),
-        hash: `sha256:${"a".repeat(64)}`,
-      },
-      target: {
-        base: opener.data.base,
-        head: r.git(["rev-parse", "HEAD"], r.integration),
-      },
-      roster: input.roster.map((slot) => ({
-        slot,
-        platform: "codex",
-        index: 0,
-        reserve: false,
-      })),
-    },
-    slots: [
-      ...input.done.map((slot) =>
-        doneSlot(slot, {
-          responder: { slot, platform: "codex", model: null, native: false },
-        })
-      ),
-      ...input.failed.map((slot) => failedSlot(slot)),
-    ],
-    attempts: input.failed.map((slot) => failedAttempt(slot, lastSeq)),
-    findings: [],
-  });
-};
-
-describe("deliver coverage gate", () => {
-  it("deliver coverage gate leaves a started delivery to existing recovery", async () => {
-    const { r } = await prepared();
-
-    try {
-      const crash = await deliver(r, crashAt("deliver:before-apply"));
-
-      assert.equal(crash.exit, 2);
-      assert.equal(rows(r, "deliver-started").length, 1);
-
-      coverageRound(r, {
-        roster: [slotA, slotB, slotC],
-        done: [slotB, slotC],
-        failed: [slotA],
-      });
-
-      await appendRecords(
-        r.session,
-        {
-          kind: "integrate",
-          by: "orchestrator",
-          data: {
-            phase: "verification-recheck",
-            cycle: 2,
-            head: r.git(["rev-parse", "HEAD"], r.integration),
-            reason: "re-check",
-          },
-        },
-        r.deps
-      );
-
-      const retry = await deliver(r);
-
-      assert.equal(retry.exit, 0, JSON.stringify(retry));
-      assert.equal(narrow(retry.value, deliveredGuard).committed, true);
     } finally {
       r.cleanup();
     }

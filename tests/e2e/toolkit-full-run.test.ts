@@ -24,7 +24,6 @@ import { fixture, CLEAN } from "./helpers/e2e.ts";
 import { processReply } from "./helpers/repo-cli.ts";
 import { DELIVER } from "./helpers/toolkit-repo.ts";
 
-// The fields this run reads from toolkit result files.
 const replyGuard = withFields({
   path: optional(text),
   briefPath: optional(text),

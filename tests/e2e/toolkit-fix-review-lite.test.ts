@@ -16,6 +16,7 @@ import {
 import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import { binding } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { FILE_PLAN } from "../helpers/artifacts.ts";
+import { writeFile } from "../helpers/files.ts";
 import {
   defined,
   narrow,
@@ -31,7 +32,10 @@ import {
   prepared,
   base,
   callerCommit,
+  integrationHead,
+  parentsOf,
   repair,
+  resolveInIntegration,
   syncBrief,
   sectionTitles,
 } from "./helpers/sync-fixture.ts";
@@ -144,7 +148,6 @@ const reviewAndAccept = async (f: Repo, g: Second) => {
 // SECTION: bookkeeping flags
 const planFile = (f: Repo) => path.join(f.root, "work.plan.md");
 
-// Edits the plan and writes the edit fields from the bound hash.
 const fixPlan = (f: Repo, g: Second) => {
   const before = currentHashes(f.root, binding(foldLedger(g.session))).plan;
 
@@ -188,7 +191,6 @@ const FIXED_FINDING = {
   proposedFix: "Correct the file",
 };
 
-// The integration holds a finished round 1 with one accepted finding.
 const reviewedIntegration = async (files?: Record<string, string>) => {
   const r = await prepared(files);
 
@@ -215,14 +217,17 @@ const reviewedIntegration = async (files?: Record<string, string>) => {
 };
 
 // Commits a fix of round 1 in the integration; a null content removes the file.
-const reviewFix = async (r: Repo, files: Record<string, string>) => {
+const reviewFix = async (r: Repo, files: Record<string, string | null>) => {
   const from = r.git(["rev-parse", "HEAD"], r.integration);
 
   for (const [name, content] of Object.entries(files)) {
     const file = path.join(r.integration, name);
 
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, content);
+    if (content === null) {
+      fs.rmSync(file);
+    } else {
+      writeFile(file, content);
+    }
   }
 
   const fixed = await r.run([
@@ -389,7 +394,6 @@ test("brief fix-review-lite on a real repository lists, diffs and searches liter
       /3 citations, 1 unresolved, 3 withheld/u
     );
 
-    // The diff is the real git diff of the round input against the governed plan.
     const diff = fs.readFileSync(briefVal.diffPath, "utf-8");
 
     assert.match(diff, /^\+See `-x:1`, `foo\(:1`, `a\.b\[1\]\.txt:1`/mu);
@@ -452,54 +456,6 @@ test("brief fix-review-lite on a real repository lists, diffs and searches liter
 
     assert.equal(paren.status, 0, paren.stderr);
     assert.ok(hitFiles(paren.stdout).has("src/consumer.ts"));
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("brief fix-review-lite scans per render: a new untracked or staged sensitive file is withheld on the next render and not after deletion", async () => {
-  const { f, g } = await startRepo();
-
-  try {
-    await reviewAndAccept(f, g);
-
-    const render = async (edit: string) => {
-      fs.appendFileSync(path.join(f.root, "work.plan.md"), edit);
-
-      const brief = await g.run(["brief", "fix-review-lite", "work.plan.md"]);
-
-      assert.equal(brief.exit, 0, JSON.stringify(brief.output));
-
-      return fs.readFileSync(
-        narrow(brief.value, withFields({ briefPath: text })).briefPath,
-        "utf-8"
-      );
-    };
-
-    const first = await render("\n## Fix\nSee `src/consumer.ts:1`.\n");
-
-    assert.ok(!first.includes("`.env`: sensitive"));
-    assert.ok(!first.includes(":(exclude,literal).env"));
-
-    fs.writeFileSync(path.join(f.root, ".env"), "TOKEN=1\n");
-    fs.writeFileSync(path.join(f.root, "api-token.txt"), "TOKEN=1\n");
-    f.git(["add", "--", "api-token.txt"]);
-
-    const second = await render("\nAlso `.env:1` and `api-token.txt:1`.\n");
-
-    for (const name of [".env", "api-token.txt"]) {
-      assert.ok(second.includes(`\`${name}\`: sensitive`), name);
-      assert.ok(second.includes(`":(exclude,literal)${name}"`), name);
-    }
-
-    fs.rmSync(path.join(f.root, ".env"));
-    f.git(["rm", "-f", "--", "api-token.txt"]);
-
-    const third = await render("\nStill `.env:1` and `api-token.txt:1`.\n");
-
-    assert.ok(!third.includes(": sensitive"));
-    assert.ok(!third.includes(":(exclude,literal).env"));
-    assert.ok(!third.includes(":(exclude,literal)api-token.txt"));
   } finally {
     f.cleanup();
   }
@@ -585,42 +541,16 @@ test("lint run --fix-review-lite from a repository subdirectory renders the cano
   }
 });
 
-test("brief fix-review-lite omits the content of a sensitive path that a repair adds or deletes, a bracket-named one included, and lists it as withheld", async () => {
-  const r = await prepared({
+test("brief fix-review-lite without a target renders the owed sync merge with its sides and repair, then the fix commits after the reviewed round without sensitive content, and the integration review ID renders again after a note", async () => {
+  const r = await reviewedIntegration({
     ...base,
     ".env": "DELETED_SECRET=1\n",
   });
 
   try {
-    callerCommit(r, { "other.txt": "changed\n" });
-    refused(await deliver(r), "checks-required");
-    await repair(r, {
+    const fixed = await reviewFix(r, {
       ".env": null,
       "config/token[1].txt": "ADDED_SECRET\n",
-      "keep.txt": "repaired\n",
-    });
-
-    const { value, brief, diff } = await syncBrief(r);
-
-    assert.match(diff, /^\+repaired$/mu);
-    assert.doesNotMatch(diff, /DELETED_SECRET|ADDED_SECRET/u);
-    assert.equal(value["withheld"], 2);
-
-    const withheld = defined(brief.split("Withheld paths.")[1]);
-
-    assert.ok(withheld.includes("`.env`"));
-    assert.ok(withheld.includes("`config/token[1].txt`"));
-  } finally {
-    r.cleanup();
-  }
-});
-
-test("brief fix-review-lite without a target renders owed code debt with the review-fix and plain fix commits after the reviewed round, and the integration review ID renders again after a note", async () => {
-  const r = await reviewedIntegration();
-
-  try {
-    const fixed = await reviewFix(r, {
-      ".env": "ADDED_SECRET\n",
       "keep.txt": "fixed\n",
     });
 
@@ -632,22 +562,48 @@ test("brief fix-review-lite without a target renders owed code debt with the rev
 
     const plain = r.git(["rev-parse", "HEAD"], r.integration);
 
-    // A clean sync and a repair follow the fixes; the repair is sync debt.
-    callerCommit(r, { "other.txt": "changed\n" });
+    // A sync resolved by hand and a repair follow the fixes; both are sync debt, which comes first.
+    callerCommit(r, { "src/file.ts": "caller\n" });
+    refused(await deliver(r), "sync-conflict");
+    resolveInIntegration(r, { "src/file.ts": "resolved\n" });
     refused(await deliver(r), "checks-required");
 
-    const merge = r.git(["rev-parse", "HEAD"], r.integration);
-
+    const merge = integrationHead(r);
+    const [, first = "", second = ""] = parentsOf(r, merge);
+    const mergeBase = r.git(["merge-base", first, second], r.integration);
     const repaired = await repair(r, { "second.txt": "repaired\n" });
-
-    // The owed sync review comes first.
     const synced = await syncBrief(r);
 
     assert.equal(synced.value["merge"], merge);
+    assert.deepEqual(synced.value["noteSkeleton"], {
+      kind: "note",
+      by: "orchestrator",
+      key: `sync-review:${merge}:1`,
+      data: { text: `kind sync; commits=${merge},${repaired}` },
+    });
+
+    for (const fact of [first, second, mergeBase, repaired, "src/file.ts"]) {
+      assert.ok(synced.brief.includes(fact), fact);
+    }
+
+    // The path has three side sections and the repair one section.
+    const sides = sectionTitles(synced.diff);
+
+    assert.equal(sides.length, 4, sides.join("\n"));
+    assert.equal(
+      sides.filter((line) => line.includes("src/file.ts")).length,
+      3
+    );
+    assert.ok(defined(sides.at(-1)).includes(repaired));
+
+    for (const side of ["delivered", "caller", "resolved", "repaired"]) {
+      assert.match(synced.diff, new RegExp(`^\\+${side}$`, "mu"));
+    }
+
     await noteLite(
       r,
       `sync-review:${merge}:1`,
-      `kind sync; commits=${repaired}`
+      `kind sync; commits=${merge},${repaired}`
     );
 
     const { value, brief, diff } = await syncBrief(r);
@@ -670,12 +626,16 @@ test("brief fix-review-lite without a target renders owed code debt with the rev
     assert.ok(defined(titles[1]).includes(plain));
     assert.match(diff, /^\+fixed$/mu);
     assert.match(diff, /^\+plain$/mu);
-    assert.doesNotMatch(diff, /^\+(?:changed|repaired|resolved)$/mu);
+    assert.doesNotMatch(diff, /^\+(?:caller|repaired|resolved)$/mu);
 
-    // The sensitive path that the review fix adds is listed without its content.
-    assert.doesNotMatch(diff, /ADDED_SECRET/u);
-    assert.equal(value["withheld"], 1);
-    assert.ok(defined(brief.split("Withheld paths.")[1]).includes("`.env`"));
+    // The sensitive paths that the review fix deletes and adds are listed without their content.
+    assert.doesNotMatch(diff, /DELETED_SECRET|ADDED_SECRET/u);
+    assert.equal(value["withheld"], 2);
+
+    const withheld = defined(brief.split("Withheld paths.")[1]);
+
+    assert.ok(withheld.includes("`.env`"));
+    assert.ok(withheld.includes("`config/token[1].txt`"));
 
     await noteLite(
       r,

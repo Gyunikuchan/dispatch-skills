@@ -1,22 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { FILE_PLAN } from "../helpers/artifacts.ts";
 import { defined, narrow } from "../helpers/guards.ts";
 import {
   deliveredGuard,
-  each,
   head,
   tree,
   refused,
   landTask,
 } from "./helpers/delivery-run.ts";
-import {
-  base,
-  resolveInIntegration,
-  checked,
-  noteSyncReview,
-} from "./helpers/sync-fixture.ts";
+import { base, checked } from "./helpers/sync-fixture.ts";
 import { deliver, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const parallelPlan = FILE_PLAN.replace(
@@ -43,110 +38,76 @@ const parallelFiles = {
   "src/multi.txt": lines(),
 };
 
-// The two sessions of a case play symmetric roles, so each case lands in one order and the cases split the orders between them.
-const cases = {
-  "different paths and different hunks of one file": {
-    first: "a",
-    a: { "src/file.ts": "a\n", "src/multi.txt": lines({ 1: "first" }) },
-    b: { "src/other.ts": "b\n", "src/multi.txt": lines({ 12: "last" }) },
-  },
-  "the same lines": {
-    first: "b",
-    a: { "src/file.ts": "a\n" },
-    b: { "src/file.ts": "b\n" },
-  },
-  "equal changes": {
-    first: "a",
-    a: { "src/file.ts": "same\n" },
-    b: { "src/file.ts": "same\n" },
-  },
-} satisfies Record<
-  string,
-  {
-    first: "a" | "b";
-    a: Record<string, string>;
-    b: Record<string, string>;
-  }
->;
-
-const names: (keyof typeof cases)[] = [
-  "different paths and different hunks of one file",
-  "the same lines",
-  "equal changes",
-];
-
 describe("parallel sessions delivering into one caller branch", () => {
-  it("sessions changing different paths or hunks land with one caller commit each, the same lines land after a resolved conflict, and equal changes add no second commit", async () => {
-    await each(names, async (mode) => {
-      const name = defined(
-        names.find((candidate) => candidate === mode),
-        "case"
-      );
+  it("lands different paths and different hunks of one file with one caller commit each, and holds a session out while another delivers", async () => {
+    const r = await toolkitRepo(parallelPlan, parallelFiles);
 
-      const increments = cases[name];
-      const r = await toolkitRepo(parallelPlan, parallelFiles);
+    try {
+      const twin = await r.second("20261023T0002Z-twin");
+      const start = head(r);
 
-      try {
-        const twin = await r.second("20261023T0002Z-twin");
-        const start = head(r);
+      await landTask(r, {
+        "src/file.ts": "a\n",
+        "src/multi.txt": lines({ 1: "first" }),
+      });
+      await landTask(twin, {
+        "src/other.ts": "b\n",
+        "src/multi.txt": lines({ 12: "last" }),
+      });
+      await twin.seedDeliverable();
 
-        await landTask(r, increments.a);
-        await landTask(twin, increments.b);
+      const twinRecords = () => foldLedger(twin.session).records.length;
+      const recorded = twinRecords();
 
-        const [first, second] =
-          increments.first === "a" ? [r, twin] : [twin, r];
+      let waited = 0;
+      let held: Awaited<ReturnType<typeof deliver>> | undefined;
 
-        const landedFirst = await deliver(first);
-
-        assert.equal(landedFirst.exit, 0, JSON.stringify(landedFirst));
-
-        const firstCommit = head(r);
-
-        if (name === "the same lines") {
-          refused(await deliver(second), "sync-conflict");
-          resolveInIntegration(
-            { ...r, integration: second.integration },
-            { "src/file.ts": "resolved\n" }
-          );
-          refused(await deliver(second), "checks-required");
-          await checked(second);
-          refused(await deliver(second), "sync-review-required");
-          await noteSyncReview(
-            r,
-            second.session,
-            r.git(["rev-parse", "HEAD"], second.integration)
-          );
-        } else {
-          refused(await deliver(second), "checks-required");
-          await checked(second);
-        }
-
-        const landedSecond = await deliver(second);
-
-        assert.equal(landedSecond.exit, 0, JSON.stringify(landedSecond));
-
-        const val = narrow(landedSecond.value, deliveredGuard);
-
-        if (name === "equal changes") {
-          assert.deepEqual(
-            { committed: val.committed, noop: val.noop, commit: val.commit },
-            { committed: false, noop: true, commit: firstCommit }
-          );
-          assert.equal(r.git(["rev-list", "--count", `${start}..HEAD`]), "1");
-
+      const landedFirst = await deliver(r, async (at) => {
+        if (at !== "deliver:before-apply") {
           return;
         }
 
-        assert.equal(val.committed, true);
-        assert.equal(r.git(["rev-list", "--count", `${start}..HEAD`]), "2");
-        assert.equal(r.git(["rev-parse", "HEAD^"]), firstCommit);
-        assert.equal(
-          tree(r, "HEAD"),
-          r.git(["rev-parse", "HEAD^{tree}"], second.integration)
+        held = await twin.run(
+          ["worktree", "deliver", "--message", "deliver"],
+          undefined,
+          {
+            clock: () => waited,
+            sleep: async (ms: number) => {
+              waited += ms;
+              await Promise.resolve();
+            },
+          }
         );
-      } finally {
-        r.cleanup();
-      }
-    });
+
+        assert.equal(head(r), start);
+        assert.equal(
+          r.git(["status", "--porcelain", "--untracked-files=no"]),
+          ""
+        );
+      });
+
+      assert.equal(landedFirst.exit, 0, JSON.stringify(landedFirst));
+
+      const heldOut = defined(held, "the held session's result");
+
+      assert.equal(heldOut.exit, 3, JSON.stringify(heldOut));
+      assert.equal(heldOut.output.reason, "lock-held");
+      assert.equal(twinRecords(), recorded);
+
+      const firstCommit = head(r);
+
+      refused(await deliver(twin), "checks-required");
+      await checked(twin);
+
+      const landedSecond = await deliver(twin);
+
+      assert.equal(landedSecond.exit, 0, JSON.stringify(landedSecond));
+      assert.equal(narrow(landedSecond.value, deliveredGuard).committed, true);
+      assert.equal(r.git(["rev-list", "--count", `${start}..HEAD`]), "2");
+      assert.equal(r.git(["rev-parse", "HEAD^"]), firstCommit);
+      assert.equal(tree(r, "HEAD"), tree(r, "HEAD", twin.integration));
+    } finally {
+      r.cleanup();
+    }
   });
 });

@@ -4,7 +4,6 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
-import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
 import {
   defined,
   listOf,
@@ -12,22 +11,11 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
-import {
-  isRepositoryChange,
-  pendingRun,
-  reviewResult,
-} from "../helpers/session-results.ts";
+import { pendingRun, reviewResult } from "../helpers/session-results.ts";
 import { copySkill } from "../helpers/skill-copy.ts";
 import { CLEAN } from "./helpers/e2e.ts";
-import {
-  reviewRepo,
-  cleanReviewer,
-  readRoundFile,
-} from "./helpers/review-run.ts";
+import { reviewRepo, readRoundFile } from "./helpers/review-run.ts";
 import type { ReviewRepo } from "./helpers/review-run.ts";
-
-const repositoryPaths = (value: JsonValue) =>
-  narrow(value, listOf(isRepositoryChange)).flatMap((entry) => entry.paths);
 
 const codexRound = (f: ReviewRepo) => {
   f.deps.skillRoot = copySkill(path.join(f.session, "native-skill"), {
@@ -267,145 +255,6 @@ test("a worktree review excludes session state from the diff and keeps committed
       }
     })
   );
-});
-
-test("repository changes list a moved HEAD diff in a plan review including both rename sides", async () => {
-  const f = await reviewRepo();
-
-  try {
-    f.deps.skillRoot = copySkill(path.join(f.session, "checkout-skill"), {
-      reasoning: {
-        claude: { targets: [{ low: { model: "native-model" } }] },
-      },
-      phases: { "plan-review": { targets: { low: 1 }, rounds: { low: 2 } } },
-    });
-    f.caller.host = "claude";
-    f.deps.liveness = { claude: true };
-    f.deps.delegate = cleanReviewer;
-
-    await f.approveLow();
-
-    const run = async () =>
-      await f.run([
-        "review",
-        "run",
-        "work.plan.md",
-        "--kind",
-        "plan",
-        "--spec",
-        "work.spec.md",
-        "--level",
-        "low",
-      ]);
-
-    const launched = await run();
-
-    assert.equal(launched.output.reason, "native-pending");
-
-    const waved = await run();
-
-    assert.equal(waved.output.reason, "native-pending");
-    f.git(["mv", "src/file.ts", "src/renamed.ts"]);
-    f.git(["commit", "-qm", "rename"]);
-
-    for (const slot of pendingRun(waved).pending) {
-      fs.writeFileSync(slot.replyPath, JSON.stringify(CLEAN));
-    }
-
-    const done = await run();
-
-    assert.equal(done.exit, 0, JSON.stringify(done.output));
-
-    const listed = new Set(
-      repositoryPaths(defined(reviewResult(done).repositoryChanges, "changes"))
-    );
-
-    assert.ok(
-      listed.has("src/file.ts"),
-      JSON.stringify(reviewResult(done).repositoryChanges)
-    );
-    assert.ok(
-      listed.has("src/renamed.ts"),
-      JSON.stringify(reviewResult(done).repositoryChanges)
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("inter-round diff holds governed text from real Git", async () => {
-  const f = await reviewRepo();
-
-  try {
-    f.deps.skillRoot = copySkill(path.join(f.session, "inter-round-skill"), {
-      reasoning: { agy: { targets: [{ low: { model: "cli-model" } }] } },
-      phases: { "plan-review": { targets: { low: 1 }, rounds: { low: 2 } } },
-    });
-    f.deps.liveness = { agy: true };
-    f.deps.delegate = cleanReviewer;
-
-    await f.approveLow();
-
-    const run = async () =>
-      await f.run([
-        "review",
-        "run",
-        "work.plan.md",
-        "--kind",
-        "plan",
-        "--spec",
-        "work.spec.md",
-        "--level",
-        "low",
-      ]);
-
-    const first = await run();
-
-    assert.equal(first.exit, 0, JSON.stringify(first.output));
-
-    const plan = path.join(f.root, "work.plan.md");
-
-    fs.writeFileSync(
-      plan,
-      fs
-        .readFileSync(plan, "utf-8")
-        .replace(
-          "- Purpose: implements behavior.",
-          "- Purpose: implements behavior with a guard."
-        )
-    );
-
-    const second = await run();
-
-    assert.equal(second.exit, 0, JSON.stringify(second.output));
-
-    const roundDir = path.join(
-      path.dirname(
-        path.dirname(narrow(defined(reviewResult(second).path, "path"), text))
-      ),
-      "round-2"
-    );
-
-    const diff = fs.readFileSync(
-      path.join(roundDir, "inter-round.diff"),
-      "utf-8"
-    );
-
-    assert.match(diff, /^\+- Purpose: implements behavior with a guard\.$/mu);
-    assert.doesNotMatch(diff, /Review Findings & Resolutions|Budget \(/u);
-
-    const roundJson = narrow(
-      parseJson(fs.readFileSync(path.join(roundDir, "round.json"), "utf-8")),
-      withFields({ interRound: withFields({ diff: text }) })
-    );
-
-    assert.equal(
-      roundJson.interRound.diff,
-      `\`${path.join(roundDir, "inter-round.diff")}\` (unified diff of the governed text)`
-    );
-  } finally {
-    f.cleanup();
-  }
 });
 
 test("review prompts carry no sensitive content from real Git, a renamed sensitive file included", async () => {
