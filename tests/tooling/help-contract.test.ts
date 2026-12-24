@@ -10,8 +10,8 @@ import {
   stripGeneratedMarkers,
   TOOL_ACTIONS,
 } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
-import { DELIVERY_REASONS } from "../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
 import { DOCTOR_REASONS } from "../../skills/dispatch/scripts/toolkit/doctor.ts";
+import { DELIVERY_REASONS } from "../../skills/dispatch/scripts/toolkit/domain/delivery-reasons.ts";
 import { helpSection } from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { KINDS } from "../../skills/dispatch/scripts/toolkit/records.ts";
 
@@ -1699,9 +1699,10 @@ test("the toolkit reference names every refusal code that a script raises, and t
   assert.deepEqual(
     [
       ...raised.filter(({ code }) => !namesCode(reference, code)),
-      ...[...delivery.map(({ code }) => code), ...DELIVERY_REASONS].filter(
-        (code) => !namesCode(help, code)
-      ),
+      ...[
+        ...delivery.map(({ code }) => code),
+        ...Object.keys(DELIVERY_REASONS),
+      ].filter((code) => !namesCode(help, code)),
     ],
     []
   );

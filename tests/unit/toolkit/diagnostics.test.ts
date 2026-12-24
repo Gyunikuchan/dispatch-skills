@@ -1671,9 +1671,17 @@ test("refusal capture keeps refused-request reasons only", () => {
     );
     f.deps.skillRoot = skill;
 
-    const kept = ["out-of-scope", "prerequisite-pending", "caller-moved"];
+    const kept = [
+      "out-of-scope",
+      "prerequisite-pending",
+      "caller-moved",
+      "fix-review-lite-required",
+      "focus-required",
+    ];
 
     const dropped = [
+      "coverage-required",
+      "review-confirmation-required",
       "missing-confirmation",
       "no-changes",
       "integration-pending",
