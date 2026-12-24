@@ -3,7 +3,6 @@ import type { Read } from "./doc-links.ts";
 
 // SECTION: Types
 
-/** The verb guides that the measure covers, in report order. */
 export const VERBS = [
   "design",
   "review",
@@ -12,7 +11,7 @@ export const VERBS = [
   "implement",
 ] as const;
 
-export type Verb = (typeof VERBS)[number];
+type Verb = (typeof VERBS)[number];
 
 /** What the text of `SKILL.md` and a guide does not state about the reads of a normal run. */
 interface VerbReads {
@@ -102,7 +101,6 @@ const textAt = (read: Read, target: string) => {
 const bytes = (text: string) =>
   Buffer.byteLength(text.replaceAll("\r\n", "\n"), "utf-8");
 
-/** The bytes that a normal run of one verb must read; a section counts once, and never beside its whole file. */
 export const measure = (
   read: Read,
   verb: Verb,
@@ -131,7 +129,6 @@ export const measure = (
 
 // SECTION: Comparison and report
 
-/** The message of a reading above its limit; none within it. */
 export const growthErrors = (
   verb: Verb,
   total: number,

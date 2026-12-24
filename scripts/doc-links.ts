@@ -10,9 +10,8 @@ import {
 /** Reads a file by its path from the root that its documents share; throws when the file is absent. */
 export type Read = (file: string) => string;
 
-const TOOLKIT = "references/toolkit.md";
+export const TOOLKIT = "references/toolkit.md";
 
-/** The file part of a `<file>#<anchor>` target. */
 export const fileOf = (target: string) => target.split("#")[0] ?? "";
 
 /** The text that a target names, a whole file or one section; null when the file or the heading is absent. */
@@ -37,26 +36,41 @@ export const targetText = (read: Read, target: string) => {
 
 // SECTION: Parsing
 
-/** Every relative link of a text in `source`, resolved to a target from the root; a `<...>` destination is a placeholder. */
-export const linkTargets = (source: string, text: string) =>
-  [...text.matchAll(/\]\(\s*(?<target>[^)\s<]+)/gu)].flatMap(
-    ([, target = ""]) => {
-      if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/iu.test(target)) {
-        return [];
-      }
+const LINK = /\]\(\s*(?<target>[^)\s<]+)/gu;
 
-      return target.startsWith("#")
-        ? [source + target]
-        : [path.posix.join(path.posix.dirname(source), target)];
-    }
+const resolveLink = (source: string, target: string) => {
+  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/iu.test(target)) {
+    return null;
+  }
+
+  return target.startsWith("#")
+    ? source + target
+    : path.posix.join(path.posix.dirname(source), target);
+};
+
+/** The link targets from the root; a `<...>` destination is a placeholder. */
+export const linkTargets = (source: string, text: string) =>
+  [...text.matchAll(LINK)].flatMap(
+    ([, target = ""]) => resolveLink(source, target) ?? []
   );
+
+/** The text of `source` as `copy` holds it: each link to another file names the same target from the copy's directory. */
+export const rebaseLinks = (text: string, source: string, copy: string) =>
+  text.replaceAll(LINK, (link, target: string) => {
+    const resolved = target.startsWith("#")
+      ? null
+      : resolveLink(source, target);
+
+    return resolved === null
+      ? link
+      : `](${path.posix.relative(path.posix.dirname(copy), resolved)}`;
+  });
 
 const helpHeadings = (text: string) =>
   [...text.matchAll(/`help (?<heading>[^`<]+)`/gu)].map(
     ([, heading = ""]) => heading
   );
 
-/** The toolkit section that `help <heading>` prints, or null when it prints none. */
 const helpTarget = (read: Read, heading: string) => {
   const found = helpSection(read(TOOLKIT), heading);
 
@@ -142,7 +156,6 @@ export const requiredLinks = (
 
 // SECTION: Validation
 
-/** An error per relative link of `source` that leaves the root or names no file or heading. */
 export const linkErrors = (source: string, read: Read) =>
   [...new Set(linkTargets(source, read(source)))].flatMap((target) =>
     target.startsWith("../") || targetText(read, target) === null
@@ -150,7 +163,6 @@ export const linkErrors = (source: string, read: Read) =>
       : []
   );
 
-/** An error per link, `help` pointer and `## Step reads` cell of an agent guide that loads nothing. */
 export const pointerErrors = (source: string, read: Read) => [
   ...linkErrors(source, read),
   ...helpHeadings(read(source))

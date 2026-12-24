@@ -77,7 +77,6 @@ export type IncrementRow = readonly [
   conflictsWith: string,
 ];
 
-/** A design that `parseDesign` accepts; each row sets one increment's prerequisites and `Parallel with` and `Conflicts with` fields. */
 export const incrementDesignSource = (rows: readonly IncrementRow[]) =>
   [
     "# Importer design",
@@ -253,7 +252,6 @@ export const goldenLedgerRecords = (
   },
 ];
 
-/** Folder of a fixture increment session, relative to the repository. */
 export const goldenIncrementFolder = (id: string) =>
   `.scratch/dispatch-skills/20260101T0002Z-${id.toLowerCase()}`;
 

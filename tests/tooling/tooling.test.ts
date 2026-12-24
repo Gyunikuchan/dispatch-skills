@@ -8,8 +8,7 @@ import {
   checkGlossaryMeanings,
   checkTerms,
 } from "../../scripts/check-terms.ts";
-import { toolingRoot } from "../../scripts/cli-args.ts";
-import { hashes } from "../../scripts/generate-hashes.ts";
+import { hashes, toolingRoot } from "../../scripts/generate-hashes.ts";
 import { validateConfigs } from "../../scripts/validate-configs.ts";
 import { defined } from "../helpers/guards.ts";
 

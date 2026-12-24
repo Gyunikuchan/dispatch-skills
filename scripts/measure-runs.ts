@@ -82,7 +82,7 @@ interface PairsFile {
   confounds: string[];
 }
 
-export interface MeasureOptions {
+interface MeasureOptions {
   baseDir: string;
   home: string;
   env: NodeJS.ProcessEnv;
@@ -177,6 +177,8 @@ export interface Comparison {
 }
 
 const DEFAULT_PRICING = "skills/dispatch/references/pricing.json";
+const JSON_FILE = "comparison.json";
+const MARKDOWN_FILE = "comparison.md";
 const OUTCOME = "measured";
 const USAGE = "Usage: node scripts/measure-runs.ts <pairs.json> --out <dir>\n";
 
@@ -438,10 +440,8 @@ const folderOf = (given: string, where: string) => {
   throw new Error(`${where}: session folder missing: ${given}`);
 };
 
-const LEGACY_SESSION = "legacy-session";
-
 const isLegacyRefusal = (error: unknown): error is ToolError =>
-  error instanceof ToolError && error.reason === LEGACY_SESSION;
+  error instanceof ToolError && error.reason === "legacy-session";
 
 // NOTE: a legacy folder reaches the side loop unwrapped, because the loop skips that side and still aborts on every other refusal.
 const manifestOf = (folder: string, where: string) => {
@@ -506,7 +506,6 @@ interface CaptureScan {
   untimed: number;
 }
 
-/** Reads each capture for its end (its start while opened), cleanup phase and timing; counts what carries no usable time. `untimed` also counts malformed captures and storage-failure markers, whose durations are unknown. */
 const scanCaptures = (folder: string) => {
   const scan: CaptureScan = {
     times: [],
@@ -650,7 +649,6 @@ interface EndEvidence {
   excludedOpened: number;
 }
 
-/** Latest timestamp across ledger records, captures and terminal results; after a successful report only cleanup work counts. */
 const endEvidenceOf = (
   fold: ReturnType<typeof foldLedger>,
   captures: CaptureScan,
@@ -702,7 +700,6 @@ const endEvidenceOf = (
 const counted = (count: number, text: string) =>
   count > 0 ? [`${text}: ${count}`] : [];
 
-/** Whole-run span from session creation to the latest timestamped ledger, capture or terminal-result activity, plus the limits that qualify it. */
 const wallClockOf = (
   createdAt: string,
   fold: ReturnType<typeof foldLedger>,
@@ -845,7 +842,6 @@ const parseLine = (line: string) => {
   }
 };
 
-/** Counts lines with a `toolDenialKind` field in the host transcript and its subagent transcripts. */
 const denialsOf = (
   host: string,
   hostId: string,
@@ -1058,8 +1054,6 @@ const measureSide = (
     run.reviews.map((review) => roundKey(review.phase ?? "", review.round))
   );
 
-  // Rounds without a readable result stay out of the totals and are named once: unfinished or corrupt-findings rows first,
-  // then round folders whose round.json never reached roundWorkload.
   const named = new Set<string>();
 
   const excluded = (review: string, round: number) => {
@@ -1358,7 +1352,6 @@ const pairedComparisonLimits = (sides: readonly SideResult[]) => {
   return limits;
 };
 
-/** Measures every side of every pair; a legacy-session side is skipped into `skipped`, and any other invalid folder or manifest throws naming the side. */
 export const measureRuns = (input: PairsFile, options: MeasureOptions) => {
   const pricer = loadPricer(options.pricing);
   const skipped: SkippedSide[] = [];
@@ -1436,7 +1429,6 @@ const rateBasisText = ({ cost: { rateBasis } }: SideResult) => {
   return `UTC day ${labels(rateBasis.effectiveDays, "base-rate fallback")} · effective period ${labels(rateBasis.periods, "base rate")} · ${origins || "origin unavailable"} · ${matches || "match unavailable"}`;
 };
 
-/** Markdown view of the comparison: one metric table per pair, per-round rows, then confounds and pricing. */
 export const renderComparison = (comparison: Comparison) => {
   const lines = [
     "# Matched measurement comparison",
@@ -1681,7 +1673,6 @@ const pushAttemptSpans = (lines: string[], sides: SideResult[]) => {
 
 // SECTION: Output guard
 
-/** Realpath of the nearest existing ancestor, with the folders that do not exist yet re-attached. */
 const canonicalPath = (target: string) => {
   const missing: string[] = [];
   let existing = target;
@@ -1725,7 +1716,7 @@ const assertOutside = (
 
 /** Refuses an --out whose comparison files are symbolic links, so no write can follow a link outside --out. */
 const assertNoLinkedOutputs = (dir: string) => {
-  for (const name of ["comparison.json", "comparison.md"]) {
+  for (const name of [JSON_FILE, MARKDOWN_FILE]) {
     const file = path.join(dir, name);
     let stat: fs.Stats;
 
@@ -1823,8 +1814,8 @@ export const runMeasureRuns = (argv: readonly string[], io: RunIo) => {
     assertNoLinkedOutputs(dir);
     fs.mkdirSync(dir, { recursive: true });
 
-    const jsonFile = path.join(dir, "comparison.json");
-    const markdownFile = path.join(dir, "comparison.md");
+    const jsonFile = path.join(dir, JSON_FILE);
+    const markdownFile = path.join(dir, MARKDOWN_FILE);
 
     fs.writeFileSync(jsonFile, `${JSON.stringify(comparison, null, 2)}\n`);
     fs.writeFileSync(markdownFile, renderComparison(comparison));

@@ -79,7 +79,7 @@ Optimise these test files: <assigned test file paths>.
 Baseline failures in scope (preserve untouched pending lead/user disposition): <file:test-title list from <work>/before/inventory.json and <work>/before/npm-test.log, or none>.
 Standard: read skills/dispatch/references/quality-bar.md#testing and aggressively delete, merge, rewrite, or downgrade every in-scope test that does not earn its place under it.
 Boundaries: edit only your assigned test files; keep listed baseline-failing tests and lead-owned exclusions (tests/helpers/**, tests/fixtures/**, tests/unit/*/fixtures/**) untouched; run no Git write commands and no Dispatch toolkit commands.
-Verify: run the focused Node test command from AGENTS.md § Verification Details over your surviving assigned test files (account for any whole-file deletions in the report).
+Verify: run the focused Node test command from AGENTS.md § Verification over your surviving assigned test files (account for any whole-file deletions in the report).
 Report: changed and deleted paths, deleted/merged/rewritten counts, test pass/fail output, and any proposed cross-file moves, cross-layer tier downgrades, shared helper/fixture edits, or test-only production helpers for the lead.
 ```
 
@@ -87,7 +87,7 @@ Report: changed and deleted paths, deleted/merged/rewritten counts, test pass/fa
 
 ## 5. Lead verification, moves, and helper removal
 
-Compare `git status --porcelain` against `<work>/baseline-status.txt` and assigned scopes; inspect any unexpected edit outside assigned scopes, retain it untouched, and escalate to the user for disposition rather than reverting automatically. Run the focused Node test command (`AGENTS.md` § Verification Details) over all surviving modified and replacement test files, accounting for whole-file deletions via the diff and full-suite verification, and resolving or reverting only verified writer regressions.
+Compare `git status --porcelain` against `<work>/baseline-status.txt` and assigned scopes; inspect any unexpected edit outside assigned scopes, retain it untouched, and escalate to the user for disposition rather than reverting automatically. Run the focused Node test command (`AGENTS.md` § Verification) over all surviving modified and replacement test files, accounting for whole-file deletions via the diff and full-suite verification, and resolving or reverting only verified writer regressions.
 
 Execute lead-owned work serially:
 

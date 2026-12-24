@@ -13,17 +13,15 @@ import {
 } from "../skills/dispatch/scripts/toolkit/contracts.ts";
 import { headingSlug } from "../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { briefGolden } from "./brief-golden.ts";
-import { pointerErrors } from "./doc-links.ts";
+import { pointerErrors, rebaseLinks, TOOLKIT } from "./doc-links.ts";
 import { VERBS } from "./reading-size.ts";
 
-const TOOLKIT = "references/toolkit.md";
 const HEURISTICS = "scripts/toolkit/domain/diagnostics-heuristics.ts";
 const COMPONENTS = "scripts/toolkit/domain/components.ts";
 const QUALITY_BAR = "references/templates/quality-bar.md";
 const QUALITY_BAR_COPY = "references/quality-bar.md";
 const COMMENT_ONLY_LINE = /^<!--(?:(?!-->).)*-->$/u;
 const INLINE_COMMENT = /<!--.*?-->/gu;
-const RELATIVE_LINK = /\]\((?<target>[^)\s]+)\)/gu;
 
 const TABLE_HEADING = "### call table";
 const COMMAND_PREFIX = /^(?:\r?\n)*/u;
@@ -69,7 +67,6 @@ const contractRegions = () => {
   return regions;
 };
 
-/** Validates governed delimiters and replaces only the content between each pair. */
 export const renderContractRegions = (markdown: string) => {
   const regions = contractRegions();
 
@@ -217,7 +214,6 @@ const resolvePlacement = (
   return { bodyStart, current, expected, correct };
 };
 
-/** Each toolkit action's handler module, found by export identity so the map follows `ACTION_CONTRACTS` and its imports. */
 const toolModules = async (toolkitDir: string) => {
   const modules = await Promise.all(
     fs
@@ -254,7 +250,6 @@ const toolModules = async (toolkitDir: string) => {
   return { map, errors };
 };
 
-/** Regenerates the marked lines of one script; check mode reports drift instead of writing. */
 const refreshRegion = (
   skillDir: string,
   relative: string,
@@ -295,7 +290,6 @@ const refreshRegion = (
   return [];
 };
 
-/** Regenerates the H8 tool-module map. */
 const refreshToolModules = async (skillDir: string, check: boolean) => {
   const { map, errors } = await toolModules(
     path.join(skillDir, "scripts/toolkit")
@@ -315,7 +309,6 @@ const refreshToolModules = async (skillDir: string, check: boolean) => {
       );
 };
 
-/** One line per shipped file, or per directory and extension with several, which `files` expands. */
 const componentLines = (shipped: readonly string[]) => {
   const groups = Map.groupBy(shipped, (file) =>
     path.posix.dirname(file) === "."
@@ -337,7 +330,6 @@ const componentLines = (shipped: readonly string[]) => {
   });
 };
 
-/** Regenerates the list of shipped files that a finding can name. */
 const refreshComponents = (skillDir: string, check: boolean) =>
   refreshRegion(
     skillDir,
@@ -347,23 +339,6 @@ const refreshComponents = (skillDir: string, check: boolean) =>
     check
   );
 
-/** Rebases a relative link from the templates directory to the directory of the copy; same-document and external targets stay. */
-const rebaseLink = (target: string) => {
-  if (target.startsWith("#") || /^[a-z][a-z0-9+.-]*:/iu.test(target)) {
-    return target;
-  }
-
-  const hash = target.indexOf("#");
-  const file = hash === -1 ? target : target.slice(0, hash);
-  const anchor = hash === -1 ? "" : target.slice(hash);
-  const resolved = path.posix.join(path.posix.dirname(QUALITY_BAR), file);
-
-  return (
-    path.posix.relative(path.posix.dirname(QUALITY_BAR_COPY), resolved) + anchor
-  );
-};
-
-/** The agent-read copy of the quality bar: no HTML comment, and each relative link rebased to the copy's directory. */
 export const qualityBarCopy = (source: string) => {
   const kept: string[] = [];
   const lines = source.split(/\r?\n/u);
@@ -382,16 +357,13 @@ export const qualityBarCopy = (source: string) => {
     kept.push(line.replaceAll(INLINE_COMMENT, ""));
   }
 
-  return kept
-    .join("\n")
-    .replace(/\n*$/u, "\n")
-    .replaceAll(
-      RELATIVE_LINK,
-      (_match, target: string) => `](${rebaseLink(target)})`
-    );
+  return rebaseLinks(
+    kept.join("\n").replace(/\n*$/u, "\n"),
+    QUALITY_BAR,
+    QUALITY_BAR_COPY
+  );
 };
 
-/** Writes the copy in generation mode; check mode reports it when it differs from the source or is missing. */
 const syncQualityBarCopy = (skillDir: string, check: boolean) => {
   const file = path.join(skillDir, QUALITY_BAR_COPY);
 
@@ -418,7 +390,6 @@ const syncQualityBarCopy = (skillDir: string, check: boolean) => {
   return [];
 };
 
-/** Checks the checkout, writing only an updated contract or copy in generation mode. */
 export const maintain = (skillDir: string, check: boolean) => {
   const read = (relative: string) =>
     fs.readFileSync(path.join(skillDir, relative), "utf-8");

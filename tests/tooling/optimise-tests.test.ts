@@ -7,16 +7,17 @@ import { test } from "node:test";
 import type {
   FileEntry,
   Inventory,
+  RunEvent,
 } from "../../.agents/skills/optimise-tests/scripts/inventory.ts";
 import {
-  discoverTestFiles,
   buildInventory,
-  withExitStatus,
-  formatDelta,
   findCandidates,
-  collectFailures,
+  formatDelta,
+  readRun,
 } from "../../.agents/skills/optimise-tests/scripts/inventory.ts";
-import type { EventLine } from "../../.agents/skills/optimise-tests/scripts/timing-reporter.ts";
+import { testFiles } from "../../scripts/run-tests.ts";
+import { isE2eFile } from "../../scripts/test-tiers.ts";
+import { toPosixPath } from "../../skills/dispatch/scripts/lib/fs-ext.ts";
 
 const file = (filePath: string, extra: Partial<FileEntry> = {}) => ({
   path: filePath,
@@ -47,9 +48,86 @@ const inventory = (files: FileEntry[], extra: Partial<Inventory> = {}) => ({
   ...extra,
 });
 
-// SECTION: Dynamic discovery and before/after deltas
+const ended = (
+  filePath: string,
+  name: string,
+  {
+    line = 1,
+    ms = 1,
+    nesting = 0,
+    suite = false,
+    failure,
+  }: {
+    line?: number;
+    ms?: number;
+    nesting?: number;
+    suite?: boolean;
+    failure?: string;
+  } = {}
+): RunEvent => ({
+  type: failure === undefined ? "test:pass" : "test:fail",
+  data: {
+    file: filePath,
+    name,
+    line,
+    nesting,
+    details: {
+      duration_ms: ms,
+      type: suite ? "suite" : "test",
+      error: { failureType: failure },
+    },
+  },
+});
 
-test("discovers tests and formats before/after deltas", (t) => {
+const covered = (filePath: string, counts: number[]): RunEvent => ({
+  type: "test:coverage",
+  data: {
+    summary: {
+      files: [
+        {
+          path: filePath,
+          lines: counts.map((count, index) => ({ line: index + 1, count })),
+        },
+      ],
+    },
+  },
+});
+
+const summary = (ms: number): RunEvent => ({
+  type: "test:summary",
+  data: { duration_ms: ms },
+});
+
+const eventStream = async function* eventStream(events: RunEvent[]) {
+  await Promise.resolve();
+  yield* events;
+};
+
+// SECTION: Measured run and before/after deltas
+
+test("testFiles limits both suites to the given folders and files, largest first within a suite", () => {
+  const files = testFiles([
+    "tests/tooling",
+    "tests/e2e/toolkit-input.test.ts",
+    "tests/helpers",
+  ]).map((entry) => toPosixPath(path.relative(process.cwd(), entry)));
+
+  assert.deepEqual(files.filter(isE2eFile), [
+    "tests/e2e/toolkit-input.test.ts",
+  ]);
+
+  const rest = files.filter((entry) => !isE2eFile(entry));
+  assert.ok(rest.includes("tests/tooling/optimise-tests.test.ts"));
+  assert.ok(rest.every((entry) => entry.startsWith("tests/tooling/")));
+
+  const sizes = rest.map((entry) => fs.statSync(entry).size);
+  assert.deepEqual(
+    sizes,
+    sizes.toSorted((a, b) => b - a)
+  );
+});
+
+test("a measured run merges the coverage and wall time of its suites and formats before/after deltas", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "opt-tests-"));
   t.after(() => {
     fs.rmSync(root, { recursive: true, force: true });
@@ -66,58 +144,28 @@ test("discovers tests and formats before/after deltas", (t) => {
     "import { x } from '../../skills/dispatch/x.ts';\ntest('fast', () => {});\ntest('slow', () => {});\n"
   );
   writeTest("tests/integration/b.test.ts", 'test("integ", () => {});\n');
-  writeTest("tests/unit/not-a-test.ts", "export const x = 1;\n");
 
-  assert.deepEqual(discoverTestFiles(root), [
-    "tests/integration/b.test.ts",
-    "tests/unit/a.test.ts",
-  ]);
-  assert.deepEqual(discoverTestFiles(root, ["tests/unit"]), [
-    "tests/unit/a.test.ts",
-  ]);
+  const at = (rel: string) => path.join(root, rel);
 
-  const events: EventLine[] = [
-    {
-      kind: "test",
-      status: "pass",
-      file: "tests/unit/a.test.ts",
-      name: "fast",
-      nesting: 0,
-      line: 2,
-      durationMs: 10,
-      suite: false,
-    },
-    {
-      kind: "test",
-      status: "pass",
-      file: "tests/unit/a.test.ts",
-      name: "slow",
-      nesting: 0,
-      line: 3,
-      durationMs: 250,
-      suite: false,
-    },
-    {
-      kind: "test",
-      status: "fail",
-      file: "tests/integration/b.test.ts",
-      name: "integ",
-      nesting: 0,
-      line: 1,
-      durationMs: 150,
-      suite: false,
-    },
-    {
-      kind: "coverage",
-      files: [{ path: "skills/dispatch/x.ts", covered: 8, total: 10 }],
-    },
-    { kind: "summary", durationMs: 300 },
-  ];
+  const run = await readRun(
+    eventStream([
+      ended(at("tests/unit/a.test.ts"), "fast", { line: 2, ms: 10 }),
+      ended(at("tests/unit/a.test.ts"), "slow", { line: 3, ms: 250 }),
+      ended(at("tests/integration/b.test.ts"), "integ", {
+        ms: 150,
+        failure: "testCodeFailure",
+      }),
+      covered(at("skills/dispatch/x.ts"), [1, 0, 0]),
+      summary(200),
+      covered(at("skills/dispatch/x.ts"), [0, 2, 0]),
+      summary(100),
+    ])
+  );
 
   const beforeInv = buildInventory(
     root,
-    ["tests/integration/b.test.ts", "tests/unit/a.test.ts"],
-    events
+    [at("tests/unit/a.test.ts"), at("tests/integration/b.test.ts")],
+    run
   );
 
   assert.equal(beforeInv.totals.files, 2);
@@ -134,10 +182,9 @@ test("discovers tests and formats before/after deltas", (t) => {
   assert.deepEqual(beforeInv.failures, [
     { file: "tests/integration/b.test.ts", name: "integ", line: 1 },
   ]);
-  assert.deepEqual(withExitStatus([], 1), [
-    { file: "", name: "node --test exited 1", line: 0 },
-  ]);
-  assert.deepEqual(withExitStatus([], 0), []);
+  assert.deepEqual(beforeInv.coverage, {
+    "skills/dispatch/x.ts": { covered: 2, total: 3 },
+  });
 
   const afterInv = inventory(
     [
@@ -277,34 +324,41 @@ test("findCandidates identifies files over the reporter's file budget as budgetO
   ]);
 });
 
-const at = (
-  name: string,
-  nesting: number,
-  line: number,
-  status: "pass" | "fail",
-  suite: boolean
-) => ({
-  kind: "test" as const,
-  status,
-  file: "tests/tooling/a.test.ts",
-  name,
-  nesting,
-  line,
-  durationMs: 1,
-  suite,
-});
+// SECTION: Failures
 
-// SECTION: collectFailures
+test("a suite is a failure of its own only when no test inside it failed", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "opt-tests-"));
+  t.after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
 
-test("collectFailures records a suite hook failure after its leaf tests pass", () => {
-  const failures = collectFailures([
-    at("leaf one", 1, 2, "pass", false),
-    at("leaf two", 1, 3, "pass", false),
-    at("suite", 0, 1, "fail", true),
-  ]);
+  const suiteFile = path.join(root, "a.test.ts");
+  fs.writeFileSync(suiteFile, "");
+
+  const { failures } = buildInventory(
+    root,
+    [suiteFile],
+    await readRun(
+      eventStream([
+        ended(suiteFile, "leaf one", { line: 2, nesting: 1 }),
+        ended(suiteFile, "hook suite", { suite: true, failure: "hookFailed" }),
+        ended(suiteFile, "leaf two", {
+          line: 6,
+          nesting: 1,
+          failure: "testCodeFailure",
+        }),
+        ended(suiteFile, "leaf suite", {
+          line: 5,
+          suite: true,
+          failure: "subtestsFailed",
+        }),
+      ])
+    )
+  );
 
   assert.deepEqual(failures, [
-    { file: "tests/tooling/a.test.ts", name: "suite", line: 1 },
+    { file: "a.test.ts", name: "hook suite", line: 1 },
+    { file: "a.test.ts", name: "leaf two", line: 6 },
   ]);
 });
 

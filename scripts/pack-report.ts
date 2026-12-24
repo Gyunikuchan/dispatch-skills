@@ -3,6 +3,7 @@ import path from "node:path";
 import {
   briefRenders,
   renderAll,
+  reviewRender,
   toolkitValues,
   withBriefFixture,
 } from "./brief-fixture.ts";
@@ -12,17 +13,11 @@ import type {
   BriefRender,
 } from "./brief-fixture.ts";
 import { BRIEF_GOLDEN_INPUTS as FIXTURE } from "./fixtures/brief-golden-inputs.ts";
-import {
-  REVIEW_PROMPT_INPUTS,
-  REVIEW_PROMPT_PACKET,
-} from "./fixtures/review-prompt-inputs.ts";
 
 // SECTION: Packs
 
-/** One actor pack, in report order. */
 export interface Pack {
   label: string;
-  /** Name of its render in `packRenders`. */
   render: string;
   /** Portable-byte ceiling; rendered bytes follow the temp path length, so no ceiling gates them. */
   limit?: number;
@@ -74,7 +69,6 @@ export const PACK_CEILINGS: readonly Pack[] = [
   { label: "delegate prompt", render: "delegate" },
 ];
 
-/** The options of the throwaway fixture that a caller may set. */
 export type PackFixtureOptions = Pick<
   BriefFixtureOptions,
   "fixtureParent" | "run"
@@ -82,13 +76,11 @@ export type PackFixtureOptions = Pick<
 
 // SECTION: Renders
 
-/** Names the fixed inputs of every pack row. */
 export const fixtureIdentity = () =>
   `Fixture: host ${FIXTURE.host} · level ${FIXTURE.level} · fixed config · os ${FIXTURE.hostOs} (dispatch-rules render)`;
 
-/** The shared renders plus the pre-spec explorer map, the solo research explorer and the native plan review. */
 const packRenders = (fixture: BriefFixture): BriefRender[] => {
-  const { layout, kit, brief } = fixture;
+  const { layout, brief } = fixture;
   const { objective, questions, preSpecMapFile } = FIXTURE.explorer;
 
   return [
@@ -119,28 +111,12 @@ const packRenders = (fixture: BriefFixture): BriefRender[] => {
         ]),
     },
     {
+      ...reviewRender(fixture, "plan", layout.planPath, { native: true }),
       name: "review-plan-native",
-      worktree: layout.integration,
-      render: () =>
-        kit.prompts.reviewPrompt("plan", {
-          skillRoot: layout.skillRoot,
-          spec: {
-            path: layout.specPath,
-            hash:
-              kit.ledger.currentHashes(layout.repo, { spec: FIXTURE.specFile })
-                .spec ?? "",
-          },
-          artifact: layout.planPath,
-          scope: REVIEW_PROMPT_INPUTS.plan["Review Scope"] ?? "",
-          round: 1,
-          native: true,
-          diffPacket: REVIEW_PROMPT_PACKET,
-        }),
     },
   ];
 };
 
-/** Renders the packs in a throwaway fixture session and removes it, even when a render fails. */
 export const renderPackRows = async (
   options: PackFixtureOptions = {},
   packs: readonly Pack[] = PACK_CEILINGS
@@ -175,7 +151,6 @@ export const renderPackRows = async (
 
 // SECTION: Report
 
-/** One message per pack above its ceiling. */
 export const packErrors = (rows: readonly PackRow[]) =>
   rows.flatMap(({ label, portable, limit }) =>
     limit !== undefined && portable > limit

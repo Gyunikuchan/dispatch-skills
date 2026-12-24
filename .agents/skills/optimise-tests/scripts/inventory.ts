@@ -1,22 +1,21 @@
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import type { TestEvent } from "node:test/reporters";
 import { parseArgs } from "node:util";
 
-import { TEST_IMPORTS } from "../../../../scripts/run-tests.ts";
+import { measuredEvents, testFiles } from "../../../../scripts/run-tests.ts";
+import {
+  fileDurations,
+  testResultOf,
+} from "../../../../scripts/test-events.ts";
+import type { EventData, TestResult } from "../../../../scripts/test-events.ts";
 import { fileBudgetMs } from "../../../../scripts/test-reporter.ts";
 import {
   errorMessage,
   toPosixPath,
 } from "../../../../skills/dispatch/scripts/lib/fs-ext.ts";
+import { isRecord } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { isEntry } from "../../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
-import type { EventLine, TestLine } from "./timing-reporter.ts";
-
-const COVERAGE_INCLUDE = [
-  "skills/**/*.ts",
-  "scripts/**/*.ts",
-  ".agents/skills/**/scripts/**",
-] as const;
 
 const SLOW_TEST_MS = 100;
 const DENSE_FILE_TEST_THRESHOLD = 15;
@@ -37,7 +36,7 @@ export interface FileEntry {
   imports: string[];
 }
 
-export interface Failure {
+interface Failure {
   file: string;
   name: string;
   line: number;
@@ -93,127 +92,28 @@ export interface Inventory {
   failures: Failure[];
 }
 
-const SCRIPT_DIR = import.meta.dirname;
-
-export const REPO_ROOT = path.resolve(SCRIPT_DIR, "../../../..");
-
-const lexicalCompare = (left: string, right: string) => {
-  if (left < right) {
-    return -1;
-  }
-
-  if (left > right) {
-    return 1;
-  }
-
-  return 0;
-};
-
-/** Recursively discovers `*.test.ts` files under `tests/` or `paths`. */
-export const discoverTestFiles = (root: string, paths?: readonly string[]) => {
-  const targets = paths !== undefined && paths.length > 0 ? paths : ["tests"];
-  const out = new Set<string>();
-
-  const walk = (dir: string) => {
-    if (!fs.existsSync(dir)) {
-      return;
-    }
-
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.isDirectory()) {
-        if (entry.name === ".git" || entry.name === "node_modules") {
-          continue;
-        }
-
-        walk(path.join(dir, entry.name));
-      } else if (entry.name.endsWith(".test.ts")) {
-        out.add(toPosixPath(path.relative(root, path.join(dir, entry.name))));
-      }
-    }
-  };
-
-  for (const raw of targets) {
-    const clean = toPosixPath(raw.trim()).replace(/\/+$/u, "");
-
-    if (clean === "") {
-      continue;
-    }
-
-    const resolved = path.isAbsolute(clean) ? clean : path.resolve(root, clean);
-
-    if (!fs.existsSync(resolved)) {
-      continue;
-    }
-
-    const stat = fs.statSync(resolved);
-
-    if (stat.isDirectory()) {
-      walk(resolved);
-    } else if (stat.isFile() && resolved.endsWith(".test.ts")) {
-      const rel = toPosixPath(path.relative(root, resolved));
-
-      if (!rel.startsWith("..")) {
-        out.add(rel);
-      }
-    }
-  }
-
-  return [...out].toSorted(lexicalCompare);
-};
-
 const importSet = (file: FileEntry) => [...new Set(file.imports)].toSorted();
 
+const leadingWords = (text: string) =>
+  text.split(/\s+/u).filter(Boolean).slice(0, 2);
+
 const clusterPrefixOf = (name: string) => {
-  const trimmed = name.trim();
-  const colon = trimmed.indexOf(":");
+  const title = name.trim().toLowerCase();
+  const colon = title.indexOf(":");
 
   if (colon > 0 && colon < 30) {
-    const head = trimmed.slice(0, colon).trim().toLowerCase();
+    const head = title.slice(0, colon).trim();
+    const rest = leadingWords(title.slice(colon + 1)).join(" ");
 
-    const rest = trimmed
-      .slice(colon + 1)
-      .trim()
-      .split(/\s+/u)
-      .filter(Boolean);
-
-    const [first, second] = rest;
-
-    if (
-      first !== undefined &&
-      first !== "" &&
-      second !== undefined &&
-      second !== ""
-    ) {
-      return `${head}: ${first.toLowerCase()} ${second.toLowerCase()}`;
-    }
-
-    if (first !== undefined && first !== "") {
-      return `${head}: ${first.toLowerCase()}`;
-    }
-
-    return head;
+    return rest === "" ? head : `${head}: ${rest}`;
   }
 
-  const parts = trimmed.split(/\s+/u).filter(Boolean);
-  const [first, second] = parts;
+  const words = leadingWords(title);
 
-  if (
-    first !== undefined &&
-    first !== "" &&
-    second !== undefined &&
-    second !== ""
-  ) {
-    return `${first.toLowerCase()} ${second.toLowerCase()}`;
-  }
-
-  return "";
+  return words.length === 2 ? words.join(" ") : "";
 };
 
-/** Groups duplicate titles, shared imports, merge clusters, overruns, dense files and slowest tests. */
-export const findCandidates = (
-  files: readonly FileEntry[],
-  slowTestMs: number = SLOW_TEST_MS
-) => {
+export const findCandidates = (files: readonly FileEntry[]) => {
   const titles = new Map<string, { path: string; line: number }[]>();
 
   for (const file of files) {
@@ -300,7 +200,7 @@ export const findCandidates = (
 
   const slowestTests: SlowTest[] = files
     .flatMap((file) => file.tests.map((test) => ({ file: file.path, ...test })))
-    .filter((test) => test.durationMs >= slowTestMs)
+    .filter((test) => test.durationMs >= SLOW_TEST_MS)
     .toSorted(
       (a, b) =>
         b.durationMs - a.durationMs ||
@@ -322,7 +222,6 @@ export const findCandidates = (
 const IMPORT_RE =
   /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"](?<specifier>[^'"]+)['"]/gu;
 
-/** Extracts production modules a test imports: relative specifiers resolving outside `tests/`. */
 const productionImports = (file: string, text: string) => {
   const found = new Set<string>();
 
@@ -345,120 +244,124 @@ const productionImports = (file: string, text: string) => {
   return [...found].toSorted();
 };
 
-/** Failed leaf tests, plus failed suites with no failed descendant leaf (e.g. a suite hook that fails after its tests pass). */
-export const collectFailures = (
-  tests: readonly TestLine[],
-  rel: (file: string) => string = toPosixPath
-) => {
-  const failed = tests.filter((event, index) => {
-    if (event.status !== "fail") {
-      return false;
+interface MeasuredRun {
+  results: TestResult[];
+  /** Per file, whether each line ran in any suite. */
+  coverage: Map<string, Map<number, boolean>>;
+  durationMs: number;
+}
+
+/** What the inventory reads of a `TestEvent`. */
+export type RunEvent =
+  | {
+      type: "test:coverage";
+      data: {
+        summary: {
+          files: readonly {
+            path: string;
+            lines: readonly { line: number; count: number }[];
+          }[];
+        };
+      };
     }
-
-    if (!event.suite) {
-      return true;
+  | {
+      type: "test:summary";
+      data: { file?: string | undefined; duration_ms: number };
     }
+  | {
+      type: Exclude<TestEvent["type"], "test:coverage" | "test:summary">;
+      data?: EventData | undefined;
+    };
 
-    for (let at = index - 1; at >= 0; at -= 1) {
-      const prior = tests[at];
+export const readRun = async (
+  events: AsyncIterable<RunEvent>
+): Promise<MeasuredRun> => {
+  const run: MeasuredRun = {
+    results: [],
+    coverage: new Map(),
+    durationMs: 0,
+  };
 
-      if (prior === undefined || prior.file !== event.file) {
-        continue;
+  for await (const event of events) {
+    if (event.type === "test:coverage") {
+      for (const file of event.data.summary.files) {
+        const lines = run.coverage.get(file.path) ?? new Map<number, boolean>();
+
+        for (const { line, count } of file.lines) {
+          lines.set(line, count > 0 || lines.get(line) === true);
+        }
+
+        run.coverage.set(file.path, lines);
       }
+    } else if (event.type === "test:summary") {
+      // NOTE: a summary that names a file covers that file alone.
+      run.durationMs +=
+        event.data.file === undefined ? event.data.duration_ms : 0;
+    } else {
+      const result = testResultOf(event);
 
-      if (prior.nesting <= event.nesting) {
-        break;
-      }
-
-      if (prior.status === "fail" && !prior.suite) {
-        return false;
+      if (result !== null) {
+        run.results.push(result);
       }
     }
-
-    return true;
-  });
-
-  return failed.map((event) => ({
-    file: rel(event.file),
-    name: event.name,
-    line: event.line,
-  }));
-};
-
-export const withExitStatus = (
-  failures: readonly Failure[],
-  status: number | null,
-  signal: string | null = null
-) => {
-  if (status === 0 || failures.length > 0) {
-    return [...failures];
   }
 
-  return [
-    {
-      file: "",
-      name: `node --test exited ${status ?? signal ?? "abnormally"}`,
-      line: 0,
-    },
-  ];
+  return run;
 };
 
 export const buildInventory = (
   root: string,
-  testFiles: readonly string[],
-  events: readonly EventLine[]
-) => {
-  const rel = (file: string) =>
-    toPosixPath(path.isAbsolute(file) ? path.relative(root, file) : file);
+  testPaths: readonly string[],
+  { results, coverage, durationMs }: MeasuredRun
+): Inventory => {
+  const rel = (file: string) => toPosixPath(path.relative(root, file));
+  const durations = fileDurations(results);
+  const byFile = Map.groupBy(results, ({ file }) => file);
 
-  const tests = events.filter(
-    (event): event is TestLine => event.kind === "test"
-  );
-
-  const files: FileEntry[] = testFiles.map((file) => {
-    const text = fs.readFileSync(path.join(root, file), "utf-8");
-    const own = tests.filter((event) => rel(event.file) === file);
+  const files: FileEntry[] = testPaths.toSorted().map((file) => {
+    const text = fs.readFileSync(file, "utf-8");
 
     return {
-      path: file,
-      tests: own.flatMap(({ name, durationMs, line, suite }) =>
-        suite ? [] : [{ name, durationMs, line }]
+      path: rel(file),
+      tests: (byFile.get(file) ?? []).flatMap((result) =>
+        result.suite
+          ? []
+          : [
+              {
+                name: result.name,
+                durationMs: result.durationMs,
+                line: result.line,
+              },
+            ]
       ),
-      durationMs: own
-        .filter((event) => event.nesting === 0)
-        .reduce((sum, event) => sum + event.durationMs, 0),
+      durationMs: durations.get(file) ?? 0,
       lines: text.split("\n").length,
-      imports: productionImports(file, text),
+      imports: productionImports(rel(file), text),
     };
   });
-
-  const coverage: Inventory["coverage"] = {};
-
-  for (const event of events) {
-    if (event.kind !== "coverage") {
-      continue;
-    }
-
-    for (const entry of event.files) {
-      coverage[rel(entry.path)] = {
-        covered: entry.covered,
-        total: entry.total,
-      };
-    }
-  }
-
-  const summary = events.find((event) => event.kind === "summary");
 
   return {
     totals: {
       files: files.length,
       tests: files.reduce((sum, file) => sum + file.tests.length, 0),
-      durationMs: summary?.kind === "summary" ? summary.durationMs : 0,
+      durationMs,
     },
     files,
-    coverage,
+    coverage: Object.fromEntries(
+      [...coverage].map(([file, lines]) => [
+        rel(file),
+        {
+          covered: [...lines.values()].filter(Boolean).length,
+          total: lines.size,
+        },
+      ])
+    ),
     candidates: findCandidates(files),
-    failures: collectFailures(tests, rel),
+    failures: results.flatMap(({ outcome, file, name, line }) =>
+      outcome === "failed"
+        ? [{ file: file === undefined ? "" : rel(file), name, line }]
+        : []
+    ),
   };
 };
 
@@ -472,7 +375,6 @@ const failureKey = (failure: Failure) => `${failure.file}\u0000${failure.name}`;
 const formatFailure = (failure: Failure) =>
   `- ${failure.file ? `${failure.file}:${failure.line}` : "(run)"} ${failure.name}`;
 
-/** Formats measured before/after inventory totals, file changes, failures, and informational coverage changes. */
 export const formatDelta = (before: Inventory, after: Inventory) => {
   const lines = [
     "| Scope | Files | Tests | Duration (ms) |",
@@ -485,7 +387,7 @@ export const formatDelta = (before: Inventory, after: Inventory) => {
 
   const allPaths = [
     ...new Set([...beforeFiles.keys(), ...afterFiles.keys()]),
-  ].toSorted(lexicalCompare);
+  ].toSorted();
 
   const fileChanges: string[] = [];
 
@@ -564,7 +466,7 @@ export const formatDelta = (before: Inventory, after: Inventory) => {
       ...Object.keys(before.coverage),
       ...Object.keys(after.coverage),
     ]),
-  ].toSorted(lexicalCompare);
+  ].toSorted();
 
   if (covPaths.length > 0) {
     const covChanges = covPaths.flatMap((filePath) => {
@@ -586,46 +488,17 @@ export const formatDelta = (before: Inventory, after: Inventory) => {
   return `${lines.join("\n")}\n`;
 };
 
-const isInventory = (value: unknown): value is Inventory => {
-  if (value === null || value === undefined) {
-    return false;
-  }
-
-  if (Object.prototype.toString.call(value) !== "[object Object]") {
-    return false;
-  }
-
-  const fields = new Map<string, unknown>(Object.entries(value));
-
-  return (
-    fields.get("totals") !== undefined &&
-    fields.get("files") !== undefined &&
-    Array.isArray(fields.get("files")) &&
-    fields.get("failures") !== undefined &&
-    Array.isArray(fields.get("failures")) &&
-    fields.get("coverage") !== undefined
-  );
-};
-
-const isEventLine = (value: unknown): value is EventLine => {
-  if (value === null || value === undefined) {
-    return false;
-  }
-
-  if (Object.prototype.toString.call(value) !== "[object Object]") {
-    return false;
-  }
-
-  const fields = new Map<string, unknown>(Object.entries(value));
-  const kind = fields.get("kind");
-
-  return kind === "test" || kind === "coverage" || kind === "summary";
-};
+const isInventory = (value: unknown): value is Inventory =>
+  isRecord(value) &&
+  isRecord(value["totals"]) &&
+  isRecord(value["coverage"]) &&
+  Array.isArray(value["files"]) &&
+  Array.isArray(value["failures"]);
 
 const USAGE =
   "usage: node <skill>/scripts/inventory.ts --out <dir> [--coverage] [--paths <dir,...>] [--compare <before-inventory.json>]";
 
-export const main = (argv: string[]) => {
+const main = async (argv: string[]) => {
   let values: {
     out?: string | undefined;
     coverage?: boolean | undefined;
@@ -686,65 +559,20 @@ export const main = (argv: string[]) => {
           .map((item) => item.trim())
           .filter(Boolean);
 
-  const testFiles = discoverTestFiles(REPO_ROOT, selectedPaths);
+  const files = testFiles(selectedPaths);
 
-  if (testFiles.length === 0) {
+  if (files.length === 0) {
     process.stderr.write("no test files found\n");
 
     return 1;
   }
 
   const out = path.resolve(values.out);
-  const eventsPath = path.join(out, "events.jsonl");
+
+  const run = await readRun(measuredEvents(files, values.coverage === true));
+  const inventory = buildInventory(process.cwd(), files, run);
 
   fs.mkdirSync(out, { recursive: true });
-  fs.rmSync(eventsPath, { force: true });
-
-  const args = [
-    "--test",
-    "--test-concurrency=8",
-    ...TEST_IMPORTS,
-    `--test-reporter=./${toPosixPath(path.relative(REPO_ROOT, path.join(SCRIPT_DIR, "timing-reporter.ts")))}`,
-    ...(values.coverage === true
-      ? [
-          "--experimental-test-coverage",
-          ...COVERAGE_INCLUDE.map((glob) => `--test-coverage-include=${glob}`),
-        ]
-      : []),
-    ...testFiles,
-  ];
-
-  const run = spawnSync(process.execPath, args, {
-    cwd: REPO_ROOT,
-    env: { ...process.env, OPTIMISE_TESTS_OUT: eventsPath },
-    stdio: "inherit",
-  });
-
-  if (run.error !== undefined || !fs.existsSync(eventsPath)) {
-    process.stderr.write(
-      `test run produced no events (${run.error?.message ?? `exit ${String(run.status)}`})\n`
-    );
-
-    return 1;
-  }
-
-  const events = fs
-    .readFileSync(eventsPath, "utf-8")
-    .split("\n")
-    .filter(Boolean)
-    .flatMap((line) => {
-      const event: unknown = JSON.parse(line);
-
-      return isEventLine(event) ? [event] : [];
-    });
-
-  const inventory = buildInventory(REPO_ROOT, testFiles, events);
-
-  inventory.failures = withExitStatus(
-    inventory.failures,
-    run.status,
-    run.signal
-  );
   fs.writeFileSync(
     path.join(out, "inventory.json"),
     `${JSON.stringify(inventory, null, 2)}\n`
@@ -772,5 +600,5 @@ export const main = (argv: string[]) => {
 };
 
 if (isEntry(import.meta.url)) {
-  process.exitCode = main(process.argv.slice(2));
+  process.exitCode = await main(process.argv.slice(2));
 }

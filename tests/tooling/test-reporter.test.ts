@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 
+import type { ReporterEvent } from "../../scripts/test-events.ts";
 import quietReporter, {
   E2E_FILE_BUDGET_MS,
   E2E_WALL_BUDGET_MS,
   FILE_BUDGET_MS,
 } from "../../scripts/test-reporter.ts";
-import type { ReporterEvent } from "../../scripts/test-reporter.ts";
 
 const root = path.resolve("/repo");
 const file = (rel: string) => path.join(root, rel);

@@ -16,23 +16,13 @@ export const BRIEF_GOLDEN_DIR = path.join(
 
 const REGENERATE = "run npm run maintain";
 
-interface BriefGoldenOptions {
-  /** Directory that holds the throwaway fixture; defaults to the OS temp directory. */
-  fixtureParent?: string;
-  /** Skill tree that the fixture copies; defaults to this checkout's. Its config files never reach a render. */
-  skillRoot?: string;
-}
-
 // SECTION: Renders
 
 // NOTE: diagnostics are on so the host and child-orchestrator goldens show their fullest variant.
-/** Renders every brief type from the fixed inputs in a throwaway session and removes it; maps file name to portable text. */
-export const renderBriefGoldens = async (options: BriefGoldenOptions = {}) =>
+export const renderBriefGoldens = async () =>
   await withBriefFixture(
     {
-      ...options,
-      skillRoot:
-        options.skillRoot ?? path.join(REPO_ROOT, "skills", "dispatch"),
+      skillRoot: path.join(REPO_ROOT, "skills", "dispatch"),
       diagnostics: true,
     },
     async (fixture) => {
@@ -49,7 +39,6 @@ export const renderBriefGoldens = async (options: BriefGoldenOptions = {}) =>
 const goldenLabel = (dir: string, name: string) =>
   toPosixPath(path.relative(REPO_ROOT, path.join(dir, name)));
 
-/** One message per golden that differs, is missing or has no render; each names the regenerate command. */
 export const compareBriefGoldens = (
   dir: string,
   rendered: ReadonlyMap<string, string>
@@ -81,7 +70,6 @@ export const compareBriefGoldens = (
   return errors;
 };
 
-/** Replaces the directory content with the renders. */
 export const writeBriefGoldens = (
   dir: string,
   rendered: ReadonlyMap<string, string>
@@ -99,15 +87,14 @@ export const writeBriefGoldens = (
   }
 };
 
-/** Checks the goldens, or rewrites them in generation mode; returns the errors. */
-export const briefGolden = async (check: boolean, dir = BRIEF_GOLDEN_DIR) => {
+export const briefGolden = async (check: boolean) => {
   const rendered = await renderBriefGoldens();
 
   if (check) {
-    return compareBriefGoldens(dir, rendered);
+    return compareBriefGoldens(BRIEF_GOLDEN_DIR, rendered);
   }
 
-  writeBriefGoldens(dir, rendered);
+  writeBriefGoldens(BRIEF_GOLDEN_DIR, rendered);
 
   return [];
 };

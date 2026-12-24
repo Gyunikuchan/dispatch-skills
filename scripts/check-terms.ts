@@ -7,7 +7,6 @@ import {
   CODE_SPAN,
   structuralLines,
 } from "../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
-import { toolingRoot } from "./cli-args.ts";
 
 interface BannedTerm {
   word: string;
@@ -219,7 +218,6 @@ export const checkTerms = (root: string) => {
   return errors;
 };
 
-/** Validates every `Meaning` cell in `glossary.md` using the Layer 1 + Layer 2 prose scanner. */
 export const checkGlossaryMeanings = (root: string) => {
   const loaded = loadGlossary(root);
 
@@ -249,8 +247,7 @@ export const checkGlossaryMeanings = (root: string) => {
 };
 
 if (isEntry(import.meta.url)) {
-  const root = toolingRoot(process.argv.slice(2));
-  const errors = [...checkTerms(root), ...checkGlossaryMeanings(root)];
+  const errors = [...checkTerms("."), ...checkGlossaryMeanings(".")];
 
   if (errors.length) {
     process.stderr.write(`${errors.join("\n")}\n`);

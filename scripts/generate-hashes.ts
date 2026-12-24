@@ -8,9 +8,7 @@ import {
   MANIFEST_NAME,
 } from "../skills/dispatch/scripts/lib/integrity.ts";
 import { isEntry } from "../skills/dispatch/scripts/lib/node-fs-ext.ts";
-import { toolingRoot } from "./cli-args.ts";
 
-/** `$version` from the repository package.json; omitted when it is absent. */
 const packageVersion = (root: string) => {
   try {
     const manifest: unknown = JSON.parse(
@@ -63,6 +61,23 @@ export const hashes = (root: string, check = false) => {
   }
 
   return [];
+};
+
+/** The `--root <dir>` that the pre-commit hook passes for the staged tree, or `.` when absent; throws when the flag has no value. */
+export const toolingRoot = (args: readonly string[]) => {
+  const index = args.indexOf("--root");
+
+  if (index === -1) {
+    return ".";
+  }
+
+  const value = args[index + 1];
+
+  if (value === undefined || value === "" || value.startsWith("--")) {
+    throw new Error("--root requires a directory value");
+  }
+
+  return value;
 };
 
 if (isEntry(import.meta.url)) {

@@ -45,7 +45,6 @@ const runGit = (args: string[]) =>
 const verbLines = (read: Read, limits = READING_LIMITS) =>
   VERBS.map((verb) => readingLine(verb, measure(read, verb), limits[verb]));
 
-/** Compares the per-verb reading of the checkout with its limits. */
 const gate = ({ limits = READING_LIMITS }: CliOptions) => {
   const errors = VERBS.flatMap((verb) =>
     growthErrors(verb, measure(readSkillFile, verb), limits[verb])
@@ -77,7 +76,6 @@ const atCommit = (commit: string, { git = runGit }: CliOptions) => {
   return { lines, errors: [] };
 };
 
-/** The per-verb reading and every actor pack. */
 const report = async (options: CliOptions) => {
   const rows = await renderPackRows(options, options.packs);
 

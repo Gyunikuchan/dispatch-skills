@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-/** What the lookup reads from the host; tests replace it to cover each operating system. */
 interface GitHost {
   os: NodeJS.Platform;
   /** Output of `git --exec-path`; undefined when Git did not answer. */

@@ -5,9 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-export type Link = { site: "x"; id: string } | { site: "youtube"; id: string };
+type Link = { site: "x"; id: string } | { site: "youtube"; id: string };
 
-export interface Deps {
+interface Deps {
   fetch: typeof globalThis.fetch;
   runYtDlp: (url: string, outDir: string) => Promise<string | null>;
   writeTemp: (name: string, text: string) => string;
