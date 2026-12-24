@@ -25,6 +25,7 @@ import {
 import { PLAN_SEVERITIES } from "../../skills/dispatch/scripts/toolkit/domain/plan-schema.ts";
 import { qualitySections } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import {
+  CONTRACTS,
   KINDS,
   recordSchemas,
 } from "../../skills/dispatch/scripts/toolkit/records.ts";
@@ -134,6 +135,7 @@ test("each ledger kind's help names its fields, authority and key rule", () => {
 
   for (const schema of schemas) {
     const text = help(schema.kind);
+    const contract = CONTRACTS[schema.kind];
 
     const fields = schema.phased
       ? [
@@ -150,11 +152,11 @@ test("each ledger kind's help names its fields, authority and key rule", () => {
       assert.ok(text.includes(field), `${schema.kind} ${field}`);
     }
 
-    if (schema.userOnly) {
+    if (contract.userOnly === true) {
       assert.match(text, /user only with a nonblank quote/u);
     }
 
-    if (schema.keyed) {
+    if (contract.key === "required") {
       // NOTE: parity: each keyed kind's help section states the key requirement.
       assert.match(text, /Requires a key/u, `${schema.kind} requires a key`);
     }
@@ -188,10 +190,7 @@ test("each ledger kind's help names its fields, authority and key rule", () => {
     KINDS.filter((kind) =>
       new RegExp(String.raw`\b${kind}\b`, "u").test(defined(keyRule))
     ).toSorted(),
-    schemas
-      .filter(({ keyed }) => keyed)
-      .map(({ kind }) => kind)
-      .toSorted()
+    KINDS.filter((kind) => CONTRACTS[kind].key === "required").toSorted()
   );
 });
 

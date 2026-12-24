@@ -1169,7 +1169,7 @@ export const openEscalations = (fold: Fold) =>
 // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Object.keys widens literal keys to string.
 export const KINDS = Object.keys(LEDGER_KINDS) as readonly Kind[];
 
-const CONTRACTS: Readonly<Record<Kind, FlatContract | PhasedContract>> =
+export const CONTRACTS: Readonly<Record<Kind, FlatContract | PhasedContract>> =
   LEDGER_KINDS;
 
 /** The input fields that a verification append adds to or rewrites on the stored record; dedupe compares the rest. */
@@ -1185,8 +1185,6 @@ interface FlatRecordSchema {
   phased: false;
   required: readonly string[];
   optional: readonly string[];
-  userOnly: boolean;
-  keyed: boolean;
 }
 
 interface PhaseRecordSchema {
@@ -1200,8 +1198,6 @@ interface PhasedRecordSchema {
   kind: Kind;
   phased: true;
   phases: readonly PhaseRecordSchema[];
-  userOnly: boolean;
-  keyed: boolean;
 }
 
 export type RecordSchema = FlatRecordSchema | PhasedRecordSchema;
@@ -1218,8 +1214,6 @@ const splitFields = ({ fields }: DataContract) => {
 export const recordSchemas = (): readonly RecordSchema[] =>
   KINDS.map((kind): RecordSchema => {
     const contract = CONTRACTS[kind];
-    const userOnly = contract.userOnly === true;
-    const keyed = contract.key === "required";
 
     if (contract.phases) {
       return {
@@ -1230,8 +1224,6 @@ export const recordSchemas = (): readonly RecordSchema[] =>
           ...splitFields(entry),
           ...(entry.author && { author: entry.author }),
         })),
-        userOnly,
-        keyed,
       };
     }
 
@@ -1239,8 +1231,6 @@ export const recordSchemas = (): readonly RecordSchema[] =>
       kind,
       phased: false,
       ...splitFields(contract),
-      userOnly,
-      keyed,
     };
   });
 

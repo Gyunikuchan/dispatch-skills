@@ -241,7 +241,7 @@
   "scripts/toolkit/plan-view.ts": "777ea849c5811856dbad91d6ecc36da91092635a3e10a50c52c6825075921a0a",
   "scripts/toolkit/prompts.ts": "342a780a88652171cd9f501873b0811fb0820e134f5b3b4d6755bcb769299858",
   "scripts/toolkit/proof-view.ts": "35eda792de48796518115a37eeec32573e92f6d217cab538e69200ba242519cf",
-  "scripts/toolkit/records.ts": "2acb826c12807d7ad936c2b6b0426cae619a427480c27dba943fd6d045526cce",
+  "scripts/toolkit/records.ts": "4ae5e0fc1f6a49d3e71c04a8ad5216d3ab3ae6c38486f3c31c5458f192810eaf",
   "scripts/toolkit/refs.ts": "248bc4a5797ab6120fa4a2899ec1de15ec233a4e73dac3e9d6c6a09b1c140a06",
   "scripts/toolkit/report.ts": "e4955a58436f4b58cf27be9a3e4850ae3046fd3e064020fecdf3a4cb7f332006",
   "scripts/toolkit/repository-reports.ts": "7a59c3ea336e9adb1ada7e4adda18e4c24529f0ba734b327972b3550d355039a",
