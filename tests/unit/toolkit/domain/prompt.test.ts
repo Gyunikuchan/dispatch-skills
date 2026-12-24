@@ -15,10 +15,8 @@ import {
   settledSection,
   slotText,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
-import type {
-  QualityConsumer,
-  Settled,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
+import type { Settled } from "../../../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
+import type { QualityConsumer } from "../../../../skills/dispatch/scripts/toolkit/domain/quality-families.ts";
 import {
   IMPACTS,
   TRIGGERS,

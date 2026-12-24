@@ -13,13 +13,13 @@ import {
   qualityBar,
   settledSection,
   showsDefectWhole,
-  TAGS_WITHOUT_FAMILY,
 } from "./domain/prompt.ts";
 import type {
   InterRound,
   SettledEntry,
   UserDecision,
 } from "./domain/prompt.ts";
+import { TAGS_WITHOUT_FAMILY } from "./domain/quality-families.ts";
 import { requestAliases, REVIEW_TAGS_BY_KIND } from "./domain/review-reply.ts";
 import type { ReviewKind } from "./domain/types.ts";
 import { present } from "./narrow.ts";

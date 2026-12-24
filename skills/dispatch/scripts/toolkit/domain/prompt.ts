@@ -10,7 +10,7 @@ import {
   splitSections,
   structuralLines,
 } from "./markdown-structure.ts";
-import type { ReviewKind } from "./types.ts";
+import type { QualityConsumer } from "./quality-families.ts";
 
 /** The trimmed text between one `<!-- slot:<name> -->` pair; a missing, unclosed or repeated pair throws, so a markup edit cannot silently change a render. */
 export const slotText = (markdown: string, name: string) => {
@@ -236,14 +236,6 @@ const parseKindBlock = (markdown: string) => {
   return { variables, sections };
 };
 
-export type QualityConsumer =
-  | "code"
-  | "plan"
-  | "design"
-  | "writer"
-  | "verifier"
-  | "explorer";
-
 export const qualitySections = {
   code: ["shared", "code", "testing"],
   writer: ["shared", "code", "testing"],
@@ -253,63 +245,12 @@ export const qualitySections = {
   explorer: ["shared"],
 } as const satisfies Record<QualityConsumer, readonly string[]>;
 
-const SHARED_FAMILIES = [
-  "intent",
-  "maintainability",
-  "correctness",
-  "reliability",
-  "security",
-  "performance",
-  "compatibility",
-  "operability",
-  "usability",
-] as const;
-
-export const TAGS_WITHOUT_FAMILY = ["standards", "adjacent"] as const;
-
 const FAMILY_LINE = /^- \*\*(?<family>[^*]+)\*\* —/u;
 
 export const familiesIn = (text: string) =>
   text
     .split("\n")
     .flatMap((line) => FAMILY_LINE.exec(line)?.groups?.["family"] ?? []);
-
-/** Bold `**family** —` bullets each consumer's rendered slice holds exactly once; a test, not a render, checks the shipped bar against it. Review tags derive from it. */
-export const REQUIRED_RULES_BY_CONSUMER = {
-  code: [...SHARED_FAMILIES, "spec", "testing"],
-  // NOTE: a writer owns no runtime surface; review slices hold operability.
-  writer: [
-    ...SHARED_FAMILIES.filter((family) => family !== "operability"),
-    "spec",
-    "testing",
-  ],
-  plan: [
-    ...SHARED_FAMILIES,
-    "spec",
-    "architecture",
-    "decomposition",
-    "testing",
-  ],
-  design: [
-    ...SHARED_FAMILIES,
-    "spec",
-    "architecture",
-    "testing",
-    "decomposition",
-  ],
-  verifier: [
-    "correctness",
-    "reliability",
-    "security",
-    "compatibility",
-    "usability",
-  ],
-  explorer: [],
-} as const satisfies Record<QualityConsumer, readonly string[]>;
-
-export type ReviewTag =
-  | (typeof REQUIRED_RULES_BY_CONSUMER)[ReviewKind][number]
-  | (typeof TAGS_WITHOUT_FAMILY)[number];
 
 // NOTE: the audience tag of these sections' bullets is mandatory; other sections default to every reader.
 const TAGGED_SECTIONS = new Set(["shared", "spec", "testing"]);

@@ -2,7 +2,7 @@
 
 import { toPosixPath } from "../../lib/fs-ext.ts";
 import { documentIds, findingId } from "./ids.ts";
-import type { ReviewTag } from "./prompt.ts";
+import type { ReviewTag } from "./quality-families.ts";
 import { isOmittedRating } from "./severity.ts";
 import type { DraftFinding, Finding, FindingOrigin } from "./types.ts";
 

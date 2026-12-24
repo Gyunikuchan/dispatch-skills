@@ -10,7 +10,10 @@ import {
   tagOf,
   UNRESOLVED_LOCUS,
 } from "./finding-identity.ts";
-import { REQUIRED_RULES_BY_CONSUMER, TAGS_WITHOUT_FAMILY } from "./prompt.ts";
+import {
+  REQUIRED_RULES_BY_CONSUMER,
+  TAGS_WITHOUT_FAMILY,
+} from "./quality-families.ts";
 import { sanitizeText } from "./sanitize.ts";
 import { IMPACTS, TRIGGERS, severityOf } from "./severity.ts";
 import { FINDING_ORIGINS } from "./types.ts";

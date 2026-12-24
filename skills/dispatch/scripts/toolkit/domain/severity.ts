@@ -3,7 +3,7 @@
 import { isRecord } from "../../lib/json.ts";
 import type { JsonObject } from "../../lib/json.ts";
 import { reviewSubject, reviewSubjectPrefix } from "./ids.ts";
-import type { ReviewTag } from "./prompt.ts";
+import type { ReviewTag } from "./quality-families.ts";
 
 export const IMPACTS = ["critical", "blocks", "degrades", "minor"] as const;
 export const TRIGGERS = ["realistic", "contrived"] as const;

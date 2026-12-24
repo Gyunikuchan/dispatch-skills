@@ -12,7 +12,7 @@ import { resolveLevel } from "../policy/roster.ts";
 import { renderDispatchRules } from "./dispatch-rules.ts";
 import type { DispatchRulesRole } from "./dispatch-rules.ts";
 import { qualityCriteria, slotText } from "./domain/prompt.ts";
-import type { QualityConsumer } from "./domain/prompt.ts";
+import type { QualityConsumer } from "./domain/quality-families.ts";
 import type { HandlerContext } from "./handler.ts";
 import {
   configOf,

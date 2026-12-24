@@ -15,9 +15,9 @@ import { selectTaskBrief } from "../../skills/dispatch/scripts/toolkit/domain/pl
 import {
   familiesIn,
   qualityCriteria,
-  REQUIRED_RULES_BY_CONSUMER,
 } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
-import type { QualityConsumer } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
+import { REQUIRED_RULES_BY_CONSUMER } from "../../skills/dispatch/scripts/toolkit/domain/quality-families.ts";
+import type { QualityConsumer } from "../../skills/dispatch/scripts/toolkit/domain/quality-families.ts";
 import { parseSpec } from "../../skills/dispatch/scripts/toolkit/domain/spec.ts";
 import { reviewPrompt } from "../../skills/dispatch/scripts/toolkit/prompts.ts";
 import { renderWalkthrough } from "../../skills/dispatch/scripts/toolkit/walkthrough.ts";
