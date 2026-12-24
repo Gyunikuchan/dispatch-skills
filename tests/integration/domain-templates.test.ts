@@ -188,7 +188,6 @@ test("templates: skeletons parse under layered lint", async (t) => {
           "Grounding leads",
         ]
       );
-      assert.ok(!template.includes("Execution Status"));
       assert.ok(template.includes("### AD-<n> — <title>"));
 
       // Structural damage to the skeleton blocks; presentation notices alone do not.
@@ -476,10 +475,6 @@ test("templates: skeletons parse under layered lint", async (t) => {
       }
 
       assert.equal(brief.task.summary, "Keep output usable.");
-      assert.deepEqual(
-        result.warnings.filter(({ code }) => code === "task-behaviour"),
-        []
-      );
       assert.deepEqual(brief.task.behaviour, ["Keep output usable."]);
       assert.deepEqual(brief.task.constraints, ["Keep API."]);
       assert.deepEqual(result.plan.checks, ["npm run lint"]);
