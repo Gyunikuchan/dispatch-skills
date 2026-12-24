@@ -1,4 +1,4 @@
-// Review roster: level → phase policy (`targets`, `only`) → pins → orchestrator
+// Review roster: level → phase policy (`targets`, `only`) → pins → host
 // demotion in config order → `-m`/`-e` collapse → native marking → reserves.
 
 import type {
@@ -186,10 +186,6 @@ interface Overrides {
   effort?: string;
 }
 
-export interface Orchestrator {
-  platform: PlatformId;
-}
-
 export interface RosterInput {
   level: Level;
   reasoning: PlatformMap<ReasoningEntry>;
@@ -197,9 +193,10 @@ export interface RosterInput {
   policy?: PhasePolicy | undefined;
   pins?: Pins | null;
   overrides?: Overrides;
-  orchestrator: Orchestrator | null;
+  /** The platform that runs the session; its slots fall behind the alternatives. */
+  host: PlatformId | null;
   /** Unpinned selection keeps only live platforms; absent means every platform is live. */
-  liveness?: Readonly<Record<string, boolean>>;
+  liveness?: Readonly<Record<string, boolean>> | undefined;
   /** Unpinned selection drops a sandboxed platform marked false; absent means every platform is supported. */
   sandboxSupported?: Readonly<Record<string, boolean>>;
 }
@@ -237,16 +234,9 @@ const candidates = (input: RosterInput) => {
   );
 };
 
-/** Alternatives first, then the orchestrator platform; config order preserved. */
-const demote = (
-  list: readonly Candidate[],
-  orchestrator: Orchestrator | null
-) => {
-  if (!orchestrator) {
-    return [...list];
-  }
-
-  const own = (item: Candidate) => item.platform === orchestrator.platform;
+/** Alternatives first, then the host platform; config order preserved. */
+const demote = (list: readonly Candidate[], host: PlatformId | null) => {
+  const own = (item: Candidate) => hostOwns(host, item.platform);
 
   return [...list.filter((item) => !own(item)), ...list.filter(own)];
 };
@@ -301,15 +291,13 @@ const identify = (
 };
 
 /** Whether `platform` is the host's own, so a native subagent answers its slots. */
-export const hostOwns = (
-  host: Pick<Orchestrator, "platform"> | null,
-  platform: string
-) => platform === host?.platform;
+export const hostOwns = (host: PlatformId | null, platform: string) =>
+  platform === host;
 
 /** How `slot` launches: a native-only slot has no CLI, and the host answers its own platform's slots with a native subagent before any CLI. */
 export const slotRoute = (
   slot: Pick<RosterSlot, "platform" | "native">,
-  host: Pick<Orchestrator, "platform"> | null
+  host: PlatformId | null
 ) => {
   if (slot.native) {
     return "native-only";
@@ -330,25 +318,43 @@ const isLive = (
   item: Candidate,
   explicit: boolean,
   liveness: RosterInput["liveness"],
-  hostPlatform: string | null
+  host: PlatformId | null
 ) =>
   explicit ||
   liveness === undefined ||
   liveness[item.platform] === true ||
   item.native ||
-  item.platform === hostPlatform;
+  hostOwns(host, item.platform);
 
 const isBlocked = (
   item: Candidate,
   explicit: boolean,
-  hostPlatform: string | null,
+  host: PlatformId | null,
   sandboxSupported: RosterInput["sandboxSupported"]
 ) =>
   !explicit &&
   !item.native &&
-  item.platform !== hostPlatform &&
+  !hostOwns(host, item.platform) &&
   item.sandbox === true &&
   sandboxSupported?.[item.platform] === false;
+
+/** The platforms that an unpinned roster at the level loses because their sandbox does not run here. */
+export const sandboxBlockedPlatforms = (
+  input: Pick<
+    RosterInput,
+    "level" | "reasoning" | "host" | "liveness" | "sandboxSupported"
+  >
+) => [
+  ...new Set(
+    candidates(input)
+      .filter(
+        (item) =>
+          isLive(item, false, input.liveness, input.host) &&
+          isBlocked(item, false, input.host, input.sandboxSupported)
+      )
+      .map((item) => item.platform)
+  ),
+];
 
 const underfillFor = (
   host: string | null,
@@ -383,13 +389,13 @@ export const resolveRoster = (input: RosterInput): Roster => {
   }
 
   const wanted = pinnedBreadth(pins) ?? breadth;
-  const { orchestrator } = input;
+  const { host } = input;
 
-  // A native-subagents-only platform serves only as the orchestrator's own native subagents.
+  // A native-subagents-only platform serves only as the host's own native subagents.
   const all = candidates(input);
 
   const usable = all.filter(
-    (item) => !item.native || item.platform === orchestrator?.platform
+    (item) => !item.native || hostOwns(host, item.platform)
   );
 
   if (pins?.kind === "platforms") {
@@ -411,19 +417,18 @@ export const resolveRoster = (input: RosterInput): Roster => {
   }
 
   const explicit = pins !== null;
-  const hostPlatform = orchestrator?.platform ?? null;
 
   const live = usable.filter((item) =>
-    isLive(item, explicit, input.liveness, hostPlatform)
+    isLive(item, explicit, input.liveness, host)
   );
 
   const blocked = (item: Candidate) =>
-    isBlocked(item, explicit, hostPlatform, input.sandboxSupported);
+    isBlocked(item, explicit, host, input.sandboxSupported);
 
   const ordered = collapse(
     demote(
       live.filter((item) => !blocked(item)),
-      orchestrator
+      host
     ),
     input.overrides
   );
@@ -439,21 +444,17 @@ export const resolveRoster = (input: RosterInput): Roster => {
   const excluded = [
     ...new Set(
       all
-        .filter(
-          (item) => item.native && item.platform !== orchestrator?.platform
-        )
+        .filter((item) => item.native && !hostOwns(host, item.platform))
         .map((item) => item.platform)
     ),
   ];
 
   const short = wanted !== "all" && count < wanted;
 
-  const sandboxUnsupported = [
-    ...new Set(live.filter(blocked).map((item) => item.platform)),
-  ];
+  const sandboxUnsupported = explicit ? [] : sandboxBlockedPlatforms(input);
 
   const underfill = underfillFor(
-    orchestrator?.platform ?? null,
+    host,
     wanted,
     count,
     excluded,

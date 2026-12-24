@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import type { Phases } from "../../../skills/dispatch/scripts/lib/config-types.ts";
+import { readConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { LevelMap } from "../../../skills/dispatch/scripts/lib/level.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
@@ -2241,6 +2242,8 @@ const gates = async (s: Gates) => {
     {
       session: s.f.session,
       manifest: readManifest(s.f.session),
+      host: s.f.caller.host,
+      config: readConfig(s.f.deps.skillRoot),
       deps: s.f.deps,
       args: [],
       values: {},

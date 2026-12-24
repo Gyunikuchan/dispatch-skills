@@ -4,17 +4,22 @@ import path from "node:path";
 import type { LaunchEntry } from "../lib/config-types.ts";
 import { toPosixPath } from "../lib/fs-ext.ts";
 import type { Level } from "../lib/level.ts";
+import type { PlatformId } from "../lib/platform-registry.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
 import type { LaunchRole } from "../lib/usage/dispatch-role.ts";
 import { resolveLevel } from "../policy/roster.ts";
-import { diagnosticsOn } from "./diagnostics-capture.ts";
 import { renderDispatchRules } from "./dispatch-rules.ts";
 import type { DispatchRulesRole } from "./dispatch-rules.ts";
 import { qualityCriteria, slotText } from "./domain/prompt.ts";
 import type { QualityConsumer } from "./domain/prompt.ts";
 import type { HandlerContext } from "./handler.ts";
-import { readHostConfig, summaryLaunch, withLaunch } from "./host-config.ts";
+import {
+  configOf,
+  diagnosticsOn,
+  summaryLaunch,
+  withLaunch,
+} from "./host-config.ts";
 import {
   capSummary,
   clipBytes,
@@ -48,14 +53,14 @@ export const cliPathFor = (skillRoot: string) =>
 
 export const briefSummary = (
   prefix: string,
-  host: string | undefined,
+  host: PlatformId | null,
   values: LaunchValues,
   file: string,
   bytes: number,
   tail?: string
 ) => {
   let launch =
-    host !== undefined && host !== "" && values.model !== null
+    host !== null && values.model !== null
       ? `${summaryLaunch(values.model, values.effort)}; `
       : "";
 
@@ -86,26 +91,28 @@ export const briefSummary = (
   return heading + launch + ending;
 };
 
-/** The host config, utility entry and launch values of one worker render; an invalid config refuses here, so call it before the render's first write or launch. */
+/** The host's utility entry and launch values of one worker render; a config that does not exist adds a warning. */
 export const resolveHost = (ctx: HandlerContext) => {
-  const host = ctx.deps.orchestrator?.platform;
-  const { config, warnings } = readHostConfig(ctx.deps.skillRoot, host);
-  const utility = host && config?.utility[host];
+  const { host, config: file } = ctx;
+  const config = configOf(file);
+  const utility = host === null ? undefined : config?.utility[host];
 
   return {
     host,
-    warnings,
+    warnings: host !== null && file.state === "absent" ? [file.message] : [],
     utility,
     launch: launchValues(utility),
     /** Launch values of a lead or writer from the host's `coding` entry at `level`. */
     codingLaunch: (level: Level) =>
-      launchValues(host && resolveLevel(config?.coding[host], level)),
+      launchValues(
+        host === null ? undefined : resolveLevel(config?.coding[host], level)
+      ),
   };
 };
 
 export type Resolved = ReturnType<typeof resolveHost>;
 
-/** The role's dispatch rules for the host platform; `resolved` carries the config that the render already validated, and a missing utility entry renders the unconfigured line. */
+/** The role's dispatch rules for the host platform; a missing utility entry renders the unconfigured line. */
 export const dispatchRulesFor = (
   ctx: HandlerContext,
   role: DispatchRulesRole,
@@ -114,15 +121,15 @@ export const dispatchRulesFor = (
   renderDispatchRules({
     skillRoot: ctx.deps.skillRoot,
     role,
-    platform: ctx.deps.orchestrator?.platform ?? null,
+    platform: ctx.host,
     hostOs: hostOsOf(ctx.deps),
-    diagnostics: diagnosticsOn(ctx.deps.skillRoot),
+    diagnostics: diagnosticsOn(ctx.config),
     utility: utility ? withLaunch(utility) : null,
   });
 
 /** The reply-list item that asks a subagent for Dispatch friction, led by `separator`; empty with diagnostics off, so that render keeps its bytes. */
 export const frictionRequest = (ctx: HandlerContext, separator: string) =>
-  diagnosticsOn(ctx.deps.skillRoot)
+  diagnosticsOn(ctx.config)
     ? `${separator}only when a Dispatch instruction conflicted, forced a guess or wasted work, at most two lines \`Dispatch friction: <rule>; <what happened>; <cost>\`, with no user source or absolute path`
     : "";
 
@@ -185,7 +192,7 @@ export const writeBrief = (
 ) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
-  ctx.deps.launch?.(role, file);
+  ctx.observer?.launch(role, file);
 };
 
 /** Research explorer inline reply size limit rendered into the explorer brief. */

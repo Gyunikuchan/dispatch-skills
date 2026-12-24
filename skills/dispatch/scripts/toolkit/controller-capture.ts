@@ -211,7 +211,9 @@ export const captureController = async ({
     const doctor = doctorReport({
       session,
       skillRoot: destination,
+      config: readConfig(destination),
       host,
+      sandboxSupported: {},
     });
 
     if (!doctor.ok || doctor.integrity.status !== "ok") {

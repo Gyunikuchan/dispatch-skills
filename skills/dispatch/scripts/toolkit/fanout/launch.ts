@@ -1,4 +1,5 @@
-import { configProblems, goodName, readConfig } from "../../lib/config.ts";
+import { configProblems, goodName } from "../../lib/config.ts";
+import type { ConfigFile } from "../../lib/config.ts";
 import { errorMessage } from "../../lib/fs-ext.ts";
 import { hostSandboxHelp } from "../../lib/platform.ts";
 import { parsePins, resolveRoster, slotRoute } from "../../policy/roster.ts";
@@ -8,7 +9,7 @@ import type {
   RosterInput,
   Underfill,
 } from "../../policy/roster.ts";
-import type { CliDeps, HandlerContext } from "../handler.ts";
+import type { HandlerContext } from "../handler.ts";
 import { present } from "../narrow.ts";
 import { clipBytes, summaryWithItems, ToolError } from "../output.ts";
 import { nativeSummaryItems } from "./store.ts";
@@ -59,9 +60,7 @@ const readOverrides = (values: HandlerContext["values"]) => {
 };
 
 /** The reasoning table that staffs a fan-out, which cannot run without a valid config. */
-const reasoningOf = (skillRoot: string) => {
-  const file = readConfig(skillRoot);
-
+const reasoningOf = (file: ConfigFile) => {
   if (file.state !== "ok") {
     throw new Error(configProblems(file).join(" "));
   }
@@ -96,14 +95,18 @@ const assertModelPinnable = (
  * without it (review) the roster keeps its breadth and only slots on `modelPlatform` take the model.
  */
 export const resolveLaunch = (
-  values: HandlerContext["values"],
+  {
+    values,
+    host,
+    config,
+    deps,
+  }: Pick<HandlerContext, "values" | "host" | "config" | "deps">,
   phase: Pick<RosterInput, "level" | "policy">,
-  deps: CliDeps,
   { overridesShapeRoster }: { overridesShapeRoster: boolean }
 ) => {
   const pins = parsePinsFlag(values["pins"]);
   const overrides = readOverrides(values);
-  const reasoning = reasoningOf(deps.skillRoot);
+  const reasoning = reasoningOf(config);
 
   const modelPlatform =
     overrides.model === undefined
@@ -116,9 +119,9 @@ export const resolveLaunch = (
     roster = resolveRoster({
       ...phase,
       reasoning,
-      orchestrator: deps.orchestrator,
+      host,
       liveness: deps.liveness,
-      ...(deps.sandboxSupported && { sandboxSupported: deps.sandboxSupported }),
+      sandboxSupported: deps.sandboxSupported,
       ...(pins && { pins }),
       ...(overridesShapeRoster && { overrides }),
     });
@@ -143,20 +146,18 @@ export const resolveLaunch = (
 
 /** Refuse CLI fan-out before state writes when the host runs in a sandbox that blocks platform delegates. */
 export const assertHostNotSandboxed = (
-  deps: Pick<CliDeps, "orchestrator" | "env">,
+  { host, deps }: Pick<HandlerContext, "host" | "deps">,
   { targets, reserves }: Roster,
   hasNativeFailed: boolean
 ) => {
-  const host = deps.orchestrator;
-
   const help =
-    host &&
+    host !== null &&
     (hasNativeFailed ||
       // Only the first reserve can run.
       [...targets, ...reserves.slice(0, 1)].some(
         (slot) => slotRoute(slot, host) === "cli"
       ))
-      ? hostSandboxHelp(host.platform, (name) => deps.env[name])
+      ? hostSandboxHelp(host, (name) => deps.env[name])
       : null;
 
   if (help !== null) {

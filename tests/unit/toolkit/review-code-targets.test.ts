@@ -68,7 +68,7 @@ test("a code review runs without admission gates and tracks changed targets", as
   try {
     writeConfig(f, ["claude"], "fake", { targets: 1, rounds: 3 });
     f.deps.liveness = { claude: true };
-    f.deps.orchestrator = null;
+    f.caller.host = null;
 
     const prompts: string[] = [];
 
@@ -220,7 +220,7 @@ const recurrenceScope = async (fixOwner: boolean) => {
     );
     writeConfig(f, ["claude"], "fake", { targets: 1, rounds: 3 });
     f.deps.liveness = { claude: true };
-    f.deps.orchestrator = null;
+    f.caller.host = null;
     f.deps.delegate = async () => {
       await Promise.resolve();
 

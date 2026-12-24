@@ -722,7 +722,8 @@ interface ParsedConfig {
   config: DispatchConfig;
 }
 
-type ConfigFile =
+/** What one read of the config file found. */
+export type ConfigFile =
   | { state: "absent"; message: string }
   /** The first candidate exists, but it cannot be read or holds no JSON object. */
   | { state: "unreadable"; path: string; message: string }

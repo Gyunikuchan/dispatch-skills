@@ -171,7 +171,6 @@ export const fixture = async (bound = true, confirmed = true) => {
   const skill = copySkill(path.join(f.root, "skill"));
 
   f.deps.skillRoot = skill;
-  f.deps.configRoot = skill;
 
   const config = (native = false) => {
     fs.writeFileSync(
@@ -259,10 +258,8 @@ export const fixture = async (bound = true, confirmed = true) => {
     f.lines.length = 0;
 
     const host = (() => {
-      const platform = f.deps.orchestrator?.platform;
-
-      if (platform !== undefined) {
-        return normalizePlatform(platform);
+      if (f.caller.host !== null) {
+        return f.caller.host;
       }
 
       const recorded = tryReadHost(f.session);

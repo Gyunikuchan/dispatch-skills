@@ -14,6 +14,7 @@ import type {
   RunOutcome,
 } from "../../skills/dispatch/scripts/platforms/types.ts";
 import type { SlotRequest } from "../../skills/dispatch/scripts/toolkit/handler.ts";
+import type { Caller } from "./call-context.ts";
 import { stubDeps } from "./cli-deps.ts";
 import { memoryFs } from "./memory-fs.ts";
 import { useMemorySessionDb } from "./session-db.ts";
@@ -95,9 +96,9 @@ export const sessionFixture = ({
       await Promise.resolve();
       sleeps.push(ms);
     },
-    // A test that needs a gate skip writes `config.local.jsonc` here; the developer's own config never reaches the gates.
-    configRoot: root,
   });
+
+  const caller: Caller = { host: null };
 
   const artifact = (name: string, source: string) => {
     const file = path.join(root, name);
@@ -118,6 +119,7 @@ export const sessionFixture = ({
     lines,
     sleeps,
     deps,
+    caller,
     artifact,
     script,
     launches,

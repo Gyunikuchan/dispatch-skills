@@ -400,7 +400,6 @@ describe("worktree create --brief gates", () => {
       fs.mkdirSync(skillRoot, { recursive: true });
       fs.writeFileSync(path.join(skillRoot, "config.jsonc"), "{");
       f.deps.skillRoot = skillRoot;
-      f.deps.configRoot = skillRoot;
 
       const exit = await main(
         [

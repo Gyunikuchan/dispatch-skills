@@ -68,6 +68,7 @@ import {
   failedAttempt,
 } from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { gitModel } from "./helpers/git-model.ts";
 import { integrationGit, openIntegration } from "./helpers/integration-git.ts";
 import {
@@ -855,8 +856,6 @@ const activeRound = async (
   shown: readonly number[] = []
 ) => {
   skipLowApproval(f);
-
-  f.deps.skillRoot = path.join(f.root, "isolated-skill");
 
   const base = "a".repeat(40);
   const head = "b".repeat(40);
@@ -2236,14 +2235,20 @@ test("status refuses escaping writer and integration paths before running Git an
 
 test("compact status with diagnostics resumeRef keeps result within 2048 B and stdout summary JSON within the summary cap", async () => {
   const f = sessionFixture({ memory: true });
-  skipLowApproval(f);
 
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill, { recursive: true });
     fs.writeFileSync(
       path.join(skill, "config.jsonc"),
-      JSON.stringify({ diagnostics: true })
+      JSON.stringify(
+        minimalConfig({
+          diagnostics: true,
+          phases: {
+            "plan-review": { targets: { low: 0 }, rounds: { low: 1 } },
+          },
+        })
+      )
     );
     f.deps.skillRoot = skill;
 
@@ -2396,8 +2401,6 @@ test("compact status reports state-unreadable when a saved review round has a mi
   skipLowApproval(f);
 
   try {
-    // An isolated skill root keeps a maintainer's local diagnostics config from adding `resumeRef`.
-    f.deps.skillRoot = path.join(f.root, "isolated-skill");
     const { planFile, base: head } = await setupLowOpened(f);
     await recordLaunched(f);
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
@@ -4938,7 +4941,7 @@ test("design completion names diagnostics render only with diagnostics on", asyn
     fs.mkdirSync(skill, { recursive: true });
     fs.writeFileSync(
       path.join(skill, "config.jsonc"),
-      JSON.stringify({ diagnostics: true })
+      JSON.stringify(minimalConfig({ diagnostics: true }))
     );
     d.f.deps.skillRoot = skill;
 

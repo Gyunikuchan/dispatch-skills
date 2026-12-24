@@ -69,7 +69,6 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
       })
     );
     f.deps.skillRoot = skill;
-    f.deps.configRoot = skill;
 
     let effects = 0;
     let key = 0;

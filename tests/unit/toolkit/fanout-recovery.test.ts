@@ -135,7 +135,7 @@ const run = async (
     }
   };
 
-  f.deps.orchestrator = { platform: HOST };
+  f.caller.host = HOST;
   f.deps.delegate = async (platform) => {
     await Promise.resolve();
 

@@ -33,6 +33,7 @@ import {
   plannedNewPaths,
 } from "../../../skills/dispatch/scripts/toolkit/review-packet.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import { observerOf } from "../../helpers/call-context.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
 import {
   defined,
@@ -49,6 +50,7 @@ import {
 } from "../../helpers/guards.ts";
 import type { JsonValue } from "../../helpers/guards.ts";
 import { recordOpened, recordBound } from "../../helpers/ledger-setup.ts";
+import { mainWith } from "../../helpers/main-with.ts";
 import {
   designSource,
   fixture,
@@ -124,7 +126,7 @@ const brief = async (
 ) => {
   f.lines.length = 0;
 
-  const exit = await main(
+  const exit = await mainWith(
     [
       "brief",
       "fix-review-lite",
@@ -135,7 +137,7 @@ const brief = async (
       "--host",
       "claude",
     ],
-    f.deps
+    { ...f.deps, ...observerOf(f) }
   );
 
   const output = f.output();
@@ -472,8 +474,10 @@ test("fix-review-lite brief: an existing invalid config refuses and leaves no br
     gitStub(f, ["skills/writer.ts"]);
     const launched: string[] = [];
 
-    f.deps.launch = (_role, file) => {
-      launched.push(file);
+    f.caller.observer = {
+      launch: (_role, file) => {
+        launched.push(file);
+      },
     };
 
     for (const config of ["{", "[]", '{"unknown":true}']) {
@@ -1880,8 +1884,10 @@ test("fix-review-lite verification: an accepted MUST renders, launches the utili
     gitStub(f, ["skills/writer.ts"]);
     const launched: [string, string][] = [];
 
-    f.deps.launch = (role, file) => {
-      launched.push([role, file]);
+    f.caller.observer = {
+      launch: (role, file) => {
+        launched.push([role, file]);
+      },
     };
 
     const renders = [];

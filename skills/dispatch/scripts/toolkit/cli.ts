@@ -2,12 +2,16 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import type { ParseArgsConfig } from "node:util";
 
-import type { Phases } from "../lib/config-types.ts";
+import { readConfig } from "../lib/config.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import { readManifest, recordHost } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
+import { runCall } from "./call.ts";
+import { isToolAction } from "./capture-store.ts";
+import type { ToolAction } from "./capture-store.ts";
 import {
+  ACTION_CONTRACTS,
   actionContract,
   checkFlagScope,
   checkPositionals,
@@ -19,19 +23,17 @@ import {
   TOOL_ACTIONS,
 } from "./contracts.ts";
 import type { ActionContract } from "./contracts.ts";
-import { observeTool } from "./diagnostics-capture.ts";
-import type { CliDeps, HandlerResult } from "./handler.ts";
+import type { CliDeps } from "./handler.ts";
 import { stepHint } from "./hints.ts";
 import {
+  assertConfigUsable,
   codingLaunchAt,
-  configRootOf,
-  loadPhases,
-  orchestratorFor,
+  hostOf,
+  phasesOf,
 } from "./host-config.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";
 import {
   printReply,
-  skeletonSummary,
   stepPrefix,
   STRUCTURED_SUMMARY_MAX_BYTES,
   ToolError,
@@ -98,10 +100,10 @@ const structuredSummary = (summary: string) => {
 };
 
 // oxlint-disable-next-line eslint/complexity -- dispatch branches per handler lookup, host rule, and native-pending reason.
-export const runAction = async (
+export const main = async (
   argv: string[],
   deps: CliDeps,
-  contractOf: typeof actionContract
+  contracts: Readonly<Record<ToolAction, ActionContract>> = ACTION_CONTRACTS
 ) => {
   const argvAction = `${argv[0] ?? ""} ${argv[1] ?? ""}`;
 
@@ -114,7 +116,7 @@ export const runAction = async (
     if (!output.ok && output.reason !== "native-pending") {
       help =
         stepOverride ??
-        (contractOf(argvAction) === undefined ? "call table" : argvAction);
+        (actionContract(argvAction) === undefined ? "call table" : argvAction);
     }
 
     printReply(
@@ -134,6 +136,7 @@ export const runAction = async (
   let manifest: Manifest;
   let tool: string;
   let action: string;
+  let name: ToolAction;
   let contract: ActionContract;
 
   try {
@@ -145,12 +148,11 @@ export const runAction = async (
     });
     [tool = "", action = ""] = parsed.positionals;
     const fullAction = `${tool} ${action}`;
-    const known = contractOf(fullAction);
 
-    if (known === undefined) {
-      const toolActions = TOOL_ACTIONS.filter((name) =>
-        name.startsWith(`${tool} `)
-      ).map((name) => name.slice(tool.length + 1));
+    if (!isToolAction(fullAction)) {
+      const toolActions = TOOL_ACTIONS.filter((known) =>
+        known.startsWith(`${tool} `)
+      ).map((known) => known.slice(tool.length + 1));
 
       throw new Error(
         action && toolActions.length
@@ -159,7 +161,8 @@ export const runAction = async (
       );
     }
 
-    contract = known;
+    name = fullAction;
+    contract = contracts[name];
     checkFlagScope(parsed.values, fullAction);
 
     if (typeof parsed.values["session"] !== "string") {
@@ -189,7 +192,7 @@ export const runAction = async (
   } catch (error) {
     const failure = toolFailure(error, "usage");
     // A usage refusal names the action grammar so one retry can fix the flag.
-    const synopsis = contractOf(argvAction)?.arguments;
+    const synopsis = actionContract(argvAction)?.arguments;
 
     return print({
       ok: false,
@@ -204,69 +207,25 @@ export const runAction = async (
   }
 
   const args = parsed.positionals.slice(2);
-  const kind = contract.observedKind?.(parsed.values, args);
+  const host = hostOf(manifest);
+  const config = readConfig(deps.skillRoot);
 
-  const resolvedDeps = {
-    ...deps,
-    orchestrator: orchestratorFor(manifest.host) ?? deps.orchestrator,
-  };
+  const call = await runCall(
+    { session, manifest, host, config, args, values: parsed.values, deps },
+    { name, kind: contract.observedKind?.(parsed.values, args) },
+    async (ctx) => {
+      if (contract.config !== false) {
+        assertConfigUsable(ctx.config);
+      }
 
-  const observation =
-    contract.observe === false
-      ? undefined
-      : observeTool(session, tool, action, kind, resolvedDeps);
+      checkPositionals(contract, args);
 
-  let outcome: HandlerResult;
-  let phases: Phases = {};
-
-  try {
-    if (contract.config !== false) {
-      phases = loadPhases(configRootOf(resolvedDeps));
+      return await contract.handler(ctx);
     }
+  );
 
-    checkPositionals(contract, args);
-
-    outcome = await contract.handler({
-      session,
-      manifest,
-      args,
-      values: parsed.values,
-      deps: observation?.deps ?? resolvedDeps,
-      phases,
-    });
-  } catch (error) {
-    const fault = toolFailure(error, "fault");
-
-    // A stepped refusal keeps its reason ahead of the detail so the prefixed summary reads `<step>: <reason>`.
-    const head =
-      fault.step === undefined || fault.message === fault.reason
-        ? fault.message
-        : `${fault.reason}: ${fault.message}`;
-
-    outcome = {
-      ok: false,
-      summary:
-        fault.skeleton === undefined
-          ? head
-          : skeletonSummary(
-              head,
-              fault.skeleton,
-              fault.step === undefined
-                ? 0
-                : Buffer.byteLength(stepPrefix(fault.step))
-            ),
-      reason: fault.reason,
-      exit: fault.exit,
-      value: {
-        reason: fault.reason,
-        message: fault.message,
-        ...(fault.skeleton !== undefined && { skeleton: fault.skeleton }),
-      },
-      ...(fault.step !== undefined && { step: fault.step }),
-    };
-  }
-
-  const resumeRef = observation?.finish(outcome);
+  const { resumeRef } = call;
+  let { outcome } = call;
 
   if (
     resumeRef !== undefined &&
@@ -283,7 +242,7 @@ export const runAction = async (
   }
 
   try {
-    const resultPath = (resolvedDeps.writeResult ?? writeResult)(
+    const resultPath = (deps.writeResult ?? writeResult)(
       session,
       tool,
       action,
@@ -302,15 +261,8 @@ export const runAction = async (
         value: outcome.value,
         session,
         manifest,
-        phases,
-        codingLaunch: (level) =>
-          resolvedDeps.orchestrator
-            ? codingLaunchAt(
-                configRootOf(resolvedDeps),
-                resolvedDeps.orchestrator.platform,
-                level
-              )
-            : undefined,
+        phases: phasesOf(config),
+        codingLaunch: (level) => codingLaunchAt(config, host, level),
       };
     });
 
@@ -357,6 +309,3 @@ export const runAction = async (
     });
   }
 };
-
-export const main = async (argv: string[], deps: CliDeps) =>
-  await runAction(argv, deps, actionContract);

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
+import { readConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
 import { generateSkillHashes } from "../../../skills/dispatch/scripts/lib/integrity.ts";
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
@@ -38,6 +39,7 @@ import { defined } from "../../helpers/guards.ts";
 import { openedIntegration, recordLevel } from "../../helpers/ledger-setup.ts";
 import { mainWith } from "../../helpers/main-with.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { patchManifest } from "./helpers/session.ts";
 
 const SPEC_SOURCE = minimalSpec();
 
@@ -1692,7 +1694,7 @@ describe("level-change coding hint", () => {
     assert.equal(levelHint([rec(1, "level", { level: "low" })]), undefined);
   });
 
-  test("codingLaunchAt resolves the host coding entry at the level, gives undefined for an unknown host or level, and a level change append returns it as the hint", async () => {
+  test("codingLaunchAt resolves the host coding entry at the level, gives undefined for an unknown host, and a level change append returns it as the hint", async () => {
     const f = sessionFixture();
 
     try {
@@ -1710,19 +1712,21 @@ describe("level-change coding hint", () => {
         })
       );
 
+      const config = readConfig(f.root);
+
       assert.equal(
-        codingLaunchAt(f.root, "claude", "high"),
+        codingLaunchAt(config, "claude", "high"),
         "launch: model w3, effort high, else w4"
       );
       assert.equal(
-        codingLaunchAt(f.root, "claude", "medium"),
+        codingLaunchAt(config, "claude", "medium"),
         "launch: model w1, no effort set"
       );
-      assert.equal(codingLaunchAt(f.root, "codex", "high"), undefined);
-      assert.equal(codingLaunchAt(f.root, "claude", "huge"), undefined);
+      assert.equal(codingLaunchAt(config, "codex", "high"), undefined);
+      assert.equal(codingLaunchAt(config, null, "high"), undefined);
 
-      f.deps.configRoot = f.root;
-      f.deps.orchestrator = { platform: "claude" };
+      f.deps.skillRoot = f.root;
+      patchManifest(f.session, { host: "claude" });
 
       const append = async (level: string) => {
         const file = f.artifact(

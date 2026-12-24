@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import type { PlatformId } from "../lib/platform-registry.ts";
 import { quotaStore } from "../lib/quota-store.ts";
 import { slotRoute } from "../policy/roster.ts";
 import type { RosterSlot } from "../policy/roster.ts";
@@ -30,13 +31,16 @@ import type {
 } from "./fanout/store.ts";
 import { cliVoice, VOICE_DEADLINE_MS } from "./fanout/voice.ts";
 import { wrapUpCoordinator } from "./fanout/wrap-up.ts";
-import type { CliDeps } from "./handler.ts";
+import type { CallObserver, CliDeps, HandlerContext } from "./handler.ts";
+
+/** What a fan-out needs of the call that runs it. */
+export type FanOutCall = Pick<HandlerContext, "host" | "deps" | "observer">;
 
 /** A wave puts the native voices in the host's hands before any long CLI run starts; a round whose voices are all of one kind needs none. */
 const phaseOf = (
   targets: readonly RosterSlot[],
   wave: FanoutState["wave"],
-  host: CliDeps["orchestrator"]
+  host: PlatformId | null
 ): Phase => {
   const routes = new Set(targets.map((slot) => slotRoute(slot, host)));
 
@@ -149,19 +153,19 @@ const watchNativeReplies = (
 /** Reports slot events; `ordinals` counts the CLI launches of each slot. */
 const emitter =
   (
-    diagnostics: CliDeps["diagnostics"],
+    observer: CallObserver | undefined,
     subject: string,
     ordinals: ReadonlyMap<string, number>
   ): Emit =>
   (slot, event) => {
-    if (!diagnostics) {
+    if (!observer) {
       return;
     }
 
     try {
       const model = firstModelOf(slot);
 
-      diagnostics({
+      observer.event({
         ...event,
         subject,
         slot: slot.slot,
@@ -182,11 +186,11 @@ const isDeferrable = (step: Step) =>
 
 const openGeneration = (
   input: FanOutInput,
-  deps: CliDeps,
+  { host, deps, observer }: FanOutCall,
   targets: readonly RosterSlot[]
 ) => {
   const ordinals = new Map<string, number>();
-  const emit = emitter(deps.diagnostics, input.dir, ordinals);
+  const emit = emitter(observer, input.dir, ordinals);
   const { dir, sessionRoot: session } = input;
   const deadline = deps.clock() + VOICE_DEADLINE_MS;
 
@@ -246,7 +250,7 @@ const openGeneration = (
         patchState({ nativeLaunched: true });
       }
     },
-    launch: deps.launch,
+    launch: observer?.launch,
   });
 
   const orphans = savedOrphans(dir, targets);
@@ -256,15 +260,19 @@ const openGeneration = (
     ...orphans.map(({ target }) => target),
   ]);
 
-  const cascade = slotCascade(input, deps, {
-    session,
-    reserve: input.slots.find((slot) => slot.reserve),
-    physicalOf,
-    hold: reserveHold({ read: () => state, patch: patchState }),
-    native,
-    voice,
-    emit,
-  });
+  const cascade = slotCascade(
+    input,
+    { host, deps },
+    {
+      session,
+      reserve: input.slots.find((slot) => slot.reserve),
+      physicalOf,
+      hold: reserveHold({ read: () => state, patch: patchState }),
+      native,
+      voice,
+      emit,
+    }
+  );
 
   return {
     emit,
@@ -285,14 +293,14 @@ const openGeneration = (
  * Each outcome and each move of the reserve is saved before the next one, so a repeated call continues an interrupted one.
  * A slot absent from `outcomes` waits for the next call.
  */
-export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
+export const fanOut = async (input: FanOutInput, call: FanOutCall) => {
   const { dir, nativeFailures = [] } = input;
-  const host = deps.orchestrator;
+  const { host, deps } = call;
   const targets = input.slots.filter((slot) => !slot.reserve);
 
   assertSlotLabels(input.slots);
 
-  const generation = openGeneration(input, deps, targets);
+  const generation = openGeneration(input, call, targets);
   const { emit, native, wrapUp, cascade, orphans, physicalOf } = generation;
   const phase = phaseOf(targets, generation.wave(), host);
 

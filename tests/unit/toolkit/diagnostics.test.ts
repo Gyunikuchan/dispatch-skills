@@ -26,10 +26,7 @@ import {
   callStageOf,
 } from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import {
-  hostThreadOf,
-  observeTool,
-} from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
+import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import { rowsInSeveralRuns } from "../../../skills/dispatch/scripts/toolkit/diagnostics-hosts.ts";
 import type { HostReadLog } from "../../../skills/dispatch/scripts/toolkit/diagnostics-hosts.ts";
 import { stageMilestones } from "../../../skills/dispatch/scripts/toolkit/diagnostics-timeline.ts";
@@ -61,6 +58,7 @@ import {
   recoveryTargetHash,
 } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { cleanSpec } from "../../helpers/artifacts.ts";
+import { observe } from "../../helpers/call-context.ts";
 import {
   defined,
   listOf,
@@ -77,7 +75,7 @@ import {
   roundDirectory,
 } from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
-import { copySkill } from "../../helpers/skill-copy.ts";
+import { minimalConfig, copySkill } from "../../helpers/skill-copy.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import { missingDb, query, usageFs } from "../../helpers/usage-fs.ts";
 import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";
@@ -155,7 +153,7 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
       fs.mkdirSync(skill);
       fs.writeFileSync(
         path.join(skill, "config.jsonc"),
-        JSON.stringify({ diagnostics: enabled })
+        JSON.stringify(minimalConfig({ diagnostics: enabled }))
       );
       f.deps.skillRoot = skill;
       const hostFs = usageFs({});
@@ -202,9 +200,7 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
         });
 
       if (enabled) {
-        const observer = defined(
-          observeTool(f.session, "delegate", "run", undefined, f.deps)
-        );
+        const observer = defined(observe(f, "delegate run"));
 
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
         await observer.deps.delegate(
@@ -226,10 +222,7 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
           50
         );
       } else {
-        assert.equal(
-          observeTool(f.session, "delegate", "run", undefined, f.deps),
-          undefined
-        );
+        assert.equal(observe(f, "delegate run"), undefined);
         assert.deepEqual(hostFs.reads, []);
       }
     } finally {
@@ -244,9 +237,12 @@ test("Copilot native replacement clears primary effort in persistence and saved 
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
-    f.deps.orchestrator = { platform: "copilot" };
+    f.caller.host = "copilot";
 
     const primary = {
       ...rosterSlot("copilot[0]", "copilot", {
@@ -282,14 +278,9 @@ test("Copilot native replacement clears primary effort in persistence and saved 
       sessionRoot: f.session,
     };
 
-    const observer = defined(
-      observeTool(f.session, "review", "run", undefined, f.deps)
-    );
+    const observer = defined(observe(f, "review run"));
 
-    const first = await fanOutcomes(input, {
-      session: f.session,
-      deps: observer.deps,
-    });
+    const first = await fanOutcomes(input, observer);
 
     const pending = first.find((r) => r.state === "native");
     assert.ok(pending?.state === "native");
@@ -305,7 +296,7 @@ test("Copilot native replacement clears primary effort in persistence and saved 
           },
         ],
       },
-      { session: f.session, deps: observer.deps }
+      observer
     );
 
     const replacement = second.find((r) => r.state === "native");
@@ -515,9 +506,12 @@ test("native failed slots retain captured physical settings after roster changes
     try {
       const skill = path.join(f.root, "skill");
       fs.mkdirSync(skill);
-      writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+      writeJson(
+        path.join(skill, "config.jsonc"),
+        minimalConfig({ diagnostics: true })
+      );
       f.deps.skillRoot = skill;
-      f.deps.orchestrator = { platform: "copilot" };
+      f.caller.host = "copilot";
 
       const primary = {
         ...rosterSlot("copilot[0]", "copilot", {
@@ -560,15 +554,10 @@ test("native failed slots retain captured physical settings after roster changes
         sessionRoot: f.session,
       };
 
-      const observer = defined(
-        observeTool(f.session, "review", "run", undefined, f.deps)
-      );
+      const observer = defined(observe(f, "review run"));
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const fanOutResult = await fanOutcomes(input, {
-        session: f.session,
-        deps: observer.deps,
-      });
+      const fanOutResult = await fanOutcomes(input, observer);
 
       let native = fanOutResult.find((row) => row.state === "native");
       assert.ok(native?.state === "native");
@@ -586,7 +575,7 @@ test("native failed slots retain captured physical settings after roster changes
               },
             ],
           },
-          { session: f.session, deps: observer.deps }
+          observer
         );
 
         native = fanOutResult2.find((row) => row.state === "native");
@@ -606,7 +595,7 @@ test("native failed slots retain captured physical settings after roster changes
             },
           ],
         },
-        { session: f.session, deps: observer.deps }
+        observer
       );
 
       const failed = fanOutResult3.find((row) => row.slot === primary.slot);
@@ -667,9 +656,12 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
   try {
     const skill = path.join(invalidFixture.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     invalidFixture.deps.skillRoot = skill;
-    invalidFixture.deps.orchestrator = { platform: "copilot" };
+    invalidFixture.caller.host = "copilot";
 
     const primary = {
       ...rosterSlot("copilot[0]", "copilot", {
@@ -698,20 +690,9 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
       sessionRoot: invalidFixture.session,
     };
 
-    const observer = defined(
-      observeTool(
-        invalidFixture.session,
-        "review",
-        "run",
-        undefined,
-        invalidFixture.deps
-      )
-    );
+    const observer = defined(observe(invalidFixture, "review run"));
 
-    const fanOutResult4 = await fanOutcomes(input, {
-      session: invalidFixture.session,
-      deps: observer.deps,
-    });
+    const fanOutResult4 = await fanOutcomes(input, observer);
 
     const launched = fanOutResult4.find((row) => row.state === "native");
 
@@ -727,7 +708,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
           reason: "invalid reply",
         }),
       },
-      { session: invalidFixture.session, deps: observer.deps }
+      observer
     );
 
     const invalid = fanOutResult5.find((row) => row.slot === primary.slot);
@@ -777,10 +758,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
 
     try {
       await assert.rejects(
-        fanOutcomes(input, {
-          session: invalidFixture.session,
-          deps: observer.deps,
-        }),
+        fanOutcomes(input, observer),
         /interrupted done save/u
       );
     } finally {
@@ -828,9 +806,12 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
   try {
     const skill = path.join(fallbackFixture.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     fallbackFixture.deps.skillRoot = skill;
-    fallbackFixture.deps.orchestrator = { platform: "copilot" };
+    fallbackFixture.caller.host = "copilot";
 
     const original = {
       ...rosterSlot("copilot[0]", "copilot", {
@@ -867,20 +848,9 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
       sessionRoot: fallbackFixture.session,
     };
 
-    const observer = defined(
-      observeTool(
-        fallbackFixture.session,
-        "review",
-        "run",
-        undefined,
-        fallbackFixture.deps
-      )
-    );
+    const observer = defined(observe(fallbackFixture, "review run"));
 
-    const fanOutResult6 = await fanOutcomes(input, {
-      session: fallbackFixture.session,
-      deps: observer.deps,
-    });
+    const fanOutResult6 = await fanOutcomes(input, observer);
 
     const launched = fanOutResult6.find((row) => row.state === "native");
 
@@ -898,7 +868,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
           },
         ],
       },
-      { session: fallbackFixture.session, deps: observer.deps }
+      observer
     );
 
     const savedPath = path.join(dir, "slots", `${original.slot}.json`);
@@ -1006,7 +976,10 @@ test("recovery offers a stored capture only up to 128 KiB of UTF-8 bytes", () =>
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
     const target = { base: "a".repeat(40), head: "b".repeat(40) };
 
@@ -1018,9 +991,7 @@ test("recovery offers a stored capture only up to 128 KiB of UTF-8 bytes", () =>
     };
 
     const ref = defined(
-      defined(
-        observeTool(f.session, "status", "show", undefined, f.deps)
-      ).finish({
+      defined(observe(f, "status show")).finish({
         ok: true,
         exit: 0,
         summary: "ok",
@@ -1036,17 +1007,13 @@ test("recovery offers a stored capture only up to 128 KiB of UTF-8 bytes", () =>
 
     const stored = onlyCapture(f.session);
 
-    const review = defined(
-      observeTool(f.session, "review", "run", "code", f.deps)
-    );
+    const review = defined(observe(f, "review run", "code"));
 
     // The pad field rides along unread; only the stored body size decides.
     const offered = (pad: string) => {
       writeCapture(f.session, `${ref}.json`, { ...stored, pad });
 
-      return (
-        defined(review.deps.recovery)(ref, actual, f.session) !== undefined
-      );
+      return review.observer.recovery(ref, actual, f.session) !== undefined;
     };
 
     const limit = 128 * 1024;
@@ -1077,7 +1044,10 @@ test("diagnostic storage failure preserves durable attempts and reports one boun
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
     f.deps.delegate = () =>
@@ -1099,9 +1069,7 @@ test("diagnostic storage failure preserves durable attempts and reports one boun
         ],
       });
 
-    const observer = defined(
-      observeTool(f.session, "delegate", "run", undefined, f.deps)
-    );
+    const observer = defined(observe(f, "delegate run"));
 
     const dir = path.join(f.session, "work");
     await observer.deps.delegate(
@@ -1113,7 +1081,7 @@ test("diagnostic storage failure preserves durable attempts and reports one boun
     const previous = listCaptures(f.session);
     const restoreWrites = failCaptureWrites(f.session);
 
-    defined(defined(observer).deps.diagnostics)({
+    defined(observer).observer.event({
       kind: "routing",
       state: "stop",
       subject: dir,
@@ -1153,13 +1121,14 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
     f.deps.modes = () => [];
 
-    const first = defined(
-      observeTool(f.session, "delegate", "run", undefined, f.deps)
-    );
+    const first = defined(observe(f, "delegate run"));
 
     const mixedRound = {
       dir: path.join(f.session, "unlaunched"),
@@ -1172,8 +1141,8 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
     };
 
     // The first call hands the native slot to the host; the next runs the CLI slot.
-    await fanOutcomes(mixedRound, { session: f.session, deps: first.deps });
-    await fanOutcomes(mixedRound, { session: f.session, deps: first.deps });
+    await fanOutcomes(mixedRound, first);
+    await fanOutcomes(mixedRound, first);
     first.finish({
       ok: false,
       exit: 4,
@@ -1197,9 +1166,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
     );
     f.deps.modes = () => ["cli"];
 
-    const cooldown = defined(
-      observeTool(f.session, "delegate", "run", undefined, f.deps)
-    );
+    const cooldown = defined(observe(f, "delegate run"));
 
     coolQuota(f, { platform: "copilot", model: "model-a", mode: "cli" });
     await fanOutcomes(
@@ -1209,7 +1176,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
         prompt: "question",
         validate: () => ({ ok: true }),
       },
-      { session: f.session, deps: cooldown.deps }
+      cooldown
     );
     cooldown.finish({
       ok: false,
@@ -1228,7 +1195,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
     assert.equal(skipped?.routingOutcome, "stop");
     assert.equal(skipped?.slotState, "failed");
     f.deps.modes = () => ["cli"];
-    f.deps.orchestrator = { platform: "agy" };
+    f.caller.host = "agy";
     // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
     f.deps.delegate = async () => ({
       outcome: { status: "fail", cls: "auth", detail: "private" },
@@ -1245,9 +1212,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
       ],
     });
 
-    const second = defined(
-      observeTool(f.session, "delegate", "run", undefined, f.deps)
-    );
+    const second = defined(observe(f, "delegate run"));
 
     await fanOutcomes(
       {
@@ -1256,7 +1221,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
         prompt: "question",
         validate: () => ({ ok: true }),
       },
-      { session: f.session, deps: second.deps }
+      second
     );
     second.finish({
       ok: false,
@@ -1299,12 +1264,13 @@ test("diagnostics distinguish healthy observed captures from absent and damaged 
     assert.match(render(), /Collection health: unknown/u);
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
 
-    const observer = defined(
-      observeTool(f.session, "delegate", "run", undefined, f.deps)
-    );
+    const observer = defined(observe(f, "delegate run"));
 
     assert.match(render(), /Collection health: partial/u);
     observer.finish({ ok: true, exit: 0, summary: "done", value: null });
@@ -1431,9 +1397,7 @@ test("diagnostics aggregate subjects provenance and partial collection determini
         "write-concurrency": concurrency,
       });
 
-      const o = defined(
-        observeTool(f.session, "delegate", "run", undefined, f.deps)
-      );
+      const o = defined(observe(f, "delegate run"));
 
       now += 1000;
       o.finish({
@@ -1461,11 +1425,9 @@ test("diagnostics aggregate subjects provenance and partial collection determini
     );
 
     for (const state of ["pending", "completed", "completed"] as const) {
-      const o = defined(
-        observeTool(f.session, "delegate", "run", undefined, f.deps)
-      );
+      const o = defined(observe(f, "delegate run"));
 
-      defined(defined(o).deps.diagnostics)({
+      defined(o).observer.event({
         kind: "native",
         subject: nativeDir,
         slot: "codex[0]",
@@ -1614,7 +1576,10 @@ test("diagnostics detect toolkit rejection and writer relaunch evidence", () => 
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
 
     for (const reason of [
@@ -1623,9 +1588,7 @@ test("diagnostics detect toolkit rejection and writer relaunch evidence", () => 
       "invalid-record",
       "invalid-record",
     ]) {
-      defined(
-        observeTool(f.session, "record", "append", undefined, f.deps)
-      ).finish({
+      defined(observe(f, "ledger append")).finish({
         ok: false,
         exit: 4,
         reason,
@@ -1669,8 +1632,8 @@ test("diagnostics detect toolkit rejection and writer relaunch evidence", () => 
     const facts = sessionFacts(f.session, fold, "complete");
     assert.equal(facts.relaunches, 1);
     assert.deepEqual(facts.rejectedTools, [
-      { tool: "record", action: "append", cls: "invalid-record" },
-      { tool: "record", action: "append", cls: "invalid-record" },
+      { tool: "ledger", action: "append", cls: "invalid-record" },
+      { tool: "ledger", action: "append", cls: "invalid-record" },
     ]);
 
     const report = fs.readFileSync(
@@ -1698,7 +1661,10 @@ test("refusal capture keeps refused-request reasons only", () => {
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    fs.writeFileSync(path.join(skill, "config.jsonc"), '{"diagnostics":true}');
+    fs.writeFileSync(
+      path.join(skill, "config.jsonc"),
+      JSON.stringify(minimalConfig({ diagnostics: true }))
+    );
     f.deps.skillRoot = skill;
 
     const kept = ["out-of-scope", "prerequisite-pending", "caller-moved"];
@@ -1712,9 +1678,7 @@ test("refusal capture keeps refused-request reasons only", () => {
     ];
 
     for (const reason of [...kept, ...dropped]) {
-      defined(
-        observeTool(f.session, "delegate", "run", undefined, f.deps)
-      ).finish({
+      defined(observe(f, "delegate run")).finish({
         ok: false,
         exit: 2,
         reason,
@@ -2357,7 +2321,10 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    fs.writeFileSync(path.join(skill, "config.jsonc"), '{"diagnostics":true}');
+    fs.writeFileSync(
+      path.join(skill, "config.jsonc"),
+      JSON.stringify(minimalConfig({ diagnostics: true }))
+    );
     f.deps.skillRoot = skill;
     let now = 0;
     f.deps.clock = () => now;
@@ -2415,7 +2382,7 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
           prompt: "private question",
           validate: () => ({ ok: true }),
         },
-        { session: f.session, deps }
+        { session: f.session, deps, caller: f.caller }
       );
 
       return { ok: true, exit: 0, summary: "done", value };
@@ -2482,7 +2449,7 @@ test("disabled toolkit diagnostics add no fields or artifacts and diagnostic I/O
       fs.mkdirSync(skill);
       fs.writeFileSync(
         path.join(skill, "config.jsonc"),
-        JSON.stringify({ diagnostics: enabled })
+        JSON.stringify(minimalConfig({ diagnostics: enabled }))
       );
       f.deps.skillRoot = skill;
 
@@ -2537,7 +2504,10 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    fs.writeFileSync(path.join(skill, "config.jsonc"), '{"diagnostics":true}');
+    fs.writeFileSync(
+      path.join(skill, "config.jsonc"),
+      JSON.stringify(minimalConfig({ diagnostics: true }))
+    );
     f.deps.skillRoot = skill;
     let now = 0;
     f.deps.clock = () => now;
@@ -2648,7 +2618,10 @@ test("diagnostics preserve exception attempts and durable capture boundaries", a
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    fs.writeFileSync(path.join(skill, "config.jsonc"), '{"diagnostics":true}');
+    fs.writeFileSync(
+      path.join(skill, "config.jsonc"),
+      JSON.stringify(minimalConfig({ diagnostics: true }))
+    );
     f.deps.skillRoot = skill;
 
     const error = Object.assign(new Error("private error"), {
@@ -2667,9 +2640,7 @@ test("diagnostics preserve exception attempts and durable capture boundaries", a
       throw error;
     };
 
-    const observer = defined(
-      observeTool(f.session, "delegate", "run", undefined, f.deps)
-    );
+    const observer = defined(observe(f, "delegate run"));
 
     assert.equal(listCaptures(f.session).length, 1);
     await assert.rejects(
@@ -2859,7 +2830,6 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
       const customDeps = {
         ...f.deps,
         clock: () => 4000,
-        orchestrator: { platform: "claude" as const },
         env: { CLAUDE_CODE_SESSION_ID: "host-1" },
         hostUsageFs: {
           list: (dir: string) => (dir.endsWith("projects") ? ["p"] : []),
@@ -2884,6 +2854,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
         "complete",
         {
           manifest,
+          host: "claude",
           deps: customDeps,
         }
       );
@@ -3127,7 +3098,6 @@ const claudeHostDeps = (
   return {
     ...f.deps,
     clock: () => input.clock,
-    orchestrator: { platform: "claude" as const },
     env: { CLAUDE_CODE_SESSION_ID: "host-1" },
     hostUsageFs: {
       list: (dir: string) => {
@@ -3167,17 +3137,23 @@ test("capture records the raw host id beside an unchanged host thread", () => {
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill, { recursive: true });
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
-    f.deps.orchestrator = { platform: "claude" };
+    f.caller.host = "claude";
 
     const captureWith = (env: Record<string, string>) => {
       clearCaptures(f.session);
       f.deps.env = env;
 
-      defined(
-        observeTool(f.session, "delegate", "run", undefined, f.deps)
-      ).finish({ ok: true, exit: 0, summary: "done", value: null });
+      defined(observe(f, "delegate run")).finish({
+        ok: true,
+        exit: 0,
+        summary: "done",
+        value: null,
+      });
 
       return onlyCapture(f.session);
     };
@@ -3389,7 +3365,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
         f.session,
         { records, lastSeq: 1 },
         "complete",
-        { manifest, deps }
+        { manifest, host: "claude", deps }
       );
 
       const row = facts.roundWorkload?.[0];
@@ -3492,7 +3468,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
           f.session,
           { records, lastSeq: records.length },
           "complete",
-          { manifest, deps }
+          { manifest, host: "claude", deps }
         ).roundWorkload;
       };
 
@@ -3523,7 +3499,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
     }
   }
 
-  // observeTool and sanitizeFacts preserve wrapUp, hostThread, and turn/tool counters while rejecting malformed values
+  // observeCall and sanitizeFacts preserve wrapUp, hostThread, and turn/tool counters while rejecting malformed values
   {
     const f = sessionFixture({ memory: true });
 
@@ -3541,9 +3517,12 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
 
       const skill = path.join(f.root, "skill");
       fs.mkdirSync(skill, { recursive: true });
-      writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+      writeJson(
+        path.join(skill, "config.jsonc"),
+        minimalConfig({ diagnostics: true })
+      );
       f.deps.skillRoot = skill;
-      f.deps.orchestrator = { platform: "claude" };
+      f.caller.host = "claude";
       f.deps.env = { CLAUDE_CODE_SESSION_ID: "host-thread-1" };
       // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
       f.deps.delegate = async () => ({
@@ -3593,9 +3572,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
         ],
       });
 
-      const observer = defined(
-        observeTool(f.session, "delegate", "run", undefined, f.deps)
-      );
+      const observer = defined(observe(f, "delegate run"));
 
       await observer.deps.delegate(
         "claude",
@@ -3905,6 +3882,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
             ...readManifest(f.session),
             createdAt: new Date(100).toISOString(),
           },
+          host: "claude",
           deps,
         })
       );
@@ -3967,6 +3945,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
               ...readManifest(f.session),
               createdAt: new Date(100).toISOString(),
             },
+            host: "claude",
             deps: ambDeps,
           })
         );
@@ -4042,6 +4021,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
             ...readManifest(f.session),
             createdAt: new Date(100).toISOString(),
           },
+          host: "claude",
           deps,
         })
       );
@@ -4092,6 +4072,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
               ...readManifest(f.session),
               createdAt: new Date(100).toISOString(),
             },
+            host: "claude",
             deps: mixedDeps,
           })
         );
@@ -4654,13 +4635,7 @@ test("refusal message is captured when enabled and absent when disabled", () => 
       writeJson(path.join(skill, "config.jsonc"), { diagnostics: enabled });
       f.deps.skillRoot = skill;
 
-      const observer = observeTool(
-        f.session,
-        "delegate",
-        "run",
-        undefined,
-        f.deps
-      );
+      const observer = observe(f, "delegate run");
 
       observer?.finish({
         ok: false,
@@ -5092,7 +5067,7 @@ test("diagnostics render reads review choices only while diagnostics are enabled
       fs.mkdirSync(skill);
       fs.writeFileSync(
         path.join(skill, "config.jsonc"),
-        JSON.stringify({ diagnostics: enabled })
+        JSON.stringify(minimalConfig({ diagnostics: enabled }))
       );
       f.deps.skillRoot = skill;
 
@@ -5249,6 +5224,7 @@ test("verification stage attributes host and subagent rows to each cycle interva
         ...readManifest(f.session),
         createdAt: new Date(stageMin(0)).toISOString(),
       },
+      host: "claude",
       deps,
     });
 
@@ -5297,6 +5273,7 @@ test("verification stage reads a reused cycle that opens its re-check as pending
         ...readManifest(f.session),
         createdAt: new Date(stageMin(0)).toISOString(),
       },
+      host: "claude",
       deps,
     });
 
@@ -5723,14 +5700,15 @@ test("launch record: a capture stores the role and a digest of each launched fil
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
 
-    const observer = defined(
-      observeTool(f.session, "brief", "explorer", undefined, f.deps)
-    );
+    const observer = defined(observe(f, "brief explorer"));
 
-    observer.deps.launch?.(
+    observer.observer.launch(
       "explorer",
       path.join(f.session, ".state", "briefs", "explorer-1.md")
     );
@@ -5806,10 +5784,10 @@ test("a native slot takes its span from the one host subagent that names its pro
             ...readManifest(f.session),
             createdAt: new Date(100).toISOString(),
           },
+          host: "claude",
           deps: {
             ...f.deps,
             clock: () => 2000,
-            orchestrator: { platform: "claude" as const },
             env: {
               CLAUDE_CODE_SESSION_ID: "host-1",
               HOME: "/home",
@@ -5883,7 +5861,10 @@ test("launch record: review run and delegate run invocations hold the reviewer d
     try {
       const skill = path.join(f.root, "skill");
       fs.mkdirSync(skill);
-      writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+      writeJson(
+        path.join(skill, "config.jsonc"),
+        minimalConfig({ diagnostics: true })
+      );
       f.deps.skillRoot = skill;
       f.deps.hostUsageFs = usageFs({});
       // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
@@ -5906,9 +5887,7 @@ test("launch record: review run and delegate run invocations hold the reviewer d
           ],
         });
 
-      const observer = defined(
-        observeTool(f.session, tool, "run", kind, f.deps)
-      );
+      const observer = defined(observe(f, `${tool} run`, kind));
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await observer.deps.delegate(
@@ -6460,10 +6439,10 @@ const familyFacts = (
       ...readManifest(f.session),
       createdAt: new Date(100).toISOString(),
     },
+    host: "claude",
     deps: {
       ...f.deps,
       clock: () => 9000,
-      orchestrator: { platform: "claude" as const },
       env,
       hostUsageFs: hostFs,
     },

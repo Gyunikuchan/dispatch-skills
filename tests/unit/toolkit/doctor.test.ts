@@ -4,7 +4,9 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { mock, test } from "node:test";
 
+import { readConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
 import { generateSkillHashes } from "../../../skills/dispatch/scripts/lib/integrity.ts";
+import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
   writeDb,
   writeManifestBody,
@@ -85,6 +87,21 @@ const probedDoctorCheck = withFields({
   probes: optional(listOf(withFields({ platform: text }))),
   probeSummary: optional(dictionaryOf(numeric)),
 });
+
+/** The static report on the skill at `skillRoot`, with the config that it holds now. */
+const reportOf = (
+  session: string,
+  skillRoot: string,
+  { host = null, level }: { host?: PlatformId | null; level?: string }
+) =>
+  doctorReport({
+    session,
+    skillRoot,
+    config: readConfig(skillRoot),
+    host,
+    sandboxSupported: {},
+    ...(level !== undefined && { level }),
+  });
 
 /** Runs `doctor run --probe` for the codex host and reads the stored report. */
 const probedDoctor = async (
@@ -389,11 +406,7 @@ test("doctor resolves the utility entry per canonical platform", async () => {
 
     for (const level of ["low", "medium", "max"]) {
       // NOTE: without a declared host the report lists every configured platform; a declared host scopes `coding` and `utility` to itself.
-      const unscoped = doctorReport({
-        session: f.session,
-        skillRoot: skill,
-        level,
-      });
+      const unscoped = reportOf(f.session, skill, { level });
 
       assert.deepEqual(unscoped.utility, expected, level);
       assert.equal(Object.hasOwn(unscoped.utility, "copilot"), false);
@@ -405,32 +418,28 @@ test("doctor resolves the utility entry per canonical platform", async () => {
     }
 
     const max = await run(["--level", "max"]);
-    assert.deepEqual(
-      doctorReport({ session: f.session, skillRoot: skill, level: "max" })
-        .coding,
-      {
-        claude: {
-          models: ["writer-low"],
-          effort: "low",
-          launchAs: "launch: model writer-low, effort low",
-        },
-        codex: {
-          models: ["huge"],
-          effort: "max",
-          launchAs: "launch: model huge, effort max",
-        },
-        agy: {
-          models: ["agy-high"],
-          effort: null,
-          launchAs: "launch: model agy-high, no effort set",
-        },
-        opencode: {
-          models: ["openai/gpt-5"],
-          effort: "high",
-          launchAs: "launch: model openai/gpt-5, effort high",
-        },
-      }
-    );
+    assert.deepEqual(reportOf(f.session, skill, { level: "max" }).coding, {
+      claude: {
+        models: ["writer-low"],
+        effort: "low",
+        launchAs: "launch: model writer-low, effort low",
+      },
+      codex: {
+        models: ["huge"],
+        effort: "max",
+        launchAs: "launch: model huge, effort max",
+      },
+      agy: {
+        models: ["agy-high"],
+        effort: null,
+        launchAs: "launch: model agy-high, no effort set",
+      },
+      opencode: {
+        models: ["openai/gpt-5"],
+        effort: "high",
+        launchAs: "launch: model openai/gpt-5, effort high",
+      },
+    });
     assert.deepEqual(Object.keys(max.coding ?? {}), ["codex"]);
     fs.writeFileSync(config, '{"unknown":true}');
     const invalid = await run();
@@ -873,17 +882,10 @@ test("doctor run --probe preserves static doctor output and wires sandboxRequire
       },
     };
 
-    const options = {
-      session: f.session,
-      skillRoot: skill,
-      host: "codex",
-    } as const;
+    const unprobed = () => reportOf(f.session, skill, { host: "codex" });
 
     fs.writeFileSync(config, '{"unknown":true}');
-    assert.deepEqual(
-      await probedDoctor(f, skill, probe),
-      doctorReport(options)
-    );
+    assert.deepEqual(await probedDoctor(f, skill, probe), unprobed());
     assert.equal(calls.length, 0);
 
     fs.writeFileSync(
@@ -893,7 +895,7 @@ test("doctor run --probe preserves static doctor output and wires sandboxRequire
         reasoning: { claude: { sandbox: false, targets } },
       })
     );
-    const staticReport = doctorReport(options);
+    const staticReport = unprobed();
     assert.equal(staticReport.ok, true);
     assert.equal("probes" in staticReport, false);
     const passing = await probedDoctor(f, skill, probe);
@@ -1089,8 +1091,6 @@ test("doctor run keeps exit 0 and reports config-invalid when the gates would re
   try {
     const skill = doctorSkill(f.root, "skill-gates", { diagnostics: "yes" });
 
-    f.deps.configRoot = skill;
-
     assert.equal(
       await main(["doctor", "run", "--session", f.session, "--host", "codex"], {
         ...f.deps,
@@ -1182,8 +1182,7 @@ test("doctor isolates ledger and integrity faults and ranks the reported reason"
     const skill = doctorSkill(f.root);
     const config = path.join(skill, "config.jsonc");
 
-    const report = () =>
-      doctorReport({ session: f.session, skillRoot: skill, host: "codex" });
+    const report = () => reportOf(f.session, skill, { host: "codex" });
 
     // A ledger read failure that is not corruption reports `fault`.
     const { DatabaseSync } = getSqlite();
@@ -1260,11 +1259,7 @@ test("doctor isolates ledger and integrity faults and ranks the reported reason"
     const unmanifested = doctorSkill(f.root, "unmanifested");
     fs.unlinkSync(path.join(unmanifested, "skill-hashes.json"));
 
-    const warned = doctorReport({
-      session: f.session,
-      skillRoot: unmanifested,
-      host: "codex",
-    });
+    const warned = reportOf(f.session, unmanifested, { host: "codex" });
 
     assert.equal(warned.ok, true);
     assert.equal(warned.integrity.status, "missing-manifest");

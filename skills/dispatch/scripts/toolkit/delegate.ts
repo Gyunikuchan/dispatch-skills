@@ -83,9 +83,13 @@ export const delegateRun = async (ctx: HandlerContext) => {
     pins,
     overrides,
     roster: slots,
-  } = resolveLaunch(values, { level: selected }, deps, {
-    overridesShapeRoster: true,
-  });
+  } = resolveLaunch(
+    ctx,
+    { level: selected },
+    {
+      overridesShapeRoster: true,
+    }
+  );
 
   if (!slots.targets.length) {
     throw new ToolError(
@@ -94,7 +98,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
     );
   }
 
-  assertHostNotSandboxed(deps, slots, nativeFailures.length > 0);
+  assertHostNotSandboxed(ctx, slots, nativeFailures.length > 0);
 
   const digest = delegateStateKey({
     host: manifest.host ?? null,
@@ -147,7 +151,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
         },
         nativeFailures,
       },
-      deps
+      ctx
     );
 
     const answers = outcomes.flatMap((outcome) =>

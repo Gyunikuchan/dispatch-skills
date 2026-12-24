@@ -32,7 +32,7 @@ const nativeBesideCli = async () => {
     },
     phases: { "code-review": { targets: { low: 2 }, rounds: { low: 1 } } },
   });
-  f.deps.orchestrator = { platform: "claude" };
+  f.caller.host = "claude";
   f.deps.liveness = { claude: true, agy: true };
   f.deps.delegate = cleanReviewer;
 
@@ -124,7 +124,7 @@ const stoppedIntegrationReview = async () => {
         },
       },
     });
-    f.deps.orchestrator = { platform: "claude" };
+    f.caller.host = "claude";
     f.deps.liveness = { claude: true, agy: true };
 
     let cliCalls = 0;

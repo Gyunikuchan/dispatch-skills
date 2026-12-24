@@ -22,10 +22,10 @@ import { measureLaunch } from "../../../skills/dispatch/scripts/platforms/measur
 import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import { NEW_SESSION } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import type { PlatformSpec } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { observeTool } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import { sessionFacts } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
+import { observe } from "../../helpers/call-context.ts";
 import { defined } from "../../helpers/guards.ts";
 import { readHostUsage, readStore } from "../../helpers/host-usage.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
@@ -871,7 +871,7 @@ test("agy fallback models omits models map on mismatched sums or undecodable mod
   assert.equal(undecodable?.models, undefined);
 });
 
-test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeTool -> sanitizeFacts without leaking session data", async () => {
+test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeCall -> sanitizeFacts without leaking session data", async () => {
   const claudeFile = "/home/.claude/projects/-repo/c-wrapup-1.jsonl";
 
   const startMs = Date.parse("2026-11-14T08:00:10.500Z");
@@ -959,9 +959,7 @@ test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeToo
       };
     };
 
-    const observer = defined(
-      observeTool(f.session, "delegate", "run", undefined, f.deps)
-    );
+    const observer = defined(observe(f, "delegate run"));
 
     await observer.deps.delegate(
       "claude",

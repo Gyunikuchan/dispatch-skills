@@ -46,6 +46,7 @@ import {
   failedAttempt,
 } from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { openIntegration } from "./helpers/integration-git.ts";
 import type { IntegrationGit } from "./helpers/integration-git.ts";
 import { seedRows } from "./helpers/ledger-row.ts";
@@ -458,7 +459,7 @@ test("report render diagnostics toggle honors config setting for render and comp
   try {
     fs.writeFileSync(
       path.join(fEnabled.skillRoot, "config.local.jsonc"),
-      '{"diagnostics": true}\n'
+      JSON.stringify(minimalConfig({ diagnostics: true }))
     );
     const rendered = await invoke(fEnabled, "report", "render");
     assert.equal(rendered.exit, 0);
@@ -485,7 +486,7 @@ test("report render diagnostics toggle honors config setting for render and comp
   try {
     fs.writeFileSync(
       path.join(fDisabled.skillRoot, "config.local.jsonc"),
-      '{"diagnostics": false}\n'
+      JSON.stringify(minimalConfig({ diagnostics: false }))
     );
     fs.writeFileSync(diagnosticsJsonPath(fDisabled), "keep\n");
     const result = await invoke(fDisabled, "report", "render");
@@ -514,7 +515,7 @@ test("report render diagnostics toggle honors config setting for render and comp
 const enableDiagnostics = (f: { skillRoot: string }) => {
   fs.writeFileSync(
     path.join(f.skillRoot, "config.local.jsonc"),
-    '{"diagnostics": true}\n'
+    JSON.stringify(minimalConfig({ diagnostics: true }))
   );
 };
 
@@ -656,7 +657,6 @@ test("report render names each integration change as a new, edited or deleted fi
 
 test("report render maps invalid or unreadable config to config-invalid", async () => {
   const f = await fixture();
-  f.deps.configRoot = f.skillRoot;
 
   try {
     // Malformed JSON and type errors
@@ -677,7 +677,7 @@ test("report render maps invalid or unreadable config to config-invalid", async 
     fs.mkdirSync(path.join(f.skillRoot, "config.local.jsonc"));
     fs.writeFileSync(
       path.join(f.skillRoot, "config.jsonc"),
-      '{"diagnostics": true}\n'
+      JSON.stringify(minimalConfig({ diagnostics: true }))
     );
     const result = await invoke(f, "report", "render");
     assert.equal(result.exit, 2);
@@ -694,7 +694,7 @@ test("diagnostics damage cannot suppress successful report completion", async ()
   try {
     fs.writeFileSync(
       path.join(f.skillRoot, "config.local.jsonc"),
-      '{"diagnostics":true}'
+      JSON.stringify(minimalConfig({ diagnostics: true }))
     );
     await completeFixture(f);
     fs.writeFileSync(path.join(f.session, ".state", "retro.json"), "{bad");

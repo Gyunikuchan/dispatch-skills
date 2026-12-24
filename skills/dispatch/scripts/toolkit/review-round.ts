@@ -1419,7 +1419,7 @@ const fanOutRound = async (
       },
       nativeFailures,
     },
-    deps
+    ctx
   );
 
   observeRecovery?.(replies);
@@ -1868,7 +1868,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
 
   const observeRecovery =
     review === INTEGRATION_REVIEW && typeof round.target !== "string"
-      ? ctx.deps.recovery?.(
+      ? ctx.observer?.recovery(
           ctx.values["resume-ref"],
           {
             review,

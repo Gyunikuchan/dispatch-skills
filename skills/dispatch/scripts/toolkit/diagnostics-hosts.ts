@@ -33,10 +33,7 @@ import type { CliDeps } from "./handler.ts";
 import { present } from "./narrow.ts";
 
 /** What a report reads of the process that renders it. */
-export type HostPorts = Pick<
-  CliDeps,
-  "orchestrator" | "env" | "clock" | "hostUsageFs"
->;
+export type HostPorts = Pick<CliDeps, "env" | "clock" | "hostUsageFs">;
 
 type HostInput = Parameters<typeof readHostRaw>[1];
 
@@ -282,6 +279,8 @@ const readLogOf = (
   );
 
 interface HostRun {
+  /** The platform that renders the report. */
+  host: PlatformId | null;
   deps: HostPorts;
   startMs: number;
   stages: readonly Milestone[];
@@ -570,7 +569,7 @@ export const readHosts = (
   run: HostRun,
   envOnly: boolean
 ): HostReads => {
-  const platform = run.deps.orchestrator?.platform ?? null;
+  const platform = run.host;
 
   const { order, owner, envSession } = hostSessionsOf(
     session,

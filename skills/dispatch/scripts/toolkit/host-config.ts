@@ -1,70 +1,39 @@
-import type {
-  DispatchConfig,
-  LaunchEntry,
-  Phases,
-} from "../lib/config-types.ts";
-import {
-  configProblems,
-  DEFAULT_WRITE_CONCURRENCY,
-  readConfig,
-} from "../lib/config.ts";
-import { isLevel } from "../lib/level.ts";
+import type { LaunchEntry, Phases } from "../lib/config-types.ts";
+import { configProblems, DEFAULT_WRITE_CONCURRENCY } from "../lib/config.ts";
+import type { ConfigFile } from "../lib/config.ts";
+import type { Level } from "../lib/level.ts";
 import { isPlatformId } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
+import type { Manifest } from "../lib/session.ts";
 import { resolveLevel } from "../policy/roster.ts";
-import type { CliDeps } from "./handler.ts";
 import { ToolError } from "./output.ts";
 
-export const orchestratorFor = (host: unknown) =>
-  typeof host === "string" && isPlatformId(host) ? { platform: host } : null;
+/** The host that a manifest names, when it is a known platform. */
+export const hostOf = ({ host }: Pick<Manifest, "host">) =>
+  host !== undefined && isPlatformId(host) ? host : null;
 
-interface HostConfig {
-  config: DispatchConfig | null;
-  warnings: string[];
-}
-
-/**
- * The validated config: an existing file that is unreadable, unparseable or invalid refuses `config-invalid`; no file at all gives a null config and a warning that names the tried paths.
- */
-const loadValidated = (configRoot: string): HostConfig => {
-  const file = readConfig(configRoot);
-
-  if (file.state === "ok") {
-    return { config: file.config, warnings: [] };
+/** Refuses `config-invalid` for a file that is unreadable or invalid; no file at all passes. */
+export const assertConfigUsable = (file: ConfigFile) => {
+  if (file.state === "unreadable" || file.state === "invalid") {
+    throw new ToolError("config-invalid", configProblems(file).join(" "));
   }
-
-  if (file.state === "absent") {
-    return { config: null, warnings: [file.message] };
-  }
-
-  throw new ToolError("config-invalid", configProblems(file).join(" "));
 };
 
-/** The validated config for a worker render, read once before the render's first side effect; no detected host gives a null config. */
-export const readHostConfig = (
-  skillRoot: string,
-  host: PlatformId | undefined
-): HostConfig =>
-  host === undefined
-    ? { config: null, warnings: [] }
-    : loadValidated(skillRoot);
+/** The validated config, or null when the file holds none. */
+export const configOf = (file: ConfigFile) =>
+  file.state === "ok" ? file.config : null;
 
-/** Where the config file is read for the review gates. */
-export const configRootOf = (deps: Pick<CliDeps, "configRoot" | "skillRoot">) =>
-  deps.configRoot ?? deps.skillRoot;
-
-/** The review policies that gate plan approval and code review; an absent config gives none, so every gate stays required. */
-export const loadPhases = (configRoot: string): Phases =>
-  loadValidated(configRoot).config?.phases ?? {};
+/** The review policies that gate plan approval and code review; without a validated config every gate stays required. */
+export const phasesOf = (file: ConfigFile): Phases =>
+  configOf(file)?.phases ?? {};
 
 /** The config's `write-concurrency`; an unusable config gives the default, and `doctor` reports its fault. */
-export const writeConcurrency = (skillRoot: string) => {
-  const file = readConfig(skillRoot);
+export const writeConcurrency = (file: ConfigFile) =>
+  configOf(file)?.writeConcurrency ?? DEFAULT_WRITE_CONCURRENCY;
 
-  return file.state === "ok"
-    ? file.config.writeConcurrency
-    : DEFAULT_WRITE_CONCURRENCY;
-};
+/** Whether diagnostics are on; an invalid config still decides, and an unreadable one reads as off. */
+export const diagnosticsOn = (file: ConfigFile) =>
+  "config" in file && file.config.diagnostics;
 
 export const withLaunch = <T extends LaunchEntry>(entry: T) => ({
   ...entry,
@@ -99,13 +68,14 @@ export const summaryLaunch = (
 
 /** The host's `coding` launch line at `level`; undefined when the config, host or level entry does not resolve. */
 export const codingLaunchAt = (
-  configRoot: string,
-  host: PlatformId,
-  level: unknown
+  file: ConfigFile,
+  host: PlatformId | null,
+  level: Level
 ) => {
-  const entry = isLevel(level)
-    ? resolveLevel(loadValidated(configRoot).config?.coding[host], level)
-    : undefined;
+  const entry =
+    host === null
+      ? undefined
+      : resolveLevel(configOf(file)?.coding[host], level);
 
   return entry && withLaunch(entry).launchAs;
 };

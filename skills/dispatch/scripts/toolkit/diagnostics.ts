@@ -12,7 +12,6 @@ import type { LaunchScope } from "../lib/usage/dispatch-role.ts";
 import type { HostWindow, PhaseMilestone } from "../lib/usage/rows.ts";
 import type { StoredCapture } from "./capture-store.ts";
 import { callStageOf, callKeyOf, readCaptures } from "./capture-store.ts";
-import { diagnosticsEnabled } from "./diagnostics-capture.ts";
 import type { HostPorts, HostReadLog } from "./diagnostics-hosts.ts";
 import { readHosts, rowsInSeveralRuns } from "./diagnostics-hosts.ts";
 import { withNativeSpans, launchesOf } from "./diagnostics-launches.ts";
@@ -51,6 +50,7 @@ import type { RetroRejection } from "./domain/diagnostics-types.ts";
 import { reviewStageOf } from "./domain/ids.ts";
 import { groundingPhaseOf } from "./domain/report-findings.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
+import { diagnosticsOn } from "./host-config.ts";
 import { foldLedger } from "./ledger.ts";
 import { resultFilePattern } from "./output.ts";
 import { binding, latest, rowsOf } from "./records.ts";
@@ -187,8 +187,7 @@ const captureSpanOf = (
 };
 
 /** The rendering host's context; `envOnly` reads only the rendering host's session and adds no unread records. */
-interface HostRenderContext {
-  manifest: HandlerContext["manifest"];
+interface HostRenderContext extends Pick<HandlerContext, "manifest" | "host"> {
   deps: HostPorts & { skillRoot?: string };
   envOnly?: true;
   /** Spans of host sessions that other runs of the same report count; this run drops the rows inside them. */
@@ -237,13 +236,14 @@ const hostsOf = (
   roundPhases: readonly PhaseMilestone[],
   context: HostRenderContext
 ) => {
-  const { manifest, deps, envOnly = false, excludeWindows } = context;
+  const { manifest, host, deps, envOnly = false, excludeWindows } = context;
   const startMs = Date.parse(manifest.createdAt);
 
   return readHosts(
     session,
     captures,
     {
+      host,
       deps,
       startMs,
       stages: Number.isFinite(startMs)
@@ -737,7 +737,10 @@ export const retroWarning = (session: string, skillRoot: string) => {
 };
 
 /** The run of each completed increment of a design session, in ledger order; a session that cannot be read adds one warning naming its increment. */
-const incrementRuns = (fold: Fold, { manifest, deps }: HostRenderContext) => {
+const incrementRuns = (
+  fold: Fold,
+  { manifest, host, deps }: HostRenderContext
+) => {
   const bound = binding(fold)?.design;
 
   if (manifest.increment !== undefined || bound === undefined) {
@@ -763,6 +766,7 @@ const incrementRuns = (fold: Fold, { manifest, deps }: HostRenderContext) => {
       runs.push(
         readRun(dir, foldLedger(dir), "rendered", {
           manifest: readManifest(dir),
+          host,
           deps: { ...deps, env: {} },
           excludeWindows: windowsOf(runs),
         })
@@ -779,10 +783,12 @@ const incrementRuns = (fold: Fold, { manifest, deps }: HostRenderContext) => {
 // oxlint-disable-next-line eslint/require-await -- handler signature requires async; render builds synchronously.
 export const diagnosticsRender = async ({
   session,
+  host,
+  config,
   deps,
   manifest,
 }: HandlerContext) => {
-  if (!diagnosticsEnabled(deps.skillRoot)) {
+  if (!diagnosticsOn(config)) {
     return {
       ok: true,
       exit: 0,
@@ -792,14 +798,14 @@ export const diagnosticsRender = async ({
   }
 
   const fold = foldLedger(session);
-  const host = { manifest, deps };
-  const increments = incrementRuns(fold, host);
+  const context = { manifest, host, deps };
+  const increments = incrementRuns(fold, context);
 
   const written = optionalDiagnostics(
     session,
     fold,
     "rendered",
-    host,
+    context,
     increments.runs
   );
 

@@ -4,10 +4,11 @@ import crypto from "node:crypto";
 import path from "node:path";
 
 import type { Phases } from "../lib/config-types.ts";
+import { configProblems, readConfig } from "../lib/config.ts";
+import type { ConfigFile } from "../lib/config.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
 import { hasText } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
-import { isPlatformId, normalizePlatform } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import type { QuotaKey } from "../lib/quota-record.ts";
@@ -28,19 +29,20 @@ import {
 } from "../lib/session.ts";
 import { sameContent } from "./append-rules.ts";
 import { renderOrchestratorBrief } from "./brief-orchestrator.ts";
+import { runCall } from "./call.ts";
 import { reprobeCli } from "./cli-health.ts";
 import { captureController } from "./controller-capture.ts";
-import { diagnosticsOn, observeTool } from "./diagnostics-capture.ts";
 import { renderDispatchRules } from "./dispatch-rules.ts";
 import { doctorFault, doctorReport } from "./doctor.ts";
 import { confirmGate, editsFrom, levelGate } from "./gates.ts";
-import type { CliDeps, HandlerContext } from "./handler.ts";
+import type { CliDeps } from "./handler.ts";
 import { sessionInitHint } from "./hints.ts";
-import { configRootOf, loadPhases, orchestratorFor } from "./host-config.ts";
+import { assertConfigUsable, diagnosticsOn, phasesOf } from "./host-config.ts";
 import { designGates, incrementBoard } from "./increments.ts";
 import { appendRecords, seedRows } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
-import { ToolError, toolFailure } from "./output.ts";
+import { present } from "./narrow.ts";
+import { ToolError } from "./output.ts";
 import { isPhase, latest } from "./records.ts";
 import type { LedgerRecord, RecordInput } from "./records.ts";
 import { resumeStatus } from "./status.ts";
@@ -344,12 +346,12 @@ export const listSessions = async ({
   repositoryRoot,
   limit,
   deps,
-  phases,
+  config,
 }: {
   repositoryRoot: string;
   limit: number;
   deps: CliDeps;
-  phases: Phases;
+  config: ConfigFile;
 }) => {
   const root = sessionRootPath(repositoryRoot);
 
@@ -373,7 +375,8 @@ export const listSessions = async ({
           session: path.join(root, row.folderName),
           manifest,
           deps,
-          phases,
+          config,
+          phases: phasesOf(config),
         });
 
         return {
@@ -394,37 +397,18 @@ export const listSessions = async ({
 
 // SECTION: Session command handlers
 
+/** A parsed `session` command: the text of each given flag, and the values of the flags that are more than text. */
 export interface SessionCommand {
   action: string;
   flags: Record<string, string>;
+  host: PlatformId | undefined;
+  platform: PlatformId | undefined;
+  limit: number | undefined;
 }
 
-/** A flag the session parser already required. */
-const sessionFlag = (command: SessionCommand, name: string) => {
-  const value = command.flags[name];
-
-  if (value === undefined) {
-    throw new TypeError(`session ${command.action} parsed without --${name}`);
-  }
-
-  return value;
-};
-
-/** A `--host` or `--platform` value the session parser already checked. */
-const sessionPlatform = (
-  command: SessionCommand,
-  name: "host" | "platform"
-) => {
-  const platform = normalizePlatform(sessionFlag(command, name));
-
-  if (!isPlatformId(platform)) {
-    throw new TypeError(
-      `session ${command.action} parsed an unknown --${name}`
-    );
-  }
-
-  return platform;
-};
+/** The text of a flag that the action's grammar requires. */
+const requiredText = ({ flags }: SessionCommand, name: string) =>
+  present(flags[name], `--${name}`);
 
 const DEFAULT_LIST_LIMIT = 20;
 
@@ -432,13 +416,19 @@ const GENERATED_ID_WARNING =
   "Session id is random, so a later init without --session-id starts a new session; pass --session-id or set the host chat id to reuse this one.";
 
 /** The host-scoped doctor without a liveness probe or the per-level coding table (`doctor run` gives it after a level change); a throw becomes a fallback report so the session path still returns. */
-const sessionDoctor = (session: string, host: PlatformId, deps: CliDeps) => {
+const sessionDoctor = (
+  session: string,
+  host: PlatformId,
+  config: ConfigFile,
+  deps: CliDeps
+) => {
   try {
     const { codingByLevel: _levels, ...report } = doctorReport({
       session,
       skillRoot: deps.skillRoot,
+      config,
       host,
-      ...(deps.sandboxSupported && { sandboxSupported: deps.sandboxSupported }),
+      sandboxSupported: deps.sandboxSupported,
     });
 
     return report;
@@ -450,6 +440,7 @@ const sessionDoctor = (session: string, host: PlatformId, deps: CliDeps) => {
 /** The host's dispatch rules for its platform; an undetected utility entry never matters, since the host role ignores it. */
 const renderHostRules = (
   host: PlatformId,
+  config: ConfigFile,
   deps: Pick<CliDeps, "skillRoot" | "hostOs">
 ) =>
   renderDispatchRules({
@@ -457,7 +448,7 @@ const renderHostRules = (
     role: "host",
     platform: host,
     hostOs: hostOsOf(deps),
-    diagnostics: diagnosticsOn(deps.skillRoot),
+    diagnostics: diagnosticsOn(config),
     utility: null,
   });
 
@@ -466,7 +457,7 @@ const hostBriefText = (rules: string) => `# Host brief\n\n${rules}`;
 export const renderHostBrief = (
   host: PlatformId,
   deps: Pick<CliDeps, "skillRoot" | "hostOs">
-) => hostBriefText(renderHostRules(host, deps));
+) => hostBriefText(renderHostRules(host, readConfig(deps.skillRoot), deps));
 
 /** Rewrites `<session>/.state/briefs/host.md` with the rules through a unique temp file, so concurrent reactivates never share one; returns the path. */
 const writeHostBrief = (session: string, rules: string) => {
@@ -545,10 +536,10 @@ const reprobeUsage = (error: unknown) =>
     : error;
 
 export const quotaReprobe = ({ command, repo }: SessionInput): SessionReply => {
-  const platform = sessionPlatform(command, "platform");
-  const mode = sessionFlag(command, "mode");
+  const platform = present(command.platform, "--platform");
+  const mode = requiredText(command, "mode");
   const key = { platform, model: command.flags["model"] ?? null, mode };
-  const session = sessionFlag(command, "session-dir");
+  const session = requiredText(command, "session-dir");
 
   try {
     if (sessionOwnershipFault(session, repo, readManifest(session))) {
@@ -574,27 +565,22 @@ export const listCommand = async ({
   deps,
 }: SessionInput): Promise<SessionReply> => {
   // A listing stays readable when the config is invalid: its gates read as required, and the reply carries the error.
-  let phases: Phases = {};
-  const warnings: string[] = [];
+  const config = readConfig(deps.skillRoot);
 
-  try {
-    phases = loadPhases(configRootOf(deps));
-  } catch (error) {
-    warnings.push(errorMessage(error));
-  }
+  const problems = config.state === "absent" ? [] : configProblems(config);
 
   const sessions = await listSessions({
     repositoryRoot: repo,
-    limit: Number(command.flags["limit"] ?? DEFAULT_LIST_LIMIT),
+    limit: command.limit ?? DEFAULT_LIST_LIMIT,
     deps,
-    phases,
+    config,
   });
 
   return {
     ok: true,
     summary: `${sessions.length} sessions`,
     sessions,
-    ...(warnings.length > 0 && { warnings }),
+    ...(problems.length > 0 && { warnings: [problems.join(" ")] }),
   };
 };
 
@@ -610,18 +596,20 @@ export const seedCommand = async ({
     throw new ToolError("usage", "--parent-model-effort needs --brief");
   }
 
-  const host = sessionPlatform(command, "host");
-  const increment = sessionFlag(command, "increment");
-  const phases = loadPhases(configRootOf(deps));
+  const host = present(command.host, "--host");
+  const increment = requiredText(command, "increment");
+  const config = readConfig(deps.skillRoot);
+
+  assertConfigUsable(config);
 
   const seeded = await seedIncrement({
     repositoryRoot: repo,
-    designSession: sessionFlag(command, "design-session"),
+    designSession: requiredText(command, "design-session"),
     increment,
     host,
     now: new Date(deps.clock()),
     deps,
-    phases,
+    phases: phasesOf(config),
   });
 
   const reply = {
@@ -637,40 +625,28 @@ export const seedCommand = async ({
   }
 
   // The seed is durable by now, so a refused render keeps the session and a rerun reuses it.
-  const context: HandlerContext = {
-    session: seeded.designSession,
-    manifest: readManifest(seeded.designSession),
-    args: [],
-    values: {
-      increment,
-      ...(parentModelEffort !== undefined && {
-        "parent-model-effort": parentModelEffort,
-      }),
+  // The render is a call on the design session, where the increment report reads the launch.
+  const call = await runCall(
+    {
+      session: seeded.designSession,
+      manifest: readManifest(seeded.designSession),
+      host,
+      config,
+      deps,
+      args: [],
+      values: {
+        increment,
+        ...(parentModelEffort !== undefined && {
+          "parent-model-effort": parentModelEffort,
+        }),
+      },
     },
-    deps: {
-      ...deps,
-      orchestrator: orchestratorFor(host),
-    },
-    phases,
-  };
-
-  // The increment report reads the launch from the design session; the CLI wrapper cannot observe a session this command creates.
-  const observation = observeTool(
-    seeded.designSession,
-    "brief",
-    "orchestrator",
-    undefined,
-    context.deps
+    { name: "brief orchestrator" },
+    renderOrchestratorBrief
   );
 
-  try {
-    const rendered = await renderOrchestratorBrief({
-      ...context,
-      deps: observation?.deps ?? context.deps,
-    });
-
-    observation?.finish(rendered);
-    const { value } = rendered;
+  if (!("error" in call)) {
+    const { value } = call.outcome;
 
     return {
       ...reply,
@@ -679,26 +655,19 @@ export const seedCommand = async ({
       bytes: value.bytes,
       ...(value.warnings && { warnings: value.warnings }),
     };
-  } catch (error) {
-    const { exit, reason, message } = toolFailure(error, "fault");
-    observation?.finish({
-      ok: false,
-      exit,
-      reason,
-      summary: message,
-      value: null,
-    });
-
-    if (!(error instanceof ToolError)) {
-      throw error;
-    }
-
-    return {
-      ...reply,
-      summary: `${reply.summary}; no orchestrator brief: ${error.reason}`,
-      briefRefusal: { reason: error.reason, message: error.message },
-    };
   }
+
+  const { error } = call;
+
+  if (!(error instanceof ToolError)) {
+    throw error;
+  }
+
+  return {
+    ...reply,
+    summary: `${reply.summary}; no orchestrator brief: ${error.reason}`,
+    briefRefusal: { reason: error.reason, message: error.message },
+  };
 };
 
 export const captureCommand = async ({
@@ -707,9 +676,9 @@ export const captureCommand = async ({
   deps,
 }: SessionInput): Promise<SessionReply> => {
   const captured = await captureController({
-    sessionDir: sessionFlag(command, "session-dir"),
+    sessionDir: requiredText(command, "session-dir"),
     repositoryRoot: repo,
-    host: sessionPlatform(command, "host"),
+    host: present(command.host, "--host"),
     ref: command.flags["ref"],
     deps,
   });
@@ -731,12 +700,13 @@ const bindHost = (
   session: { path: string; reused: boolean }
 ) => {
   // NOTE: the rules render before `recordHost`, so a render fault records no host and a retried init reuses the session.
-  const hostRules = renderHostRules(host, deps);
+  const config = readConfig(deps.skillRoot);
+  const hostRules = renderHostRules(host, config, deps);
   recordHost(session.path, host);
 
   const copyPath = writeHostBrief(session.path, hostRules);
 
-  const doctor = sessionDoctor(session.path, host, deps);
+  const doctor = sessionDoctor(session.path, host, config, deps);
   const complete = `Session ${command.action} complete`;
 
   return {
@@ -753,8 +723,8 @@ const bindHost = (
 
 export const initCommand = (input: SessionInput): SessionReply => {
   const { command, repo, deps } = input;
-  const host = sessionPlatform(command, "host");
-  const objective = sessionFlag(command, "objective");
+  const host = present(command.host, "--host");
+  const objective = requiredText(command, "objective");
   const chatId = deps.env["DISPATCH_CHAT_ID"]?.trim();
 
   const suppliedId =
@@ -779,10 +749,10 @@ export const initCommand = (input: SessionInput): SessionReply => {
 
 export const reactivateCommand = (input: SessionInput): SessionReply => {
   const { command, repo } = input;
-  const host = sessionPlatform(command, "host");
+  const host = present(command.host, "--host");
 
   const dir = reactivateSession(
-    path.resolve(sessionFlag(command, "session-dir")),
+    path.resolve(requiredText(command, "session-dir")),
     repo
   );
 

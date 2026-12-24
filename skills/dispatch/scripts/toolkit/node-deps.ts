@@ -46,7 +46,6 @@ export const nodeDeps = (): CliDeps => {
       now: clock,
     },
     modes,
-    orchestrator: null,
     readStdin: () => fs.readFileSync(0, "utf-8"),
     liveness: Object.fromEntries(
       PLATFORMS.map((platform) => [platform, modes(platform).length > 0])

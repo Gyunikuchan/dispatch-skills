@@ -301,15 +301,14 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
   }
 
   const { pins, overrides, modelPlatform, roster } = resolveLaunch(
-    ctx.values,
+    ctx,
     { level, policy: ctx.phases[reviewPhase(kind)] },
-    deps,
     { overridesShapeRoster: false }
   );
 
   const cap = roster.rounds;
 
-  assertHostNotSandboxed(deps, roster, nativeFailures.length > 0);
+  assertHostNotSandboxed(ctx, roster, nativeFailures.length > 0);
 
   if (cache.rejections().some((state) => state.state === "escalated")) {
     throw new ToolError(

@@ -9,6 +9,7 @@ import { cleanSpec, planOf } from "../../../helpers/artifacts.ts";
 import type { PlanTask } from "../../../helpers/artifacts.ts";
 import { recordBound } from "../../../helpers/ledger-setup.ts";
 import { sessionFixture } from "../../../helpers/session-world.ts";
+import { minimalConfig } from "../../../helpers/skill-copy.ts";
 import type { LedgerInput } from "./ledger-row.ts";
 
 type Session = ReturnType<typeof sessionFixture>;
@@ -57,7 +58,7 @@ export const reportFixture = async (
   if (!diagnostics) {
     fs.writeFileSync(
       path.join(skillRoot, "config.local.jsonc"),
-      '{"diagnostics": false}\n'
+      JSON.stringify(minimalConfig({ diagnostics: false }))
     );
   }
 

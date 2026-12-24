@@ -561,7 +561,7 @@ export const lintRun = async (ctx: HandlerContext) => {
       value: { ...value, edit, brief },
       summary: briefSummary(
         `${head}; brief ${brief.review} round ${brief.round}: ${brief.citations} citations, ${brief.unresolved} unresolved, ${brief.withheld} withheld`,
-        deps.orchestrator?.platform,
+        ctx.host,
         brief,
         brief.briefPath,
         brief.bytes,

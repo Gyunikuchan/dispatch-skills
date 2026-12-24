@@ -14,7 +14,7 @@ export const stubDeps = (ports: Partial<CliDeps> = {}): CliDeps => ({
   run: refuse("Unit tests must not spawn processes"),
   delegate: refuse("Unscripted delegate"),
   modes: () => ["cli"],
-  orchestrator: null,
+  sandboxSupported: {},
   liveness: {
     claude: true,
     agy: true,

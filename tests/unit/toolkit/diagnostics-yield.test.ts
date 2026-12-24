@@ -6,7 +6,6 @@ import test from "node:test";
 
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
-import { observeTool } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import {
   sessionFacts,
   writeDiagnosticsPair,
@@ -23,6 +22,7 @@ import type {
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { observe } from "../../helpers/call-context.ts";
 import { defined } from "../../helpers/guards.ts";
 import {
   saveSlot,
@@ -1093,9 +1093,7 @@ test("Claude per model reasoning survives the observer capture", async () => {
         ],
       });
 
-    const observer = defined(
-      observeTool(f.session, "delegate", "run", undefined, f.deps)
-    );
+    const observer = defined(observe(f, "delegate run"));
 
     const dir = path.join(f.session, "work");
     await observer.deps.delegate(

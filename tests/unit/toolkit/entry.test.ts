@@ -59,7 +59,7 @@ import {
   sessionFixture,
   sessionManifest,
 } from "../../helpers/session-world.ts";
-import { copySkill } from "../../helpers/skill-copy.ts";
+import { minimalConfig, copySkill } from "../../helpers/skill-copy.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import { listCaptures, patchManifest } from "./helpers/session.ts";
 
@@ -1254,7 +1254,7 @@ test("disabled diagnostics add neither lifecycle collection requests nor capture
     fs.mkdirSync(skill);
     fs.writeFileSync(
       path.join(skill, "config.jsonc"),
-      JSON.stringify({ diagnostics: false })
+      JSON.stringify(minimalConfig({ diagnostics: false }))
     );
     f.deps.skillRoot = skill;
     const requests: DelegateRequest[] = [];
@@ -1868,11 +1868,9 @@ test("session seed-increment --brief renders the orchestrator brief for the --ho
   fs.writeFileSync(path.join(f.root, "mission.spec.md"), "mission");
   fs.writeFileSync(path.join(f.root, "work.design.md"), TWO_INCREMENT_DESIGN);
 
-  // The process host differs from `--host`, so only the flag can make the brief inherit the parent's model.
   const deps = {
     ...f.deps,
     cwd: () => f.root,
-    orchestrator: { platform: "codex" as const },
   };
 
   const run = async (args: string[], exit = 0) => {

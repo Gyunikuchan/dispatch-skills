@@ -91,11 +91,11 @@ const boundedHint = (
     : formatHint(render(placeholder));
 };
 
-const SCOPE_ROUND =
-  'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session> --host <platform>';
+const EXPLORER_CALL =
+  'help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session> --host <platform>';
 
-const GROUND =
-  'Ground — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session> --host <platform>';
+const SCOPE_ROUND = `Scope Round — ${EXPLORER_CALL}`;
+const GROUND = `Ground — ${EXPLORER_CALL}`;
 
 /** The `session init` hint: a new session starts grounding; a reused one resumes from the ledger. */
 export const sessionInitHint = (reused: boolean) =>

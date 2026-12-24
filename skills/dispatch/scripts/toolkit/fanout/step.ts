@@ -1,3 +1,4 @@
+import type { PlatformId } from "../../lib/platform-registry.ts";
 import { hostOwns, slotRoute } from "../../policy/roster.ts";
 import type { RosterSlot } from "../../policy/roster.ts";
 import {
@@ -5,7 +6,7 @@ import {
   isBlockedReply,
   parseBlockedReply,
 } from "../domain/blocker.ts";
-import type { CliDeps, NativeFailure } from "../handler.ts";
+import type { NativeFailure } from "../handler.ts";
 import { attemptSlot, firstModelOf } from "./store.ts";
 import type {
   BlockedAttempt,
@@ -107,7 +108,7 @@ export const physicalIn =
 
 interface StepContext {
   phase: Phase;
-  host: CliDeps["orchestrator"];
+  host: PlatformId | null;
   physicalOf: ReturnType<typeof physicalIn>;
   /** The host's failure report on the saved attempt. */
   report: NativeFailure | undefined;

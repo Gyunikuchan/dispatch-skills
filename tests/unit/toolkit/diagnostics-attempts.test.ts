@@ -10,7 +10,6 @@ import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
 import { measureLaunch } from "../../../skills/dispatch/scripts/platforms/measure.ts";
 import { nodeProcess } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
 import { NEW_SESSION } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { observeTool } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import {
   sessionFacts,
   writeDiagnosticsPair,
@@ -19,6 +18,7 @@ import { heuristics } from "../../../skills/dispatch/scripts/toolkit/domain/diag
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { recoveryTargetHash } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
+import { observe } from "../../helpers/call-context.ts";
 import {
   defined,
   flag,
@@ -30,6 +30,7 @@ import {
 } from "../../helpers/guards.ts";
 import { mainWith } from "../../helpers/main-with.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import { agyDb } from "../../helpers/usage-db.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
@@ -110,7 +111,10 @@ test("OpenCode lifecycle steps survive failure without private data", async () =
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    fs.writeFileSync(path.join(skill, "config.jsonc"), '{"diagnostics":true}');
+    fs.writeFileSync(
+      path.join(skill, "config.jsonc"),
+      JSON.stringify(minimalConfig({ diagnostics: true }))
+    );
     f.deps.skillRoot = skill;
 
     const kept = [
@@ -151,9 +155,7 @@ test("OpenCode lifecycle steps survive failure without private data", async () =
       });
     };
 
-    const observer = defined(
-      observeTool(f.session, "delegate", "run", undefined, f.deps)
-    );
+    const observer = defined(observe(f, "delegate run"));
 
     for (const platform of ["opencode", "claude"] as const) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -200,7 +202,10 @@ test("nudge marker persists only for boolean resume launches", async () => {
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
     f.deps.delegate = () =>
@@ -233,9 +238,7 @@ test("nudge marker persists only for boolean resume launches", async () => {
         ],
       });
 
-    const observer = defined(
-      observeTool(f.session, "delegate", "run", undefined, f.deps)
-    );
+    const observer = defined(observe(f, "delegate run"));
 
     const dir = path.join(f.session, "work");
     await observer.deps.delegate("codex", slotRequest(dir, "codex[0]"), "cli");
@@ -717,7 +720,10 @@ test("attempt rows persist once across callback and launch failure", async () =>
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
     f.deps.delegate = async (_platform, request) => {
       await Promise.resolve();
@@ -751,9 +757,7 @@ test("attempt rows persist once across callback and launch failure", async () =>
       };
     };
 
-    const observer = defined(
-      observeTool(f.session, "delegate", "run", undefined, f.deps)
-    );
+    const observer = defined(observe(f, "delegate run"));
 
     await observer.deps.delegate(
       "claude",
@@ -774,7 +778,10 @@ test("attempt rows persist once across callback and launch failure", async () =>
   try {
     const skill = path.join(g.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     g.deps.skillRoot = skill;
 
     const row = {
@@ -791,9 +798,7 @@ test("attempt rows persist once across callback and launch failure", async () =>
       throw Object.assign(new Error("launch"), { invocations: [row] });
     };
 
-    const observer = defined(
-      observeTool(g.session, "delegate", "run", undefined, g.deps)
-    );
+    const observer = defined(observe(g, "delegate run"));
 
     await assert.rejects(
       observer.deps.delegate(
@@ -819,7 +824,10 @@ test("the first persisted row keeps its preflight lifecycle steps", async (t) =>
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
 
     const { nodeDeps } =
@@ -853,9 +861,7 @@ test("the first persisted row keeps its preflight lifecycle steps", async (t) =>
     const native = nodeDeps();
     f.deps.delegate = native.delegate;
 
-    const observer = defined(
-      observeTool(f.session, "delegate", "run", undefined, f.deps)
-    );
+    const observer = defined(observe(f, "delegate run"));
 
     const result = await observer.deps.delegate(
       "opencode",
@@ -886,12 +892,13 @@ test("attempt persistence retries a failed write without repeating successful wr
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
 
-    const observer = defined(
-      observeTool(f.session, "delegate", "run", undefined, f.deps)
-    );
+    const observer = defined(observe(f, "delegate run"));
 
     // Counts each stored capture write; a failed write rolls back and leaves no entry.
     writeDb(f.session, (tx) => {
@@ -999,7 +1006,10 @@ test("capture reread retains selected usage sources and rejects legacy failed ze
 
   try {
     const skill = path.join(f.root, "skill");
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
 
     const invocation = {
@@ -1051,9 +1061,7 @@ test("capture reread retains selected usage sources and rejects legacy failed ze
       };
     };
 
-    const observer = defined(
-      observeTool(f.session, "delegate", "run", undefined, f.deps)
-    );
+    const observer = defined(observe(f, "delegate run"));
 
     await observer.deps.delegate(
       "claude",
@@ -1126,7 +1134,10 @@ test("response evidence retains verified aliases across captures and distinguish
 
   try {
     const skill = path.join(f.root, "skill");
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
 
     const first = "private-session-one";
@@ -1193,9 +1204,7 @@ test("response evidence retains verified aliases across captures and distinguish
         ],
       });
 
-      const observer = defined(
-        observeTool(f.session, "delegate", "run", undefined, f.deps)
-      );
+      const observer = defined(observe(f, "delegate run"));
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await observer.deps.delegate(
@@ -1293,7 +1302,10 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
 
     const turnInit = buildGenMetadataBlob({
@@ -1388,9 +1400,7 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
       };
     };
 
-    const observer = defined(
-      observeTool(f.session, "delegate", "run", undefined, f.deps)
-    );
+    const observer = defined(observe(f, "delegate run"));
 
     const dir = path.join(f.session, "work");
     await observer.deps.delegate(
@@ -1437,13 +1447,16 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
   }
 });
 
-test("coverage list: observeTool preserves coverage list for copilot", async () => {
+test("coverage list: observeCall preserves coverage list for copilot", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
     f.deps.delegate = async (_platform, request) => {
       await Promise.resolve();
@@ -1466,9 +1479,7 @@ test("coverage list: observeTool preserves coverage list for copilot", async () 
       };
     };
 
-    const observer = defined(
-      observeTool(f.session, "delegate", "run", undefined, f.deps)
-    );
+    const observer = defined(observe(f, "delegate run"));
 
     await observer.deps.delegate(
       "copilot",
@@ -1497,7 +1508,10 @@ test("review timing joins current generation and reserve attempts", async () => 
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
     saveReviewedRound({
       session: f.session,
@@ -1547,9 +1561,7 @@ test("review timing joins current generation and reserve attempts", async () => 
       ],
     });
 
-    const observer = defined(
-      observeTool(f.session, "review", "run", "plan", f.deps)
-    );
+    const observer = defined(observe(f, "review run", "plan"));
 
     const review = path.join(f.session, ".state", "reviews", "plan-a");
     const generation = path.join(review, "round-1", "gen-2");
@@ -1561,7 +1573,7 @@ test("review timing joins current generation and reserve attempts", async () => 
       slotRequest(generation, "claude[0]", { targetSlot: "codex[0]" }),
       "cli"
     );
-    defined(defined(observer).deps.diagnostics)({
+    defined(observer).observer.event({
       kind: "routing",
       subject: generation,
       slot: "claude[0]",
@@ -1574,7 +1586,7 @@ test("review timing joins current generation and reserve attempts", async () => 
       slotRequest(earlierGeneration, "codex[0]"),
       "cli"
     );
-    defined(defined(observer).deps.diagnostics)({
+    defined(observer).observer.event({
       kind: "native",
       subject: earlierGeneration,
       slot: "codex[0]",
@@ -1592,7 +1604,7 @@ test("review timing joins current generation and reserve attempts", async () => 
       slotRequest(nextRound, "claude[0]", { targetSlot: "native[0]" }),
       "cli"
     );
-    defined(defined(observer).deps.diagnostics)({
+    defined(observer).observer.event({
       kind: "native",
       subject: nextRound,
       slot: "native[0]",
@@ -1640,7 +1652,10 @@ test("review timing drops a reserve responder once the target retries", async ()
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
     saveReviewedRound({
       session: f.session,
@@ -1670,9 +1685,7 @@ test("review timing drops a reserve responder once the target retries", async ()
       ],
     });
 
-    const observer = defined(
-      observeTool(f.session, "review", "run", "plan", f.deps)
-    );
+    const observer = defined(observe(f, "review run", "plan"));
 
     const generation = path.join(
       f.session,
@@ -1688,7 +1701,7 @@ test("review timing drops a reserve responder once the target retries", async ()
       slotRequest(generation, "claude[0]", { targetSlot: "codex[0]" }),
       "cli"
     );
-    defined(defined(observer).deps.diagnostics)({
+    defined(observer).observer.event({
       kind: "routing",
       subject: generation,
       slot: "claude[0]",
@@ -1730,7 +1743,10 @@ test("review timing trusts a saved done outcome over a stale reserve launch", as
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
     saveReviewedRound({
       session: f.session,
@@ -1771,9 +1787,7 @@ test("review timing trusts a saved done outcome over a stale reserve launch", as
       ],
     });
 
-    const observer = defined(
-      observeTool(f.session, "review", "run", "plan", f.deps)
-    );
+    const observer = defined(observe(f, "review run", "plan"));
 
     const generation = path.join(
       f.session,
@@ -1789,7 +1803,7 @@ test("review timing trusts a saved done outcome over a stale reserve launch", as
       slotRequest(generation, "claude[0]", { targetSlot: "codex[0]" }),
       "cli"
     );
-    defined(defined(observer).deps.diagnostics)({
+    defined(observer).observer.event({
       kind: "routing",
       subject: generation,
       slot: "claude[0]",
@@ -1823,7 +1837,10 @@ test("review timing takes the responder from a saved done outcome without a rese
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
     saveReviewedRound({
       session: f.session,
@@ -1864,9 +1881,7 @@ test("review timing takes the responder from a saved done outcome without a rese
       ],
     });
 
-    const observer = defined(
-      observeTool(f.session, "review", "run", "plan", f.deps)
-    );
+    const observer = defined(observe(f, "review run", "plan"));
 
     const generation = path.join(
       f.session,
@@ -1985,7 +2000,10 @@ test("failed native reserve keeps the measured CLI spans", () => {
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
 
     const roster = [
@@ -2023,11 +2041,9 @@ test("failed native reserve keeps the measured CLI spans", () => {
       },
     ]);
 
-    const observer = defined(
-      observeTool(f.session, "review", "run", "plan", f.deps)
-    );
+    const observer = defined(observe(f, "review run", "plan"));
 
-    defined(defined(observer).deps.diagnostics)({
+    defined(observer).observer.event({
       kind: "native",
       subject: path.join(
         f.session,
@@ -2074,7 +2090,10 @@ test("links a completed explicit selection to observed logical slot work", async
   try {
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
     f.deps.skillRoot = skill;
     const target = { base: "a".repeat(40), head: "b".repeat(40) };
 
@@ -2100,35 +2119,40 @@ test("links a completed explicit selection to observed logical slot work", async
       recoverySelection,
     };
 
-    const observer = defined(
-      observeTool(f.session, "status", "show", undefined, f.deps)
-    );
+    const observer = defined(observe(f, "status show"));
 
     const ref = observer.finish(outcome);
     assert.match(defined(ref), /^[0-9a-f-]{36}$/u);
 
     const review = defined(
-      observeTool(f.session, "review", "run", "code", {
-        ...f.deps,
-        // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-        delegate: async () => ({
-          outcome: {
-            status: "ok",
-            text: "complete",
-            sessionId: null,
+      observe(
+        {
+          ...f,
+          deps: {
+            ...f.deps,
+            // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
+            delegate: async () => ({
+              outcome: {
+                status: "ok",
+                text: "complete",
+                sessionId: null,
+              },
+              invocations: [
+                {
+                  platform: "claude",
+                  model: "m",
+                  effort: null,
+                  mode: "cli",
+                  launched: true,
+                  outcome: "ok",
+                },
+              ],
+            }),
           },
-          invocations: [
-            {
-              platform: "claude",
-              model: "m",
-              effort: null,
-              mode: "cli",
-              launched: true,
-              outcome: "ok",
-            },
-          ],
-        }),
-      })
+        },
+        "review run",
+        "code"
+      )
     );
 
     const subject = path.join(
@@ -2141,15 +2165,11 @@ test("links a completed explicit selection to observed logical slot work", async
     );
 
     assert.equal(
-      defined(defined(review).deps.recovery)(
-        ref,
-        { ...actual, generation: 2 },
-        subject
-      ),
+      review.observer.recovery(ref, { ...actual, generation: 2 }, subject),
       undefined
     );
     assert.equal(
-      defined(defined(review).deps.recovery)(
+      review.observer.recovery(
         ref,
         { ...actual, target: { ...target, head: target.base } },
         subject
@@ -2168,15 +2188,13 @@ test("links a completed explicit selection to observed logical slot work", async
       result: undefined,
     });
     assert.equal(
-      defined(defined(review).deps.recovery)(incomplete, actual, subject),
+      review.observer.recovery(incomplete, actual, subject),
       undefined
     );
 
-    const settled = defined(
-      defined(defined(review).deps.recovery)(ref, actual, subject)
-    );
+    const settled = defined(review.observer.recovery(ref, actual, subject));
 
-    defined(defined(review).deps.diagnostics)({
+    defined(review).observer.event({
       kind: "slot",
       subject,
       slot: "codex[0]",
@@ -2184,7 +2202,7 @@ test("links a completed explicit selection to observed logical slot work", async
       state: "done",
       replay: true,
     });
-    defined(defined(review).deps.diagnostics)({
+    defined(review).observer.event({
       kind: "slot",
       subject,
       slot: "codex[0]",
@@ -2193,11 +2211,9 @@ test("links a completed explicit selection to observed logical slot work", async
       replay: true,
     });
 
-    const ordinary = defined(
-      observeTool(f.session, "review", "run", "code", f.deps)
-    );
+    const ordinary = defined(observe(f, "review run", "code"));
 
-    defined(defined(ordinary).deps.diagnostics)({
+    defined(ordinary).observer.event({
       kind: "slot",
       subject,
       slot: "codex[0]",
@@ -2216,7 +2232,7 @@ test("links a completed explicit selection to observed logical slot work", async
       slotRequest(subject, "claude[2]", { targetSlot: "opencode[0]" }),
       "cli"
     );
-    defined(defined(review).deps.diagnostics)({
+    defined(review).observer.event({
       kind: "slot",
       subject,
       slot: "opencode[0]",
@@ -2293,12 +2309,12 @@ test("status returns a recovery ref only after an enabled capture completes", as
         deps
       );
 
-    writeJson(config, { diagnostics: false });
+    writeJson(config, minimalConfig({ diagnostics: false }));
     assert.equal(await run(), 0);
     assert.deepEqual(result, value);
     assert.deepEqual(listCaptures(f.session), []);
 
-    writeJson(config, { diagnostics: true });
+    writeJson(config, minimalConfig({ diagnostics: true }));
     const restoreWrites = failCaptureWrites(f.session);
     assert.equal(await run(), 0);
     assert.deepEqual(result, value);

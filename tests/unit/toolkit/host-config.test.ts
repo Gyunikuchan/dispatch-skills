@@ -3,8 +3,8 @@ import { test } from "node:test";
 
 import { PLATFORMS } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
+  hostOf,
   launchLine,
-  orchestratorFor,
   summaryLaunch,
 } from "../../../skills/dispatch/scripts/toolkit/host-config.ts";
 
@@ -39,14 +39,18 @@ test("launchLine and summaryLaunch use one host-neutral format", () => {
   );
 });
 
-test("orchestratorFor accepts exactly the registry platform ids", () => {
+test("hostOf accepts exactly the registry platform ids", () => {
   assert.deepEqual(
-    PLATFORMS.map((key) => orchestratorFor(key)),
-    PLATFORMS.map((platform) => ({ platform }))
+    PLATFORMS.map((host) => hostOf({ host })),
+    PLATFORMS
   );
 
   // A hand-edited manifest never yields a platform outside PlatformId, including inherited object keys.
   for (const host of [undefined, "github-copilot", "", 7, null, "toString"]) {
-    assert.equal(orchestratorFor(host), null, String(host));
+    // SAFETY: the cast stands for a manifest that a person edited outside its type.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the values are outside the declared type on purpose.
+    const manifest = { host } as Parameters<typeof hostOf>[0];
+
+    assert.equal(hostOf(manifest), null, String(host));
   }
 });

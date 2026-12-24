@@ -7,7 +7,7 @@ import {
   PLATFORMS,
 } from "../../skills/dispatch/scripts/lib/platform-registry.ts";
 
-/** The host a test takes when no orchestrator or manifest names one: the first platform (opencode first) with no `reasoning` entry in the skill config, else `opencode`. */
+/** The host a test takes when no caller or manifest names one: the first platform (opencode first) with no `reasoning` entry in the skill config, else `opencode`. */
 export const defaultTestHost = (skillRoot: string) => {
   try {
     const config = parseJson(

@@ -7,7 +7,6 @@ import type { RejectionState } from "./confirmations.ts";
 import { readRepositoryFile } from "./contained-path.ts";
 import { coverageState } from "./coverage.ts";
 import { focusRefusal } from "./delivery-gates.ts";
-import { diagnosticsEnabled } from "./diagnostics-capture.ts";
 import {
   joinWarnings,
   optionalDiagnostics,
@@ -31,6 +30,7 @@ import {
 import type { CriterionStatus, CurrentTree } from "./evidence.ts";
 import { commitPaths, git, headCommit, isAncestor } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
+import { diagnosticsOn } from "./host-config.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import {
   currentBase,
@@ -649,6 +649,7 @@ const publishReport = (
   const written = diagnostics
     ? optionalDiagnostics(ctx.session, facts.fold, outcome, {
         manifest: ctx.manifest,
+        host: ctx.host,
         deps: ctx.deps,
       })
     : undefined;
@@ -727,7 +728,7 @@ export const reportRender = async (ctx: HandlerContext) => {
     return unboundSummary(ctx, fold);
   }
 
-  const diagnostics = diagnosticsEnabled(ctx.deps.skillRoot);
+  const diagnostics = diagnosticsOn(ctx.config);
   const facts = await materialize(ctx, await capture(ctx, fold));
 
   return publishReport(ctx, facts, "rendered", diagnostics);
@@ -831,7 +832,7 @@ export const reportComplete = async (ctx: HandlerContext) => {
     ctx,
     facts,
     "complete",
-    diagnosticsEnabled(ctx.deps.skillRoot)
+    diagnosticsOn(ctx.config)
   );
 
   // The note follows the publish so a failed append leaves resume at `delivered` and a rerun republishes.
