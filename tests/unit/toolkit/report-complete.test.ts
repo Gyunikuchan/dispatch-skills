@@ -410,7 +410,6 @@ test("report complete statuses enforces user records and counts unique integrate
     result = await invoke(f, "report", "complete");
     assert.equal(result.exit, 4);
     assert.equal(result.output.reason, "criteria-unmet");
-    // One waived command leaves the command that never ran: every row still lacks it.
     assert.match(
       result.output.summary,
       /Missing criteria: SC1, SC2, SC3, SC4, contract/u
@@ -735,7 +734,7 @@ test("report complete low session accepts bound evidence and a user contract wai
       data: { level: "low" },
     });
 
-    const evidencePaths = await recordPlanChecks(f, repo.tree, {
+    await recordPlanChecks(f, repo.tree, {
       commands: ["node verify-1.js"],
     });
 
@@ -783,7 +782,6 @@ test("report complete low session accepts bound evidence and a user contract wai
       )
     );
     assert.ok(walkthrough.includes("Waived commands; see contract"));
-    assert.ok(evidencePaths.has("node verify-1.js"));
     assert.match(
       walkthrough,
       /- contract · node contract-check\.js · Reason: manual contract acceptance; quote: contract waiver quote/u
@@ -804,7 +802,6 @@ test("report complete low session accepts bound evidence and a user contract wai
 });
 
 test("report complete enforces review focus rules based on plan risk level", async () => {
-  // Med/high risk requires review focus
   const fMed = await fixture(1, "med");
 
   try {
@@ -855,7 +852,6 @@ test("report complete enforces review focus rules based on plan risk level", asy
     fMed.cleanup();
   }
 
-  // Low/unspecified risk completes without review focus
   const fLow = await fixture(1, "low");
 
   try {

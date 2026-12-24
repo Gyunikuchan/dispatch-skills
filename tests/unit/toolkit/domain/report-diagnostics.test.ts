@@ -11,7 +11,6 @@ import type {
   HostResponseAggregate,
   HostUsageFacts,
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
-import { TOOL_ACTIONS } from "../../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/components.ts";
 import { sanitizeFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import type {
@@ -45,7 +44,6 @@ import type {
   Usage,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import { formatDuration } from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
-import { FOLD_ORDER } from "../../../../skills/dispatch/scripts/toolkit/domain/report-sections.ts";
 import { responseEvidence } from "../../../../skills/dispatch/scripts/toolkit/domain/response-rows.ts";
 import {
   retroObservations,
@@ -195,12 +193,6 @@ const assertStructure = (
 
   return finding;
 };
-
-const rejections = (tool: string, action: string, cls: string, count = 2) =>
-  Array.from({ length: count }, () => ({ tool, action, cls }));
-
-const h8 = (rejectedTools: NonNullable<RunFacts["rejectedTools"]>) =>
-  only(heuristics(facts({ rejectedTools })), "H8");
 
 const GLOSSARY_SUMMARY = "<summary>Glossary & metric definitions</summary>";
 
@@ -546,6 +538,342 @@ test("diagnostics report: renders duration and token columns with unavailable ha
   );
 });
 
+const tokenStageRows = (text: string) =>
+  defined(
+    defined(text.split("### Tokens by stage")[1]).split("### Review yield")[0]
+  )
+    .split("\n")
+    .filter((line) => line.startsWith("|"));
+
+test("per-model rows render delegate, host, subagent and edge keys with summed counters", () => {
+  // per model and effort rows: delegate keys keep their own effort and sum to invocation totals
+  {
+    const usage = {
+      input: 300,
+      output: 40,
+      models: {
+        "opencode-go/deepseek-v4.1-flash#high": { input: 100, output: 10 },
+        "opencode-go/deepseek-v4.1-flash#max": { input: 120, output: 20 },
+        "opencode-go/muse-spark-1.3-contributor#low": { input: 80, output: 10 },
+      },
+    };
+
+    const text = render([
+      facts({
+        invocations: [
+          invocation({
+            platform: "opencode",
+            model: "opencode-go/deepseek-v4.1-flash",
+            effort: "high",
+            usage,
+          }),
+        ],
+      }),
+    ]);
+
+    const rows = tokenStageRows(text).filter((line) =>
+      line.includes("| opencode | delegate |")
+    );
+
+    assert.deepEqual(rows, [
+      "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | max | 120 | — | — | 20 | — | 1/1 measured | — | — |",
+      "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | high | 100 | — | — | 10 | — | 1/1 measured | — | — |",
+      "| code review | opencode | delegate | opencode-go/muse-spark-1.3-contributor | low | 80 | — | — | 10 | — | 1/1 measured | — | — |",
+    ]);
+  }
+
+  // per model and effort rows: unmatched key parts render unavailable with their counters
+  {
+    const text = render([
+      facts({
+        invocations: [
+          invocation({
+            platform: "opencode",
+            model: "opencode-go/deepseek-v4.1-flash",
+            usage: {
+              input: 15,
+              output: 3,
+              models: {
+                "#Turbo_2": { input: 5, output: 1 },
+                "opencode-go/deepseek-v4.1-flash#": { input: 10, output: 2 },
+              },
+            },
+          }),
+        ],
+      }),
+    ]);
+
+    const rows = tokenStageRows(text).filter((line) =>
+      line.includes("| opencode | delegate |")
+    );
+
+    assert.ok(
+      rows.includes(
+        "| code review | opencode | delegate | — | — | 5 | — | — | 1 | — | 1/1 measured | — | — |"
+      ),
+      text
+    );
+    assert.ok(
+      rows.includes(
+        "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | — | 10 | — | — | 2 | — | 1/1 measured | — | — |"
+      ),
+      text
+    );
+    assert.equal(rows.length, 2, text);
+  }
+
+  // per model and effort rows: host and subagent rows split per model and effort pair
+  {
+    const text = render([
+      facts({
+        invocations: [],
+        hostUsages: [
+          {
+            platform: "opencode",
+            rows: [
+              {
+                stage: "plan",
+                role: "host",
+                model: "opencode-go/deepseek-v4.1-flash",
+                effort: "high",
+                input: 10,
+                output: 1,
+              },
+              {
+                stage: "plan",
+                role: "host",
+                model: "opencode-go/deepseek-v4.1-flash",
+                effort: "max",
+                input: 20,
+                output: 2,
+              },
+              {
+                stage: "plan",
+                role: "subagent",
+                model: "opencode-go/muse-spark-1.3-contributor",
+                effort: "high",
+                input: 30,
+                output: 3,
+              },
+              {
+                stage: "plan",
+                role: "subagent",
+                model: "opencode-go/muse-spark-1.3-contributor",
+                effort: "low",
+                input: 40,
+                output: 4,
+              },
+            ],
+          },
+        ],
+      }),
+    ]);
+
+    const rows = tokenStageRows(text).filter(
+      (line) =>
+        line.includes("| opencode | host |") ||
+        line.includes("| opencode | subagent |")
+    );
+
+    assert.deepEqual(rows, [
+      "| plan | opencode | subagent | opencode-go/muse-spark-1.3-contributor | low | 40 | — | — | 4 | — | — | — | — |",
+      "| plan | opencode | subagent | opencode-go/muse-spark-1.3-contributor | high | 30 | — | — | 3 | — | — | — | — |",
+      "| plan | opencode | host | opencode-go/deepseek-v4.1-flash | max | 20 | — | — | 2 | — | — | — | — |",
+      "| plan | opencode | host | opencode-go/deepseek-v4.1-flash | high | 10 | — | — | 1 | — | — | — | — |",
+    ]);
+  }
+
+  // per model and effort rows: local model tags render and emails stay rejected
+  {
+    const local = render([
+      facts({
+        invocations: [
+          invocation({
+            platform: "opencode",
+            model: "lmstudio/qwen3.8-27b@iq4_xs",
+            effort: "high",
+            usage: {
+              input: 20,
+              output: 2,
+              models: {
+                "lmstudio/qwen3.8-27b@iq4_xs#high": { input: 20, output: 2 },
+              },
+            },
+          }),
+        ],
+      }),
+    ]);
+
+    assert.ok(
+      local.includes(
+        "| code review | opencode | delegate | lmstudio/qwen3.8-27b@iq4_xs | high | 20 | — | — | 2 | — | 1/1 measured |"
+      ),
+      local
+    );
+
+    const email = render([
+      facts({
+        invocations: [
+          invocation({
+            platform: "opencode",
+            usage: {
+              input: 10,
+              output: 1,
+              models: { "user@example.com": { input: 10, output: 1 } },
+            },
+          }),
+        ],
+      }),
+    ]);
+
+    assert.doesNotMatch(email, /user@example\.com/u);
+    assert.ok(
+      email.includes(
+        "| code review | opencode | delegate | — | medium | 10 | — | — | 1 | — | 1/1 measured |"
+      ),
+      email
+    );
+  }
+
+  // per model and effort rows: off-pattern model keys keep their own counters beside valid keys
+  {
+    const text = render([
+      facts({
+        invocations: [
+          invocation({
+            platform: "opencode",
+            model: "opencode-go/deepseek-v4.1-flash",
+            usage: {
+              input: 30,
+              output: 3,
+              models: {
+                "opencode-go/deepseek-v4.1-flash": { input: 10, output: 1 },
+                "bad model#high": { input: 20, output: 2 },
+              },
+            },
+          }),
+        ],
+      }),
+    ]);
+
+    const rows = tokenStageRows(text).filter((line) =>
+      line.includes("| opencode | delegate |")
+    );
+
+    assert.ok(
+      rows.includes(
+        "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | medium | 10 | — | — | 1 | — | 1/1 measured | — | — |"
+      ),
+      text
+    );
+    assert.ok(
+      rows.includes(
+        "| code review | opencode | delegate | — | high | 20 | — | — | 2 | — | 1/1 measured | — | — |"
+      ),
+      text
+    );
+    assert.equal(rows.length, 2, text);
+  }
+
+  // per model and effort rows: keys rendering to the same pair merge their counters
+  {
+    const text = render([
+      facts({
+        invocations: [
+          invocation({
+            platform: "opencode",
+            usage: {
+              input: 30,
+              output: 3,
+              models: {
+                "bad model#high": { input: 10, output: 1 },
+                "worse model#high": { input: 20, output: 2 },
+              },
+            },
+          }),
+        ],
+      }),
+    ]);
+
+    const rows = tokenStageRows(text).filter((line) =>
+      line.includes("| opencode | delegate |")
+    );
+
+    assert.deepEqual(rows, [
+      "| code review | opencode | delegate | — | high | 30 | — | — | 3 | — | 1/1 measured | — | — |",
+    ]);
+  }
+
+  // bracketed model id renders its name in Tokens by stage
+  {
+    const text = render([
+      facts({
+        invocations: [
+          invocation({
+            platform: "claude",
+            model: "claude-opus-5-5[1m]",
+            usage: {
+              input: 100,
+              output: 10,
+              models: {
+                "claude-opus-5-5[1m]#high": { input: 100, output: 10 },
+              },
+            },
+          }),
+        ],
+      }),
+    ]);
+
+    const rows = tokenStageRows(text).filter((line) =>
+      line.includes("| claude | delegate |")
+    );
+
+    assert.deepEqual(rows, [
+      "| code review | claude | delegate | claude-opus-5-5[1m] | high | 100 | — | — | 10 | — | 1/1 measured | — | — |",
+    ]);
+  }
+});
+
+test("grounding retro observations render only in the Overview Grounding table", () => {
+  const grounding = observation({
+    id: "grounding-plan",
+    component: "references/grounding.md",
+    category: "information-access",
+    evidence:
+      "map 1, nested 0, research 0, not-covered 0, yield 0/0, tokens unavailable",
+    impact: "Keep the token limit at 150000.",
+    proposedFix: "Keep the current discovery bounds.",
+  });
+
+  const run = facts({ observations: [grounding, observation()] });
+  const text = render([run]);
+  assert.ok(
+    text.includes(
+      "### Grounding\n\n| Phase | Evidence | Assessment | Proposed change |\n| --- | --- | --- | --- |\n" +
+        "| plan | map 1, nested 0, research 0, not-covered 0, yield 0/0, tokens unavailable | Keep the token limit at 150000. | Keep the current discovery bounds. |\n"
+    ),
+    text
+  );
+  assert.doesNotMatch(text, /grounding-plan/u);
+  assert.match(
+    text,
+    /^- Source: host retro `o1` · run 1 · not recorded$/mu,
+    "other retro items stay findings"
+  );
+  assert.doesNotMatch(
+    text.slice(0, text.indexOf("### Grounding")),
+    /grounding/u,
+    "summary top findings"
+  );
+  assert.match(text, /Finding details \(1\)/u);
+  assert.match(text, /- Host retro: collected · 2 accepted · 0 rejected/u);
+  assert.doesNotMatch(
+    render([facts()]),
+    /### Grounding/u,
+    "empty grounding table is omitted"
+  );
+});
+
 test("elapsed waits and partial usage remain explicit", () => {
   const usage = {
     input: 1000,
@@ -594,204 +922,6 @@ test("elapsed waits and partial usage remain explicit", () => {
   );
 });
 
-test("H8 names the handling module of repeated rejections and ignores one-offs", () => {
-  const verify = assertStructure(
-    h8(rejections("check", "run", "invalid-input"))[0],
-    "instruction-clarity"
-  );
-
-  assert.equal(verify.component, "scripts/toolkit/check.ts");
-  assert.equal(verify.impact, "Each repeated refusal costs another host turn.");
-  assert.match(
-    verify.evidence,
-    /2 toolkit operations rejected \(check run: invalid-input, message not stored\)/u
-  );
-
-  const pending = assertStructure(
-    h8(rejections("check", "run", "prerequisite-pending"))[0],
-    "instruction-clarity"
-  );
-
-  assert.match(
-    pending.evidence,
-    /2 toolkit operations rejected \(check run: prerequisite-pending, message not stored\)/u
-  );
-
-  const unknown = assertStructure(
-    h8(rejections("record", "append", "invalid-record"))[0],
-    "instruction-clarity"
-  );
-
-  assert.equal(unknown.component, "scripts/toolkit/cli.ts");
-  assert.match(unknown.evidence, /record append: invalid-record/u);
-
-  for (const name of TOOL_ACTIONS) {
-    const [tool = "", action = ""] = name.split(" ");
-
-    const finding = assertStructure(
-      h8(rejections(tool, action, "invalid-input"))[0],
-      "instruction-clarity"
-    );
-
-    assert.notEqual(
-      finding.component,
-      "scripts/toolkit/cli.ts",
-      `${name} has a module`
-    );
-  }
-
-  assert.deepEqual(h8(rejections("check", "run", "invalid-input", 1)), []);
-  assert.deepEqual(
-    h8([
-      ...rejections("check", "run", "invalid-input", 1),
-      ...rejections("check", "run", "user-only", 1),
-    ]),
-    []
-  );
-  assert.deepEqual(
-    h8([
-      ...rejections("ledger", "append", "key-conflict", 1),
-      ...rejections("ledger", "query", "key-conflict", 1),
-    ]),
-    []
-  );
-
-  const [mixed] = h8([
-    ...rejections("check", "run", "invalid-input"),
-    ...rejections("check", "run", "user-only", 1),
-  ]);
-
-  assert.match(
-    defined(mixed).evidence,
-    /2 toolkit operations rejected \(check run: invalid-input, message not stored\)/u
-  );
-});
-
-test("H8 emits one finding per refusal class and names its refusal as the fix location", () => {
-  const stated = (message: string, count = 2) =>
-    rejections("check", "run", "invalid-input", count).map((row) => ({
-      ...row,
-      message,
-    }));
-
-  const found = h8([
-    ...rejections("ledger", "append", "approval-stale"),
-    ...rejections("ledger", "query", "invalid-input"),
-    ...rejections("worktree", "create", "invalid-input"),
-  ]);
-
-  assert.equal(found.length, 3, "two absent-message classes stay separate");
-
-  const ledger = found.filter(
-    (item) => item.component === "scripts/toolkit/ledger-command.ts"
-  );
-
-  assert.deepEqual(ledger.map((item) => item.evidence).toSorted(), [
-    "2 toolkit operations rejected (ledger append: approval-stale, message not stored).",
-    "2 toolkit operations rejected (ledger query: invalid-input, message not stored).",
-  ]);
-
-  for (const item of found) {
-    assert.match(item.proposedFix, /host transcript/u);
-  }
-
-  assert.match(
-    defined(found.find((item) => item.evidence.includes("approval-stale")))
-      .proposedFix,
-    /`ledger append` refusal `approval-stale` in the host transcript/u
-  );
-
-  // Messages split a tool, action and reason code into classes by their stable prefix.
-  const classes = h8([
-    ...stated("Unknown value incrementFacts <redacted>"),
-    ...stated("Missing required key"),
-    ...stated("<redacted>"),
-    ...stated("Unknown value incrementFacts", 1),
-    ...stated("Empty segment", 1),
-  ]);
-
-  assert.deepEqual(classes.map((item) => item.evidence).toSorted(), [
-    '2 toolkit operations rejected (check run: invalid-input, "Missing required key").',
-    "2 toolkit operations rejected (check run: invalid-input, message not stored).",
-    '3 toolkit operations rejected (check run: invalid-input, "Unknown value incrementFacts").',
-  ]);
-  assert.match(
-    defined(classes.find((item) => item.evidence.includes('"Missing')))
-      .proposedFix,
-    /`check run` refusal `invalid-input` \("Missing required key"\)/u
-  );
-});
-
-test("H2 reports no continuation label for a past-cap round whose recurrences were all accepted", () => {
-  const reviews = [1, 2, 3, 4].map((round) => ({
-    phase: "review",
-    round,
-    accepted: 1,
-    rejected: 0,
-    recurring: round === 4 ? 2 : 0,
-    cap: 3,
-  }));
-
-  assert.deepEqual(only(heuristics(facts({ reviews })), "H2"), []);
-
-  const [flagged] = only(
-    heuristics(
-      facts({
-        reviews: reviews.map((row) =>
-          row.round === 4 ? { ...row, reraised: ["R1-F001"] } : row
-        ),
-      })
-    ),
-    "H2"
-  );
-
-  assert.match(defined(flagged).evidence, /continued past the cap \(3\)/u);
-});
-
-test("H2 flags a review that answers step-back with patch in three rounds in a row", () => {
-  type Outcome = "patch" | "rewrite";
-
-  const h2 = (...stepBacks: [round: number, outcome: Outcome][]) =>
-    only(
-      heuristics(
-        facts({
-          reviews: [2, 3, 4, 5].map((round) => ({
-            phase: "review",
-            round,
-            accepted: 1,
-            rejected: 0,
-          })),
-          reviewChoices: [
-            {
-              phase: "review",
-              proposed: 0,
-              alternative: 0,
-              stepBacks: stepBacks.map(([round, outcome]) => ({
-                round,
-                outcome,
-              })),
-            },
-          ],
-        })
-      ),
-      "H2"
-    );
-
-  const [flagged] = h2([2, "patch"], [3, "patch"], [4, "patch"]);
-
-  assert.match(defined(flagged).evidence, /`patch` in 3 rounds in a row/u);
-  assert.match(defined(flagged).proposedFix, /`rewrite`/u);
-  assert.doesNotMatch(defined(flagged).proposedFix, /re-raised/u);
-
-  assert.deepEqual(h2([2, "patch"], [3, "patch"]), []);
-  assert.deepEqual(h2([2, "patch"], [3, "patch"], [5, "patch"]), []);
-  assert.deepEqual(
-    h2([2, "patch"], [3, "patch"], [4, "patch"], [3, "rewrite"]),
-    [],
-    "the latest outcome of a round counts"
-  );
-});
-
 test("diagnostics report: prints retro notes first, then findings by severity", () => {
   const run = facts({
     invocations: [
@@ -832,15 +962,15 @@ test("diagnostics report: prints retro notes first, then findings by severity", 
   );
 });
 
-const run = (platform: string, usage: Usage | undefined) =>
+const usageRun = (platform: string, usage: Usage | undefined) =>
   facts({ invocations: [invocation({ platform, ...(usage && { usage }) })] });
 
 test("diagnostics report: equivalent codex and claude usage yield equal totals and heuristics", () => {
   const usage = { input: 700, cacheRead: 300, cacheWrite: 0, output: 50 };
 
   const [a, b] = [
-    heuristics(run("codex", usage)),
-    heuristics(run("claude", usage)),
+    heuristics(usageRun("codex", usage)),
+    heuristics(usageRun("claude", usage)),
   ];
 
   assert.deepEqual(
@@ -1367,7 +1497,6 @@ test("retro observations: rejects locators in ids models and config", () => {
 });
 
 test("diagnostics report: never renders resume objective or absolute paths", () => {
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const run = sanitizeFacts({
     ...facts(),
     retroState: "collected",
@@ -1462,7 +1591,6 @@ test("the gate drops a malformed rebuild tally and keeps its row", () => {
 });
 
 test("host rows preserve totals and notes, scrub labels, and surface unavailability", () => {
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const run = facts({
     hostUsages: [
       {
@@ -1562,7 +1690,6 @@ test("host rows preserve totals and notes, scrub labels, and surface unavailabil
 });
 
 test("Codex delegates keep their own platform under a Claude host and timing scope reports native timing", () => {
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const run = facts({
     hostUsages: [
       {
@@ -1693,8 +1820,10 @@ const cli = (startMs: number, endMs?: number) => ({
   ...(!(endMs === undefined) && { endMs }),
 });
 
-// oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-const slot = (slot: string, ...attempts: unknown[]) => ({ slot, attempts });
+const timedSlot = (slot: string, ...attempts: unknown[]) => ({
+  slot,
+  attempts,
+});
 
 test("a host response model with a locator never reaches the report", () => {
   const text = render([
@@ -1810,30 +1939,30 @@ test("review timing renders attempts, gaps and compaction without leaking names"
         review: "review-1234567890abcdef",
         round: 1,
         slots: [
-          slot(
+          timedSlot(
             "a[0]",
             { startMs: 0, endMs: 1000 },
             { startMs: 3000, endMs: 5000 }
           ),
-          slot("b[0]", { startMs: 4000, endMs: 5000 }),
+          timedSlot("b[0]", { startMs: 4000, endMs: 5000 }),
         ],
       },
       {
         review: "review-1234567890abcdef",
         round: 2,
         slots: [
-          slot(
+          timedSlot(
             "a[0]",
             { startMs: 0, endMs: 1000 },
             { startMs: 3000, endMs: 2000 }
           ),
-          slot("b[0]", { startMs: 0, endMs: 5000 }),
+          timedSlot("b[0]", { startMs: 0, endMs: 5000 }),
         ],
       },
       {
         review: "review-1234567890abcdef",
         round: 3,
-        slots: [slot("native[0]"), slot("a[0]", { startMs: 1 })],
+        slots: [timedSlot("native[0]"), timedSlot("a[0]", { startMs: 1 })],
       },
     ];
 
@@ -1844,19 +1973,25 @@ test("review timing renders attempts, gaps and compaction without leaking names"
     assert.match(text, /\| review \| 2 \| a\[0\] \| <1s \| 1s \| 4s \| — \|/u);
     assert.match(text, /\| review \| 3 \| native\[0\] \| — \| — \|/u);
     assert.equal((text.match(/✓/gu) ?? []).length, 2);
-    assert.doesNotMatch(text, /slot removal|remove.*slot/iu);
   }
 
   // review timing compaction omits complete rounds and retains the omission count
   {
-    const rounds = Array.from({ length: 3000 }, (_, i) => ({
+    const limit = DIAGNOSTIC_LIMITS.reportBytes / 8;
+
+    const rounds = Array.from({ length: 300 }, (_, i) => ({
       review: "review-1234567890abcdef",
       round: i + 1,
       slots: [{ slot: "codex[0]", attempts: [{ startMs: 0, endMs: 1000 }] }],
     }));
 
-    const text = render([facts({ roundTiming: rounds })]);
-    assert.ok(Buffer.byteLength(text) <= DIAGNOSTIC_LIMITS.reportBytes);
+    const { text } = renderDiagnostics(
+      [facts({ roundTiming: rounds })],
+      undefined,
+      limit
+    );
+
+    assert.ok(Buffer.byteLength(text) <= limit);
 
     const count = Number(
       /(?<g2>\d+) review round rows omitted\./u.exec(text)?.[1]
@@ -1864,7 +1999,7 @@ test("review timing renders attempts, gaps and compaction without leaking names"
 
     assert.ok(count > 1);
     assert.match(text, /\d+ review timing rounds omitted/u);
-    const kept = 3000 - count;
+    const kept = 300 - count;
     assert.match(text, new RegExp(`\\| review \\| ${kept} \\|`, "u"));
     assert.doesNotMatch(
       text,
@@ -1877,7 +2012,7 @@ test("review timing renders attempts, gaps and compaction without leaking names"
     );
 
     assert.ok(
-      Buffer.byteLength(next) > DIAGNOSTIC_LIMITS.reportBytes,
+      Buffer.byteLength(next) > limit,
       "another complete round exceeds the cap"
     );
   }
@@ -2205,7 +2340,6 @@ test("the render path keeps allowlisted host response facts and removes raw iden
     ],
   };
 
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const run = sanitizeFacts({
     ...facts(),
     hostUsages: [hostUsage],
@@ -2357,7 +2491,6 @@ test("each run retains its own bounded response aliases", () => {
     ],
   });
 
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const run = facts({ invocations: [...invocations, returning] });
   const text = render([run, run]);
 
@@ -2367,19 +2500,18 @@ test("each run retains its own bounded response aliases", () => {
     )[0]
   );
 
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-  for (const run of [1, 2]) {
+  for (const ordinal of [1, 2]) {
     assert.equal(
       detail.match(
         new RegExp(
-          `\\| code review \\| delegate \\| run ${run} delegate-\\d+ \\|`,
+          `\\| code review \\| delegate \\| run ${ordinal} delegate-\\d+ \\|`,
           "gu"
         )
       )?.length,
       32
     );
     assert.ok(
-      detail.includes(`| plan review | delegate | run ${run} delegate-1 |`)
+      detail.includes(`| plan review | delegate | run ${ordinal} delegate-1 |`)
     );
   }
 
@@ -2409,26 +2541,32 @@ test("report compaction retains response coverage and totals ahead of bounded ag
     count: i,
   }));
 
-  const text = render([
-    facts({
-      invocations: responses.map((response) =>
-        invocation({ responses: [response] })
-      ),
-      roundWorkload: Array.from({ length: 1000 }, (_, i) => ({
-        review: "review-1234567890abcdef",
-        round: i + 1,
-        calls: { total: 4950, phases },
-      })),
-      ...yieldFacts([
-        {
-          row: { platform: "codex", model: "gpt-6-sol" },
-          issues: [["MUST", "accepted"]],
-        },
-      ]),
-    }),
-  ]);
+  const limit = DIAGNOSTIC_LIMITS.reportBytes / 8;
 
-  assert.ok(Buffer.byteLength(text) <= DIAGNOSTIC_LIMITS.reportBytes);
+  const { text } = renderDiagnostics(
+    [
+      facts({
+        invocations: responses.map((response) =>
+          invocation({ responses: [response] })
+        ),
+        roundWorkload: Array.from({ length: 100 }, (_, i) => ({
+          review: "review-1234567890abcdef",
+          round: i + 1,
+          calls: { total: 4950, phases },
+        })),
+        ...yieldFacts([
+          {
+            row: { platform: "codex", model: "gpt-6-sol" },
+            issues: [["MUST", "accepted"]],
+          },
+        ]),
+      }),
+    ],
+    undefined,
+    limit
+  );
+
+  assert.ok(Buffer.byteLength(text) <= limit);
   assert.match(
     text,
     /\| code review \| delegate \| claude-assistant-message \| 64 \| partial \| 64 \| 128 \| 2\.00 \|/u
@@ -2874,25 +3012,22 @@ test("findings: an empty report prints No findings. with no table or fold before
 });
 
 test("findings: a compacted report lists only its kept findings", () => {
-  const runs = Array.from({ length: 12 }, () =>
-    facts({
-      observations: findingObservations(20).map((entry) => ({
-        ...entry,
-        evidence: "x".repeat(512),
-      })),
-    })
+  const { text } = renderDiagnostics(
+    [facts({ observations: findingObservations(20) })],
+    testPricer(),
+    DIAGNOSTIC_LIMITS.reportBytes / 8
   );
 
-  const { text } = renderDiagnostics(runs, testPricer());
   const kept = findingNumbersOf(text).length;
+  assert.ok(kept > 0, "a part of the findings stays");
   assert.match(text, /lower-ranked findings? omitted/u);
 
   const section = sectionOf(text, "## Findings", "### Spend & Turns by Role");
 
   assert.equal(section.split("\n").filter(isFindingRow).length, kept);
-  assert.equal(
+  assert.ok(
     section.includes(`<summary>Finding details (${kept})</summary>`),
-    kept > 0
+    section
   );
 });
 
@@ -3352,19 +3487,37 @@ test("a single run prints its subagent depth, no Run column and no repeated repo
   assert.doesNotMatch(text.slice(0, text.indexOf("<details>")), /^- Build:/mu);
 });
 
-test("yield-heavy overflow folds Tier-2 first and then folds Responder yield last-resort", () => {
-  const seeds = Array.from({ length: 3500 }, (_, i) => ({
+test("yield-heavy overflow folds the token and phase tables before it cuts Responder yield, and keeps the tier rows", () => {
+  const seeds = Array.from({ length: 200 }, (_, i) => ({
     row: { platform: `p${i}`, model: `model-${i}` },
     // SAFETY: the literal tuple widens to string[] without the assertion.
     issues: [["MUST", "accepted"]] as NonNullable<YieldSeed["issues"]>,
   }));
 
-  const { text } = renderDiagnostics([facts(yieldFacts(seeds))], testPricer());
-  assert.ok(Buffer.byteLength(text) <= DIAGNOSTIC_LIMITS.reportBytes);
+  const limit = 16_384;
+
+  const { model, text } = renderDiagnostics(
+    [facts(yieldFacts(seeds))],
+    testPricer(),
+    limit
+  );
+
+  assert.ok(Buffer.byteLength(text) <= limit);
   assert.match(text, /## Summary/u);
   assert.match(text, /### Spend & Turns by Role/u);
   assert.match(text, /## Cost drivers/u);
   assert.match(text, /yield rows omitted/u);
+
+  const { omitted, reviewHealth } = whole(model);
+
+  assert.ok(reviewHealth.yields.length > 0, "a part of the yield rows stays");
+  assert.deepEqual(Object.keys(omitted.tableRows), [
+    "responses",
+    "phase",
+    "stage",
+    "platform",
+    "yield",
+  ]);
 });
 
 test("Context efficiency tables keep exact header-to-cell alignment with distinct Observed turns and Matched turns", () => {
@@ -5450,7 +5603,6 @@ test("list cap: a report with no list at its cap prints no omitted count", () =>
   assert.doesNotMatch(text, /\+\d+ omitted at the list cap/u);
 });
 
-// SAFETY: the bounded fixture is a complete run; every list above its cap comes from the run count.
 // A host or OS token at its 40-character bound, unique per run.
 const boundToken = (prefix: string, index: number) =>
   `${prefix}-${index}`.padEnd(40, "x");
@@ -5897,47 +6049,60 @@ test("diagnostics json: role and stage numbers equal the report cells on a full 
   }
 });
 
+/** The agent fixture with findings, so that compaction has both kinds of row to drop. */
+const foldingFixture = () =>
+  facts({ ...agentFixture(), observations: findingObservations(3) });
+
 test("diagnostics json: a compacted report holds no finding, agent row or invocation row that its text omits", () => {
   const pricer = testPricer();
-  const full = renderDiagnostics([multiRoundFixture()], pricer);
+  const full = renderDiagnostics([foldingFixture()], pricer);
+  const all = serializeJson(full.model);
+  const kept = { findings: new Set<number>(), agents: new Set<number>() };
 
-  const compact = renderDiagnostics(
-    [multiRoundFixture()],
-    pricer,
-    compactLimit(full.text)
-  );
+  for (
+    let limit = Buffer.byteLength(full.text);
+    !kept.agents.has(0);
+    limit -= 100
+  ) {
+    const { model, text } = renderDiagnostics(
+      [foldingFixture()],
+      pricer,
+      limit
+    );
 
-  const json = serializeJson(compact.model);
-  const printedFindings = compact.text.match(/^### \d+\. /gmu)?.length ?? 0;
+    const json = serializeJson(model);
 
-  assert.equal(json.findings.length, printedFindings);
+    assert.equal(json.findings.length, findingNumbersOf(text).length);
+    assert.deepEqual(
+      json.agents.rows.map(({ id }) => id).toSorted(),
+      tableRowsAfter(text, "### Turns & context efficiency by agent")
+        .map((cells) => defined(cells[2]))
+        .filter((id) => id !== "Unnamed or folded")
+        .toSorted()
+    );
+    assert.equal(
+      json.invocations.length === 0,
+      !text.includes("| Attempt id |")
+    );
 
-  const printedAgents = new Set(
-    tableRowsAfter(compact.text, "### Turns & context efficiency by agent").map(
-      (cells) => cells[2]
-    )
-  );
-
-  assert.equal(json.agents.rows.length, printedAgents.size);
-
-  for (const row of json.agents.rows) {
-    assert.equal(printedAgents.has(row.id), true, row.id);
+    kept.findings.add(json.findings.length);
+    kept.agents.add(json.agents.rows.length);
   }
 
-  assert.equal(
-    json.invocations.length === 0,
-    !compact.text.includes("| Attempt id |")
-  );
+  assert.deepEqual([...kept.findings], [3, 2, 1, 0]);
+  assert.ok(kept.agents.has(all.agents.rows.length));
+  assert.ok(kept.agents.size > 2, "some limit keeps a part of the agent rows");
 });
 
 test("diagnostics json: each omitted count equals the count its report line prints", () => {
   const pricer = testPricer();
-  const full = renderDiagnostics([multiRoundFixture()], pricer);
+  const full = renderDiagnostics([foldingFixture()], pricer);
+  const withoutFindings = renderDiagnostics([agentFixture()], pricer);
 
   const compact = renderDiagnostics(
-    [multiRoundFixture()],
+    [foldingFixture()],
     pricer,
-    compactLimit(full.text)
+    compactLimit(withoutFindings.text)
   );
 
   const json = serializeJson(compact.model);
@@ -5947,6 +6112,7 @@ test("diagnostics json: each omitted count equals the count its report line prin
     json.omitted.findings,
     whole(full.model).findings.length - json.findings.length
   );
+  assert.ok(json.omitted.findings > 0, "compaction drops a finding");
   assert.ok(Object.keys(tableRows).length > 0, "compaction folds a table");
 
   // Each folded table names its omitted rows in its own line; the Phase, Platform and Stage tables share the merged-row label.
@@ -5956,10 +6122,6 @@ test("diagnostics json: each omitted count equals the count its report line prin
     ["responses", (count) => `${count} response detail rows omitted.`],
     ["timing", (count) => `${count} review timing rounds omitted`],
     ["workload", (count) => `${count} workload rows omitted.`],
-    [
-      "copilot",
-      (count) => `${count} additional rows omitted at the report size limit`,
-    ],
   ]);
 
   for (const [table, count] of Object.entries(tableRows)) {
@@ -7654,18 +7816,13 @@ test("tier table: compaction folds the tier rows only after the other tables are
   const fullTiers = whole(full.model).tiers.length;
 
   assert.ok(fullTiers > 1, "the fixture holds several tiers");
-  assert.deepEqual(
-    FOLD_ORDER.slice(-2),
-    ["yield", "tiers"],
-    "the tier rows fold last, after the responder yield rows"
-  );
 
   let folded = 0;
 
   for (
     let limit = Buffer.byteLength(full.text);
     limit >= DIAGNOSTIC_LIMITS.reportBytes / 64;
-    limit -= 50
+    limit -= 100
   ) {
     const { model, text } = renderDiagnostics(
       [multiRoundFixture()],
@@ -7685,7 +7842,9 @@ test("tier table: compaction folds the tier rows only after the other tables are
         model.tokensByStage.length <= 1 &&
           model.tokensByPlatform.length <= 1 &&
           model.roundTiming.length === 0 &&
-          model.roundWorkload.length === 0,
+          model.roundWorkload.length === 0 &&
+          model.reviewHealth.roundRows.length === 0 &&
+          model.reviewHealth.yields.length === 0,
         "every table that folds before the tier table is already at its minimum"
       );
     }

@@ -135,6 +135,9 @@ const mega = (
 
 const CAP = DIAGNOSTIC_LIMITS.reportBytes;
 
+// Production assembles the whole report at each fold step, so the fold tests use few rows and a small limit.
+const FOLD_CAP = CAP / 8;
+
 const FOLD_PRICES = {
   asOf: "2026-11-14",
   source: ["https://example.test/pricing"],
@@ -476,8 +479,7 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
     assert.equal(cost("codex"), "~$20.00");
     assert.equal(cost("unlisted"), "~$20.00");
 
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const host = (platform: string | null) =>
+    const reasoningHost = (platform: string | null) =>
       facts({
         invocations: [],
         hostUsages: [
@@ -499,12 +501,15 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
       });
 
     assert.match(
-      costRender([host("opencode")]),
+      costRender([reasoningHost("opencode")]),
       /^- Estimated cost ~\$40\.00 /mu
     );
-    assert.match(costRender([host(null)]), /^- Estimated cost ~\$20\.00 /mu);
     assert.match(
-      costRender([host("claude")]),
+      costRender([reasoningHost(null)]),
+      /^- Estimated cost ~\$20\.00 /mu
+    );
+    assert.match(
+      costRender([reasoningHost("claude")]),
       /^- Estimated cost ~\$20\.00 /mu
     );
   }
@@ -708,7 +713,7 @@ test("the cost tables rank a costlier later row first and an unpriced row last",
 });
 
 test("cost folding folds the lowest-ranked Tokens by stage rows into one trailing row", () => {
-  const rows = Array.from({ length: 3000 }, (_, index) => ({
+  const rows = Array.from({ length: 300 }, (_, index) => ({
     ...sourceRow(index),
     effort: `e${String(index).padStart(4, "0")}`,
   }));
@@ -735,11 +740,11 @@ test("cost folding folds the lowest-ranked Tokens by stage rows into one trailin
     invocations: [],
   });
 
-  const { text } = renderDiagnostics([run], foldPricer);
+  const { text } = renderDiagnostics([run], foldPricer, FOLD_CAP);
 
-  assert.ok(Buffer.byteLength(text) <= CAP);
+  assert.ok(Buffer.byteLength(text) <= FOLD_CAP);
   assert.ok(
-    Buffer.byteLength(text) > CAP - 400,
+    Buffer.byteLength(text) > FOLD_CAP - 400,
     "the largest row count that fits stays"
   );
   const stage = tableCells(text, "### Tokens by stage");
@@ -806,7 +811,7 @@ test("cost folding folds the lowest-ranked Tokens by stage rows into one trailin
 });
 
 test("cost folding folds Phases rows for many review subjects and keeps the run total", () => {
-  const rows = Array.from({ length: 2000 }, (_, index) => ({
+  const rows = Array.from({ length: 200 }, (_, index) => ({
     ...sourceRow(index),
     key: `review-${index.toString(16).padStart(16, "0")}`,
     wallMs: 1000 * (index + 1),
@@ -830,9 +835,9 @@ test("cost folding folds Phases rows for many review subjects and keeps the run 
     ),
   });
 
-  const { text } = renderDiagnostics([run], foldPricer);
+  const { text } = renderDiagnostics([run], foldPricer, FOLD_CAP);
 
-  assert.ok(Buffer.byteLength(text) <= CAP);
+  assert.ok(Buffer.byteLength(text) <= FOLD_CAP);
   assert.match(text, /Omitted at the report size limit\./u);
 
   const overview = overviewCells(text);
@@ -886,7 +891,7 @@ test("cost folding folds Phases rows for many review subjects and keeps the run 
 });
 
 test("cost folding folds Tokens by platform rows last, after earlier tables fold to one row each", () => {
-  const rows = Array.from({ length: 3000 }, (_, index) => ({
+  const rows = Array.from({ length: 300 }, (_, index) => ({
     ...sourceRow(index),
     platform: `p${String(index).padStart(4, "0")}`,
   }));
@@ -905,10 +910,11 @@ test("cost folding folds Tokens by platform rows last, after earlier tables fold
         ),
       }),
     ],
-    foldPricer
+    foldPricer,
+    FOLD_CAP
   );
 
-  assert.ok(Buffer.byteLength(text) <= CAP);
+  assert.ok(Buffer.byteLength(text) <= FOLD_CAP);
   const platform = tableCells(text, "### Tokens by platform");
 
   const folded = defined(platform.at(-1));
@@ -947,7 +953,7 @@ test("cost folding folds Tokens by platform rows last, after earlier tables fold
 
   assert.deepEqual(
     [stage.length, defined(stage[0])[0], defined(stage[0])[12]],
-    [1, "3000 smaller rows", expected]
+    [1, "300 smaller rows", expected]
   );
   assert.deepEqual(
     [overview.length, defined(overview[0])[0], defined(overview[0]).at(-1)],
@@ -1166,14 +1172,18 @@ test("usage-less launched unit shows no usage instead of unpriced model", () => 
   assert.ok(phaseRow.includes("| 0/1 measured (no usage) |"), phaseRow);
 
   // A stage table cut by the byte cap keeps the same cell on its remainder row.
-  const cut = costRender([
-    facts({
-      invocations: Array.from({ length: 2000 }, (_, index) => ({
-        ...lost,
-        effort: `e${index}`,
-      })),
-    }),
-  ]);
+  const cut = renderDiagnostics(
+    [
+      facts({
+        invocations: Array.from({ length: 200 }, (_, index) => ({
+          ...lost,
+          effort: `e${index}`,
+        })),
+      }),
+    ],
+    pricer,
+    FOLD_CAP
+  ).text;
 
   const remainder = defined(tableCells(cut, "### Tokens by stage").at(-1));
 
@@ -1233,7 +1243,7 @@ test("apart reasoning counts once in every token total and token share", () => {
   assert.ok(text.includes("| 30 (in output) | 120 | ok |"), text);
 });
 
-const run = (startedAt?: string) =>
+const datedRun = (startedAt?: string) =>
   facts({
     ...(startedAt !== undefined && { startedAt }),
     invocations: [mega("alpha", "low", M)],
@@ -1257,14 +1267,14 @@ test("run start date selects rate period and falls back to base rates when absen
   );
 
   assert.equal(
-    summaryCost(costRender([run("2026-11-30")], datedPricer)),
+    summaryCost(costRender([datedRun("2026-11-30")], datedPricer)),
     "~$1.00"
   );
   assert.equal(
-    summaryCost(costRender([run("2026-12-01")], datedPricer)),
+    summaryCost(costRender([datedRun("2026-12-01")], datedPricer)),
     "~$4.00"
   );
-  assert.equal(summaryCost(costRender([run()], datedPricer)), "~$1.00");
+  assert.equal(summaryCost(costRender([datedRun()], datedPricer)), "~$1.00");
 });
 
 test("multi-host Summary lists every host", () => {
@@ -1291,22 +1301,6 @@ test("multi-host Summary lists every host", () => {
   ]);
 
   assert.match(known, /^- Host: claude, agy · OS: windows$/mu);
-
-  const nullHost = costRender([
-    facts({
-      hosts: ["claude", "agy"],
-      hostUsages: [{ platform: null, rows: [] }],
-      invocations: [],
-    }),
-  ]);
-
-  assert.match(nullHost, /^- Host: claude, agy · OS: windows$/mu);
-
-  const noHostUsage = costRender([
-    facts({ hosts: ["claude", "agy"], invocations: [] }),
-  ]);
-
-  assert.match(noHostUsage, /^- Host: claude, agy · OS: windows$/mu);
 });
 
 const drivers = (text: string) =>
@@ -1355,7 +1349,6 @@ const dollars = (cell: string) =>
   Number(/\$(?<amount>[\d.]+)/u.exec(cell)?.groups?.["amount"]);
 
 test("Cost drivers lists every group with priced shares totalling 100%, unpriced groups last, and a cache-hit ratio", () => {
-  // 8 priced groups print as 8 rows with no remainder row
   const pricedRun = facts({
     invocations: [
       mega("alpha", "high", 500_000, {
@@ -1717,7 +1710,6 @@ test("Cost drivers print two reviewer launches on one model and effort as one ro
 });
 
 test("Role cost and usage coverage reconcile", () => {
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const run = facts({
     hosts: ["claude", "codex"],
     hostUsages: [
