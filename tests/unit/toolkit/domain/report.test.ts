@@ -152,22 +152,21 @@ const only = (findings: readonly Finding[], source: string) =>
   findings.filter((f) => f.source === source);
 
 const assertStructure = (
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-  finding: Finding | undefined,
+  found: Finding | undefined,
   category: keyof typeof CATEGORIES
 ) => {
-  assert.ok(finding, "finding expected");
-  assert.equal(finding.category, category);
+  assert.ok(found, "finding expected");
+  assert.equal(found.category, category);
   assert.ok(
-    COMPONENTS.has(finding.component),
-    `dispatch component: ${finding.component}`
+    COMPONENTS.has(found.component),
+    `dispatch component: ${found.component}`
   );
 
-  for (const field of [finding.evidence, finding.impact, finding.proposedFix]) {
+  for (const field of [found.evidence, found.impact, found.proposedFix]) {
     assert.ok(field.trim().length > 0);
   }
 
-  return finding;
+  return found;
 };
 
 const stageRows = (text: string) =>
@@ -1041,8 +1040,7 @@ test("loose locus marks only the loose locus and never matches by location", () 
 
   // loose locus keeps findings: a marked finding never matches by location
   {
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const parse = (source: string) => {
+    const parseLoose = (source: string) => {
       const result = parseReport({
         kind: "plan",
         source,
@@ -1055,8 +1053,8 @@ test("loose locus marks only the loose locus and never matches by location", () 
     };
 
     const findings = collectFindings(1, [
-      ...parse("codex[0]"),
-      ...parse("claude[0]"),
+      ...parseLoose("codex[0]"),
+      ...parseLoose("claude[0]"),
     ]);
 
     assert.deepEqual(
@@ -2131,10 +2129,9 @@ test("heuristic H1 reports repeated failures with model attribution and fallback
     assert.match(capacity.evidence, /`capacity`/u);
     assert.match(noReport.evidence, /`no-report`/u);
 
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    for (const finding of [capacity, noReport]) {
+    for (const item of [capacity, noReport]) {
       assert.notEqual(
-        finding.proposedFix,
+        item.proposedFix,
         unclassified.proposedFix,
         "own fix text"
       );
@@ -2145,10 +2142,8 @@ test("heuristic H1 reports repeated failures with model attribution and fallback
 });
 
 test("diagnostics report: heuristic H4 fires above threshold and stays silent at boundaries", () => {
-  // diagnostics report: heuristic H4 fires for cache read share
   {
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const finding = assertStructure(
+    const lowShare = assertStructure(
       only(
         heuristics(
           facts({
@@ -2163,12 +2158,11 @@ test("diagnostics report: heuristic H4 fires above threshold and stays silent at
     );
 
     assert.match(
-      finding.evidence,
+      lowShare.evidence,
       /codex: cache read 30% of input and cache tokens \(300 of 1,000 tokens\) across 1 invocation\./u
     );
   }
 
-  // diagnostics report: heuristic boundaries stay silent
   {
     const even = invocation({
       usage: { input: 1000, cacheRead: 1000, output: 0 },
@@ -2202,7 +2196,6 @@ const acceptedRounds = (
   }));
 
 test("diagnostics amendment convergence: cap screening and reraises", () => {
-  // diagnostics amendment convergence: evaluates caps and reraises
   {
     assert.deepEqual(
       only(heuristics(facts({ reviews: acceptedRounds(3, { cap: 3 }) })), "H2"),
@@ -2827,8 +2820,7 @@ test("origin stays valid, follows the round table and merges duplicates to fix-i
       ["original"]
     );
 
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const parse = (source: string, origin?: string) => {
+    const parseOrigin = (source: string, origin?: string) => {
       const result = parseReport({
         kind: "code",
         source,
@@ -2841,16 +2833,16 @@ test("origin stays valid, follows the round table and merges duplicates to fix-i
     };
 
     const merged = collectFindings(2, [
-      ...parse("codex[0]", "original"),
-      ...parse("claude[0]", "fix-induced"),
+      ...parseOrigin("codex[0]", "original"),
+      ...parseOrigin("claude[0]", "fix-induced"),
     ]);
 
     assert.equal(merged[0]?.origin, "fix-induced");
     assert.equal(merged[1]?.dupOf, merged[0]?.id);
     assert.equal(
       collectFindings(2, [
-        ...parse("codex[0]"),
-        ...parse("claude[0]", "original"),
+        ...parseOrigin("codex[0]"),
+        ...parseOrigin("claude[0]", "original"),
       ])[0]?.origin,
       "original"
     );

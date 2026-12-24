@@ -479,8 +479,7 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
     assert.equal(cost("codex"), "~$20.00");
     assert.equal(cost("unlisted"), "~$20.00");
 
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const host = (platform: string | null) =>
+    const reasoningHost = (platform: string | null) =>
       facts({
         invocations: [],
         hostUsages: [
@@ -502,12 +501,15 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
       });
 
     assert.match(
-      costRender([host("opencode")]),
+      costRender([reasoningHost("opencode")]),
       /^- Estimated cost ~\$40\.00 /mu
     );
-    assert.match(costRender([host(null)]), /^- Estimated cost ~\$20\.00 /mu);
     assert.match(
-      costRender([host("claude")]),
+      costRender([reasoningHost(null)]),
+      /^- Estimated cost ~\$20\.00 /mu
+    );
+    assert.match(
+      costRender([reasoningHost("claude")]),
       /^- Estimated cost ~\$20\.00 /mu
     );
   }
@@ -1241,7 +1243,7 @@ test("apart reasoning counts once in every token total and token share", () => {
   assert.ok(text.includes("| 30 (in output) | 120 | ok |"), text);
 });
 
-const run = (startedAt?: string) =>
+const datedRun = (startedAt?: string) =>
   facts({
     ...(startedAt !== undefined && { startedAt }),
     invocations: [mega("alpha", "low", M)],
@@ -1265,14 +1267,14 @@ test("run start date selects rate period and falls back to base rates when absen
   );
 
   assert.equal(
-    summaryCost(costRender([run("2026-11-30")], datedPricer)),
+    summaryCost(costRender([datedRun("2026-11-30")], datedPricer)),
     "~$1.00"
   );
   assert.equal(
-    summaryCost(costRender([run("2026-12-01")], datedPricer)),
+    summaryCost(costRender([datedRun("2026-12-01")], datedPricer)),
     "~$4.00"
   );
-  assert.equal(summaryCost(costRender([run()], datedPricer)), "~$1.00");
+  assert.equal(summaryCost(costRender([datedRun()], datedPricer)), "~$1.00");
 });
 
 test("multi-host Summary lists every host", () => {
@@ -1347,7 +1349,6 @@ const dollars = (cell: string) =>
   Number(/\$(?<amount>[\d.]+)/u.exec(cell)?.groups?.["amount"]);
 
 test("Cost drivers lists every group with priced shares totalling 100%, unpriced groups last, and a cache-hit ratio", () => {
-  // 8 priced groups print as 8 rows with no remainder row
   const pricedRun = facts({
     invocations: [
       mega("alpha", "high", 500_000, {
@@ -1709,7 +1710,6 @@ test("Cost drivers print two reviewer launches on one model and effort as one ro
 });
 
 test("Role cost and usage coverage reconcile", () => {
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const run = facts({
     hosts: ["claude", "codex"],
     hostUsages: [

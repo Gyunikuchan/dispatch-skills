@@ -168,7 +168,6 @@ test("report render writes every missing criterion without Git and rewrites the 
 });
 
 test("report deferral renders only the latest ceiling deferrals as follow-ups", async () => {
-  // report deferral: renders only the latest deferred escalations as follow-ups
   {
     const f = await fixture();
 
@@ -453,7 +452,6 @@ const diagnosticsJsonPath = (f: { session: string }) =>
   path.join(f.session, "diagnostics.json");
 
 test("report render diagnostics toggle honors config setting for render and complete", async () => {
-  // Diagnostics enabled
   const fEnabled = await fixture(1);
 
   try {
@@ -480,7 +478,6 @@ test("report render diagnostics toggle honors config setting for render and comp
     fEnabled.cleanup();
   }
 
-  // Diagnostics disabled or absent
   const fDisabled = await fixture();
 
   try {
@@ -678,7 +675,6 @@ test("report render maps invalid or unreadable config to config-invalid", async 
   const f = await fixture();
 
   try {
-    // Malformed JSON and type errors
     for (const config of ['{"diagnostics":"yes"}\n', "{broken"]) {
       fs.writeFileSync(path.join(f.skillRoot, "config.local.jsonc"), config);
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -730,12 +726,10 @@ test("diagnostics damage cannot suppress successful report completion", async ()
     assert.equal(result.exit, 0, result.output.summary);
     assert.equal(result.output.ok, true);
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const value = JSON.parse(
-      fs.readFileSync(defined(result.output.path), "utf-8")
+    assert.equal(
+      "diagnostics" in readJson(defined(result.output.path), withFields({})),
+      false
     );
-
-    assert.equal("diagnostics" in value, false);
     assert.ok(fs.existsSync(path.join(f.session, "report.walkthrough.md")));
   } finally {
     f.cleanup();
@@ -792,7 +786,6 @@ test("a landed delivery renders its caller commit from source with its retained 
   }
 });
 
-/** Commits a review fix on the integration checkout and records it. */
 const commitReviewFix = async (
   f: Awaited<ReturnType<typeof fixture>>,
   repo: IntegrationGit,
@@ -916,6 +909,18 @@ test("report render states the plan risk tier alone when its Risk field has no e
     }
   }
 });
+
+const reviewedFixOf = (output: { path: string | null }) =>
+  defined(
+    readJson(
+      defined(output.path),
+      withFields({
+        reviewFixes: listOf(
+          withFields({ status: jsonText, paths: listOf(jsonText) })
+        ),
+      })
+    ).reviewFixes[0]
+  );
 
 test("review fix status: completed re-review retains earlier fixes and their paths", async () => {
   const f = await fixture(1);
@@ -1202,14 +1207,8 @@ test("review fix status: completed re-review retains earlier fixes and their pat
     const reviewed = await invoke(f, "report", "render");
     assert.equal(reviewed.exit, 0);
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const reviewedValue = JSON.parse(
-      fs.readFileSync(defined(reviewed.output.path), "utf-8")
-    );
-
     assert.equal(
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      reviewedValue.reviewFixes[0]?.status,
+      reviewedFixOf(reviewed.output).status,
       "re-reviewed",
       "Retain the fix after the integration review starts after it"
     );
@@ -1245,33 +1244,24 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       const rendered = await invoke(f, "report", "render");
       assert.equal(rendered.exit, 0, rendered.output.summary);
 
-      //oxlint-disable-next-line eslint/no-shadow, typescript/no-unsafe-assignment -- local fixture binding intentionally mirrors shared name; test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      const value = JSON.parse(
-        fs.readFileSync(defined(rendered.output.path), "utf-8")
-      );
+      const fix = reviewedFixOf(rendered.output);
+      assert.equal(fix.status, "re-reviewed");
+      assert.deepEqual(fix.paths, ["src/shared.ts", "src/task-1.ts"]);
 
-      // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      const [fix] = value.reviewFixes;
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.equal(fix?.status, "re-reviewed");
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.deepEqual(fix?.paths, ["src/shared.ts", "src/task-1.ts"]);
-
-      // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-      const text = fs.readFileSync(
+      const retained = fs.readFileSync(
         path.join(f.session, "report.walkthrough.md"),
         "utf-8"
       );
 
       assert.doesNotMatch(
-        text.slice(
-          text.indexOf("## Review Focus"),
-          text.indexOf("## Behaviour Changes")
+        retained.slice(
+          retained.indexOf("## Review Focus"),
+          retained.indexOf("## Behaviour Changes")
         ),
         /Review fix R3-F001/u
       );
       assert.match(
-        text,
+        retained,
         new RegExp(
           `- Deviation: review fix R3-F001: re-reviewed; commit ${commit.slice(0, 12)}; paths src/shared\\.ts, src/task-1\\.ts`,
           "u"

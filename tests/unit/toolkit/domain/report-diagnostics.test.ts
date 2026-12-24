@@ -831,15 +831,15 @@ test("diagnostics report: prints retro notes first, then findings by severity", 
   );
 });
 
-const run = (platform: string, usage: Usage | undefined) =>
+const usageRun = (platform: string, usage: Usage | undefined) =>
   facts({ invocations: [invocation({ platform, ...(usage && { usage }) })] });
 
 test("diagnostics report: equivalent codex and claude usage yield equal totals and heuristics", () => {
   const usage = { input: 700, cacheRead: 300, cacheWrite: 0, output: 50 };
 
   const [a, b] = [
-    heuristics(run("codex", usage)),
-    heuristics(run("claude", usage)),
+    heuristics(usageRun("codex", usage)),
+    heuristics(usageRun("claude", usage)),
   ];
 
   assert.deepEqual(
@@ -1366,7 +1366,6 @@ test("retro observations: rejects locators in ids models and config", () => {
 });
 
 test("diagnostics report: never renders resume objective or absolute paths", () => {
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const run = sanitizeFacts({
     ...facts(),
     retroState: "collected",
@@ -1461,7 +1460,6 @@ test("the gate drops a malformed rebuild tally and keeps its row", () => {
 });
 
 test("host rows preserve totals and notes, scrub labels, and surface unavailability", () => {
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const run = facts({
     hostUsages: [
       {
@@ -1561,7 +1559,6 @@ test("host rows preserve totals and notes, scrub labels, and surface unavailabil
 });
 
 test("Codex delegates keep their own platform under a Claude host and timing scope reports native timing", () => {
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const run = facts({
     hostUsages: [
       {
@@ -1692,8 +1689,10 @@ const cli = (startMs: number, endMs?: number) => ({
   ...(!(endMs === undefined) && { endMs }),
 });
 
-// oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-const slot = (slot: string, ...attempts: unknown[]) => ({ slot, attempts });
+const timedSlot = (slot: string, ...attempts: unknown[]) => ({
+  slot,
+  attempts,
+});
 
 test("a host response model with a locator never reaches the report", () => {
   const text = render([
@@ -1809,30 +1808,30 @@ test("review timing renders attempts, gaps and compaction without leaking names"
         review: "review-1234567890abcdef",
         round: 1,
         slots: [
-          slot(
+          timedSlot(
             "a[0]",
             { startMs: 0, endMs: 1000 },
             { startMs: 3000, endMs: 5000 }
           ),
-          slot("b[0]", { startMs: 4000, endMs: 5000 }),
+          timedSlot("b[0]", { startMs: 4000, endMs: 5000 }),
         ],
       },
       {
         review: "review-1234567890abcdef",
         round: 2,
         slots: [
-          slot(
+          timedSlot(
             "a[0]",
             { startMs: 0, endMs: 1000 },
             { startMs: 3000, endMs: 2000 }
           ),
-          slot("b[0]", { startMs: 0, endMs: 5000 }),
+          timedSlot("b[0]", { startMs: 0, endMs: 5000 }),
         ],
       },
       {
         review: "review-1234567890abcdef",
         round: 3,
-        slots: [slot("native[0]"), slot("a[0]", { startMs: 1 })],
+        slots: [timedSlot("native[0]"), timedSlot("a[0]", { startMs: 1 })],
       },
     ];
 
@@ -2210,7 +2209,6 @@ test("the render path keeps allowlisted host response facts and removes raw iden
     ],
   };
 
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const run = sanitizeFacts({
     ...facts(),
     hostUsages: [hostUsage],
@@ -2362,7 +2360,6 @@ test("each run retains its own bounded response aliases", () => {
     ],
   });
 
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const run = facts({ invocations: [...invocations, returning] });
   const text = render([run, run]);
 
@@ -2372,19 +2369,18 @@ test("each run retains its own bounded response aliases", () => {
     )[0]
   );
 
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-  for (const run of [1, 2]) {
+  for (const ordinal of [1, 2]) {
     assert.equal(
       detail.match(
         new RegExp(
-          `\\| code review \\| delegate \\| run ${run} delegate-\\d+ \\|`,
+          `\\| code review \\| delegate \\| run ${ordinal} delegate-\\d+ \\|`,
           "gu"
         )
       )?.length,
       32
     );
     assert.ok(
-      detail.includes(`| plan review | delegate | run ${run} delegate-1 |`)
+      detail.includes(`| plan review | delegate | run ${ordinal} delegate-1 |`)
     );
   }
 
@@ -5476,7 +5472,6 @@ test("list cap: a report with no list at its cap prints no omitted count", () =>
   assert.doesNotMatch(text, /\+\d+ omitted at the list cap/u);
 });
 
-// SAFETY: the bounded fixture is a complete run; every list above its cap comes from the run count.
 // A host or OS token at its 40-character bound, unique per run.
 const boundToken = (prefix: string, index: number) =>
   `${prefix}-${index}`.padEnd(40, "x");
