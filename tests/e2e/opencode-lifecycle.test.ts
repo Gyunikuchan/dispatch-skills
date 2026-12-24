@@ -87,12 +87,12 @@ const untilStarted = async <T>(
   return (await attempt(budgetMs)) ?? (await untilStarted(attempt, rest));
 };
 
-// The fixture writes its PID file after a process spawn, so the file can trail the call that started it; an empty file is a write in progress.
-const readChildPid = async (
+// The fixture appends one PID per launch, because a retried run starts it again. The write follows a process spawn, so the file can trail the call that started it; an empty file is a write in progress.
+const readChildPids = async (
   pidPath: string,
   settled = "",
   deadline = Date.now() + PID_FILE_WAIT_MS
-): Promise<number> => {
+): Promise<number[]> => {
   const body = fs.existsSync(pidPath) ? fs.readFileSync(pidPath, "utf-8") : "";
 
   if (body === "") {
@@ -103,17 +103,24 @@ const readChildPid = async (
 
     await delay(25);
 
-    return await readChildPid(pidPath, settled, deadline);
+    return await readChildPids(pidPath, settled, deadline);
   }
 
-  const pid = Number(body);
+  const pids = body.trimEnd().split("\n").map(Number);
 
   assert.ok(
-    Number.isSafeInteger(pid) && pid > 0,
+    pids.every((pid) => Number.isSafeInteger(pid) && pid > 0),
     "fixture wrote an invalid descendant PID"
   );
 
-  return pid;
+  return pids;
+};
+
+/** The descendant of the latest launch. */
+const readChildPid = async (pidPath: string, settled?: string) => {
+  const pids = await readChildPids(pidPath, settled);
+
+  return defined(pids.at(-1), "descendant PID");
 };
 
 // Awaits every task so none outlives its fixture teardown, then rethrows the first failure.
@@ -208,22 +215,22 @@ if (args.includes('debug') && ${JSON.stringify(scenario)} === 'inspect') {
 }
 if (args.includes('debug') && ${JSON.stringify(scenario)} === 'hang') {
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });
-  fs.writeFileSync(${JSON.stringify(childPidPath)}, String(child.pid));
+  fs.appendFileSync(${JSON.stringify(childPidPath)}, child.pid + '\\n');
   setInterval(() => {}, 1000);
 } else if (${JSON.stringify(scenario)} === 'closed-stdio-success' || ${JSON.stringify(scenario)} === 'closed-stdio-failure') {
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: ${escapedCwd}, stdio: 'ignore', detached: process.platform === 'win32', windowsHide: true });
-  fs.writeFileSync(${JSON.stringify(childPidPath)}, String(child.pid));
+  fs.appendFileSync(${JSON.stringify(childPidPath)}, child.pid + '\\n');
   process.stdout.write(args.includes('debug') ? '[]' : reply('private run complete'));
   process.exit(${JSON.stringify(scenario)} === 'closed-stdio-failure' ? 7 : 0);
 } else if (${JSON.stringify(scenario)} === 'timeout' || ${JSON.stringify(scenario)} === 'cap') {
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });
-  fs.writeFileSync(${JSON.stringify(childPidPath)}, String(child.pid));
+  fs.appendFileSync(${JSON.stringify(childPidPath)}, child.pid + '\\n');
   if (${JSON.stringify(scenario)} === 'cap') process.stdout.write('x'.repeat(200000));
   else process.stdout.write('started\\n');
   setInterval(() => {}, 1000);
 } else if (${JSON.stringify(scenario)} === 'exit-with-descendant') {
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: ${escapedCwd}, stdio: 'inherit', detached: process.platform === 'win32' });
-  fs.writeFileSync(${JSON.stringify(childPidPath)}, String(child.pid));
+  fs.appendFileSync(${JSON.stringify(childPidPath)}, child.pid + '\\n');
   process.stdout.write(reply('private CLI exits while its server child stays open\\n'));
   process.exit(0);
 } else if (args.includes('debug')) {
@@ -277,17 +284,21 @@ if (args.includes('debug') && ${JSON.stringify(scenario)} === 'hang') {
     }
 
     if (fs.existsSync(childPidPath)) {
-      const pid = await readChildPid(childPidPath);
+      const pids = await readChildPids(childPidPath);
 
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch (error) {
-        if (nodeErrorCode(error) !== "ESRCH") {
-          throw error;
-        }
-      }
+      await settleAll(
+        pids.map(async (pid) => {
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch (error) {
+            if (nodeErrorCode(error) !== "ESRCH") {
+              throw error;
+            }
+          }
 
-      await assertOwnedProcessExited(pid);
+          await assertOwnedProcessExited(pid);
+        })
+      );
     }
 
     descendantStopped = true;
