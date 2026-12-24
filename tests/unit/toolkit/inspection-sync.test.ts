@@ -95,6 +95,11 @@ const changedCases: Case[] = [
   { name: "a directory", title: "Holds dir/", edit: changed("dir/inner.ts") },
   { name: "only in the criterion text", title: "Holds src/b.ts", edit: B },
   {
+    name: "after a label that does not open its part",
+    reviews: ["read the artifact: src/b.ts; scenario: read; pass: ok"],
+    edit: B,
+  },
+  {
     name: "only in scenario",
     reviews: [review("src/a.ts", "src/b.ts")],
     edit: B,
@@ -198,15 +203,15 @@ const doubtCases: Case[] = [
     reviews: [review("src/a.ts"), "scenario: read src/a.ts; pass: ok"],
     edit: OTHER,
   },
+];
+
+// Each case names only paths that the sync left alone.
+const carryCases: Case[] = [
   {
     name: "a label that does not open its part",
     reviews: ["read the artifact: src/a.ts; scenario: read; pass: ok"],
     edit: OTHER,
   },
-];
-
-// Each case names only paths that the sync left alone.
-const carryCases: Case[] = [
   { name: "one artifact", edit: OTHER },
   { name: "square brackets", reviews: [review("[src/a.ts]")], edit: OTHER },
   {

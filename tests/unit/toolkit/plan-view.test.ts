@@ -206,6 +206,16 @@ describe("plan view", () => {
       }
     });
 
+    test("a path label inside a sentence names a path when no part starts with one", () => {
+      assert.deepEqual(
+        pathsOf("read file: src/a.ts, scenario: one; pass: ok"),
+        {
+          segments: [["src/a.ts"]],
+          others: ["File", "works", "read", "one", "ok"],
+        }
+      );
+    });
+
     test("only inspect criteria carry paths", () => {
       assert.equal(defined(checks(parsed())[0]).inspectPaths, undefined);
     });

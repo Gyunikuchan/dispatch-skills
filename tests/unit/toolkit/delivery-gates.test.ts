@@ -1609,7 +1609,7 @@ test("a ruling needs a new inspection when anything beyond a clean sync may have
       async (s) => {
         await s.sync();
       },
-      INSPECT_PLAN.replace("Review: artifact:", "Review: read the artifact:"),
+      INSPECT_PLAN.replace("Review: artifact:", "Review: read"),
     ],
   ];
 

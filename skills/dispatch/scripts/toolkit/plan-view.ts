@@ -4,6 +4,7 @@ import path from "node:path";
 import { errorMessage, toPosixPath } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import type { Manifest } from "../lib/session.ts";
+import { parseReview } from "./domain/plan-criteria.ts";
 import { parsePlan } from "./domain/plan-parse.ts";
 import { selectTaskBrief } from "./domain/plan-views.ts";
 import { skipsToolEvidence } from "./domain/types.ts";
@@ -130,30 +131,17 @@ const tokens = (text: string) =>
     .map((token) => token.replace(/[.?!]+$/u, ""))
     .filter(Boolean);
 
-const REVIEW_LABEL =
-  /^\s*(?:(?<path>artifact|file|path)|scenario|pass|observable)\s*:/iu;
-
-/** A path segment opens at a path label that starts a `;` part and runs to the next label that does. */
 const reviewTokens = (review: string) => {
-  const segments: string[][] = [];
-  const others: string[] = [];
-  let segment: string[] | undefined;
+  const { parts } = parseReview(review);
 
-  for (const part of review.split(";")) {
-    const label = REVIEW_LABEL.exec(part);
-
-    if (label) {
-      segment = label.groups?.["path"] === undefined ? undefined : [];
-
-      if (segment) {
-        segments.push(segment);
-      }
-    }
-
-    (segment ?? others).push(...tokens(part.slice(label?.[0].length ?? 0)));
-  }
-
-  return { segments, others };
+  return {
+    segments: parts
+      .filter(({ label }) => label === "artifact")
+      .map(({ text }) => tokens(text)),
+    others: parts
+      .filter(({ label }) => label !== "artifact")
+      .flatMap(({ text }) => tokens(text)),
+  };
 };
 
 /** Null on any doubt that only the text shows (a glob, or no `Review:` line with a path segment), so the ruling needs a new inspection. */
