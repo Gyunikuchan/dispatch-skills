@@ -1566,33 +1566,16 @@ export const renderDiagnostics = (
     show({ appendixPrinted: false });
   }
 
-  for (
-    let keep = data.findings.length - 1;
-    !fits(text) && keep >= 0;
-    keep -= 1
-  ) {
-    show({ keep });
-  }
-
-  for (const table of FOLD_ORDER) {
-    if (fits(text)) {
-      break;
-    }
-
-    const { count } = data.tables[table];
-
-    if (count === 0) {
-      continue;
+  const showMostThatFits = (
+    count: number,
+    at: (n: number) => Partial<Shown>
+  ) => {
+    if (fits(text) || count === 0) {
+      return;
     }
 
     const before = shown;
-
-    const foldTo = (n: number): Shown => ({
-      ...before,
-      fold: { ...before.fold, [table]: n },
-    });
-
-    const fitsAt = (n: number) => fits(assemble(foldTo(n)));
+    const fitsAt = (n: number) => fits(assemble({ ...before, ...at(n) }));
 
     let lo = 0;
 
@@ -1606,7 +1589,17 @@ export const renderDiagnostics = (
       }
     }
 
-    show(foldTo(lo));
+    show(at(lo));
+  };
+
+  showMostThatFits(data.findings.length, (keep) => ({ keep }));
+
+  for (const table of FOLD_ORDER) {
+    const { fold } = shown;
+
+    showMostThatFits(data.tables[table].count, (n) => ({
+      fold: { ...fold, [table]: n },
+    }));
   }
 
   const truncated = !fits(text);
