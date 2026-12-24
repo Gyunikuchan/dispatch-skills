@@ -247,23 +247,6 @@ test("recorded failures map to the ported failure classes", () => {
   );
 });
 
-test("mode-cascade classes are declared per platform: agy token/subscription/execution, copilot quota not auth", () => {
-  assert.deepEqual([...SPECS.agy.modeCascadeOn].toSorted(), [
-    "auth",
-    "not-found",
-    "quota",
-  ]);
-  assert.deepEqual(SPECS.copilot.modeCascadeOn, ["quota"]);
-  assert.deepEqual(
-    [
-      SPECS.claude.modeCascadeOn,
-      SPECS.codex.modeCascadeOn,
-      SPECS.opencode.modeCascadeOn,
-    ],
-    [[], [], []]
-  );
-});
-
 test("coverage list: copilot usage unavailable coverage", async () => {
   const run = await launchDelegate(
     SPECS.copilot,

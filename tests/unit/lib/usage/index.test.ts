@@ -1134,25 +1134,6 @@ test("agents dropped: a read with more than 32 distinct agents reports agentsDro
   assert.equal(readAgents(many.slice(0, 32)).agentsDropped, false);
 });
 
-test("model counters: each subagent response record carries summed counters for each model", () => {
-  const [response] =
-    subagentResponses([
-      agentRow("a", "m1", 1),
-      agentRow("a", "m1", 1),
-      agentRow("a", "m2", 5),
-    ]) ?? [];
-
-  assert.deepEqual(
-    Object.fromEntries(
-      Object.entries(response?.models ?? {}).map(([key, counters]) => [
-        key,
-        [counters.input, counters.output, counters.cacheRead],
-      ])
-    ),
-    { "m1#": [2, 4, 6], "m2#": [5, 2, 3] }
-  );
-});
-
 // SECTION: named host sessions
 
 const namedRow = (

@@ -169,7 +169,6 @@ export const memFs = (
   };
 };
 
-/** Manual clock: timers fire only when the test advances time. */
 /** Each read is one millisecond later, so a bounded wait ends without real time. */
 export const tickingElapsed = () => {
   let ticks = 0;
@@ -181,6 +180,7 @@ export const tickingElapsed = () => {
   };
 };
 
+/** Timers fire only when the test advances time. */
 const manualClock = () => {
   let now = 0;
 

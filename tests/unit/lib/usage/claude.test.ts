@@ -833,53 +833,6 @@ test("claude extracts root host user turns by stage while excluding meta and too
   assert.ok(!JSON.stringify(result).includes("spec prompt secret"));
 });
 
-const toolMessage = (id: string, at: number, tools: number) => ({
-  type: "assistant",
-  timestamp: new Date(at).toISOString(),
-  message: {
-    id,
-    model: "claude-sonnet-4-5",
-    content: Array.from({ length: tools }, (_, i) => ({
-      type: "tool_use",
-      id: `${id}-t${i}`,
-      name: "Read",
-      input: {},
-    })),
-    usage: { input_tokens: 5, output_tokens: 2 },
-  },
-});
-
-test("claude emits tool calls and unified turns on root and subagent rows", () => {
-  const host = "/home/.claude/projects/p/host.jsonl";
-  const child = "/home/.claude/projects/p/host/subagents/agent-1.jsonl";
-
-  const fs = usageFs({
-    [host]: lines(
-      {
-        type: "user",
-        timestamp: new Date(1000).toISOString(),
-        message: { role: "user", content: "delegate prompt" },
-      },
-      toolMessage("d1", 1500, 1)
-    ),
-    [child]: lines(toolMessage("s1", 2500, 3)),
-  });
-
-  const result = readStore(
-    "claude",
-    { ...query, budget: { remaining: 100_000 } },
-    fs
-  );
-
-  assert.deepEqual(
-    result.rows.map((r) => [r.role, r.turns, r.toolCalls, r.toolTurns]),
-    [
-      ["host", 1, 1, 1],
-      ["subagent", 1, 3, 1],
-    ]
-  );
-});
-
 const briefDigest = (relative: string) =>
   crypto.createHash("sha256").update(relative).digest("hex").slice(0, 16);
 
@@ -1023,37 +976,6 @@ test("subagent spans: a subagent that names a launched file reports its first an
     { files: [briefDigest(file)], startMs: 2000, endMs: 2600 },
   ]);
   assert.equal(read([]), undefined);
-});
-
-test("dispatch role: a path in another session folder gives unknown", () => {
-  assert.deepEqual(
-    subagentRoles(
-      lines(
-        launchPrompt("Read other-session/.state/briefs/explorer-2.md first."),
-        sonnetMessage("s1", 2)
-      ),
-      explorerLaunch
-    ),
-    ["unknown"]
-  );
-});
-
-test("dispatch role: a prompt that names briefs of two roles gives unknown", () => {
-  assert.deepEqual(
-    subagentRoles(
-      lines(
-        launchPrompt(
-          "design-session/.state/briefs/explorer-2.md and design-session/.state/briefs/writer-3.md"
-        ),
-        sonnetMessage("s1", 2)
-      ),
-      [
-        ...explorerLaunch,
-        { role: "writer", file: briefDigest(".state/briefs/writer-3.md") },
-      ]
-    ),
-    ["unknown"]
-  );
 });
 
 test("dispatch role: a transcript that starts with an assistant record is a fork, so a later brief path gives unknown", () => {

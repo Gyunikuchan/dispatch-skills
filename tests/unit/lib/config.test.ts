@@ -288,19 +288,20 @@ test("write-concurrency keeps the configured value when optional tables are null
   );
 });
 
-test("write-concurrency falls back to the default when no config file exists", () => {
-  assert.equal(configuredWrites(null), DEFAULT_WRITE_CONCURRENCY);
-});
-
-test("write-concurrency falls back to the default for an unparsable, non-object or invalid config", () => {
+test("write-concurrency falls back to the default for a missing, unparsable, non-object or invalid config", () => {
   for (const text of [
+    null,
     "{",
     "[]",
     JSON.stringify({ ...minimal, "write-concurrency": 0 }),
     JSON.stringify({ "write-concurrency": 2 }),
     '{"unknown":true}',
   ]) {
-    assert.equal(configuredWrites(text), DEFAULT_WRITE_CONCURRENCY, text);
+    assert.equal(
+      configuredWrites(text),
+      DEFAULT_WRITE_CONCURRENCY,
+      String(text)
+    );
   }
 });
 

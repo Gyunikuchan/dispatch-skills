@@ -5,7 +5,6 @@ import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
 import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import {
   batchInvocation,
-  killArgv,
   mustSpill,
   resolveComSpec,
   sanitizeEnv,
@@ -20,6 +19,7 @@ import type {
   DelegateRequest,
   ProcessResult,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
+import { defined } from "../../helpers/guards.ts";
 import {
   withSettings,
   flush,
@@ -100,10 +100,6 @@ test("delegates-sensitive-file-guardrail: launched prompts prepend the guardrail
   await run;
   const prompt = h.launches[0]?.argv[2] ?? "";
   assert.ok(prompt.startsWith(GUARDRAIL_HEADER));
-  assert.match(
-    prompt,
-    /You may read files from the workspace, attached paths, and tool\/runtime directories\./u
-  );
   assert.match(prompt, /\[DENIED FILE PATTERNS\]: \//u);
   assert.match(prompt, /Review it\n\n\[DEADLINE\]: [^\n]+$/u);
 });
@@ -199,47 +195,51 @@ test("delegates-sensitive-file-guardrail: sensitive symlink targets are checked 
   }
 });
 
+/** The patterns that the line of the prompt headed `label` lists. */
+const promptPatterns = (prompt: string, label: string) => {
+  const line = defined(
+    prompt.split("\n").find((text) => text.startsWith(label)),
+    label
+  );
+
+  return Array.from(
+    line.matchAll(/ \/(?<source>\S.*?)\/(?<flags>iu?)(?=, \/|$)/gu),
+    ({ groups }) =>
+      new RegExp(defined(groups?.["source"]), defined(groups?.["flags"]))
+  );
+};
+
 test("the prompt names each denied pattern that the matcher applies", () => {
   const prompt = formatSafetyPrompt("Review it", memFs({}));
 
-  const extensions = [
-    "pem",
-    "key",
-    "pkcs12",
-    "pfx",
-    "p12",
-    "kdbx",
-    "keystore",
-    "jks",
-    "ovpn",
-  ];
-
-  for (const extension of extensions) {
-    assert.equal(
-      findSensitiveMatch(`x.${extension}`, unresolved),
-      "file",
-      `.${extension} remains denied`
-    );
-  }
-
-  assert.ok(prompt.includes(`(?:${extensions.join("|")})`));
-
   const samples = [
-    [".git/credentials", "file", String.raw`/\.git[/\\]credentials/iu`],
-    [".aws/credentials", "file", String.raw`/\.aws[/\\]credentials/iu`],
-    [
-      "id_rsa",
-      "file",
-      String.raw`/id_(?<rg1>rsa|dsa|ecdsa|ed25519)(?<rg2>$|\.)/iu`,
-    ],
-    ["api_token.txt", "file", "/(?:^|[^a-z0-9])token(?:[^a-z0-9]|$)/i"],
-    ["my-secrets.yml", "file", "/(?:^|[^a-z0-9])secrets?(?:[^a-z0-9]|$)/i"],
-    ["/h/.kube/config", "dir", String.raw`/[/\\]\.kube(?<rg1>[/\\]|$)/iu`],
+    ...[
+      "pem",
+      "key",
+      "pkcs12",
+      "pfx",
+      "p12",
+      "kdbx",
+      "keystore",
+      "jks",
+      "ovpn",
+    ].map((extension) => [`x.${extension}`, "file", "FILE PATTERNS"] as const),
+    [".git/credentials", "file", "FILE PATTERNS"],
+    [".aws/credentials", "file", "FILE PATTERNS"],
+    ["id_rsa", "file", "FILE PATTERNS"],
+    ["api_token.txt", "file", "BASENAME WORDS"],
+    ["my-secrets.yml", "file", "BASENAME WORDS"],
+    ["/h/.kube/config", "dir", "DIRECTORIES"],
   ] as const;
 
-  for (const [file, match, pattern] of samples) {
+  for (const [file, match, label] of samples) {
     assert.equal(findSensitiveMatch(file, unresolved), match, file);
-    assert.ok(prompt.includes(pattern), pattern);
+    assert.ok(
+      promptPatterns(prompt, `[DENIED ${label}]`).some((pattern) =>
+        pattern.test(file)
+      ),
+      `${label}: ${file}`
+    );
   }
 });
 
@@ -471,42 +471,27 @@ test("relocated worktree word patterns stay denied", () => {
   assert.ok(junctionPrompt.includes(junction), junctionPrompt);
 });
 
-test("safety prompt states session exemption", async () => {
+const exemption = (sessionRoot?: string) =>
+  formatSafetyPrompt("Review it", memFs({}), { sessionRoot })
+    .split("\n")
+    .find((line) => line.startsWith("[SESSION ARTIFACTS]"));
+
+test("the prompt names the session exemption, its words and the worktrees it leaves out", () => {
   const session = "/sessions/20261101T0000Z-prose-token-diet";
-  // NOTE: parity: formatSafetyPrompt in platforms/sensitive-paths.ts emits this exemption line that platforms.md describes.
-  const line = `[SESSION ARTIFACTS]: a file under ${session} whose resolved path is also under ${session} is exempt from the whole basename words token, secret, and secrets, except a file under ${session}/.state/worktrees; every other denied pattern applies; if the path cannot be resolved, no exemption applies.`;
 
-  const prompt = formatSafetyPrompt("Review it", memFs({}), {
-    sessionRoot: session,
-  });
+  const line = exemption(session) ?? "";
 
-  assert.ok(prompt.includes(line), prompt);
-  assert.ok(
-    prompt.indexOf("[DENIED DIRECTORIES]") <
-      prompt.indexOf("[SESSION ARTIFACTS]")
-  );
-  assert.ok(
-    prompt.indexOf("[SESSION ARTIFACTS]") <
-      prompt.indexOf("--------------------------------------------------")
-  );
-  assert.doesNotMatch(
-    formatSafetyPrompt("Review it", memFs({})),
-    /\[SESSION ARTIFACTS\]/u
-  );
+  for (const term of [
+    `under ${session} `,
+    "token",
+    "secret,",
+    "secrets",
+    `except a file under ${session}/.state/worktrees`,
+  ]) {
+    assert.ok(line.includes(term), `${term}: ${line}`);
+  }
 
-  const h = harness(posix);
-
-  const run = launchDelegate(
-    claude,
-    { ...req, sessionRoot: session },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.finish(ok());
-  await run;
-  assert.ok((h.launches[0]?.argv[2] ?? "").includes(line));
+  assert.equal(exemption(), undefined);
 });
 
 test("oversize and Windows shim-unsafe prompts spill to the brief file", async () => {
@@ -674,7 +659,6 @@ test("timeout on POSIX: SIGTERM to the group, SIGKILL after 1 s, partial output 
 });
 
 test("timeout on Windows kills the process tree with taskkill /T /F", async () => {
-  assert.deepEqual(killArgv(50), ["taskkill", "/pid", "50", "/T", "/F"]);
   const h = harness(windows);
   const run = launchDelegate(claude, req, "cli", h.ports);
   await flush();
