@@ -448,12 +448,19 @@ test("a pre-session denial counts only in the headline and free text never count
       ],
       [denialLine(E0 + 7500, "config")]
     );
+    writeText(
+      path.join(
+        fx.claudeConfig,
+        "projects/project-a/host-1/subagents/workflows/run-1/agent-2.jsonl"
+      ),
+      `${denialLine(E0 + 7600, "config")}\n`
+    );
     const side = measureOne(fx, { session, host: "claude" });
     assert.deepEqual(side.denials, {
-      config: 3,
+      config: 4,
       hook: 1,
       other: 1,
-      inWindow: { config: 2, hook: 1, other: 1 },
+      inWindow: { config: 3, hook: 1, other: 1 },
     });
   } finally {
     fx.cleanup();

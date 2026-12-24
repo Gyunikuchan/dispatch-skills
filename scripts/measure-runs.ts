@@ -29,7 +29,10 @@ import {
 import { readManifest } from "../skills/dispatch/scripts/lib/session.ts";
 import { ToolError } from "../skills/dispatch/scripts/lib/tool-error.ts";
 import { USAGE_ADAPTERS } from "../skills/dispatch/scripts/lib/usage/adapters.ts";
-import { findClaudeTranscript } from "../skills/dispatch/scripts/lib/usage/claude.ts";
+import {
+  findClaudeTranscript,
+  subagentFiles,
+} from "../skills/dispatch/scripts/lib/usage/claude.ts";
 import { nodeHostUsageFs } from "../skills/dispatch/scripts/lib/usage/index.ts";
 import type { HostUsageFacts } from "../skills/dispatch/scripts/lib/usage/rows.ts";
 import { readCaptures } from "../skills/dispatch/scripts/toolkit/capture-store.ts";
@@ -822,12 +825,6 @@ const hostTokensOf = (host: HostUsageFacts) =>
 
 const zeroCounts = () => ({ config: 0, hook: 0, other: 0 });
 
-const subagentTranscripts = (dir: string) =>
-  listDir(dir)
-    .filter((name) => name.endsWith(".jsonl"))
-    .map((name) => path.join(dir, name))
-    .filter((file) => statOrNull(file)?.isFile() === true);
-
 const parseLine = (line: string) => {
   if (!line.trim()) {
     return null;
@@ -880,11 +877,14 @@ const denialsOf = (
     const headline = zeroCounts();
     const inWindow = zeroCounts();
 
+    const subagents = subagentFiles(
+      { file: transcript, sessionId: hostId },
+      nodeHostUsageFs
+    );
+
     for (const file of [
       transcript,
-      ...subagentTranscripts(
-        path.join(path.dirname(transcript), hostId, "subagents")
-      ),
+      ...[...subagents].map((subagent) => subagent.file),
     ]) {
       for (const line of fs.readFileSync(file, "utf-8").split("\n")) {
         const entry = parseLine(line);

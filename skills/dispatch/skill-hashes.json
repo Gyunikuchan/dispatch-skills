@@ -81,7 +81,7 @@
   "scripts/lib/usage/adapters.ts": "d14568e8f135d4269cfbc71dee44676e268ac5084c88a76c2a21757e78443ca2",
   "scripts/lib/usage/agy.ts": "60cdd1d72cd6089104ebf55641876bd634018c5f948188f54d21084394c6b3ff",
   "scripts/lib/usage/bands.ts": "541e5eb3de3aa8d07130c39c9be8497cb3827e5e22b673058d86ed12bcba4176",
-  "scripts/lib/usage/claude.ts": "2a19ffcdd396ee22143310392b58c3a34371974c7ee5eb7a56772f9eb3952172",
+  "scripts/lib/usage/claude.ts": "262d46501f0c7eee99d75774f3d8c5ea192025ed26e267b875a06c47ee1621f1",
   "scripts/lib/usage/codex.ts": "aea2cae1a8abf7338d39b6c7199e0a5e563508b05084a09d8b2b8dd42d11990b",
   "scripts/lib/usage/copilot.ts": "5f15bbfa4c2c10354f5bd6e6d451673374e7b6dfc32112ba4ea3e2b51733ce1c",
   "scripts/lib/usage/delegate.ts": "1e1047cca1a09c70b283cc99cabd5f3e96fcba706a81fa1fffd53a4279196282",
