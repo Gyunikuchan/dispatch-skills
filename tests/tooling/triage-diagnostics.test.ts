@@ -7,7 +7,6 @@ import type {
   Ports,
 } from "../../.agents/skills/triage-diagnostics/scripts/session-files.ts";
 import type { Session } from "../../.agents/skills/triage-diagnostics/scripts/triage.ts";
-// NOTE: literal dynamic imports keep each leaf test independently failing before implementation lands.
 import {
   aggregate,
   loadSessions,

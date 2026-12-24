@@ -187,7 +187,6 @@ test("every role states the launch rule, every launcher states the write-capable
   }
 });
 
-/** Role sets per heading, each once and in order: a rewrite may merge or reorder blocks of one role set. */
 test("the write-boundaries section lists the role bullets, and only the host sees the child orchestrator", () => {
   for (const role of ["host", "child-orchestrator"] as const) {
     const boundaries = renderedSection(render(role), "Write boundaries");

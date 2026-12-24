@@ -57,7 +57,6 @@ const links = (text: string) =>
 
 const referenceDoc = (name: string) => read(`${root}references/${name}.md`);
 
-/** The body of one `##` section. */
 const body = (text: string, title: string) =>
   defined(sectionBodies(text).get(title));
 
@@ -69,7 +68,6 @@ const help = (heading: string) => {
   return found.text;
 };
 
-/** The backticked spans of a text, in order. */
 const spans = (text: string) =>
   [...text.matchAll(/`(?<span>[^`]+)`/gu)].map((match) => defined(match[1]));
 

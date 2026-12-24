@@ -24,7 +24,6 @@ const skillDir = path.join(OVERLAY_ROOT, "skills/dispatch");
 const readFile = (file: string) =>
   fs.readFileSync(path.join(skillDir, file), "utf-8");
 
-/** Runs one command-line form and captures its output. */
 const run = async (args: string[], options: CliOptions = {}) => {
   const out = { stdout: "", stderr: "" };
 
