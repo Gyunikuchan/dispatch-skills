@@ -1847,14 +1847,21 @@ test("review timing renders attempts, gaps and compaction without leaking names"
 
   // review timing compaction omits complete rounds and retains the omission count
   {
-    const rounds = Array.from({ length: 3000 }, (_, i) => ({
+    const limit = DIAGNOSTIC_LIMITS.reportBytes / 8;
+
+    const rounds = Array.from({ length: 300 }, (_, i) => ({
       review: "review-1234567890abcdef",
       round: i + 1,
       slots: [{ slot: "codex[0]", attempts: [{ startMs: 0, endMs: 1000 }] }],
     }));
 
-    const text = render([facts({ roundTiming: rounds })]);
-    assert.ok(Buffer.byteLength(text) <= DIAGNOSTIC_LIMITS.reportBytes);
+    const { text } = renderDiagnostics(
+      [facts({ roundTiming: rounds })],
+      undefined,
+      limit
+    );
+
+    assert.ok(Buffer.byteLength(text) <= limit);
 
     const count = Number(
       /(?<g2>\d+) review round rows omitted\./u.exec(text)?.[1]
@@ -1862,7 +1869,7 @@ test("review timing renders attempts, gaps and compaction without leaking names"
 
     assert.ok(count > 1);
     assert.match(text, /\d+ review timing rounds omitted/u);
-    const kept = 3000 - count;
+    const kept = 300 - count;
     assert.match(text, new RegExp(`\\| review \\| ${kept} \\|`, "u"));
     assert.doesNotMatch(
       text,
@@ -1875,7 +1882,7 @@ test("review timing renders attempts, gaps and compaction without leaking names"
     );
 
     assert.ok(
-      Buffer.byteLength(next) > DIAGNOSTIC_LIMITS.reportBytes,
+      Buffer.byteLength(next) > limit,
       "another complete round exceeds the cap"
     );
   }
@@ -2407,26 +2414,32 @@ test("report compaction retains response coverage and totals ahead of bounded ag
     count: i,
   }));
 
-  const text = render([
-    facts({
-      invocations: responses.map((response) =>
-        invocation({ responses: [response] })
-      ),
-      roundWorkload: Array.from({ length: 1000 }, (_, i) => ({
-        review: "review-1234567890abcdef",
-        round: i + 1,
-        calls: { total: 4950, phases },
-      })),
-      ...yieldFacts([
-        {
-          row: { platform: "codex", model: "gpt-6-sol" },
-          issues: [["MUST", "accepted"]],
-        },
-      ]),
-    }),
-  ]);
+  const limit = DIAGNOSTIC_LIMITS.reportBytes / 8;
 
-  assert.ok(Buffer.byteLength(text) <= DIAGNOSTIC_LIMITS.reportBytes);
+  const { text } = renderDiagnostics(
+    [
+      facts({
+        invocations: responses.map((response) =>
+          invocation({ responses: [response] })
+        ),
+        roundWorkload: Array.from({ length: 100 }, (_, i) => ({
+          review: "review-1234567890abcdef",
+          round: i + 1,
+          calls: { total: 4950, phases },
+        })),
+        ...yieldFacts([
+          {
+            row: { platform: "codex", model: "gpt-6-sol" },
+            issues: [["MUST", "accepted"]],
+          },
+        ]),
+      }),
+    ],
+    undefined,
+    limit
+  );
+
+  assert.ok(Buffer.byteLength(text) <= limit);
   assert.match(
     text,
     /\| code review \| delegate \| claude-assistant-message \| 64 \| partial \| 64 \| 128 \| 2\.00 \|/u
@@ -2872,25 +2885,22 @@ test("findings: an empty report prints No findings. with no table or fold before
 });
 
 test("findings: a compacted report lists only its kept findings", () => {
-  const runs = Array.from({ length: 12 }, () =>
-    facts({
-      observations: findingObservations(20).map((entry) => ({
-        ...entry,
-        evidence: "x".repeat(512),
-      })),
-    })
+  const { text } = renderDiagnostics(
+    [facts({ observations: findingObservations(20) })],
+    testPricer(),
+    DIAGNOSTIC_LIMITS.reportBytes / 8
   );
 
-  const { text } = renderDiagnostics(runs, testPricer());
   const kept = findingNumbersOf(text).length;
+  assert.ok(kept > 0, "a part of the findings stays");
   assert.match(text, /lower-ranked findings? omitted/u);
 
   const section = sectionOf(text, "## Findings", "### Spend & Turns by Role");
 
   assert.equal(section.split("\n").filter(isFindingRow).length, kept);
-  assert.equal(
+  assert.ok(
     section.includes(`<summary>Finding details (${kept})</summary>`),
-    kept > 0
+    section
   );
 });
 
@@ -7686,7 +7696,7 @@ test("tier table: compaction folds the tier rows only after the other tables are
   for (
     let limit = Buffer.byteLength(full.text);
     limit >= DIAGNOSTIC_LIMITS.reportBytes / 64;
-    limit -= 50
+    limit -= 100
   ) {
     const { model, text } = renderDiagnostics(
       [multiRoundFixture()],

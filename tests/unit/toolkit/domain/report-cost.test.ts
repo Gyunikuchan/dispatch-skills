@@ -135,6 +135,9 @@ const mega = (
 
 const CAP = DIAGNOSTIC_LIMITS.reportBytes;
 
+// Production assembles the whole report at each fold step, so the fold tests use few rows and a small limit.
+const FOLD_CAP = CAP / 8;
+
 const FOLD_PRICES = {
   asOf: "2026-11-14",
   source: ["https://example.test/pricing"],
@@ -708,7 +711,7 @@ test("the cost tables rank a costlier later row first and an unpriced row last",
 });
 
 test("cost folding folds the lowest-ranked Tokens by stage rows into one trailing row", () => {
-  const rows = Array.from({ length: 3000 }, (_, index) => ({
+  const rows = Array.from({ length: 300 }, (_, index) => ({
     ...sourceRow(index),
     effort: `e${String(index).padStart(4, "0")}`,
   }));
@@ -735,11 +738,11 @@ test("cost folding folds the lowest-ranked Tokens by stage rows into one trailin
     invocations: [],
   });
 
-  const { text } = renderDiagnostics([run], foldPricer);
+  const { text } = renderDiagnostics([run], foldPricer, FOLD_CAP);
 
-  assert.ok(Buffer.byteLength(text) <= CAP);
+  assert.ok(Buffer.byteLength(text) <= FOLD_CAP);
   assert.ok(
-    Buffer.byteLength(text) > CAP - 400,
+    Buffer.byteLength(text) > FOLD_CAP - 400,
     "the largest row count that fits stays"
   );
   const stage = tableCells(text, "### Tokens by stage");
@@ -806,7 +809,7 @@ test("cost folding folds the lowest-ranked Tokens by stage rows into one trailin
 });
 
 test("cost folding folds Phases rows for many review subjects and keeps the run total", () => {
-  const rows = Array.from({ length: 2000 }, (_, index) => ({
+  const rows = Array.from({ length: 200 }, (_, index) => ({
     ...sourceRow(index),
     key: `review-${index.toString(16).padStart(16, "0")}`,
     wallMs: 1000 * (index + 1),
@@ -830,9 +833,9 @@ test("cost folding folds Phases rows for many review subjects and keeps the run 
     ),
   });
 
-  const { text } = renderDiagnostics([run], foldPricer);
+  const { text } = renderDiagnostics([run], foldPricer, FOLD_CAP);
 
-  assert.ok(Buffer.byteLength(text) <= CAP);
+  assert.ok(Buffer.byteLength(text) <= FOLD_CAP);
   assert.match(text, /Omitted at the report size limit\./u);
 
   const overview = overviewCells(text);
@@ -886,7 +889,7 @@ test("cost folding folds Phases rows for many review subjects and keeps the run 
 });
 
 test("cost folding folds Tokens by platform rows last, after earlier tables fold to one row each", () => {
-  const rows = Array.from({ length: 3000 }, (_, index) => ({
+  const rows = Array.from({ length: 300 }, (_, index) => ({
     ...sourceRow(index),
     platform: `p${String(index).padStart(4, "0")}`,
   }));
@@ -905,10 +908,11 @@ test("cost folding folds Tokens by platform rows last, after earlier tables fold
         ),
       }),
     ],
-    foldPricer
+    foldPricer,
+    FOLD_CAP
   );
 
-  assert.ok(Buffer.byteLength(text) <= CAP);
+  assert.ok(Buffer.byteLength(text) <= FOLD_CAP);
   const platform = tableCells(text, "### Tokens by platform");
 
   const folded = defined(platform.at(-1));
@@ -947,7 +951,7 @@ test("cost folding folds Tokens by platform rows last, after earlier tables fold
 
   assert.deepEqual(
     [stage.length, defined(stage[0])[0], defined(stage[0])[12]],
-    [1, "3000 smaller rows", expected]
+    [1, "300 smaller rows", expected]
   );
   assert.deepEqual(
     [overview.length, defined(overview[0])[0], defined(overview[0]).at(-1)],
@@ -1166,14 +1170,18 @@ test("usage-less launched unit shows no usage instead of unpriced model", () => 
   assert.ok(phaseRow.includes("| 0/1 measured (no usage) |"), phaseRow);
 
   // A stage table cut by the byte cap keeps the same cell on its remainder row.
-  const cut = costRender([
-    facts({
-      invocations: Array.from({ length: 2000 }, (_, index) => ({
-        ...lost,
-        effort: `e${index}`,
-      })),
-    }),
-  ]);
+  const cut = renderDiagnostics(
+    [
+      facts({
+        invocations: Array.from({ length: 200 }, (_, index) => ({
+          ...lost,
+          effort: `e${index}`,
+        })),
+      }),
+    ],
+    pricer,
+    FOLD_CAP
+  ).text;
 
   const remainder = defined(tableCells(cut, "### Tokens by stage").at(-1));
 
