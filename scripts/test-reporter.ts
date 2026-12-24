@@ -6,6 +6,14 @@
 import path from "node:path";
 
 import { toPosixPath } from "../skills/dispatch/scripts/lib/fs-ext.ts";
+import {
+  fileDurations,
+  isNumber,
+  isString,
+  record,
+  testResultOf,
+} from "./test-events.ts";
+import type { EventData, ReporterEvent, TestResult } from "./test-events.ts";
 import { isE2eFile } from "./test-tiers.ts";
 
 export const FILE_BUDGET_MS = 1000;
@@ -16,38 +24,6 @@ export const E2E_FILE_BUDGET_MS = 60_000;
 /** The e2e suite wall budget: an agent waiting longer risks a prompt-cache miss. */
 export const E2E_WALL_BUDGET_MS = 180_000;
 const SLOW_FILE_LIMIT = 5;
-
-// Every `node --test` payload field read here; each stays unvalidated until narrowed at its use.
-interface Data {
-  name?: unknown;
-  file?: unknown;
-  line?: unknown;
-  column?: unknown;
-  nesting?: unknown;
-  duration_ms?: unknown;
-  details?: unknown;
-  counts?: unknown;
-  type?: unknown;
-  error?: unknown;
-  cause?: unknown;
-  message?: unknown;
-  stack?: unknown;
-  failureType?: unknown;
-  code?: unknown;
-  tests?: unknown;
-  topLevel?: unknown;
-  passed?: unknown;
-  pass?: unknown;
-  failed?: unknown;
-  fail?: unknown;
-  skipped?: unknown;
-  todo?: unknown;
-}
-
-export interface ReporterEvent {
-  type: string;
-  data?: Data;
-}
 
 interface ReporterOptions {
   stderr?: { write: (text: string) => void };
@@ -63,20 +39,11 @@ const formatDuration = (ms = 0) =>
 const rel = (file: string, root: string) =>
   toPosixPath(path.relative(root, file));
 
-const isData = (value: unknown): value is Data =>
-  typeof value === "object" && value !== null;
-
-const isString = (value: unknown): value is string => typeof value === "string";
-
-const isNumber = (value: unknown): value is number => typeof value === "number";
-
-const record = (value: unknown) => (isData(value) ? value : {});
-
 const asText = (value: unknown) =>
   isString(value) || isNumber(value) ? String(value) : undefined;
 
 // NOTE: file-level and cancelled failures carry no message or stack; type, cause and code are all that attribute them.
-const describeBareFailure = (error: Data, data: Data) => {
+const describeBareFailure = (error: EventData, data: EventData) => {
   const kind = error.failureType ?? data.failureType;
   const code = error.code ?? data.code;
   let text = isString(kind) ? kind : "unknown failure";
@@ -92,10 +59,9 @@ const describeBareFailure = (error: Data, data: Data) => {
   return `Failure: ${text}`;
 };
 
-const formatFailure = (data: Data, projectRoot = process.cwd()) => {
-  const name = isString(data.name) ? data.name : "unnamed test";
-
-  const file = isString(data.file) ? rel(data.file, projectRoot) : "";
+const formatFailure = (result: TestResult, projectRoot: string) => {
+  const { name, data } = result;
+  const file = result.file === undefined ? "" : rel(result.file, projectRoot);
   const line = asText(data.line);
   const column = line === undefined ? undefined : asText(data.column);
 
@@ -128,12 +94,12 @@ const formatFailure = (data: Data, projectRoot = process.cwd()) => {
 export const fileBudgetMs = (file: string) =>
   isE2eFile(file) ? E2E_FILE_BUDGET_MS : FILE_BUDGET_MS;
 
-const slowFiles = (fileDurations: ReadonlyMap<string, number>) => {
-  const slowest = [...fileDurations]
+const slowFiles = (durations: ReadonlyMap<string, number>) => {
+  const slowest = [...durations]
     .toSorted((a, b) => b[1] - a[1])
     .slice(0, SLOW_FILE_LIMIT);
 
-  const over = [...fileDurations].flatMap(([file, ms]) =>
+  const over = [...durations].flatMap(([file, ms]) =>
     ms > fileBudgetMs(file) ? [file] : []
   );
 
@@ -153,75 +119,26 @@ interface ReportState {
   skipped: number;
   todo: number;
   durationMs: number;
-  failures: Data[];
+  results: TestResult[];
   emptyFiles: Set<string>;
   files: Set<string>;
-  fileDurations: Map<string, number>;
 }
 
-const createReportState = () => ({
+const createReportState = (): ReportState => ({
   total: 0,
   passed: 0,
   failed: 0,
   skipped: 0,
   todo: 0,
   durationMs: 0,
-  failures: [],
-  emptyFiles: new Set<string>(),
-  files: new Set<string>(),
-  fileDurations: new Map<string, number>(),
+  results: [],
+  emptyFiles: new Set(),
+  files: new Set(),
 });
-
-const observeDurations = (
-  state: ReportState,
-  type: string,
-  file: string | undefined,
-  data: Data,
-  details: Data
-) => {
-  // NOTE: a file's top-level tests run serially, so their summed durations approximate its wall time.
-  if (
-    (type === "test:pass" || type === "test:fail") &&
-    file !== undefined &&
-    (data.nesting ?? 0) === 0
-  ) {
-    const increment = isNumber(details.duration_ms) ? details.duration_ms : 0;
-
-    state.fileDurations.set(
-      file,
-      (state.fileDurations.get(file) ?? 0) + increment
-    );
-  }
-};
-
-const observeOutcome = (
-  state: ReportState,
-  type: string,
-  data: Data,
-  details: Data
-) => {
-  if (type === "test:pass" && details.type !== "suite") {
-    state.passed += 1;
-    state.total += 1;
-  }
-
-  if (type === "test:fail") {
-    const error = record(details.error);
-
-    const subtests =
-      details.type === "suite" &&
-      (error.failureType === "subtestsFailed" ||
-        error.message === "1 subtest failed");
-
-    if (!subtests) {
-      state.failures.push(data);
-    }
-  }
-};
 
 const observeSummary = (
   state: ReportState,
-  data: Data,
+  data: EventData,
   file: string | undefined
 ) => {
   const counts = record(data.counts);
@@ -231,7 +148,7 @@ const observeSummary = (
   }
 
   if (counts.topLevel !== undefined || file === undefined) {
-    const pick = (...keys: (keyof Data)[]) =>
+    const pick = (...keys: (keyof EventData)[]) =>
       keys
         .map((key) => counts[key])
         .find((value): value is number => isNumber(value));
@@ -248,16 +165,23 @@ const observeSummary = (
   }
 };
 
-const observeEvent = (state: ReportState, type: string, data: Data) => {
+const observeEvent = (state: ReportState, event: ReporterEvent) => {
+  const { type, data = {} } = event;
   const file = isString(data.file) ? data.file : undefined;
-  const details = record(data.details);
+  const result = testResultOf(event);
 
   if (file !== undefined) {
     state.files.add(file);
   }
 
-  observeDurations(state, type, file, data, details);
-  observeOutcome(state, type, data, details);
+  if (result !== null) {
+    state.results.push(result);
+
+    if (result.outcome === "passed" && !result.suite) {
+      state.passed += 1;
+      state.total += 1;
+    }
+  }
 
   if (type === "test:summary") {
     observeSummary(state, data, file);
@@ -269,7 +193,8 @@ const reportPerformance = function* reportPerformance(
   root: string,
   failedRun: boolean
 ) {
-  const { slowest, overBudget, e2eOverBudget } = slowFiles(state.fileDurations);
+  const durations = fileDurations(state.results);
+  const { slowest, overBudget, e2eOverBudget } = slowFiles(durations);
 
   if (slowest.length) {
     yield `  Slowest files: ${slowest.map(([file, ms]) => `${rel(file, root)} ${formatDuration(ms)}`).join(", ")}\n`;
@@ -291,7 +216,7 @@ const reportPerformance = function* reportPerformance(
   }
 
   if (
-    [...state.fileDurations.keys()].some(isE2eFile) &&
+    [...durations.keys()].some(isE2eFile) &&
     state.durationMs > E2E_WALL_BUDGET_MS
   ) {
     yield `⚠ e2e wall ${formatDuration(state.durationMs)} is over the ${formatDuration(E2E_WALL_BUDGET_MS)} budget; move logic tests to the unit tier\n`;
@@ -311,13 +236,14 @@ const quietReporter = async function* quietReporter(
     });
 
   const root = options.projectRoot ?? process.cwd();
-  const state: ReportState = createReportState();
+  const state = createReportState();
 
-  for await (const { type, data = {} } of source) {
-    observeEvent(state, type, data);
+  for await (const event of source) {
+    observeEvent(state, event);
   }
 
-  const { failures, emptyFiles, files } = state;
+  const { results, emptyFiles, files } = state;
+  const failures = results.filter(({ outcome }) => outcome === "failed");
   const fileCount = files.size ? ` across ${files.size} file(s)` : "";
 
   if (failures.length) {
