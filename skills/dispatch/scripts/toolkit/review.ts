@@ -36,7 +36,8 @@ import {
   resolveRevision,
   resolveSpec,
 } from "./review-capture.ts";
-import { createReviewCache, runReviewRound } from "./review-round.ts";
+import { createReviewCache } from "./review-round-view.ts";
+import { runReviewRound } from "./review-round.ts";
 import {
   latestArtifactRound,
   reviewDirectory,
