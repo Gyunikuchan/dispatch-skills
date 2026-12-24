@@ -780,7 +780,6 @@ test("coverage admission resolves rounds across caps, reruns and user decisions"
     {
       name: "carries no coverage key when nothing is open",
       run: () => {
-        // No open slot and no round in flight: the budget carries no coverage key.
         withTree((t) => {
           t.put({ n: 1, roster: [A, B], done: [A, B], cap: 3 });
           assert.equal("coverage" in budgetOf(t), false);
@@ -1002,7 +1001,6 @@ test("coverage admission grants, reuses grants and reports state problems", () =
     {
       name: "keeps an early grant usable after the free round",
       run: () => {
-        // A grant recorded before the free round stays usable afterwards.
         withTree((t) => {
           const early = user(1, "grant: restored");
           t.put({

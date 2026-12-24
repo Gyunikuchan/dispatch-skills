@@ -2349,7 +2349,6 @@ test("compact status reports state-unreadable when a saved review round has a mi
       round: ".state/reviews/code-integration/round-1/round.json",
     });
 
-    // Unparsable bound plan returns state-unreadable even when a review round exists.
     fs.writeFileSync(planFile, "# Broken\n");
     assert.deepEqual(await resumeCompact(f), {
       next: "inspect",
@@ -2357,7 +2356,6 @@ test("compact status reports state-unreadable when a saved review round has a mi
       action: "status show",
     });
 
-    // Missing bound plan also returns state-unreadable.
     fs.unlinkSync(planFile);
     assert.deepEqual(await resumeCompact(f), {
       next: "inspect",
@@ -4006,7 +4004,6 @@ const reviewFields = (id: string, title: string) =>
     "  - Review: artifact: src/file.ts; scenario: read the source; pass: it matches the outcome",
   ].join("\n");
 
-// SC1 is a review criterion.
 const REVIEW_PLAN = PLAN.replace(
   "- [SC1] Works (REQ-1 · check)",
   reviewFields("SC1", "Works")

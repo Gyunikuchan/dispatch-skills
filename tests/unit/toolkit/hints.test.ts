@@ -83,7 +83,6 @@ const rec = (
     by,
     ...((quote ?? "").length > 0 && { quote }),
     data,
-    // SAFETY: quote is only present when non-empty; all other fields are required.
   }) as LedgerRecord;
 
 const makeFold = (...records: LedgerRecord[]) => ({
@@ -732,7 +731,6 @@ describe("stepHint state machine and router hint envelope", () => {
       design: "d.design.md",
     });
 
-    // Missing level record yields undefined
     assert.equal(
       hintOf({
         phases: {},
@@ -744,7 +742,6 @@ describe("stepHint state machine and router hint envelope", () => {
       undefined
     );
 
-    // Design bind after level fires review run with --session, --host, and [--pins <pins>]
     assert.equal(
       hintOf({
         phases: {},
@@ -811,7 +808,6 @@ describe("stepHint state machine and router hint envelope", () => {
       );
     }
 
-    // Deduplicated bind yields undefined
     assert.equal(
       hintOf({
         phases: {},
@@ -823,7 +819,6 @@ describe("stepHint state machine and router hint envelope", () => {
       undefined
     );
 
-    // Spec-only bind yields undefined
     const specBind = rec(2, "bind", { spec: "s.spec.md" });
     assert.equal(
       hintOf({
@@ -836,7 +831,6 @@ describe("stepHint state machine and router hint envelope", () => {
       undefined
     );
 
-    // Non-ledger-append action on bind yields undefined
     assert.equal(
       hintOf({
         phases: {},
@@ -848,7 +842,6 @@ describe("stepHint state machine and router hint envelope", () => {
       undefined
     );
 
-    // Design approved, then plan bound asks for a review of the plan
     const designApproval = rec(
       3,
       "approval",
@@ -874,7 +867,6 @@ describe("stepHint state machine and router hint envelope", () => {
       "Run review — help review run — review run p.plan.md --session <session> --host <platform> [--pins <pins>]"
     );
 
-    // Re-bind after ruling asks for a review of the newly bound artifact
     const ruling = rec(3, "ruling", {
       subject: "review:plan-p.plan:R1-F001",
       ruling: "accepted",
@@ -893,7 +885,6 @@ describe("stepHint state machine and router hint envelope", () => {
       "Run review — help review run — review run p.plan.md --session <session> --host <platform> [--pins <pins>]"
     );
 
-    // Approval or ruling with seq > at(-1).seq blocks the review hint
     const laterRuling = rec(5, "ruling", {
       subject: "review:plan-p.plan:R1-F001",
       ruling: "accepted",
@@ -911,7 +902,6 @@ describe("stepHint state machine and router hint envelope", () => {
       undefined
     );
 
-    // Seeded increment session: bind + level + confirm (or status show) yields undefined
     const seededBind = rec(1, "bind", {
       spec: "s.spec.md",
       design: "d.design.md",
