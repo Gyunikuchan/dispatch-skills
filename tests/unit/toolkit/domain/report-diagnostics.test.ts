@@ -553,7 +553,7 @@ test("elapsed waits and partial usage remain explicit", () => {
     invocations: [
       invocation({ usage }),
       bare({ platform: "claude", outcome: "timeout" }),
-      bare({ surface: "native", mode: "native" }),
+      bare({ surface: "native", mode: "native", nativeState: "completed" }),
     ],
   });
 

@@ -851,7 +851,9 @@ export const reportModel = (
         ),
       })
     ),
-    invocations: appendixPrinted ? invocationRowsOf(runs) : [],
+    invocations: appendixPrinted
+      ? invocationRowsOf(runs).map(({ value }) => value)
+      : [],
     omitted: {
       ...sections.omitted,
       hosts: data.hostCut.omitted,

@@ -5,7 +5,6 @@ import type { Cost, Pricer } from "../../lib/pricing.ts";
 import type { CostCoverage } from "./cost-coverage.ts";
 import { costCoverage } from "./cost-coverage.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
-import { phaseName, reviewSubjectKey } from "./diagnostics-heuristics.ts";
 import type {
   CostValue,
   ReviewChurnRunValues,
@@ -14,6 +13,7 @@ import type {
   RecoveryValues,
 } from "./diagnostics-types.ts";
 import { DASH } from "./format.ts";
+import { phaseName, reviewSubjectKey } from "./phase-names.ts";
 import {
   UNAVAILABLE_COUNT,
   costShareOf,

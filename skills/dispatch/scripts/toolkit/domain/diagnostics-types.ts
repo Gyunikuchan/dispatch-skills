@@ -15,6 +15,15 @@ export const CATEGORIES = {
 
 export type Category = keyof typeof CATEGORIES;
 
+const RANK = Object.keys(CATEGORIES);
+
+export const bySeverity = <T extends { category: Category }>(
+  items: readonly T[]
+) =>
+  [...items].toSorted(
+    (a, b) => RANK.indexOf(a.category) - RANK.indexOf(b.category)
+  );
+
 export interface RetroObservation {
   id: string;
   component: string;

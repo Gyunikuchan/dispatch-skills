@@ -1,4 +1,4 @@
-import { bySeverity } from "./diagnostics-heuristics.ts";
+import { bySeverity } from "./diagnostics-types.ts";
 import type {
   Category,
   Finding,

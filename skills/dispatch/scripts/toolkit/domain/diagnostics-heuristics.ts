@@ -5,12 +5,11 @@ import { stateRel } from "../../lib/session-paths.ts";
 import type { HostUsageFacts } from "../../lib/usage/rows.ts";
 import { MAX_RESUMES } from "../../platforms/types.ts";
 import { defined } from "./defined.ts";
-import { REVIEW_KEY } from "./diagnostic-events.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
-import { CATEGORIES } from "./diagnostics-types.ts";
+import { REFUSAL_REDACTED } from "./diagnostics-gates.ts";
+import { bySeverity } from "./diagnostics-types.ts";
 import type {
   AgentRow,
-  Category,
   CostValue,
   CountValue,
   Finding,
@@ -20,6 +19,8 @@ import type {
   Stake,
 } from "./diagnostics-types.ts";
 import { DASH, formatDuration, pct, num } from "./format.ts";
+import { attemptIdOf } from "./invocation-rows.ts";
+import { phaseName, reviewSubjectKey } from "./phase-names.ts";
 import { costValueOf, midOf } from "./report-values.ts";
 import { plural } from "./sanitize.ts";
 import {
@@ -52,15 +53,6 @@ type MeteredInvocation = InvocationFacts & {
 
 const isMetered = (i: InvocationFacts): i is MeteredInvocation =>
   measured(i) !== undefined;
-
-const RANK = Object.keys(CATEGORIES);
-
-export const bySeverity = <T extends { category: Category }>(
-  items: readonly T[]
-) =>
-  [...items].toSorted(
-    (a, b) => RANK.indexOf(a.category) - RANK.indexOf(b.category)
-  );
 
 /** Row ids a finding cites; `heuristics` adds the run to each. */
 interface DraftSources {
@@ -95,39 +87,11 @@ const tally = (values: readonly string[]) =>
     .map((v) => `${v} ×${values.filter((x) => x === v).length}`)
     .join(", ");
 
-/** The full review subject key (`review-<16 hex>`) of a phase key, or `undefined` when the key is not one. */
-export const reviewSubjectKey = (key: string | undefined) =>
-  key !== undefined && REVIEW_KEY.test(key) ? key : undefined;
-
-/** The name of a phase; a review reads as its kind, numbered from the second review of that kind in the run, so no review key prints. */
-export const phaseName = (run: RunFacts, key: string | undefined) => {
-  const name = run.phases.find((p) => p.key === key)?.name;
-
-  if (reviewSubjectKey(key) === undefined) {
-    return name ?? DASH;
-  }
-
-  if (name === undefined) {
-    return "review";
-  }
-
-  const ordinal =
-    run.phases
-      .filter((p) => p.name === name && reviewSubjectKey(p.key) !== undefined)
-      .findIndex((p) => p.key === key) + 1;
-
-  return ordinal > 1 ? `${name} ${ordinal}` : name;
-};
-
 /** The `reviews` source of a review key: the review name cites its round rows only when the key is a subject key. */
 const reviewSourcesOf = (run: RunFacts, key: string): DraftSources =>
   reviewSubjectKey(key) === undefined
     ? { omitted: exactCount(1) }
     : { reviews: [phaseName(run, key)] };
-
-/** The invocation row's attempt id: its ordinal in the appendix, which prints every invocation row in order. */
-const attemptIdOf = (run: RunFacts, row: InvocationFacts) =>
-  String(run.invocations.indexOf(row) + 1);
 
 const PREFLIGHT = [
   "scripts/toolkit/doctor.ts",
@@ -617,11 +581,11 @@ const h5DominantInvocation = (
 
 const NO_MESSAGE = "no message";
 
-/** The stable message prefix: the stored words before the first `<redacted>`, or the `no message` marker when none survives sanitizing. */
+/** The stable message prefix: the stored words before the redaction mark, or the `no message` marker when none survives sanitizing. */
 const messagePrefix = (message = "") => {
-  const prefix = message.replace(/\s*<redacted>.*$/u, "");
+  const [prefix = ""] = message.split(REFUSAL_REDACTED);
 
-  return prefix === "" ? NO_MESSAGE : prefix;
+  return prefix.trimEnd() || NO_MESSAGE;
 };
 
 const h8RejectedTools = (run: RunFacts, add: AddFinding) => {

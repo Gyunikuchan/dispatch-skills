@@ -19,7 +19,6 @@ import type {
   YieldIssueFacts,
   YieldRowFacts,
 } from "./diagnostics-facts.ts";
-import { phaseName, reviewSubjectKey } from "./diagnostics-heuristics.ts";
 import { LIST_CAPS } from "./diagnostics-types.ts";
 import type {
   CountValue,
@@ -38,6 +37,7 @@ import type {
 } from "./diagnostics-types.ts";
 import { DASH, NA } from "./format.ts";
 import { isArtifactReviewKind } from "./ids.ts";
+import { phaseName, reviewSubjectKey } from "./phase-names.ts";
 import { reviewRoundsOf } from "./recovery.ts";
 import {
   NOT_APPLICABLE_COUNT,

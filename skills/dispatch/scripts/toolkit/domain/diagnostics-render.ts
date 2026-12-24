@@ -35,12 +35,7 @@ import type {
   TurnRowValues,
 } from "./diagnostics-types.ts";
 import { num, pct, DASH, formatDuration, NA } from "./format.ts";
-import {
-  appendixPlatformOf,
-  appendixOutcomeCellOf,
-  appendixPhaseOf,
-  appendixModelOf,
-} from "./invocation-rows.ts";
+import { invocationRowsOf } from "./invocation-rows.ts";
 import { foldDetails } from "./markdown-structure.ts";
 import { printedSourcesOf } from "./report-findings.ts";
 import type { PrintedFinding } from "./report-findings.ts";
@@ -1109,53 +1104,51 @@ const appendix = (runs: readonly RunFacts[]) => {
     ]),
   ];
 
-  for (const [index, run] of runs.entries()) {
-    for (const [attemptIndex, i] of run.invocations.entries()) {
-      const launched = measured(i);
+  for (const { invocation: i, value } of invocationRowsOf(runs)) {
+    const launched = measured(i);
 
-      const usage = launched
-        ? totals([
-            {
-              usage: launched,
-              reasoningInOutput: i.usage?.reasoningInOutput,
-            },
-          ])
-        : undefined;
-
-      const apart = usage
-        ? usage.all -
-          usage.input -
-          (usage.cacheRead ?? 0) -
-          (usage.cacheWrite ?? 0) -
-          usage.output
-        : 0;
-
-      let reasoningCell = DASH;
-
-      if (usage?.reasoning !== undefined) {
-        reasoningCell =
-          apart > 0 ? num(apart) : `${num(usage.reasoning)} (in output)`;
-      }
-
-      lines.push(
-        row([
-          ...(singleRun ? [] : [String(index + 1)]),
-          appendixPhaseOf(run, i),
-          String(attemptIndex + 1),
-          appendixPlatformOf(i),
-          appendixModelOf(i),
-          i.surface === "native" && hasText(i.effort)
-            ? `${i.effort} (configured)`
-            : (i.effort ?? DASH),
-          ...(configured ? [i.configuredEffort ?? DASH] : []),
-          formatDuration(i.durationMs),
-          ...tokenCells(usage),
-          reasoningCell,
-          usage ? num(usage.all) : DASH,
-          appendixOutcomeCellOf(i),
+    const usage = launched
+      ? totals([
+          {
+            usage: launched,
+            reasoningInOutput: i.usage?.reasoningInOutput,
+          },
         ])
-      );
+      : undefined;
+
+    const apart = usage
+      ? usage.all -
+        usage.input -
+        (usage.cacheRead ?? 0) -
+        (usage.cacheWrite ?? 0) -
+        usage.output
+      : 0;
+
+    let reasoningCell = DASH;
+
+    if (usage?.reasoning !== undefined) {
+      reasoningCell =
+        apart > 0 ? num(apart) : `${num(usage.reasoning)} (in output)`;
     }
+
+    lines.push(
+      row([
+        ...(singleRun ? [] : [String(value.run)]),
+        value.phase,
+        value.id,
+        value.platform,
+        value.model,
+        value.effort.state === "value"
+          ? `${value.effort.value}${i.surface === "native" ? " (configured)" : ""}`
+          : DASH,
+        ...(configured ? [i.configuredEffort ?? DASH] : []),
+        spanText(value.durationMs),
+        ...tokenCells(usage),
+        reasoningCell,
+        usage ? num(usage.all) : DASH,
+        value.outcome,
+      ])
+    );
   }
 
   lines.push("");

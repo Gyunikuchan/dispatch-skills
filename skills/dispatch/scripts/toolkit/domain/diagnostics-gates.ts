@@ -41,7 +41,7 @@ const locatorFree = (v: string) => !PROHIBITED.some((re) => re.test(v));
 const REFUSAL_WORD =
   /^[`'"(]?(?:-{0,2}[A-Za-z][A-Za-z-]{0,23}|(?:data|record)\.[A-Za-z][A-Za-z-]{0,23})[`'")]?[.,;:]?$/u;
 
-const REFUSAL_REDACTED = "<redacted>";
+export const REFUSAL_REDACTED = "<redacted>";
 const REFUSAL_MESSAGE_BYTES = 160;
 
 /**

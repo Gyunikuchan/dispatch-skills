@@ -1,11 +1,11 @@
 import { hasText } from "../../lib/json.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
-import { phaseName, reviewSubjectKey } from "./diagnostics-heuristics.ts";
 import type { InvocationRowValues } from "./diagnostics-types.ts";
 import { DASH } from "./format.ts";
-import { UNAVAILABLE_COUNT, UNAVAILABLE_TEXT } from "./report-values.ts";
+import { phaseName, reviewSubjectKey } from "./phase-names.ts";
+import { countCell, textOf } from "./report-values.ts";
 
-export const appendixPlatformOf = (i: InvocationFacts) => {
+const platformOf = (i: InvocationFacts) => {
   if (i.surface === "native") {
     return `${i.platform} (native)`;
   }
@@ -17,7 +17,7 @@ export const appendixPlatformOf = (i: InvocationFacts) => {
   return i.platform;
 };
 
-const appendixIdentityOf = (
+const identityOf = (
   i: InvocationFacts,
   review: boolean,
   ordinal: number | undefined
@@ -31,15 +31,7 @@ const appendixIdentityOf = (
   return ordinal === undefined ? "" : ` · launch ${ordinal}`;
 };
 
-const nativeStateOf = (outcome: string) => {
-  if (outcome === "ok") {
-    return "completed";
-  }
-
-  return outcome === "native-pending" ? "pending" : "unavailable";
-};
-
-export const appendixOutcomeCellOf = (i: InvocationFacts) => {
+const outcomeCellOf = (i: InvocationFacts) => {
   const suffix = [
     i.nudge === true ? " · nudge" : "",
     i.wrapUp === true ? " · wrapUp" : "",
@@ -53,11 +45,11 @@ export const appendixOutcomeCellOf = (i: InvocationFacts) => {
   ].join("");
 
   return i.surface === "native"
-    ? `native ${i.nativeState ?? nativeStateOf(i.outcome)}`
+    ? `native ${i.nativeState ?? "unavailable"}`
     : `${i.outcome}${suffix}`;
 };
 
-export const appendixPhaseOf = (run: RunFacts, i: InvocationFacts) => {
+const phaseOf = (run: RunFacts, i: InvocationFacts) => {
   const review = reviewSubjectKey(i.phase) !== undefined;
 
   const ordinal =
@@ -65,12 +57,12 @@ export const appendixPhaseOf = (run: RunFacts, i: InvocationFacts) => {
 
   return (
     phaseName(run, i.phase) +
-    appendixIdentityOf(i, review, ordinal) +
+    identityOf(i, review, ordinal) +
     (hasText(i.slot) ? ` · slot ${i.slot}` : "")
   );
 };
 
-export const appendixModelOf = (i: InvocationFacts) => {
+const modelOf = (i: InvocationFacts) => {
   const reported = i.reportedModels ?? [];
 
   const reportedDiffers =
@@ -81,23 +73,24 @@ export const appendixModelOf = (i: InvocationFacts) => {
     : i.model;
 };
 
-export const invocationRowsOf = (
-  runs: readonly RunFacts[]
-): InvocationRowValues[] =>
+/** The attempt id of an invocation: its ordinal in the appendix, which prints every row of the run in order. */
+export const attemptIdOf = (run: RunFacts, i: InvocationFacts) =>
+  String(run.invocations.indexOf(i) + 1);
+
+/** Each invocation with its row values; the appendix also prints the token counts and configured settings of the invocation. */
+export const invocationRowsOf = (runs: readonly RunFacts[]) =>
   runs.flatMap((run, index) =>
-    run.invocations.map((i, attemptIndex): InvocationRowValues => ({
-      run: index + 1,
-      id: String(attemptIndex + 1),
-      phase: appendixPhaseOf(run, i),
-      platform: appendixPlatformOf(i),
-      model: appendixModelOf(i),
-      effort: hasText(i.effort)
-        ? { state: "value", value: i.effort }
-        : UNAVAILABLE_TEXT,
-      durationMs:
-        i.durationMs === undefined
-          ? UNAVAILABLE_COUNT
-          : { state: "exact", value: i.durationMs },
-      outcome: appendixOutcomeCellOf(i),
+    run.invocations.map((invocation) => ({
+      invocation,
+      value: {
+        run: index + 1,
+        id: attemptIdOf(run, invocation),
+        phase: phaseOf(run, invocation),
+        platform: platformOf(invocation),
+        model: modelOf(invocation),
+        effort: textOf(invocation.effort ?? undefined),
+        durationMs: countCell(invocation.durationMs),
+        outcome: outcomeCellOf(invocation),
+      } satisfies InvocationRowValues,
     }))
   );
