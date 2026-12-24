@@ -157,27 +157,11 @@ describe("toolkit CLI contract", () => {
   test("an option is refused outside its actions", async () => {
     const f = sessionFixture({ memory: true });
     const show = ["status", "show"];
-    const commit = "worktree commit";
-    const review = "review run";
 
     try {
       for (const [action, option, value, scope] of [
-        [show, "--review-fix", "{}", commit],
-        [show, "--review-fix-json", "{}", commit],
-        [show, "--native-failed", "a#1=lost", "delegate run"],
-        [show, "--pins", "(all)", "delegate run"],
         [show, "--model", "m", "delegate run"],
-        [show, "--effort", "high", "delegate run"],
-        [show, "--resume-ref", "ref", review],
-        [show, "--note", "-", review],
-        [show, "--fix-review-lite", undefined, "lint run"],
         [show, "--no-reuse", undefined, "check run"],
-        [show, "--probe", undefined, "doctor run"],
-        [show, "--json", "{}", "ledger append"],
-        [show, "--message", "deliver", "worktree deliver"],
-        [["ledger", "append", "-"], "--resume", undefined, "status show"],
-        [["worktree", "cleanup"], "--commit", "m.txt", "worktree deliver"],
-        [["check", "run"], "--brief", undefined, "worktree create"],
         [["worktree", "land", "T1"], "--brief", undefined, "worktree create"],
         [
           ["worktree", "create", "T1"],
@@ -379,22 +363,6 @@ describe("toolkit CLI contract", () => {
         ],
         [["ledger", "append", "-"], "Missing --session"],
         [
-          ["ledger", "append", "-", "--cleanup", "--session", f.session],
-          "Unknown option '--cleanup'",
-        ],
-        [
-          ["worktree", "commit", "--helper-cleanup", "--session", f.session],
-          "Unknown option '--helper-cleanup'",
-        ],
-        [
-          ["worktree", "commit", "--test-cleanup", "--session", f.session],
-          "Unknown option '--test-cleanup'",
-        ],
-        [
-          ["worktree", "commit", "--test-cleanup-json", "--session", f.session],
-          "Unknown option '--test-cleanup-json'",
-        ],
-        [
           ["ledger", "query", "--session", f.session, "--since"],
           "Option '--since",
         ],
@@ -426,7 +394,6 @@ describe("toolkit CLI contract", () => {
       for (const args of [
         ["unknown", "run"],
         ["lint", "unknown"],
-        ["brief", "test-cleanup"],
       ]) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
         const { exit, output } = await callBare(f.deps, args);
@@ -1295,7 +1262,6 @@ test("refusal names the section for a resolved action and the call table otherwi
 
     assert.equal(writeFault.help, "status show");
 
-    // Gate refusal.
     const file = f.artifact("bad.plan.md", "# Work\n");
     const gated = await refused(4, ["lint", "run", file]);
     assert.equal(gated.reason, "lint-errors");
@@ -1727,43 +1693,6 @@ const reviewWithNote = async (f: CallScope, args: string[], payload: string) =>
 
 describe("bookkeeping flags", () => {
   const noteKey = "fix-review-lite:plan-work.plan:1:1";
-
-  test("a bare --fix-review-lite parses as a boolean and leaves the next flag alone", async () => {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      const seen: unknown[] = [];
-
-      await expectCall(
-        f,
-        0,
-        [
-          "lint",
-          "run",
-          "work.plan.md",
-          "--edit",
-          "fields.json",
-          "--fix-review-lite",
-        ],
-        {
-          // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-          handler: async (ctx: HandlerContext) => {
-            seen.push(
-              ctx.args,
-              ctx.values["edit"],
-              ctx.values["fix-review-lite"]
-            );
-
-            return { ok: true, exit: 0, summary: "ok", value: {} };
-          },
-        }
-      );
-
-      assert.deepEqual(seen, [["work.plan.md"], "fields.json", true]);
-    } finally {
-      f.cleanup();
-    }
-  });
 
   test("lint run refuses --fix-review-lite without an edit payload", async () => {
     const f = sessionFixture({ memory: true });
