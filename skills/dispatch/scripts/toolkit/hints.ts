@@ -364,7 +364,7 @@ const approvalHint = (view: HintView) => {
 
   return bound?.design === undefined
     ? undefined
-    : "Seed increments — help status show — status show --resume --session <session>";
+    : "Seed increments — help increment — status show --resume --session <session>";
 };
 
 export const ledgerAppendHint: HintRule = (view) => {

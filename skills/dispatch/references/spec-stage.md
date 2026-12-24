@@ -18,7 +18,7 @@ Raise the ledger level, up to `high`, when the work shows more complexity; never
 
 ## Artifact lifecycle
 
-Use for a design or plan. Append its `bind` record, which lints it: fix errors and append again, and weigh `lintWarnings`. Then set the [run level](#run-level) and review it against the governing spec under [review rules](review-rules.md) and [review adjudication](verbs/review.md), resolving findings and revising under the [revision protocol](#revision-protocol). End with the reviewed artifact and unresolved concerns, and present any approval through the [Decision Frame](decision-frame.md), timed by [approval](#approval).
+Use for a design or plan. Append its `bind` record, which lints it: fix errors and append again, and weigh `lintWarnings`. Then set the [run level](#run-level) and review it with `review run` against the governing spec under [review rules](review-rules.md) and [review adjudication](verbs/review.md), resolving findings and revising under the [revision protocol](#revision-protocol). End with the reviewed artifact and unresolved concerns, and present any approval through the [Decision Frame](decision-frame.md), timed by [approval](#approval).
 
 ## Readers and document layers
 

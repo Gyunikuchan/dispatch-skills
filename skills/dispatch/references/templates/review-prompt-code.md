@@ -10,7 +10,7 @@ Kind block for `review-prompt.md`.
 
 ## opener
 
-Review the implementation rigorously and in proportion. First verify that it delivers the original ask, beyond plan conformance, and works correctly; test assumptions.
+Review the implementation rigorously and in proportion. First verify that it delivers the original ask, beyond plan conformance, and works correctly; question the assumptions in its code.
 
 ## context
 

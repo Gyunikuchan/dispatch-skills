@@ -342,7 +342,7 @@ export interface VerificationCycle {
   /** The latest verification record of the cycle, any target. */
   record?: VerificationRow;
   briefs: number;
-  /** `pending` without `record`: a brief cycle with no verification record; with `record`: a verifier runs after the latest record, or an unclosed `verification-recheck` of the cycle follows the latest record (step 9). */
+  /** `pending` without `record`: a brief cycle with no verification record; with `record`: a verifier runs after the latest record, or an unclosed `verification-recheck` of the cycle follows the latest record (a re-check holds the cycle open). */
   span:
     | { ms: number }
     | "no verifier launched"

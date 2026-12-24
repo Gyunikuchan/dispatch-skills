@@ -4,15 +4,9 @@ Read this when you author or review a visual in a canonical document (`spec`, `d
 
 ## Decide
 
-A visual aid is a diagram, table, code, pseudo-code or data block. Include one when it explains content that prose explains poorly, gives a skimmable map of three or more related items, or lets a reader grasp collapsed `<details>` content (file changes, criteria, flow) without expanding it. Choose the smallest view that answers the reader's question. Prefer a lightweight visual when the reader must compare, count or locate: a compact status table over a paragraph of statuses, a before/after table over a described change, a diff sketch over described structure, a focused flow or state diagram over a described sequence. Omit the visual when prose already answers it: a spelling fix needs none.
+A visual aid is a diagram, table, code, pseudo-code or data block. Include one when it explains content that prose explains poorly, gives a skimmable map of three or more related items, or lets a reader grasp collapsed `<details>` content (file changes, criteria, flow) without expanding it. Choose the smallest view that answers the reader's question, and omit it when prose already does: a spelling fix needs none. Prefer a lightweight visual when the reader must compare, count or locate: a compact status table over a paragraph of statuses, a before/after table over a described change, a focused flow or state diagram over a described sequence.
 
-## One visual or several
-
-Add no fixed count. Any document may hold zero, one or several visuals when each adds a view the others lack:
-
-- **Orientation:** one view in At a Glance that shows where the change sits.
-- **Section or task-local:** a view beside the prose it explains, such as a design component's boundary, a plan task's flow or a walkthrough's before/after.
-- **Repeat:** a second view of the same content must reveal new structure, such as parallel lanes or a critical path. Otherwise cut it.
+Set no count. Each visual adds a view that the others lack, such as one orientation view in At a Glance and one beside the prose it explains; cut a second view of the same content unless it reveals new structure, such as parallel lanes or a critical path.
 
 ## Choose the form
 
@@ -42,11 +36,9 @@ A reader should see the one boundary that matters at a glance.
 - Use one direction (`flowchart LR` or `TD`) and let layout carry order.
 - Let no styling carry meaning alone, and put a `Text summary:` line on the next non-blank line after each `mermaid` block. Tables and code or data blocks need none. Keep explanatory text adjacent to the visual.
 
-## Pair visuals with collapsed detail
-
-Readers skip `<details>`, so a visible visual may summarize collapsed content, such as a task's file changes or a spec's options. That is not duplication. Place the visual before the block it summarizes and keep both consistent; update the visual when the collapsed content changes.
-
 ## Disclose progressively
+
+Readers skip `<details>`, so a visible visual may summarize collapsed content, such as a task's file changes or a spec's options; that is not duplication. Place it before the block it summarizes and update it when that content changes.
 
 Every canonical document runs one progression: visible orientation and verdict, visible substance, then collapsed agent or audit detail. Open a fold only for what needs a human decision (a round with an open finding, a `failed` claim) and fold passing detail. Write `<details>`, `<summary>` and `</details>` each on its own line with a blank line before and after the body; the parsers read whole lines.
 
@@ -60,23 +52,9 @@ Every canonical document runs one progression: visible orientation and verdict, 
 
 ## Worked examples
 
-### Spec: orientation in At a Glance
+### Focused against cluttered
 
-A spec adds a read cache. `Outcome` states the visible result (repeat reads return from the cache; writes show at once); the visual shows the changed path against the unchanged one:
-
-```mermaid
-flowchart LR
-  Client --> API
-  API -->|"read (new)"| Cache
-  API -->|write| Store
-  Cache -.->|miss| Store
-```
-
-Text summary: Reads try the cache first and fall back to the store on a miss; writes go straight to the store.
-
-### Design: focused against cluttered
-
-A cluttered view hides the one boundary that matters behind three nesting levels, raw symbols such as `handler.ts getUser()` and internal helpers such as `lru.ts evict()`. A focused view uses plain labels in Architecture & Boundaries, with identifiers in a table:
+A cluttered view hides the one boundary that matters behind three nesting levels, raw symbols such as `handler.ts getUser()` and internal helpers such as `lru.ts evict()`. A focused view uses plain labels, with identifiers in a table:
 
 ```mermaid
 flowchart LR
@@ -91,43 +69,11 @@ Text summary: A request passes validation, then the cache, and reaches the store
 | Validation | `validate.ts`        |
 | Cache      | `cache/lru.ts` (new) |
 
-A diff sketch shows changed structure in context without assigning unchanged parts to a writer:
-
-```diff
- Client (unchanged)
-   -> API (existing; read path changes)
-+    -> Cache (proposed)
-       -> Store (existing, unchanged)
-```
-
-For a risk section, explain the boundary in words: "API readers use the new cache. Reverting the API restores direct reads; cached entries persist until expiry and must be cleared if stale."
-
-### Plan: task-local view and before/after
-
-Keep the task's behaviour bullets and its view visible, and fold the worker spec into `<details>`. Show each criterion as one line, with an optional `Review:` line: `- [SC1] Repeat reads hit the cache (REQ-1 · check)`. For a behaviour change, the view is a before/after table:
+### Before/after
 
 | Behaviour   | Before                   | After                         |
 | ----------- | ------------------------ | ----------------------------- |
 | Repeat read | Store query on each call | Cache hit; store only on miss |
 | Write       | Store write              | Store write, then evict entry |
 
-State stage honestly: "Proposed: repeated reads use the cache. Planned verification: run the read-path test."
-
-### Walkthrough: observed evidence
-
-Report observed results with their evidence in a table, and state unrun checks:
-
-| Check          | Observed            | Evidence   |
-| -------------- | ------------------- | ---------- |
-| Read-path test | Passed              | `test.log` |
-| Load test      | Unrun (no baseline) | None       |
-
-Open the `Claims` fold only for a `failed` claim and keep screenshots in their own fold. Cite a measured before/after only when both observations exist. Keep proposals and missing baselines distinct from verified results. A walkthrough links plan visuals; replace a stale one through `focus.visual` with a view of the delivered state, such as the diff sketch above marked `(delivered)`.
-
-### Diagnostics: tables first, vocabulary folded
-
-A fresh reader needs the numbers before the vocabulary. Open `## Findings` with a compact table, fold each finding's `Source`, `Evidence` and `Proposed fix` under `Finding details`, and end Tier-1 with one `Glossary & metric definitions` fold:
-
-| # | Category | Component   | Impact             |
-| --- | -------- | ----------- | ------------------ |
-| 1 | Waste    | Review loop | Three extra rounds |
+Label a proposal as proposed, an unrun check as planned or unrun and a missing baseline as missing, so no reader takes one for a verified result.

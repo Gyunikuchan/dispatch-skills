@@ -388,20 +388,23 @@ test("templates: skeletons parse under layered lint", async (t) => {
         CHECKS_HEADING,
         TRACEABILITY_HEADING,
         ...Object.values(TRACE_FIELDS),
-        "Enforcement infeasibility:",
-        "Integration:",
       ]) {
         assert.ok(skeletonOf(template).includes(label), label);
       }
 
+      // The criterion fields stand in the field notes, outside the skeleton's plain line.
+      for (const label of [
+        "Review:",
+        "Enforcement infeasibility:",
+        "Integration:",
+      ]) {
+        assert.ok(template.includes(label), label);
+      }
+
       let source = skeletonOf(template);
 
-      // NOTE: a spec-pinned plan holds no design traceability, and a check criterion holds no review or integration field; the command line replaces the `None:` option.
+      // NOTE: a spec-pinned plan holds no design traceability; the command line replaces the `None:` option.
       source = source
-        .replaceAll(
-          /\n {2}- (?:Review|Enforcement infeasibility|Integration):.*/gu,
-          ""
-        )
         .replace(
           /\n### Technical-Design Traceability\n[\s\S]*?(?=\n\n<\/details>)/u,
           ""

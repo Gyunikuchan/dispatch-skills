@@ -2,6 +2,7 @@ import fs from "node:fs";
 
 import type { PhasePolicy } from "../lib/config-types.ts";
 import { inheritsModelEffort } from "../lib/platform-registry.ts";
+import type { Manifest } from "../lib/session.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { pendingRejectionWarnings } from "./confirmations.ts";
 import { storedPath } from "./contained-path.ts";
@@ -436,10 +437,63 @@ export const RESUME_ROUTES = {
 
 type ResumeReason = keyof typeof RESUME_ROUTES;
 
+// SECTION: resume guide
+export const RESUME_GUIDES = {
+  design: "references/verbs/design.md",
+  build: "references/verbs/implement.md",
+  finish: "references/verbs/implement-finish.md",
+} as const;
+
+/** A blocker's `evidence` or `action` comes first, so no guide is named. */
+const BLOCKERS: ReadonlySet<ResumeReason> = new Set([
+  "state-unreadable",
+  "gate-blocked",
+  "delivery-blocked",
+]);
+
+/** The reasons before the last task lands; a review reason belongs here only for the plan review, which its caller states. */
+const BUILD_REASONS: ReadonlySet<ResumeReason> = new Set([
+  "plan-pending",
+  "spec-confirm-pending",
+  "approval-pending",
+  "baseline-pending",
+  "integration-conflict",
+  "integration-abandoned",
+  "candidate-ready",
+  "worktree-missing",
+  "writer-open",
+  "task-ready",
+]);
+
+export const resumeGuide = (
+  reason: ResumeReason,
+  { increment }: Pick<Manifest, "increment">,
+  fold: Fold | undefined,
+  planReview: boolean
+) => {
+  let guide: string | undefined;
+
+  if (!BLOCKERS.has(reason)) {
+    const bound = fold && binding(fold);
+
+    const designRun =
+      increment === undefined &&
+      bound?.design !== undefined &&
+      bound.plan === undefined;
+
+    const building = planReview || BUILD_REASONS.has(reason);
+    const own = building ? RESUME_GUIDES.build : RESUME_GUIDES.finish;
+    guide = designRun ? RESUME_GUIDES.design : own;
+  }
+
+  return guide;
+};
+
 interface ResumeView {
   next: "inspect" | "adjudicate" | "continue" | "review" | "done";
   reason: ResumeReason;
   action?: string;
+  guide?: string;
   evidence?: string;
   round?: string;
   owedLite?: OwedRound;
@@ -786,10 +840,20 @@ export const resumeStatus = async (ctx: SessionScope) => {
       task?: string;
       action?: string;
       recoverySelection?: RecoverySelection | undefined;
+      planReview?: boolean;
     } = {}
   ) => {
     const route = RESUME_ROUTES[reason];
-    const { task, recoverySelection, action: override, ...fields } = options;
+
+    const {
+      task,
+      recoverySelection,
+      planReview = false,
+      action: override,
+      ...fields
+    } = options;
+
+    const guide = resumeGuide(reason, manifest, postFold, planReview);
 
     const routeAction =
       override ?? ("action" in route ? route.action : undefined);
@@ -804,6 +868,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
         next: route.next,
         reason,
         ...(action !== undefined && { action }),
+        ...(guide !== undefined && { guide }),
         ...fields,
         ...(postFold && compactLateFixes(postFold)),
       },
@@ -812,11 +877,13 @@ export const resumeStatus = async (ctx: SessionScope) => {
     };
   };
 
-  const reviewResult = ({
-    reason,
-    ...rest
-  }: ReviewStep | NonNullable<ReturnType<typeof openPlanReview>>) =>
-    result(reason, rest);
+  const reviewResult = (
+    {
+      reason,
+      ...rest
+    }: ReviewStep | NonNullable<ReturnType<typeof openPlanReview>>,
+    planReview = false
+  ) => result(reason, { ...rest, planReview });
 
   const gateOpen = (fold: Fold) =>
     gate(
@@ -829,7 +896,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
     const review = openPlanReview(ctx, fold);
 
     if (review) {
-      return reviewResult(review);
+      return reviewResult(review, true);
     }
 
     if (!gateOpen(fold)) {

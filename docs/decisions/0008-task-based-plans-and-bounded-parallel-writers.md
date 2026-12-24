@@ -33,10 +33,10 @@ Preserve unrelated caller work and recovery evidence. Reconcile writer state bef
 ### 4. Review fix routing
 
 - **Rulings and repair are separate.** The [fix rules](../../skills/dispatch/references/review-rules.md#fix) own the routing: the orchestrator applies plan, design and standalone review fixes, and in implementation keeps only a fix that costs less inline than a launch. Why: an orchestrator that applies every fix is both adjudicator and author, and pays lead-model rates for large edits.
-- **Fixes run in the integration worktree, one set at a time.** A fix writer gets a fresh compact brief and no new worktree, so each delta stays attributable ([writer and utility fixes](../../skills/dispatch/references/review-rules.md#writer-and-utility-fixes), [implement](../../skills/dispatch/references/verbs/implement.md)).
+- **Fixes run in the integration worktree, one set at a time.** A fix writer gets a fresh compact brief and no new worktree, so each delta stays attributable ([writer and utility fixes](../../skills/dispatch/references/review-rules.md#writer-and-utility-fixes), [implement finish guide](../../skills/dispatch/references/verbs/implement-finish.md)).
 
 ## Consequences and trade-offs
 
 Meaningful tasks and focused briefs reduce unrelated context. Separate worktrees and serial integration add cost but make ownership and interactions inspectable. Conservative dependencies can limit concurrency. No percentage improvement in speed or token use is established by this record.
 
-Writer-routed fixes keep code context with the task owner at the cost of one launch per fix set; small fixes stay cheap with the orchestrator. The [implementation reference](../../skills/dispatch/references/verbs/implement.md) owns sequencing and writer handoffs. The [toolkit contract](../../skills/dispatch/references/toolkit.md) owns worktree operations, evidence, delivery preconditions and recovery.
+Writer-routed fixes keep code context with the task owner at the cost of one launch per fix set; small fixes stay cheap with the orchestrator. The implementation guides own sequencing and writer handoffs: [build](../../skills/dispatch/references/verbs/implement.md), then [finish](../../skills/dispatch/references/verbs/implement-finish.md). The [toolkit contract](../../skills/dispatch/references/toolkit.md) owns worktree operations, evidence, delivery preconditions and recovery.

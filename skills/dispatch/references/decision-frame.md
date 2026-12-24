@@ -16,7 +16,7 @@ A REQ deviation is an orchestrator ruling, not a gate, when it keeps the REQ's s
 
 ## Templates by trigger
 
-`Delivery` states the commit approval leads to: a design always shows it, a plan or spec only when the run's verb is `implement` (a level can skip plan approval; a standalone `plan` delivers nothing). `Approve all increments?` is for a design only: a plan has no increments. [Run level](spec-stage.md#run-level) gives the level reason.
+Keep a line marked `<...only>` when its condition holds, else drop it. `Delivery` states the commit that approval leads to, and a standalone `plan` delivers nothing. [Run level](spec-stage.md#run-level) gives the level reason.
 
 ### Spec confirmation
 
@@ -32,7 +32,7 @@ Confirm the spec?
 - Unresolved material questions: <questions or none>
 - Recommendation: <`plan` or `design`, with rationale>
 - Consequences: <trade-offs and effect of alternatives>
-- Delivery: one local commit (one per increment for a design) on <branch>, never pushed
+- Delivery <design or `implement` run only>: one local commit (one per increment for a design) on <branch>, never pushed
 
 <details>
 <summary>Metadata</summary>
@@ -52,8 +52,8 @@ Recommend <bounded unit> (<why>)
 Review: <settled, or still running: accepted non-intent fixes are reported, not re-approved>
 Strategy: <strategy>
 Scope: <scope>
-Delivery: one local commit (one per increment for a design) on <branch>, never pushed
-Approve all increments?
+Delivery <design or `implement` run only>: one local commit (one per increment for a design) on <branch>, never pushed
+Approve all increments? <design only>
 
 <details>
 <summary>Fields</summary>
@@ -80,7 +80,7 @@ Record: <tuple>
 
 ### Ruling report
 
-Send it in the next user update, not after a reply. `focus` is replace-only (`help focus`, 0-5 bullets): re-record the full set and visual with the deviation, merging into the closest bullet at five.
+Send it in your next user update, without waiting for a reply.
 
 ```markdown
 Ruled: <decision>
@@ -95,7 +95,9 @@ Present the recurring findings, each prior accepted fix and why it failed (verif
 
 For a step-back outcome `user`, present the [step-back](review-rules.md#step-back-procedure) shared cause, why `patch`, `rewrite` and `re-author` leave it in place, and one recommended option.
 
-For a `review-ceiling` refusal ([continuation rule](review-rules.md#rounds-and-convergence)), recommend exactly one option from the evidence; the first four each grant 2 more rounds, the last two none:
+For a `rejection:<review>:<finding>` escalation ([confirmation](review-rules.md#rejections-and-confirmation)), recommend one: accept the repair, keep the rejection with its evidence, or narrow the finding to the part that holds.
+
+For a `review-ceiling` refusal ([continuation rule](review-rules.md#rounds-and-convergence)), recommend exactly one option from the evidence. The first four each grant 2 more rounds; `close:` and `defer:` grant none and apply to plan and design reviews only:
 
 - `re-author:` Re-author from current knowledge under a different approach.
 - `upgrade-review:` Raise the level, model or effort.
@@ -104,4 +106,4 @@ For a `review-ceiling` refusal ([continuation rule](review-rules.md#rounds-and-c
 - `close:` Close the review at the current round, applying all remaining accepted MUST fixes and recording fixes outside the reviewed baseline as un-re-reviewed.
 - `defer:` Defer remaining accepted MUST findings as follow-ups.
 
-Offer `close:` and `defer:` only for plan and design reviews. A pending MUST rejection still triggers a round, whose form `review run` sets.
+A pending MUST rejection still triggers a round, whose form `review run` sets.

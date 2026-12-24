@@ -9,6 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking:** Reviewers now follow your config from top to bottom, so your host platform can review first. Set `"order": "diversity-deep"` in a review phase to keep the earlier order (host platform last).
 - Each review phase takes an `order` key: `config-order` (default), `diversity-deep` or `diversity-broad`, which makes platforms take turns ([Choose the reviewer order](skills/dispatch/references/readme/configuration.md#choose-the-reviewer-order)).
 - Reviews spend fewer fixes and rounds on rare or minor findings: reviewers rate a defect by how often expected use meets it, and your agent weighs the harm first, may turn down a finding that costs more to fix than it returns, and may fix only the part of a finding that is worth it. Delivery gates are unchanged.
+- Long runs should cost less, though this is not yet measured: your agent rereads less after it compacts, because the implement guide is split into a build part and a finish part, `status show --resume` names the one to read, and a refusal names the `help` section that says how to recover.
+- Rules are shorter and no longer contradict each other, and the approval frames mark when the `Delivery` and `Approve all increments?` lines apply.
+- `verify` of a revision other than HEAD runs report-only in a temporary detached worktree, which your agent removes afterwards.
 
 ## [0.9.3] - 2026-12-24
 

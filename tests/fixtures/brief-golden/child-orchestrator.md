@@ -42,10 +42,10 @@ If the host cannot apply the launch or configured models run out, launch no subs
 
 Await completion notices: polling, rereading or sleep loops only cost.
 
-Continue a retained agent only for an immediate same-stage follow-up; it keeps its model, write boundary and reply rules.
+Continue a retained agent only for an immediate same-stage follow-up, or a verifier lead or child orchestrator across stages, since their IDs and records carry over; it keeps its model, write boundary and reply rules.
 
 Retain handles to run end or host drop. Follow-ups reply inline, writing only newly assigned paths (child increment, map or evidence); never overwrite `replyPath`, `reportPath` or map.
-Launch fresh on a compact brief for a later stage, late fix, new topic or review round, or if continuing fails (reconcile first): a resumed agent repays its history. Verifier leads and child orchestrators continue across stages for their IDs and records. Failed `utility` writers escalate to `coding`.
+Launch fresh on a compact brief for anything else (later stage, late fix, new topic, review round) or if continuing fails (reconcile first): a resumed agent repays its history. Failed `utility` writers escalate to `coding`.
 
 ## Replies and fallback
 
@@ -59,13 +59,13 @@ An explorer lead, which the orchestrator or a child orchestrator launches, may l
 
 ## Two writers
 
-Two writers never share a worktree: each lands as one task's change.
+Two task writers never share a worktree: each lands as one change.
 
 ## Write boundaries
 
 Keep your temporary files (scripts, data, backups) in `<session>/.state/scratch/`, and assign that folder to utility workers you brief, so they stay with the run.
 
-Each role writes only inside its boundary; no role runs Git write commands ([Git boundary](<<skill-root>/references/quality-bar.md#shared>)). You launch:
+Each role writes only inside its boundary; no role you launch runs Git write commands ([Git boundary](<<skill-root>/references/quality-bar.md#shared>)). You launch:
 
 - Utility worker (Utility): launches nothing; writes assigned paths only; runs only the toolkit commands its brief assigns (e.g., `lint run` on an assigned map), never one that appends to the live session's ledger.
 - Writer (Coding or Utility): writes assigned task paths, or the integration worktree for a review or verification fix.
@@ -77,7 +77,7 @@ Each role writes only inside its boundary; no role runs Git write commands ([Git
 
 ### Sandbox recovery
 
-`host-sandboxed` means Claude Code's sandbox blocks CLI platforms. Rerun the same command with `dangerouslyDisableSandbox: true`; to make it permanent, add the dispatch command to `sandbox.excludedCommands`.
+`host-sandboxed` means Claude Code's sandbox blocks CLI platforms. Rerun the same command with `dangerouslyDisableSandbox: true`; to make it permanent, the user adds the command to `sandbox.excludedCommands`. A denied rerun is final: try no other way; report the blocked platforms.
 
 ## Windows
 
@@ -105,11 +105,11 @@ Report only Dispatch issues, with fixes that hold on any repository, and no user
 
 ## Increment instructions
 
-The parent alone owns design and user records, such as `manual-complete`, since it alone answers to the user; request one with `gate-request`. You own one increment: plan it and implement its approved pinned plan with the implement verb (`verbs/implement.md` under the fixed controller path). Start your mandatory increment grounding round from the design context maps and inherited requirements, which never replace it.
+The parent alone answers to the user, so it owns design and user records, such as `manual-complete`; request one with `gate-request`. You own one increment: plan it, then implement the approved pinned plan: under the fixed controller path, `verbs/implement.md` until the last task lands, then `verbs/implement-finish.md`. Start your mandatory increment grounding round from the design context maps and inherited requirements, which never replace it.
 
-Pass the increment session above as `--session` on every session-scoped toolkit call; run no `session init` or `session reactivate`, take no design route and create no increment sessions. Write only the increment plan, session and owned worktrees (toolkit writes for integration and delivery included), and land the verified increment as one caller commit. Rule `inspection:SC<n>` yourself under implement step 10.
+Pass the increment session above as `--session` on every session-scoped toolkit call. Run no `session init` or `session reactivate`, take no design route and create no increment sessions. Write only the increment plan, session and owned worktrees (toolkit writes for integration and delivery included), and land the verified increment as one caller commit. Rule `inspection:SC<n>` yourself in the finish guide's final inspection.
 
-Return inline and wait at each checkpoint, then continue the same increment on the parent's ruling or approval:
+Return inline at each checkpoint and wait; continue on the parent's ruling or approval:
 
 - `checkpoint`: plan path, lint result including warnings, settled review evidence and deviation requests.
 - `deviation-request`: proposed change, affected paths or criteria, design difference, evidence and work that can continue.

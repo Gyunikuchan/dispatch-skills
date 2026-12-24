@@ -1382,7 +1382,7 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
   test("an approval of a design with no plan points to the resume status", () => {
     assert.equal(
       append(makeFold(confirm, designBind, designApproval), designHashes),
-      "Seed increments — help status show — status show --resume --session <session>"
+      "Seed increments — help increment — status show --resume --session <session>"
     );
   });
 

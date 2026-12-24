@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-13
-- **Updated**: 2026-12-24
+- **Updated**: 2026-12-25
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0024 (verification re-check, pre-delivery gates, evidence-backed proof)
 
@@ -21,7 +21,7 @@ Rejected: compatibility aliases for `verify run`, `Verify:` and `Evidence: verif
 
 ### Stage order and rationale
 
-The [implement procedure](../../skills/dispatch/references/verbs/implement.md#procedure) owns the full order, from writers through delivery, report, and cleanup. The decisions below fix its shape.
+The implement procedure owns the full order: its [build part](../../skills/dispatch/references/verbs/implement.md#procedure) runs from writers to landing, and its [finish part](../../skills/dispatch/references/verbs/implement-finish.md#procedure) through delivery, report, and cleanup. The decisions below fix its shape.
 
 1. **Two full runs, affected tests between:** the guide lands every task with `worktree land --no-check` and runs a landed task's affected tests before a dependent task starts, because that writer builds on the landed tree. One full `check run` of the plan's commands on the integrated tree surfaces cross-task regressions before runtime proof. Accepted fixes then run only the affected tests, and one more full run after review signs off proves the final tree when HEAD moved. It saves about 10 minutes per run and still proves the delivered code in full; a break outside the affected tests appears later. Rejected: a full run after each change (earliest detection, about 10 minutes more per run).
 2. **Checks, then both read-only stages:** Checks run first, so failing checks or a failing repository baseline prevent outcome `proved` until fixed and waste no runtime proof. The orchestrator repairs `inspect` misses before that run, so the verifier brief credits it, then starts the verifier lead and code review 1 together. Neither the orchestrator nor a writer edits the integration checkout until both settle. Why: both stages judge one tree, and review 1 no longer waits for the verifier. Rejected: serial stages (the two slowest read-only stages add up).
@@ -33,14 +33,17 @@ The [implement procedure](../../skills/dispatch/references/verbs/implement.md#pr
 ### Re-check and pre-delivery gates
 
 - **Explicit opening:** The orchestrator appends `integrate` `verification-recheck` before it continues the retained verifier lead for a targeted re-check. The record needs no report, claims or claim row.
-- **Two ways to close** ([`integrate`](../../skills/dispatch/references/toolkit.md#integrate)): a later verification record that is not `no-op`, at the expected head, with no open issue, that `covers` every unaddressed fix; or an `unaffected` ruling for every fix that was unaddressed at the opening, with no commit after it.
+- **One home for the rules:** [`help verification re-check`](../../skills/dispatch/references/toolkit.md#verification-re-check) alone holds the records and closing rules, and the [finish guide](../../skills/dispatch/references/verbs/implement-finish.md) holds when to re-check, the order and the reasons, so the two cannot disagree.
+- **Two ways to close:** a later verification record that is not `no-op`, at the expected head, with no open issue, that `covers` every unaddressed fix; or an `unaffected` ruling for every fix that was unaddressed at the opening, with no commit after it.
 - **No vacuous close:** An empty set of unaddressed fixes never closes a re-check through rulings. Rejected: closing a re-check through a `no-op` record (ambiguous, and vacuous with no unaddressed fix).
 - **Gates before the caller branch:** [`worktree deliver`](../../skills/dispatch/references/toolkit.md#worktree-deliver) refuses `verification-required` and `focus-required` before it writes the caller branch, so no refusal arrives after the caller commit exists. `verification-required` covers an open re-check, a verification record with an open item and an unaddressed late fix on a required path. `focus-required` covers a `med` or `high` risk plan without its `focus` record.
-- **Required path:** a non-doc file, a test, test-support or `Test paths:` path, a file of a task that owns a `check` criterion, or a path that no plan task declares. Only declared docs that no check pins are exempt, though the [guide](../../skills/dispatch/references/verbs/implement.md) still closes them.
+- **Required path:** a non-doc file, a test, test-support or `Test paths:` path, a file of a task that owns a `check` criterion, or a path that no plan task declares. Only declared docs that no check pins are exempt, though the [finish guide](../../skills/dispatch/references/verbs/implement-finish.md) still closes them.
 
 ### Standalone `verify` gating and proof standards
 
 Standalone `verify` runs `check run` first only when `status show` reports both a bound plan and a session integration. Otherwise the verifier lead discovers the repository's own test command from host rule files and repository conventions, runs it once, and reports it as a baseline row (a failure is an issue; finding none is a limit), keeping the stage stack-neutral without requiring a named host section or tool.
+
+A [`verify`](../../skills/dispatch/references/verbs/verify.md) of a revision other than HEAD runs report-only in a temporary detached worktree under the session's `.state/`, which the orchestrator adds and then removes. It is the one exception to the [Git boundary](../../skills/dispatch/references/templates/quality-bar.md#shared), because it changes no branch, index or caller file.
 
 The verifier lead brief holds principles for choosing proof, verify types as examples and short proof standards, with no external URL, tool or host-layout assumption. The lead grades each claim `observed`, `tested`, `inspected`, `not proved` or `failed` in a claims file; the toolkit derives the recorded outcome from the grades. `proved` means every claim is `observed`, a `tested` row backed by a written `evidence` file (`source` alone cannot grade `tested`) or a sourced `inspected` row that names no REQ, and every REQ in scope has a row; any other grade, or a REQ with no row, gives `partial`, and `no-op` stays for a stage that launches no lead. A `tested` row needs its evidence file because the grade claims a run, and a source citation shows only code.
 

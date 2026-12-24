@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import {
-  pointerErrors,
-  requiredLinks,
-  stepReads,
-} from "../../scripts/doc-links.ts";
+import { pointerErrors, requiredLinks } from "../../scripts/doc-links.ts";
 import type { Read } from "../../scripts/doc-links.ts";
 
 const GUIDE = "references/verbs/fake.md";
@@ -25,16 +21,6 @@ const reader = (guide: string): Read => {
 };
 
 const errorsOf = (guide: string) => pointerErrors(GUIDE, reader(guide));
-
-const stepTable = (...cells: string[]) =>
-  [
-    "## Step reads",
-    "",
-    "| Step | Reads |",
-    "| --- | --- |",
-    ...cells.map((cell) => `| Do it | ${cell} |`),
-    "",
-  ].join("\n");
 
 test("a link that leaves the root, or names an absent file or heading, is broken; placeholders and URLs are no links", () => {
   assert.deepEqual(
@@ -64,36 +50,11 @@ test("a help pointer names a toolkit heading in any case, and a placeholder name
   ]);
 });
 
-test("a step read cell holds one link outside toolkit.md or one known help pointer", () => {
-  const good = ["[fix](../rules.md#fix-steps)", "`help Check Run`"];
-
-  const bad = [
-    "`help <action>`",
-    "`help check run` and `help check run`",
-    "[fix](../rules.md) or `help check run`",
-    "[check run](../toolkit.md#check-run)",
-    "check run",
-  ];
-
-  assert.deepEqual(errorsOf(stepTable(...good)), []);
-
-  assert.deepEqual(
-    stepReads(GUIDE, reader(stepTable(...good))).map(({ target }) => target),
-    ["references/rules.md#fix-steps", "references/toolkit.md#check-run"]
-  );
-
-  for (const cell of bad) {
-    assert.deepEqual(errorsOf(stepTable(cell)), [
-      `${GUIDE}: invalid step read ${cell}`,
-    ]);
-  }
-});
-
 const required = (text: string, conditions?: Record<string, string>) => [
   ...requiredLinks("a.md", text, conditions),
 ];
 
-test("a link is required unless its step row, sentence, clause or declared phrase states a condition", () => {
+test("a link is required unless its sentence, clause or declared phrase states a condition", () => {
   assert.deepEqual(
     required(
       "Read [one](one.md); read [two](two.md) only when needed. For a design, read [three](three.md)."
@@ -105,14 +66,6 @@ test("a link is required unless its step row, sentence, clause or declared phras
   assert.deepEqual(required("If absent, read [one](one.md).\n[one](one.md)"), [
     "one.md",
   ]);
-
-  // A step row decides over the prose around the table.
-  assert.deepEqual(
-    required(
-      `[one](one.md) and, when needed, [two](two.md).\n\n## Step reads\n\n| Step | Reads |\n| --- | --- |\n| Setup, only when new | [one](one.md) |\n| Review | [two](two.md) |\n`
-    ),
-    ["two.md"]
-  );
 
   const phrase = "A [chart](one.md) sorts risks.";
   assert.deepEqual(required(phrase), ["one.md"]);

@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -40,6 +41,15 @@ export const PLAN = planOf([
     files: ["[MODIFY] src/other.ts"],
   },
 ]);
+
+// Comparisons that are not about the guide drop it.
+export const withoutGuide = (value: unknown) => {
+  assert.ok(jsonObject(value));
+
+  const { guide: _guide, ...rest } = value;
+
+  return rest;
+};
 
 // A session of PLAN whose integration and writer checkouts live in the Git model; each helper appends the records that the toolkit writes between two resumes.
 export const resumeSession = async (
@@ -94,6 +104,12 @@ export const resumeSession = async (
 
   const plan = () => loadPlan(rows(), readManifest(f.session));
 
+  const shown = async () => {
+    const { value } = await expectCall(f, 0, ["status", "show", "--resume"]);
+
+    return { value: narrow(value, jsonObject) };
+  };
+
   const state = {
     f,
     git,
@@ -144,9 +160,14 @@ export const resumeSession = async (
       });
     },
     resume: async () => {
-      const { value } = await expectCall(f, 0, ["status", "show", "--resume"]);
+      const { value } = await shown();
 
-      return narrow(value, jsonObject);
+      return withoutGuide(value);
+    },
+    guide: async () => {
+      const { value } = await shown();
+
+      return value["guide"];
     },
   };
 

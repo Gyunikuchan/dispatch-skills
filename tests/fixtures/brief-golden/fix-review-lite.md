@@ -29,7 +29,7 @@ List any unread remainder as open items.
 
 ## Evidence
 
-- Evidence: false claims mislead: limit external-format claims to inspected samples; name limits. Absence needs direct evidence covering blind spots (ignored paths, dynamic dispatch), else `unverified`; unsettled claims are `not proved`.
+- Evidence: false claims mislead: limit external-format claims to inspected samples; name limits. Absence needs direct evidence covering blind spots (ignored paths, dynamic dispatch), else it is `not proved`, like any unsettled claim.
 
 ## Questions
 

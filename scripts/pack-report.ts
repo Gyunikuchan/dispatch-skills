@@ -31,10 +31,10 @@ export interface PackRow {
   limit?: number | undefined;
 }
 
-/** Every actor pack: `--report` renders each row for the Claude host on win32 with diagnostics off and fails above a limit. A limit sits about 2% above the size when set, so a small fix passes and growth fails. Cut or merge first; after a large cut, lower the limit. The host brief has none here, because `structural-targets.test.ts` limits its largest render over every host. */
+/** Every actor pack: `--report` renders each row for the Claude host on win32 with diagnostics off and fails above a limit. A limit sits 1 to 2% above the size when set, so a small fix passes and growth fails. Cut or merge first; after a large cut, lower the limit. The host brief has none here, because `structural-targets.test.ts` limits its largest render over every host. */
 export const PACK_CEILINGS: readonly Pack[] = [
   { label: "host brief", render: "host" },
-  { label: "writer brief", limit: 9150, render: "writer" },
+  { label: "writer brief", limit: 9140, render: "writer" },
   {
     label: "increment orchestrator brief",
     limit: 6500,
@@ -42,10 +42,10 @@ export const PACK_CEILINGS: readonly Pack[] = [
   },
   {
     label: "explorer brief (pre-spec map)",
-    limit: 8300,
+    limit: 8120,
     render: "explorer-pre-spec",
   },
-  { label: "explorer brief (scope map)", limit: 9150, render: "explorer-map" },
+  { label: "explorer brief (scope map)", limit: 8940, render: "explorer-map" },
   {
     label: "explorer brief (research)",
     limit: 3300,
@@ -57,7 +57,7 @@ export const PACK_CEILINGS: readonly Pack[] = [
     render: "explorer-research-solo",
   },
   { label: "verifier brief", limit: 9100, render: "verifier" },
-  { label: "fix-review-lite brief", limit: 3800, render: "fix-review-lite" },
+  { label: "fix-review-lite brief", limit: 3750, render: "fix-review-lite" },
   { label: "review prompt (code)", limit: 14_000, render: "review-code" },
   { label: "review prompt (plan)", limit: 13_500, render: "review-plan" },
   {

@@ -23,16 +23,21 @@ test("the declared SKILL.md reads and link conditions each match the text that t
   const skillLinks = new Set(linkTargets("SKILL.md", readFile("SKILL.md")));
 
   for (const verb of VERBS) {
-    const { skill, conditions = {} } = VERB_READS[verb];
-    const guide = `references/verbs/${verb}.md`;
-    const text = readFile(guide);
+    const { guides, skill, conditions = {} } = VERB_READS[verb];
+
+    const linked = (phrases?: Record<string, string>) =>
+      new Set(
+        guides.flatMap((guide) => [
+          ...requiredLinks(guide, readFile(guide), phrases),
+        ])
+      );
 
     for (const target of skill) {
       assert.ok(skillLinks.has(target), `${verb}: SKILL.md links ${target}`);
     }
 
-    const stated = requiredLinks(guide, text, conditions);
-    const unstated = requiredLinks(guide, text);
+    const stated = linked(conditions);
+    const unstated = linked();
 
     for (const target of Object.keys(conditions)) {
       assert.ok(
@@ -83,7 +88,10 @@ test("measure counts each read once and follows the lifecycle links", () => {
     6000 +
     lifecycle.length;
 
-  const reads = { skill: ["references/mandated.md#one"] };
+  const reads = {
+    guides: ["references/verbs/plan.md"],
+    skill: ["references/mandated.md#one"],
+  };
 
   assert.equal(measure(read, "plan", reads), total);
 
@@ -97,6 +105,26 @@ test("measure counts each read once and follows the lifecycle links", () => {
   assert.throws(
     () => measure(read, "plan", reads),
     /no file or section references\/quality-bar\.md#plan/u
+  );
+});
+
+test("measure unions the reads of two guides and counts a shared link once", () => {
+  const files = new Map([
+    ["SKILL.md", "S"],
+    ["references/verbs/a.md", "[shared](../shared.md) [next](b.md)"],
+    ["references/verbs/b.md", "[shared](../shared.md) [own](../own.md)"],
+    ["references/shared.md", "x".repeat(100)],
+    ["references/own.md", "y".repeat(1000)],
+  ]);
+
+  const read = (file: string) =>
+    files.get(file) ?? assert.fail(`unexpected read ${file}`);
+
+  const guides = ["references/verbs/a.md", "references/verbs/b.md"];
+
+  assert.equal(
+    measure(read, "implement", { guides, skill: [] }),
+    [...files.values()].join("").length
   );
 });
 

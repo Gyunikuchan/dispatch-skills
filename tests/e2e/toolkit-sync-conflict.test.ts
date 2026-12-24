@@ -54,6 +54,7 @@ describe("sync conflict in integration", { concurrency: true }, () => {
         next: "inspect",
         reason: "sync-conflict",
         action: "worktree deliver",
+        guide: "references/verbs/implement-finish.md",
       });
 
       const integrated = await r.run(["worktree", "land", "T1"], undefined, {

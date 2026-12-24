@@ -53,7 +53,7 @@ _Architectural decisions only; intent-level and user decisions live in the gover
 
 ## Risks, Security & Operations
 
-_Failure modes, security, observability, migration, rollout, rollback._
+_Failure modes, security, observability, migration, rollout, rollback; when material, reversibility, affected consumers and effects that persist._
 
 ## Increment Dependency Graph
 
@@ -92,12 +92,12 @@ _No reviews conducted yet._
 
 ## Field notes
 
-- Layout and orientation: follow the [authoring rules](../quality-bar.md#spec) and [visual-aid guide](../artifact-readability.md); show existing structure and proposed boundaries.
-- Risks and rollback: when material, explain reversibility, affected consumers and effects that persist.
+- Parent: the `sha256:` value is the `hash` that `lint run` returns for the spec.
+- Orientation: show existing structure and proposed boundaries, under the [visual-aid guide](../artifact-readability.md).
 - Box: exact labels in order; `Increments` equals the graph row count; never live status.
 - Increment Dependency Graph: row order sets scheduling; write `Paths` as concise module or area prefixes (`src/billing/`), not file lists.
 - Increment Details: one high-level H3 per graph ID. The visible behaviour bullets are the single home for the increment's outcome and behaviour; the `increment-behaviour` warning reports missing bullets and bullets with only a file count or placeholder. Keep contract fields in the `Increment contract` block. Reviewers of the increment plan see `Affected contracts` and `Rollback boundary` as written, so name each contract in backticks and let the plan summarize it. `Rollback boundary` may be `none`, and an omitted relation reads as `none`. Two increments run in parallel only when each lists the other in `Parallel with` (or holds `all`) and neither lists the other in `Conflicts with`.
 - Grounding leads: phrase tentative hints as questions or leads; omit unverified `path:line` citations.
 - Alternatives & Decisions: a missing AD trade-offs fold, or contract fields outside their fold, is `unfolded-section`.
 - Review Findings & Resolutions: machine-managed under [review rules](../review-rules.md), excluded from governed content; one summary line and fold per round, open while a finding awaits a ruling.
-- Judge design quality against the [quality bar](../quality-bar.md#design). A present section out of the template order is a `section-order` warning. Group each component under its own heading in Architecture & Boundaries, with outcome, interface and ownership beneath. State shared constraints once; keep exceptions beside affected contracts.
+- A present section out of the template order is a `section-order` warning. Group each component under its own heading in Architecture & Boundaries, with outcome, interface and ownership beneath. State shared constraints once; keep exceptions beside affected contracts.

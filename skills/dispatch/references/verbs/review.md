@@ -1,18 +1,12 @@
 # Review
 
-Resolve and read the [governing spec](../spec-stage.md#readers-and-document-layers). Use `review run` with kinds `plan`, `design` or `code`; artifact extensions infer plan or design; an explicit kind wins. Standalone review needs no bound plan. A plan or design review refuses until the user confirmed the current spec; a standalone code review adds no approval gate.
+Resolve and read the [governing spec](../spec-stage.md#readers-and-document-layers). Use `review run` with kinds `plan`, `design` or `code`; artifact extensions infer plan or design; an explicit kind wins. Standalone review needs no bound plan.
+
+Each kind applies [shared](../quality-bar.md#shared) at adjudication, plus:
+
+- For a plan or design, [spec](../quality-bar.md#spec) with [plan](../quality-bar.md#plan) or [design](../quality-bar.md#design): the review refuses until the user confirmed the current spec, and fixes are recorded with `lint run --edit` (`help edit`).
+- Code: [code](../quality-bar.md#code) and [testing](../quality-bar.md#testing), with no added approval gate; rerun verification after code changes.
 
 Code targets are `integration`, a bound-plan task ID, `worktree`, `<a>..<b>` or `<rev>`; `help review run` gives their resolution order. `integration` reviews the accumulated candidate and a task ID its finished launch; `<a>..<b>` resolves exact commits and `<rev>` compares merge-base with HEAD. Session state is excluded.
 
-At adjudication apply [shared](../quality-bar.md#shared) and: for plan, [spec](../quality-bar.md#spec) and [plan](../quality-bar.md#plan); for design, [spec](../quality-bar.md#spec) and [design](../quality-bar.md#design); for code, [code](../quality-bar.md#code) and [testing](../quality-bar.md#testing). Adjudicate under [review rules](../review-rules.md) from the full findings at the result path (`help ruling`), and apply accepted bounded fixes under the [fix procedure](../review-rules.md#fix). Record plan and design fixes with `lint run --edit` (`help edit`). Rerun review for continuation or native replies, and verification after code changes. No findings is no proof of success.
-
-## Step reads
-
-| Step | Reads |
-| --- | --- |
-| Spec and target | [governing spec](../spec-stage.md#readers-and-document-layers) |
-| Run review | `help review run` |
-| Adjudicate | [review rules](../review-rules.md) |
-| Slot failure only | [failed-slot coverage](../review-coverage.md#failed-slot-coverage) |
-| Repository change only | [repository changes](../review-coverage.md#repository-changes-from-native-voices) |
-| Fixes and reruns | [fix steps](../review-rules.md#fix) |
+Adjudicate under [review rules](../review-rules.md) from the full findings at the result path (`help ruling`), and apply accepted bounded fixes under its [fix procedure](../review-rules.md#fix). `worktree commit` reaches only the integration checkout, so leave fixes to a `worktree` target uncommitted unless the user asks for a commit. Rerun review for continuation or native replies. No findings is no proof of success.

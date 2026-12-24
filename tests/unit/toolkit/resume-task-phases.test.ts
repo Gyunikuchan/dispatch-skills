@@ -175,12 +175,14 @@ test("resume offers the next task until every task has landed, then asks for che
       view("continue", "task-ready", "worktree create T2"),
       "T2 starts without a check of T1"
     );
+    assert.equal(await s.guide(), "references/verbs/implement.md");
 
     await s.launch("T2");
     await s.integrate("T2", await s.finish("T2"));
 
     const check = view("continue", "checks-pending", "check run");
     assert.deepEqual(await s.resume(), check);
+    assert.equal(await s.guide(), "references/verbs/implement-finish.md");
 
     const head = await s.tree(s.integration);
     await s.evidence(head, 1);

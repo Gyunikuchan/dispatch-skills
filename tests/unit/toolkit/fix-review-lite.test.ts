@@ -3974,7 +3974,7 @@ test("a gate refusal after the note append carries step review and the note seq,
     assert.equal(one.exit, 4, JSON.stringify(one.output));
     assert.equal(one.output.reason, "level-unapproved");
     assert.equal(one.output.step, "review");
-    assert.equal(one.output.help, "review run");
+    assert.equal(one.output.help, "review run recovery");
 
     const [row] = notesUnder(f.session, KEY);
 

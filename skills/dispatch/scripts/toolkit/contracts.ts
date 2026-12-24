@@ -80,6 +80,8 @@ export interface ActionContract {
   readonly okReason?: string;
   /** The step whose refusal points `help` at this action; `<step>:<reason>` takes one reason only. */
   readonly step?: string;
+  /** The help heading of a refusal reason whose recovery text stands outside the action's own section. */
+  readonly refusalHelp?: Readonly<Record<string, string>>;
   /** The boolean flag under which the observation's resume reference joins the result. */
   readonly resumeRef?: string;
   readonly observedKind?: (
@@ -128,8 +130,12 @@ const callTableIntro = (): readonly string[] => [
     "or"
   )}: whole up to ${STRUCTURED_SUMMARY_MAX_BYTES} B, else \`{"truncated":true,"bytes":<n>}\` (read \`path\` for the value); \`path\` is session JSON or null on usage/write failure. Items: counts, \`first <k>:\` (<=5), \`+<n> more in result\`. Exit: 0 returned, 1 invalid input/usage, 2 fault, 3 lock held, 4 gate or \`native-pending\`.`,
   "`node <skills-dir>/dispatch/scripts/dispatch.ts help <heading words...>` prints raw text (exit 0, no session); an unknown or empty heading returns `usage` with valid headings, unreadable help `fault` (2). Refusals may include `help` (next heading), except `native-pending`.",
-  "`\\|` separates alternatives; `?` marks optional record fields. `<...|->` reads a UTF-8 file or stdin (`-`, BOM ignored); prefer `-` or a file above 4,096 B. `ledger append <record.json|-> --session <session>` reads an object or array. `help <kind>` lists fields. Phased records list only the phases an agent appends with `ledger append`; `help writer`, `help integrate` and `help increment` list every phase.",
+  "`\\|` separates alternatives; `?` marks optional record fields. `<...|->` reads a UTF-8 file or stdin (`-`, BOM ignored); prefer `-` or a file above 4,096 B. `ledger append <record.json|-> --session <session>` reads an object or array. `help <kind>` lists fields. Phased records list only the phases an agent appends with `ledger append`; `help writer`, `help increment` and, for `integrate`, `help integrate` with `help ledger query` list every phase.",
 ];
+
+/** Each reason maps to `heading`. */
+const helpAt = (heading: string, reasons: readonly string[]) =>
+  Object.fromEntries(reasons.map((reason) => [reason, heading]));
 
 export const ACTION_CONTRACTS = {
   "delegate run": {
@@ -145,6 +151,21 @@ export const ACTION_CONTRACTS = {
     handler: reviewRun,
     okReason: "complete",
     step: "review",
+    refusalHelp: helpAt("review run recovery", [
+      "invalid-input",
+      "lint-errors",
+      "missing-confirmation",
+      "level-unapproved",
+      "nothing-to-review",
+      "host-sandboxed",
+      "target-moved",
+      "escalation-open",
+      "round-cap",
+      "review-ceiling",
+      "coverage-decision",
+      "coverage-required",
+      "review-failed",
+    ]),
     hint: reviewRunHint,
     positionals: {
       min: 1,
@@ -210,6 +231,27 @@ export const ACTION_CONTRACTS = {
       "worktree deliver --session <session> (--commit <message-file|-> | --message <text>)",
     handler: deliver,
     hint: worktreeDeliverHint,
+    refusalHelp: {
+      "verification-required": "verification re-check",
+      "focus-required": "focus",
+      "sync-review-required": "brief fix-review-lite",
+      "fix-review-lite-required": "brief fix-review-lite",
+      ...helpAt("worktree deliver recovery", [
+        "caller-moved",
+        "caller-dirty",
+        "unsupported-sparse",
+        "unsupported-entry",
+        "recovery-blocked",
+        "integration-pending",
+        "no-integration",
+        "staged-changes",
+        "delivered-content-changed",
+        "commit-failed",
+        "commit-differs",
+        "sync-conflict",
+        "lock-held",
+      ]),
+    },
   },
   "worktree close": {
     arguments: "worktree close --session <session> --reason <reason>",
@@ -650,7 +692,7 @@ export const renderCallTable = () => {
 
   for (const schema of recordSchemas()) {
     if (schema.phased) {
-      // Only the phases an agent appends with `ledger append`; `help writer`, `help integrate` and `help increment` list all.
+      // Only the phases an agent appends with `ledger append`; `help writer`, `help increment`, and `help integrate` with `help ledger query` list all.
       for (const phase of schema.phases.filter(
         ({ author }) => author === "agent"
       )) {

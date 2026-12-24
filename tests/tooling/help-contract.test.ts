@@ -4,10 +4,12 @@ import path from "node:path";
 import { test } from "node:test";
 
 import {
+  ACTION_CONTRACTS,
   SESSION_CONTRACTS,
   stripGeneratedMarkers,
   TOOL_ACTIONS,
 } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
+import type { ActionContract } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { DELIVERY_REASONS } from "../../skills/dispatch/scripts/toolkit/domain/delivery-reasons.ts";
 import {
   CONCERN_SUBJECT,
@@ -93,7 +95,17 @@ const namesIn = (markdown: string) =>
     )
     .filter((name) => /^[a-z]/u.test(name) && /[A-Z-]/u.test(name));
 
-test("help has one section for the call table and each action, record kind and session command", () => {
+const contracts: Readonly<Record<string, ActionContract>> = ACTION_CONTRACTS;
+
+const refusalHelpOf = (action: string) => contracts[action]?.refusalHelp ?? {};
+
+/** The reasons that a recovery section names and that the action's own section resolves, so they take no entry. */
+const RESOLVED_BY_ACTION = [
+  ["review run", ["native-pending"]],
+  ["worktree deliver", ["checks-required", "integration-dirty"]],
+] as const;
+
+test("help has one section for the call table, each action, record kind and session command, and each recovery heading", () => {
   const headings = [...toolkitText().matchAll(/^### (?<heading>.+)$/gmu)].map(
     ({ groups }) => groups?.["heading"]?.trim() ?? ""
   );
@@ -101,10 +113,15 @@ test("help has one section for the call table and each action, record kind and s
   assert.deepEqual(
     headings.toSorted(),
     [
-      "call table",
-      ...TOOL_ACTIONS,
-      ...KINDS,
-      ...Object.keys(SESSION_CONTRACTS).map((action) => `session ${action}`),
+      ...new Set([
+        "call table",
+        ...TOOL_ACTIONS,
+        ...KINDS,
+        ...Object.keys(SESSION_CONTRACTS).map((action) => `session ${action}`),
+        ...TOOL_ACTIONS.flatMap((action) =>
+          Object.values(refusalHelpOf(action))
+        ),
+      ]),
     ].toSorted()
   );
 });
@@ -122,6 +139,7 @@ test("the toolkit reference names every refusal code that a script raises, and t
 
   const reference = toolkitText();
   const help = sectionOf("worktree deliver");
+  const entries = refusalHelpOf("worktree deliver");
 
   assert.deepEqual(
     [
@@ -129,10 +147,43 @@ test("the toolkit reference names every refusal code that a script raises, and t
       ...[
         ...delivery.map(({ code }) => code),
         ...Object.keys(DELIVERY_REASONS),
-      ].filter((code) => !namesCode(help, code)),
+      ].filter((code) => {
+        const heading = entries[code];
+
+        return !namesCode(
+          heading === undefined ? help : sectionOf(heading),
+          code
+        );
+      }),
     ],
     []
   );
+});
+
+test("each refusal reason that a recovery section names leads there or is resolved by the action's own section", () => {
+  const codes = new Set([
+    ...[...SOURCES.values()].flatMap(raisedCodes),
+    ...Object.keys(DELIVERY_REASONS),
+    "native-pending",
+  ]);
+
+  const unrouted = RESOLVED_BY_ACTION.flatMap(
+    ([action, resolved]: readonly [string, readonly string[]]) => {
+      const heading = `${action} recovery`;
+      const text = sectionOf(heading);
+      const entries = refusalHelpOf(action);
+
+      return [...codes].flatMap((code) =>
+        namesCode(text, code) &&
+        entries[code] !== heading &&
+        !resolved.includes(code)
+          ? [`${heading}: ${code}`]
+          : []
+      );
+    }
+  );
+
+  assert.deepEqual(unrouted, []);
 });
 
 test("every flag, field and code that the toolkit and diagnostics references name exists in a shipped script", () => {
@@ -175,7 +226,7 @@ test("help states each subject and key form that the scripts parse, and each rul
         ...RULINGS,
       ],
       escalation: [COVERAGE_ID.grammar],
-      "worktree deliver": [SYNC_REVIEW_KEY.grammar],
+      "brief fix-review-lite": [SYNC_REVIEW_KEY.grammar],
     }),
     []
   );
@@ -202,10 +253,8 @@ test("help states the rules and forms that a caller must follow and that no scri
       // NOTE: parity: how a caller runs a long call and resumes a stopped one.
       "delegate run": ["as a background command"],
       "review run": ["as a background command", "at least 90 minutes"],
-      "worktree deliver": [
-        "rerun it until it returns",
-        "git restore --source=<ref> -- <path>",
-      ],
+      "worktree deliver": ["rerun it until it returns"],
+      "worktree deliver recovery": ["git restore --source=<ref> -- <path>"],
     }),
     []
   );

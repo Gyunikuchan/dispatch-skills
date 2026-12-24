@@ -28,6 +28,11 @@ import {
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  RESUME_GUIDES,
+  RESUME_ROUTES,
+  resumeGuide,
+} from "../../../skills/dispatch/scripts/toolkit/status.ts";
 import { appendOne } from "../../helpers/append-one.ts";
 import { cleanSpec, planOf, withHeader } from "../../helpers/artifacts.ts";
 import {
@@ -76,6 +81,7 @@ import {
   REJECTED_REVIEW,
   rejectMust,
 } from "./helpers/rejection.ts";
+import { withoutGuide } from "./helpers/resume-session.ts";
 import {
   leaseNames,
   patchManifest,
@@ -674,6 +680,7 @@ test("compact status reports plan-pending before binding, including an empty led
         next: "continue",
         reason: "plan-pending",
         action: "plan",
+        guide: "references/verbs/implement.md",
       }
     );
 
@@ -700,6 +707,7 @@ test("compact status reports plan-pending before binding, including an empty led
         next: "continue",
         reason: "plan-pending",
         action: "plan",
+        guide: "references/verbs/implement.md",
       }
     );
 
@@ -846,8 +854,7 @@ const activeRound = async (
 
     return {
       bytes: bytes.length,
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      value: JSON.parse(bytes.toString("utf-8")),
+      value: withoutGuide(JSON.parse(bytes.toString("utf-8"))),
     };
   };
 
@@ -1016,7 +1023,7 @@ test("compact status points to the active round as history grows and rejects unr
     const statusResult4 = await resume();
 
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(statusResult4.value.reason, "native-pending");
+    assert.equal(statusResult4.value["reason"], "native-pending");
     putState(nativePath, {
       ...pending,
       replyPath: path.join(f.root, "outside.md"),
@@ -1136,7 +1143,7 @@ test("compact status rejects a slots or round directory that links outside its r
   }
 });
 
-const resumeCompact = async (f: ReturnType<typeof sessionFixture>) => {
+const resumeShown = async (f: ReturnType<typeof sessionFixture>) => {
   const { output, value } = await expectCall(f, 0, [
     "status",
     "show",
@@ -1150,6 +1157,9 @@ const resumeCompact = async (f: ReturnType<typeof sessionFixture>) => {
 
   return narrow(value, jsonObject);
 };
+
+const resumeCompact = async (f: ReturnType<typeof sessionFixture>) =>
+  withoutGuide(await resumeShown(f));
 
 const setupLowOpened = async (f: ReturnType<typeof sessionFixture>) => {
   f.artifact("mission.spec.md", "mission");
@@ -2263,11 +2273,12 @@ test("compact status reports state-unreadable when a saved review round has a mi
       findings: [],
     });
 
-    assert.deepEqual(await resumeCompact(f), {
+    assert.deepEqual(await resumeShown(f), {
       next: "review",
       reason: "review-required",
       action: "review run",
       round: ".state/reviews/code-integration/round-1/round.json",
+      guide: "references/verbs/implement-finish.md",
     });
 
     fs.writeFileSync(planFile, "# Broken\n");
@@ -5514,7 +5525,10 @@ test("an accepted MUST plan batch that round 2 re-reviews routes review-required
     await seedLiteRound(f, "plan-work.plan", "work.plan.md", {
       severity: "MUST",
     });
-    assert.deepEqual(await resumeCompact(f), REVIEW_ROUTE);
+    assert.deepEqual(await resumeShown(f), {
+      ...REVIEW_ROUTE,
+      guide: "references/verbs/implement.md",
+    });
 
     // The round never owed a lite review, so the status report names none.
 
@@ -5585,5 +5599,106 @@ test("a recorded design lite round gives way to the design approval", async () =
     );
   } finally {
     d.f.cleanup();
+  }
+});
+
+test("each resume reason names the guide that holds its step, and a blocker names none", async () => {
+  const { design, build, finish } = RESUME_GUIDES;
+
+  const inBuildRun = {
+    "plan-pending": build,
+    "spec-confirm-pending": build,
+    "approval-pending": build,
+    "baseline-pending": build,
+    "integration-conflict": build,
+    "integration-abandoned": build,
+    "candidate-ready": build,
+    "worktree-missing": build,
+    "writer-open": build,
+    "task-ready": build,
+    "checks-pending": finish,
+    "inspection-pending": finish,
+    "manual-complete-pending": finish,
+    "focus-required": finish,
+    "verification-pending": finish,
+    "review-pending": finish,
+    "sync-conflict": finish,
+    "sync-review-pending": finish,
+    "delivery-pending": finish,
+    delivered: finish,
+    complete: finish,
+    closed: finish,
+    "native-pending": finish,
+    "findings-pending": finish,
+    "review-settled": finish,
+    "round-pending": finish,
+    "target-moved": finish,
+    "review-required": finish,
+    "fix-review-lite-pending": finish,
+    "state-unreadable": undefined,
+    "gate-blocked": undefined,
+    "delivery-blocked": undefined,
+  };
+
+  // These reasons occur in a design run only.
+  const designOnly = [
+    "design-approval-pending",
+    "increment-missing",
+    "increment-ready",
+    "increment-active",
+    "increment-blocked",
+    "final-integration-pending",
+    "design-complete",
+  ];
+
+  const reasons = Object.keys(RESUME_ROUTES).filter(
+    (name): name is keyof typeof RESUME_ROUTES =>
+      Object.hasOwn(RESUME_ROUTES, name)
+  );
+
+  assert.deepEqual(
+    [...Object.keys(inBuildRun), ...designOnly].toSorted(),
+    reasons.toSorted()
+  );
+
+  const inBuild = new Map<string, string | undefined>(
+    Object.entries(inBuildRun)
+  );
+
+  const f = sessionFixture({ memory: true });
+
+  try {
+    f.artifact("mission.spec.md", "mission");
+    f.artifact("work.design.md", "design");
+    await recordBound(f, { spec: "mission.spec.md", design: "work.design.md" });
+    const designed = foldLedger(f.session);
+    const own = {};
+
+    for (const reason of reasons) {
+      const blocker = inBuild.has(reason) && inBuild.get(reason) === undefined;
+
+      if (!designOnly.includes(reason)) {
+        assert.equal(
+          resumeGuide(reason, own, undefined, false),
+          inBuild.get(reason),
+          reason
+        );
+      }
+
+      assert.equal(
+        resumeGuide(reason, own, designed, false),
+        blocker ? undefined : design,
+        `design run: ${reason}`
+      );
+    }
+
+    // An increment of that design builds, and a plan review runs before the first task whatever its reason says.
+    assert.equal(
+      resumeGuide("plan-pending", { increment: "I01" }, designed, false),
+      build
+    );
+    assert.equal(resumeGuide("review-required", own, undefined, true), build);
+  } finally {
+    f.cleanup();
   }
 });

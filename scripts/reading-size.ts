@@ -13,8 +13,10 @@ export const VERBS = [
 
 type Verb = (typeof VERBS)[number];
 
-/** What the text of `SKILL.md` and a guide does not state about the reads of a normal run. */
+/** The guides of a verb, and what `SKILL.md` and those guides do not state about the reads of a normal run. */
 interface VerbReads {
+  /** The guide files that a normal run reads. */
+  guides: readonly string[];
   /** `SKILL.md` links that every normal run of the verb follows. */
   skill: readonly string[];
   /** Per conditional guide link, the phrase that states its condition where no pattern of `requiredLinks` reads it. */
@@ -27,6 +29,7 @@ const RUN_LEVEL = "references/spec-stage.md#run-level";
 const APPROVAL = "references/spec-stage.md#approval";
 const USER_GATE = "references/decision-frame.md#user-gate-boundaries";
 const BAR = "references/quality-bar.md";
+const SPEC_AUTHORING = "references/spec-authoring.md#resolve-and-author";
 
 // NOTE: `SKILL.md` sends a run to the grounding sections only when no covering artifact settles the request, which design and plan never have.
 const AUTHORING = [
@@ -38,35 +41,41 @@ const AUTHORING = [
 
 export const VERB_READS: Record<Verb, VerbReads> = {
   design: {
+    guides: ["references/verbs/design.md"],
     skill: AUTHORING,
     conditions: {
+      [SPEC_AUTHORING]: "No current spec",
       "references/verbs/implement.md": "increment",
-      "references/platforms.md#child-orchestrators": "brief",
       [USER_GATE]: "user gate",
     },
   },
   // A normal review has a code target; its guide scopes the other bars by kind.
   review: {
+    guides: ["references/verbs/review.md"],
     skill: [RUN_LEVEL],
-    conditions: {
-      [`${BAR}#spec`]: "for plan",
-      [`${BAR}#plan`]: "for plan",
-      [`${BAR}#design`]: "for design",
-    },
   },
   verify: {
+    guides: ["references/verbs/verify.md"],
     skill: [RUN_LEVEL],
     conditions: {
       [USER_GATE]: "approval quote",
       "references/templates/verifier-brief.md#proof-standards": "approvals",
     },
   },
-  plan: { skill: AUTHORING },
+  plan: {
+    guides: ["references/verbs/plan.md"],
+    skill: AUTHORING,
+    conditions: { [SPEC_AUTHORING]: "No current spec" },
+  },
   implement: {
+    guides: [
+      "references/verbs/implement.md",
+      "references/verbs/implement-finish.md",
+    ],
     skill: [USER_GATE, APPROVAL, RUN_LEVEL, `${BAR}#shared`],
     conditions: {
       "references/grounding.md#phases": "authors",
-      "references/templates/dispatch-rules.md#two-writers": "relaunch",
+      "references/review-coverage.md#failed-slot-coverage": "failed",
       "references/decision-frame.md#review-escalation": "coverage-decision",
       [USER_GATE]: "Discarding work",
     },
@@ -76,13 +85,13 @@ export const VERB_READS: Record<Verb, VerbReads> = {
 /** The section whose own links are reads too: a verb that runs the lifecycle takes each step that it links. */
 const LIFECYCLE = "references/spec-stage.md#artifact-lifecycle";
 
-/** The byte limit of each verb's reading, about 2% above its size when set, so a small fix passes and growth fails. Cut or merge first; after a large cut, lower the limit. */
+/** The byte limit of each verb's reading, at most about 2% above its size when set, so a small fix passes and growth fails. Cut or merge first; after a large cut, lower the limit. */
 export const READING_LIMITS: Record<Verb, number> = {
-  design: 55_600,
-  review: 33_700,
-  verify: 19_600,
-  plan: 62_200,
-  implement: 61_500,
+  design: 53_400,
+  review: 31_150,
+  verify: 13_400,
+  plan: 60_100,
+  implement: 56_900,
 };
 
 // SECTION: Measure
@@ -104,16 +113,26 @@ const bytes = (text: string) =>
 export const measure = (
   read: Read,
   verb: Verb,
-  { skill, conditions }: VerbReads = VERB_READS[verb]
+  { guides, skill, conditions }: VerbReads = VERB_READS[verb]
 ) => {
-  const guide = `references/verbs/${verb}.md`;
-  const links = requiredLinks(guide, textAt(read, guide), conditions);
+  const links = new Set(
+    guides.flatMap((guide) => [
+      ...requiredLinks(guide, textAt(read, guide), conditions),
+    ])
+  );
 
   const followed = links.has(LIFECYCLE)
     ? requiredLinks(fileOf(LIFECYCLE), textAt(read, LIFECYCLE))
     : [];
 
-  const reads = new Set(["SKILL.md", guide, ...links, ...skill, ...followed]);
+  const reads = new Set([
+    "SKILL.md",
+    ...guides,
+    ...links,
+    ...skill,
+    ...followed,
+  ]);
+
   let total = 0;
 
   for (const target of reads) {

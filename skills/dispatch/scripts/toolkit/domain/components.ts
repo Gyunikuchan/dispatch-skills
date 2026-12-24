@@ -11,7 +11,7 @@ export const COMPONENTS: ReadonlySet<string> = new Set([
   "references/pricing.json",
   ...files("references/readme", ["concepts","configuration","design","implement","plan","review","troubleshooting","verify"], ".md"),
   ...files("references/templates", ["context-map","design","dispatch-rules","explorer-brief","fix-review-lite-brief","increment-orchestrator-brief","plan","quality-bar","review-prompt-code","review-prompt-design","review-prompt-plan","review-prompt","review-severity","spec","verifier-brief","walkthrough","writer-brief"], ".md"),
-  ...files("references/verbs", ["design","implement","plan","review","verify"], ".md"),
+  ...files("references/verbs", ["design","implement-finish","implement","plan","review","verify"], ".md"),
   "scripts/dispatch.ts",
   ...files("scripts/lib", ["canonical-markdown","config-types","config","cost","escape-regexp","failure-class","fs-ext","hash","integrity","json","level","node-fs-ext","platform-registry","platform","pricing","quota-record","quota-store","session-db","session-id","session-paths","session","settle-bounded","sqlite","tool-error"], ".ts"),
   ...files("scripts/lib/usage", ["adapters","agy","bands","claude","codex","copilot","delegate","dispatch-role","index","opencode-db","opencode","read","rows"], ".ts"),

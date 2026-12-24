@@ -193,5 +193,5 @@ The renderer owns layout, ordering and folding. These notes name author inputs a
 - Task Map: each task's outcome cell fills the Outcome column of the task table; write it as observable behaviour.
 - `focus` bullets: each `{text, evidence}` appears under Review Focus, so cite evidence on every one.
 - `focus.visual`: Markdown that replaces the linked plan or design visuals. Use it when a linked visual is stale or misleading. Distinguish proposed diagrams from observed delivery, cite actual before/after evidence without inventing a baseline, and keep a one-line text summary with each diagram.
-- Verification & Runtime Proof: derived from criterion statuses, plan checks and the proof record, with no authored input; without a proof record it shows `Runtime proof: Not recorded.` The open part lists failed claims, open re-checks and unresolved concerns. Run metadata shows the proof's `report` on its own line and every other report under `Reports`. `Fixes & no-ops` lists unaddressed fixes first. Review Focus names unproved claims and unaddressed fixes.
+- `## Verification & Runtime Proof` is derived from records and takes no authored input.
 - Inspected criteria: the `inspection:SC<n>` ruling rationale shows as the orchestrator ruling; write it so a reader can judge the criterion from it.

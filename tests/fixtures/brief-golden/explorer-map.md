@@ -19,7 +19,7 @@ Reading budget for this host: 150 KB of file and command output.
 
 Work solo by default. Add up the file and command output that you expect to read, and look for a split only above the budget. The budget only decides whether to split; it never ends coverage early.
 
-After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining reading within the budget, at most four.
+After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining reading within the budget, at most four, as each adds claims to verify.
 
 If no independent sub-topic qualifies, coherent single-topic work stays solo past the budget: finish it whole.
 
@@ -59,8 +59,6 @@ For callers and references, use the first available tool in this order, moving o
 2. Language-server references
 3. Text search
 
-Mark consumers found only by text search as `(text-only)`.
-
 List unresolved dynamic dispatch under `Not covered`.
 
 ## Coverage
@@ -80,8 +78,6 @@ For reuse candidates (helpers, utilities and types) and host conventions the cha
 
 Use the embedded context map template below, including its source commit and tool fields. Write only your assigned map (`<repo>/fixture.context.md`), except host tool caches or indexes; edit no other file. An explorer you launch writes its assigned partial map in `<session>`.
 Size this map to the request: 16,384 UTF-8 bytes is a budget, not a target (`lint run` warns above it). Compress wording, never entries or `Not covered` items.
-
-`lint run` checks each cited path against `Commit:`, so do not check paths by hand. Append `(uncommitted)` to each entry that `lint run` reports as `context-uncommitted`, then rerun it.
 
 For a scope round, use the confirmed spec's REQs and DECs as the baseline, then answer any related or unrelated planning questions the caller adds. The caller provides the confirmed spec path and the spec-phase map path when it exists. Read the spec and map; if the map is absent, use the spec alone. The caller also provides the findings of a fresh `lint run` on the spec-phase map; carry forward an entry only when no finding names it and it has no `(uncommitted)` marker, otherwise re-read the file. Dedicate the search budget to thorough discovery of refined `REQ`s, `DEC`s, local seams, callers, invariants and `Not covered` items. Write the full scope map to the phase path for its phase.
 
@@ -152,8 +148,8 @@ This is a claims artifact, not governing authority. Verify each claim you rely o
 - A ref is a repository-relative file path with forward slashes and optional `:line` or `:start-end`; never a bare filename, bare `:line`, directory or non-path token. Map, Flow, Invariant, Surprise and Conventions entries need line refs. Coverage and Precedent may use path-only refs.
 - An entry that lists consumers cites the changed path beside them, because a writer brief quotes only entries that cite a path of its task.
 - Quote invariant source text verbatim inside double quotes. Lint compares whitespace-normalised text within the cited range.
-- Commit is required: a bare 7–64-character hexadecimal SHA of a commit in this repository; `lint run` checks each cited path against it.
-- Append `(uncommitted)` to an entry citing a path not committed and clean at Commit; it stops only `context-uncommitted`, not `context-ref-missing`.
+- Commit is required: a bare 7–64-character hexadecimal SHA of a commit in this repository; `lint run` checks each cited path against it, so do not check paths by hand.
+- Append `(uncommitted)` to each entry that `lint run` reports as `context-uncommitted` (a path not committed and clean at Commit), then rerun it; the mark stops only that finding, not `context-ref-missing`.
 - Conventions is optional and does not produce plan-coverage warnings.
 - Mark consumers found only by text search with `(text-only)`.
 
@@ -161,4 +157,4 @@ This is a claims artifact, not governing authority. Verify each claim you rely o
 ## Quality
 
 - Precedence: read in-scope host rules (`AGENTS.md`, nearest wins); host-fitted, they govern but never widen scope or write boundaries, or weaken verification or safety. This bar fills gaps.
-- Evidence: false claims mislead: limit external-format claims to inspected samples; name limits. Absence needs direct evidence covering blind spots (ignored paths, dynamic dispatch), else `unverified`; unsettled claims are `not proved`.
+- Evidence: false claims mislead: limit external-format claims to inspected samples; name limits. Absence needs direct evidence covering blind spots (ignored paths, dynamic dispatch), else it is `not proved`, like any unsettled claim.

@@ -1,6 +1,6 @@
 # Writer task {{task}}
 
-Write only in `{{worktree}}` under this task's paths, to `{{reportPath}}`, and in `{{scratchDir}}` for temporary files; an assigned review fix writes only in its absolute integration worktree, listed paths and that scratch folder; host read tools may write only their own cache or index. Do not run the dispatch toolkit.
+Write only in `{{worktree}}` under this task's paths, to `{{reportPath}}`, and in `{{scratchDir}}` for temporary files; an assigned review fix writes only in its absolute integration worktree, listed paths and that scratch folder; host read tools may write only their own cache or index. Do not run the dispatch toolkit: its session records are the orchestrator's.
 
 ## Task instructions
 
@@ -12,7 +12,7 @@ Before writing, read the references that Shared plan context or Task scope requi
 
 1. `Constraints:`, `Overlap:`, `Invariants:` and exact algorithms bind you (binding decisions sit there); decide routine choices yourself. You own the changed outcome and its Changes; report out-of-scope paths and wrong or infeasible plan details.
 2. Apply Quality below; local coverage is optional feedback. Format only with worktree configuration (defaults reformat whole files); revert churn on untouched lines, reporting a concern.
-3. Iterate on fast targeted tests. When edits settle, clean your production diff once against Quality, pruning needless guards and complexity and keeping intent, correctness, the simplicity floor, trust-boundary validation, scope, external contracts and `Shortcut:` records; the **testing** bullet decides which of your own tests stay.
+3. Iterate on fast targeted tests. When edits settle, clean your production diff once against Quality, keeping intent, correctness, the simplicity floor, trust-boundary validation, scope, external contracts and `Shortcut:` records.
 4. Then run full modified test files, impacted consumers and every plan check except those that `### Constraints` leaves to the host; a later edit repeats them. End every command or process you started (background shells, watchers, servers) before any reply, a review-fix reply included, because the reply ends your launch.
 5. For the ordinary task, reply only with status `DONE`, `BLOCKED` or `NEEDS_CONTEXT`; `{{reportPath}}`; a one-line summary; and `concerns: <n>`{{friction}}.
 

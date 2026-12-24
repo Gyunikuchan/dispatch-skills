@@ -42,6 +42,6 @@ test("the approval frame offers all increments in its visible part", () => {
   // NOTE: gate: the opt-in is part of what the user approves, so the fold never hides it.
   assert.match(
     frameOf("plan-or-design-approval").visible,
-    /^Approve all increments\?$/mu
+    /^Approve all increments\?(?: <[^>]+>)?$/mu
   );
 });

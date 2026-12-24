@@ -41,12 +41,12 @@ Await completion notices: polling, rereading or sleep loops only cost.
 <!-- /role: host, child-orchestrator, explorer, verifier-lead -->
 
 <!-- role: host, child-orchestrator, verifier-lead -->
-Continue a retained agent only for an immediate same-stage follow-up; it keeps its model, write boundary and reply rules.
+Continue a retained agent only for an immediate same-stage follow-up, or a verifier lead or child orchestrator across stages, since their IDs and records carry over; it keeps its model, write boundary and reply rules.
 <!-- /role: host, child-orchestrator, verifier-lead -->
 
 <!-- role: host, child-orchestrator -->
 Retain handles to run end or host drop. Follow-ups reply inline, writing only newly assigned paths (child increment, map or evidence); never overwrite `replyPath`, `reportPath` or map.
-Launch fresh on a compact brief for a later stage, late fix, new topic or review round, or if continuing fails (reconcile first): a resumed agent repays its history. Verifier leads and child orchestrators continue across stages for their IDs and records. Failed `utility` writers escalate to `coding`.
+Launch fresh on a compact brief for anything else (later stage, late fix, new topic, review round) or if continuing fails (reconcile first): a resumed agent repays its history. Failed `utility` writers escalate to `coding`.
 <!-- /role: host, child-orchestrator -->
 
 ## Replies and fallback
@@ -72,7 +72,7 @@ An explorer lead, which the orchestrator or a child orchestrator launches, may l
 ## Two writers
 
 <!-- role: host, child-orchestrator -->
-Two writers never share a worktree: each lands as one task's change.
+Two task writers never share a worktree: each lands as one change.
 <!-- /role: host, child-orchestrator -->
 
 ## Write boundaries
@@ -80,7 +80,7 @@ Two writers never share a worktree: each lands as one task's change.
 <!-- role: host, child-orchestrator -->
 Keep your temporary files (scripts, data, backups) in `<session>/.state/scratch/`, and assign that folder to utility workers you brief, so they stay with the run.
 
-Each role writes only inside its boundary; no role runs Git write commands ([Git boundary](../quality-bar.md#shared)). You launch:
+Each role writes only inside its boundary; no role you launch runs Git write commands ([Git boundary](../quality-bar.md#shared)). You launch:
 
 - Utility worker (Utility): launches nothing; writes assigned paths only; runs only the toolkit commands its brief assigns (e.g., `lint run` on an assigned map), never one that appends to the live session's ledger.
 - Writer (Coding or Utility): writes assigned task paths, or the integration worktree for a review or verification fix.

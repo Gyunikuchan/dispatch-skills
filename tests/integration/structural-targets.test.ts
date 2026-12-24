@@ -4,8 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { stepReads, targetText } from "../../scripts/doc-links.ts";
-import { VERBS } from "../../scripts/reading-size.ts";
+import { VERB_READS, VERBS } from "../../scripts/reading-size.ts";
 import { PLATFORMS } from "../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { stripGeneratedMarkers } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { renderDispatchRules } from "../../skills/dispatch/scripts/toolkit/dispatch-rules.ts";
@@ -38,7 +37,7 @@ const dispatchRulesBytes = (role: DispatchRulesRole) =>
 const readSkill = (file: string) =>
   fs.readFileSync(path.join(skillRoot, file), "utf-8");
 
-// Each limit sits about 2% above the size when set, so a small fix passes and growth fails.
+// Each limit sits at most about 2% above the size when set, so a small fix passes and growth fails.
 const CUT_FIRST =
   "Cut or merge first, without squashing or stripping comments. Raise a limit only for a new behaviour or rule that no cut can make room for, and give the reason in the handoff; duplicates never justify a raise. After a large cut, lower the limit.";
 
@@ -65,7 +64,7 @@ test("toolkit stays within the structural size limits", () => {
     ["ledger kinds", KINDS.length, 15],
     ["SKILL.md bytes", Buffer.byteLength(readSkill("SKILL.md")), 6800],
     // Every run reads `hostRules` at its start.
-    ["hostRules bytes", dispatchRulesBytes("host"), 5300],
+    ["hostRules bytes", dispatchRulesBytes("host"), 5060],
   ];
 
   assert.deepEqual(
@@ -77,27 +76,24 @@ test("toolkit stays within the structural size limits", () => {
   );
 });
 
-const STEP_LIMIT = 31_500;
+// NOTE: about 1% above the largest pair, and under 75% of `SKILL.md` plus the implement guide before its split by phase (16,512 B).
+const GUIDE_LIMIT = 16_100;
 
-test("verb steps stay within the per-step byte limit, counting help pointers by their toolkit section", () => {
+test("SKILL.md plus any one verb guide file stays within the guide limit", () => {
   const skillBytes = Buffer.byteLength(readSkill("SKILL.md"));
+  const guides = VERBS.flatMap((verb) => VERB_READS[verb].guides);
 
-  for (const verb of VERBS) {
-    const guide = `references/verbs/${verb}.md`;
-    const guideBytes = Buffer.byteLength(readSkill(guide));
-    const rows = stepReads(guide, readSkill);
-    assert.ok(rows.length > 0, `${guide} has step rows`);
+  assert.deepEqual(
+    guides.flatMap((guide) => {
+      const total = skillBytes + Buffer.byteLength(readSkill(guide));
 
-    for (const { cell, target } of rows) {
-      const text = targetText(readSkill, defined(target));
-      const total = Buffer.byteLength(defined(text)) + skillBytes + guideBytes;
-
-      assert.ok(
-        total <= STEP_LIMIT,
-        `${verb} step reads ${total} bytes, above the limit ${STEP_LIMIT}: ${cell}. ${CUT_FIRST}`
-      );
-    }
-  }
+      return total > GUIDE_LIMIT
+        ? [`${guide}: ${total} bytes, above the limit ${GUIDE_LIMIT}`]
+        : [];
+    }),
+    [],
+    CUT_FIRST
+  );
 });
 
 // Split dense prose first; raise this cap only with the reason beside it.
@@ -155,7 +151,7 @@ test("reference prose lines stay within the line byte cap", () => {
 });
 
 // NOTE: the prose rule alone let the file double, so one ceiling holds every section that `help` serves; a `##` group prints all its sections and is exempt.
-const HELP_SECTION_CEILING = 8192;
+const HELP_SECTION_CEILING = 6750;
 
 test("every help section stays within the section ceiling", () => {
   const text = stripGeneratedMarkers(

@@ -22,7 +22,7 @@
 
 <!-- for: all -->
 
-- <!-- slot:evidence -->Evidence: false claims mislead: limit external-format claims to inspected samples; name limits. Absence needs direct evidence covering blind spots (ignored paths, dynamic dispatch), else `unverified`; unsettled claims are `not proved`.<!-- /slot:evidence -->
+- <!-- slot:evidence -->Evidence: false claims mislead: limit external-format claims to inspected samples; name limits. Absence needs direct evidence covering blind spots (ignored paths, dynamic dispatch), else it is `not proved`, like any unsettled claim.<!-- /slot:evidence -->
 
 <!-- for: code,plan,design,writer -->
 
@@ -79,6 +79,10 @@
 <!-- for: writer -->
 
 - Run no Git write commands (add, stash, commit, checkout, reset, restore).
+
+<!-- for: author -->
+
+- One exception to that Git boundary: to verify another revision, the orchestrator may add and remove a temporary detached worktree, which changes no branch, index or caller file.
 
 ## spec
 

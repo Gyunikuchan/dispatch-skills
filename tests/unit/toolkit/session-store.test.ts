@@ -360,6 +360,7 @@ test("a child seeded from a design session resumes from its own session database
       next: "continue",
       reason: "plan-pending",
       action: "plan",
+      guide: "references/verbs/implement.md",
     });
   } finally {
     f.cleanup();

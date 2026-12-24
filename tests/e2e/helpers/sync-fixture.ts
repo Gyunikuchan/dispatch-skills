@@ -88,12 +88,12 @@ export const resumeOf = async (r: Repo) => {
 
   assert.equal(status.exit, 0, JSON.stringify(status.output));
 
-  const { next, reason, action } = narrow(
+  const { next, reason, action, guide } = narrow(
     status.value,
-    withFields({ next: text, reason: text, action: text })
+    withFields({ next: text, reason: text, action: text, guide: text })
   );
 
-  return { next, reason, action };
+  return { next, reason, action, guide };
 };
 
 export const checked = async (r: Pick<Repo, "run">) => {

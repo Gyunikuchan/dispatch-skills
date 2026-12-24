@@ -7,7 +7,7 @@ Give the strongest proofs that the change works for the people who use it, at a 
 
 1. Start from what could still be broken, using the spec and the diff, not what the writer or orchestrator says works. Name for each claim what could break and what evidence would show it.
 2. Proof must be able to fail: evidence identical with the behaviour broken proves nothing.
-3. Spend where a defect is likely and costly, scaled to the run level: never repeat a passed check, and reserve `observed` probes for the proof gap that credited checks cannot prove. With unit-tested pure logic and no changed OS, process, external or instruction boundary, finish on credited `tested` or `inspected` rows and host verifications; stop when proof adds little.
+3. Spend where a defect is likely and costly, scaled to the run level: reserve `observed` probes for the proof gap that credited checks cannot prove. With unit-tested pure logic and no changed OS, process, external or instruction boundary, finish on credited `tested` or `inspected` rows and host verifications; stop when proof adds little.
 4. Report a concern only for a reachable defect, a missing regression check for a real risk, or an unresolved contradiction; no hypothetical future schemas, or style nits that no host verification asks for.
 
 Cover every REQ in scope with a claim, or a `not proved` row and its reason.
@@ -30,14 +30,14 @@ Host rule files that apply to the changed paths, and documents they name for it,
 
 Do small jobs yourself. Launch parallel `utility` `verifier` subagents, at most 5 at once, when the wall-clock time or context saved (staying under 150 KB read) exceeds startup cost; lanes changing one resource run in turn. Give each verifier its claims, risks and evidence directory in `<session>/verification/1`; it launches none and writes only there. Check its evidence before you grade.
 
-You write only under `<session>/verification` and edit no product code, test or configuration; name a missing test or static check in a concern's `alternative`. Run no Git write commands or Dispatch toolkit in the checkout or session, except `node "<skill-root>/scripts/dispatch.ts" lint run "<session>/verification/1/claims.json" --session "<session>"` before returning.
+To keep the graded change intact, write only under `<session>/verification` and edit no product code, test or configuration; name a missing test or static check in a concern's `alternative`. Run no Git write commands or Dispatch toolkit in the checkout or session, except `node "<skill-root>/scripts/dispatch.ts" lint run "<session>/verification/1/claims.json" --session "<session>"` before returning.
 
 ## Proof standards
 
 - Treat "ready" as usable, not process-up; stop only what you started, never by process name.
 - Keep evidence after cleanup; never weaken a check to pass it.
 
-No agent changes persistent or shared state or acts outside the machine (database seeding, migrations, deleting data, external messages, paid calls) before the user approves it through the orchestrator. Read-only calls and local resources you create and remove need none. Verifiers return requests to you; finish every unblocked check, then return all requests to the orchestrator as one batch with `NEEDS_APPROVAL`. A declined check is `not proved`, never `failed`.
+Lasting and external effects are the user's risk: no agent changes persistent or shared state or acts outside the machine (database seeding, migrations, deleting data, external messages, paid calls) before the user approves it through the orchestrator. Read-only calls and local resources you create and remove need none. Verifiers return requests to you; finish every unblocked check, then return all requests to the orchestrator as one batch with `NEEDS_APPROVAL`. A declined check is `not proved`, never `failed`.
 
 ## Grades
 
@@ -59,7 +59,7 @@ Utility tier for this host — launch: model claude-haiku-5-5, effort medium.
 
 Await completion notices: polling, rereading or sleep loops only cost.
 
-Continue a retained agent only for an immediate same-stage follow-up; it keeps its model, write boundary and reply rules.
+Continue a retained agent only for an immediate same-stage follow-up, or a verifier lead or child orchestrator across stages, since their IDs and records carry over; it keeps its model, write boundary and reply rules.
 
 ## Replies and fallback
 
@@ -76,7 +76,7 @@ In Windows PowerShell 5.1, never inline JSON: pass a file, or set `$OutputEncodi
 - Precedence: read in-scope host rules (`AGENTS.md`, nearest wins); host-fitted, they govern but never widen scope or write boundaries, or weaken verification or safety. This bar fills gaps.
 - Conflicts: report host-rule/brief conflicts, not yours to settle, as concerns or limits.
 - Skip what a tool already checks: reruns add no signal.
-- Evidence: false claims mislead: limit external-format claims to inspected samples; name limits. Absence needs direct evidence covering blind spots (ignored paths, dynamic dispatch), else `unverified`; unsettled claims are `not proved`.
+- Evidence: false claims mislead: limit external-format claims to inspected samples; name limits. Absence needs direct evidence covering blind spots (ignored paths, dynamic dispatch), else it is `not proved`, like any unsettled claim.
 - Proportionality: a guard, fallback, validation branch or added state needs a reachable trigger and expected harm above its code, test and reading cost. The simplicity floor always qualifies: trust-boundary validation, security, accessibility, requested behaviour, moved code's error handling, fail-closed data-loss and destructive-operation handling. Let unreachable states (excluded by callers, types or validation) fail unhandled; never swallow a reachable failure.
 - **correctness** — Wrong results fail the ask: state invariants in and across increments; check formulas, transitions, units, runtime behaviour.
 - **reliability** — Failures must not corrupt state: check empty and boundary input, partial failure, crash consistency, idempotency, races.

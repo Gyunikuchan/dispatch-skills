@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-04
-- **Updated**: 2026-12-23
+- **Updated**: 2026-12-25
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0022 (single-sourced delegation brief)
 
@@ -41,7 +41,7 @@ Heavy reading, routine utility work and multi-increment designs bloat orchestrat
 
 ### Child orchestrators for design increments
 
-- **Own session and child:** Each design increment runs in its own parent-owned session through a child orchestrator on every supported host ([child orchestrators](../../skills/dispatch/references/platforms.md#child-orchestrators)).
+- **Own session and child:** Each design increment runs in its own parent-owned session through a child orchestrator on every supported host ([increment loop](../../skills/dispatch/references/verbs/design.md#implement-an-approved-design)).
 - **Ownership:** The parent keeps the design session, user gates, every `by: "user"` record and deviation rulings; the increment session lands its own caller commit ([design](../../skills/dispatch/references/verbs/design.md)).
 - **Derived launch:** `session seed-increment` and `brief orchestrator` derive the launch from the design ledger, so the parent assembles no brief values ([toolkit](../../skills/dispatch/references/toolkit.md#brief-orchestrator)).
 - **Model and effort:** The [launch rules](../../skills/dispatch/references/templates/dispatch-rules.md#launch) own inheritance. Only `claude` documents it, so on other hosts the parent passes the settings.

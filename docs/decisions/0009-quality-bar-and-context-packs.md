@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-15
-- **Updated**: 2026-12-23
+- **Updated**: 2026-12-25
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0017 (per-actor context packs with byte budgets), ADR 0024 (principle-guide contracts)
 
@@ -64,10 +64,13 @@ Agent guides state principles with their reasons in place of repeated method rul
 - **Writer pack over its size target:** It stays above the original target by user decision, because every writer rule stays: the shorter rewrite had weakened rules, and each was restored. `PACK_CEILINGS` holds the current size.
 - **Verifier changes no test:** The verifier lead and its verifiers prove and never change the tested tree, because a role that also changes it blurs what it proved ([ADR 0018](0018-verification-stage-order-and-naming.md)). Their only write path is the session verification directory, and they name a missing test in a concern for a writer to add ([`verify.md`](../../skills/dispatch/references/verbs/verify.md)).
 
-### Step reads and byte budgets
+### Phase reads and byte budgets
 
-- **One step, one read:** Each verb guide declares a `| Step | Reads |` table with one link or one `help <heading>` pointer per step, so the orchestrator loads only the current step's reference. A `help` pointer serves the `toolkit.md` section with no file search.
-- **Enforced budgets:** Tests enforce per-step, `SKILL.md` and per-actor pack limits, each slightly above the size measured when set, so a small fix passes and growth fails. The figures live only in code ([structural targets test](../../tests/integration/structural-targets.test.ts), [`pack-report.ts`](../../scripts/pack-report.ts), [`reading-size.ts`](../../scripts/reading-size.ts)), because a copy here drifts.
+- **Read the current phase:** The implement guide has a [build part](../../skills/dispatch/references/verbs/implement.md) and a [finish part](../../skills/dispatch/references/verbs/implement-finish.md), and `status show --resume` names in `guide` the one that the next action needs. Why: a long run compacts several times, and each time it reread the steps of both phases. Each part opens with a run outline, so that an agent knows what came before and what is still owed.
+- **Recovery text behind its refusal:** A `help` section holds the normal path. Where the recovery text of a refusal stands in another section alone, the contract's `refusalHelp` makes the refusal name that section, so a normal call does not pay for it and no agent has to search.
+- **No step-read tables:** A link or a `help <heading>` pointer stands at its step. A `| Step | Reads |` table repeated those links and served as a size probe, and the reading limits, the help section ceiling and the guide limit now cover size.
+- **Stated in both implement parts:** Each part must work without the other, so both state the run outline, the setup command rerun after the integration checkout or its dependencies change, that a writer's reply ends its launch, the repair route for a failure (a failed `utility` task or fix goes to `coding`), that a red check, concern, conflict or scope overrun is verified first and a refusal is never bypassed, plan edits under the revision protocol, when to close a session and the user gate on discarded work, and on recovery `session reactivate` before `status show --resume`, the `adjudicate` and `native-pending` actions, the recorded review level, pins and `resumeRef`, and the check of live handles before a relaunch. Change both together.
+- **Enforced budgets:** Tests enforce limits on each verb's mandatory reading, on `SKILL.md`, on `SKILL.md` plus any one verb guide file (the guide limit), on `hostRules`, on each `help` section and on each actor pack, each slightly above the size measured when set, so a small fix passes and growth fails. The reading figure counts only what every run of a verb reads: a link that the guide states under a condition is not counted. The figures live only in code ([structural targets test](../../tests/integration/structural-targets.test.ts), [`pack-report.ts`](../../scripts/pack-report.ts), [`reading-size.ts`](../../scripts/reading-size.ts)), because a copy here drifts.
 - **Cut before raising:** Cut or merge before you raise a limit, and lower the limit after a large cut, because spare room hides growth. A new behaviour or rule that every branch needs may raise a limit without user authorization when the commit and handoff give the reason. Duplicates never justify a raise.
 
 ## Consequences

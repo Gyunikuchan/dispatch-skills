@@ -30,7 +30,10 @@ import {
   recordSchemas,
 } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import type { RecordSchema } from "../../skills/dispatch/scripts/toolkit/records.ts";
-import { RESUME_ROUTES } from "../../skills/dispatch/scripts/toolkit/status.ts";
+import {
+  RESUME_GUIDES,
+  RESUME_ROUTES,
+} from "../../skills/dispatch/scripts/toolkit/status.ts";
 import { defined } from "../helpers/guards.ts";
 import {
   markdownFiles as markdown,
@@ -126,6 +129,11 @@ test("links from SKILL.md reach every reference and verb guide", () => {
   );
 });
 
+/** Where a kind's help states the fields that its own section no longer holds. */
+const FIELD_HOLDERS = new Map([
+  ["integrate", ["verification re-check", "ledger query"]],
+]);
+
 test("each ledger kind's help names its fields, authority and key rule", () => {
   // SAFETY: recordSchemas() builds phased writer/integrate entries with phases and flat entries without; the inferred type widens phased to boolean, so assert the declared union for narrowing.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- inferred type widens phased to boolean; values match the declared union.
@@ -146,8 +154,13 @@ test("each ledger kind's help names its fields, authority and key rule", () => {
         ]
       : [...schema.required, ...schema.optional];
 
+    const holders = [text, ...(FIELD_HOLDERS.get(schema.kind) ?? []).map(help)];
+
     for (const field of new Set(fields)) {
-      assert.ok(text.includes(field), `${schema.kind} ${field}`);
+      assert.ok(
+        holders.some((holder) => holder.includes(field)),
+        `${schema.kind} ${field}`
+      );
     }
 
     if (contract.userOnly === true) {
@@ -273,7 +286,7 @@ test("each verb guide links the quality-bar sections of the work it covers", () 
   for (const [guide, kinds] of Object.entries({
     plan: ["plan"],
     design: ["design"],
-    implement: ["code"],
+    "implement-finish": ["code"],
     review: ["plan", "design", "code"],
   } satisfies Record<string, (keyof typeof qualitySections)[]>)) {
     const linked = links(referenceDoc(`verbs/${guide}`));
@@ -296,6 +309,12 @@ test("the verifier brief and the verify manual name every claim grade", () => {
     for (const grade of GRADES) {
       assert.ok(text.includes(`\`${grade}\``), `${doc}: ${grade}`);
     }
+  }
+});
+
+test("every resume guide names a shipped file", () => {
+  for (const guide of Object.values(RESUME_GUIDES)) {
+    assert.ok(fs.existsSync(path.join(OVERLAY_ROOT, root, guide)), guide);
   }
 });
 
@@ -363,8 +382,13 @@ test("SKILL.md action list names every contract action and session action", () =
 
 test("the design route table states each route as the toolkit returns it, and each single-word action is explained", () => {
   const status = help("status show");
+  const increment = help("increment");
   const routes = new Map(Object.entries(RESUME_ROUTES));
-  const rows = codeRows(status).slice(1);
+
+  // The record section's phase table precedes the route table.
+  const rows = codeRows(
+    increment.slice(increment.indexOf("| `reason` | `next`"))
+  ).slice(1);
 
   // The reply states every other route itself; the table explains when a design session meets each of its own.
   assert.deepEqual(
@@ -382,10 +406,12 @@ test("the design route table states each route as the toolkit returns it, and ea
   assert.equal(new Set(rows.map(([reason]) => reason)).size, rows.length);
 
   // A single-word action names no tool call, so the reply alone cannot route it.
+  const recoveries = ["implement", "implement-finish"].map((guide) =>
+    body(referenceDoc(`verbs/${guide}`), "Interruption recovery")
+  );
+
   const explained = new Set(
-    spans(
-      `${status}\n${body(referenceDoc("verbs/implement"), "Interruption recovery")}`
-    )
+    spans([status, increment, ...recoveries].join("\n"))
   );
 
   assert.deepEqual(

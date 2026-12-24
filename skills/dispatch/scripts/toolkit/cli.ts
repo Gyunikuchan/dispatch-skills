@@ -113,9 +113,16 @@ export const main = async (
     let help: string | undefined;
 
     if (!output.ok && output.reason !== "native-pending") {
-      help =
+      const action =
         stepOverride ??
-        (actionContract(argvAction) === undefined ? "call table" : argvAction);
+        (actionContract(argvAction) === undefined ? undefined : argvAction);
+
+      help =
+        action === undefined
+          ? "call table"
+          : ((isToolAction(action)
+              ? contracts[action].refusalHelp?.[output.reason ?? ""]
+              : undefined) ?? action);
     }
 
     printReply(

@@ -1446,6 +1446,37 @@ describe("stepped outcomes", () => {
     }
   });
 
+  test("a refusal names the section that holds its recovery text, else the action's own", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      for (const [step, reason, help] of [
+        [undefined, "verification-required", "verification re-check"],
+        [undefined, "checks-required", "worktree deliver"],
+        ["review", "escalation-open", "review run recovery"],
+      ] as const) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the cases share one session
+        const { output: out } = await handled(
+          f,
+          ["worktree", "deliver"],
+          // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
+          async () => ({
+            ok: false,
+            summary: reason,
+            value: {},
+            exit: 0,
+            reason,
+            ...(step !== undefined && { step }),
+          })
+        );
+
+        assert.equal(out.help, help, reason);
+      }
+    } finally {
+      f.cleanup();
+    }
+  });
+
   test("a stepped summary that lists items keeps its overflow tail under the cap", async () => {
     const f = sessionFixture({ memory: true });
 

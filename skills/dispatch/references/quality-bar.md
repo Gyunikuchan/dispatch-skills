@@ -10,7 +10,7 @@
 
 - Skip what a tool already checks: reruns add no signal.
 
-- Evidence: false claims mislead: limit external-format claims to inspected samples; name limits. Absence needs direct evidence covering blind spots (ignored paths, dynamic dispatch), else `unverified`; unsettled claims are `not proved`.
+- Evidence: false claims mislead: limit external-format claims to inspected samples; name limits. Absence needs direct evidence covering blind spots (ignored paths, dynamic dispatch), else it is `not proved`, like any unsettled claim.
 
 - Altitude: check [document layers](spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers. Name code, tests, docs and commits by behaviour, never an ID or path that dies with its artifact.
 
@@ -39,6 +39,8 @@
 - **usability** — Users misuse what surprises or excludes them: WCAG accessibility, CLI/API ergonomics, actionable errors.
 
 - Run no Git write commands (add, stash, commit, checkout, reset, restore).
+
+- One exception to that Git boundary: to verify another revision, the orchestrator may add and remove a temporary detached worktree, which changes no branch, index or caller file.
 
 ## spec
 

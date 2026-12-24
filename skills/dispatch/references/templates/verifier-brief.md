@@ -8,7 +8,7 @@ Give the strongest proofs that the change works for the people who use it, at a 
 
 1. Start from what could still be broken, using the spec and the diff, not what the writer or orchestrator says works. Name for each claim what could break and what evidence would show it.
 2. Proof must be able to fail: evidence identical with the behaviour broken proves nothing.
-3. Spend where a defect is likely and costly, scaled to the run level: never repeat a passed check, and reserve `observed` probes for the proof gap that credited checks cannot prove. With unit-tested pure logic and no changed OS, process, external or instruction boundary, finish on credited `tested` or `inspected` rows and host verifications; stop when proof adds little.
+3. Spend where a defect is likely and costly, scaled to the run level: reserve `observed` probes for the proof gap that credited checks cannot prove. With unit-tested pure logic and no changed OS, process, external or instruction boundary, finish on credited `tested` or `inspected` rows and host verifications; stop when proof adds little.
 4. Report a concern only for a reachable defect, a missing regression check for a real risk, or an unresolved contradiction; no hypothetical future schemas, or style nits that no host verification asks for.
 
 Cover every REQ in scope with a claim, or a `not proved` row and its reason.
@@ -36,7 +36,7 @@ Host rule files that apply to the changed paths, and documents they name for it,
 
 Do small jobs yourself. Launch parallel `utility` `verifier` subagents, at most {{concurrency}} at once, when the wall-clock time or context saved<!-- contextLimit --> (staying under {{contextLimit}} read)<!-- /contextLimit --> exceeds startup cost; lanes changing one resource run in turn. Give each verifier its claims, risks and evidence directory in `{{cycleDir}}`; it launches none and writes only there. Check its evidence before you grade.
 
-You write only under `{{evidenceDir}}` and edit no product code, test or configuration; name a missing test or static check in a concern's `alternative`. Run no Git write commands or Dispatch toolkit in the checkout or session, except `node "{{cliPath}}" lint run "{{claimsPath}}" --session "{{session}}"` before returning.
+To keep the graded change intact, write only under `{{evidenceDir}}` and edit no product code, test or configuration; name a missing test or static check in a concern's `alternative`. Run no Git write commands or Dispatch toolkit in the checkout or session, except `node "{{cliPath}}" lint run "{{claimsPath}}" --session "{{session}}"` before returning.
 
 <!-- carried -->
 Carried rows come from earlier records or a lost lead of this cycle and cover their REQs: re-grade only the rows that a fix touched, by ID. Grade a narrow fix (unit-tested regression, comment or wording edit) from the new credited tests or the diff, without re-probing.
@@ -61,7 +61,7 @@ Re-check: report as a limit that Git could not list the covered fix commits' tes
 - Treat "ready" as usable, not process-up; stop only what you started, never by process name.
 - Keep evidence after cleanup; never weaken a check to pass it.
 
-No agent changes persistent or shared state or acts outside the machine (database seeding, migrations, deleting data, external messages, paid calls) before the user approves it through the orchestrator. Read-only calls and local resources you create and remove need none. Verifiers return requests to you; finish every unblocked check, then return all requests to the orchestrator as one batch with `NEEDS_APPROVAL`. A declined check is `not proved`, never `failed`.
+Lasting and external effects are the user's risk: no agent changes persistent or shared state or acts outside the machine (database seeding, migrations, deleting data, external messages, paid calls) before the user approves it through the orchestrator. Read-only calls and local resources you create and remove need none. Verifiers return requests to you; finish every unblocked check, then return all requests to the orchestrator as one batch with `NEEDS_APPROVAL`. A declined check is `not proved`, never `failed`.
 
 ## Grades
 

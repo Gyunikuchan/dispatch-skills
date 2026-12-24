@@ -1652,6 +1652,7 @@ test("status show --resume on a design session lists the ready increment, then r
       next: "continue",
       reason: "increment-ready",
       action: "session seed-increment",
+      guide: "references/verbs/design.md",
       increments: [
         {
           id: "I01",
@@ -1668,6 +1669,7 @@ test("status show --resume on a design session lists the ready increment, then r
       next: "inspect",
       reason: "increment-active",
       action: "session seed-increment",
+      guide: "references/verbs/design.md",
       increments: [
         {
           id: "I01",

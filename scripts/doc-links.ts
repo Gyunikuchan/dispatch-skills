@@ -77,80 +77,38 @@ const helpTarget = (read: Read, heading: string) => {
   return found === null ? null : `${TOOLKIT}#${headingSlug(found.heading)}`;
 };
 
-const stepRows = (text: string) =>
-  (text.split(/^## Step reads\s*$/mu)[1]?.split(/^## /mu)[0] ?? "")
-    .split(/\r?\n/u)
-    .filter((line) => line.startsWith("| "))
-    .slice(2)
-    .map((line) => {
-      const [, step = "", cell = ""] = line.split("|");
-
-      return { step: step.trim(), cell: cell.trim() };
-    });
-
-/** The `## Step reads` rows of a guide with the target that each cell loads; null unless the cell holds one link outside `toolkit.md` or one known `help` heading. */
-export const stepReads = (source: string, read: Read) =>
-  stepRows(read(source)).map(({ step, cell }) => {
-    const links = linkTargets(source, cell).map((target) =>
-      fileOf(target) === TOOLKIT ? null : target
-    );
-
-    const helps = helpHeadings(cell).map((heading) =>
-      helpTarget(read, heading)
-    );
-
-    const [target = null, ...rest] = [...links, ...helps];
-
-    return { step, cell, target: rest.length === 0 ? target : null };
-  });
-
 // SECTION: Required links
 
-const STEP_CONDITION = /\b(?:when|only)\b/iu;
 const SENTENCE_CONDITION = /^\W*(?:when|if|for|on)\b/iu;
 const CLAUSE_CONDITION = /\bonly (?:on|when|if|for)\b/iu;
 
 /**
- * The links that every normal run of a guide follows. A `## Step reads` row decides for its link; elsewhere a link is
- * conditional when its own sentence or clause says so. `conditions` holds, per link, the phrase of a sentence that
- * states a condition in no form that these patterns read.
+ * The links that every normal run of a guide follows: a link is conditional when its own sentence or clause says so.
+ * `conditions` holds, per link, the phrase of a sentence that states a condition in no form that these patterns read.
  */
 export const requiredLinks = (
   source: string,
   text: string,
   conditions: Readonly<Record<string, string>> = {}
 ) => {
-  const rows = stepRows(text).flatMap(({ step, cell }) =>
-    linkTargets(source, cell).map((target) => ({
-      target,
-      conditional: STEP_CONDITION.test(step),
-    }))
-  );
-
-  const inRows = new Set(rows.map(({ target }) => target));
-
   const prose = text.split(/\.\s+|\n/u).flatMap((sentence) =>
     sentence.split(";").flatMap((clause) =>
-      linkTargets(source, clause)
-        .filter((target) => !inRows.has(target))
-        .map((target) => {
-          const phrase = conditions[target];
+      linkTargets(source, clause).map((target) => {
+        const phrase = conditions[target];
 
-          return {
-            target,
-            conditional:
-              SENTENCE_CONDITION.test(sentence) ||
-              CLAUSE_CONDITION.test(clause) ||
-              (phrase !== undefined && sentence.includes(phrase)),
-          };
-        })
+        return {
+          target,
+          conditional:
+            SENTENCE_CONDITION.test(sentence) ||
+            CLAUSE_CONDITION.test(clause) ||
+            (phrase !== undefined && sentence.includes(phrase)),
+        };
+      })
     )
   );
 
   return new Set(
-    [...rows, ...prose].flatMap(({ target, conditional }) =>
-      conditional ? [] : [target]
-    )
+    prose.flatMap(({ target, conditional }) => (conditional ? [] : [target]))
   );
 };
 
@@ -168,7 +126,4 @@ export const pointerErrors = (source: string, read: Read) => [
   ...helpHeadings(read(source))
     .filter((heading) => helpTarget(read, heading) === null)
     .map((heading) => `${source}: no toolkit.md heading "${heading}"`),
-  ...stepReads(source, read)
-    .filter(({ target }) => target === null)
-    .map(({ cell }) => `${source}: invalid step read ${cell}`),
 ];

@@ -180,9 +180,16 @@ Platform delegates run headless with read and write access and no approval promp
 | OpenCode | Writes inside bubblewrap with the working directory writable; the network is shared with the host. | Unrestricted writes and shell, no OS containment. |
 | Antigravity | No sandbox mode: writes with no OS containment either way. | Same. |
 
-With `sandbox: false`, Claude, Copilot and OpenCode platform delegates have no OS containment, and Antigravity has none with either setting. Platform delegates can edit their checkout, so review the diff after any `delegate run` that was allowed to write. Claude platform delegates need Claude Code 2.1.259 or later. If Claude Code's own sandbox blocks platform CLIs, `review run` and `delegate run` refuse with `host-sandboxed`; recovery steps are in the host file, for example [Claude Code](../hosts/claude.md#sandbox-recovery).
+With `sandbox: false`, Claude, Copilot and OpenCode platform delegates have no OS containment, and Antigravity has none with either setting. Platform delegates can edit their checkout, so review the diff after any `delegate run` that was allowed to write. Claude platform delegates need Claude Code 2.1.259 or later, the Claude model presets 2.1.323 or later, and the Copilot presets GitHub Copilot CLI 1.0.106 or later. Under an organization's `bypassDisabled` policy, Copilot ignores `--allow-all-tools` and its own approval judge decides each shell command. If Claude Code's own sandbox blocks platform CLIs, `review run` and `delegate run` refuse with `host-sandboxed`; recovery steps are in the host file, for example [Claude Code](../hosts/claude.md#sandbox-recovery).
 
 For Node.js requirements and supported platform CLIs, see the [repository README](../../../../README.md).
+
+### What platform delegates cannot do
+
+- **Read credential files:** `.env` files, keys, credential stores and their folders are denied, as are file names with the word `token`, `secret` or `secrets`. Source code files are exempt from that word rule, and so are session artifacts outside the session's worktrees. Native subagents run under your host's controls, so only their prompt tells them this.
+- **Stay silent:** OpenCode is stopped after 60 s without output between steps or 180 s inside a step, other streaming platforms after 120 s; Claude and Antigravity are never stopped for silence. A rerun of the review resumes the unfinished session.
+- **Run past a quota:** a quota failure cools that platform, model and launch mode down for one hour; ask your host agent to run `session quota-reprobe` to try it again sooner.
+- **Use your OpenCode service:** each OpenCode run starts a private server (`--standalone`), so settings that only a running managed service holds are not inherited. Inline `OPENCODE_CONFIG_CONTENT` is refused, and a binary without `--standalone` needs an upgrade to a supported v2 release. Dispatch never edits your global OpenCode settings or stops the shared service.
 
 ## Optional settings
 
