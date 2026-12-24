@@ -141,7 +141,6 @@ test("repository changes keep review-failed and name paths for an all-failed rou
   }
 });
 
-// The absent-worktree case is the first test in this file; this one covers a corrupt stored baseline.
 test("repository changes report unavailable when the baseline capture fails and keep replies", async () => {
   const t = await nativeTask(2);
 
@@ -790,7 +789,6 @@ test("a quoted rerun for an all-failed report starts a fresh whole-target round"
     );
 
     // The failed report stays open with rerunPending until the rerun completes.
-
     const waiting = await t.entry(review);
 
     assert.equal(waiting?.rerunPending, true);
@@ -951,7 +949,6 @@ test("an all-failed round keeps an ignored failure report visible", async () => 
     answer(waved, "INVALID REPORT");
 
     // A report that matches no saved attempt is ignored, but the all-failed result still names it.
-
     const { output } = await callTool(t.f, [
       "review",
       "run",
