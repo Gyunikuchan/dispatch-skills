@@ -266,34 +266,26 @@ export const cliVoice = (
       allDead = undefined;
     }
 
-    /** The prompt of the next launch: the whole one, only its report, or a nudge to continue. */
-    const nextPrompt = () => {
+    /** What the next launch says instead of the whole prompt: a request for the report, or a nudge to continue. */
+    const nextNudge = () => {
       if (session.pending === "report") {
-        return reportPromptPath;
+        return fs.readFileSync(reportPromptPath, "utf-8");
       }
 
-      if (
-        session.origin === "confirmation" ||
-        !(loaded || session.origin === "handoff")
-      ) {
-        return promptPath;
-      }
-
-      const continuePath = `${promptPath}.continue.md`;
-
-      fs.writeFileSync(continuePath, CONTINUE_PROMPT, { mode: 0o600 });
-
-      return continuePath;
+      return session.origin !== "confirmation" &&
+        (loaded || session.origin === "handoff")
+        ? CONTINUE_PROMPT
+        : undefined;
     };
 
     const launch = async (
       { model, mode }: { model: string | null; mode: ModeId },
-      activePromptPath: string,
       timeoutMs: number,
       wrapUp: ReturnType<WrapUpSlot["attempt"]> | undefined
     ) => {
       const { sessionId, baseline } = session;
 
+      const nudge = nextNudge();
       const recover = launchToRecover;
       const observed = new Set<Invocation>();
       let resumeCallback = false;
@@ -315,14 +307,12 @@ export const cliVoice = (
       const { outcome, invocations } = await deps.delegate(
         platform,
         {
-          promptPath: activePromptPath,
+          promptPath,
           model,
           effort: physical.effort ?? null,
           sandbox: physical.sandbox ?? true,
           resume: sessionId,
-          ...(activePromptPath !== promptPath && {
-            inlineNudge: true as const,
-          }),
+          ...(nudge !== undefined && { nudge }),
           cwd: input.cwd,
           resumesUsed: session.resumesUsed,
           ...(recover !== undefined && { openLaunch: recover }),
@@ -491,14 +481,11 @@ export const cliVoice = (
           session.resumesUsed += 1;
         }
 
-        const activePromptPath = nextPrompt();
-
         checkpoint();
 
         // oxlint-disable-next-line eslint/no-await-in-loop -- each launch continues the session the one before left
         const { outcome, restart } = await launchOrRestart(
           target,
-          activePromptPath,
           budget,
           wrapUp
         );

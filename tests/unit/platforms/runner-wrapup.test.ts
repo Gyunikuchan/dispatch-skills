@@ -1074,13 +1074,15 @@ test("windows continue resume reaches the model inline as one line with the guar
 });
 
 test("windows report-retry launch with an inline nudge sends its instruction as one line", async () => {
-  const h = harness(windows, {
-    "/r/p.md": "Reply with only the final JSON report.",
-  });
+  const h = harness(windows, { "/r/p.md": "Original brief" });
 
   const run = launchDelegate(
     makeNudgeSpec("sess1"),
-    { ...req, resume: "sess1", inlineNudge: true },
+    {
+      ...req,
+      resume: "sess1",
+      nudge: "Reply with only the final JSON report.",
+    },
     "cli",
     h.ports
   );
@@ -1090,6 +1092,7 @@ test("windows report-retry launch with an inline nudge sends its instruction as 
   assert.equal(h.launches[0]?.argv[1], "resume:sess1");
   const prompt = inlinePrompt(h.launches[0]?.argv);
   assert.ok(prompt.includes("Reply with only the final JSON report."));
+  assert.ok(!prompt.includes("Original brief"));
   assert.equal(h.fs.files.has("/r/brief.md"), false, "no spill file");
   h.finish(ok({ stdout: "FINAL" }));
   await run;
@@ -1104,7 +1107,7 @@ test("windows launches keep the full guardrail without an inline nudge", async (
     },
     {
       name: "invalid resume id",
-      over: { resume: "bad id", inlineNudge: true as const },
+      over: { resume: "bad id", nudge: "Continue" },
     },
   ];
 

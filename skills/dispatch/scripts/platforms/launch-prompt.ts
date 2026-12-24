@@ -38,16 +38,13 @@ export const firstPrompt = (
   req: DelegateRequest,
   notice: string,
   fs: RunnerFs
-) => {
-  const body = fs.readText(req.promptPath);
-
-  return req.inlineNudge === true && validSessionId(req.resume) !== null
-    ? nudgeLine(notice, body.trim())
-    : formatSafetyPrompt(`${body}\n\n${notice}`, fs, {
+) =>
+  req.nudge !== undefined && validSessionId(req.resume) !== null
+    ? nudgeLine(notice, req.nudge.trim())
+    : formatSafetyPrompt(`${fs.readText(req.promptPath)}\n\n${notice}`, fs, {
         workspaceRoot: req.cwd,
         sessionRoot: req.sessionRoot,
       });
-};
 
 const bytes = (text: string) => Buffer.byteLength(text, "utf-8");
 

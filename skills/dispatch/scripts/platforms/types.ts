@@ -75,8 +75,8 @@ export interface DelegateRequest {
   effort: string | null;
   sandbox: boolean;
   resume: string | null;
-  /** The prompt file holds only a nudge for the resumed session, so the runner sends it as one line; it never marks a resume with the original brief. */
-  inlineNudge?: true;
+  /** Sent as one line instead of the prompt file, to a resumed session that already holds the brief. */
+  nudge?: string;
   /** Resumes already spent in this model attempt; absent means 0. */
   resumesUsed?: number;
   /** An early stop for wrap-up that the caller times; only a fresh launch subscribes. */

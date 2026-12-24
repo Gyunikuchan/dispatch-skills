@@ -1148,10 +1148,7 @@ test("a report retry after a mistyped confirmation ID carries the expected and u
     assert.equal(outcomes[0]?.state, "done");
     assert.equal(f.launches.length, 2);
 
-    const retry = fs.readFileSync(
-      defined(f.launches[1]).request.promptPath,
-      "utf-8"
-    );
+    const retry = f.launches[1]?.request.nudge ?? "";
 
     assert.match(retry, /expected IDs: F001/u);
     assert.match(retry, /unmatched IDs: "F01"/u);
@@ -1234,26 +1231,21 @@ test("no-report resume retries the session report and defers other verdicts", as
       [null, "session-one", "session-one"],
       "a resume without a new session id keeps the last valid one"
     );
-    assert.notEqual(
-      defined(f.launches[1]).request.promptPath,
-      defined(f.launches[0]).request.promptPath
-    );
-    assert.equal(
-      defined(f.launches[1]).request.promptPath,
-      defined(f.launches[2]).request.promptPath
+
+    const [first, ...retries] = f.launches.map(
+      (launch) => launch.request.nudge
     );
 
-    const prompt = fs.readFileSync(
-      defined(f.launches[1]).request.promptPath,
-      "utf-8"
+    const prompt = retries[0] ?? "";
+
+    assert.equal(first, undefined);
+    assert.deepEqual(
+      retries,
+      [prompt, prompt],
+      "only the report-retry launches send a bare nudge"
     );
 
     assert.doesNotMatch(prompt, /[\r\n]/u, "the report retry is one line");
-    assert.deepEqual(
-      f.launches.map((launch) => launch.request.inlineNudge),
-      [undefined, true, true],
-      "only the report-retry launches send a bare nudge"
-    );
     assert.match(prompt, /uncovered-scope: no JSON report object found/u);
     assert.match(prompt, /confirmations/iu);
     assert.match(prompt, /requestId/u);
@@ -7625,7 +7617,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
       calls.push({ resume: req.resume, model: req.model });
 
       if ((req.resume ?? "") !== "") {
-        assert.equal(req.inlineNudge, true);
+        assert.equal(req.nudge, CONTINUE_PROMPT);
 
         return {
           outcome: { status: "fail", cls: "auth", detail: "failed" },
@@ -7634,7 +7626,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
       }
 
       assert.equal(
-        req.inlineNudge,
+        req.nudge,
         undefined,
         "a fresh launch keeps the full guardrail"
       );
@@ -8098,9 +8090,8 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
         await Promise.resolve();
         assert.equal(req.resume, "ses_abc");
         assert.equal(req.resumesUsed, 2);
-        assert.equal(req.inlineNudge, true);
         assert.equal(
-          fs.readFileSync(req.promptPath, "utf-8"),
+          req.nudge,
           CONTINUE_PROMPT,
           "the resumed launch sends the continue prompt"
         );
@@ -8212,8 +8203,7 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
         await Promise.resolve();
         assert.equal(req.resume, "ses_abc");
         assert.equal(req.resumesUsed, 1);
-        assert.equal(req.inlineNudge, true);
-        assert.equal(fs.readFileSync(req.promptPath, "utf-8"), "report prompt");
+        assert.equal(req.nudge, "report prompt");
 
         return {
           outcome: {
@@ -8257,7 +8247,7 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
         }
 
         if (call === 2) {
-          assert.match(req.promptPath, /no-report/u);
+          assert.match(req.nudge ?? "", /Validation failure: missing/u);
           req.onResume?.("ses_abc", 1);
           fs.writeFileSync(req.logPath, "stall log");
           throw new Error("interrupted");
@@ -8265,9 +8255,8 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
 
         assert.equal(req.resume, "ses_abc");
         assert.equal(req.resumesUsed, 2);
-        assert.equal(req.inlineNudge, true);
         assert.equal(
-          fs.readFileSync(req.promptPath, "utf-8"),
+          req.nudge,
           CONTINUE_PROMPT,
           "the resumed launch sends the continue prompt"
         );
@@ -10179,9 +10168,8 @@ const handoffRun = async (
     const seen: {
       model: string | null;
       resume: string | null;
-      inlineNudge: boolean;
+      nudge: string | undefined;
       resumesUsed: number;
-      prompt: string;
       promptPath: string;
       baseline: SessionBaseline | undefined;
     }[] = [];
@@ -10206,9 +10194,8 @@ const handoffRun = async (
       seen.push({
         model: req.model,
         resume: req.resume,
-        inlineNudge: req.inlineNudge === true,
+        nudge: req.nudge,
         resumesUsed: req.resumesUsed ?? 0,
-        prompt: fs.readFileSync(req.promptPath, "utf-8"),
         promptPath: req.promptPath,
         baseline: req.baseline,
       });
@@ -10274,15 +10261,14 @@ test("alias handoff: the next alias resumes the failed alias's session with its 
     });
 
     assert.deepEqual(
-      seen.map((row) => [row.model, row.resume, row.inlineNudge]),
+      seen.map((row) => [row.model, row.resume, row.nudge]),
       [
-        ["a", null, false],
-        ["b", "S", true],
+        ["a", null, undefined],
+        ["b", "S", CONTINUE_PROMPT],
       ],
       cls
     );
     assert.equal(seen[1]?.resumesUsed, 0);
-    assert.equal(seen[1]?.prompt, CONTINUE_PROMPT);
     assert.deepEqual(seen[1]?.baseline, {
       known: true,
       counted: { input: 10, output: 1 },
@@ -10301,10 +10287,10 @@ test("alias handoff: no session means a fresh full-brief launch, also for a mode
   });
 
   assert.deepEqual(
-    none.seen.map((row) => [row.model, row.resume, row.inlineNudge]),
+    none.seen.map((row) => [row.model, row.resume, row.nudge]),
     [
-      ["a", null, false],
-      ["b", null, false],
+      ["a", null, undefined],
+      ["b", null, undefined],
     ]
   );
   assert.equal(none.seen[1]?.promptPath, none.seen[0]?.promptPath);
@@ -10317,10 +10303,10 @@ test("alias handoff: no session means a fresh full-brief launch, also for a mode
   );
 
   assert.deepEqual(
-    mode.seen.map((row) => [row.model, row.resume, row.inlineNudge]),
+    mode.seen.map((row) => [row.model, row.resume, row.nudge]),
     [
-      ["a", null, false],
-      ["a", null, false],
+      ["a", null, undefined],
+      ["a", null, undefined],
     ]
   );
   assert.equal(mode.seen[1]?.promptPath, mode.seen[0]?.promptPath);
@@ -10333,11 +10319,11 @@ test("alias handoff: the session carries past a failed handoff and a quota-coold
   });
 
   assert.deepEqual(
-    failed.seen.map((row) => [row.model, row.resume, row.inlineNudge]),
+    failed.seen.map((row) => [row.model, row.resume, row.nudge]),
     [
-      ["a", null, false],
-      ["b", "S", true],
-      ["c", "S", true],
+      ["a", null, undefined],
+      ["b", "S", CONTINUE_PROMPT],
+      ["c", "S", CONTINUE_PROMPT],
     ]
   );
 
@@ -10349,13 +10335,12 @@ test("alias handoff: the session carries past a failed handoff and a quota-coold
   );
 
   assert.deepEqual(
-    skipped.seen.map((row) => [row.model, row.resume, row.inlineNudge]),
+    skipped.seen.map((row) => [row.model, row.resume, row.nudge]),
     [
-      ["a", null, false],
-      ["c", "S", true],
+      ["a", null, undefined],
+      ["c", "S", CONTINUE_PROMPT],
     ]
   );
-  assert.equal(skipped.seen[1]?.prompt, CONTINUE_PROMPT);
 });
 
 test("alias handoff: a launch that throws fails its alias, so the next alias resumes the session; at the last alias the throw propagates", async () => {
@@ -10367,19 +10352,13 @@ test("alias handoff: a launch that throws fails its alias, so the next alias res
   );
 
   assert.deepEqual(
-    seen.map((row) => [
-      row.model,
-      row.resume,
-      row.inlineNudge,
-      row.resumesUsed,
-    ]),
+    seen.map((row) => [row.model, row.resume, row.nudge, row.resumesUsed]),
     [
-      ["a", null, false, 0],
-      ["b", "S", true, 0],
-      ["c", "S", true, 0],
+      ["a", null, undefined, 0],
+      ["b", "S", CONTINUE_PROMPT, 0],
+      ["c", "S", CONTINUE_PROMPT, 0],
     ]
   );
-  assert.equal(seen[2]?.prompt, CONTINUE_PROMPT);
   assert.equal(
     outcomes[0]?.state === "done" && outcomes[0].responder?.model,
     "c"
@@ -10405,7 +10384,10 @@ test("alias handoff: a rerun after the handoff checkpoint resumes on the new ali
     try {
       const dir = path.join(f.session, `handoff-rerun-${rerunB}`);
       const statePath = path.join(dir, "logs", "codex[0].state.json");
-      const seen: [string | null, string | null, number, boolean][] = [];
+
+      const seen: [string | null, string | null, number, string | undefined][] =
+        [];
+
       let interrupted = false;
       // The run stops at its next clock read, as a killed process would, before any later checkpoint.
       let stopped = false;
@@ -10420,12 +10402,7 @@ test("alias handoff: a rerun after the handoff checkpoint resumes on the new ali
 
       f.deps.delegate = async (_p, req) => {
         await Promise.resolve();
-        seen.push([
-          req.model,
-          req.resume,
-          req.resumesUsed ?? 0,
-          req.inlineNudge === true,
-        ]);
+        seen.push([req.model, req.resume, req.resumesUsed ?? 0, req.nudge]);
 
         if (req.model === "a") {
           return {
@@ -10492,8 +10469,8 @@ test("alias handoff: a rerun after the handoff checkpoint resumes on the new ali
       assert.deepEqual(
         seen.slice(2),
         [
-          ["b", "S", 0, true],
-          ["c", "S", 0, true],
+          ["b", "S", 0, CONTINUE_PROMPT],
+          ["c", "S", 0, CONTINUE_PROMPT],
         ],
         rerunB
       );
@@ -10534,7 +10511,7 @@ test("alias handoff: a restored handoff that is skipped for quota cooldown gives
 
     f.deps.delegate = async (_p, req) => {
       await Promise.resolve();
-      seen.push([req.model, req.resume, req.inlineNudge === true]);
+      seen.push([req.model, req.resume, req.nudge]);
 
       return { outcome: answerOutcome, invocations: [] };
     };
@@ -10549,7 +10526,7 @@ test("alias handoff: a restored handoff that is skipped for quota cooldown gives
       f
     );
 
-    assert.deepEqual(seen, [["a", null, false]]);
+    assert.deepEqual(seen, [["a", null, undefined]]);
   } finally {
     f.cleanup();
   }
