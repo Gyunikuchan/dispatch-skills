@@ -346,7 +346,7 @@ test("a non-contention read error still throws without waiting", async (t) => {
   ] as const) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- subtests run in order against one mocked fs.
     await t.test(`${code} on ${osId}`, async (st) => {
-      const f = sessionFixture();
+      const f = sessionFixture({ memory: true });
       const restoreOs = pretendOs(osId);
 
       try {

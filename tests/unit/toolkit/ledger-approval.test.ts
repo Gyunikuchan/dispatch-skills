@@ -37,7 +37,7 @@ import {
 } from "../../helpers/ledger-setup.ts";
 import { designSource, MISSION_SPEC } from "../../helpers/review-fixture.ts";
 import { saveRound, doneSlot } from "../../helpers/review-round.ts";
-import { callTool } from "../../helpers/session-call.ts";
+import { callTool, withHost } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import {
   confirmRejection,
@@ -153,21 +153,7 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
       }
     );
 
-    const call = async (args: string[]) => {
-      const hostSensitive =
-        (args[0] === "doctor" && args[1] === "run") ||
-        (args[0] === "review" && args[1] === "run") ||
-        (args[0] === "delegate" && args[1] === "run") ||
-        (args[0] === "brief" &&
-          (args[1] === "render" || args[1] === "explorer"));
-
-      const withHost =
-        hostSensitive && !args.includes("--host")
-          ? [...args, "--host", "codex"]
-          : args;
-
-      return await callTool(f, withHost);
-    };
+    const call = async (args: string[]) => await callTool(f, withHost(f, args));
 
     for (const args of [
       ["worktree", "create", "T1"],
@@ -733,7 +719,6 @@ test("integrate verification records validate outcomes and cycle identity", asyn
 });
 
 test("approval append warns about a pending MUST rejection and stays silent once it is confirmed", async () => {
-  // a pending MUST rejection warns and the approval still appends
   await scenario(async ({ f, hashes, approve }) => {
     await rejectMust(f);
     const approved = await approve(hashes());
@@ -743,7 +728,6 @@ test("approval append warns about a pending MUST rejection and stays silent once
     assert.equal(latest(foldLedger(f.session), "approval")?.seq, approved.seq);
   });
 
-  // an escalated rejection still blocks delivery, so it warns with its state
   await scenario(async ({ f, hashes, approve }) => {
     await rejectMust(f);
     await escalateRejection(f);
@@ -753,7 +737,6 @@ test("approval append warns about a pending MUST rejection and stays silent once
     ]);
   });
 
-  // a confirmed rejection raises no warning
   await scenario(async ({ f, hashes, approve }) => {
     await rejectMust(f);
     confirmRejection(f);
@@ -761,13 +744,11 @@ test("approval append warns about a pending MUST rejection and stays silent once
     assert.equal(approved.warnings, undefined);
   });
 
-  // no rejection raises no warning
   await scenario(async ({ hashes, approve }) => {
     const approved = await approve(hashes());
     assert.equal(approved.warnings, undefined);
   });
 
-  // an unreadable rejection state warns with its reason and the approval still appends
   await scenario(async ({ f, hashes, approve }) => {
     await rejectMust(f);
     corruptRejectionRound(f);

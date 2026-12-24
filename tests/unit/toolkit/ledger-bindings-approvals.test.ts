@@ -9,11 +9,14 @@ import {
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "../../helpers/append-one.ts";
 import { cleanPlan, cleanSpec } from "../../helpers/artifacts.ts";
-import { defined } from "../../helpers/guards.ts";
+import { narrow, numeric, withFields } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { recordBound } from "../../helpers/ledger-setup.ts";
 import { callTool } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+
+const seqOf = (value: unknown) =>
+  narrow(value, withFields({ seq: numeric })).seq;
 
 test("ledger bindings validate paths and gate stale approvals", async () => {
   const f = sessionFixture({ memory: true });
@@ -25,17 +28,7 @@ test("ledger bindings validate paths and gate stale approvals", async () => {
     const call = async (record: unknown) => {
       fs.writeFileSync(input, JSON.stringify(record));
 
-      const { exit, output } = await callTool(f, ["ledger", "append", input]);
-
-      return {
-        exit,
-        output,
-        // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-        value:
-          (output.path ?? "").length > 0
-            ? JSON.parse(fs.readFileSync(defined(output.path), "utf-8"))
-            : null,
-      };
+      return await callTool(f, ["ledger", "append", input]);
     };
 
     const add = async (
@@ -133,8 +126,7 @@ test("ledger bindings validate paths and gate stale approvals", async () => {
     f.artifact("p.plan.md", "changed");
     const callResult2 = await call(approval);
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(callResult2.value.seq, approved.value.seq);
+    assert.equal(seqOf(callResult2.value), seqOf(approved.value));
     await assert.rejects(
       add("approval", hashes, { by: "user", quote: "yes" }),
       { reason: "approval-stale" }
@@ -142,8 +134,7 @@ test("ledger bindings validate paths and gate stale approvals", async () => {
     f.artifact("p.plan.md", cleanPlan());
     const callResult3 = await call({ ...approval, key: "approval-again" });
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.ok(callResult3.value.seq > approved.value.seq);
+    assert.ok(seqOf(callResult3.value) > seqOf(approved.value));
   } finally {
     f.cleanup();
   }

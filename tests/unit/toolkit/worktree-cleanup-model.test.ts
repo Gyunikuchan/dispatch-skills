@@ -327,6 +327,10 @@ describe("worktree cleanup on the Git model", () => {
       const blocked = row(partial.value, first.relative);
 
       assert.equal(blocked.reason, "removal-failed");
+      assert.match(
+        defined(blocked.message, "message"),
+        /^Close processes using this path, including this session's own working directory,/u
+      );
       assert.ok(fs.existsSync(path.join(first.dir, ".git")));
       assert.ok(await w.isRegistered(first.dir));
       assert.ok(await w.has(candidateRef("test", "T1", 1)));
@@ -780,79 +784,6 @@ describe("worktree cleanup on the Git model", () => {
     }
   });
 
-  it("names the session working directory when Git refuses a removal of a present registered path", async () => {
-    const { w, writer } = await landed();
-
-    try {
-      w.model.fail(
-        (args) =>
-          args[0] === "worktree" &&
-          args[1] === "remove" &&
-          same(defined(args[3], "argument"), writer.dir),
-        { exit: 1, stderr: "fatal: simulated refusal" },
-        1
-      );
-
-      const partial = await w.cleanup();
-
-      assert.equal(partial.exit, 2, JSON.stringify(partial));
-
-      const blocked = row(partial.value, writer.relative);
-
-      assert.equal(blocked.reason, "removal-failed");
-      assert.match(
-        defined(blocked.message, "message"),
-        /^Close processes using this path, including this session's own working directory,/u
-      );
-      assert.ok(fs.existsSync(writer.dir));
-      assert.ok(await w.isRegistered(writer.dir));
-    } finally {
-      w.f.cleanup();
-    }
-  });
-
-  it("names the session working directory when a sharing error blocks removal", async (t) => {
-    const { w, writer } = await landed();
-
-    try {
-      w.f.deps.sleep = async () => {};
-
-      const original = fs.rmSync;
-
-      const rm = t.mock.method(
-        fs,
-        "rmSync",
-        (target: fs.PathLike, options?: fs.RmOptions) => {
-          if (same(target.toString(), writer.dir)) {
-            throw Object.assign(new Error("simulated busy directory"), {
-              code: "EBUSY",
-            });
-          }
-
-          original(target, options);
-        }
-      );
-
-      try {
-        const partial = await w.cleanup();
-
-        assert.equal(partial.exit, 2, JSON.stringify(partial));
-
-        const blocked = row(partial.value, writer.relative);
-
-        assert.equal(blocked.reason, "removal-failed");
-        assert.match(
-          defined(blocked.message, "message"),
-          /^Close processes using this path, including this session's own working directory,/u
-        );
-      } finally {
-        rm.mock.restore();
-      }
-    } finally {
-      w.f.cleanup();
-    }
-  });
-
   it("removes the other worktrees while a remnant is locked, and the remnant and its refs after the release", async (t) => {
     const w = await world();
 
@@ -910,7 +841,7 @@ describe("worktree cleanup on the Git model", () => {
         assert.equal(blocked.code, "EBUSY");
         assert.match(
           defined(blocked.message, "message"),
-          /simulated busy directory/u
+          /^Close processes using this path, including this session's own working directory,.*simulated busy directory/u
         );
         assert.ok(fs.existsSync(locked.dir));
         assert.equal(await w.ref(candidateRef("test", "T1", 1)), candidate);

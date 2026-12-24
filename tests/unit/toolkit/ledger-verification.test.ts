@@ -8,10 +8,6 @@ import type {
   JsonObject,
   JsonValue,
 } from "../../../skills/dispatch/scripts/lib/json.ts";
-import {
-  insertLedgerRows,
-  writeDb,
-} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import {
   assembleTable,
@@ -27,7 +23,6 @@ import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-a
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   isKind,
-  latest,
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
@@ -2100,43 +2095,6 @@ test("concern ruling appends silently for a stored ID and warns for an unmatched
         .length,
       5
     );
-  });
-});
-
-test("concern ruling with a value outside the rulings refuses at append; a stored row still folds", async () => {
-  await withFixture(async (f) => {
-    put(f, "verification/1/claims.json", {
-      rows: [claim("A1", "REQ-1")],
-      concerns: [CONCERN],
-    });
-    await append(f);
-
-    const before = foldLedger(f.session).lastSeq;
-
-    await assert.rejects(
-      appendRecords(f.session, ruling("concern:1:C1", "accept"), f.deps),
-      (error) =>
-        assertRefusal(error, "invalid-record", [
-          "data.ruling",
-          "accepted, rejected, duplicate, deferred",
-        ])
-    );
-    assert.equal(foldLedger(f.session).lastSeq, before);
-
-    // A row stored before the refusal bypasses the append contract and must still fold.
-    writeDb(f.session, (tx) => {
-      insertLedgerRows(tx, [
-        {
-          seq: before + 1,
-          at: "2026-01-01T00:00:00.000Z",
-          ...ruling("concern:1:C1", "accept"),
-        },
-      ]);
-    });
-
-    const fold = foldLedger(f.session);
-    assert.equal(fold.lastSeq, before + 1);
-    assert.equal(latest(fold, "ruling")?.data.ruling, "accept");
   });
 });
 

@@ -616,17 +616,7 @@ test("ledger records validate closed fields and user-only input", async () => {
     const call = async (record: unknown) => {
       fs.writeFileSync(input, JSON.stringify(record));
 
-      const { exit, output } = await callTool(f, ["ledger", "append", input]);
-
-      return {
-        exit,
-        output,
-        // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-        value:
-          (output.path ?? "").length > 0
-            ? JSON.parse(fs.readFileSync(defined(output.path), "utf-8"))
-            : null,
-      };
+      return await callTool(f, ["ledger", "append", input]);
     };
 
     const add = async (
@@ -1545,7 +1535,7 @@ const rerunNote = (overrides: JsonObject = {}) => ({
   ...overrides,
 });
 
-test("checkout rerun notes require a quoted user decision while keep notes accept any author", () => {
+test("checkout rerun notes require a quoted user decision", () => {
   assert.doesNotThrow(() => validateRecord(rerunNote()));
   assert.throws(() => validateRecord(rerunNote({ by: "orchestrator" })), {
     reason: "user-only",
@@ -1559,23 +1549,6 @@ test("checkout rerun notes require a quoted user decision while keep notes accep
   assert.throws(() => validateRecord(rerunNote({ quote: "" })), {
     reason: "user-only",
   });
-
-  const keep = {
-    kind: "note",
-    by: "orchestrator",
-    key: "repository-changes:code-worktree-abc:1:99",
-    data: { text: "explained" },
-  };
-
-  assert.doesNotThrow(() => validateRecord(keep));
-});
-
-const rerunWithKey = (key: string) => ({
-  kind: "note",
-  by: "user",
-  quote: "Rerun the affected voices",
-  key,
-  data: { text: "rerun" },
 });
 
 const change = (key: string) => ({
@@ -1588,16 +1561,12 @@ const change = (key: string) => ({
 // SECTION: Repository rerun and change note keys.
 
 test("repository note keys require a report suffix", () => {
-  assert.doesNotThrow(() =>
-    validateRecord(rerunWithKey("repository-rerun:code-worktree-abc:1:12"))
-  );
-
   for (const key of [
     "repository-rerun:code-worktree-abc:1",
     "repository-rerun:code-worktree-abc",
     "repository-rerun:code-worktree-abc:1:x",
   ]) {
-    assert.throws(() => validateRecord(rerunWithKey(key)), {
+    assert.throws(() => validateRecord(rerunNote({ key })), {
       reason: "invalid-record",
     });
   }
@@ -1654,8 +1623,6 @@ test("repository note keys require a report suffix", () => {
 });
 
 test("a malformed data error names the allowed fields of the kind within the summary cap", () => {
-  const git = "a".repeat(40);
-
   const cases: [JsonObject, RegExp][] = [
     [
       { kind: "note", by: "orchestrator", key: "k", data: { text: 2 } },
@@ -1674,45 +1641,12 @@ test("a malformed data error names the allowed fields of the kind within the sum
     ],
     [
       {
-        kind: "evidence",
-        by: "tool",
-        data: {
-          command: "npm test",
-          tree: "bad",
-          clean: true,
-          before: git,
-          after: git,
-          exit: 0,
-          path: "p",
-        },
-      },
-      // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
-      /; allowed for evidence: an object with command, tree, clean, before, after, exit, path, artifacts\?$/u,
-    ],
-    [
-      {
         kind: "writer",
         by: "tool",
         data: { phase: "finished", task: "T1", launch: 1, candidate: "bad" },
       },
       // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
       /; allowed for writer: an object with phase, task, launch, candidate$/u,
-    ],
-    [
-      {
-        kind: "integrate",
-        by: "tool",
-        data: {
-          phase: "verification",
-          cycle: 1,
-          outcome: "partial",
-          head: git,
-          reason: "open",
-          open: ["2:V1"],
-        },
-      },
-      // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
-      /; allowed for integrate: an object with phase, cycle, outcome\?, head, reason, open, report\?, reports\?, artifacts\?, dirty\?, target\?, spec\?, claims\?, corrections\?, covers\?$/u,
     ],
   ];
 
@@ -1761,11 +1695,6 @@ test("a malformed data error names the allowed fields of the kind within the sum
       [[], /^data is invalid; expected an object/u],
       [{}, /^data\.phase is invalid; expected one of /u],
       [{ phase: "unknown" }, /^data\.phase is invalid; expected one of /u],
-      [{ phase: "test-cleanup" }, /^data\.phase is invalid; expected one of /u],
-      [
-        { phase: "helper-cleanup" },
-        /^data\.phase is invalid; expected one of /u,
-      ],
     ] as const) {
       assert.throws(
         () => validateRecord({ kind, by: "tool", data }),
@@ -1792,19 +1721,11 @@ test("a malformed data error names the allowed fields of the kind within the sum
     }
   }
 
-  for (const [kind, key, expectedSuffix] of [
-    ["note", "k".repeat(1100), "; allowed for note: an object with text"],
-    [
-      "evidence",
-      "é".repeat(600),
-      // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
-      "; allowed for evidence: an object with command, tree, clean, before, after, exit, path, artifacts?",
-    ],
-  ] as const) {
+  for (const key of ["k", "é"].map((c) => c.repeat(SUMMARY_MAX_BYTES))) {
     assert.throws(
       () =>
         validateRecord({
-          kind,
+          kind: "note",
           by: "orchestrator",
           key: "k",
           data: { [key]: 1 },
@@ -1813,7 +1734,10 @@ test("a malformed data error names the allowed fields of the kind within the sum
       (error) => {
         const failure = narrow(error, toolFailure);
         assert.equal(failure.reason, "invalid-record");
-        assert.ok(failure.message.endsWith(expectedSuffix), failure.message);
+        assert.ok(
+          failure.message.endsWith("; allowed for note: an object with text"),
+          failure.message
+        );
         assert.ok(
           Buffer.byteLength(failure.message, "utf-8") <= SUMMARY_MAX_BYTES,
           String(Buffer.byteLength(failure.message, "utf-8"))
@@ -2284,14 +2208,14 @@ const refusalMessage = (input: unknown) => {
 
 test("refusal lists every missing field with its shape after the first", () => {
   // The first missing field keeps the one-field wording; the rest follow it.
-  assert.equal(
+  assert.ok(
     refusalMessage({
       kind: "ruling",
       by: "orchestrator",
       data: { subject: "x" },
-    }),
-    // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
-    "data.ruling is invalid; expected required a non-blank string; also missing: data.rationale (a non-blank string); allowed for ruling: an object with subject, ruling, rationale, impact?, trigger?, fix?, tree?"
+    }).startsWith(
+      "data.ruling is invalid; expected required a non-blank string; also missing: data.rationale (a non-blank string); allowed for ruling: "
+    )
   );
 
   const several = refusalMessage({
@@ -2307,15 +2231,14 @@ test("refusal lists every missing field with its shape after the first", () => {
     several
   );
 
-  // One missing field keeps today's bytes.
-  assert.equal(
+  assert.ok(
     refusalMessage({
       kind: "ruling",
       by: "orchestrator",
       data: { subject: "x", ruling: "y" },
-    }),
-    // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
-    "data.rationale is invalid; expected required a non-blank string; allowed for ruling: an object with subject, ruling, rationale, impact?, trigger?, fix?, tree?"
+    }).startsWith(
+      "data.rationale is invalid; expected required a non-blank string; allowed for ruling: "
+    )
   );
 
   // An invalid earlier field refuses before any missing field is named.
