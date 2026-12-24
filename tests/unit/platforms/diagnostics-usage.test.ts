@@ -370,7 +370,6 @@ test("codex sums distinct turns with uncached input", () => {
 });
 
 test("agy model and effort normalization and gen_metadata attribution", () => {
-  // 1. normalizeAgyModelEffort
   // display-name effort precedence over rawEffort and rawModel suffix
   assert.deepEqual(
     normalizeAgyModelEffort(
@@ -445,7 +444,6 @@ test("agy model and effort normalization and gen_metadata attribution", () => {
     effort: "medium",
   });
 
-  // 2. decodeAgyGenMetadata
   const blob = buildGenMetadataBlob({
     input: 1200,
     output: 80,
@@ -679,7 +677,6 @@ test("each platform's stdout names the session whose store holds the launch", ()
   const startMs = Date.parse("2026-11-14T08:00:10.500Z");
   const endMs = Date.parse("2026-11-14T08:00:20.000Z");
 
-  // Claude session_id
   const claudeFile = "/home/.claude/projects/-repo/c-sess-1.jsonl";
 
   const claudeFs = usageFs({
@@ -703,7 +700,6 @@ test("each platform's stdout names the session whose store holds the launch", ()
   assert.equal(claudeRes?.complete, true);
   assert.equal(claudeRes?.usage?.input, 15);
 
-  // Codex thread.started.thread_id
   const codexFile =
     "/home/.codex/sessions/2026/11/14/rollout-2026-11-14T08-00-00-x-sess-1.jsonl";
 
@@ -739,7 +735,6 @@ test("each platform's stdout names the session whose store holds the launch", ()
   assert.equal(codexRes?.complete, true);
   assert.equal(codexRes?.usage?.input, 20);
 
-  // OpenCode sessionID
   const opencodeFs = {
     ...usageFs({}),
     readDb: opencodeDb("o-sess-1", () => ({
@@ -770,7 +765,6 @@ test("each platform's stdout names the session whose store holds the launch", ()
   assert.equal(opencodeRes?.complete, true);
   assert.equal(opencodeRes?.usage?.input, 30);
 
-  // agy conversationId, conversation_id, conversation.id
   const agyTranscript =
     "/home/.gemini/antigravity-cli/brain/a-sess-1/.system_generated/logs/transcript.jsonl";
 

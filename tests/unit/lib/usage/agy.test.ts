@@ -569,7 +569,6 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
   });
 
   const blobBMismatched = buildGenMetadataBlob({
-    // mismatch!
     input: 999,
     output: 4,
     modelSlug: "gemini-4-argon",
@@ -669,7 +668,6 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
 
   assert.equal(resOversizedHost.unavailable, "transcript over size cap");
 
-  // Subagent oversized
   const fsOversizedSub = createAgyFs({
     [hostTranscript]: lines(hostStep, hostGeneric),
     [child1Descriptor]: JSON.stringify({ conversationId: child1Id }),
@@ -810,7 +808,6 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
     fsInvalid
   );
 
-  // only host row
   assert.equal(resInvalid.rows.length, 1);
 });
 

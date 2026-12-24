@@ -125,7 +125,6 @@ test("utility validates entries, requires context-limit, and rejects context-lim
 
   assert.deepEqual(validateConfig(valid), []);
 
-  // Missing, non-positive, or fractional limit, and unknown keys
   const invalidCases: [unknown, RegExp][] = [
     [
       { bogus: { model: "fast-explorer", "context-limit": 300_000 } },
@@ -175,7 +174,6 @@ test("utility validates entries, requires context-limit, and rejects context-lim
     );
   }
 
-  // context-limit in coding entry is an unrecognized key
   assert.match(
     validateConfig({
       ...minimal,
@@ -186,7 +184,6 @@ test("utility validates entries, requires context-limit, and rejects context-lim
     /coding\.codex\.low has unrecognized key "context-limit"/u
   );
 
-  // An omitted utility or coding table is empty
   const loaded = parsedFile((file) =>
     file.endsWith("config.jsonc") ? JSON.stringify(minimal) : null
   );
