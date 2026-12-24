@@ -144,17 +144,13 @@ const DETAIL_HEADING = new RegExp(
 const graphHeaderDefects = (header: { text: string; line: number } | null) => {
   const cells = splitRow(header?.text ?? "");
 
-  const removed = cells.includes("Priority")
-    ? " The Priority column is removed: delete it and each row's priority cell; row order sets scheduling."
-    : "";
-
   return cells.join("|") === GRAPH_COLUMNS.join("|")
     ? []
     : [
         lint(
           "graph-header",
           header?.line ?? null,
-          `Increment Dependency Graph columns must be ${GRAPH_COLUMNS.join(", ")} in that order.${removed}`
+          `Increment Dependency Graph columns must be ${GRAPH_COLUMNS.join(", ")} in that order.`
         ),
       ];
 };

@@ -162,7 +162,7 @@
   "scripts/toolkit/domain/cost-drivers.ts": "748822a6ed0d18c57eabe42afbb75e5ed915cb8e4869f3767c4ae12f813ca492",
   "scripts/toolkit/domain/defined.ts": "b153082c418c01ab475dc29ab3324055fb6fc8217a91afca7a41a28b66272142",
   "scripts/toolkit/domain/delivery-reasons.ts": "9ef9268ae1315f308ab577b0ae16c6a14181c4ab317aa9bc98f1881230a45a87",
-  "scripts/toolkit/domain/design.ts": "e318c2ba3c910a5f1b359de951f3732060458823295c52d24cfb96d48b4d89ed",
+  "scripts/toolkit/domain/design.ts": "ec0a46b95e48218fc5be219dcf66d03d5484f4864098e0221b9cf26eb4d22e40",
   "scripts/toolkit/domain/diagnostic-events.ts": "f1103cba2db054656693378856f918a37a41eae2e74057f4dc8733a6ec8de7db",
   "scripts/toolkit/domain/diagnostics-facts.ts": "1267cb7ccea8b27196e9f5b273b5b10ad39c4b23884a9dbbd07ccedd9ff56a9f",
   "scripts/toolkit/domain/diagnostics-gates.ts": "9adcc6573f3a0dac94e58d03b7f2395933ececdc2f4678f3fae47de6bfe33981",

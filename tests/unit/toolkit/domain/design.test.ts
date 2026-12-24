@@ -611,18 +611,21 @@ test("an increment that maps to no REQ is a defect, and a Scope REQ or Approach 
   assert.deepEqual(validateIncrementRequirements(scoped.design), []);
 });
 
-test("a legacy Priority graph header is a graph-header defect that names the removed column", () => {
-  const legacy = DESIGN.replace(
+test("a graph header with an extra column is a graph-header defect that names the columns", () => {
+  const extra = DESIGN.replace(
     "| ID | Summary | Prerequisites | Paths |\n| --- | --- | --- | --- |\n| I01 | Parser | none | src/parse.ts |\n| I02 | Loader | I01 | src/load.ts, src/db.ts |",
     "| ID | Priority | Summary | Prerequisites | Paths |\n| --- | --- | --- | --- | --- |\n| I01 | 1 | Parser | none | src/parse.ts |\n| I02 | 2 | Loader | I01 | src/load.ts, src/db.ts |"
   );
 
-  const result = parseDesign(legacy);
+  const result = parseDesign(extra);
   assert.equal(result.ok, false, JSON.stringify(result));
   assert.ok(hasDefects(result));
   assert.equal(result.defects[0]?.code, "graph-header");
   assert.equal(result.defects[0]?.severity, "defect");
-  assert.match(result.defects[0]?.message ?? "", /Priority column is removed/u);
+  assert.match(
+    result.defects[0]?.message ?? "",
+    /ID, Summary, Prerequisites, Paths in that order/u
+  );
 });
 
 test("design parser requires the five increment fields", () => {
