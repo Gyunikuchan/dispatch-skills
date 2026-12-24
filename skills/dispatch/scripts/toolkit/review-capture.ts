@@ -9,7 +9,7 @@ import { artifactHash } from "./artifacts.ts";
 import { governedText } from "./domain/document-lint.ts";
 import { isArtifactReviewKind } from "./domain/ids.ts";
 import { sectionBodies } from "./domain/markdown-structure.ts";
-import { selectTaskBrief, taskMarkdown } from "./domain/plan-views.ts";
+import { taskMarkdown } from "./domain/plan-views.ts";
 import type { ReviewKind } from "./domain/types.ts";
 import { diffPaths, git, gitOk, withTempIndex, headCommit } from "./git.ts";
 import type { GitDeps } from "./git.ts";
@@ -21,7 +21,7 @@ import {
 } from "./integration-state.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";
 import { ToolError } from "./output.ts";
-import { loadPlan, requireBoundPlan } from "./plan-view.ts";
+import { loadPlan, plannedBrief, requireBoundPlan } from "./plan-view.ts";
 import { binding } from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
@@ -30,7 +30,7 @@ import {
   targetSnapshotFile,
 } from "./review-state.ts";
 import type { ReviewSnapshot } from "./review-state.ts";
-import { latestFinishedLaunch } from "./writers.ts";
+import { latestFinishedLaunch } from "./writer-state.ts";
 
 // NOTE: shared by every target rejection so the host can correct its target in one turn.
 export const CODE_TARGETS =
@@ -293,13 +293,9 @@ export const captureReviewTarget = async (
     base = launch.record.data.base.commit;
     head = launch.finished.data.candidate;
 
-    const brief = selectTaskBrief(loadPlan(current, manifest), requested);
-
-    if (!brief) {
-      throw new ToolError("invalid-input", `Unknown task ${requested}`);
-    }
-
-    summary = taskMarkdown(brief);
+    summary = taskMarkdown(
+      plannedBrief(loadPlan(current, manifest), requested)
+    );
   } else {
     if (target === "worktree") {
       ({ base, head } = await worktreeSnapshot(deps, cwd, session));

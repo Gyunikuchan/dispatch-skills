@@ -123,7 +123,7 @@ describe("toolkit writer worktrees", () => {
     assert.equal(pending.output.reason, "candidate-pending");
   });
 
-  // Real Git refuses to add a worktree over a registered path whose directory is gone, so only a prune lets the restore succeed.
+  // Real Git refuses to add a worktree over a registered path whose directory is gone, so the restore must end that registration first.
   it("restores a worktree directory that went missing and reopens the same launch", async (t) => {
     const r = await toolkitRepo();
 
@@ -143,5 +143,41 @@ describe("toolkit writer worktrees", () => {
     assert.equal(restored.exit, 0, JSON.stringify(restored));
     assert.equal(records(r).length, 1);
     assert.equal(r.git(["rev-parse", "HEAD"], cwd), base);
+  });
+
+  it("keeps a stranded recovery sibling registered through the restore of another worktree, so cleanup recovers it", async (t) => {
+    const r = await toolkitRepo();
+
+    t.after(r.cleanup);
+
+    await r.run(["worktree", "create", "T1"]);
+
+    const stranded = launchPath(r);
+
+    const recovery = path.join(
+      path.dirname(stranded),
+      `.${path.basename(stranded)}.cleanup-recovery`
+    );
+
+    await r.run(["worktree", "abandon", "T1", "--reason", "restart"]);
+    fs.renameSync(stranded, recovery);
+    await r.run(["worktree", "create", "T1"]);
+
+    const missing = launchPath(r);
+
+    assert.notEqual(missing, stranded);
+    fs.rmSync(missing, { recursive: true, force: true });
+
+    const restored = await r.run(["worktree", "create", "T1"]);
+
+    assert.equal(restored.exit, 0, JSON.stringify(restored));
+    assert.ok(fs.existsSync(missing));
+
+    const cleaned = await r.run(["worktree", "cleanup"]);
+
+    assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
+    assert.ok(!fs.existsSync(recovery));
+    assert.ok(!fs.existsSync(stranded));
+    assert.ok(fs.existsSync(missing));
   });
 });

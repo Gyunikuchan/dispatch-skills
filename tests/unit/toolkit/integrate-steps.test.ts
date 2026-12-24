@@ -375,6 +375,36 @@ describe("integrate steps on the Git model", () => {
     }
   });
 
+  it("refuses a change that is staged and then reverted, before the integrate step or check run records anything", async () => {
+    const r = await checkRepo();
+
+    try {
+      skipLowApproval(r);
+      await r.level();
+      await candidate(r);
+
+      const file = path.join(r.integration, "src/file.ts");
+      const original = fs.readFileSync(file);
+
+      fs.writeFileSync(file, "staged\n");
+      await r.gitOut(["add", "-A"], r.integration);
+      fs.writeFileSync(file, original);
+
+      const picked = await integrateStep(r, "T1");
+
+      assert.equal(picked.output.reason, "integration-dirty");
+      assert.match(picked.output.summary, /rerun worktree land T1/u);
+      assert.equal(rows(r, "started").length, 0);
+
+      const checked = await r.run(["check", "run"]);
+
+      assert.equal(checked.output.reason, "integration-dirty");
+      assert.equal(rowsOf(r, "evidence").length, 0);
+    } finally {
+      r.cleanup();
+    }
+  });
+
   it("opens the integration on the branch that a failed worktree add left", async () => {
     const r = await checkRepo();
 

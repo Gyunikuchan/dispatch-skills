@@ -24,7 +24,7 @@ import {
   rowsOf,
 } from "./records.ts";
 import type { BoundPaths, Fold, Hashes } from "./records.ts";
-import { candidate, isStale } from "./writers.ts";
+import { candidate, isStale } from "./writer-state.ts";
 
 export const HINT_MAX_BYTES = 240;
 

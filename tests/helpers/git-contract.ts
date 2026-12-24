@@ -828,6 +828,19 @@ export const scenarios: readonly Scenario[] = [
           "prunable gitdir file points to non-existent location\n\n" +
           "worktree <@wex2>\nHEAD <c2>\nbranch refs/heads/ex2\n\n",
       }),
+      git(["worktree", "add", "--detach", "<@wgone>", "<c1>"], {
+        stdout: "HEAD is now at <c1:7> one\n",
+        stderr: "text",
+      }),
+      { remove: "wgone" },
+      git(["worktree", "remove", "--force", "<@wgone>"]),
+      git(["worktree", "list", "--porcelain"], {
+        stdout:
+          "worktree <@main>\nHEAD <c2>\nbranch refs/heads/main\n\n" +
+          "worktree <@wd>\nHEAD <c1>\ndetached\n" +
+          "prunable gitdir file points to non-existent location\n\n" +
+          "worktree <@wex2>\nHEAD <c2>\nbranch refs/heads/ex2\n\n",
+      }),
       git(["worktree", "prune"]),
       git(["worktree", "list", "--porcelain"], {
         stdout:

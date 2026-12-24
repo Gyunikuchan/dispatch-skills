@@ -18,16 +18,11 @@ import {
   sectionOf,
   structuralLines,
 } from "./domain/markdown-structure.ts";
-import { parsePlan } from "./domain/plan-parse.ts";
 import { planPathKey } from "./domain/plan-paths.ts";
-import {
-  selectTaskBrief,
-  taskParts,
-  writerPlanContext,
-} from "./domain/plan-views.ts";
+import { taskParts, writerPlanContext } from "./domain/plan-views.ts";
 import { safeRelativePath } from "./domain/relative-path.ts";
 import type { PlanTask } from "./domain/types.ts";
-import { gate, recordedLevel } from "./gates.ts";
+import { recordedLevel, requireGate } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
 import { withLedger } from "./ledger-append.ts";
 import { currentSnapshot } from "./ledger.ts";
@@ -40,6 +35,7 @@ import {
   ToolError,
   warningCount,
 } from "./output.ts";
+import { plannedBrief, requirePlan } from "./plan-view.ts";
 import { binding, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { packetScope, safeText, sensitiveScan } from "./review-packet.ts";
@@ -47,12 +43,12 @@ import { openPlanReview } from "./review-resume.ts";
 import { canonical } from "./review-state.ts";
 import { fillSlots } from "./template-blocks.ts";
 import {
-  create,
   effectiveTier,
   launches,
   writerBriefFile,
   writerReportFile,
-} from "./writers.ts";
+} from "./writer-state.ts";
+import { create } from "./writers.ts";
 
 /** A governing spec of at most this many file bytes is read whole, because a scoped read of a small spec saves less than its section lookups cost. */
 export const WHOLE_SPEC_MAX_BYTES = 16_384;
@@ -193,11 +189,7 @@ const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
   const bound = binding(fold);
   const planFile = bound?.plan;
   const snapshot = currentSnapshot(ctx.manifest.repositoryRoot, bound);
-  const decision = gate(fold, snapshot.hashes, ctx.phases["plan-review"]);
-
-  if (!decision.allowed) {
-    throw new ToolError(decision.reason, decision.reason);
-  }
+  requireGate(fold, snapshot.hashes, ctx.phases["plan-review"]);
 
   const source = snapshot.bytes.plan;
 
@@ -211,11 +203,7 @@ const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
     throw new ToolError("lint-errors", "Bound spec and plan must be readable");
   }
 
-  const parsed = parsePlan(source);
-
-  if (!parsed.ok) {
-    throw new ToolError("lint-errors", JSON.stringify(parsed.defects));
-  }
+  const plan = requirePlan(source);
 
   const { repositoryRoot } = ctx.manifest;
 
@@ -225,17 +213,13 @@ const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
     binding: bound,
   });
 
-  const selected = selectTaskBrief(parsed.plan, task);
-
-  if (!selected) {
-    throw new ToolError("invalid-input", `Unknown task ${task}`);
-  }
+  const selected = plannedBrief(plan, task);
 
   return {
     bound,
     planFile,
     snapshot,
-    parsed,
+    plan,
     selected,
     lintWarnings,
   };
@@ -279,7 +263,7 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
     planFile,
     snapshot,
     launch,
-    parsed,
+    plan,
     selected,
     lintWarnings,
     level,
@@ -315,7 +299,7 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
             ctx.manifest.repositoryRoot,
             bound.design
           )}\` (governed hash ${snapshot.hashes.design}).`,
-    shared: writerPlanContext(parsed.plan, selected.task.id),
+    shared: writerPlanContext(plan, selected.task.id),
     section,
     criteria,
     specScope: specScope(specBytes, section, criteria),
@@ -332,9 +316,7 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
     reportPath,
     friction: frictionRequest(ctx, "; and "),
     scratchDir: statePath(ctx.session, "scratch"),
-    contracts: parsed.plan.checks
-      .map((command) => `- \`${command}\``)
-      .join("\n"),
+    contracts: plan.checks.map((command) => `- \`${command}\``).join("\n"),
   };
 
   // NOTE: no assert, since authored plan text may quote `{{slot}}` or link syntax that renderTemplate refuses.

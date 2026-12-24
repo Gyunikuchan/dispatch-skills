@@ -345,6 +345,17 @@ const INSPECT_PLAN = planOf(
 
 const TREE = "c".repeat(40);
 
+/** A Git whose checkout is clean: `status` lists nothing, and every other read returns the head tree. */
+const cleanCheckout = (tree: () => string) => async (argv: string[]) => {
+  await Promise.resolve();
+
+  return {
+    exit: 0,
+    stdout: argv[1] === "status" ? "" : `${tree()}\n`,
+    stderr: "",
+  };
+};
+
 const rulingFixture = () => {
   const f = sessionFixture({ memory: true });
   const spec = f.artifact("s.spec.md", REQ_SPEC);
@@ -669,12 +680,7 @@ describe("inspection rulings", () => {
       await bind();
       await openIntegration();
 
-      // The checkout reads as clean: every Git read returns the head tree.
-      f.deps.run = async () => {
-        await Promise.resolve();
-
-        return { exit: 0, stdout: `${TREE}\n`, stderr: "" };
-      };
+      f.deps.run = cleanCheckout(() => TREE);
 
       const first = await ruling("inspection:SC1", "met", {
         tree: "d".repeat(40),
@@ -717,11 +723,7 @@ describe("inspection rulings", () => {
 
       let tree = TREE;
 
-      f.deps.run = async () => {
-        await Promise.resolve();
-
-        return { exit: 0, stdout: `${tree}\n`, stderr: "" };
-      };
+      f.deps.run = cleanCheckout(() => tree);
 
       const first = await append(INSPECTION_INPUT);
       assert.equal(first.value?.deduped, false);

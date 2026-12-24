@@ -5,7 +5,6 @@ import {
   gitOk,
   headCommit,
   isAncestor,
-  isClean,
   parentsOf,
   pathsDigest,
   readOnlyEnv,
@@ -19,6 +18,7 @@ import type { LedgerTransaction } from "./ledger-append.ts";
 import { present, textValue } from "./narrow.ts";
 import { capSummary, refuse } from "./output.ts";
 import { rowsOf } from "./records.ts";
+import { requireClean, uncommittedMessage } from "./session-checkout.ts";
 
 type SyncDeps = GitDeps & Pick<CliDeps, "hook">;
 
@@ -146,15 +146,6 @@ const conflictRefusal = async (
   );
 };
 
-const requireCleanIntegration = async (deps: SyncDeps, cwd: string) => {
-  if (!(await isClean(deps, cwd))) {
-    refuse(
-      "integration-dirty",
-      `The integration worktree has uncommitted changes; commit or discard them, then ${RERUN}`
-    );
-  }
-};
-
 const startMerge = async (deps: SyncDeps, cwd: string, to: string) => {
   await deps.hook?.("sync:after-started");
 
@@ -204,7 +195,7 @@ const beginSync = async (
   }
 
   await requireSupportedGit(deps, cwd);
-  await requireCleanIntegration(deps, cwd);
+  await requireClean(deps, cwd, uncommittedMessage("worktree deliver"));
 
   const { seq } = await tx.append({
     kind: "integrate",
@@ -235,7 +226,7 @@ export const syncCaller = async (
 
   if (now.mergeHead === undefined && now.head === recorded.head) {
     if (pending) {
-      await requireCleanIntegration(deps, cwd);
+      await requireClean(deps, cwd, uncommittedMessage("worktree deliver"));
     }
 
     await startMerge(deps, cwd, recorded.to);

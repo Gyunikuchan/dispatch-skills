@@ -18,7 +18,6 @@ import {
   gitOk,
   gitPaths,
   headCommit,
-  listWorktrees,
   refCommit,
   treeOf,
 } from "./git.ts";
@@ -34,18 +33,18 @@ import { capSummary, result } from "./output.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { abandonedRef, candidateRef } from "./refs.ts";
+import { isRegistered, registeredPaths } from "./session-checkout.ts";
 import {
   cleanupFault,
   hasPathEntry,
-  isRegistered,
   probeWorktreeMove,
   recoverySibling,
   repairControlLink,
   strandedSibling,
   verifyRecovery,
 } from "./worktree-control.ts";
-import { writerLaunches } from "./writers.ts";
-import type { Launch } from "./writers.ts";
+import { writerLaunches } from "./writer-state.ts";
+import type { Launch } from "./writer-state.ts";
 
 /**
  * What makes the integration worktree terminal. `closed`: a `closed` record follows the opening. `source`: no launch is open or waits for integration, and a delivery landed, so the checkout is terminal once it holds this delivered source. Undefined: not terminal.
@@ -219,12 +218,6 @@ interface CleanupView {
   delivered: { seq: number; source: string } | undefined;
   settled: ReturnType<typeof integrationTerminal>;
 }
-
-const registeredPaths = async (deps: CliDeps, root: string) => {
-  const worktrees = await listWorktrees(deps, root);
-
-  return worktrees.map((worktree) => worktree.path);
-};
 
 const cleanupView = async (
   { deps, session, manifest }: HandlerContext,

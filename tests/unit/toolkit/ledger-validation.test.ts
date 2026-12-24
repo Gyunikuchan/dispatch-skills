@@ -2370,7 +2370,7 @@ test("a nested object refusal lists every missing field under its prefix", () =>
 
 const HEAD_TREE = "c".repeat(40);
 
-/** A session with an open integration checkout whose scripted Git reports `scripted.tree` as the head tree and a different tested tree while `scripted.dirty` holds. */
+/** A session with an open integration checkout whose scripted Git reports `scripted.tree` as the head tree and an untracked file while `scripted.dirty` holds. */
 const manualCompleteSession = async () => {
   const f = sessionFixture({ memory: true });
   const calls: string[][] = [];
@@ -2380,11 +2380,15 @@ const manualCompleteSession = async () => {
     await Promise.resolve();
     scripted.calls.push(argv.slice(1));
 
-    return {
-      exit: 0,
-      stdout: `${argv[1] === "write-tree" && scripted.dirty ? "dirty" : scripted.tree}\n`,
-      stderr: "",
-    };
+    if (argv[1] === "status") {
+      return {
+        exit: 0,
+        stdout: scripted.dirty ? "?? new.ts\n" : "",
+        stderr: "",
+      };
+    }
+
+    return { exit: 0, stdout: `${scripted.tree}\n`, stderr: "" };
   };
 
   fs.mkdirSync(path.join(f.session, ".state", "worktrees", "integration"), {
@@ -2471,7 +2475,7 @@ test("one batch of manual-complete records reads the integration tree once", asy
     );
 
     assert.equal(
-      scripted.calls.filter(([verb]) => verb === "write-tree").length,
+      scripted.calls.filter(([verb]) => verb === "rev-parse").length,
       1
     );
     assert.equal(stored().length, 2);
