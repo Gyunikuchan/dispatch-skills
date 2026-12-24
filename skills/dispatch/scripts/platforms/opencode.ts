@@ -6,6 +6,7 @@
 import type { JsonObject } from "../lib/json.ts";
 import { hasText } from "../lib/json.ts";
 import { xdgDir } from "../lib/platform.ts";
+import type { OsEnv } from "../lib/platform.ts";
 import { validSessionId } from "../lib/session-id.ts";
 import {
   COUNTER_FIELDS,
@@ -30,7 +31,6 @@ import { PROXY_KEYS } from "./process-policy.ts";
 import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
 import type {
   LaunchRequest,
-  OsEnv,
   Prelaunch,
   ProbeOutput,
   ProcessResult,

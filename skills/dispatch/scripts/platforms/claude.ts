@@ -3,6 +3,7 @@
 
 import { hasText, isCount, isRecord, parseJson } from "../lib/json.ts";
 import type { JsonObject, JsonValue } from "../lib/json.ts";
+import type { OsEnv } from "../lib/platform.ts";
 import { validSessionId } from "../lib/session-id.ts";
 import { boundModels } from "../lib/usage/bands.ts";
 import {
@@ -27,7 +28,6 @@ import {
   isSandboxUnsupported,
 } from "./response.ts";
 import type {
-  OsEnv,
   ProcessResult,
   RunOutcome,
   SpecOf,

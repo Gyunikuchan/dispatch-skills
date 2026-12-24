@@ -94,7 +94,7 @@ export const BASE_OPTIONAL_COUNTER_KEYS = [
   "reasoning",
 ] as const;
 
-export const OPTIONAL_COUNTER_KEYS = [
+const OPTIONAL_COUNTER_KEYS = [
   ...CACHE_COUNTER_KEYS,
   "cacheWrite5m",
   "cacheWrite1h",

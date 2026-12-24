@@ -4,6 +4,7 @@
 import type { JsonObject } from "../lib/json.ts";
 import { hasText, isRecord } from "../lib/json.ts";
 import { configEnv } from "../lib/platform-registry.ts";
+import type { OsEnv } from "../lib/platform.ts";
 import { validSessionId } from "../lib/session-id.ts";
 import { agyProfileRoot, normalizeAgyModelEffort } from "../lib/usage/agy.ts";
 import { mapCounters, row } from "../lib/usage/read.ts";
@@ -14,7 +15,6 @@ import { osDirname, osJoin } from "./os-path.ts";
 import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
 import type {
   ModeId,
-  OsEnv,
   ProcessResult,
   RunOutcome,
   SpecOf,

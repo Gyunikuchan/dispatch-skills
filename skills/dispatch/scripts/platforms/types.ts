@@ -15,8 +15,6 @@ import type {
   MeasuredUsage,
 } from "../lib/usage/rows.ts";
 
-export type { OsEnv } from "../lib/platform.ts";
-
 export type ModeId = "cli" | "desktop" | "vscode";
 
 /** Stall resumes one delegate run may spend; saved fan-out state past it is stale. */

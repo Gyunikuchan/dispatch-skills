@@ -3,6 +3,7 @@
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { hasText } from "../lib/json.ts";
+import type { OsEnv } from "../lib/platform.ts";
 import { validSessionId } from "../lib/session-id.ts";
 import type { SessionRead } from "../lib/usage/delegate.ts";
 import type { DelegateQuery, DiagnosticUsage } from "../lib/usage/rows.ts";
@@ -29,7 +30,6 @@ import type {
   LaunchRequest,
   LaunchStart,
   ModeId,
-  OsEnv,
   PlatformSpec,
   Prelaunch,
   ProcessPort,

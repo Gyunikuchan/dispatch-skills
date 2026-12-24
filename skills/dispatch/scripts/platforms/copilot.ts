@@ -2,6 +2,7 @@
 // quota moves to the next mode, auth does not; resume `copilot --resume <id>`.
 
 import { hasText } from "../lib/json.ts";
+import type { OsEnv } from "../lib/platform.ts";
 import { validSessionId } from "../lib/session-id.ts";
 import { osJoin } from "./os-path.ts";
 import {
@@ -14,7 +15,6 @@ import {
 import type {
   AttemptIds,
   LaunchRequest,
-  OsEnv,
   ProcessResult,
   RunOutcome,
   SpecOf,

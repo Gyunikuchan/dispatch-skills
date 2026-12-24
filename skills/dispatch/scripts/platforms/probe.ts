@@ -4,6 +4,7 @@ import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { hasText } from "../lib/json.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { currentOs } from "../lib/platform.ts";
+import type { OsEnv } from "../lib/platform.ts";
 import { settleBounded } from "../lib/settle-bounded.ts";
 import { createNodeDiscovery } from "./discovery.ts";
 import type { Discovery } from "./discovery.ts";
@@ -15,7 +16,7 @@ import {
   signalGroup,
   spawnTree,
 } from "./process-policy.ts";
-import type { OsEnv, PlatformSpec, ProbeOutput } from "./types.ts";
+import type { PlatformSpec, ProbeOutput } from "./types.ts";
 
 const CONCURRENCY = 4;
 const PROBE_MS = 10_000;

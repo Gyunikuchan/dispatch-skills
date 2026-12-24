@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { errorMessage } from "./lib/fs-ext.ts";
 import { isEntry } from "./lib/node-fs-ext.ts";
 import { AmbiguousSessionIdentityError, findRepoRoot } from "./lib/session.ts";
 import { main as toolkitMain } from "./toolkit/cli.ts";
@@ -19,8 +18,13 @@ import { printReply, ToolError, toolFailure } from "./toolkit/output.ts";
 
 // SECTION: help — prints call table from contracts or one toolkit.md section as raw text; reads no session, config or ledger.
 const printHelp = (heading: string, deps: CliDeps) => {
-  const fail = (summary: string, reason: string, exit: number) => {
-    printReply(deps.stdout, { ok: false, summary, path: null, reason });
+  const fail = ({ message, reason, exit }: ToolError) => {
+    printReply(deps.stdout, {
+      ok: false,
+      summary: message,
+      path: null,
+      reason,
+    });
 
     return exit;
   };
@@ -43,20 +47,21 @@ const printHelp = (heading: string, deps: CliDeps) => {
       )
     );
   } catch (error) {
-    return fail(errorMessage(error), "fault", 2);
+    return fail(toolFailure(error, "fault"));
   }
 
   const section = helpSection(text, key);
 
   if (section === null) {
     return fail(
-      `Unknown or empty heading; valid headings: ${text
-        .split(/\r?\n/u)
-        .filter((line) => /^#{2,3} /u.test(line))
-        .map((line) => line.replace(/^#{2,3} /u, ""))
-        .join(", ")}`,
-      "usage",
-      1
+      new ToolError(
+        "usage",
+        `Unknown or empty heading; valid headings: ${text
+          .split(/\r?\n/u)
+          .filter((line) => /^#{2,3} /u.test(line))
+          .map((line) => line.replace(/^#{2,3} /u, ""))
+          .join(", ")}`
+      )
     );
   }
 
@@ -70,6 +75,9 @@ const CANDIDATE_LIMIT = 5;
 const CANDIDATE_MAX_BYTES = 1024;
 
 const sessionFailure = (error: unknown, argv: readonly string[]) => {
+  const { message, reason, exit } = toolFailure(error, "fault");
+  const refusal = { ok: false, summary: message, path: null, reason };
+
   if (error instanceof AmbiguousSessionIdentityError) {
     const candidates: string[] = [];
 
@@ -88,32 +96,24 @@ const sessionFailure = (error: unknown, argv: readonly string[]) => {
 
     return {
       reply: {
-        ok: false,
-        summary: error.message,
-        path: null,
-        reason: "fault",
+        ...refusal,
         help: "session reactivate",
         candidates,
         candidateCount,
         omitted: candidateCount - candidates.length,
       },
-      exit: 2,
+      exit,
     };
   }
 
-  const failure = toolFailure(error, "fault");
-
   return {
     reply: {
-      ok: false,
-      summary: failure.message,
-      path: null,
-      reason: failure.reason,
+      ...refusal,
       help: isSessionAction(argv[1] ?? "")
         ? `session ${argv[1]}`
         : "call table",
     },
-    exit: failure.exit,
+    exit,
   };
 };
 

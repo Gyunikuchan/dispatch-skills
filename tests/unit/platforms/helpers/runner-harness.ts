@@ -1,3 +1,4 @@
+import type { OsEnv } from "../../../../skills/dispatch/scripts/lib/platform.ts";
 import { readDelegateSession } from "../../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import { MAX_TOTAL_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
 import type { HostUsageFs } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
@@ -6,7 +7,6 @@ import type { RunnerPorts } from "../../../../skills/dispatch/scripts/platforms/
 import type {
   DelegateRequest,
   Launch,
-  OsEnv,
   PlatformSpec,
   ProcessResult,
   StdoutReport,

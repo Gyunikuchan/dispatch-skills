@@ -5,9 +5,10 @@ import nodeFs from "node:fs";
 
 import { escapeRegExp } from "../lib/escape-regexp.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
+import type { OsEnv } from "../lib/platform.ts";
 import { SPECS } from "./index.ts";
 import { osSeparator } from "./os-path.ts";
-import type { ModeId, OsEnv } from "./types.ts";
+import type { ModeId } from "./types.ts";
 
 export interface DiscoveryFs {
   /** Directory entry names; [] when missing. */
@@ -59,9 +60,7 @@ export const expandCandidate = (candidate: string, fs: DiscoveryFs) => {
 /** A bare name resolves through PATH (and PATHEXT on Windows when it has no extension). */
 const onPath = (name: string, env: OsEnv) => {
   const exts =
-    env.os === "win32" && !/\.[a-z0-9]+$/iu.test(name)
-      ? env.pathExt.map((ext) => ext.toLowerCase())
-      : [""];
+    env.os === "win32" && !/\.[a-z0-9]+$/iu.test(name) ? env.pathExt : [""];
 
   return env.path.flatMap((dir) =>
     exts.map((ext) => `${dir}${osSeparator(env)}${name}${ext}`)

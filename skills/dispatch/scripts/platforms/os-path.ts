@@ -1,4 +1,4 @@
-import type { OsEnv } from "./types.ts";
+import type { OsEnv } from "../lib/platform.ts";
 
 /** The path separator of the probed OS, which may differ from the running one in tests. */
 export const osSeparator = (env: OsEnv) => (env.os === "win32" ? "\\" : "/");

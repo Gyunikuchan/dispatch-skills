@@ -89,7 +89,7 @@ type ScopeFs = Pick<RunnerFs, "realpath" | "readdir">;
 export const GUARDRAIL_HEADER = "[SECURITY GUARDRAIL]";
 
 /** Where the word-pattern exemption applies; worktree roots stay excluded because they hold host source. */
-interface SessionScope {
+interface ExemptionScope {
   sessionRoot?: string;
   sessionRealRoot?: string;
   worktreeRealRoot?: string;
@@ -104,7 +104,7 @@ export const formatSafetyPrompt = (
     sessionRoot,
   }: { workspaceRoot?: string; sessionRoot?: string | undefined } = {}
 ) => {
-  const scope = sessionScope(sessionRoot, fs);
+  const scope = exemptionScope(sessionRoot, fs);
   const lines: string[] = [];
 
   if (hasText(workspaceRoot)) {
@@ -167,7 +167,7 @@ export const findSensitiveMatch = (
     sessionRealRoot = sessionRoot,
     worktreeRealRoot,
     worktreeRoots = [],
-  } = sessionScope(session, fs);
+  } = exemptionScope(session, fs);
 
   const real = fs.realpath(file);
   const candidates = real === null || real === file ? [file] : [file, real];
@@ -231,10 +231,10 @@ export const findSensitiveMatch = (
 };
 
 /** Failed checkout discovery removes the exemption rather than failing open. */
-const sessionScope = (
+const exemptionScope = (
   sessionRoot: string | undefined,
   fs: ScopeFs
-): SessionScope => {
+): ExemptionScope => {
   if (sessionRoot === undefined) {
     return {};
   }

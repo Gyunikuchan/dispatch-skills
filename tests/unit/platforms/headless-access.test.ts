@@ -3,12 +3,12 @@ import { test } from "node:test";
 
 import { PLATFORMS } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
+import type { OsEnv } from "../../../skills/dispatch/scripts/lib/platform.ts";
 import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
 import { launchDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   ModeId,
-  OsEnv,
   ProcessResult,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { tickingElapsed } from "./helpers/runner-harness.ts";

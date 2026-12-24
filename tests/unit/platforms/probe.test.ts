@@ -3,16 +3,14 @@ import { test } from "node:test";
 
 import { PLATFORMS } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
+import type { OsEnv } from "../../../skills/dispatch/scripts/lib/platform.ts";
 import { bwrapArgv } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import { probePlatforms } from "../../../skills/dispatch/scripts/platforms/probe.ts";
 import type {
   ProbeDeps,
   ProbeSpawnPort,
 } from "../../../skills/dispatch/scripts/platforms/probe.ts";
-import type {
-  ModeId,
-  OsEnv,
-} from "../../../skills/dispatch/scripts/platforms/types.ts";
+import type { ModeId } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { defined } from "../../helpers/guards.ts";
 import { scriptedProbeSpawn } from "./helpers/scripted-probe.ts";
 
