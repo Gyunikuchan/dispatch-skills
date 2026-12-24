@@ -699,9 +699,6 @@ const AUTHORS = ["user", "orchestrator", "tool"] as const;
 
 type Author = (typeof AUTHORS)[number];
 
-/** Who appends a phase: `agent` phases are the ones an agent appends with `ledger append`, so the call table lists only them; `tool-only` phases only a toolkit action writes; any other phase is a lifecycle record that toolkit actions maintain. */
-type PhaseAuthor = "agent" | "tool-only";
-
 interface DataContract {
   readonly fields: Fields;
   /** Cross-field rules on data that passed its field rules; `stored` marks a row read back from the ledger. */
@@ -709,7 +706,8 @@ interface DataContract {
 }
 
 interface PhaseContract extends DataContract {
-  readonly author?: PhaseAuthor;
+  /** An agent appends this phase with `ledger append`; toolkit actions write every other one. */
+  readonly author?: "agent";
   readonly appended?: Fields;
 }
 
@@ -990,7 +988,6 @@ const LEDGER_KINDS = {
       committed: {
         movesTree: true,
         fields: { commit: git, source: git, differing: optional(array) },
-        author: "tool-only",
       },
       closed: {
         movesTree: false,
@@ -1000,7 +997,7 @@ const LEDGER_KINDS = {
   },
   increment: {
     phases: {
-      seeded: { fields: incrementIdentity, author: "tool-only" },
+      seeded: { fields: incrementIdentity },
       launched: { fields: incrementIdentity, author: "agent" },
       completed: {
         fields: {
@@ -1147,6 +1144,15 @@ export const KINDS = Object.keys(LEDGER_KINDS) as readonly Kind[];
 export const CONTRACTS: Readonly<Record<Kind, FlatContract | PhasedContract>> =
   LEDGER_KINDS;
 
+/** `<kind>:<phase>` of a record whose phase toolkit actions write, else undefined. */
+export const toolWrittenPhase = ({ kind, data }: LedgerRecord) => {
+  const { phases } = CONTRACTS[kind];
+
+  return phases && "phase" in data && phases[data.phase]?.author !== "agent"
+    ? `${kind}:${data.phase}`
+    : undefined;
+};
+
 interface FlatRecordSchema {
   kind: Kind;
   phased: false;
@@ -1158,7 +1164,7 @@ interface PhaseRecordSchema {
   phase: string;
   required: readonly string[];
   optional: readonly string[];
-  author?: PhaseAuthor;
+  author?: "agent";
 }
 
 interface PhasedRecordSchema {

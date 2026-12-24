@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import {
   appendRecords,
@@ -847,5 +848,46 @@ test("a bind returns every lint warning, and no key for a clean plan", async () 
     } finally {
       f.cleanup();
     }
+  }
+});
+
+test("ledger append stores a phase that the toolkit writes with a repair warning, and an agent phase without one", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const append = async (phase: string, data: JsonObject) => {
+      const { output } = await expectCall(f, 0, [
+        "ledger",
+        "append",
+        f.artifact(
+          `${phase}.json`,
+          JSON.stringify({
+            kind: "integrate",
+            by: "orchestrator",
+            data: { phase, ...data },
+          })
+        ),
+      ]);
+
+      return output.summary;
+    };
+
+    const commit = "a".repeat(40);
+
+    assert.match(
+      await append("done", { task: "T1", commit }),
+      /the toolkit writes integrate:done; append it only to repair/u
+    );
+    assert.doesNotMatch(
+      await append("verification-recheck", {
+        cycle: 1,
+        head: commit,
+        reason: "late fix",
+      }),
+      /the toolkit writes/u
+    );
+    assert.equal(foldLedger(f.session).records.length, 2);
+  } finally {
+    f.cleanup();
   }
 });

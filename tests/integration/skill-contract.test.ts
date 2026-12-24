@@ -158,25 +158,6 @@ test("each ledger kind's help names its fields, authority and key rule", () => {
       // NOTE: parity: each keyed kind's help section states the key requirement.
       assert.match(text, /Requires a key/u, `${schema.kind} requires a key`);
     }
-
-    // Each tool-only phase is marked as such beside its name, and no other phase is.
-    const toolOnly = schema.phased
-      ? schema.phases.filter(({ author }) => author === "tool-only")
-      : [];
-
-    for (const { phase } of toolOnly) {
-      assert.match(
-        text,
-        new RegExp(String.raw`\b${phase}\b[^;]*\btool[ -]only`, "u"),
-        `${schema.kind} ${phase} tool-only`
-      );
-    }
-
-    assert.equal(
-      text.match(/\btool[ -]only/gu)?.length ?? 0,
-      toolOnly.length,
-      `${schema.kind} tool-only markers`
-    );
   }
 
   // The intro lists the keyed kinds in the sentence that asks for explicit keys.

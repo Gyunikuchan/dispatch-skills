@@ -8,7 +8,7 @@ import { foldLedger, queryLedger } from "./ledger.ts";
 import { assertLintClean } from "./lint.ts";
 import { present } from "./narrow.ts";
 import { summaryWithItems, warningCount } from "./output.ts";
-import { isPhase } from "./records.ts";
+import { isPhase, toolWrittenPhase } from "./records.ts";
 import type { LedgerRecord } from "./records.ts";
 import { boundReviews } from "./review-binding.ts";
 import { refreshFindingsSection, rulingReview } from "./review-findings.ts";
@@ -61,9 +61,18 @@ export const ledgerAppend = async ({
   }
 
   const lintWarnings: string[] = [];
+  const repairWarnings: string[] = [];
 
   const admit = (record: LedgerRecord) => {
     assertHandWritten(record);
+
+    const toolPhase = toolWrittenPhase(record);
+
+    if (toolPhase !== undefined) {
+      repairWarnings.push(
+        `the toolkit writes ${toolPhase}; append it only to repair a missing record, because later steps trust it`
+      );
+    }
 
     if (record.kind !== "bind") {
       return;
@@ -82,10 +91,8 @@ export const ledgerAppend = async ({
     }
   };
 
-  const { results, warnings, refreshed, stored, postFold } = await withPostFold(
-    session,
-    deps,
-    async ({ fold, appendBatch }) => {
+  const { results, refreshed, stored, postFold, ...appended } =
+    await withPostFold(session, deps, async ({ fold, appendBatch }) => {
       const batch = await appendBatch(items, admit);
 
       const records = batch.results.map(({ seq }) =>
@@ -109,9 +116,9 @@ export const ledgerAppend = async ({
           .at(-1),
         stored: present(records.at(-1), "an appended record"),
       };
-    }
-  );
+    });
 
+  const warnings = [...appended.warnings, ...repairWarnings];
   const deduped = results.every((row) => row.deduped);
 
   const value = {
