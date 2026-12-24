@@ -1,6 +1,6 @@
 import { ToolError } from "./output.ts";
 
-/** `{{slot}}` substitution without the assert; an unknown slot name refuses instead of emitting raw braces. Prefer `renderTemplate`. */
+/** Skips the relative link check; prefer `renderTemplate`. */
 export const fillSlots = (
   label: string,
   text: string,
@@ -14,7 +14,7 @@ export const fillSlots = (
     return String(slots[name]);
   });
 
-/** A link target with no URI scheme, anchor or angle-bracket form, which a recipient with no base path cannot follow. */
+/** A recipient with no base path cannot follow such a target. */
 export const isRelativeLinkTarget = (target: string) =>
   !/^(?:#|<|[a-zA-Z][a-zA-Z0-9+.-]*:)/u.test(target);
 
@@ -33,7 +33,6 @@ const assertFilled = (label: string, text: string) => {
   }
 };
 
-/** Keeps a marked block's text and drops its markers, or drops the whole block; markers sit on their own lines. */
 const selectBlock = (text: string, marker: string, keep: boolean) =>
   keep
     ? text.replaceAll(
@@ -48,10 +47,10 @@ const selectBlock = (text: string, marker: string, keep: boolean) =>
         ""
       );
 
-/** One marked block: its marker (a regex fragment) and whether its text stays; blocks apply in list order. */
+/** `marker` is a regex fragment; blocks apply in list order. */
 type Block = readonly [marker: string, keep: boolean];
 
-/** The one template pipeline: select marked blocks, fill `{{slot}}` values, then refuse a relative link. A slot with no value refuses in the fill; a `{{token}}` inside a value is quoted text and stays. */
+/** A `{{token}}` inside a value is quoted text and stays. */
 export const renderTemplate = (
   label: string,
   text: string,

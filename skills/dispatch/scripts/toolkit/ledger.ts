@@ -16,7 +16,6 @@ export const foldLedger = (session: string): Fold => {
     try {
       const parsed = parseJson(record);
 
-      // The kind shows even when validation refuses the rest of the record.
       if (isRecord(parsed) && typeof parsed["kind"] === "string") {
         kind = `, kind ${parsed["kind"]}`;
       }

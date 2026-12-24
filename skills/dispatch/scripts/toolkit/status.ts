@@ -45,6 +45,7 @@ import type { OwedRound } from "./lite-debt.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { boundPlan, checks } from "./plan-view.ts";
+import type { Check } from "./plan-view.ts";
 import { proofWarnings } from "./proof-view.ts";
 import {
   binding,
@@ -96,63 +97,34 @@ interface IntegrationView {
   closed: boolean;
 }
 
-interface WorktreeSections {
-  writers: WriterStatus[] | Unavailable;
-  integration: IntegrationView | Unavailable | null;
-}
+type PlanRead = ReturnType<typeof boundPlan>;
 
-interface CriteriaResult {
-  criteria: string[] | Unavailable;
-  criterionStatuses: CriterionStatus[];
-}
+const unavailable = (reason: string): Unavailable => ({
+  state: "unavailable",
+  reason,
+});
 
-interface DerivedSections {
-  plan: ParsedPlan | undefined;
-  sections: WorktreeSections | undefined;
-  writerPathRejected: boolean;
-  loadCriteria: () => Promise<CriteriaResult> | CriteriaResult;
-}
-
-// oxlint-disable-next-line eslint/complexity -- shared section derivation validates stored paths and observes writer, integration, and criteria state.
-const deriveStatusSections = async (
+/** A launch path that leaves the session hides every task's state. */
+const writerSection = async (
   session: string,
-  repositoryRoot: string,
   deps: CliDeps,
-  fold: Fold
-): Promise<DerivedSections> => {
-  const opened = integrationRecord(fold);
-  const hasWriters = fold.records.some((record) => record.kind === "writer");
+  fold: Fold,
+  read: PlanRead
+): Promise<WriterStatus[] | Unavailable> => {
+  const worktrees = new Map<string, Extract<StoredPath, { ok: true }>>();
 
-  if (!opened && !hasWriters) {
-    return {
-      plan: undefined,
-      sections: undefined,
-      writerPathRejected: false,
-      loadCriteria: () => ({ criteria: [], criterionStatuses: [] }),
-    };
+  for (const { data } of rowsOf(fold, "writer", "launched")) {
+    const stored = storedPath(session, data.path);
+
+    if (!stored.ok) {
+      return unavailable(stored.reason);
+    }
+
+    worktrees.set(data.path, stored);
   }
 
-  const read = boundPlan(fold, repositoryRoot);
-  const plan = read.state === "ok" ? read.plan : undefined;
-  const reason = read.state === "ok" ? "" : read.reason;
-  const unavailable = { state: "unavailable", reason };
-
-  const checkedWriters = new Map<string, StoredPath>();
-  let rejectedWriterReason: string | undefined;
-
-  for (const record of rowsOf(fold, "writer", "launched")) {
-    const { path: relative } = record.data;
-
-    if (checkedWriters.has(relative)) {
-      continue;
-    }
-
-    const checked = storedPath(session, relative);
-    checkedWriters.set(relative, checked);
-
-    if (!checked.ok && rejectedWriterReason === undefined) {
-      rejectedWriterReason = checked.reason;
-    }
+  if (read.state !== "ok") {
+    return unavailable(read.reason);
   }
 
   const observations = new Map<
@@ -160,139 +132,153 @@ const deriveStatusSections = async (
     { exists: boolean; dirty: boolean; head: string }
   >();
 
-  if (plan && rejectedWriterReason === undefined) {
-    for (const [relative, checked] of checkedWriters) {
-      if (!checked.ok) {
-        continue;
-      }
-
-      const { file: cwd } = checked;
-      const exists = checked.real !== null;
-      observations.set(relative, {
-        exists,
-        dirty: exists
-          ? // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-            !(await isClean(deps, cwd))
-          : false,
-        // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-        head: exists ? await headCommit(deps, cwd) : "",
-      });
-    }
-  }
-
-  let writers: WriterStatus[] | Unavailable;
-
-  if (rejectedWriterReason !== undefined) {
-    writers = { state: "unavailable", reason: rejectedWriterReason };
-  } else if (plan) {
-    writers = writerStates(
-      fold,
-      plan.tasks.map((task) => task.id),
-      (relative, task, launch) => ({
-        ...present(observations.get(relative), "the observed writer worktree"),
-        reported: fs.existsSync(writerReportFile(session, task, launch)),
-      })
-    );
-  } else {
-    writers = unavailable;
-  }
-
-  let integration: IntegrationView | Unavailable | null = null;
-
-  let loadCriteria: () => Promise<CriteriaResult> | CriteriaResult = () => ({
-    criteria: plan ? checks(plan).map((check) => check.criterion) : unavailable,
-    criterionStatuses: [],
-  });
-
-  if (opened) {
-    const checkedIntegration = storedPath(session, opened.data.path);
-
-    if (checkedIntegration.ok) {
-      const { file: cwd } = checkedIntegration;
-      const exists = checkedIntegration.real !== null;
-
-      const head = exists ? await headCommit(deps, cwd) : null;
-
-      const pending = pendingIntegration(fold);
-
-      const conflict = pending
-        ? (rowsOf(fold, "integrate", "conflict").findLast(
-            (record) => record.seq > pending.seq
-          )?.data ?? null)
-        : null;
-
-      const delivered = landedDelivery(fold)?.record;
-
-      integration = {
-        source: delivered?.data.source ?? null,
-        to: null,
-        path: opened.data.path,
-        branch: opened.data.branch,
-        head,
-        state: exists ? "present" : "missing",
-        pendingConflict: conflict,
-        undelivered:
-          head !== null &&
-          head !== (delivered?.data.source ?? currentBase(fold)),
-        closed: integrationClosed(fold),
-      };
-
-      if (exists && plan) {
-        loadCriteria = async () => {
-          const all = checks(plan);
-          let tree: CurrentTree;
-
-          try {
-            tree = await currentTree(deps, session, cwd);
-          } catch {
-            return {
-              criteria: all.map((c) => c.criterion),
-              criterionStatuses: [],
-            };
+  for (const [relative, { file, real }] of worktrees) {
+    observations.set(
+      relative,
+      real === null
+        ? { exists: false, dirty: false, head: "" }
+        : {
+            exists: true,
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one Git process at a time.
+            dirty: !(await isClean(deps, file)),
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one Git process at a time.
+            head: await headCommit(deps, file),
           }
-
-          const evidenceStatuses = criterionStatuses(
-            fold,
-            all,
-            tree,
-            await preservedInspections(deps, cwd, fold, all, tree)
-          );
-
-          return {
-            criteria: evidenceStatuses
-              .filter((row) => !isProved(row))
-              .map((row) => row.criterion),
-            criterionStatuses: evidenceStatuses,
-          };
-        };
-      }
-    } else {
-      const rejected = {
-        state: "unavailable",
-        reason: checkedIntegration.reason,
-      };
-
-      integration = rejected;
-
-      loadCriteria = () => ({
-        criteria: rejected,
-        criterionStatuses: [],
-      });
-    }
+    );
   }
+
+  return writerStates(
+    fold,
+    read.plan.tasks.map((task) => task.id),
+    (relative, task, launch) => ({
+      ...present(observations.get(relative), "the observed writer worktree"),
+      reported: fs.existsSync(writerReportFile(session, task, launch)),
+    })
+  );
+};
+
+const integrationSection = async (
+  session: string,
+  deps: CliDeps,
+  fold: Fold
+): Promise<IntegrationView | Unavailable | null> => {
+  const opened = integrationRecord(fold);
+
+  if (!opened) {
+    return null;
+  }
+
+  const stored = storedPath(session, opened.data.path);
+
+  if (!stored.ok) {
+    return unavailable(stored.reason);
+  }
+
+  const exists = stored.real !== null;
+  const head = exists ? await headCommit(deps, stored.file) : null;
+  const pending = pendingIntegration(fold);
+
+  const conflict = pending
+    ? rowsOf(fold, "integrate", "conflict").findLast(
+        (record) => record.seq > pending.seq
+      )
+    : undefined;
+
+  const source = landedDelivery(fold)?.record.data.source ?? null;
 
   return {
-    plan,
-    sections: { writers, integration },
-    writerPathRejected: rejectedWriterReason !== undefined,
-    loadCriteria,
+    source,
+    to: null,
+    path: opened.data.path,
+    branch: opened.data.branch,
+    head,
+    state: exists ? "present" : "missing",
+    pendingConflict: conflict?.data ?? null,
+    undelivered: head !== null && head !== (source ?? currentBase(fold)),
+    closed: integrationClosed(fold),
+  };
+};
+
+/** Null when Git cannot read the tree of `cwd`. */
+const observedCriteria = async (
+  session: string,
+  deps: CliDeps,
+  fold: Fold,
+  all: readonly Check[],
+  cwd: string
+): Promise<CriterionStatus[] | null> => {
+  let tree: CurrentTree;
+
+  try {
+    tree = await currentTree(deps, session, cwd);
+  } catch {
+    return null;
+  }
+
+  return criterionStatuses(
+    fold,
+    all,
+    tree,
+    await preservedInspections(deps, cwd, fold, all, tree)
+  );
+};
+
+const criteriaSection = async (
+  session: string,
+  deps: CliDeps,
+  fold: Fold,
+  read: PlanRead,
+  integration: IntegrationView | Unavailable | null
+) => {
+  const unreadable =
+    integration !== null && "reason" in integration ? integration : undefined;
+
+  if (unreadable || read.state !== "ok") {
+    return {
+      criteria:
+        unreadable ?? unavailable(read.state === "ok" ? "" : read.reason),
+      criterionStatuses: [],
+    };
+  }
+
+  const all = checks(read.plan);
+  const cwd = integrationCheckout(session, fold);
+
+  const rows =
+    cwd === null ? null : await observedCriteria(session, deps, fold, all, cwd);
+
+  return {
+    criteria: (rows?.filter((row) => !isProved(row)) ?? all).map(
+      ({ criterion }) => criterion
+    ),
+    criterionStatuses: rows ?? [],
+  };
+};
+
+const worktreeSections = async (
+  session: string,
+  repositoryRoot: string,
+  deps: CliDeps,
+  fold: Fold
+) => {
+  if (!integrationRecord(fold) && rowsOf(fold, "writer").length === 0) {
+    return {};
+  }
+
+  const read = boundPlan(fold, repositoryRoot);
+  const writers = await writerSection(session, deps, fold, read);
+  const integration = await integrationSection(session, deps, fold);
+
+  return {
+    writers,
+    integration,
+    ...(await criteriaSection(session, deps, fold, read, integration)),
   };
 };
 
 // SECTION: Late fixes
 const LATE_FIX_DECISION = "re-check or record late-fix:<commit> unaffected";
 
-/** Counts of fix commits after the head that the current proof tested and of unaddressed ones; the list stays out of the compact view. */
 const lateFixView = (fold: Fold) => {
   const { fixes } = lateFixes(fold);
   const proof = currentRuntimeVerification(fold);
@@ -312,7 +298,6 @@ const lateFixView = (fold: Fold) => {
   };
 };
 
-/** The compact view carries the counts only, and only when a late fix exists. */
 const compactLateFixes = (fold: Fold) => {
   const { counts, fixes } = lateFixView(fold);
 
@@ -351,12 +336,7 @@ const statusReport = async (
     openRepositoryReports(session, fold, review)
   );
 
-  const derived = await deriveStatusSections(
-    session,
-    repositoryRoot,
-    deps,
-    fold
-  );
+  const sections = await worktreeSections(session, repositoryRoot, deps, fold);
 
   const rejectionWarnings = pendingRejectionWarnings(
     session,
@@ -386,7 +366,7 @@ const statusReport = async (
     bound,
     current,
     approved: latest(fold, "approval")?.data ?? {},
-    gate: gate(fold, current, policy, level),
+    gate: gate(fold, current, policy),
     escalations: openEscalations(fold).map((record) => record.data),
     reviews,
     recordCount: fold.records.length,
@@ -399,10 +379,7 @@ const statusReport = async (
     ...(rejectionWarnings.length > 0 && { rejectionWarnings }),
     ...(lite.owed && { owedLite: lite.owed }),
     ...(warnings.length > 0 && { warnings }),
-    ...(derived.sections && {
-      ...derived.sections,
-      ...(await derived.loadCriteria()),
-    }),
+    ...sections,
   };
 };
 
@@ -447,7 +424,6 @@ export const RESUME_ROUTES = {
   "increment-blocked": { next: "inspect", action: "increment" },
   "final-integration-pending": { next: "continue", action: "ledger append" },
   "design-complete": { next: "done" },
-  // existing reasons: next unchanged
   "state-unreadable": { next: "inspect", action: "status show" },
   "gate-blocked": { next: "inspect", action: "status show" },
   "delivery-blocked": { next: "inspect", action: "status show" },
@@ -468,7 +444,6 @@ interface ResumeView {
   evidence?: string;
   round?: string;
   owedLite?: OwedRound;
-  /** A `writer-open` row whose worktree is clean at its base with no report file. */
   untouched?: true;
   increments?: readonly IncrementEntry[];
 }
@@ -491,20 +466,14 @@ interface DesignView {
   increments: IncrementEntry[];
 }
 
-const designBlock = (
-  reason: ResumeReason,
-  evidence?: string,
-  round?: string
-): DesignView => ({
+const designBlock = (reason: ResumeReason, evidence?: string): DesignView => ({
   reason,
   ...(evidence !== undefined && { evidence }),
-  ...(round !== undefined && { round }),
   increments: [],
 });
 
 const DEFECTS_LISTED = 3;
 
-/** The first defects of a design that fails to parse, as `L<line|-> <code>: <message>`. */
 const defectEvidence = (defects: readonly LintDefect[]) => {
   const listed = defects.slice(0, DEFECTS_LISTED).map(lintLine);
 
@@ -516,7 +485,7 @@ const defectEvidence = (defects: readonly LintDefect[]) => {
   );
 };
 
-/** The seed action; a host that does not inherit the parent's model and effort needs the flag for the brief, so the action names it. */
+/** A host that does not inherit the parent's model and effort needs the flag for the brief. */
 const SEED_COMMAND = (id: string, host: string | undefined) =>
   `session seed-increment --design-session <session> --increment ${id} --host <platform> --brief${
     host === undefined || inheritsModelEffort(host)
@@ -524,7 +493,6 @@ const SEED_COMMAND = (id: string, host: string | undefined) =>
       : " --parent-model-effort <text>"
   }`;
 
-/** The listed entry of an increment that is not `completed` or `waiting`; `waits` names what keeps an unadmitted one back. */
 const incrementEntry = (
   id: string,
   state: IncrementState,
@@ -562,7 +530,6 @@ const incrementEntry = (
   ];
 };
 
-/** Reason and per-increment entries of a design session that no plan binds. */
 const designResume = (ctx: SessionScope, fold: Fold): DesignView => {
   const { manifest } = ctx;
 
@@ -650,7 +617,6 @@ const designResume = (ctx: SessionScope, fold: Fold): DesignView => {
   );
 };
 
-/** A design whose increments are all `completed` is complete only once a `final-integration` record names the repository HEAD; with diagnostics on, completion then names `diagnostics render`. */
 const completedDesign = async (
   { config, deps, manifest }: SessionScope,
   fold: Fold,
@@ -677,7 +643,6 @@ const completedDesign = async (
 
 // oxlint-disable-next-line eslint/complexity -- task phase precedence scans seven ordered tiers across plan tasks.
 const taskPhaseReason = (
-  fold: Fold,
   plan: ParsedPlan,
   writers: WriterStatus[],
   integration: IntegrationView
@@ -701,10 +666,11 @@ const taskPhaseReason = (
 
   const conflictTask = integration.pendingConflict?.task;
 
-  for (const task of plan.tasks) {
-    if (conflictTask === task.id) {
-      return { reason: "integration-conflict", task: task.id };
-    }
+  if (
+    conflictTask !== undefined &&
+    plan.tasks.some((task) => task.id === conflictTask)
+  ) {
+    return { reason: "integration-conflict", task: conflictTask };
   }
 
   const firstIn = (reason: ResumeReason, ...states: WriterState[]) => {
@@ -751,7 +717,6 @@ const taskPhaseReason = (
   return "state-unreadable";
 };
 
-// A recorded conflict of the pending sync, or a path that the integration worktree still holds unmerged.
 const syncHasConflict = async (
   ctx: SessionScope,
   fold: Fold,
@@ -772,7 +737,7 @@ const syncHasConflict = async (
   return unmerged.length > 0;
 };
 
-/** Whether the baseline still owes a run: a plan with commands and no checkout, a checkout that the caller left behind, or a command without a recorded run, passed or failed, on the clean tree of the integration HEAD. A plan that does not read owes one, so that `check run` reports why. */
+/** A plan that does not read owes a run, so that `check run` reports why. */
 const baselineIncomplete = async (
   { deps, manifest }: SessionScope,
   fold: Fold,
@@ -849,22 +814,27 @@ export const resumeStatus = async (ctx: SessionScope) => {
     };
   };
 
-  const reviewResult = ({ reason, ...rest }: ReviewStep) =>
+  const reviewResult = ({
+    reason,
+    ...rest
+  }: ReviewStep | NonNullable<ReturnType<typeof openPlanReview>>) =>
     result(reason, rest);
 
-  // Before the first writer launch, the open plan review, the approval gate and the baseline hold the run in that order; null when none does.
+  const gateOpen = (fold: Fold) =>
+    gate(
+      fold,
+      currentHashes(manifest.repositoryRoot, binding(fold)),
+      ctx.phases["plan-review"]
+    ).allowed;
+
   const planPhase = async (fold: Fold, cwd: string | null) => {
     const review = openPlanReview(ctx, fold);
 
     if (review) {
-      const { reason, ...rest } = review;
-
-      return result(reason, rest);
+      return reviewResult(review);
     }
 
-    const current = currentHashes(manifest.repositoryRoot, binding(fold));
-
-    if (!gate(fold, current, ctx.phases["plan-review"]).allowed) {
+    if (!gateOpen(fold)) {
       return result("approval-pending");
     }
 
@@ -977,33 +947,26 @@ export const resumeStatus = async (ctx: SessionScope) => {
       return result("delivery-pending");
     }
 
-    const derived = await deriveStatusSections(
-      session,
-      manifest.repositoryRoot,
-      deps,
-      fold
-    );
-
-    const integrationView = derived.sections?.integration;
+    const read = boundPlan(fold, manifest.repositoryRoot);
+    const writers = await writerSection(session, deps, fold, read);
+    const integration = await integrationSection(session, deps, fold);
 
     if (
-      derived.writerPathRejected ||
-      !integrationView ||
-      !("head" in integrationView) ||
-      integrationView.state !== "present"
+      read.state !== "ok" ||
+      !Array.isArray(writers) ||
+      !integration ||
+      !("head" in integration) ||
+      integration.state !== "present"
     ) {
       return result("state-unreadable");
     }
 
-    const { head } = integrationView;
+    const { plan } = read;
+    const { head } = integration;
     const base = currentBase(fold);
     const cwd = integrationCheckout(session, fold);
 
     if (cwd === null || !isGitObjectId(head) || !isGitObjectId(base)) {
-      return result("state-unreadable");
-    }
-
-    if (!derived.plan) {
       return result("state-unreadable");
     }
 
@@ -1023,22 +986,11 @@ export const resumeStatus = async (ctx: SessionScope) => {
     });
 
     if (review === null) {
-      const current = currentHashes(manifest.repositoryRoot, binding(fold));
-
-      if (!gate(fold, current, ctx.phases["plan-review"]).allowed) {
+      if (!gateOpen(fold)) {
         return result("gate-blocked", { evidence: "approval" });
       }
 
-      if (!Array.isArray(derived.sections?.writers)) {
-        return result("state-unreadable");
-      }
-
-      const taskOutcome = taskPhaseReason(
-        fold,
-        derived.plan,
-        derived.sections.writers,
-        integrationView
-      );
+      const taskOutcome = taskPhaseReason(plan, writers, integration);
 
       if (taskOutcome === "state-unreadable") {
         return result("state-unreadable");
@@ -1050,16 +1002,14 @@ export const resumeStatus = async (ctx: SessionScope) => {
         return result(reason, named);
       }
 
-      const { criteria, criterionStatuses: rows } =
-        await derived.loadCriteria();
+      const all = checks(plan);
 
-      if (!Array.isArray(criteria)) {
-        return result("state-unreadable");
-      }
+      const rows =
+        (await observedCriteria(session, deps, fold, all, cwd)) ?? [];
 
       // A waived command no longer holds the run: only a missing automated row does.
       const automated = new Set(
-        checks(derived.plan)
+        all
           .filter((check) => !skipsCheckEvidence(check))
           .map((check) => check.criterion)
       );
@@ -1081,13 +1031,9 @@ export const resumeStatus = async (ctx: SessionScope) => {
       if (codeReviewOwed(fold, ctx.phases["code-review"])) {
         return result("review-pending");
       }
-
-      const block = await deliveryReadiness(ctx, fold, cwd);
-
-      return block ? routed(block) : result("delivery-pending");
     }
 
-    if (review.held) {
+    if (review?.held) {
       return reviewResult(review.held);
     }
 
@@ -1098,7 +1044,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
       return result("delivery-pending");
     }
 
-    return block.route === "review" && review.next
+    return block.route === "review" && review?.next
       ? reviewResult(review.next)
       : routed(block);
   } catch (error) {

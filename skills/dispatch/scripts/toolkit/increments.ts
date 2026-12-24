@@ -1,5 +1,3 @@
-// The increments of a design session: their recorded states and the gates that admit the next one.
-
 import fs from "node:fs";
 import path from "node:path";
 
@@ -32,7 +30,7 @@ const isDirectory = (dir: string) => {
 const latestIncrement = (fold: Fold, id: string) =>
   rowsOf(fold, "increment").findLast((row) => row.data.increment === id);
 
-/** Each increment's state from its latest `increment` record; `missing` is a `seeded` or `launched` record whose folder is gone. */
+/** `missing` is a `seeded` or `launched` record whose folder is gone. */
 const incrementStates = (
   design: ParsedDesign,
   fold: Fold,
@@ -71,7 +69,6 @@ const incrementStates = (
   );
 };
 
-/** The bound files of a design session and the gates of its design; each caller refuses or routes in its own order. */
 export const designGates = (
   fold: Fold,
   repositoryRoot: string,
@@ -95,7 +92,6 @@ export const designGates = (
   };
 };
 
-/** The recorded state of each increment, and which increments an active one keeps from starting. */
 export const incrementBoard = (
   design: ParsedDesign,
   fold: Fold,
@@ -109,7 +105,6 @@ export const incrementBoard = (
       .map(({ id }) => id)
       .filter((id) => wanted.includes(stateOf(id)));
 
-  /** The active increments, and those in `admitted`, that must not run beside `id`. */
   const clashes = (id: string, admitted: readonly string[] = []) =>
     incompatibleIncrements(design, id, [
       ...inState("seeded", "launched"),

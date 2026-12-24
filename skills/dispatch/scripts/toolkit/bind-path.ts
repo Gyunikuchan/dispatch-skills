@@ -6,7 +6,6 @@ import { safeRelativePath } from "./domain/relative-path.ts";
 
 type Realpath = (file: string) => string;
 
-/** The canonical repository-relative path, or why the path cannot name a repository file. */
 type BindPath = { path: string } | { reason: string };
 
 // A root, drive or UNC form decides how every path is parsed, so a Windows path on a POSIX root refuses instead of misparsing.
@@ -21,7 +20,7 @@ const hostRealpath = (windowsRoot: boolean): Realpath =>
     ? (file) => fs.realpathSync.native(file)
     : (file) => fs.realpathSync(file).normalize("NFC");
 
-/** Resolves the nearest existing ancestor and appends the missing remainder, so a deleted file keeps its lexical form; undefined when no ancestor resolves. */
+/** A deleted file keeps its lexical form. */
 const resolveBelow = (
   mod: typeof path.posix,
   realpath: Realpath,
@@ -35,7 +34,6 @@ const resolveBelow = (
     try {
       resolved = mod.join(realpath(head), ...missing);
     } catch {
-      // A missing or unreadable segment moves the lookup to its parent; the filesystem root ends it.
       const parent = mod.dirname(head);
 
       if (parent === head) {
@@ -50,11 +48,7 @@ const resolveBelow = (
   return resolved;
 };
 
-/**
- * Normalizes one `bind` path to the repository-relative forward-slash form with on-disk casing.
- * `root` is the manifest repository root; `os` is the host OS, which alone has Git Bash drive paths (`/c/...`).
- * `realpath` replaces the host lookup so tests can exercise Windows forms on any OS.
- */
+/** `os` is the host OS, which alone has Git Bash drive paths (`/c/...`); tests replace `realpath` to exercise Windows forms on any OS. */
 export const normalizeBindPath = (
   raw: string,
   root: string,

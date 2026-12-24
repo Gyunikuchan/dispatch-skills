@@ -47,7 +47,7 @@ const launchValues = (entry: LaunchEntry | undefined): LaunchValues =>
 export const briefShortPath = (file: string) =>
   stateRel("briefs", path.basename(file));
 
-/** The Dispatch CLI that rendered a brief, which verifier and explorer agents run for lint; `node` accepts the forward-slash form in PowerShell and POSIX shells alike. */
+/** `node` accepts the forward-slash form in PowerShell and POSIX shells alike. */
 export const cliPathFor = (skillRoot: string) =>
   toPosixPath(path.join(skillRoot, "scripts", "dispatch.ts"));
 
@@ -91,7 +91,6 @@ export const briefSummary = (
   return heading + launch + ending;
 };
 
-/** The host's utility entry and launch values of one worker render; a config that does not exist adds a warning. */
 export const resolveHost = (ctx: HandlerContext) => {
   const { host, config: file } = ctx;
   const config = configOf(file);
@@ -102,7 +101,6 @@ export const resolveHost = (ctx: HandlerContext) => {
     warnings: host !== null && file.state === "absent" ? [file.message] : [],
     utility,
     launch: launchValues(utility),
-    /** Launch values of a lead or writer from the host's `coding` entry at `level`. */
     codingLaunch: (level: Level) =>
       launchValues(
         host === null ? undefined : resolveLevel(config?.coding[host], level)
@@ -110,9 +108,8 @@ export const resolveHost = (ctx: HandlerContext) => {
   };
 };
 
-export type Resolved = ReturnType<typeof resolveHost>;
+type Resolved = ReturnType<typeof resolveHost>;
 
-/** The role's dispatch rules for the host platform; a missing utility entry renders the unconfigured line. */
 export const dispatchRulesFor = (
   ctx: HandlerContext,
   role: DispatchRulesRole,
@@ -127,7 +124,6 @@ export const dispatchRulesFor = (
     utility: utility ? withLaunch(utility) : null,
   });
 
-/** The reply-list item that asks a subagent for Dispatch friction, led by `separator`; empty with diagnostics off, so that render keeps its bytes. */
 export const frictionRequest = (ctx: HandlerContext, separator: string) =>
   diagnosticsOn(ctx.config)
     ? `${separator}only when a Dispatch instruction conflicted, forced a guess or wasted work, at most two lines \`Dispatch friction: <rule>; <what happened>; <cost>\`, with no user source or absolute path`
@@ -142,7 +138,6 @@ const readQualityBar = (skillRoot: string) =>
     "utf-8"
   );
 
-/** The quality-bar bullet that the named anchor holds, for the lite brief. */
 export const briefBarBullet = (skillRoot: string, name: string) =>
   `- ${slotText(readQualityBar(skillRoot), name)}`;
 
@@ -171,7 +166,6 @@ export const renderBriefTemplate = (
     values
   );
 
-/** The first free `<base>-<n>.md` path among the session's briefs, whose directory exists afterwards. */
 export const nextBriefPath = (session: string, base: string) => {
   const directory = statePath(session, "briefs");
   fs.mkdirSync(directory, { recursive: true });
@@ -195,14 +189,14 @@ export const writeBrief = (
   ctx.observer?.launch(role, file);
 };
 
-/** Research explorer inline reply size limit rendered into the explorer brief. */
+/** In bytes. */
 export const RESEARCH_REPLY_LIMIT = 8192;
 
 // One byte of reading per token of `context-limit`: on 330 Claude-host launches, startup plus 0.66 tokens per byte read put a 150 KB launch near 147,000 tokens.
 export const readingBudget = (contextLimit: number) =>
   `${Math.max(1, Math.floor(contextLimit / 1000)).toLocaleString("en-US")} KB`;
 
-/** Writes the next brief of `kind` and builds its reply. Without `launch` the reply names no model, because the child takes it from its parent. */
+/** Without `launch` the reply names no model, because the child takes it from its parent. */
 export const publishBrief = (
   ctx: HandlerContext,
   {

@@ -11,7 +11,6 @@ import {
 import type { CliDeps, HandlerContext, NativeFailure } from "./handler.ts";
 import { ToolError } from "./output.ts";
 
-/** The argv and stdin a payload reader reads; a full handler context satisfies it. */
 interface PayloadInput {
   readonly args: HandlerContext["args"];
   readonly values: HandlerContext["values"];
@@ -28,7 +27,6 @@ export const readRequiredReason = (ctx: Pick<PayloadInput, "values">) => {
   return value;
 };
 
-/** The `--native-failed '<attempt>=<reason>'` values, split at the first `=`; the reason keeps the evidence of a native failure. */
 export const readNativeFailures = (
   ctx: Pick<PayloadInput, "values">
 ): NativeFailure[] =>
@@ -266,7 +264,6 @@ const resolveSource = (ctx: PayloadInput, spec: JsonPayloadSpec): RawSource => {
   return { kind: "loaded", ...loaded };
 };
 
-/** Reads a non-blank text payload from a positional/flag file path, stdin `-`, or an inline text flag. */
 export const readTextPayload = (ctx: PayloadInput, spec: TextPayloadSpec) => {
   const resolved = resolveSource(ctx, spec);
 
@@ -281,7 +278,6 @@ export const readTextPayload = (ctx: PayloadInput, spec: TextPayloadSpec) => {
   return resolved.text;
 };
 
-/** Reads and parses a JSON payload from a file path, stdin `-`, inline `--json` flag, or co-required direct flags. */
 export const readJsonPayload = (ctx: PayloadInput, spec: JsonPayloadSpec) => {
   const sourced = resolveSource(ctx, spec);
 

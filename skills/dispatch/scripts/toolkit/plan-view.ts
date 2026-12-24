@@ -22,11 +22,11 @@ export interface Check {
   /** Every plan check for the `contract` row and each `check` criterion, none for an `inspect` or `review` criterion. */
   commands: readonly string[];
   evidenceClass: CheckEvidenceClass;
-  /** For an `inspect` criterion, what its text and `Review:` lines name; null when no ruling may carry across a sync. */
+  /** Null when no ruling may carry across a sync. */
   inspectPaths?: InspectPaths | null;
 }
 
-/** The tokens of each `artifact:`, `file:` or `path:` segment apart from the other tokens, because only a segment must name existing paths. */
+/** `artifact:`, `file:` and `path:` segments stay apart, because only a segment must name existing paths. */
 export interface InspectPaths {
   segments: readonly (readonly string[])[];
   others: readonly string[];
@@ -34,7 +34,6 @@ export interface InspectPaths {
 
 const UNBOUND = "No bound plan";
 
-/** The bound plan path; refuses when the latest `bind` record names none, and reads no file. */
 export const requireBoundPlan = (fold: Fold, reason = UNBOUND) => {
   const plan = binding(fold)?.plan;
 
@@ -51,7 +50,6 @@ type BoundPlan =
   | { state: "unreadable"; path: string; error: unknown; reason: string }
   | { state: "defects"; path: string; reason: string };
 
-/** Reads and parses the bound plan without throwing; `reason` words a failure for display, and callers may word their own. */
 export const boundPlan = (fold: Fold, repositoryRoot: string): BoundPlan => {
   const relative = binding(fold)?.plan;
 
@@ -81,7 +79,6 @@ export const boundPlan = (fold: Fold, repositoryRoot: string): BoundPlan => {
       };
 };
 
-/** The plan that `source` holds; refuses its defects. */
 export const requirePlan = (source: string) => {
   const parsed = parsePlan(source);
 
@@ -100,7 +97,6 @@ export const loadPlan = (fold: Fold, manifest: Manifest) =>
     )
   );
 
-/** The parsed content of one task; refuses an unknown ID and names the valid ones. */
 export const plannedBrief = (plan: ParsedPlan, id: string) => {
   const brief = selectTaskBrief(plan, id);
 
@@ -118,7 +114,7 @@ export const plannedBrief = (plan: ParsedPlan, id: string) => {
 export const ownedPaths = (plan: ParsedPlan, id: string) =>
   plannedBrief(plan, id).task.paths;
 
-/** The task's identity: its parsed content without the authored text and its place, so moved or reformatted lines keep it. */
+/** Moved or reformatted lines keep the identity. */
 export const taskSection = (plan: ParsedPlan, id: string) => {
   const content = JSON.stringify(
     plannedBrief(plan, id),
@@ -154,7 +150,7 @@ const reviewTokens = (review: string) => {
   };
 };
 
-/** Null on any doubt that only the text shows (a glob, or no `Review:` line with a path segment), so the ruling needs a new inspection. */
+/** Null on any doubt that only the text shows, so the ruling needs a new inspection. */
 const inspectPaths = (
   title: string,
   reviews: readonly string[]
@@ -171,7 +167,6 @@ const inspectPaths = (
       };
 };
 
-/** One row per criterion plus the `contract` row, which exists only when the plan has checks. */
 export const checks = (plan: ParsedPlan) => {
   const rows: Check[] = plan.criteria.map((c) => ({
     criterion: c.id,

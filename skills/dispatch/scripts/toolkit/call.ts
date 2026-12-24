@@ -1,4 +1,3 @@
-// The lifecycle of one toolkit call, shared by the CLI and by a `session` command that renders for a session it just made.
 import { observeCall } from "./diagnostics-capture.ts";
 import type { ToolCall } from "./diagnostics-capture.ts";
 import type { HandlerContext, HandlerResult } from "./handler.ts";
@@ -37,7 +36,6 @@ const refusalOf = (error: unknown): HandlerResult => {
   };
 };
 
-/** Runs `handler` under observation; a throw becomes the refusal that the capture and the reply share, with its `error` beside it. */
 export const runCall = async <T extends HandlerResult>(
   given: Omit<HandlerContext, "observer" | "phases">,
   call: ToolCall,
@@ -48,7 +46,6 @@ export const runCall = async <T extends HandlerResult>(
 
   const settle = <R extends HandlerResult>(outcome: R) => ({
     outcome,
-    /** Names the capture that a later review can resume from. */
     resumeRef: observation?.finish(outcome),
   });
 

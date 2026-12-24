@@ -22,7 +22,6 @@ import { ToolError } from "./output.ts";
 import { defaultKey, validateRecord } from "./records.ts";
 import type { Fold, Hashes, LedgerRecord, RecordInput } from "./records.ts";
 
-// The `JsonObject` view lets the stamped record go into a ledger row.
 const stampRecord = (
   record: RecordInput,
   key: string,
@@ -30,7 +29,7 @@ const stampRecord = (
   at: string
 ): LedgerRecord & JsonObject => ({ ...record, key, seq, at });
 
-/** The first rows of a session that does not exist yet, so no lease, manifest or dedupe applies; a `bind` takes `hashes`, which the caller's gate judged. */
+/** The session does not exist yet, so no lease, manifest or dedupe applies; the caller's gate judged `hashes`. */
 export const seedRows = (
   inputs: readonly RecordInput[],
   at: string,
@@ -50,7 +49,7 @@ export const seedRows = (
     return row.kind === "bind" ? withBindHashes(row, hashes) : row;
   });
 
-/** Refuses a note that only the toolkit may write; a caller that appends an agent's own record passes it as `admit`. */
+/** A caller that appends an agent's own record passes this as `admit`. */
 export const assertHandWritten = (record: LedgerRecord) => {
   if (record.kind !== "note") {
     return;
@@ -77,7 +76,6 @@ export interface AppendResult {
 }
 
 interface AppendBatch {
-  /** One result per item, in order. */
   results: AppendResult[];
   warnings: string[];
 }
@@ -85,14 +83,13 @@ interface AppendBatch {
 export interface LedgerTransaction {
   fold: Fold;
   append: (input: unknown) => Promise<AppendResult>;
-  /** Appends every item or none; `admit` judges each new record before the batch commits. */
+  /** `admit` judges each new record before the batch commits. */
   appendBatch: (
     items: readonly unknown[],
     admit?: (record: LedgerRecord) => void
   ) => Promise<AppendBatch>;
 }
 
-/** The record to store under a new key, or the seq of the record that already holds the key with the same content. */
 const prepareRecord = (
   context: { session: string; root: string; fold: Fold },
   validated: RecordInput,
@@ -128,10 +125,9 @@ const prepareRecord = (
   };
 };
 
-/** What every ledger write needs: the lease, and Git for a record that binds the integration tree. */
 export type LedgerDeps = LockDeps & GitDeps;
 
-/** The one write path: validates, dedupes and stamps `items` against the fold, refuses missing step-back rulings, commits the batch in one transaction, then extends the fold. */
+/** The one write path of the ledger. */
 const commitBatch = async (
   session: string,
   fold: Fold,
@@ -248,7 +244,6 @@ export const withPostFold = async <T extends object>(
     postFold: tx.fold,
   }));
 
-/** Appends one record or one batch as its own transaction. */
 export const appendRecords = async (
   session: string,
   input: unknown,

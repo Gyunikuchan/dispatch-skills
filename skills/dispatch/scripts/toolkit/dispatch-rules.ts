@@ -22,7 +22,6 @@ export interface DispatchRulesInput {
   platform: PlatformId | null;
   hostOs: NodeJS.Platform;
   diagnostics: boolean;
-  /** The host's utility entry; the host role ignores it. */
   utility: { launchAs: string } | null;
 }
 
@@ -36,7 +35,6 @@ const ROLE_BLOCK =
 const listsRole = (roles: string, role: DispatchRulesRole) =>
   roles.split(",").some((listed) => listed.trim() === role);
 
-/** Keeps the body of each block whose role list holds `role` and drops every other block. */
 const selectRoleBlocks = (text: string, role: DispatchRulesRole) =>
   text.replaceAll(ROLE_BLOCK, (_, roles: string, body: string) =>
     listsRole(roles, role) ? body : ""
@@ -53,7 +51,7 @@ const readSource = (file: string) => {
   }
 };
 
-/** Rewrites relative links to absolute angle-bracket targets, so a recipient with no skill-root base can follow them and `renderTemplate` finds no relative link. */
+/** A recipient has no skill-root base, and `renderTemplate` refuses a relative link. */
 const absoluteLinks = (text: string, directory: string) =>
   text.replaceAll(
     /\[(?<label>[^\]]+)\]\((?<target>[^)\s]+)\)/gu,
@@ -68,7 +66,6 @@ const absoluteLinks = (text: string, directory: string) =>
     }
   );
 
-/** One source file for a role: the H1 title, and the `##` sections that keep text after block selection; a heading whose section is empty goes. */
 const roleSections = (source: string, role: DispatchRulesRole) => {
   const kept = selectRoleBlocks(source, role);
   const title = /^# (?<title>.+)$/mu.exec(kept)?.groups?.["title"] ?? "";
@@ -84,7 +81,6 @@ const roleSections = (source: string, role: DispatchRulesRole) => {
   return { title, body };
 };
 
-/** A host, OS or diagnostics file as one `##` section of the brief, with its own headings one level lower. */
 const sourceSection = (
   file: string,
   role: DispatchRulesRole,
@@ -100,7 +96,6 @@ const sourceSection = (
       );
 };
 
-/** The role- and platform-filtered dispatch rules: template blocks, then host, Windows (win32) and diagnostics (host and child orchestrator) sections. */
 export const renderDispatchRules = (input: DispatchRulesInput) => {
   const { skillRoot, role, platform, hostOs, diagnostics, utility } = input;
 

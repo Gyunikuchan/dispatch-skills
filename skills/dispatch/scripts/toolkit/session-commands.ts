@@ -1,5 +1,3 @@
-// The `session` command handlers, including those that read or write several sessions (`session seed-increment` and `session list`).
-
 import crypto from "node:crypto";
 import path from "node:path";
 
@@ -60,7 +58,7 @@ interface SeedOptions {
 const mismatch = (detail: string) =>
   new ToolError("fault", `session-mismatch: ${detail}`);
 
-/** The first record of each seed kind must equal the design ledger's value; later child records never count. */
+/** Later child records never count. */
 const verifySeededSession = (
   dir: string,
   expected: { increment: string; objective: string; seeds: RecordInput[] }
@@ -91,14 +89,12 @@ const verifySeededSession = (
   }
 };
 
-/** The fields that a copied row keeps besides its kind and data. */
 const provenance = ({ key, by, quote }: LedgerRecord) => ({
   key,
   by,
   ...(quote !== undefined && { quote }),
 });
 
-/** Refuses a design session that lacks a user-confirmed spec, a current design approval, or a valid level; returns what a child session copies. */
 const readSeedSource = (
   designSession: string,
   repositoryRoot: string,
@@ -212,7 +208,6 @@ const readSeedSource = (
   };
 };
 
-/** Seeds or reuses the session of one increment of a design session, then records `increment:seeded` once. */
 export const seedIncrement = async ({
   repositoryRoot,
   designSession,
@@ -294,7 +289,6 @@ interface SessionRow {
   legacy?: true;
 }
 
-/** One listing row from a session folder; `manifest` is set only when the row can still ask for its resume status. */
 const describeSession = (dir: string) => {
   const name = path.basename(dir);
   const scan = scanSession(dir);
@@ -341,7 +335,6 @@ const describeSession = (dir: string) => {
   }
 };
 
-/** Retained sessions, newest first by last ledger time else manifest time; a bad row is reported, never fatal. */
 export const listSessions = async ({
   repositoryRoot,
   limit,
@@ -397,7 +390,6 @@ export const listSessions = async ({
 
 // SECTION: Session command handlers
 
-/** A parsed `session` command: the text of each given flag, and the values of the flags that are more than text. */
 export interface SessionCommand {
   action: string;
   flags: Record<string, string>;
@@ -406,7 +398,6 @@ export interface SessionCommand {
   limit: number | undefined;
 }
 
-/** The text of a flag that the action's grammar requires. */
 const requiredText = ({ flags }: SessionCommand, name: string) =>
   present(flags[name], `--${name}`);
 
@@ -415,7 +406,7 @@ const DEFAULT_LIST_LIMIT = 20;
 const GENERATED_ID_WARNING =
   "Session id is random, so a later init without --session-id starts a new session; pass --session-id or set the host chat id to reuse this one.";
 
-/** The host-scoped doctor without a liveness probe or the per-level coding table (`doctor run` gives it after a level change); a throw becomes a fallback report so the session path still returns. */
+/** A throw becomes a fallback report so the session path still returns. */
 const sessionDoctor = (
   session: string,
   host: PlatformId,
@@ -437,7 +428,7 @@ const sessionDoctor = (
   }
 };
 
-/** The host's dispatch rules for its platform; an undetected utility entry never matters, since the host role ignores it. */
+/** An undetected utility entry never matters, since the host role ignores it. */
 const renderHostRules = (
   host: PlatformId,
   config: ConfigFile,
@@ -459,7 +450,7 @@ export const renderHostBrief = (
   deps: Pick<CliDeps, "skillRoot" | "hostOs">
 ) => hostBriefText(renderHostRules(host, readConfig(deps.skillRoot), deps));
 
-/** Rewrites `<session>/.state/briefs/host.md` with the rules through a unique temp file, so concurrent reactivates never share one; returns the path. */
+/** A unique temp file, so concurrent reactivates never share one. */
 const writeHostBrief = (session: string, rules: string) => {
   const file = statePath(session, "briefs", "host.md");
 
@@ -475,7 +466,6 @@ const writeHostBrief = (session: string, rules: string) => {
   return file;
 };
 
-/** The `session seed-increment` reply; the brief fields appear only with `--brief`, and `briefRefusal` replaces them when the render refuses. */
 interface SeedReply {
   ok: true;
   summary: string;
@@ -535,7 +525,11 @@ const reprobeUsage = (error: unknown) =>
     ? new ToolError("usage", error.message)
     : error;
 
-export const quotaReprobe = ({ command, repo }: SessionInput): SessionReply => {
+export const quotaReprobe = ({
+  command,
+  repo,
+  deps,
+}: SessionInput): SessionReply => {
   const platform = present(command.platform, "--platform");
   const mode = requiredText(command, "mode");
   const key = { platform, model: command.flags["model"] ?? null, mode };
@@ -546,7 +540,7 @@ export const quotaReprobe = ({ command, repo }: SessionInput): SessionReply => {
       throw new ToolError("usage", "Quota session ownership mismatch");
     }
 
-    reprobeCli(quotaStore(session), key, Date.now());
+    reprobeCli(quotaStore(session), key, deps.clock());
   } catch (error) {
     throw reprobeUsage(error);
   }

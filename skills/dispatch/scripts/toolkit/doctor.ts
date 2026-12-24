@@ -81,7 +81,7 @@ const codingPerLevel = (levels: LevelMap<LaunchEntry>) =>
     })
   );
 
-/** Pinnable reasoning platforms: a native-only platform serves only its own host. */
+/** A native-only platform serves only its own host. */
 const reasoningSummary = (
   table: PlatformMap<ReasoningEntry>,
   host: PlatformId | null
@@ -109,7 +109,6 @@ interface DoctorOptions {
   session: string;
   skillRoot: string;
   config: ConfigFile;
-  /** The `--level` flag; absent reads the ledger's recorded level. */
   level?: unknown;
   /** The declared host; null reports every platform. */
   host: PlatformId | null;
@@ -237,7 +236,6 @@ export const doctorReport = (options: DoctorOptions) =>
 
 type DoctorReport = ReturnType<typeof doctorReport>;
 
-/** The partial report a caller returns when the doctor itself throws, so a session path still answers. */
 export const doctorFault = (error: unknown) =>
   ({
     ok: false,
@@ -267,7 +265,6 @@ const withProbe = async (
   return {
     ...report,
     ...probe,
-    // A probe failure ranks below every static doctor reason.
     ...(probe.probeSummary.failed &&
       report.reason === undefined && {
         ok: false,

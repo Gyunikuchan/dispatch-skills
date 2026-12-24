@@ -40,7 +40,6 @@ const isReadableFile = (file: string) => {
   }
 };
 
-/** The design session's gates for `brief orchestrator`: the bound design, its current approval, the seeded record of `id` and a clash-free launch, or a refusal. */
 const incrementBriefSource = (ctx: HandlerContext, id: string) => {
   const { repositoryRoot } = ctx.manifest;
   const fold = foldLedger(ctx.session);
@@ -111,7 +110,6 @@ const incrementBriefSource = (ctx: HandlerContext, id: string) => {
 
 type IncrementBriefSource = ReturnType<typeof incrementBriefSource>;
 
-/** The context maps of the bound spec and design that exist in the design session, as brief text. */
 const designContextMaps = (
   ctx: HandlerContext,
   { specFile, designFile }: IncrementBriefSource
@@ -125,7 +123,6 @@ const designContextMaps = (
   return maps.join(", ") || "none";
 };
 
-/** The walkthrough of each other completed increment, as brief text; an unreadable file refuses. */
 const priorWalkthroughs = (
   { fold, completed }: IncrementBriefSource,
   id: string,
@@ -158,7 +155,6 @@ const priorWalkthroughs = (
   return lines.join(", ") || "none";
 };
 
-/** What the child does at its plan checkpoint: the level's `plan-review` targets decide whether an approval pause exists, and the all-increments opt-in decides who ends it. */
 const launchAuthority = (approvalRequired: boolean, optIn: boolean) => {
   if (!approvalRequired) {
     return "plan approval is not required, so after a clean plan checkpoint (no lint findings, settled review, no deviation request) continue without waiting";
@@ -169,7 +165,6 @@ const launchAuthority = (approvalRequired: boolean, optIn: boolean) => {
     : "your plan returns to the user for approval";
 };
 
-/** `brief orchestrator --increment`: every value derives from the design session's ledger and bound design, so a refusal writes nothing. */
 // oxlint-disable-next-line eslint/require-await -- handler signature requires async; this brief builds synchronously.
 export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
   const id = flagText(ctx, "increment");

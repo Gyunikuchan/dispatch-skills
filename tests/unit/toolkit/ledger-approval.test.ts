@@ -228,7 +228,7 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
       quote: "Approve the complete tuple",
     });
     assert.equal(
-      gate(foldLedger(f.session), hashes(), undefined, "medium").allowed,
+      gate(foldLedger(f.session), hashes(), undefined).allowed,
       true
     );
     assert.equal(
@@ -816,7 +816,7 @@ test("a design-only approval binds spec and design, takes allIncrements either w
     await add("confirm", { spec: defined(spec) }, user);
 
     assert.equal(
-      gate(foldLedger(f.session), hashes(), undefined, "medium").reason,
+      gate(foldLedger(f.session), hashes(), undefined).reason,
       "missing-approval"
     );
 
@@ -841,7 +841,7 @@ test("a design-only approval binds spec and design, takes allIncrements either w
 
       assert.equal(stored.deduped, false);
       assert.equal(
-        gate(foldLedger(f.session), hashes(), undefined, "medium").allowed,
+        gate(foldLedger(f.session), hashes(), undefined).allowed,
         true
       );
     }
@@ -1269,7 +1269,7 @@ test("a delegated approval is stored only after every DEC-4 check holds", async 
     assert.equal(approval.quote, DELEGATION_QUOTE);
     assert.equal(approval.data.delegatedFrom, d.relative(d.parent));
     assert.equal(
-      gate(foldLedger(d.child), d.hashes(), undefined, "medium").allowed,
+      gate(foldLedger(d.child), d.hashes(), undefined).allowed,
       true
     );
   } finally {
@@ -1299,7 +1299,7 @@ test("a delegated approval accepts a plan review without a MUST finding", async 
 
     assert.equal(stored.deduped, false);
     assert.equal(
-      gate(foldLedger(d.child), d.hashes(), undefined, "medium").allowed,
+      gate(foldLedger(d.child), d.hashes(), undefined).allowed,
       true
     );
   } finally {

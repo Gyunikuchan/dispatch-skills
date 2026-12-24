@@ -15,7 +15,6 @@ const refuse = (message: string): never => {
 
 type DocumentKind = "claims" | "corrections";
 
-/** A `claims*.json` or `corrections*.json` basename selects the document branch with that kind; artifacts keep their own suffixes. */
 export const documentKind = (file: string): DocumentKind | undefined => {
   const name = path.basename(file);
 
@@ -51,7 +50,6 @@ const documentCycle = (
   return cycle;
 };
 
-/** Checks a claims or corrections file before its author reports it: one refusal names every gap. */
 export const lintDocument = (
   kind: DocumentKind,
   session: string,

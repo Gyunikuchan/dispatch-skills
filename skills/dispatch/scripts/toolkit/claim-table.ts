@@ -39,7 +39,6 @@ export interface LimitEntry {
   text: string;
 }
 
-/** A verifier concern as a claims file reports it. */
 interface ReportedConcern {
   id: string;
   questions: string;
@@ -47,7 +46,7 @@ interface ReportedConcern {
   alternative: string;
 }
 
-/** A stored concern; `reported` keeps the ID that the claims file gave when the append renumbered it. */
+/** `reported` keeps the ID that the claims file gave when the append renumbered it. */
 interface Concern extends ReportedConcern {
   cycle: number;
   reported?: string;
@@ -57,7 +56,7 @@ export interface ClaimTable {
   rows: ClaimRow[];
   limits: LimitEntry[];
   concerns: Concern[];
-  /** Sorted IDs of every claim retired in this or an earlier cycle of the same target; a retired ID never holds a row again. */
+  /** A retired ID never holds a row again. */
   retired: string[];
 }
 
@@ -70,7 +69,6 @@ export interface ClaimDocument {
 
 const CONCERN_TEXT_KEYS = ["questions", "evidence", "alternative"] as const;
 
-/** The governing REQ identifiers that no `req` field names, in spec order. */
 export const uncoveredReqs = (
   reqIds: readonly string[],
   reqFields: Iterable<string>
@@ -80,6 +78,8 @@ export const uncoveredReqs = (
   return reqIds.filter((id) => !covered.has(id));
 };
 
+const ROW_TEXT_KEYS = ["action", "observed", "reason", "issue"] as const;
+
 const ROW_KEYS = [
   "id",
   "req",
@@ -87,18 +87,12 @@ const ROW_KEYS = [
   "grade",
   "evidence",
   "source",
-  "action",
-  "observed",
-  "reason",
-  "issue",
+  ...ROW_TEXT_KEYS,
   "cycle",
 ];
 
-const ROW_TEXT_KEYS = ["action", "observed", "reason", "issue"] as const;
-
 const CITATION = /^(?<file>.+?)(?::(?<from>[1-9]\d*)(?:-(?<to>[1-9]\d*))?)?$/u;
 
-/** A repository citation: `path`, `path:<n>` or `path:<n>-<m>`; relative, forward slashes, no `..`, no scheme. */
 const isCitation = (value: unknown): value is string => {
   const { file, from, to } =
     (typeof value === "string" ? CITATION.exec(value)?.groups : undefined) ??
@@ -123,7 +117,6 @@ const isTextList = (
 
 type Refuse = (field: string, expected: string) => void;
 
-// A list that the row already refused arrives undefined, so its grade checks skip.
 type GradeFields = Partial<Record<(typeof ROW_TEXT_KEYS)[number], Json>> & {
   evidence: string[] | undefined;
   source: string[] | undefined;
@@ -184,26 +177,20 @@ const refuseStrayFields = (given: JsonObject, refuse: Refuse) => {
   }
 };
 
-/** The bytes of a claims or corrections file and what its rows are checked against. */
 interface ClaimSource {
   file: string;
   bytes: Uint8Array;
   cycle: number;
-  /** Whether a session-relative path names a file of the session. */
   exists: (file: string) => boolean;
 }
 
-/** What the rows of one file share while they are parsed. */
 interface RowContext extends Omit<ClaimSource, "bytes"> {
   correction: boolean;
-  /** The row IDs so far; an ID never repeats within a file. */
   seen: Set<string>;
   gaps: string[];
-  /** The gaps of absent evidence files, which follow the other gaps of the file. */
   absent: string[];
 }
 
-/** One row of a claims or corrections file; each missing or invalid field and each absent evidence file is a gap, and a row with any gap returns undefined. */
 const parseRow = (
   raw: unknown,
   index: number,
@@ -223,7 +210,6 @@ const parseRow = (
     }
   };
 
-  /** The value when it passes `ok`; else undefined and a gap. */
   const take = <T extends Json>(
     value: Json,
     ok: (item: Json) => item is T,
@@ -320,7 +306,6 @@ const parseRow = (
   };
 };
 
-/** The concerns of a claims file; every refusal names the concern index and the key. */
 const parseConcerns = (
   list: unknown,
   refuse: (problem: string) => never
@@ -369,7 +354,6 @@ const parseConcerns = (
   });
 };
 
-/** The one reader of a claims or corrections file; a file-level refusal names the record field and the file path, and row and evidence gaps join `gaps`. */
 export const parseClaimDocument = (
   kind: "claims" | "corrections",
   field: string,
@@ -447,7 +431,7 @@ export const parseClaimDocument = (
   return document;
 };
 
-/** Stores one reported concern after those stored before it; a repeated cycle and ID takes the next number of the cycle, and an exact repeat of a stored concern is dropped so it needs no second ruling. */
+/** An exact repeat of a stored concern is dropped so it needs no second ruling. */
 const storeConcern = (
   stored: Concern[],
   reported: ReportedConcern,
@@ -494,7 +478,7 @@ const storeConcern = (
   });
 };
 
-/** Merges carried content, then the claims files, then the corrections file (a same-id row replaces); a retired ID keeps no row, so a re-submitted row is dropped and a repeated retire is silent. `reused` names each ID that now holds a different REQ or claim than its carried row; the caller refuses on it. */
+/** A retired ID keeps no row; the caller refuses on `reused`, the IDs that now hold another REQ or claim. */
 export const assembleTable = (
   carried: ClaimTable,
   documents: readonly ClaimDocument[],
@@ -587,7 +571,6 @@ const isPassing = (row: ClaimRow) =>
     row.source.length > 0 &&
     requirementRefs(row.req).length === 0);
 
-/** The one total function from open issues, named files, rows and REQ gaps to the outcome; a gap keeps a record that names files from `proved`. */
 export const deriveOutcome = (
   open: readonly string[],
   named: boolean,
@@ -607,7 +590,6 @@ export const deriveOutcome = (
     : "partial";
 };
 
-/** The stored form of a table: plain JSON objects; `concerns` and `retired` appear only when the table holds one. */
 export const tableData = ({
   rows,
   limits,
@@ -622,7 +604,6 @@ export const tableData = ({
   ...(retired.length > 0 && { retired: [...retired] }),
 });
 
-/** The table that an earlier verification record stored; absent fields read as empty. */
 export const storedTable = ({
   rows = [],
   limits = [],
