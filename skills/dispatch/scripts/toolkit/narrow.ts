@@ -1,7 +1,6 @@
 import { isRecord } from "../lib/json.ts";
-// Narrowing for values the toolkit reads from the open ledger and saved state.
 
-/** A value its writer already validated as a string; a violation is a fault, never coerced. */
+/** The writer already validated the value, so a violation is a fault, never coerced. */
 export const textValue = (value: unknown) => {
   if (typeof value !== "string") {
     throw new TypeError(`Expected a string value, received ${typeof value}`);
@@ -10,7 +9,6 @@ export const textValue = (value: unknown) => {
   return value;
 };
 
-/** A value an earlier invariant guarantees; a violation names what is missing. */
 export const present = <T>(value: T | null | undefined, what: string) => {
   if (value === null || value === undefined) {
     throw new TypeError(`Missing ${what}`);
@@ -19,7 +17,6 @@ export const present = <T>(value: T | null | undefined, what: string) => {
   return value;
 };
 
-/** The string items of an optional list field; a missing field or a non-string item drops out. */
 export const strings = (value: unknown, key: string) => {
   const list: unknown = isRecord(value) ? value[key] : undefined;
 

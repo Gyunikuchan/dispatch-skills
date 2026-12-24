@@ -28,7 +28,6 @@ import { candidate, isStale } from "./writer-state.ts";
 
 export const HINT_MAX_BYTES = 240;
 
-/** The session after the call's writes, with the value that its handler returned. */
 export interface HintView {
   readonly fold: Fold;
   readonly current: Hashes;
@@ -36,11 +35,10 @@ export interface HintView {
   readonly session: string;
   readonly manifest: Manifest;
   readonly phases: Phases;
-  /** The host's `coding` launch line at a level; undefined omits the level-change hint. */
+  /** Undefined omits the level-change hint. */
   readonly codingLaunch: (level: Level) => string | undefined;
 }
 
-/** One action's step hint, for a call that no escalation or level gate holds up. */
 export type HintRule = (view: HintView) => string | undefined;
 
 const formatHint = (text: string) =>
@@ -74,7 +72,6 @@ const verifiedLiveTree = (value: unknown) => {
 const renderReview = (targetArg: string) =>
   `Run review — help review run — review run ${targetArg} --session <session> --host <platform> [--pins <pins>]`;
 
-// A path that is unsafe or overflows `max` renders as its placeholder.
 const boundedHint = (
   render: (target: string) => string,
   target: string,
@@ -97,13 +94,11 @@ const EXPLORER_CALL =
 const SCOPE_ROUND = `Scope Round — ${EXPLORER_CALL}`;
 const GROUND = `Ground — ${EXPLORER_CALL}`;
 
-/** The `session init` hint: a new session starts grounding; a reused one resumes from the ledger. */
 export const sessionInitHint = (reused: boolean) =>
   reused
     ? "Resume session — help status show — status show --resume --session <session>"
     : GROUND;
 
-// A brief outside the session or beyond the hint bound renders as its placeholder.
 const briefInSession = (session: string, briefPath: string) =>
   strictlyWithin(session, briefPath)
     ? toPosixPath(path.relative(session, briefPath))
@@ -111,7 +106,6 @@ const briefInSession = (session: string, briefPath: string) =>
 
 const FIX_VALUES = "(fix: proposed | alternative: <reason> if accepted)";
 
-// A malformed owed value names no round.
 const owedRound = (owedLite: unknown) =>
   isRecord(owedLite) &&
   typeof owedLite["review"] === "string" &&
@@ -127,7 +121,6 @@ const OWED_PREFIX = "; owed fix-review-lite note: ";
 // A name clipped to this many bytes still identifies the review.
 const OWED_NAME_BYTES = 16;
 
-// Clips only the review name, so the owed round survives the hint bound.
 const withOwedClause = (
   hint: string,
   owed: { review: string; round: number }
@@ -140,7 +133,6 @@ const withOwedClause = (
   return `${hint}${OWED_PREFIX}${clipBytes(owed.review, Math.max(room, 3))}${tail}`;
 };
 
-// Review rows: a completed round names its rulings file or its clean next step.
 const completedReviewHint = (value: unknown, bound: BoundPaths) => {
   if (!isRecord(value) || value["skipped"] === true) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
@@ -159,7 +151,6 @@ const completedReviewHint = (value: unknown, bound: BoundPaths) => {
       return undefined;
     }
 
-    // A rulings path stays when the owed clause still fits after it with at least a short name; withOwedClause clips the rest.
     const reserve =
       owed === undefined
         ? 0
@@ -203,14 +194,12 @@ const completedReviewHint = (value: unknown, bound: BoundPaths) => {
 
 // SECTION: Gates that a hint waits for
 
-/** The bound paths once the user confirmed the bound spec. */
 const confirmedBinding = ({ fold, current }: HintView) => {
   const bound = binding(fold);
 
   return bound && confirmGate(fold, current.spec).allowed ? bound : undefined;
 };
 
-/** The bound paths once the full gate allows implementation: a current approval, or one followed by non-intent edits only. */
 const approvedBinding = (view: HintView) => {
   const bound = confirmedBinding(view);
 
@@ -220,7 +209,6 @@ const approvedBinding = (view: HintView) => {
     : undefined;
 };
 
-/** The opening record of the integration that runs the approved plan; none while it is closed or a conflict, an in-progress pick or a pending caller sync needs the orchestrator. */
 const runningIntegration = (view: HintView) => {
   const { fold } = view;
 
@@ -234,7 +222,6 @@ const runningIntegration = (view: HintView) => {
 
 // SECTION: Hint rules
 
-/** The finished candidates in finish order that no later edit made stale. */
 const landable = (fold: Fold, plan: ReturnType<typeof loadPlan>) => {
   const tasks = new Set(rowsOf(fold, "writer").map(({ data }) => data.task));
 
@@ -256,7 +243,6 @@ const landable = (fold: Fold, plan: ReturnType<typeof loadPlan>) => {
     .toSorted((left, right) => left.finished - right.finished);
 };
 
-/** Whether `checked` proves the live tree: every plan check has a pass there or a waiver by name, and the pass is later than the last record of an integration commit. A plan with no command, or no landed task, needs no proof. */
 const landedTreeProven = (
   fold: Fold,
   checks: readonly string[],
@@ -289,7 +275,6 @@ const landedTreeProven = (
   );
 };
 
-/** Names the next finished candidate to land; `checked` is the check result of the call, if it ran any. */
 const landHint = (view: HintView, checked?: unknown) => {
   const { fold, manifest } = view;
   const integration = runningIntegration(view);
@@ -319,7 +304,7 @@ export const reviewRunHint: HintRule = (view) => {
   return bound && completedReviewHint(view.value, bound);
 };
 
-/** A user confirm before any bind starts the Scope Round; it reads no artifact hash, since a confirmed spec has no bind yet. */
+/** A confirmed spec has no bind yet, so this reads no artifact hash. */
 const startsScopeRound = (fold: Fold) => {
   const last = fold.records.at(-1);
 
@@ -368,7 +353,6 @@ const freshRecordHint = (view: HintView) => {
   return startsScopeRound(fold) ? SCOPE_ROUND : undefined;
 };
 
-/** A current approval starts the writer of a bound plan, or the increment seeding of a design-only bind. */
 const approvalHint = (view: HintView) => {
   const bound =
     view.fold.records.at(-1)?.kind === "approval"
@@ -394,7 +378,6 @@ export const ledgerAppendHint: HintRule = (view) => {
   );
 };
 
-/** A created worktree needs its brief, or the launch of the brief it already has. */
 export const worktreeCreateHint: HintRule = (view) => {
   const { value, session } = view;
   const task = isRecord(value) ? value["task"] : undefined;
@@ -434,7 +417,6 @@ export const reportCompleteHint: HintRule = (view) =>
     ? "Clean up worktrees — help worktree cleanup — worktree cleanup --session <session>"
     : landHint(view);
 
-/** The bounded one-line next step of a call, or undefined when its contract sets no hint, it failed, it waits for a native slot, or the session waits for the user. `read` runs only for a call that can have a hint. */
 export const stepHint = (
   rule: false | HintRule | undefined,
   { ok, reason }: { ok: boolean; reason?: string | undefined },

@@ -4,7 +4,6 @@ import { readJsonPayload } from "./input.ts";
 import type { DirectFieldSpec } from "./input.ts";
 import { ToolError } from "./output.ts";
 
-/** How one brief value is read: its text, or undefined for a malformed value, whose refusal states what the field accepts. */
 interface ValueForm {
   readonly accepts: string;
   readonly read: (value: unknown) => string | undefined;
@@ -15,7 +14,6 @@ export const TEXT: ValueForm = {
   read: (value) => (isNonBlank(value) ? value : undefined),
 };
 
-/** One value of a brief: its direct flag, its JSON key and its form, which is `TEXT` unless named. */
 type BriefField = DirectFieldSpec & { readonly form?: ValueForm };
 
 type BriefValues<Field extends BriefField> = {
@@ -30,7 +28,6 @@ type BriefValues<Field extends BriefField> = {
 
 const refusal = (message: string) => new ToolError("invalid-input", message);
 
-/** Validates parsed brief values; an unknown, missing or malformed value refuses before anything is written. */
 const checkValues = <const Field extends BriefField>(
   parsed: unknown,
   fields: readonly Field[]
@@ -64,7 +61,6 @@ const checkValues = <const Field extends BriefField>(
     }
   }
 
-  // The loop above refused every missing or malformed value; this only carries that proof into the type.
   const isComplete = (
     values: typeof out
   ): values is typeof out & BriefValues<Field> =>
@@ -84,7 +80,6 @@ const payloadSpec = (label: string, fields: readonly BriefField[]) => ({
   label,
 });
 
-/** The brief values of a call, given as a JSON payload or as the fields' direct flags; a call may give none when every field is optional. */
 export const readBriefValues = <const Field extends BriefField>(
   ctx: HandlerContext,
   label: string,

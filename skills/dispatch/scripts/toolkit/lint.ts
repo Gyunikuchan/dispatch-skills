@@ -38,7 +38,6 @@ import type { BoundPaths } from "./records.ts";
 
 interface LintArtifactOptions {
   repositoryRoot: string;
-  /** The bound governing paths; they resolve before a `Parent:` pin and block when unusable. */
   binding?: BoundPaths | undefined;
 }
 
@@ -58,7 +57,6 @@ interface GoverningContext extends LintArtifactOptions {
   pin: GoverningPin | null;
 }
 
-/** The governing file of a kind: the bound one, else the one that `Parent:` pins; null when neither names one. */
 const governingFile = (
   kind: GoverningKind,
   { repositoryRoot, binding, pin }: GoverningContext
@@ -76,7 +74,6 @@ const governingFile = (
       };
 };
 
-/** A bound governing file that cannot serve fails closed; a pinned one only warns. */
 const governingLint = ({ bound }: Governing) => (bound ? lint : advisoryLint);
 
 const unreadable = (governing: Governing) =>
@@ -88,7 +85,6 @@ const unreadable = (governing: Governing) =>
       : `Pinned governing ${governing.kind} ${governing.path} cannot be read; requirement traceability is unchecked.`
   );
 
-/** The findings of `check` on the governing spec's REQ IDs, or why there are no IDs; none when no spec governs. */
 const requirementFindings = (
   spec: Governing | null,
   check: (reqIds: readonly string[]) => LintDefect[]
@@ -114,7 +110,6 @@ const requirementFindings = (
       ];
 };
 
-/** Checks an increment plan against the REQs its governing design scopes to it and the increment's identity and paths. */
 const incrementPlanFindings = (
   plan: ParsedPlan,
   id: string,
@@ -204,7 +199,6 @@ const planFindings = (
   ];
 };
 
-/** A caller-named file; null when missing, unreadable or not a regular file. */
 const readCallerFile = (file: string) => {
   try {
     return fs.statSync(file).isFile() ? fs.readFileSync(file, "utf-8") : null;
@@ -269,7 +263,6 @@ const artifactFindings = (
   ];
 };
 
-/** Lints the text of a spec, plan or design; the citations of a plan and a design must resolve in the repository. */
 export const lintSource = (
   kind: ArtifactKind,
   source: string,
@@ -297,7 +290,6 @@ export const lintArtifact = (file: string, options: LintArtifactOptions) => {
 export const lintLine = (defect: LintDefect) =>
   `L${defect.line ?? "-"} ${defect.code}: ${defect.message}`;
 
-/** The gate of a call that needs a lint-clean artifact: errors refuse, warnings return as summary lines. */
 export const lintClean = ({
   errors,
   warnings,
@@ -314,7 +306,6 @@ export const assertLintClean = (file: string, options: LintArtifactOptions) =>
 
 // SECTION: Context maps
 
-/** Lints a context map and classifies each cited path against its `Commit:` through Git; an unresolved `Commit:` classifies none. */
 export const lintContextMapFile = async (
   deps: GitDeps,
   file: string,
@@ -391,7 +382,7 @@ export const lintContextMapFile = async (
 
 // SECTION: Plan repair
 
-/** Rewrites a plan in place with the one safe normalization, the Task Map title sync; `locked` names why an approved or reviewed plan must not move. */
+/** `locked` names why an approved or reviewed plan must not move. */
 export const fixPlan = (file: string, locked: () => string | undefined) => {
   if (artifactKind(file) !== "plan") {
     refuse("--fix applies to a .plan.md artifact");

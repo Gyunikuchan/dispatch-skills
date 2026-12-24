@@ -88,7 +88,7 @@ const VERIFIER_FIELDS = [
 
 // SECTION: Continuation files
 
-/** The run a new lead takes in a cycle directory: 1 for an unused one, else the first run (from 2) whose report and claims files both are absent, so a continuation leaves every earlier file unchanged and a render that no lead answered yet repeats its names. */
+/** A continuation leaves every earlier file unchanged, and a render that no lead answered yet repeats its names. */
 const nextRun = (dir: string) => {
   let run = 1;
 
@@ -104,7 +104,6 @@ const nextRun = (dir: string) => {
 
 // SECTION: Cycle value and brief record
 
-/** The cycle number a verifier works in. */
 const requireCycle = (value: string) => {
   const cycle = parseCycle(value);
 
@@ -118,7 +117,6 @@ const requireCycle = (value: string) => {
   return cycle;
 };
 
-/** The latest recorded cycle (0 for none) and whether a `verification-recheck` after its latest verification stays open (step 9); a closing verification ends the re-check. */
 const cycleState = (fold: Fold) => {
   const latestCycle = verificationCycles(fold).findLast(
     (entry) => entry.record
@@ -136,7 +134,6 @@ const cycleState = (fold: Fold) => {
 
 type CycleState = ReturnType<typeof cycleState>;
 
-/** Warns when `cycle` is neither the next cycle nor the latest one while its re-check stays open; a closing verification makes a repeat of the cycle warn again. */
 const cycleWarnings = ({ highest, recheckOpen }: CycleState, cycle: number) =>
   cycle === highest + 1 || (recheckOpen && cycle === highest)
     ? []
@@ -144,7 +141,7 @@ const cycleWarnings = ({ highest, recheckOpen }: CycleState, cycle: number) =>
 
 // SECTION: Re-check test files
 
-/** The test files that the unaddressed fix commits of an open re-check changed, or `limited` when the bound plan or a read-only Git call fails; no files and no limit for another render and for a render with no bound plan, so this never refuses. */
+/** Never refuses: `limited` marks a failed plan or Git read. */
 const recheckTestFiles = async (
   ctx: HandlerContext,
   fold: Fold,
@@ -197,7 +194,6 @@ const DEFAULT_SOURCE = {
 
 type DefaultKey = keyof typeof DEFAULT_SOURCE;
 
-/** The verifier values that a call may omit, from the open integration (checkout, base, cycle) and the `bind` record (spec); a value whose record is absent stays undefined. */
 const verifierDefaults = (
   ctx: HandlerContext,
   fold: Fold,
@@ -214,7 +210,6 @@ const verifierDefaults = (
   };
 };
 
-/** The call values over their record defaults; a value with neither refuses naming the record that would supply it. */
 const verifierValues = (
   given: Partial<Record<DefaultKey, string>>,
   defaults: Record<DefaultKey, string | undefined>
@@ -240,7 +235,7 @@ const verifierValues = (
   };
 };
 
-/** Refuses when `verification` or the cycle directory exists and resolves outside the session, so no write follows a symlink out of it. */
+/** No write may follow a symlink out of the session. */
 const assertCycleContained = (session: string, cycleRel: string) => {
   for (const directory of [VERIFICATION_DIR, cycleRel]) {
     if (fs.existsSync(path.join(session, directory))) {
@@ -256,7 +251,6 @@ const assertCycleContained = (session: string, cycleRel: string) => {
   }
 };
 
-/** The table of the carry source for the bound spec: its rows and retired claim IDs, empty when no earlier verification carries. */
 const carriedTable = (fold: Fold, specPath: string) =>
   storedTable(
     verificationCarrySource(fold, {
@@ -265,7 +259,7 @@ const carriedTable = (fold: Fold, specPath: string) =>
     })?.data ?? {}
   );
 
-/** The claims files of the cycle that no verification record names, in run order, parsed for the fresh lead. A file that cannot be read or parsed warns and is not carried; a row with a gap, including a missing evidence file, warns and is dropped, as the append would refuse it. */
+/** A row with a gap is dropped with a warning, because the append would refuse it. */
 const unrecordedClaims = (session: string, fold: Fold, cycle: number) => {
   const folder = cycleRelOf(cycle);
 
@@ -305,7 +299,6 @@ const unrecordedClaims = (session: string, fold: Fold, cycle: number) => {
 
 // SECTION: Revision and credited checks
 
-/** The full commit of `cwd`'s HEAD, or undefined when Git cannot read it. */
 const revisionOf = async (ctx: HandlerContext, cwd: string) => {
   let revision: string | undefined;
 
@@ -318,7 +311,7 @@ const revisionOf = async (ctx: HandlerContext, cwd: string) => {
   return revision;
 };
 
-/** The plan commands with a recorded pass on the exact clean tree of `cwd`, each as `<command> <evidence path>`. A session with no bound plan credits none and reads no Git; a plan or Git read that fails credits none and warns, so the lead runs the checks once. A plan with commands and none credited warns why, since the lead then reruns every check. */
+/** A plan or Git read that fails credits none and warns, so the lead runs the checks once. */
 const creditedChecks = async (
   ctx: HandlerContext,
   fold: Fold,
@@ -374,7 +367,7 @@ const creditedChecks = async (
   }
 };
 
-/** The carried rows as list lines. A claim that holds link syntax shows `] (` for `](`, which a brief must not carry as a relative link; a note says so, so the lead restores the stored text when it re-emits the claim. */
+/** A brief must not carry `](` as a relative link; the note lets the lead restore the stored text. */
 const carriedList = (rows: readonly ClaimRow[]) => {
   const shown = rows.map(
     ({ id, req, claim, grade }) =>
@@ -409,7 +402,6 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   // Every refusal runs before the first write, so a refusal leaves the session untouched.
   assertCycleContained(ctx.session, cycleRel);
 
-  // An invalid config refuses here, before the Git reads, the brief and the launch.
   const resolved = resolveHost(ctx);
 
   const unrecorded = unrecordedClaims(ctx.session, fold, cycle);

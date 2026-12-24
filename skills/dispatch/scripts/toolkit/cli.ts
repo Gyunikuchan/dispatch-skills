@@ -51,7 +51,6 @@ const toolkitFlags: ParseArgsConfig["options"] = Object.fromEntries(
 );
 
 // SECTION: Combined actions
-// A stepped outcome points help at the failing step's action; the submit and integrate steps fall back to the combined action in argv.
 const stepHelp = (step: string, reason = "") =>
   TOOL_ACTIONS.find((action) =>
     [step, `${step}:${reason}`].includes(actionContract(action)?.step ?? "")
@@ -90,7 +89,7 @@ const parsesAsJson = (summary: string) => {
   }
 };
 
-/** A JSON summary prints whole up to the structured bound; a larger one prints a pointer, since a clipped JSON string cannot parse. */
+/** A clipped JSON string cannot parse, so a larger summary prints a pointer. */
 const structuredSummary = (summary: string) => {
   const bytes = Buffer.byteLength(summary, "utf-8");
 
@@ -110,7 +109,7 @@ export const main = async (
   const print = (result: ToolResult, opts?: { summaryMaxBytes: number }) => {
     const { exit, help: stepOverride, ...output } = result;
 
-    // Refusals name the toolkit.md section to read; argv (not parsed positionals) keeps a parse failure on a valid action pointed at its section.
+    // Raw argv, not parsed positionals, keeps a parse failure on a valid action pointed at its section.
     let help: string | undefined;
 
     if (!output.ok && output.reason !== "native-pending") {
@@ -191,7 +190,6 @@ export const main = async (
     }
   } catch (error) {
     const failure = toolFailure(error, "usage");
-    // A usage refusal names the action grammar so one retry can fix the flag.
     const synopsis = actionContract(argvAction)?.arguments;
 
     return print({
@@ -274,7 +272,6 @@ export const main = async (
         ? outcome.summary
         : `${stepPrefix(step)}${outcome.summary}`;
 
-    // The pointer's `path` is the result file written above, which holds the whole value.
     const structured =
       contract.structured !== undefined &&
       (contract.structured === true ||

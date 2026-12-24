@@ -16,7 +16,6 @@ import { reviewDirectory } from "./review-state.ts";
 const warnedSummary = (outcome: string, warnings: string[]) =>
   summaryWithItems(`${outcome}${warningCount(warnings)}`, warnings);
 
-/** The document reviews whose findings section a record changes. */
 const refreshedReviews = (
   session: string,
   repositoryRoot: string,
@@ -129,7 +128,6 @@ export const ledgerAppend = async ({
       })`
     : `seq ${stored.seq}${deduped ? " deduped" : " appended"}`;
 
-  // A verification record may omit its outcome, so the summary states the stored one.
   const verified = isPhase(stored, "integrate", "verification")
     ? `, outcome ${stored.data.outcome}`
     : "";

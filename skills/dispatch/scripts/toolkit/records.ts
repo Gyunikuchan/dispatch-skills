@@ -62,7 +62,6 @@ interface Envelope {
 
 type InputEnvelope = Omit<Envelope, "seq" | "at" | "key"> & { key?: string };
 
-/** A stored record of kind `K`, or of any kind; its data has the types of the registry rules that the fold ran on it. */
 export type LedgerRecord<K extends Kind = Kind> = K extends PhasedKind
   ? {
       [P in PhaseOf<K>]: Envelope & { kind: K; data: StoredPhaseData<K, P> };
@@ -71,7 +70,6 @@ export type LedgerRecord<K extends Kind = Kind> = K extends PhasedKind
     ? Envelope & { kind: K; data: FieldData<Kinds[K]["fields"]> }
     : never;
 
-/** An append input: a stored record without `seq`, `at` and the fields that the append builds, and with an optional `key`. */
 export type RecordInput<K extends Kind = Kind> = K extends PhasedKind
   ? {
       [P in PhaseOf<K>]: InputEnvelope & { kind: K; data: PhaseData<K, P> };
@@ -89,7 +87,6 @@ export type Hashes = Partial<Record<ArtifactKind, string | null>>;
 
 // SECTION: Field rules
 
-/** What a field holds, in words an agent can correct a record from, and the parser that proves it. */
 interface Rule<T> {
   readonly shape: string;
   readonly parse: (value: unknown, field: string) => T;
@@ -123,7 +120,6 @@ class InvalidFieldError extends ToolError {
   }
 }
 
-// Naming the expected shape lets the caller correct the record in one turn.
 const expectedShape = (shape: string) => `invalid; expected ${shape}`;
 
 function invalid(field: string, shape: string): never {
@@ -173,7 +169,6 @@ const choice = <const V extends string>(...values: readonly V[]): Rule<V> =>
     values.some((allowed) => allowed === value)
   );
 
-/** `fits` judges the parsed list as a whole. */
 const listOf = <T>(
   item: Rule<T>,
   shape: string,
@@ -338,7 +333,6 @@ const focusBullets = listOf(
 
 // SECTION: Coverage decisions
 
-/** The only summaries a `coverage:` escalation may carry: `accept: <slot>[, <slot>]*` or `grant: <reason>`. */
 export const coverageDecision = (
   summary: unknown
 ): { accept: string[] } | { grant: string } | null => {
@@ -396,7 +390,6 @@ const storedConcerns = listOf(
   "an array of concerns"
 );
 
-/** The stored-only fields of a verification record: the append builds them, input never holds them. */
 const VERIFICATION_STORED = {
   rows: optional(storedRows),
   limits: optional(storedLimits),
@@ -406,7 +399,6 @@ const VERIFICATION_STORED = {
   retired: optional(array),
 };
 
-/** The `open`-empty and `report` rules; stored records keep them in `validateRecord`, appends run them after the outcome check. */
 export const assertVerificationClosure = (data: JsonObject) => {
   const { open, outcome, report } = data;
 
@@ -419,7 +411,6 @@ export const assertVerificationClosure = (data: JsonObject) => {
   }
 };
 
-// The envelope rules prove every field but `data`, which the per-kind rules check next.
 const assertEnvelope: (
   input: unknown,
   stored: boolean
@@ -441,11 +432,10 @@ const assertEnvelope: (
   assertFields(input, envelope, "record");
 };
 
-/** The one classifier of a ruling's `fix` choice; `validateRecord` alone checks its grammar. */
 export const isAlternativeFix = (fix: unknown): fix is string =>
   typeof fix === "string" && fix.startsWith("alternative:");
 
-/** What each summary option of a user ceiling resolution decides: a grant adds rounds; close and defer grant none. */
+/** A grant adds rounds; close and defer grant none. */
 const CEILING_DECISIONS: ReadonlyMap<string, "grant" | "close" | "defer"> =
   new Map([
     ["re-author", "grant"],
@@ -456,17 +446,14 @@ const CEILING_DECISIONS: ReadonlyMap<string, "grant" | "close" | "defer"> =
     ["defer", "defer"],
   ]);
 
-/** The decision that the summary of a ceiling resolution opens with, or null when it names no option. */
 export const ceilingDecision = (summary: string) =>
   CEILING_DECISIONS.get(/^[^:]+(?=:)/u.exec(summary)?.[0] ?? "") ?? null;
 
-/** The ceiling resolution options of a review; only a plan or design review may close or defer. */
 export const ceilingOptions = (review: string) =>
   [...CEILING_DECISIONS].flatMap(([option, decision]) =>
     decision === "grant" || isArtifactReview(review) ? [option] : []
   );
 
-/** Rulings without a reviewed finding: the subject grammar and the one outcome that a ruling of that subject carries. */
 const ORCHESTRATOR_RULINGS = [
   { subject: DEVIATION_SUBJECT, outcome: "accepted" },
   { subject: INSPECTION_SUBJECT, outcome: "met" },
@@ -492,7 +479,7 @@ const checkBind = (data: JsonObject, stored: boolean) => {
   }
 };
 
-/** A waiver names exactly one subject: a plan command, or an `inspect` or `review` criterion. The `contract` row and a `check` criterion rest on their commands, so a waiver of either would excuse nothing; the stored-row case stays readable so an older ledger still folds. */
+/** The `contract` row and a `check` criterion rest on their commands, so a waiver of either would excuse nothing; a stored one still folds for an older ledger. */
 const checkWaiver = (data: JsonObject, stored: boolean) => {
   if (Object.hasOwn(data, "command") === Object.hasOwn(data, "criterion")) {
     invalid(
@@ -519,7 +506,7 @@ const checkManualComplete = (data: JsonObject, stored: boolean) => {
   }
 };
 
-/** A delegated approval is the parent's append of a child plan approval: by orchestrator, with the user's quote, for a plan, and never the opt-in itself. */
+/** The parent appends a child plan approval with the user's quote, and never the opt-in itself. */
 const checkDelegatedAuthor = ({ by, quote, data }: Authored) => {
   if (data["delegatedFrom"] === undefined) {
     return;
@@ -600,7 +587,6 @@ const checkRuling = (data: JsonObject, stored: boolean) => {
     }
   }
 
-  // The append stamps the tested tree on an inspection; no other ruling holds one.
   if ("tree" in data && !INSPECTION_SUBJECT.has(subject)) {
     invalid("data.tree", "absent unless an inspection ruling");
   }
@@ -630,7 +616,6 @@ const checkRuling = (data: JsonObject, stored: boolean) => {
   }
 };
 
-/** The summary grammar of a user ceiling resolution or coverage decision; the user-only gate runs first. */
 const checkEscalation = ({ data }: Authored) => {
   const { id } = data;
 
@@ -693,7 +678,7 @@ const checkIncrementKey = ({ by, key, data }: Authored) => {
   }
 };
 
-/** A lite note that an agent appends must hold no unfilled skeleton field. A tool-minted skip note is exempt: its reason is the user's own text. */
+/** A tool-minted skip note is exempt: its reason is the user's own text. */
 const checkLiteNotePlaceholder = ({ by, key, data }: Authored) => {
   const found =
     by !== "tool" && isLiteNoteKey(key) && typeof data["text"] === "string"
@@ -709,7 +694,7 @@ const checkLiteNotePlaceholder = ({ by, key, data }: Authored) => {
 };
 
 // SECTION: Kind registry
-// One entry per ledger kind, in `KINDS` order: data fields (or one entry per phase), optional fields, cross-field rules, authorship and key rule. Every list below and the record type derive from it.
+// `KINDS` takes its order from here.
 
 const AUTHORS = ["user", "orchestrator", "tool"] as const;
 
@@ -726,19 +711,18 @@ interface DataContract {
 
 interface PhaseContract extends DataContract {
   readonly author?: PhaseAuthor;
-  /** Fields that the append builds; only a stored record may hold them. */
   readonly appended?: Fields;
 }
 
-/** How an `integrate` phase bears on the integration tree and the reviewed head; the required fact makes a new phase fail the type check until classed. */
+/** The required fact makes a new phase fail the type check until classed. */
 interface IntegratePhase extends PhaseContract {
-  /** Whether the phase can change the integration tree. A user decision on a tree lapses after one that does. */
+  /** A user decision on a tree lapses after a phase that moves it. */
   readonly movesTree: boolean;
   /** The field that holds the commit the phase moved the integration head to. */
   readonly head?: string;
 }
 
-/** The envelope that authorship and key rules read; it names no kind, so the registry type does not refer to itself. */
+/** Names no kind, so the registry type does not refer to itself. */
 interface Authored {
   by: string;
   key?: string | undefined;
@@ -1063,12 +1047,10 @@ type PhaseEntry<
   P extends PhaseOf<K>,
 > = Kinds[K]["phases"][P];
 
-/** The data an append of phase `P` holds. */
 type PhaseData<K extends PhasedKind, P extends PhaseOf<K>> = {
   phase: P;
 } & (PhaseEntry<K, P> extends { fields: infer F } ? FieldData<F> : never);
 
-/** The data a stored record of phase `P` holds: the input, and the fields that the append built. */
 type StoredPhaseData<K extends PhasedKind, P extends PhaseOf<K>> = PhaseData<
   K,
   P
@@ -1080,7 +1062,6 @@ export const isKind = <R extends { kind: Kind }, K extends Kind>(
   kind: K
 ): row is Extract<R, { kind: K }> => row.kind === kind;
 
-/** Narrows a record to kind `K` in one of `phases`; a phase outside the kind's registry entry does not compile. */
 export const isPhase = <
   R extends { kind: Kind; data: JsonObject },
   K extends PhasedKind,
@@ -1095,11 +1076,9 @@ export const isPhase = <
 const INTEGRATE_PHASES: Readonly<Record<PhaseOf<"integrate">, IntegratePhase>> =
   LEDGER_KINDS.integrate.phases;
 
-/** Whether an `integrate` record moved, or may have moved, the integration tree. */
 export const movesTree = ({ data }: LedgerRecord<"integrate">) =>
   INTEGRATE_PHASES[data.phase].movesTree;
 
-/** The commit that an `integrate` record moved the integration head to; undefined for a phase that moves none. */
 export const recordedHead = ({ data }: LedgerRecord<"integrate">) => {
   const { head } = INTEGRATE_PHASES[data.phase];
   const fields: JsonObject = data;
@@ -1109,7 +1088,6 @@ export const recordedHead = ({ data }: LedgerRecord<"integrate">) => {
 
 type RowOf<K extends Kind> = Extract<LedgerRecord, { kind: K }>;
 
-/** The records of kind `K`, oldest first; for a phased kind, only those in `phases` when any is named. */
 export function rowsOf<K extends PhasedKind, P extends PhaseOf<K>>(
   fold: Pick<Fold, "records">,
   kind: K,
@@ -1134,21 +1112,17 @@ export function rowsOf(
 export const latest = <K extends Kind>(fold: Fold, kind: K) =>
   fold.records.findLast((record) => isKind(record, kind));
 
-/** The bound paths; the registry proves each one a non-blank string. */
 export type BoundPaths = Readonly<Partial<Record<ArtifactKind, string>>>;
 
-/** The newest `bind`: its bound paths, and the hash of each file when it was bound. */
 export const binding = (fold: Fold) => latest(fold, "bind")?.data;
 
-/** The artifact kinds that the data of a `bind` or an approval names. */
 export const artifactKinds = (bound: BoundPaths) =>
   Object.keys(bound).filter(isArtifactKind);
 
-/** The bound paths alone, so a comparison ignores the stored `hashes`. */
+/** A comparison ignores the stored `hashes`. */
 export const bindPaths = (bound: BoundPaths): BoundPaths =>
   Object.fromEntries(artifactKinds(bound).map((kind) => [kind, bound[kind]]));
 
-/** The newest escalation record per id, in first-seen id order. */
 export const latestEscalations = (records: readonly LedgerRecord[]) => {
   const byId = new Map<string, LedgerRecord<"escalation">>();
 
@@ -1173,7 +1147,6 @@ export const KINDS = Object.keys(LEDGER_KINDS) as readonly Kind[];
 export const CONTRACTS: Readonly<Record<Kind, FlatContract | PhasedContract>> =
   LEDGER_KINDS;
 
-/** The input fields that a verification append adds to or rewrites on the stored record; dedupe compares the rest. */
 export const VERIFICATION_APPENDED: readonly string[] = [
   "outcome",
   "open",
@@ -1278,13 +1251,12 @@ export function validateRecord(
   return value;
 }
 
-/** A record that carries the user's own words: the test of every user gate. */
+/** The test of every user gate. */
 export const isQuotedByUser = <Row extends Pick<Authored, "by" | "quote">>(
   row: Row
 ): row is Row & { quote: string } =>
   row.by === "user" && (row.quote?.trim() ?? "") !== "";
 
-/** The authorship rules of a kind: its allowed authors, the user-only gate, then the rules that follow the gate. */
 const authorize = (contract: Authorship, value: Authored) => {
   if (contract.authors) {
     choice(...contract.authors).parse(value.by, "record.by");
@@ -1303,7 +1275,6 @@ const authorize = (contract: Authorship, value: Authored) => {
   contract.after?.(value);
 };
 
-/** The key rule of an append; stored rows skip it. */
 const checkKey = ({ key }: Authorship, value: Authored) => {
   if (typeof key === "function") {
     key(value);
@@ -1312,7 +1283,6 @@ const checkKey = ({ key }: Authorship, value: Authored) => {
   }
 };
 
-/** The data contract of a phased record's phase; a stored row adds the fields its append built. */
 const phaseData = (
   value: RecordInput,
   { phases }: PhasedContract,

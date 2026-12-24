@@ -45,7 +45,7 @@ import { reviewDirectory, savedRound } from "./review-state.ts";
 import { prepareVerification } from "./verification-record.ts";
 import { addedLateFixWarnings } from "./verification-state.ts";
 
-/** The bind with the canonical hash of each bound file at bind time, so the first edit derives `before` from them; an unreadable file gets none, so every kind is optional. */
+/** The first edit derives `before` from these hashes; an unreadable file gets none. */
 export const withBindHashes = <T extends { data: JsonObject }>(
   record: T,
   hashes: Hashes
@@ -62,7 +62,6 @@ export const withBindHashes = <T extends { data: JsonObject }>(
   },
 });
 
-/** The findings that one round stored; undefined when its file is absent, unreadable or malformed. */
 const storedFindings = (session: string, review: string, round: number) => {
   const { findings } = savedRound(reviewDirectory(session, review), round);
 
@@ -73,7 +72,7 @@ const refuseCorrection: (why: string) => never = (why) => {
   throw new ToolError("invalid-record", `severity correction refused: ${why}`);
 };
 
-/** Refuses a severity correction the stored finding or earlier rulings cannot support; fails closed when the finding is unreadable. */
+/** Fails closed when the finding is unreadable. */
 // oxlint-disable-next-line eslint/complexity -- correction validation branches per record shape, stored finding, and impact transition.
 const checkCorrection = (
   session: string,
@@ -130,7 +129,7 @@ const checkCorrection = (
 
 // SECTION: step-back outcome
 
-/** Refuses a batch whose accepted rulings sit in a round marked `stepBack` while neither batch nor ledger holds its outcome; an absent or unreadable findings file imposes nothing. */
+/** An absent or unreadable findings file imposes nothing. */
 export const checkStepBack = (
   session: string,
   fold: Fold,
@@ -170,7 +169,7 @@ export const checkStepBack = (
   }
 };
 
-/** Warnings for a `concern:` ruling: no gate reads it, so the append only reports a dangling subject; the contract already refused an unknown value. */
+/** No gate reads a `concern:` ruling, so the append only reports a dangling subject. */
 const concernWarnings = (fold: Fold, subject: string) =>
   CONCERN_SUBJECT.has(subject)
     ? danglingConcernWarning(storedConcernSubjects(fold), subject)
@@ -179,7 +178,7 @@ const concernWarnings = (fold: Fold, subject: string) =>
 const inspectionRefusal = (why: string) =>
   new ToolError("invalid-record", `inspection ruling refused: ${why}`);
 
-/** Refuses an `inspection:` ruling unless the bound plan reads, parses and holds the criterion as `inspect`; only that class lets the orchestrator complete a criterion. */
+/** Only an `inspect` criterion lets the orchestrator complete it. */
 const checkInspection = (root: string, fold: Fold, subject: string) => {
   const criterion = INSPECTION_SUBJECT.parse(subject)?.["criterion"] ?? "";
   const read = boundPlan(fold, root);
@@ -214,7 +213,7 @@ const checkInspection = (root: string, fold: Fold, subject: string) => {
 const waiverRefusal = (why: string) =>
   new ToolError("invalid-record", `waiver refused: ${why}`);
 
-/** Refuses a waiver whose subject the bound plan does not hold: a command must be one the plan lists, and a criterion must be an `inspect` or `review` one. A plan that cannot be read stores the waiver with a warning, because a user decision must not vanish with an unreadable file. */
+/** An unreadable plan stores the waiver with a warning, because a user decision must not vanish with an unreadable file. */
 const checkWaiver = (
   root: string,
   fold: Fold,
@@ -256,7 +255,6 @@ const checkWaiver = (
   return [];
 };
 
-/** Warnings for a `deviation:` ruling: it appends either way, but a REQ that the bound spec cannot confirm is never left silent. */
 const deviationWarnings = (root: string, fold: Fold, subject: string) => {
   const req = DEVIATION_SUBJECT.parse(subject)?.["req"] ?? "";
   const spec = binding(fold)?.spec;
@@ -284,19 +282,17 @@ const deviationWarnings = (root: string, fold: Fold, subject: string) => {
 
 // SECTION: Tree binding
 
-/** A decision on the integration tree, as the two messages about its binding name it. */
 interface TreeDecision {
   refused: string;
   stored: string;
 }
 
-/** The tree of the open integration checkout that an append binds to, and whether the checkout holds uncommitted work. */
 interface TreeBinding {
   tree: string;
   dirty: boolean;
 }
 
-/** A decision takes its tree from the append, never from the input. The tree joins the stored key (`<key>@<tree>`), so the same input dedupes on one tree and re-records on a moved tree. */
+/** The tree joins the stored key, so the same input dedupes on one tree and re-records on a moved one. */
 const stampTree = <R extends RecordInput>(record: R, tree: string | null) => ({
   ...record,
   ...(tree !== null &&
@@ -309,7 +305,6 @@ const stampTree = <R extends RecordInput>(record: R, tree: string | null) => ({
   },
 });
 
-/** The head tree of the open integration checkout, which `check run` also binds evidence to; null when no checkout is readable. */
 export const integrationHeadTree = async (
   session: string,
   fold: Fold,
@@ -331,7 +326,7 @@ export const integrationHeadTree = async (
   }
 };
 
-/** Binds a decision to the integration tree it judged, or warns when no checkout is readable; uncommitted work refuses, because the tree would not name what was judged. */
+/** Uncommitted work refuses, because the tree would not name what was judged. */
 export const bindDecision = <R extends RecordInput>(
   record: R,
   { decision, head }: { decision: TreeDecision; head: TreeBinding | null }
@@ -357,7 +352,6 @@ export const bindDecision = <R extends RecordInput>(
 const bindPathMessage = (kind: string, root: string) =>
   `data.${kind} must name an existing .${kind}.md file inside the repository (repository-relative or absolute path under ${root})`;
 
-/** The bind record with each path in its canonical repository-relative form; a path that cannot name a repository file refuses. */
 const normalizedBind = (
   record: RecordInput<"bind">,
   root: string
@@ -398,23 +392,20 @@ interface PrepareContext {
 }
 
 interface AppendRule<K extends Kind> {
-  /** The decision on the integration tree that the record holds; the append binds the record to that tree. */
   judges?: (record: RecordInput<K>) => TreeDecision | undefined;
   /** The record in the one form that dedupe compares. */
   normalize?: (record: RecordInput<K>, root: string) => RecordInput<K>;
-  /** The data that a retry must repeat: `data` without the fields that `prepare` adds; `input` is the data of the incoming record. */
+  /** The data that a retry must repeat: `data` without the fields that `prepare` adds. */
   identity?: (
     data: RecordInput<K>["data"],
     input: RecordInput<K>["data"]
   ) => JsonObject;
-  /** Refuses a new record that the session does not support, or returns what the ledger stores. */
   prepare?: (
     record: RecordInput<K>,
     context: PrepareContext
   ) => { record: RecordInput<K>; warnings: string[] };
 }
 
-/** Warnings of a record that can move the verification window: the late-fix entries that the move leaves unmatched. */
 const windowWarnings = (record: RecordInput, { fold, key }: PrepareContext) => {
   const seq = fold.lastSeq + 1;
 
@@ -424,7 +415,7 @@ const windowWarnings = (record: RecordInput, { fold, key }: PrepareContext) => {
   );
 };
 
-// The append adds these fields to a verification record, sets `outcome` when the input omits it and stores `open` without the issues of rows outside the verified REQ scope. Only an explicit-key retry whose scoped `open` differs dedupes instead of refusing, because default keys hash the input `open`.
+// Default keys hash the input `open`, so only an explicit-key retry whose scoped `open` differs dedupes instead of refusing.
 const APPENDED = new Set(VERIFICATION_APPENDED);
 
 const checkApproval = (
@@ -486,7 +477,6 @@ const checkEditedArtifact = (artifact: ArtifactKind, fold: Fold) => {
 
 type AppendRules = { readonly [K in Kind]?: AppendRule<K> };
 
-/** What an append does beyond the registry's field and author rules, per kind; a kind without a rule is stored as validated. */
 const APPEND_RULES: AppendRules = {
   bind: {
     normalize: normalizedBind,
@@ -602,7 +592,6 @@ const APPEND_RULES: AppendRules = {
 export const appendRule = <K extends Kind>(kind: K): AppendRule<K> =>
   APPEND_RULES[kind] ?? {};
 
-/** Whether a stored row holds what `input` records, apart from the fields that an append adds. */
 export const sameContent = (stored: RecordInput, input: RecordInput) => {
   if (stored.kind !== input.kind) {
     return false;

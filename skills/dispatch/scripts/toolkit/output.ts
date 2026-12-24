@@ -21,7 +21,6 @@ export interface ToolResult {
   exit: number;
 }
 
-/** The refusal a caught value maps to: a `ToolError` keeps its fields; any other error takes the caller's phase class (`usage` while parsing, `fault` after). */
 export const toolFailure = (error: unknown, reason: "fault" | "usage") =>
   error instanceof ToolError
     ? error
@@ -55,7 +54,6 @@ export const result = <T>(value: T) => ({
   summary: JSON.stringify(value),
 });
 
-/** Names the failing step; `detail` is the durable receipt and leads the message. A raw fault becomes a stepped `fault`; an already stepped error passes through. */
 export const inStep = (error: unknown, step: string, detail?: string) => {
   if (error instanceof ToolError && error.step !== undefined) {
     return error;
@@ -116,7 +114,7 @@ export const STRUCTURED_SUMMARY_MAX_BYTES = 4096;
 
 export const capSummary = (text: string) => clipBytes(text, SUMMARY_MAX_BYTES);
 
-/** Ends `message` with `; skeleton <JSON>` and clips only the message so the record stays whole; `reserve` leaves room for a step prefix. */
+/** Clips only the message so the record stays whole; `reserve` leaves room for a step prefix. */
 export const skeletonSummary = (
   message: string,
   skeleton: JsonObject,
@@ -126,16 +124,13 @@ export const skeletonSummary = (
   const room = SUMMARY_MAX_BYTES - reserve - Buffer.byteLength(tail, "utf-8");
   const head = clipBytes(message, room);
 
-  // A record too long for the summary alone falls back to the plain cap; the result file keeps it whole.
   return Buffer.byteLength(head, "utf-8") <= room
     ? `${head}${tail}`
     : capSummary(`${message}${tail}`);
 };
 
-// A combined action names the failing step first; the CLI adds this prefix to the handler summary.
 export const stepPrefix = (step: string) => `${step}: `;
 
-/** `; N warning(s)` for a summary; the warning texts follow through `summaryWithItems`. */
 export const warningCount = (warnings: readonly string[]) =>
   warnings.length > 0
     ? `; ${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
@@ -172,7 +167,6 @@ export const summaryWithItems = (
   return head;
 };
 
-/** Matches the result file names that `writeResult` gives one action. */
 export const resultFilePattern = (tool: string, action: string) =>
   new RegExp(
     String.raw`^${tool}-${action}-[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\.json$`,

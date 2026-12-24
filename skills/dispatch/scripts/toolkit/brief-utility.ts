@@ -18,7 +18,7 @@ import { readBriefValues, TEXT } from "./brief-values.ts";
 import { DEFAULT_MAP_BUDGET, MAP_HARD_LIMIT } from "./domain/context.ts";
 import type { HandlerContext } from "./handler.ts";
 
-/** Which explorer render a values object selects: `outputPath` selects a map, and a `.spec.context.md` map has no spec to scope against. */
+/** A `.spec.context.md` map has no spec to scope against. */
 const explorerRender = (values: { outputPath?: string }) =>
   ({
     kind: values.outputPath === undefined ? "research" : "map",

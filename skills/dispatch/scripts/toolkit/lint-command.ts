@@ -30,7 +30,6 @@ import type { EditInput, Fold, LedgerRecord } from "./records.ts";
 import { reviewDirectory, savedRounds } from "./review-state.ts";
 import { valueOrRefuse } from "./stored-file.ts";
 
-/** The artifact hash that the latest completed round of a review snapshotted as its target. */
 const reviewedTarget = (session: string, review: string) => {
   const rounds = savedRounds(reviewDirectory(session, review));
 
@@ -51,7 +50,6 @@ const reviewedTarget = (session: string, review: string) => {
   return undefined;
 };
 
-/** True when both paths resolve to one file; a missing or unreadable path matches nothing. */
 const sameFile = (left: string, right: string) => {
   try {
     return path.relative(fs.realpathSync(left), fs.realpathSync(right)) === "";
@@ -60,7 +58,6 @@ const sameFile = (left: string, right: string) => {
   }
 };
 
-/** The hash of a bound artifact that a row puts on record. */
 const hashOnRecord = (row: LedgerRecord, artifact: ArtifactKind) => {
   if (row.kind === "bind") {
     return row.data.hashes?.[artifact];
@@ -172,7 +169,6 @@ const appendLintEdit = async (
       }
     }
 
-    // The latest-sequenced of the previous edit, an approval and a confirmation starts the next edit.
     const head = newestHash(
       tx.fold.records.filter(
         (row) =>
@@ -181,7 +177,6 @@ const appendLintEdit = async (
       artifact
     );
 
-    // The first source that exists decides `before`: the chain head, else what the latest completed review round saw, else the hash stored when the path was bound.
     const review = reviewId(artifact, boundPath);
 
     const snapshot =
@@ -239,7 +234,6 @@ const appendLintEdit = async (
 
 // SECTION: Lint modes
 
-/** What an artifact lint reports; each mode adds its own step. */
 interface LintOutcome {
   value:
     | ReturnType<typeof lintArtifact>
@@ -250,7 +244,6 @@ interface LintOutcome {
   stamped?: boolean;
 }
 
-// Each mode bars the flags of the others; a plain artifact lint takes only the edit flags.
 const DIRECT_EDIT: readonly DirectFieldSpec[] = [
   { flag: "class", key: "class" },
   { flag: "rationale", key: "rationale" },
@@ -290,7 +283,6 @@ const planReviewed = (session: string, plan: string) =>
     ({ complete }) => complete
   );
 
-/** Why `lint run --fix` must not move the plan: an approval or a completed review round binds its bytes. */
 const planLock = (fold: Fold, session: string, plan: string) => {
   if (rowsOf(fold, "approval").some((row) => Object.hasOwn(row.data, "plan"))) {
     return "the session holds a plan approval";
@@ -318,7 +310,7 @@ const lintFixed = async (ctx: HandlerContext, artifactPath: string) =>
 const confirmRefusal = (message: string) =>
   new ToolError("invalid-input", `--confirm ${message}`);
 
-/** A user gate covers only recorded text: the newest bind hash, edit `after` or approval since the bind. A confirm repeats one of them, so it is no source; a bind with none refuses. */
+/** A user gate covers only recorded text; a confirm repeats a recorded hash, so it is no source. */
 const recordedSpecHash = (fold: Fold) =>
   newestHash(
     fold.records

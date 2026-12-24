@@ -104,7 +104,7 @@ const unavailable = (reason: string): Unavailable => ({
   reason,
 });
 
-/** The state of each plan task's writers; a launch path that leaves the session hides them all. */
+/** A launch path that leaves the session hides every task's state. */
 const writerSection = async (
   session: string,
   deps: CliDeps,
@@ -157,7 +157,6 @@ const writerSection = async (
   );
 };
 
-/** The open or closed integration; null before the first one opens. */
 const integrationSection = async (
   session: string,
   deps: CliDeps,
@@ -200,7 +199,7 @@ const integrationSection = async (
   };
 };
 
-/** Each criterion's evidence state on the tree of `cwd`; null when Git cannot read that tree. */
+/** Null when Git cannot read the tree of `cwd`. */
 const observedCriteria = async (
   session: string,
   deps: CliDeps,
@@ -224,7 +223,6 @@ const observedCriteria = async (
   );
 };
 
-/** The criteria that still lack proof; every criterion while no integration tree can be read. */
 const criteriaSection = async (
   session: string,
   deps: CliDeps,
@@ -257,7 +255,6 @@ const criteriaSection = async (
   };
 };
 
-/** The writers, the integration and the open criteria; empty before the first writer or integration. */
 const worktreeSections = async (
   session: string,
   repositoryRoot: string,
@@ -282,7 +279,6 @@ const worktreeSections = async (
 // SECTION: Late fixes
 const LATE_FIX_DECISION = "re-check or record late-fix:<commit> unaffected";
 
-/** Counts of fix commits after the head that the current proof tested and of unaddressed ones; the list stays out of the compact view. */
 const lateFixView = (fold: Fold) => {
   const { fixes } = lateFixes(fold);
   const proof = currentRuntimeVerification(fold);
@@ -302,7 +298,6 @@ const lateFixView = (fold: Fold) => {
   };
 };
 
-/** The compact view carries the counts only, and only when a late fix exists. */
 const compactLateFixes = (fold: Fold) => {
   const { counts, fixes } = lateFixView(fold);
 
@@ -429,7 +424,6 @@ export const RESUME_ROUTES = {
   "increment-blocked": { next: "inspect", action: "increment" },
   "final-integration-pending": { next: "continue", action: "ledger append" },
   "design-complete": { next: "done" },
-  // existing reasons: next unchanged
   "state-unreadable": { next: "inspect", action: "status show" },
   "gate-blocked": { next: "inspect", action: "status show" },
   "delivery-blocked": { next: "inspect", action: "status show" },
@@ -450,7 +444,6 @@ interface ResumeView {
   evidence?: string;
   round?: string;
   owedLite?: OwedRound;
-  /** A `writer-open` row whose worktree is clean at its base with no report file. */
   untouched?: true;
   increments?: readonly IncrementEntry[];
 }
@@ -481,7 +474,6 @@ const designBlock = (reason: ResumeReason, evidence?: string): DesignView => ({
 
 const DEFECTS_LISTED = 3;
 
-/** The first defects of a design that fails to parse, as `L<line|-> <code>: <message>`. */
 const defectEvidence = (defects: readonly LintDefect[]) => {
   const listed = defects.slice(0, DEFECTS_LISTED).map(lintLine);
 
@@ -493,7 +485,7 @@ const defectEvidence = (defects: readonly LintDefect[]) => {
   );
 };
 
-/** The seed action; a host that does not inherit the parent's model and effort needs the flag for the brief, so the action names it. */
+/** A host that does not inherit the parent's model and effort needs the flag for the brief. */
 const SEED_COMMAND = (id: string, host: string | undefined) =>
   `session seed-increment --design-session <session> --increment ${id} --host <platform> --brief${
     host === undefined || inheritsModelEffort(host)
@@ -501,7 +493,6 @@ const SEED_COMMAND = (id: string, host: string | undefined) =>
       : " --parent-model-effort <text>"
   }`;
 
-/** The listed entry of an increment that is not `completed` or `waiting`; `waits` names what keeps an unadmitted one back. */
 const incrementEntry = (
   id: string,
   state: IncrementState,
@@ -539,7 +530,6 @@ const incrementEntry = (
   ];
 };
 
-/** Reason and per-increment entries of a design session that no plan binds. */
 const designResume = (ctx: SessionScope, fold: Fold): DesignView => {
   const { manifest } = ctx;
 
@@ -627,7 +617,6 @@ const designResume = (ctx: SessionScope, fold: Fold): DesignView => {
   );
 };
 
-/** A design whose increments are all `completed` is complete only once a `final-integration` record names the repository HEAD; with diagnostics on, completion then names `diagnostics render`. */
 const completedDesign = async (
   { config, deps, manifest }: SessionScope,
   fold: Fold,
@@ -728,7 +717,6 @@ const taskPhaseReason = (
   return "state-unreadable";
 };
 
-// A recorded conflict of the pending sync, or a path that the integration worktree still holds unmerged.
 const syncHasConflict = async (
   ctx: SessionScope,
   fold: Fold,
@@ -749,7 +737,7 @@ const syncHasConflict = async (
   return unmerged.length > 0;
 };
 
-/** Whether the baseline still owes a run: a plan with commands and no checkout, a checkout that the caller left behind, or a command without a recorded run, passed or failed, on the clean tree of the integration HEAD. A plan that does not read owes one, so that `check run` reports why. */
+/** A plan that does not read owes a run, so that `check run` reports why. */
 const baselineIncomplete = async (
   { deps, manifest }: SessionScope,
   fold: Fold,
@@ -839,7 +827,6 @@ export const resumeStatus = async (ctx: SessionScope) => {
       ctx.phases["plan-review"]
     ).allowed;
 
-  // Before the first writer launch, the open plan review, the approval gate and the baseline hold the run in that order; null when none does.
   const planPhase = async (fold: Fold, cwd: string | null) => {
     const review = openPlanReview(ctx, fold);
 

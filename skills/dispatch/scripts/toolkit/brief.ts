@@ -52,16 +52,14 @@ import {
 } from "./writer-state.ts";
 import { create } from "./writers.ts";
 
-/** A governing spec of at most this many file bytes is read whole, because a scoped read of a small spec saves less than its section lookups cost. */
+/** In bytes; a scoped read of a smaller spec saves less than its section lookups cost. */
 export const WHOLE_SPEC_MAX_BYTES = 16_384;
 
-/** The REQ and DEC IDs that the texts cite, once each, in numeric order. */
 const citedSpecIds = (...taskText: string[]) =>
   [...new Set(specRefs(taskText.join("\n")))].toSorted((a, b) =>
     a.localeCompare(b, "en", { numeric: true })
   );
 
-/** How the writer reads the spec: whole when its file is at most `WHOLE_SPEC_MAX_BYTES` or the task cites no REQ or DEC ID, else its constraints, non-goals and the sections of the cited IDs. */
 export const specScope = (specBytes: number, ...taskText: string[]) => {
   const ids = citedSpecIds(...taskText);
 
@@ -70,7 +68,6 @@ export const specScope = (specBytes: number, ...taskText: string[]) => {
     : `read its \`## Constraints\`, \`## Non-goals\` and the sections of ${ids.join(", ")}; read it whole when the change reaches behaviour another REQ or DEC governs`;
 };
 
-/** The brief block that quotes the whole spec section of each cited ID; empty when no ID has a section. */
 const specExcerpts = (spec: string, ids: readonly string[]) => {
   const blocks = outline(structuralLines(spec)).filter(
     ({ level }) => level === 3
@@ -92,7 +89,7 @@ const specExcerpts = (spec: string, ids: readonly string[]) => {
       ].join("\n\n")}\n\n`;
 };
 
-/** The brief block that quotes each map entry that cites a changed or overlapped path of the task; an entry with a sensitive, unsafe or session-folder citation is only counted. */
+/** An entry with a sensitive, unsafe or session-folder citation is only counted. */
 const scopeMapEntries = (
   map: string,
   task: PlanTask,
@@ -154,7 +151,6 @@ const scopeMapEntries = (
   return `${["## Scope map entries", "", note, ...body].join("\n")}\n\n`;
 };
 
-/** The added blocks of the writer brief: cited spec sections of a spec too large to read whole, then matching entries of the map beside the bound plan. */
 const addedContext = ({
   root,
   session,
@@ -185,7 +181,7 @@ const addedContext = ({
   ].join("");
 };
 
-/** The launch-independent gates of `brief render`; `worktree create --brief` runs them before it creates anything. */
+/** `worktree create --brief` runs these before it creates anything. */
 const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
   const bound = binding(fold);
   const planFile = bound?.plan;
@@ -225,7 +221,6 @@ const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
   };
 };
 
-/** Resolves the host and refuses a `utility` launch when the host has no utility entry, so no worktree, launch record or brief exists for a launch that cannot resolve. */
 const resolveWriterHost = (ctx: HandlerContext, task: string, tier: string) => {
   const resolved = resolveHost(ctx);
 
@@ -371,7 +366,6 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
 export const renderBrief = async (ctx: HandlerContext) =>
   await renderWriterBrief(ctx, 0);
 
-/** `worktree create`, plus the writer brief when `--brief` is set; the plan review gate, the brief gates and host config run before any worktree or record. */
 export const createWorktree = async (ctx: HandlerContext) => {
   const created = await create(ctx, (fold, task) => {
     // Only the first launch waits, so a plan edit during implementation never traps a relaunch or a later task.

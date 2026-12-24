@@ -63,7 +63,6 @@ import { abandon } from "./writers.ts";
 
 export const CALL_TABLE_MAX_BYTES = 12_288;
 
-/** One toolkit action: its grammar drives generated help, flag parsing and flag scope; the rest is how the CLI routes its result. */
 export interface ActionContract {
   readonly arguments: string;
   readonly handler: Handler;
@@ -81,13 +80,11 @@ export interface ActionContract {
   readonly config?: false;
   /** A JSON summary prints whole up to the structured bound: always, or under the named boolean flag. */
   readonly structured?: true | string;
-  /** The reason an `ok` result carries when its handler names none. */
   readonly okReason?: string;
   /** The step whose refusal points `help` at this action; `<step>:<reason>` takes one reason only. */
   readonly step?: string;
   /** The boolean flag under which the observation's resume reference joins the result. */
   readonly resumeRef?: string;
-  /** The kind that names this action's diagnostics phase and stage. */
   readonly observedKind?: (
     values: HandlerContext["values"],
     args: HandlerContext["args"]
@@ -109,7 +106,6 @@ const ONE_TASK = {
   refusal: "One task ID is required",
 } as const;
 
-/** `a`, `a or b`, `a, b or c`. */
 const alternatives = (items: readonly string[], word: "and" | "or") =>
   items.length === 1
     ? String(items[0])
@@ -317,10 +313,8 @@ interface FlagGrammar {
   readonly actions: readonly string[];
 }
 
-/** The value token a grammar names after its flag; none leaves the flag boolean. */
 const FLAG_VALUE = /^(?![\])|]|--|$)\S+/u;
 
-/** The flags that one action grammar names, in order; a flag in brackets is optional. */
 const grammarFlags = (grammar: string) =>
   Array.from(
     grammar.matchAll(/--(?<flag>[a-z][a-z-]*)\b(?=(?<rest>.*))/gu),
@@ -388,7 +382,6 @@ export const checkFlagScope = (
   }
 };
 
-/** Refuses a positional count that the action does not take. */
 export const checkPositionals = (
   { positionals, arguments: grammar }: ActionContract,
   args: readonly string[]
@@ -408,7 +401,6 @@ export const checkPositionals = (
 
 const HOST_ACTIONS: readonly string[] = FLAG_GRAMMAR.get("host")?.actions ?? [];
 
-/** Whether `action` with these flags needs `--host`; it refuses `--host` otherwise. */
 export const hostRequired = (
   action: string,
   values: HandlerContext["values"]
@@ -441,7 +433,6 @@ export const parseHost = (raw: string) => {
 };
 
 // SECTION: Session commands
-/** One `session` action: its grammar drives help and flag parsing; `run` handles the parsed command. */
 interface SessionContract {
   readonly arguments: string;
   /** `--` before the objective is an `init` and `reactivate` habit; no other action takes a positional. */
@@ -511,7 +502,6 @@ const parsePlatform = (value: string) => {
   return value;
 };
 
-/** Checks the flag values in this order, after the grammar check, and returns those that are more than text. */
 const parseSessionValues = ({
   limit,
   increment,
@@ -541,7 +531,6 @@ const parseSessionValues = ({
   return { limit: count, host: hostId, platform };
 };
 
-/** Fills `flags` from `--name value` tokens, and from a `--name` that `booleans` lists as `"true"`; returns whether a `--` positional marker ended them. */
 const readSessionFlags = (
   args: string[],
   flags: Record<string, string>,
@@ -579,7 +568,6 @@ const readSessionFlags = (
   return false;
 };
 
-/** Parses `session <action> ...` against its contract; every refusal is `usage`. */
 export const parseSessionCommand = (
   argv: readonly string[]
 ): SessionCommand & { action: SessionAction } => {
@@ -609,7 +597,6 @@ export const parseSessionCommand = (
     grammar.flatMap(({ flag, type }) => (type === "boolean" ? [flag] : []))
   );
 
-  // The refusal below names the required flags first.
   const allowed = grammar
     .toSorted((left, right) => Number(left.optional) - Number(right.optional))
     .map(({ flag }) => flag);

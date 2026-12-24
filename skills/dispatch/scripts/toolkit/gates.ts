@@ -10,7 +10,6 @@ type ApprovalChainResult =
   | { allowed: true }
   | { allowed: false; reason: "unrecorded-change" | "intent-change" };
 
-/** Follows recorded non-intent edits from one hash to the hash they end at. */
 const walkEdits = (start: string, rows: readonly LedgerRecord<"edit">[]) => {
   let hash = start;
 
@@ -29,7 +28,7 @@ const walkEdits = (start: string, rows: readonly LedgerRecord<"edit">[]) => {
   return { allowed: true as const, hash };
 };
 
-/** The recorded edits of an artifact before `beforeSeq`, from the last one that starts at `hash`; earlier edit history is unrelated to that hash. */
+/** Edit history before the last edit that starts at `hash` is unrelated to that hash. */
 export const editsFrom = (
   fold: Fold,
   artifact: string,
@@ -45,7 +44,7 @@ export const editsFrom = (
   return start === -1 ? [] : edits.slice(start);
 };
 
-/** Whether the approved hash, or the hash that edits before the approval take it to, reaches the current one through the edits recorded after it; without an approval seq, every edit counts as before. */
+/** Without an approval seq, every edit counts as before the approval. */
 export const approvalChain = (
   fold: Fold,
   artifact: string,
@@ -95,7 +94,7 @@ type GateResult =
 export const recordedLevel = (fold: Fold): Level =>
   latest(fold, "level")?.data.level ?? DEFAULT_LEVEL;
 
-/** The run level: the call's explicit value, else the recorded level; undefined for an explicit value that names no level, which each caller refuses in its own terms. */
+/** Undefined for an explicit value that names no level, which each caller refuses in its own terms. */
 export const selectedLevel = (
   fold: Fold,
   explicit?: unknown
@@ -138,13 +137,11 @@ export const confirmGate = (
   return { allowed: true };
 };
 
-/** True when the recorded level's `plan-review` targets entry is `0`. */
 export const planApprovalSkipped = (
   fold: Fold,
   policy: PhasePolicy | undefined
 ) => !planApprovalRequired(policy, recordedLevel(fold));
 
-/** False only when the recorded level's `code-review` rounds or targets entry is `0`, the levels where `review run` staffs no round. */
 export const codeReviewOwed = (fold: Fold, policy: PhasePolicy | undefined) =>
   codeReviewRequired(policy, recordedLevel(fold));
 
@@ -198,7 +195,6 @@ export const gate = (
   return { allowed: true };
 };
 
-/** Refuses with the whole decision while the plan gate blocks. */
 export const requireGate = (
   fold: Fold,
   current: Hashes,
@@ -214,7 +210,6 @@ export const requireGate = (
 export const latestDesignApproval = (fold: Fold) =>
   rowsOf(fold, "approval").findLast((row) => Object.hasOwn(row.data, "design"));
 
-/** True when the recorded level needs no approval, or the latest approval that holds a design carries both spec and design hashes that reach the current ones through recorded non-intent edits only. */
 export const designApprovalCurrent = (
   fold: Fold,
   specHash: string | null | undefined,

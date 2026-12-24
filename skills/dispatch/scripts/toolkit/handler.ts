@@ -1,5 +1,4 @@
-// Handler contract shared by `cli.ts` and every action module: a type-only leaf, so handlers depend on
-// the contract and not on the dispatch hub that imports them.
+// A type-only leaf, so handlers do not depend on the dispatch hub that imports them.
 import type { Phases } from "../lib/config-types.ts";
 import type { ConfigFile } from "../lib/config.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
@@ -31,7 +30,6 @@ export interface HandlerResult {
   recoverySelection?: RecoverySelection;
 }
 
-/** What a diagnostics capture of the call wants to hear. */
 export interface CallObserver {
   event: (event: DiagnosticEvent) => void;
   launch: (role: LaunchRole, file: string) => void;
@@ -46,24 +44,20 @@ export interface CallObserver {
     | undefined;
 }
 
-/** One toolkit call: what it runs on, its arguments, and the ports of its process. */
 export interface HandlerContext {
   session: string;
   manifest: Manifest;
   /** The platform that runs the session; null when no call has recorded a known one. */
   host: PlatformId | null;
-  /** The config file, read once per call. */
   config: ConfigFile;
   args: string[];
   values: Record<string, string | boolean | (string | boolean)[] | undefined>;
   deps: CliDeps;
   /** The review policies of the validated config; an absent config or an omitted phase leaves its gates required. */
   phases: Phases;
-  /** Present only while diagnostics capture the call. */
   observer?: CallObserver;
 }
 
-/** Session state and ports without argv, for readers that parse no flag. */
 export type SessionScope = Pick<
   HandlerContext,
   "session" | "manifest" | "config" | "deps" | "phases"
@@ -71,7 +65,6 @@ export type SessionScope = Pick<
 
 export type Handler = (context: HandlerContext) => Promise<HandlerResult>;
 
-/** One CLI launch: the runner's request, and the slot that it serves in the call of `directory`. */
 export interface SlotRequest extends DelegateRequest {
   directory: string;
   slot: string;
@@ -79,7 +72,6 @@ export interface SlotRequest extends DelegateRequest {
   targetSlot?: string;
 }
 
-/** The ports of the process that runs a call. */
 export interface CliDeps {
   probe?: ProbeDeps;
   readStdin?: () => string;

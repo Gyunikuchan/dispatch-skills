@@ -5,7 +5,6 @@ import { governedText } from "./domain/document-lint.ts";
 import { isArtifactReviewKind } from "./domain/ids.ts";
 import { parseSpec, splitSpecStatus } from "./domain/spec.ts";
 
-/** The governed artifact kinds: the kinds a bind, an approval and `Hashes` name. */
 export const ARTIFACT_KINDS = ["spec", "plan", "design"] as const;
 
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number];
@@ -13,7 +12,6 @@ export type ArtifactKind = (typeof ARTIFACT_KINDS)[number];
 export const isArtifactKind = (value: string): value is ArtifactKind =>
   ARTIFACT_KINDS.some((kind) => kind === value);
 
-/** A lintable document kind: a governed artifact or a `.context.md` map. */
 type DocumentKind = ArtifactKind | "context";
 
 export const artifactKind = (file: string) => {
@@ -26,7 +24,6 @@ export const artifactKind = (file: string) => {
   return null;
 };
 
-/** The name of an artifact's context map, in the directory that `artifact` names. */
 export const contextMapOf = (artifact: string) =>
   artifact.replace(/\.md$/u, ".context.md");
 
@@ -36,7 +33,7 @@ export const defaultReviewKind = (target: string) => {
   return isArtifactReviewKind(kind) ? kind : "code";
 };
 
-/** A spec without its Status line, so the approval edit that follows a confirmation keeps the confirmed hash. */
+/** The approval edit that follows a confirmation keeps the confirmed hash. */
 const specWithoutStatus = (source: string) => {
   const parts = splitSpecStatus(source);
 
@@ -60,7 +57,7 @@ interface SpecRead {
   reqIds?: string[];
 }
 
-/** Reads a spec for its governed hash and REQ list: null when unreadable; no `reqIds` when `parseSpec` refuses it. */
+/** Null when unreadable; no `reqIds` when `parseSpec` refuses it. */
 export const readSpec = (root: string, relative: string): SpecRead | null => {
   const source = readRepositoryFile(root, relative);
 
