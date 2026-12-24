@@ -3,8 +3,7 @@
 
 import path from "node:path";
 
-import { readConfig } from "./config.ts";
-import type { ReadFile } from "./config.ts";
+import type { ConfigFile, ReadFile } from "./config.ts";
 import { emptyParts, PART_KEYS } from "./cost.ts";
 import type { AppliedRateBasis, Cost, CostParts, CostReason } from "./cost.ts";
 import { isIsoDate, isRecord } from "./json.ts";
@@ -477,9 +476,10 @@ export const resolvePricing = (
   };
 };
 
-/** Reads `references/pricing.json` and the config `pricing` override; undefined only when the shipped table is unusable. */
+/** The shipped rates under the config `pricing` override; undefined only when the shipped table is unusable. */
 export const loadPricing = (
   skillRoot: string,
+  config: ConfigFile,
   read: ReadFile = readTextIfPresent
 ): Pricer | undefined => {
   try {
@@ -489,12 +489,9 @@ export const loadPricing = (
       return undefined;
     }
 
-    // A missing or unreadable config leaves the shipped rates in force.
-    const file = readConfig(skillRoot, read);
-
     return resolvePricing(
       JSON.parse(text),
-      "config" in file ? file.config.pricing : undefined
+      "config" in config ? config.config.pricing : undefined
     );
   } catch {
     return undefined;

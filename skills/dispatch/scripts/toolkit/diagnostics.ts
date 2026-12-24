@@ -509,7 +509,8 @@ export const optionalDiagnostics = (
   session: string,
   fold: Fold,
   outcome: string,
-  host?: HostRenderContext & { deps: Pick<CliDeps, "skillRoot"> },
+  host?: HostRenderContext &
+    Pick<HandlerContext, "config"> & { deps: Pick<CliDeps, "skillRoot"> },
   siblings: readonly RunRead[] = []
 ): Partial<DiagnosticsWritten> => {
   try {
@@ -535,7 +536,7 @@ export const optionalDiagnostics = (
 
         return repeated > 0 ? { ...facts, usageCountedOnce: repeated } : facts;
       }),
-      host && loadPricing(host.deps.skillRoot)
+      host && loadPricing(host.deps.skillRoot, host.config)
     );
   } catch (error) {
     return { warning: failureText("diagnostics render failed", error) };
@@ -604,7 +605,7 @@ export const diagnosticsRender = async ({
   }
 
   const fold = foldLedger(session);
-  const context = { manifest, host, deps };
+  const context = { manifest, host, config, deps };
   const increments = incrementRuns(fold, context);
 
   const written = optionalDiagnostics(

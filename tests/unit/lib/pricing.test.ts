@@ -4,7 +4,10 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { parseJsonc } from "../../../skills/dispatch/scripts/lib/config.ts";
+import {
+  parseJsonc,
+  readConfig,
+} from "../../../skills/dispatch/scripts/lib/config.ts";
 import {
   formatCost,
   sumCost,
@@ -22,6 +25,10 @@ import {
   resolvePricing,
 } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import { defined, pricedOf } from "../../helpers/guards.ts";
+
+/** Loads the rates under the config that the same `read` serves. */
+const load = (read: (file: string) => string | null) =>
+  loadPricing("/skill", readConfig("/skill", read), read);
 
 const SKILL_ROOT = fileURLToPath(
   new URL("../../../skills/dispatch/", import.meta.url)
@@ -95,7 +102,7 @@ const readTable = (text: string, config?: string) => (file: string) =>
       : null;
 
 const shipped = (config?: string) => {
-  const pricer = loadPricing("/skill", readTable(FIXED_TABLE, config));
+  const pricer = load(readTable(FIXED_TABLE, config));
   assert.ok(pricer, "table loads");
 
   return pricer;
@@ -756,7 +763,7 @@ test("cost pricing selects the active rate period by UTC date and falls back to 
 // SECTION: Shipped rate table
 
 test("shipped rate table prices every confirmed model in the sample config", () => {
-  const pricer = defined(loadPricing("/skill", readTable(tableText)));
+  const pricer = defined(load(readTable(tableText)));
 
   const sample = parseJsonc(
     fs.readFileSync(path.join(SKILL_ROOT, "config.sample.jsonc"), "utf-8")
@@ -826,9 +833,9 @@ const only =
   };
 
 test("shipped rate table yields no pricer when it is unreadable, unparsable or invalid", () => {
-  assert.equal(loadPricing("/skill", only(null)), undefined);
-  assert.equal(loadPricing("/skill", only(new Error("EACCES"))), undefined);
-  assert.equal(loadPricing("/skill", only("{ not json")), undefined);
+  assert.equal(load(only(null)), undefined);
+  assert.equal(load(only(new Error("EACCES"))), undefined);
+  assert.equal(load(only("{ not json")), undefined);
   // eslint-disable-next-line typescript/no-unsafe-assignment -- fixture/mock boundary: values are validated by helpers before use.
   const valid: JsonObject = JSON.parse(tableText);
 
@@ -850,10 +857,7 @@ test("shipped rate table yields no pricer when it is unreadable, unparsable or i
       undefined,
       JSON.stringify(candidate)
     );
-    assert.equal(
-      loadPricing("/skill", only(JSON.stringify(candidate))),
-      undefined
-    );
+    assert.equal(load(only(JSON.stringify(candidate))), undefined);
   }
 });
 
@@ -1101,7 +1105,7 @@ test("pricing override falls back to the shipped table when the config is missin
     4
   );
 
-  const unreadable = loadPricing("/skill", (file) => {
+  const unreadable = load((file) => {
     if (file.endsWith("pricing.json")) {
       return tableText;
     }
