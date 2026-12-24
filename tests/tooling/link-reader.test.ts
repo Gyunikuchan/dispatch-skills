@@ -341,7 +341,6 @@ const runWithTracks = async (
 // SECTION: Transcript track selection and formatting
 
 test("transcript track selection prefers English manual, then English asr, then first manual, then first track", async () => {
-  // Prefers English manual over English asr and other manual
   const enManual = await runWithTracks([
     { baseUrl: "https://captions.example/fr", languageCode: "fr" },
     {
@@ -360,7 +359,6 @@ test("transcript track selection prefers English manual, then English asr, then 
   assert.match(enManual.markdown, /\[0:00\] Hello world\. Second line\./u);
   assert.match(enManual.markdown, /\[0:35\] Later paragraph\./u);
 
-  // Prefers English asr over non-English manual
   const enAsr = await runWithTracks([
     { baseUrl: "https://captions.example/es", languageCode: "es" },
     {
@@ -376,7 +374,6 @@ test("transcript track selection prefers English manual, then English asr, then 
   );
   assert.match(enAsr.markdown, /## Transcript \(en, auto-generated\)/u);
 
-  // Prefers first manual over non-English asr
   const otherManual = await runWithTracks([
     {
       baseUrl: "https://captions.example/de-asr",

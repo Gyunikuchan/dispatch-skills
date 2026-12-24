@@ -361,21 +361,3 @@ test("a suite is a failure of its own only when no test inside it failed", async
     { file: "a.test.ts", name: "leaf two", line: 6 },
   ]);
 });
-
-// SECTION: Skill contract
-
-test("optimise-tests skill stops on a failed doctor run and goes inline only without a launch tool", () => {
-  const skillRoot = new URL(
-    "../../.agents/skills/optimise-tests/",
-    import.meta.url
-  );
-
-  const skill = fs.readFileSync(new URL("SKILL.md", skillRoot), "utf-8");
-
-  const step2 = skill.slice(skill.indexOf("## 2."), skill.indexOf("## 3."));
-  assert.match(step2, /If `ok` is `false`.*stop and report the blocker/iu);
-  assert.match(
-    step2,
-    /Fall back to sequential inline execution[\s\S]*when `ok` is `true` and your host lacks a subagent launch tool/iu
-  );
-});

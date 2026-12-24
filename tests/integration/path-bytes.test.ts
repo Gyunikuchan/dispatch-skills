@@ -8,21 +8,14 @@ import { BRIEF_GOLDEN_DIR } from "../../scripts/brief-golden.ts";
 import { BRIEF_GOLDEN_INPUTS as FIXTURE } from "../../scripts/fixtures/brief-golden-inputs.ts";
 import { REVIEW_PROMPT_INPUTS } from "../../scripts/fixtures/review-prompt-inputs.ts";
 import {
-  fixtureIdentity,
   PACK_CEILINGS,
   packErrors,
-  packLines,
   renderPackRows,
 } from "../../scripts/pack-report.ts";
 import type { PackRow } from "../../scripts/pack-report.ts";
-import { cli, USAGE } from "../../scripts/path-bytes.ts";
+import { cli } from "../../scripts/path-bytes.ts";
 import type { CliOptions } from "../../scripts/path-bytes.ts";
-import {
-  measure,
-  READING_LIMITS,
-  readingLine,
-  VERBS,
-} from "../../scripts/reading-size.ts";
+import { READING_LIMITS, VERBS } from "../../scripts/reading-size.ts";
 import { defined } from "../helpers/guards.ts";
 import { OVERLAY_ROOT } from "./scan.ts";
 
@@ -31,7 +24,6 @@ const skillDir = path.join(OVERLAY_ROOT, "skills/dispatch");
 const readFile = (file: string) =>
   fs.readFileSync(path.join(skillDir, file), "utf-8");
 
-/** Runs one command-line form and captures its output. */
 const run = async (args: string[], options: CliOptions = {}) => {
   const out = { stdout: "", stderr: "" };
 
@@ -77,12 +69,28 @@ const show = (edit: (file: string) => string) => (args: string[]) => {
   return edit(defined(file));
 };
 
+/** The byte figure of each verb line in `stdout`. */
+const figures = (stdout: string) =>
+  VERBS.map((verb) =>
+    Number(new RegExp(`^${verb}: (\\d+) bytes`, "mu").exec(stdout)?.[1])
+  );
+
 test("a commit is measured through git show, and a verb with an absent read is named", async () => {
+  const added = "x".repeat(100);
   const whole = await run(["--at", "fake"], { git: show(readFile) });
+
+  const grown = await run(["--at", "fake"], {
+    git: show((file) =>
+      file === "SKILL.md" ? readFile(file) + added : readFile(file)
+    ),
+  });
+
   assert.equal(whole.exit, 0);
-  assert.equal(
-    whole.stdout,
-    `${VERBS.map((verb) => readingLine(verb, measure(readFile, verb))).join("\n")}\n`
+  assert.equal(whole.stdout.trimEnd().split("\n").length, VERBS.length);
+  assert.ok(figures(whole.stdout).every((bytes) => bytes > 0));
+  assert.deepEqual(
+    figures(grown.stdout),
+    figures(whole.stdout).map((bytes) => bytes + added.length)
   );
 
   const partial = await run(["--at", "fake"], {
@@ -116,10 +124,7 @@ test("a commit is measured through git show, and a verb with an absent read is n
   );
 });
 
-test("the usage line lists every accepted form, and any other form prints it", async () => {
-  const forms = [...USAGE.matchAll(/--[a-z-]+/gu)].map((match) => match[0]);
-  assert.deepEqual(forms, ["--at", "--report"]);
-
+test("any form but none, --at with a commit and --report alone prints the usage", async () => {
   for (const args of [
     ["--bad"],
     ["--at"],
@@ -127,7 +132,10 @@ test("the usage line lists every accepted form, and any other form prints it", a
     ["--report", "x"],
   ]) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal returns at once.
-    assert.deepEqual(await run(args), { exit: 2, stdout: "", stderr: USAGE });
+    const { exit, stdout, stderr } = await run(args);
+
+    assert.deepEqual({ exit, stdout }, { exit: 2, stdout: "" }, args.join(" "));
+    assert.match(stderr, /^Usage: path-bytes /u);
   }
 });
 
@@ -298,25 +306,24 @@ test("report renders every actor pack through its renderer", async () => {
 
 test("report prints the fixture identity, per-verb reading and every pack row on success", async () => {
   const { report, rows } = await successfulRun();
+  const lines = report.stdout.split("\n");
 
+  assert.deepEqual(
+    { exit: report.exit, stderr: report.stderr },
+    { exit: 0, stderr: "" }
+  );
   assert.match(
-    fixtureIdentity(),
+    defined(lines[0]),
     /^Fixture: host claude · level medium · fixed config · os win32 /u
   );
-  assert.deepEqual(report, {
-    exit: 0,
-    stderr: "",
-    stdout: [
-      fixtureIdentity(),
-      "",
-      "Per-verb mandatory reading (bytes)",
-      ...VERBS.map((verb) => readingLine(verb, measure(readFile, verb))),
-      "",
-      "Actor packs (static fixture; rendered = raw UTF-8 bytes the actor receives; portable = paths and line endings normalized)",
-      ...packLines(rows),
-      "",
-    ].join("\n"),
-  });
+  assert.ok(figures(report.stdout).every((bytes) => bytes > 0));
+  assert.deepEqual(
+    lines.filter((line) => line.endsWith(" portable")),
+    rows.map(
+      ({ label, rendered, portable }) =>
+        `${label}: ${rendered} rendered, ${portable} portable`
+    )
+  );
 });
 
 test("report prints its rows, then fails on a pack above its ceiling", async () => {

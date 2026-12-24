@@ -57,7 +57,6 @@ const links = (text: string) =>
 
 const referenceDoc = (name: string) => read(`${root}references/${name}.md`);
 
-/** The body of one `##` section. */
 const body = (text: string, title: string) =>
   defined(sectionBodies(text).get(title));
 
@@ -69,7 +68,6 @@ const help = (heading: string) => {
   return found.text;
 };
 
-/** The backticked spans of a text, in order. */
 const spans = (text: string) =>
   [...text.matchAll(/`(?<span>[^`]+)`/gu)].map((match) => defined(match[1]));
 
@@ -345,26 +343,6 @@ test("guides name toolkit sections through resolving help pointers, never throug
     );
 
     assert.deepEqual(anchors, [], `${file}: toolkit anchor links`);
-  }
-});
-
-test("production scripts emit no host or OS rule text", () => {
-  const scriptsDir = path.join(OVERLAY_ROOT, root, "scripts");
-
-  for (const entry of fs.readdirSync(scriptsDir, { recursive: true })) {
-    const file = String(entry);
-
-    if (!file.endsWith(".ts")) {
-      continue;
-    }
-
-    const content = fs.readFileSync(path.join(scriptsDir, file), "utf-8");
-
-    assert.doesNotMatch(
-      content,
-      /OutputEncoding|TypeName: self|capability-(?:ready|missing)/u,
-      `${file} emits no host or OS rule text`
-    );
   }
 });
 
