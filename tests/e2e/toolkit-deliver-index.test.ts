@@ -3,56 +3,53 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { defined } from "../helpers/guards.ts";
 import { crashAt } from "../helpers/session-call.ts";
 import { deliverCommit, noCommit, ready } from "./helpers/deliver-fixture.ts";
-import { rows, each, tree, refused, gitHook } from "./helpers/delivery-run.ts";
+import { rows, tree, refused, gitHook } from "./helpers/delivery-run.ts";
 import { ruleFixesUnaffected } from "./helpers/toolkit-repo.ts";
 
-describe("worktree deliver caller index", () => {
+describe("worktree deliver caller index", { concurrency: true }, () => {
   it("refuses without a commit when the caller state changes before the commit", async () => {
-    await each(["late-index", "late-head", "late-branch"], async (mode) => {
-      const { r } = await ready();
+    const { r } = await ready();
 
-      try {
-        const result = await deliverCommit(r, (at) => {
-          if (at !== "deliver:before-commit") {
-            return;
-          }
+    const refusesAt = async (
+      moved: readonly string[],
+      reason: string,
+      undo?: readonly string[]
+    ) => {
+      const result = await deliverCommit(r, (at) => {
+        if (at === "deliver:before-commit") {
+          r.git([...moved]);
+        }
+      });
 
-          if (mode === "late-index") {
-            fs.writeFileSync(path.join(r.root, "keep.txt"), "late");
-            r.git(["add", "keep.txt"]);
-          }
+      refused(result, reason);
+      assert.equal(rows(r, "committed").length, 0);
+      noCommit(r);
 
-          if (mode === "late-head") {
-            r.git(["commit", "-q", "--allow-empty", "-m", "late"]);
-          }
-
-          if (mode === "late-branch") {
-            r.git(["switch", "-q", "-c", "other"]);
-          }
-        });
-
-        const reason = defined(
-          {
-            "late-index": "staged-changes",
-            "late-head": "caller-moved",
-            "late-branch": "caller-moved",
-          }[mode],
-          `reason for ${mode}`
-        );
-
-        refused(result, reason);
-        assert.equal(rows(r, "committed").length, 0);
-        noCommit(r);
-      } finally {
-        r.cleanup();
+      if (undo) {
+        r.git([...undo]);
       }
-    });
+    };
+
+    try {
+      fs.writeFileSync(path.join(r.root, "keep.txt"), "late");
+      await refusesAt(["add", "keep.txt"], "staged-changes", ["reset", "-q"]);
+      await refusesAt(["switch", "-q", "-c", "other"], "caller-moved", [
+        "switch",
+        "-q",
+        "main",
+      ]);
+      await refusesAt(
+        ["commit", "-q", "--allow-empty", "-m", "late"],
+        "caller-moved"
+      );
+    } finally {
+      r.cleanup();
+    }
   });
 
-  it("withdraws its own paths and redelivers when a repair changed the source", async () => {
+  it("keeps a caller edit on a delivered path, then withdraws its own paths and redelivers when a repair changed the source", async () => {
     const { r, from, source } = await ready();
 
     try {
@@ -76,6 +73,22 @@ describe("worktree deliver caller index", () => {
 
       assert.notEqual(next, source);
 
+      const file = path.join(r.root, "src/file.ts");
+
+      fs.writeFileSync(file, "mine\n");
+
+      const edited = await deliverCommit(r);
+
+      refused(edited, "caller-dirty");
+      assert.match(JSON.stringify(edited.output), /src\/file\.ts/u);
+      assert.equal(fs.readFileSync(file, "utf-8"), "mine\n");
+      assert.ok(
+        fs.existsSync(path.join(r.root, "bin/blob.bin")),
+        "no other delivered path was changed"
+      );
+      assert.equal(rows(r, "withdrawn").length, 0);
+      fs.writeFileSync(file, "final\n");
+
       // The first hook behind the withdraw and its record.
       const stopped = await deliverCommit(r, crashAt("deliver:after-preserve"));
 
@@ -93,10 +106,7 @@ describe("worktree deliver caller index", () => {
       assert.equal(r.git(["rev-parse", "HEAD^"]), from);
       assert.equal(r.git(["rev-list", "--count", `${from}..HEAD`]), "1");
       assert.ok(!fs.existsSync(path.join(r.root, "bin/blob.bin")));
-      assert.equal(
-        fs.readFileSync(path.join(r.root, "src/file.ts"), "utf-8"),
-        "repaired\n"
-      );
+      assert.equal(fs.readFileSync(file, "utf-8"), "repaired\n");
       assert.equal(
         r.git(["status", "--porcelain", "--untracked-files=no"]),
         ""

@@ -3,10 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { canonicalRepositoryRoot } from "../../skills/dispatch/scripts/lib/session.ts";
 import {
   defined,
-  flag,
   listOf,
   narrow,
   text,
@@ -15,93 +13,91 @@ import {
 import {
   deliverCommit,
   deliveredPaths,
+  noCommit,
   ready,
-  subject,
 } from "./helpers/deliver-fixture.ts";
-import { rows, head, tree, gitHook } from "./helpers/delivery-run.ts";
+import { rows, head, tree, refused, gitHook } from "./helpers/delivery-run.ts";
 
-describe("worktree deliver commit hooks", () => {
-  it("commits exactly the delivered paths on the caller branch, runs hooks and records the commit", async () => {
+describe("worktree deliver commit hooks", { concurrency: true }, () => {
+  it("keeps the integration worktree and commits once after a failed commit hook leaves the delivered paths unstaged and the user stages them", async () => {
     const { r, from, source } = await ready();
 
     try {
-      gitHook(r, "pre-commit", "echo ran > .git/hook-ran");
+      gitHook(r, "pre-commit", "echo blocked >&2; exit 1");
 
-      fs.writeFileSync(path.join(r.root, "scratch"), "scratch");
+      const staged = r.git(["write-tree"]);
 
-      const branch = r.git(["symbolic-ref", "--short", "HEAD"]);
+      refused(await deliverCommit(r), "commit-failed");
+      assert.equal(head(r), from);
+      assert.equal(r.git(["write-tree"]), staged);
+      assert.equal(r.git(["diff", "--cached", "--name-only"]), "");
+      assert.equal(
+        fs.readFileSync(path.join(r.root, "src/file.ts"), "utf-8"),
+        "final\n"
+      );
+      assert.equal(rows(r, "committed").length, 0);
+      noCommit(r);
+
+      const cleaned = await r.run(["worktree", "cleanup"]);
+
+      assert.ok(fs.existsSync(r.integration), JSON.stringify(cleaned));
+
+      fs.rmSync(path.join(r.root, ".git/hooks/pre-commit"));
+
+      // The user stages the delivered paths, so the index holds the source tree already.
+      r.git(["add", "-A", "--", ...deliveredPaths(r, from, source)]);
+
+      const again = await deliverCommit(r);
+
+      assert.equal(again.exit, 0, JSON.stringify(again));
+      assert.equal(tree(r, "HEAD"), tree(r, source));
+      assert.equal(r.git(["rev-list", "--count", `${from}..HEAD`]), "1");
+      assert.equal(rows(r, "delivered").length, 1);
+      assert.equal(rows(r, "committed").length, 1);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("refuses, names the commit and records no landing when a hook moves the caller or changes the commit", async () => {
+    const { r, from } = await ready();
+
+    const hooked = async (body: string, reason: string) => {
+      gitHook(
+        r,
+        "post-commit",
+        `[ -f .git/hooked ] && exit 0\n: > .git/hooked\n${body}`
+      );
 
       const result = await deliverCommit(r);
 
-      assert.equal(result.exit, 0, JSON.stringify(result));
+      refused(result, reason);
 
       const made = head(r);
 
-      const val = narrow(
-        result.value,
-        withFields({
-          committed: flag,
-          commit: text,
-          source: text,
-          from: text,
-          paths: listOf(text),
-        })
+      assert.notEqual(made, from);
+      assert.match(JSON.stringify(result.output), new RegExp(made, "u"));
+      assert.equal(rows(r, "committed").length, 0);
+
+      // The commit goes and the written paths stay, as after a stop before the commit.
+      fs.rmSync(path.join(r.root, ".git/hooked"));
+      r.git(["switch", "-q", "main"]);
+      r.git(["reset", "-q", from]);
+      fs.rmSync(path.join(r.root, "extra.txt"), { force: true });
+
+      return JSON.stringify(result.output);
+    };
+
+    try {
+      await hooked("git switch -q -c other", "caller-moved");
+
+      const amended = await hooked(
+        "echo extra > extra.txt && git add extra.txt && git commit -q --amend --no-edit",
+        "commit-differs"
       );
 
-      assert.deepEqual(
-        {
-          committed: val.committed,
-          commit: val.commit,
-          source: val.source,
-          from: val.from,
-        },
-        { committed: true, commit: made, source, from }
-      );
-      assert.deepEqual(
-        val.paths.toSorted(),
-        deliveredPaths(r, from, source).toSorted()
-      );
-      assert.equal(r.git(["rev-parse", `${made}^`]), from);
-      assert.equal(r.git(["rev-list", "--count", `${from}..HEAD`]), "1");
-      assert.equal(tree(r, made), tree(r, source));
-      assert.deepEqual(
-        r
-          .git([
-            "diff-tree",
-            "-r",
-            "--no-commit-id",
-            "--name-only",
-            "--no-renames",
-            from,
-            made,
-          ])
-          .split("\n")
-          .toSorted(),
-        deliveredPaths(r, from, source).toSorted()
-      );
-      assert.equal(r.git(["symbolic-ref", "--short", "HEAD"]), branch);
-      assert.equal(r.git(["log", "-1", "--format=%s"]), subject);
-      assert.ok(fs.existsSync(path.join(r.root, ".git/hook-ran")));
-      assert.equal(
-        r.git(["status", "--porcelain", "--untracked-files=no"]),
-        ""
-      );
-      assert.match(r.git(["status", "--porcelain"]), /\?\? scratch/u);
-      assert.deepEqual(
-        rows(r, "delivered").map((record) => record.data),
-        [
-          {
-            phase: "delivered",
-            dest: { path: canonicalRepositoryRoot(r.root), branch },
-            from,
-            source,
-          },
-        ]
-      );
-      assert.deepEqual(
-        rows(r, "committed").map((record) => record.data),
-        [{ phase: "committed", commit: made, source }]
-      );
+      assert.match(amended, /extra\.txt/u);
+      await hooked("git commit -q --allow-empty -m other", "commit-differs");
     } finally {
       r.cleanup();
     }

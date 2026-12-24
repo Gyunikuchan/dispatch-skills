@@ -8,8 +8,7 @@ import {
   assertMatchesSource,
   binary,
   caller,
-  change,
-  prepared,
+  ready,
   ref,
 } from "./helpers/deliver-fixture.ts";
 import { rows, deliveredGuard, each } from "./helpers/delivery-run.ts";
@@ -20,13 +19,9 @@ describe("toolkit delivery recovery", () => {
     await each(
       ["after-preserve", "before-apply", "after-apply", "after-delivered"],
       async (boundary) => {
-        const { r } = await prepared();
+        const { r, from, source } = await ready();
 
         try {
-          const from = r.git(["rev-parse", "HEAD"]);
-
-          const source = await change(r);
-
           let fired = 0;
 
           fs.writeFileSync(path.join(r.root, "keep.txt"), "caller edit");

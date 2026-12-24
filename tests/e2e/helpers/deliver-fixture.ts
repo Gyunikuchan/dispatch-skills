@@ -65,13 +65,13 @@ export const change = async (r: Repo) => {
 
 // A verified integration fix that is ready to deliver; each call gets its own copy of one build.
 export const ready = snapshot("deliver-ready", async () => {
-  const { r } = await prepared();
+  const { r, writer } = await prepared();
 
   const from = r.git(["rev-parse", "HEAD"]);
 
   const source = await change(r);
 
-  return { r, from, source };
+  return { r, from, source, writer };
 });
 
 export const caller = (r: Repo) => ({
