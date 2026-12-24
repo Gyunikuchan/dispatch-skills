@@ -236,7 +236,6 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
         effort,
         depth,
         ...time,
-        reasoningInOutput: true,
         turns: 1,
         toolCalls,
         toolTurns: toolCalls > 0 ? 1 : 0,

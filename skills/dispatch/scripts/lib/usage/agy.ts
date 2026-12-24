@@ -30,9 +30,6 @@ import type {
 /** How many steps or rows past a mismatch the resync searches for the next aligned pair. */
 const MAX_LOOKAHEAD = 3;
 
-/** Agy's output count includes its thinking tokens. */
-const REASONING_IN_OUTPUT = true;
-
 const ID_REGEX = /^[A-Za-z0-9-]+$/u;
 
 const conversationDir = (root: string, id: string) =>
@@ -439,7 +436,6 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
           : { model: fallbackModel, effort: null, modelAssumed: true }),
         depth,
         ...step.time,
-        reasoningInOutput: REASONING_IN_OUTPUT,
         ...(repeated
           ? { skipResponse: true }
           : {

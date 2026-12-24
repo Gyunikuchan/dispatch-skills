@@ -11,6 +11,7 @@ import type {
   OsEnv,
   ProcessResult,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
+import { tickingElapsed } from "./helpers/runner-harness.ts";
 
 const env = (os: OsEnv["os"], bubblewrap = false) => ({
   os,
@@ -301,7 +302,7 @@ function ports(
     },
     clock: {
       now: () => 0,
-      elapsed: () => performance.now(),
+      elapsed: tickingElapsed(),
       every: () => () => {},
       after: () => () => {},
     },

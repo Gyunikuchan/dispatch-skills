@@ -6,7 +6,8 @@
 // blocks platform delegates: the variables whose value, or any nonempty value for `null`, marks it, and the way out),
 // `configEnv` (config-home variables a delegate inherits from the host), `storeEnv` (the variable that moves the host-side
 // usage store, or `null`; not inherited, because the adapter fixes the delegate store), `responseBasis` (the record that its
-// usage store counts as one model response), `limitedResponses` (that store cannot vouch for every response that it counts).
+// usage store counts as one model response), `limitedResponses` (that store cannot vouch for every response that it counts),
+// `reasoningInOutput` (its output count includes the reasoning tokens).
 // Key order is every printed list's order.
 const REGISTRY = {
   claude: {
@@ -26,6 +27,7 @@ const REGISTRY = {
     storeEnv: "CLAUDE_CONFIG_DIR",
     responseBasis: "claude-assistant-message",
     limitedResponses: false,
+    reasoningInOutput: true,
   },
   agy: {
     aliases: ["antigravity"],
@@ -38,6 +40,7 @@ const REGISTRY = {
     storeEnv: "ANTIGRAVITY_APP_DATA_DIR",
     responseBasis: "agy-planner-response",
     limitedResponses: false,
+    reasoningInOutput: true,
   },
   copilot: {
     aliases: ["github-copilot"],
@@ -50,6 +53,7 @@ const REGISTRY = {
     storeEnv: null,
     responseBasis: "copilot-usage-record",
     limitedResponses: false,
+    reasoningInOutput: true,
   },
   opencode: {
     aliases: [],
@@ -62,6 +66,7 @@ const REGISTRY = {
     storeEnv: null,
     responseBasis: "opencode-assistant-message",
     limitedResponses: false,
+    reasoningInOutput: false,
   },
   codex: {
     aliases: ["openai-codex"],
@@ -74,6 +79,7 @@ const REGISTRY = {
     storeEnv: "CODEX_HOME",
     responseBasis: "codex-token-count",
     limitedResponses: true,
+    reasoningInOutput: true,
   },
 } as const;
 
@@ -130,6 +136,10 @@ export const storeEnv = <K extends PlatformId>(
 
 export const hasLimitedResponses = (id: PlatformId) =>
   REGISTRY[id].limitedResponses;
+
+/** True when the platform counts reasoning tokens apart from output; a record without a known platform counts them in output. */
+export const reasoningApart = (id: string | null | undefined) =>
+  typeof id === "string" && isPlatformId(id) && !REGISTRY[id].reasoningInOutput;
 
 export const responseBasis = <K extends PlatformId>(
   id: K

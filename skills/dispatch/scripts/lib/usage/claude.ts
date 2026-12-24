@@ -204,7 +204,6 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
     const shared = {
       ...message.time,
       firstAtMs: message.firstAtMs,
-      reasoningInOutput: true,
     };
 
     return [

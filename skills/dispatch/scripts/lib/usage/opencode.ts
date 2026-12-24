@@ -8,9 +8,6 @@ import type { OpencodeMessage, OpencodeRead } from "./opencode-db.ts";
 import { note, readErrorReason } from "./read.ts";
 import type { HostNotes, HostUsageAdapter, ModelCall } from "./rows.ts";
 
-/** OpenCode counts reasoning tokens apart from output. */
-const REASONING_IN_OUTPUT = false;
-
 const callOf = ({
   sessionId,
   createdMs,
@@ -26,7 +23,6 @@ const callOf = ({
   // Empty parts fail the report gates and render as `—` without another label.
   model: model ?? "",
   atMs: createdMs,
-  reasoningInOutput: REASONING_IN_OUTPUT,
   turns: compaction ? 0 : 1,
   ...(compaction && {
     toolCalls: 0,

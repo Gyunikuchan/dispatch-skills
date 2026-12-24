@@ -97,7 +97,6 @@ test("turns: opencode host usage keeps each message model and effort for host an
           reasoning: 3,
         },
       },
-      reasoningInOutput: false,
     },
     {
       stage: "plan",
@@ -110,7 +109,6 @@ test("turns: opencode host usage keeps each message model and effort for host an
       input: 1,
       output: 2,
       bands: { le100k: { input: 1, output: 2 } },
-      reasoningInOutput: false,
     },
     {
       stage: "plan",
@@ -123,7 +121,6 @@ test("turns: opencode host usage keeps each message model and effort for host an
       input: 7,
       output: 4,
       bands: { le100k: { input: 7, output: 4 } },
-      reasoningInOutput: false,
     },
     {
       stage: "plan",
@@ -136,7 +133,6 @@ test("turns: opencode host usage keeps each message model and effort for host an
       input: 20,
       output: 8,
       bands: { le100k: { input: 20, output: 8 } },
-      reasoningInOutput: false,
       dispatchRole: "unknown",
     },
     {
@@ -151,7 +147,6 @@ test("turns: opencode host usage keeps each message model and effort for host an
       output: 1,
       cacheRead: 0,
       bands: { le100k: { input: 3, output: 1, cacheRead: 0 } },
-      reasoningInOutput: false,
       dispatchRole: "unknown",
     },
   ]);
@@ -328,7 +323,6 @@ test("opencode host usage reports no records only when no valid message remains"
       input: 4,
       output: 2,
       bands: { le100k: { input: 4, output: 2 } },
-      reasoningInOutput: false,
       dispatchRole: "unknown",
     },
   ]);
@@ -396,11 +390,10 @@ test("opencode usage row fields carry time, depth and reasoning semantics", () =
       role: r.role,
       atMs: r.atMs,
       depth: r.depth,
-      reasoningInOutput: r.reasoningInOutput,
     })),
     [
-      { role: "host", atMs: 2500, depth: 0, reasoningInOutput: false },
-      { role: "subagent", atMs: 4000, depth: 2, reasoningInOutput: false },
+      { role: "host", atMs: 2500, depth: 0 },
+      { role: "subagent", atMs: 4000, depth: 2 },
     ]
   );
 });

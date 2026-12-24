@@ -27,7 +27,7 @@ import { defined } from "../../helpers/guards.ts";
 import { opencodeDb } from "../../helpers/usage-db.ts";
 import type { OpencodeStore } from "../../helpers/usage-db.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
-import { sessionReadOf } from "./helpers/runner-harness.ts";
+import { sessionReadOf, tickingElapsed } from "./helpers/runner-harness.ts";
 
 const EMPTY_TOKENS: JsonObject = {
   input: 0,
@@ -132,7 +132,7 @@ const ports = (results: ProcessResult[]) => {
     },
     clock: {
       now: () => 0,
-      elapsed: () => performance.now(),
+      elapsed: tickingElapsed(),
       every: () => () => {},
       after: () => () => {},
     },
@@ -745,7 +745,6 @@ test("opencode large tool events keep usage", () => {
     reasoning: 0,
     cacheRead: 5,
     cacheWrite: 1,
-    reasoningInOutput: false,
   });
 });
 
@@ -900,7 +899,6 @@ test("opencode session read reports incomplete when DB attribution is unavailabl
     reasoning: 0,
     cacheRead: 1,
     cacheWrite: 0,
-    reasoningInOutput: false,
   };
 
   const partial = [

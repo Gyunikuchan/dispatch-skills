@@ -133,7 +133,7 @@ export const cacheRebuilds = (rows: readonly UsageRow[]) => {
   return tallies;
 };
 
-/** Folds per-request rows into per-`model#effort` banded counters; `reasoningInOutput` is set only when every row agrees. */
+/** Folds per-request rows into per-`model#effort` banded counters. */
 export const foldRows = (rows: readonly UsageRow[]) => {
   const total: Counters = { input: 0, output: 0 };
   const models: Record<string, BandedCounters> = {};
@@ -152,21 +152,7 @@ export const foldRows = (rows: readonly UsageRow[]) => {
     addCounters(bandEntry, row);
   }
 
-  let reasoningInOutput: boolean | undefined;
-
-  if (rows.length > 0) {
-    if (rows.every((r) => r.reasoningInOutput)) {
-      reasoningInOutput = true;
-    } else if (rows.every((r) => !r.reasoningInOutput)) {
-      reasoningInOutput = false;
-    }
-  }
-
-  return {
-    total,
-    models,
-    ...(reasoningInOutput !== undefined && { reasoningInOutput }),
-  };
+  return { total, models };
 };
 
 /** Keeps at most `MAX_MODEL_KEYS` largest keys by `tokenTotal` (ties by ascending key) and merges the rest into `other`. */

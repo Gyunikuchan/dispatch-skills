@@ -24,7 +24,6 @@ import type {
   CostValue,
   CountValue,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
-import type { Usage } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import { formatDuration } from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
 import { costValueOf } from "../../../../skills/dispatch/scripts/toolkit/domain/report-values.ts";
 import { defined } from "../../../helpers/guards.ts";
@@ -461,35 +460,29 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
     );
   }
 
-  // phase cost adds reasoning at the output rate only when the usage records it apart from output; the platform name does not decide
+  // phase cost adds reasoning at the output rate only when the platform counts it apart from output
   {
     const usage = { input: 0, output: M, reasoning: M };
 
-    const run = (platform: string, extra: Partial<Usage> = {}) =>
-      facts({
-        invocations: [
-          mega("alpha", "low", 0, { platform, usage: { ...usage, ...extra } }),
-        ],
-      });
+    const run = (platform: string) =>
+      facts({ invocations: [mega("alpha", "low", 0, { platform, usage })] });
 
-    const cost = (platform: string, extra?: Partial<Usage>) =>
-      phaseCost(costRender([run(platform, extra)]), "code review")[0];
+    const cost = (platform: string) =>
+      phaseCost(costRender([run(platform)]), "code review")[0];
 
-    assert.equal(cost("opencode", { reasoningInOutput: false }), "~$40.00");
-    assert.equal(cost("agy", { reasoningInOutput: false }), "~$40.00");
-    assert.equal(cost("opencode"), "~$20.00");
+    assert.equal(cost("opencode"), "~$40.00");
+    assert.equal(cost("agy"), "~$20.00");
     assert.equal(cost("claude"), "~$20.00");
     assert.equal(cost("codex"), "~$20.00");
-    assert.equal(cost("opencode", { reasoningInOutput: true }), "~$20.00");
-    assert.equal(cost("claude", { reasoningInOutput: false }), "~$40.00");
+    assert.equal(cost("unlisted"), "~$20.00");
 
     // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const host = (reasoningInOutput?: boolean) =>
+    const host = (platform: string | null) =>
       facts({
         invocations: [],
         hostUsages: [
           {
-            platform: "opencode",
+            platform,
             rows: [
               {
                 stage: "code review",
@@ -499,18 +492,21 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
                 input: 0,
                 output: M,
                 reasoning: M,
-                ...(!(reasoningInOutput === undefined) && {
-                  reasoningInOutput,
-                }),
               },
             ],
           },
         ],
       });
 
-    assert.match(costRender([host(false)]), /^- Estimated cost ~\$40\.00 /mu);
-    assert.match(costRender([host()]), /^- Estimated cost ~\$20\.00 /mu);
-    assert.match(costRender([host(true)]), /^- Estimated cost ~\$20\.00 /mu);
+    assert.match(
+      costRender([host("opencode")]),
+      /^- Estimated cost ~\$40\.00 /mu
+    );
+    assert.match(costRender([host(null)]), /^- Estimated cost ~\$20\.00 /mu);
+    assert.match(
+      costRender([host("claude")]),
+      /^- Estimated cost ~\$20\.00 /mu
+    );
   }
 
   // cost drivers share bars rank keys by cost midpoint share, with exact strings for each edge
@@ -1076,7 +1072,6 @@ test("cost end to end: mixed-platform facts price in all four locations and surv
             input: 0,
             output: 100_000,
             reasoning: 100_000,
-            reasoningInOutput: false,
           },
         }),
         mega(lmstudio, "low", 1_000_000, {
@@ -1218,7 +1213,6 @@ test("apart reasoning counts once in every token total and token share", () => {
           input: 100,
           output: 20,
           reasoning: 30,
-          reasoningInOutput: false,
         },
       }),
       mega("lost", "low", 100, {

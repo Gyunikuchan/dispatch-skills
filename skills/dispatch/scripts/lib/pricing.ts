@@ -8,6 +8,7 @@ import type { ReadFile } from "./config.ts";
 import { isRecord } from "./json.ts";
 import type { JsonValue } from "./json.ts";
 import { readTextIfPresent } from "./node-fs-ext.ts";
+import { reasoningApart } from "./platform-registry.ts";
 import { BAND_EDGES, OTHER_KEY, promptOf } from "./usage/bands.ts";
 import { addCounters, BANDS, splitUsageKey } from "./usage/rows.ts";
 import type { Bands, CacheRebuilds, Counters } from "./usage/rows.ts";
@@ -36,7 +37,7 @@ const extremes = <T extends { low: number; high: number }>(
 const priceUsage = (
   matched: MatchedRate | undefined,
   usage: Counters & { bands?: Bands },
-  reasoningInOutput: boolean | undefined,
+  platform: string | null | undefined,
   onDate: string | undefined
 ) => {
   if (!matched) {
@@ -46,7 +47,7 @@ const priceUsage = (
   const { entry, origin, match } = matched;
   const effectiveDay = isIsoDate(onDate) ? onDate : null;
   const active = activeRateSet(entry, effectiveDay);
-  const apart = reasoningInOutput === false;
+  const apart = reasoningApart(platform);
 
   // Each band prices at the tiers its prompt range spans; an aggregate spans every tier up to its own prompt size.
   const spans: { c: Counters; first: number; last: number }[] = [];
@@ -200,7 +201,7 @@ export interface Pricer {
   price: (
     model: string,
     usage: Counters & { bands?: Bands },
-    reasoningInOutput?: boolean,
+    platform?: string | null,
     onDate?: string
   ) => Cost;
 }
@@ -510,7 +511,7 @@ export const resolvePricing = (
     price: (
       model: string,
       usage: Counters & { bands?: Bands },
-      reasoningInOutput?: boolean,
+      platform?: string | null,
       onDate?: string
     ) => {
       const id = splitUsageKey(model).model;
@@ -518,7 +519,7 @@ export const resolvePricing = (
       return priceUsage(
         id === OTHER_KEY ? undefined : find(id),
         usage,
-        reasoningInOutput,
+        platform,
         onDate
       );
     },
@@ -601,7 +602,7 @@ const exact = (value: number) => ({ low: value, high: value });
 const rated = (
   c: Counters,
   r: Rates,
-  reasoningApart: boolean
+  apart: boolean
 ):
   | { low: number; high: number; ttl: boolean; parts: CostParts }
   | undefined => {
@@ -627,7 +628,7 @@ const rated = (
   const input = tokens(c.input) * r.input;
 
   const output =
-    (tokens(c.output) + (reasoningApart ? tokens(c.reasoning) : 0)) * r.output;
+    (tokens(c.output) + (apart ? tokens(c.reasoning) : 0)) * r.output;
 
   const cacheRead = read * (r.cacheRead ?? 0);
   const split5m = w5m * (r.cacheWrite5m ?? 0);

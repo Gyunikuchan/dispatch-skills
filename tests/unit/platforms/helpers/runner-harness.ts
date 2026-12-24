@@ -166,6 +166,17 @@ export const memFs = (
 };
 
 /** Manual clock: timers fire only when the test advances time. */
+/** Each read is one millisecond later, so a bounded wait ends without real time. */
+export const tickingElapsed = () => {
+  let ticks = 0;
+
+  return () => {
+    ticks += 1;
+
+    return ticks;
+  };
+};
+
 const manualClock = () => {
   let now = 0;
 
@@ -174,7 +185,7 @@ const manualClock = () => {
 
   return {
     now: () => now,
-    elapsed: () => performance.now(),
+    elapsed: tickingElapsed(),
     every: (ms: number, fn: () => void) => {
       const t = { at: now + ms, ms, fn, live: true };
       timers.push(t);

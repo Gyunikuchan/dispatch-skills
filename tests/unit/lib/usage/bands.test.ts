@@ -14,7 +14,6 @@ const row = (over: Partial<UsageRow> = {}) => ({
   role: "host" as const,
   depth: 0,
   atMs: 1000,
-  reasoningInOutput: true,
   input: 10,
   output: 5,
   ...over,
@@ -64,7 +63,6 @@ test("band fold: prompt-size edges take lower band and split fields stay out of 
     }),
   ]);
 
-  assert.equal(folded.reasoningInOutput, true);
   assert.deepEqual(folded.total, {
     input: 240_000,
     output: 30,
@@ -95,13 +93,6 @@ test("band fold: prompt-size edges take lower band and split fields stay out of 
       reasoning: 7,
     },
   });
-
-  const mixed = foldRows([
-    row({ reasoningInOutput: true }),
-    row({ reasoningInOutput: false }),
-  ]);
-
-  assert.equal(mixed.reasoningInOutput, undefined);
 });
 
 test("key bound: keeps 32 largest keys and merges overflow and existing other into other", () => {

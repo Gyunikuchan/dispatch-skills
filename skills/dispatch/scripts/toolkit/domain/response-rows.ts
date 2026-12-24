@@ -6,11 +6,7 @@ import type {
   DiagnosticModelUsage,
   ResponseCoverage,
 } from "../../lib/usage/rows.ts";
-import {
-  hostReasoningInOutput,
-  hostRecordsOf,
-  hostCoverageOf,
-} from "./cost-coverage.ts";
+import { hostRecordsOf, hostCoverageOf } from "./cost-coverage.ts";
 import type { HostRecord } from "./cost-coverage.ts";
 import { defined, opt } from "./defined.ts";
 import { DELEGATE_CHILD_PREFIX } from "./diagnostic-events.ts";
@@ -61,8 +57,8 @@ export type ResponseEvidence = Omit<DelegateResponseFacts, "role"> & {
   // NOTE: run and id are set only on a labelled identity; an unlabelled row has neither.
   run?: number;
   id?: string;
-  // The `reasoningInOutput` that prices this entry: its host record's, or the run's first record's for a delegate entry.
-  reasoningInOutput?: boolean;
+  // The platform of the entry's host record; a delegate entry has no counters to price.
+  platform?: string | null;
   // The pricing day of the entry's run; set on every entry, labelled or not.
   startedAt?: string;
 };
@@ -135,9 +131,6 @@ export const responseEvidence = (runs: readonly RunFacts[]) => {
   for (const [index, run] of runs.entries()) {
     const agents = agentLabelsOf(run);
 
-    // A delegate has no host record; its entries price with the run's first record, as the single record did.
-    const delegateReasoning = hostReasoningInOutput(run.hostUsages?.[0]);
-
     const register = (entry: ResponseEvidence) =>
       labelledEntry(
         { ...entry, ...opt("startedAt", run.startedAt) },
@@ -147,11 +140,9 @@ export const responseEvidence = (runs: readonly RunFacts[]) => {
       );
 
     for (const record of run.hostUsages ?? []) {
-      const reasoningInOutput = hostReasoningInOutput(record);
-
       rows.push(
         ...(record.responses ?? []).map((entry) =>
-          register({ ...entry, ...opt("reasoningInOutput", reasoningInOutput) })
+          register({ ...entry, platform: record.platform })
         )
       );
     }
@@ -164,14 +155,11 @@ export const responseEvidence = (runs: readonly RunFacts[]) => {
       run.phases.map((phase) => [phase.key, phase.name])
     );
 
-    const registerDelegate = (entry: ResponseEvidence) =>
-      register({ ...entry, ...opt("reasoningInOutput", delegateReasoning) });
-
     for (const { phase, responses = [] } of run.invocations.filter(
       isLaunchedCli
     )) {
       if (responses.length > 0) {
-        rows.push(...responses.map(registerDelegate));
+        rows.push(...responses.map(register));
       } else {
         unknown(
           "delegate",
@@ -283,13 +271,7 @@ const entriesCostOf = (
       entry.coverage === "complete"
         ? sumCostIfAll(
             Object.entries(entry.models ?? {}).map(([model, usage]) =>
-              priceUnit(
-                pricer,
-                model,
-                usage,
-                entry.reasoningInOutput,
-                entry.startedAt
-              )
+              priceUnit(pricer, model, usage, entry.platform, entry.startedAt)
             )
           )
         : undefined
@@ -305,7 +287,7 @@ const modelOfEntries = (entries: readonly ResponseEvidence[]): TextValue => {
 
       tokens.set(
         model,
-        (tokens.get(model) ?? 0) + billedTokens(usage, entry.reasoningInOutput)
+        (tokens.get(model) ?? 0) + billedTokens(usage, entry.platform)
       );
     }
   }
@@ -331,7 +313,7 @@ const entriesUsageOf = (
   const samples = entries.map((entry) =>
     Object.values(entry.models ?? {}).map((usage) => ({
       usage,
-      reasoningInOutput: entry.reasoningInOutput,
+      platform: entry.platform,
     }))
   );
 
@@ -345,10 +327,7 @@ const entriesUsageOf = (
     tokens: countOf(
       samples.map((own) =>
         own.length > 0
-          ? own.reduce(
-              (n, s) => n + billedTokens(s.usage, s.reasoningInOutput),
-              0
-            )
+          ? own.reduce((n, s) => n + billedTokens(s.usage, s.platform), 0)
           : undefined
       ),
       incomplete

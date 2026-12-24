@@ -293,7 +293,6 @@ test("agy usage maps the print JSON usage block to uncached counters", () => {
       output: 45,
       cacheRead: 7824,
       reasoning: 39,
-      reasoningInOutput: true,
     });
   }
 
@@ -320,7 +319,6 @@ test("opencode json usage parses probe fixture", () => {
     reasoning: 40,
     cacheRead: 70,
     cacheWrite: 0,
-    reasoningInOutput: false,
   });
 });
 
@@ -565,7 +563,6 @@ test("agy's stored generations name the models and effort of its session report"
       output: 45,
       cacheRead: 7824,
       reasoning: 39,
-      reasoningInOutput: true,
       provenance: "stdout",
       actualModels: ["gemini-4-argon"],
       models: {
@@ -609,7 +606,6 @@ test("agy's envelope names its models and effort", () => {
     {
       input: 20,
       output: 5,
-      reasoningInOutput: true,
       actualModels: ["gemini-3.8-flash"],
       actualEffort: "high",
       models: {
@@ -1165,7 +1161,6 @@ const stagedAgent = (actor: string, atMs: number): ModelCall => ({
   input: 10,
   output: 2,
   depth: 1,
-  reasoningInOutput: false,
   turns: 1,
   atMs,
   responseActor: actor,

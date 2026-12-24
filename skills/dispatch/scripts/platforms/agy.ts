@@ -13,7 +13,7 @@ import {
   emptyModelMap,
   soleModelUsage,
 } from "../lib/usage/rows.ts";
-import type { DiagnosticModelUsage, MeasuredUsage } from "../lib/usage/rows.ts";
+import type { DiagnosticModelUsage } from "../lib/usage/rows.ts";
 import { osDirname, osJoin } from "./os-path.ts";
 import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
 import type {
@@ -96,13 +96,12 @@ const envelopeModels = (value: unknown) => {
 
 const envelopeUsage = (envelope: JsonObject): StdoutUsage | undefined => {
   const reported = row(envelope["usage"]);
-  const counters = mapCounters(reported, AGY_FIELDS);
+  const usage = mapCounters(reported, AGY_FIELDS);
 
-  if (!counters) {
+  if (!usage) {
     return undefined;
   }
 
-  const usage: MeasuredUsage = { ...counters, reasoningInOutput: true };
   const model = textOf(envelope["model"], reported?.["model"]);
   const effort = textOf(envelope["effort"], reported?.["effort"]);
   const named = normalizeAgyModelEffort(model, effort);

@@ -231,13 +231,6 @@ export const costCoverage = (
 
 export type CostCoverage = ReturnType<typeof costCoverage>;
 
-/** The record's host rows' shared `reasoningInOutput`; undefined when they disagree or set none. */
-export const hostReasoningInOutput = (record: HostRecord) => {
-  const values = new Set(record?.rows.map((r) => r.reasoningInOutput));
-
-  return values.size === 1 ? [...values][0] : undefined;
-};
-
 export const rateNotes = (units: readonly Unit[]) => {
   const notes = new Set<string>();
 

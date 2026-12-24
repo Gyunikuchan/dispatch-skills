@@ -513,7 +513,7 @@ export const opencode: SpecOf<"opencode"> = {
 
     return {
       usage: events.counters && {
-        counters: { ...events.counters, reasoningInOutput: false },
+        counters: events.counters,
         covers: "launch",
         observed: true,
       },

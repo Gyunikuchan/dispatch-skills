@@ -501,7 +501,7 @@ export const sectionsOf = (
       costNotes,
       units: mine,
       tokens: samples.reduce(
-        (n, s) => n + billedTokens(s.usage, s.reasoningInOutput),
+        (n, s) => n + billedTokens(s.usage, s.platform),
         0
       ),
       key: platform,

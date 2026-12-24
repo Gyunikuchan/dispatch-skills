@@ -416,7 +416,6 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
   const ok = readDelegateSession(baseQuery({ platform: "opencode", fs: okFs }));
   assert.equal(ok.complete, true);
   assert.equal(usageOf(ok)?.input, 100);
-  assert.equal(usageOf(ok)?.reasoningInOutput, false);
   assert.deepEqual(usageOf(ok)?.models?.["opencode-go/m1#high"]?.bands, {
     le100k: { input: 100, output: 10, reasoning: 2 },
   });
@@ -1050,5 +1049,5 @@ test("agy delegate usage bills thinking tokens as part of output", () => {
   );
 
   assert.equal(usage.reasoning, 160);
-  assert.equal(billedTokens(usage, usage.reasoningInOutput), 310);
+  assert.equal(billedTokens(usage, "agy"), 310);
 });

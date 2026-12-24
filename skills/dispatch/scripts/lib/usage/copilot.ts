@@ -455,7 +455,6 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       ...time,
       model,
       effort,
-      reasoningInOutput: true,
       turns: 1,
       ...responseActorFor(actor, receipt.actorSupplied, query.sessionId),
       ...(hasText(graph.parent) && { parentActor: graph.parent }),

@@ -12,6 +12,7 @@ import type {
   ProcessResult,
   RunOutcome,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
+import { tickingElapsed } from "./helpers/runner-harness.ts";
 
 const req: LaunchRequest = {
   promptPath: "/p",
@@ -97,7 +98,7 @@ function runnerPorts(
     },
     clock: {
       now: () => 0,
-      elapsed: () => performance.now(),
+      elapsed: tickingElapsed(),
       every: () => () => {},
       after: () => () => {},
     },

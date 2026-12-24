@@ -172,28 +172,7 @@ const foldHostRows = (
       byKey.set(k, list);
     }
 
-    const perKey: Record<
-      string,
-      BandedCounters & { reasoningInOutput?: boolean }
-    > = {};
-
-    for (const [k, list] of byKey) {
-      const folded = foldRows(list);
-      const entry = folded.models[k];
-
-      if (!entry) {
-        continue;
-      }
-
-      perKey[k] = {
-        ...entry,
-        ...(!(folded.reasoningInOutput === undefined) && {
-          reasoningInOutput: folded.reasoningInOutput,
-        }),
-      };
-    }
-
-    const bounded = boundModels(perKey);
+    const bounded = boundModels(foldRows(group.rows).models);
 
     const roleComplete =
       group.role === "host" ? hostComplete : subagentComplete;
@@ -201,7 +180,7 @@ const foldHostRows = (
     for (const [k, value] of Object.entries(bounded)) {
       const { model, effort } = splitUsageKey(k);
       // SAFETY: `bounded` is produced by foldRows, which builds only BandedCounters values.
-      const typed = value as BandedCounters & { reasoningInOutput?: boolean };
+      const typed = value as BandedCounters;
 
       const inputs =
         k === OTHER_KEY
@@ -291,9 +270,6 @@ const foldHostRows = (
         }),
         ...(typed.reasoning !== undefined && { reasoning: typed.reasoning }),
         ...(typed.bands !== undefined && { bands: typed.bands }),
-        ...(typed.reasoningInOutput !== undefined && {
-          reasoningInOutput: typed.reasoningInOutput,
-        }),
       };
 
       out.push(row);

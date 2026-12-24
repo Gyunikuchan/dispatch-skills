@@ -577,7 +577,7 @@ const h5DominantInvocation = (
 
   // Cache reads are cheap and dominate long sessions, so rank launches by uncached tokens; zero-usage failures are not samples.
   const sizes = metered.flatMap((i) => {
-    const value = uncached(i.usage, i.usage.reasoningInOutput);
+    const value = uncached(i.usage, i.platform);
 
     return value > 0 ? [[i, value] as const] : [];
   });

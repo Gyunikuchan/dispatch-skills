@@ -376,9 +376,6 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
       }),
       actualEffort,
       ...(evidence && { evidence, actors: actorUsages(rows, models) }),
-      ...(!(folded.reasoningInOutput === undefined) && {
-        reasoningInOutput: folded.reasoningInOutput,
-      }),
     },
   };
 };

@@ -181,7 +181,6 @@ export type MeasuredUsage = Counters & {
   actualModels?: string[];
   models?: Record<string, DiagnosticModelUsage>;
   actualEffort?: string | null;
-  reasoningInOutput?: boolean;
   turns?: number;
   toolCalls?: number;
   toolTurns?: number;
@@ -230,7 +229,6 @@ export type ModelCall = Counters & {
   /** The time of the message's first record, when the store writes one message in several. */
   firstAtMs?: number;
   wholeSecond?: true;
-  reasoningInOutput: boolean;
   turns?: number;
   toolCalls?: number;
   toolTurns?: number;
@@ -255,7 +253,6 @@ export type HostUsageRow = {
   effort: string | null;
 } & Counters & {
     bands?: Bands;
-    reasoningInOutput?: boolean;
     turns?: number;
     toolCalls?: number;
     toolTurns?: number;

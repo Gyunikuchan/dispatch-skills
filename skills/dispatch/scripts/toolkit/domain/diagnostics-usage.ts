@@ -273,7 +273,6 @@ const addUpTo = (actors: readonly ActorUsage[], base: Counters) => {
 /** Saved usage whose counters validate; `input` excludes cache reads on every platform; `models` holds per-model counters, with `<model>#<effort>` keys when effort varies. */
 export const normalizeUsage = refine(
   object({
-    reasoningInOutput: optional(boolean),
     evidence: optional(callEvidence),
     actors: optional(listOf(actorUsage)),
     models: optional(modelMap),
@@ -434,7 +433,6 @@ const hostRow: Gate<HostUsageRow> = refine(
     parent: optional(responseAgent),
     dispatchRole: optional(dispatchRole),
     maxDepth: optional(count),
-    reasoningInOutput: optional(boolean),
     rebuilds: optional(cacheRebuilds),
   } satisfies FieldsOf<Omit<HostUsageRow, keyof ModelUsage>>),
   ({ dispatchRole: launched, maxDepth, ...row }, raw) => {

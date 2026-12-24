@@ -432,8 +432,8 @@ const roundWorkload = object({
   hostTokens: optional(count),
   /** The round's host counters per `model#effort`, with bands; set whenever `hostTokens` is. */
   hostModels: optional(modelMap),
-  /** Set only when every host row of the round agrees. */
-  hostReasoningInOutput: optional(boolean),
+  /** The host platform that `hostModels` prices at. */
+  hostPlatform: optional(token),
   reviewerTurns: optional(count),
   /** Reviewer launches without a turn count; a native slot counts as one. */
   reviewerTurnsUnmeasured: optional(count),
