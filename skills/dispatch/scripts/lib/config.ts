@@ -36,7 +36,6 @@ import {
 } from "./platform-registry.ts";
 import type { PlatformId } from "./platform-registry.ts";
 
-/** Whether the next significant character (skipping whitespace and comments) closes a container. */
 const closesNext = (text: string, from: number) => {
   let index = from;
 
@@ -391,7 +390,7 @@ const parseReasoning = (
   };
 };
 
-/** The entries by canonical platform, and `named`: each platform that has a key, its entry usable or not. */
+/** `named` holds each platform that has a key, its entry usable or not. */
 const parsePlatformTable = <T>(
   table: string,
   value: unknown,
@@ -473,7 +472,7 @@ const isWrapUpEntry = (entry: unknown): entry is WrapUpEntry => {
   );
 };
 
-/** One knob keyed by level, each entry checked with `is`; `shape` names the whole value and `expected` one entry. */
+/** In a problem, `shape` names the whole value and `expected` one entry. */
 const parseKnob = <T>(
   where: string,
   value: unknown,
@@ -647,7 +646,7 @@ const parsePhases = (
 /** Active task writers, and verifiers that a verifier lead runs at once, when `write-concurrency` is omitted or the config is unusable. */
 export const DEFAULT_WRITE_CONCURRENCY = 5;
 
-/** The typed config with every schema problem in one pass; with problems, the config holds only the readable parts. */
+/** With problems, the config holds only the readable parts. */
 export const parseConfig = (source: JsonObject) => {
   const problems: string[] = [];
 
@@ -722,7 +721,6 @@ interface ParsedConfig {
   config: DispatchConfig;
 }
 
-/** What one read of the config file found. */
 export type ConfigFile =
   | { state: "absent"; message: string }
   /** The first candidate exists, but it cannot be read or holds no JSON object. */
@@ -730,7 +728,6 @@ export type ConfigFile =
   | ({ state: "invalid"; problems: string[] } & ParsedConfig)
   | ({ state: "ok" } & ParsedConfig);
 
-/** Why the config cannot be used as it is; empty when valid. */
 export const configProblems = (file: ConfigFile) => {
   if (file.state === "ok") {
     return [];
@@ -765,7 +762,7 @@ const parseFile = (file: string, text: string): ConfigFile => {
     : { state: "ok", ...base };
 };
 
-/** Reads the first existing candidate under `skillRoot` wholly. Only a missing file is absent: an unreadable higher-precedence file never falls through. */
+/** Only a missing file is absent: an unreadable higher-precedence file never falls through. */
 export const readConfig = (
   skillRoot: string,
   read: ReadFile = readTextIfPresent

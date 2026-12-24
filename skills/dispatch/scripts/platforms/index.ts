@@ -1,5 +1,3 @@
-// Platform registry: one declarative spec per platform over the shared runner.
-
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { agy } from "./agy.ts";
 import { claude } from "./claude.ts";

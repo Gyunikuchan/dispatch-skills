@@ -29,7 +29,7 @@ export const quotaCooling = (
 
 // SECTION: Breakers
 
-/** The failures newer than the latest reset, newest first. A malformed row (`null`) among them hides the history, so none count. */
+/** Newest first; a malformed row (`null`) hides the history, so none count. */
 const sinceReset = <T extends { kind: string }, F extends T>(
   rows: readonly (T | null)[],
   isFailure: (row: T) => row is F
@@ -53,7 +53,6 @@ const sinceReset = <T extends { kind: string }, F extends T>(
 
 const EMPTY_OUTPUT_TRIP_STREAK = 2;
 
-/** Opens on consecutive failures since the latest reset. */
 export const emptyOutputBreakerOpen = (
   rows: readonly (EmptyOutputRecord | null)[]
 ) =>
@@ -62,7 +61,6 @@ export const emptyOutputBreakerOpen = (
     (row): row is EmptyOutputRecord => row.kind === "empty-output-failure"
   ).length >= EMPTY_OUTPUT_TRIP_STREAK;
 
-/** One slot's failed rounds since its latest reset, newest first. */
 export const deadCliFailures = (rows: readonly (DeadCliRecord | null)[]) =>
   sinceReset(
     rows,

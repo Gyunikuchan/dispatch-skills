@@ -47,7 +47,7 @@ export type Cost = PricedCost | { priced: false; reasons: Set<CostReason> };
 
 // SECTION: Sums
 
-/** The parts of the priced costs; undefined when one of them has no parts. */
+/** Undefined when a priced cost has no parts. */
 const sumParts = (priced: readonly PricedCost[]): CostParts | undefined => {
   const total = emptyParts();
 
@@ -65,7 +65,7 @@ const sumParts = (priced: readonly PricedCost[]): CostParts | undefined => {
   return total;
 };
 
-/** The sum of the priced costs, with the reasons of all; unpriced when none is priced. */
+/** Unpriced when no cost is priced. */
 export const sumCost = (costs: readonly Cost[]): Cost => {
   const priced = costs.filter((c) => c.priced);
   const reasons = new Set(costs.flatMap((c) => [...c.reasons]));
@@ -85,7 +85,6 @@ export const sumCost = (costs: readonly Cost[]): Cost => {
   };
 };
 
-/** The sum when there is at least one cost and every cost is priced. */
 export const sumCostIfAll = (
   costs: readonly (Cost | undefined)[]
 ): PricedCost | undefined => {
@@ -100,7 +99,7 @@ export const sumCostIfAll = (
   return total.priced ? total : undefined;
 };
 
-/** The range of a cost for ranking and totals, where an unpriced one counts 0. */
+/** An unpriced cost counts 0. */
 export const costRangeOf = (cost: Cost): CostRange =>
   cost.priced ? { low: cost.low, high: cost.high } : { low: 0, high: 0 };
 
@@ -118,7 +117,6 @@ const usd = (v: number) => {
   return `$${v.toFixed(2)}`;
 };
 
-/** `~$value`, or `~$low–$high` for a range. */
 export const formatCost = (cost: CostRange) => {
   const [low, high] = [usd(cost.low), usd(cost.high)];
 

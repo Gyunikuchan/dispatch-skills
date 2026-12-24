@@ -37,14 +37,14 @@ export const note = (
   target[name] = (target[name] ?? 0) + count;
 };
 
-/** One platform's usage record field names; a counter without a name is not read. */
+/** A counter without a name is not read. */
 export type FieldMap = { input: string; output: string } & Partial<
   Record<(typeof BASE_OPTIONAL_COUNTER_KEYS)[number], string>
 >;
 
 type Valid = (value: unknown) => value is number;
 
-/** Reads a usage record through its field map; undefined when a mapped counter fails `valid`. */
+/** Undefined when a mapped counter fails `valid`. */
 export const mapCounters = (
   value: unknown,
   names: FieldMap,
@@ -78,7 +78,7 @@ export const mapCounters = (
   return out;
 };
 
-/** Sets the 5m/1h cache-write split; an invalid split, or one above `cacheWrite`, leaves the total alone. */
+/** An invalid split, or one above `cacheWrite`, leaves the total alone. */
 export const cacheSplit = (
   target: Counters,
   short: unknown,
@@ -129,7 +129,7 @@ export function* transcriptRows(
   }
 }
 
-/** The time of a store record; one without a fraction can lie up to a second before the real time. */
+/** A time without a fraction can lie up to a second before the real time. */
 export const recordTime = (value: unknown) => {
   const atMs = typeof value === "string" ? Date.parse(value) : Number.NaN;
 
@@ -138,7 +138,6 @@ export const recordTime = (value: unknown) => {
     : undefined;
 };
 
-/** How many descendant sessions one read covers. */
 export const MAX_DESCENDANTS = 256;
 
 export const MAX_FILE_BYTES = 64 * 1024 * 1024;
@@ -349,7 +348,7 @@ export const COUNTER_FIELDS: Required<FieldMap> = {
   reasoning: "reasoning",
 };
 
-/** Validates stored counters; an invalid split does not invalidate the observed total cache writes. */
+/** An invalid split does not invalidate the observed total cache writes. */
 export const baseCounters = (value: unknown): Counters | undefined => {
   const out = mapCounters(value, COUNTER_FIELDS);
   const r = row(value);

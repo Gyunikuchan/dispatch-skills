@@ -1,6 +1,3 @@
-// Executable discovery: expand each mode's candidates (`*` segments via
-// the fs table, bare names via PATH/PATHEXT), probe executability, cache platform × mode per invocation.
-
 import nodeFs from "node:fs";
 
 import { escapeRegExp } from "../lib/escape-regexp.ts";
@@ -11,7 +8,6 @@ import { osSeparator } from "./os-path.ts";
 import type { ModeId } from "./types.ts";
 
 export interface DiscoveryFs {
-  /** Directory entry names; [] when missing. */
   list: (dir: string) => readonly string[];
   exists: (file: string) => boolean;
   /** Launchable regular file (POSIX execute bit; Windows: exists). */
@@ -31,7 +27,7 @@ const globMatch = (pattern: string, name: string) => {
   return new RegExp(`^${source}$`, "iu").test(name);
 };
 
-/** Expands `*` segments against the fs table; sorted descending so the newest version-suffixed dir wins. */
+/** Sorted descending so the newest version-suffixed dir wins. */
 export const expandCandidate = (candidate: string, fs: DiscoveryFs) => {
   const parts = candidate.split(/[/\\]/u);
   const joiner = candidate.includes("\\") ? "\\" : "/";
@@ -57,7 +53,6 @@ export const expandCandidate = (candidate: string, fs: DiscoveryFs) => {
   return prefixes;
 };
 
-/** A bare name resolves through PATH (and PATHEXT on Windows when it has no extension). */
 const onPath = (name: string, env: OsEnv) => {
   const exts =
     env.os === "win32" && !/\.[a-z0-9]+$/iu.test(name) ? env.pathExt : [""];

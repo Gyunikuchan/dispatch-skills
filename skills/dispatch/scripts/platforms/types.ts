@@ -25,7 +25,7 @@ interface ModeSpec {
   candidates: (env: OsEnv) => readonly string[];
 }
 
-/** What the next launch of a session subtracts from a session-wide report, and the time its window starts after. Callers store it and hand it back unread. */
+/** Callers store it and hand it back unread. */
 export interface SessionBaseline {
   /** False once a launch left the counted total unknown, so a session-wide report no longer gives a launch's own usage. */
   known: boolean;
@@ -43,7 +43,6 @@ type LaunchMark = (typeof LAUNCH_MARKS)[number];
 
 type LaunchMarks = { [Mark in LaunchMark]?: true };
 
-/** The marks that `source` sets to `true`, in `LAUNCH_MARKS` order. */
 export const launchMarksOf = (source: {
   [Mark in LaunchMark]?: JsonValue;
 }): LaunchMarks =>
@@ -75,7 +74,7 @@ export interface DelegateRequest {
   resume: string | null;
   /** Sent as one line instead of the prompt file, to a resumed session that already holds the brief. */
   nudge?: string;
-  /** Resumes already spent in this model attempt; absent means 0. */
+  /** Spent in this model attempt; absent means 0. */
   resumesUsed?: number;
   /** An early stop for wrap-up that the caller times; only a fresh launch subscribes. */
   softWrapUp?: {
@@ -92,7 +91,7 @@ export interface DelegateRequest {
   /** Active Dispatch session directory; its artifacts skip the basename word patterns in the guard. */
   sessionRoot?: string;
   timeoutMs: number;
-  /** Slot log (stdout stream); the spill brief is written beside it. */
+  /** The spill brief is written beside this log. */
   logPath: string;
   /** Spill target when the prompt cannot ride on argv. */
   briefPath: string;
@@ -102,14 +101,13 @@ export interface DelegateRequest {
   endpoint?: string | null;
 }
 
-/** What `argv` receives: the request plus the runner-prepared prompt and resolved binary. */
 export type LaunchRequest = DelegateRequest & {
   binary: string;
   /** Prompt text for argv: the guarded prompt, or a pointer to the spilled brief. */
   prompt: string;
   briefFile: string | null;
   osEnv: OsEnv;
-  /** Pre-assigned session id for a fresh launch; only emitted when the spec presets sessions. */
+  /** Only emitted when the spec presets sessions. */
   sessionPreset?: string | null;
 };
 
@@ -122,7 +120,7 @@ export interface Launch {
 export interface ProcessResult {
   exit: number | null;
   signal: string | null;
-  /** Captured stdout text (at most the output cap). */
+  /** At most the output cap. */
   stdout: string;
   stdoutPath: string;
   stderrTail: string;
@@ -174,7 +172,7 @@ export const LIFECYCLE_OUTCOMES = [
   "unconfirmed",
 ] as const;
 
-/** One measured lifecycle step: enums and bounded integers only, never raw output or configuration. */
+/** Enums and bounded integers only, never raw output or configuration. */
 export interface LifecycleStep {
   step: (typeof LIFECYCLE_STEPS)[number];
   elapsedMs: number;
@@ -182,7 +180,7 @@ export interface LifecycleStep {
   outcome: (typeof LIFECYCLE_OUTCOMES)[number];
 }
 
-/** One launch attempt, journaled on the slot row; `outcome` is `ok` or a failure class (`launch-failed` when the launch threw). */
+/** `outcome` is `ok` or a failure class (`launch-failed` when the launch threw). */
 export interface Invocation extends LaunchMarks {
   platform: PlatformId;
   model: string | null;
@@ -204,7 +202,6 @@ export interface Invocation extends LaunchMarks {
   lifecycleSteps?: LifecycleStep[];
 }
 
-/** What a wave worker run returns: the platform outcome plus every attempt it took. */
 export interface RunResult {
   outcome: RunOutcome;
   invocations: Invocation[];
@@ -235,7 +232,6 @@ interface SandboxSpec {
   };
 }
 
-/** One probe command's captured output. */
 export interface ProbeOutput {
   exit: number | null;
   stdout: string;
@@ -245,7 +241,6 @@ export interface ProbeOutput {
   timedOut?: boolean;
 }
 
-/** The tokens that one launch's stdout reports. */
 export interface StdoutUsage {
   counters: MeasuredUsage;
   /** Whether the counters hold this launch alone or the whole session so far. */
@@ -256,7 +251,7 @@ export interface StdoutUsage {
   attributed?: true;
 }
 
-/** One launch's stdout, parsed once into what the runner needs; the vendor's own fields stay behind the two functions. */
+/** The vendor's own fields stay behind the two functions. */
 export interface StdoutReport {
   usage?: StdoutUsage | undefined;
   /** The launch's session id when stdout or `ids` show that the session exists; null otherwise. */
@@ -268,7 +263,7 @@ export interface PlatformSpec {
   id: PlatformId;
   modes: readonly ModeSpec[];
   argv: (req: LaunchRequest, mode: ModeId) => Launch;
-  /** Reads the stdout of one launch, whole or cut; the runner calls it once per launch. */
+  /** `stdout` is whole or cut; the runner calls this once per launch. */
   report: (stdout: string) => StdoutReport;
   /** Each launch must prove that its whole process tree is gone; ADR 0021 states which platforms need the proof. */
   confirmTeardown?: true;
@@ -283,9 +278,9 @@ export interface PlatformSpec {
     ) => { model: string | null; effort: string | null };
     measured: "prefer-measured" | "measured-only";
   };
-  /** Marks a launched invocation whose platform has no machine-readable usage output. */
+  /** The platform has no machine-readable usage output. */
   usageUnavailable?: CoverageReason;
-  /** Platform-specific stdout cap; absent takes the runner's default. */
+  /** Absent takes the runner's default. */
   outputCapBytes?: number;
   sandbox?: SandboxSpec;
   /** Readiness commands the probe runs after `--version`, in order; without them the platform is `unprobeable`. */
@@ -295,7 +290,6 @@ export interface PlatformSpec {
     failure: (
       output: ProbeOutput
     ) => "probe-error" | "unsupported-version" | "config-error" | null;
-    /** The way out of `unsupported-version`. */
     upgrade: string;
   };
   /** Classes that advance to the next mode. */
@@ -330,7 +324,7 @@ export type SpecOf<K extends PlatformId> = PlatformSpec & {
 export interface Clock {
   now: () => number;
   every: (ms: number, fn: () => void) => () => void;
-  /** One-shot timer; the returned stop cancels it before it fires. */
+  /** The returned stop cancels the timer before it fires. */
   after: (ms: number, fn: () => void) => () => void;
   /** Monotonic milliseconds, for a wait that must end although `now` stands still. */
   elapsed: () => number;
@@ -355,7 +349,7 @@ export interface ProcessPort {
 export interface RunnerFs {
   readText: (file: string) => string;
   writeText: (file: string, text: string) => void;
-  /** Resolved real path, or null when missing. */
+  /** Null when missing. */
   realpath: (file: string) => string | null;
   /** Directory entry names, none for a missing directory; throws when it cannot be read. */
   readdir: (directory: string) => readonly string[];

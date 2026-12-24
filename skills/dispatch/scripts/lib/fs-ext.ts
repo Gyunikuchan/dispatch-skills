@@ -8,11 +8,10 @@ export const nodeErrorCode = (error: unknown) =>
     ? error.code
     : undefined;
 
-/** The message of a thrown value; a non-Error throw renders as its string. */
 export const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
-/** Whether `candidate` is `root` or sits under it; on Windows `path.relative` compares case-insensitively. */
+/** On Windows `path.relative` compares case-insensitively. */
 export const within = (root: string, candidate: string) => {
   const relative = path.relative(root, candidate);
 
@@ -42,7 +41,6 @@ export const isEexist = (error: unknown) => nodeErrorCode(error) === "EEXIST";
 // NOTE: Windows refuses a rename, read, unlink or exclusive create while another process briefly holds the file.
 const SHARING_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
 
-/** Whether `error` carries a sharing-refusal code, or one of the caller's `extra` codes, on any OS. */
 export const isSharingCode = (
   error: unknown,
   extra: readonly string[] = []
@@ -54,16 +52,15 @@ export const isSharingCode = (
   );
 };
 
-/** Whether `error` is a transient Windows sharing refusal that a retry may clear; always false off Windows. */
 export const isSharingRefusal = (
   error: unknown,
   os: NodeJS.Platform,
   extra: readonly string[] = []
 ) => os === "win32" && isSharingCode(error, extra);
 
-/** Removes one leading UTF-8 BOM so agent-authored JSON parses; a second BOM still fails the parser. */
+/** Agent-authored JSON can start with a UTF-8 BOM; a second one still fails the parser. */
 export const stripBom = (text: string) =>
   text.startsWith("\uFEFF") ? text.slice(1) : text;
 
-/** A path with every backslash turned to `/`: tool output reads the same on every OS, and authored plan paths may use `\` on any OS. */
+/** Tool output reads the same on every OS, and authored plan paths may use `\` on any OS. */
 export const toPosixPath = (value: string) => value.replaceAll("\\", "/");

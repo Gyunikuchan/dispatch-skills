@@ -12,7 +12,6 @@ import type { Level, LevelMap } from "../lib/level.ts";
 import { normalizePlatform } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 
-/** One launch slot that the policy, level, host and pins select. */
 export interface RosterSlot {
   slot: string;
   platform: string;
@@ -121,7 +120,7 @@ const WRAP_UP_DEFAULTS: LevelMap<WrapUpEntry | false> = {
   high: WRAP_UP_DEFAULT,
 };
 
-/** The early wrap-up numbers at `level`, or null when it is off there. */
+/** Null when the early wrap-up is off at `level`. */
 export const resolveWrapUp = (
   policy: PhasePolicy | undefined,
   level: Level
@@ -193,7 +192,6 @@ export interface RosterInput {
   policy?: PhasePolicy | undefined;
   pins?: Pins | null;
   overrides?: Overrides;
-  /** The platform that runs the session; its slots fall behind the alternatives. */
   host: PlatformId | null;
   /** Unpinned selection keeps only live platforms; absent means every platform is live. */
   liveness?: Readonly<Record<string, boolean>> | undefined;
@@ -234,7 +232,6 @@ const candidates = (input: RosterInput) => {
   );
 };
 
-/** Alternatives first, then the host platform; config order preserved. */
 const demote = (list: readonly Candidate[], host: PlatformId | null) => {
   const own = (item: Candidate) => hostOwns(host, item.platform);
 
@@ -290,7 +287,6 @@ const identify = (
   return [targets.map(slot(false)), reserves.map(slot(true))];
 };
 
-/** Whether `platform` is the host's own, so a native subagent answers its slots. */
 export const hostOwns = (host: PlatformId | null, platform: string) =>
   platform === host;
 
@@ -338,7 +334,6 @@ const isBlocked = (
   item.sandbox === true &&
   sandboxSupported?.[item.platform] === false;
 
-/** The platforms that an unpinned roster at the level loses because their sandbox does not run here. */
 export const sandboxBlockedPlatforms = (
   input: Pick<
     RosterInput,
@@ -391,7 +386,6 @@ export const resolveRoster = (input: RosterInput): Roster => {
   const wanted = pinnedBreadth(pins) ?? breadth;
   const { host } = input;
 
-  // A native-subagents-only platform serves only as the host's own native subagents.
   const all = candidates(input);
 
   const usable = all.filter(

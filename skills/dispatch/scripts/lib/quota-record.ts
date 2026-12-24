@@ -63,7 +63,6 @@ export type DeadCliRecord = DeadCliKey &
 
 // SECTION: Guards
 
-/** The versioned key tuple every quota store hashes or compares; a key-version bump changes it in one place. */
 export const keyTuple = (...parts: readonly (string | null)[]) =>
   JSON.stringify(["v2", ...parts]);
 
@@ -79,7 +78,6 @@ const isKeyShape = (value: unknown): value is QuotaKey =>
 const safeInt = (value: unknown): value is number =>
   Number.isSafeInteger(value);
 
-/** A schema-2 generation marker for exactly `key`. */
 export const isQuotaGeneration = (
   value: unknown,
   key: QuotaKey
@@ -91,7 +89,6 @@ export const isQuotaGeneration = (
   typeof value["generation"] === "string" &&
   /^[a-f0-9-]{36}$/u.test(value["generation"]);
 
-/** An observation of `generation` in `bucket`; whether it still counts is policy. */
 export const isQuotaObservation = (
   value: unknown,
   { key, generation }: QuotaGeneration,

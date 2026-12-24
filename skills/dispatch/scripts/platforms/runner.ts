@@ -44,18 +44,16 @@ export interface RunnerPorts {
   process: ProcessPort;
   clock: Clock;
   fs: RunnerFs;
-  /** Reads one launch's own records from the platform's session store. */
   readSession: (query: Omit<DelegateQuery, "fs" | "budget">) => SessionRead;
   env: Readonly<Record<string, string | undefined>>;
   osEnv: OsEnv;
-  /** Resolved executable for the mode (discovery); null when it is missing. */
+  /** Null when discovery finds none. */
   binary: string | null;
   nonce: () => string;
 }
 
 type Failure = Extract<RunOutcome, { status: "fail" }>;
 
-/** One delegate call: what it asks for, and the rows that journal its launches. */
 interface Call {
   spec: PlatformSpec;
   mode: ModeId;
@@ -70,13 +68,11 @@ interface Call {
   effort: string | null;
 }
 
-/** The launches of one call, updated as each one starts and ends. */
 interface Run extends Call {
   current: LaunchRequest;
   attempts: number;
   deadline: number;
   wrapUpPossible: boolean;
-  /** The next launch is the wrap-up launch, which is always the last. */
   wrappingUp: boolean;
   softState: "triggered" | "skipped" | null;
   baseline: SessionBaseline;
@@ -120,7 +116,6 @@ const notifyObserver = (notify: () => void) => {
   }
 };
 
-/** Tells the caller of one launch and returns its row. */
 const reportRow = (
   call: Call,
   facts: Omit<Invocation, "platform" | "model" | "effort" | "mode">
@@ -139,7 +134,7 @@ const reportRow = (
   return row;
 };
 
-/** Journals one launch of this call. Preflight ran once for the whole call, so only the first row takes its steps. */
+/** Preflight ran once for the whole call, so only the first row takes its steps. */
 const record = (
   call: Call,
   steps: readonly LifecycleStep[] | undefined,
@@ -155,7 +150,6 @@ const record = (
   );
 };
 
-/** Ends the call on a launch that never started. */
 const refuse = (
   call: Call,
   outcome: Failure,
@@ -187,7 +181,6 @@ interface Ended {
   report: StdoutReport;
 }
 
-/** The session that the current launch shows in its report, its stop and its ids. */
 const sessionOf = (
   { current }: Run,
   stdout: StdoutReport,
@@ -203,7 +196,6 @@ const sessionOf = (
     })
   );
 
-/** The session that a wrap-up can resume once the current launch is stopped. */
 const wrapUpSession = (
   run: Run,
   stdout: StdoutReport,
@@ -230,7 +222,7 @@ const readSession = (
   }
 };
 
-/** Reports the launch that an earlier process began without a row; its window ends where the resume window starts. */
+/** The window ends where the resume window starts. */
 const reportInterrupted = (run: Run, open: LaunchStart, sessionId: string) => {
   const endMs = run.ports.clock.now();
 
@@ -282,7 +274,7 @@ const prepareOutcomeOf = (
   return pre.outcome.cls === "timeout" ? "timeout" : "failed";
 };
 
-/** Waits past the end of the previous launch, so a resumed request never shares its boundary millisecond; true when the clock stood still. */
+/** Keeps a resumed request out of the previous launch's last millisecond; true when the clock stood still. */
 const clockBehind = ({ ports: { clock }, deadline, previousEndMs }: Run) => {
   if (previousEndMs === null) {
     return false;
@@ -308,7 +300,6 @@ interface Launched {
   endMs: number;
   /** The start time cannot separate this launch's records from the previous launch's. */
   unseparated: boolean;
-  /** The session that the wrap-up stop named. */
   named: string | null;
 }
 
@@ -317,7 +308,6 @@ type Attempt =
   | { kind: "refused"; outcome: Failure }
   | { kind: "threw"; error: unknown };
 
-/** Prepares the current launch and runs it to its exit. */
 const launchCurrent = async (
   run: Run,
   marks: ReturnType<typeof launchMarksOf>,
@@ -432,7 +422,7 @@ const launchCurrent = async (
   }
 };
 
-/** The caller's early stop, which one call takes at most once. */
+/** One call takes at most one early stop. */
 const softStopOf = (run: Run): WrapUpPort["soft"] => {
   const { softWrapUp } = run.req;
 
@@ -460,7 +450,6 @@ const responseOutcomeOf = (result: ProcessResult): LifecycleStep["outcome"] => {
   return result.exit === 0 && !result.truncated ? "ok" : "failed";
 };
 
-/** Measures one ended launch and journals its row; `sessionId` is the session that the launch itself shows. */
 const recordLaunch = (
   run: Run,
   ended: Ended,
@@ -648,7 +637,7 @@ const resumeCurrent = (run: Run, resume: string, wrapUp: boolean) => {
   );
 };
 
-/** Waits for and builds the next launch; gives the outcome that ends the run when it cannot start. */
+/** Gives the outcome that ends the run when the next launch cannot start, else null. */
 const setUpResume = async (
   run: Run,
   next: Extract<ReturnType<typeof nextLaunch>, { kind: "resume" }>,
@@ -678,7 +667,6 @@ const setUpResume = async (
   return null;
 };
 
-/** Launches until one launch gives the outcome of the call. */
 const runLaunches = async (run: Run) => {
   const { spec, req, ports } = run;
   let resumesUsed = req.resumesUsed ?? 0;
@@ -779,7 +767,6 @@ const runLaunches = async (run: Run) => {
   }
 };
 
-// The capacity wait reuses the runner clock so every test harness keeps its existing ports.
 const sleep = async (clock: Clock, ms: number) => {
   // oxlint-disable-next-line promise/avoid-new -- clock.after is callback-only; a deferred promise bridges it to async/await.
   await new Promise<void>((resolve) => {
@@ -787,7 +774,7 @@ const sleep = async (clock: Clock, ms: number) => {
   });
 };
 
-/** Parse, then the runner-owned classes: sandbox inactive, timeout, output cap. Partial output stays at `stdoutPath`. */
+/** Partial output stays at `stdoutPath`. */
 const settle = (
   spec: PlatformSpec,
   req: LaunchRequest,
@@ -860,7 +847,6 @@ const noop = () => {
   /* no timer scheduled */
 };
 
-/** Runs one launch to its exit; the deadline, idleness or the wrap-up time stops it. */
 const launchOnce = async (
   launch: Launch,
   req: DelegateRequest,
@@ -916,7 +902,7 @@ const launchOnce = async (
           owned.stop();
         });
 
-  // Run-level wrap-up: at run deadline - lead or an earlier armed time, stop a nameable launch once so it can resume with WRAP_UP_PROMPT.
+  // Stops a nameable launch once, before the deadline, so that it can resume with `WRAP_UP_PROMPT`.
   const { soft } = wrapUp;
   let closed = false;
   let stopDeadlineTimer: () => void = noop;
@@ -1013,7 +999,6 @@ const launchOnce = async (
     const { result, teardown } = await owned.settled;
     const unconfirmed = teardown?.unconfirmed;
 
-    // Settlement is measured apart from the response.
     if (teardown) {
       steps?.push({
         step: "teardown",
@@ -1038,10 +1023,7 @@ const launchOnce = async (
 
 // SECTION: launchDelegate
 
-/**
- * Runs one delegate call for `spec` in `mode`: a missing binary, a host that cannot sandbox it and unreadable CLI settings refuse it before any launch.
- * A sandbox-inactive signature also yields `sandbox-unsupported` (never a downgrade).
- */
+/** A sandboxed request is refused where the sandbox cannot run, never downgraded. */
 export const launchDelegate = async (
   spec: PlatformSpec,
   request: DelegateRequest,
@@ -1121,7 +1103,6 @@ export const launchDelegate = async (
   }
 };
 
-/** True when a sandboxed request cannot run on this OS. */
 export const sandboxBlocked = (
   spec: PlatformSpec,
   sandbox: boolean,

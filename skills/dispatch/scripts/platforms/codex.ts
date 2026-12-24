@@ -87,7 +87,6 @@ const failureOf = (event: JsonObject) => {
   );
 };
 
-/** The final assistant message, thread id and token total of the JSONL stream; tool events stay in the log. */
 const parseCodexEvents = (raw: string) => {
   let answer = "";
   let threadId: string | null = null;

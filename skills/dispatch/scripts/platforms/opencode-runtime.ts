@@ -53,7 +53,6 @@ type LaunchClass = (typeof LAUNCH_CLASSES)[number];
 
 const launchCode = (cls: LaunchClass) => `EOPENCODE_${cls.toUpperCase()}`;
 
-/** The effective config stays unverified; the error code carries the delegate failure class. */
 const launchError = (cls: LaunchClass, detail: string) =>
   Object.assign(
     new Error(
@@ -62,14 +61,13 @@ const launchError = (cls: LaunchClass, detail: string) =>
     { code: launchCode(cls) }
   );
 
-/** The delegate failure class of an unverified-config error, so no caller parses the message. */
 export const launchErrorClass = (error: unknown) => {
   const code = nodeErrorCode(error);
 
   return LAUNCH_CLASSES.find((cls) => launchCode(cls) === code);
 };
 
-/** The base URL that the configuration sets for a model provider, or null when it sets none. */
+/** Null when the configuration sets no base URL for the provider. */
 const endpointOf = (config: JsonObject, providerId: string | undefined) => {
   if (!hasText(providerId)) {
     return null;
@@ -133,7 +131,6 @@ export const effectiveOpencodeLaunch = (
   return { ...req, model, endpoint: endpointOf(config, model?.split("/")[0]) };
 };
 
-/** The CLI's own resolved config sources, read by a debug command that this call owns to its exit. */
 // oxlint-disable-next-line eslint/complexity -- bounded introspection has one branch per failure class; refactor deferred.
 export const readNativeOpencodeConfig = async (
   binary: string,
@@ -315,7 +312,7 @@ const gpuLockPath = () =>
     "opencode-local-gpu.lock"
   );
 
-/** True when no live process holds the lock; removes the lock of a dead one, and throws when its owner cannot be checked. */
+/** Removes the lock of a dead process, and throws when its owner cannot be checked. */
 const lockIsFree = (file: string, host: string) => {
   let saved: JsonValue;
 
@@ -471,15 +468,13 @@ export const acquireGpuLock = async (
   }
 };
 
-/** What preparation of a launch against a local server needs from the machine. */
 export interface PreparePorts {
-  /** GET `<endpoint>/models`: model ids, or null when the server is offline. */
+  /** Null when the server is offline. */
   fetchModels: (endpoint: string) => Promise<readonly string[] | null>;
-  /** Acquires the local GPU concurrency lock; resolves to its release. */
+  /** Resolves to the release of the lock. */
   acquireGpuLock: () => Promise<() => void | Promise<void>>;
 }
 
-/** Prepare ports bounded by the launch deadline. */
 export const nodePreparePorts = (deadline: number): PreparePorts => ({
   fetchModels: async (endpoint: string) =>
     await fetchModels(endpoint, deadline - Date.now()),

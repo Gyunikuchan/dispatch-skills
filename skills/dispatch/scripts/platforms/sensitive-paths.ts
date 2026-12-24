@@ -1,4 +1,4 @@
-// The sensitive-file policy: the denylist, the guardrail prompt rendered from it, the matcher and the session scope it exempts. Delegate launches and review packets share it.
+// Delegate launches and review packets share this sensitive-file policy.
 
 import path from "node:path";
 
@@ -155,7 +155,7 @@ const basename = (file: string) => file.split(/[/\\]/u).pop() ?? file;
 
 const worktreeRoot = (root: string) => path.join(root, SESSION_WORKTREES);
 
-/** 'file' | 'dir' when `file` or its realpath (symlink target) matches the denylist, else null; an artifact of the session at `session` is exempt from the word patterns. */
+/** Also matches the realpath (symlink target); an artifact of the session at `session` is exempt from the word patterns. */
 // oxlint-disable-next-line eslint/complexity -- denylist checks enumerate every file, directory, and path-key branch; refactor deferred.
 export const findSensitiveMatch = (
   file: string,

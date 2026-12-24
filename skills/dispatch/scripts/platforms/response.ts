@@ -1,11 +1,9 @@
 import type { FailureClass } from "../lib/failure-class.ts";
 import type { RunOutcome } from "./types.ts";
 
-/** An adapter's failure detail: the exit status and its diagnostics, trimmed and capped at 300 characters. */
 export const exitDetail = (id: string, exit: number | null, text: string) =>
   `${id} exit ${String(exit)}: ${text.trim().slice(0, 300)}`;
 
-/** Shared classifier over diagnostics text; null when nothing matches. */
 export const classifyFailure = (text: string): FailureClass | null => {
   if (!text) {
     return null;
@@ -65,7 +63,6 @@ export const classifyFailure = (text: string): FailureClass | null => {
   return null;
 };
 
-/** A platform diagnostic saying a sandbox flag or setting is unsupported. */
 export const isSandboxUnsupported = (
   text: string,
   options: { includeSettings?: boolean; strict?: boolean } = {}

@@ -17,7 +17,7 @@ const BUSY_TIMEOUT_MS = 2000;
 /** SQLite's `SQLITE_BUSY` result code; extended codes keep it in their low byte. */
 const SQLITE_BUSY = 5;
 
-/** Opens and closes session databases; tests swap in an in-memory factory. */
+/** Tests swap in an in-memory factory. */
 export interface SessionDbFactory {
   exists: (session: string) => boolean;
   open: (session: string, mode: "existing" | "create") => DatabaseSync;
@@ -34,7 +34,7 @@ const DOC_STORES = [
 
 export type DocStore = (typeof DOC_STORES)[number];
 
-/** A stored ledger record the caller stamps with `seq` 1..n; this module never assigns `seq`. */
+/** The caller stamps `seq` 1..n; this module never assigns it. */
 export type SeedRow = JsonObject & {
   seq: number;
   kind: string;
@@ -91,7 +91,7 @@ export const fileSessionDbFactory: SessionDbFactory = {
 
 let factory = fileSessionDbFactory;
 
-/** Installs `next` as the database factory; `null` restores the file factory. */
+/** `null` restores the file factory. */
 export const setSessionDbFactory = (next: SessionDbFactory | null) => {
   factory = next ?? fileSessionDbFactory;
 };
@@ -100,7 +100,7 @@ export const sessionDbExists = (session: string) => factory.exists(session);
 
 // SECTION: error mapping
 
-/** Whether `error` is SQLite's busy refusal; it reads the message only when the error carries no `errcode`. */
+/** Reads the message only when the error carries no `errcode`. */
 export const isBusy = (error: unknown) => {
   if (!isRecord(error)) {
     return false;
@@ -116,7 +116,6 @@ export const isBusy = (error: unknown) => {
         /database is locked/iu.test(message);
 };
 
-/** The refusal for a version that this Dispatch cannot read, or null for the current version. */
 export const schemaRefusal = (found: number): ToolError | null => {
   if (found === SESSION_DB_VERSION) {
     return null;
@@ -136,7 +135,6 @@ export const schemaRefusal = (found: number): ToolError | null => {
   );
 };
 
-/** A `ToolError` passes; a busy error becomes `lock-held`; any other SQLite error becomes `state-unreadable`; the rest rethrow. */
 const mapSqliteError = (error: unknown) => {
   if (error instanceof ToolError) {
     return error;
@@ -187,14 +185,14 @@ export const writeManifestBody = (tx: DatabaseSync, body: JsonObject) => {
   );
 };
 
-/** Every ledger row in `seq` order with its stored record text, unparsed so the caller maps a bad row to its own refusal. */
+/** Unparsed, so the caller maps a bad row to its own refusal. */
 export const ledgerRecords = (db: DatabaseSync) =>
   db
     .prepare("SELECT seq, record FROM ledger ORDER BY seq")
     .all()
     .map((row) => ({ seq: Number(row["seq"]), record: String(row["record"]) }));
 
-/** The newest ledger `seq`, or 0 for an empty ledger; one indexed read tells a cached fold whether the ledger moved. */
+/** One indexed read tells a cached fold whether the ledger moved. */
 export const lastSeq = (session: string) =>
   readDb(session, (db) =>
     Number(db.prepare("SELECT MAX(seq) AS seq FROM ledger").get()?.["seq"] ?? 0)
@@ -225,7 +223,6 @@ const closing = <T>(db: DatabaseSync, fn: (db: DatabaseSync) => T) => {
   }
 };
 
-/** Opens an existing database with the shared settings; `refuse` judges the schema version, and a refusal closes the handle first. */
 const connect = (
   session: string,
   refuse: (version: number) => ToolError | null
@@ -257,7 +254,7 @@ const connect = (
 
 const openSessionDb = (session: string) => connect(session, schemaRefusal).db;
 
-/** Reads the schema version and, from version 1 on, the manifest body of any session database without a version refusal, so a caller can classify an older database; the handle closes before return. */
+/** No version refusal, so a caller can classify an older database. */
 export const peekSessionDb = (session: string) => {
   const { db, version } = connect(session, () => null);
 
@@ -267,7 +264,6 @@ export const peekSessionDb = (session: string) => {
   }));
 };
 
-/** Runs `fn` on a fresh connection without a transaction and closes it. */
 export const readDb = <T>(session: string, fn: (db: DatabaseSync) => T) =>
   closing(openSessionDb(session), fn);
 
@@ -277,7 +273,7 @@ const isThenable = (value: unknown) =>
   "then" in value &&
   typeof value.then === "function";
 
-/** Runs `fn` in one `BEGIN IMMEDIATE` transaction; a throw rolls it back. `fn` stays synchronous so no transaction spans an `await`. */
+/** `fn` stays synchronous so no transaction spans an `await`. */
 const transact = <T>(db: DatabaseSync, fn: (tx: DatabaseSync) => T) => {
   // NOTE: `BEGIN` sits outside the rollback scope, so a busy `BEGIN` surfaces as busy, not as a failed rollback.
   db.exec("BEGIN IMMEDIATE");
@@ -303,11 +299,10 @@ const transact = <T>(db: DatabaseSync, fn: (tx: DatabaseSync) => T) => {
   }
 };
 
-/** Runs `fn` in one transaction on a fresh connection and closes it. */
 export const writeDb = <T>(session: string, fn: (tx: DatabaseSync) => T) =>
   closing(openSessionDb(session), (db) => transact(db, fn));
 
-/** Creates `<dir>/session.db` with its schema, the manifest and the seed rows in one transaction; the caller removes the folder on failure. */
+/** The caller removes the folder on failure. */
 export const createSessionDb = (
   dir: string,
   init: { manifest: JsonObject; records?: readonly SeedRow[] }
@@ -330,7 +325,7 @@ export const createSessionDb = (
 
 // SECTION: docs
 
-/** SQL condition for a literal key prefix: `substr` counts characters as SQLite does, and no character acts as a wildcard. */
+/** `substr` counts characters as SQLite does, and no character acts as a wildcard. */
 const PREFIX_MATCH = "substr(key, 1, length(?)) = ?";
 
 export const getDoc = (db: DatabaseSync, store: DocStore, key: string) => {
@@ -353,7 +348,7 @@ export const putDoc = (
   ).run(store, key, JSON.stringify(body));
 };
 
-/** Inserts the doc unless the key exists; returns the stored body either way. */
+/** Returns the stored body either way. */
 export const putDocOnce = (
   db: DatabaseSync,
   store: DocStore,

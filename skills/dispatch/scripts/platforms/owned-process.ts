@@ -3,13 +3,9 @@
 import { KILL_ESCALATION_MS, killArgv } from "./process-policy.ts";
 import type { Clock, Launch, ProcessPort, ProcessResult } from "./types.ts";
 
-/** The taskkill log beside the killed launch's own log. */
 export const killLogPath = (logPath: string) => `${logPath}.kill`;
 
-/**
- * Starts the tree kill of a port-launched process: the taskkill launch on Windows (its result, logged at
- * `killLogPath`), else `posixSignal` to the POSIX group. A taskkill launch that cannot start throws.
- */
+/** A taskkill launch that cannot start throws. */
 const startTreeKill = (
   port: Pick<ProcessPort, "start" | "signal">,
   os: string,
@@ -30,7 +26,6 @@ const startTreeKill = (
   return null;
 };
 
-/** Waits for an owned process effect without allowing teardown to hold a caller indefinitely. */
 const waitWithin = async <T>(promise: Promise<T>, ms: number) =>
   // oxlint-disable-next-line promise/avoid-new -- deferred wraps setTimeout with clearTimeout teardown; timers/promises delay cannot cancel the timer.
   await new Promise<T | null>((resolve, reject) => {
@@ -61,7 +56,7 @@ interface OwnedOptions {
   timeoutMs: number;
   /** POSIX time from SIGTERM to SIGKILL; 0 sends SIGKILL at once. */
   graceMs: number;
-  /** Bounds the wait after a stop and checks that the whole tree is gone; false waits for the process alone. */
+  /** False waits for the process alone, not for the whole tree. */
   confirmTeardown: boolean;
 }
 
@@ -240,9 +235,8 @@ export const startOwned = (
   };
 
   return {
-    /** Kills the tree once; a process that never started or already ended is left alone. */
+    /** A process that never started or already ended is left alone. */
     stop,
-    /** True after the exit, or once a stop began. */
     isOver: () => stopped || exited,
     settled: settleAndRelease(),
   };

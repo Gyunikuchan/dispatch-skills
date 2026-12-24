@@ -26,7 +26,7 @@ export const OTHER_KEY = "other";
 export const promptOf = (row: Counters) =>
   row.input + (row.cacheRead ?? 0) + (row.cacheWrite ?? 0);
 
-/** Prompt-size band for one request; boundary values take the lower band. */
+/** Boundary values take the lower band. */
 export const bandOf = (row: Counters) => {
   const prompt = promptOf(row);
 
@@ -63,7 +63,7 @@ export const addRebuilds = (total: CacheRebuilds, part: CacheRebuilds) => {
   return total;
 };
 
-/** The rewritten tokens of one call, in the write class of the call; a call that wrote both classes splits them by share. */
+/** A call that wrote both classes splits the tokens by share. */
 const rewritten = (row: Counters, tokens: number): Counters => {
   const w5m = row.cacheWrite5m ?? 0;
   const w1h = row.cacheWrite1h ?? 0;
@@ -77,7 +77,7 @@ const rewritten = (row: Counters, tokens: number): Counters => {
   return out;
 };
 
-/** The tally of each row of a measurable agent, one that reports a cache write; a row of another agent has no entry. */
+/** Only an agent that reports a cache write is measurable; a row of another agent has no entry. */
 export const cacheRebuilds = (rows: readonly UsageRow[]) => {
   const agents = new Map<string, UsageRow[]>();
 
@@ -133,7 +133,6 @@ export const cacheRebuilds = (rows: readonly UsageRow[]) => {
   return tallies;
 };
 
-/** Folds per-request rows into per-`model#effort` banded counters. */
 export const foldRows = (rows: readonly UsageRow[]) => {
   const total: Counters = { input: 0, output: 0 };
   const models: Record<string, BandedCounters> = {};
@@ -155,7 +154,7 @@ export const foldRows = (rows: readonly UsageRow[]) => {
   return { total, models };
 };
 
-/** The key that holds a row in models that `boundModels` returned. */
+/** `models` is a result of `boundModels`. */
 export const boundedKeyOf = (
   models: Record<string, Counters>,
   row: Pick<UsageRow, "model" | "effort">
@@ -165,7 +164,7 @@ export const boundedKeyOf = (
   return Object.hasOwn(models, key) ? key : OTHER_KEY;
 };
 
-/** Keeps at most `MAX_MODEL_KEYS` largest keys by `tokenTotal` (ties by ascending key) and merges the rest into `other`. */
+/** Keeps the largest keys by `tokenTotal`, ties by ascending key, and merges the rest into `other`. */
 export const boundModels = <T extends Counters>(models: Record<string, T>) => {
   const existingOther = models[OTHER_KEY];
   const entries = Object.entries(models).filter(([key]) => key !== OTHER_KEY);

@@ -165,7 +165,7 @@ const responseCounts = (
   };
 };
 
-/** `whole` is the sum of all rows: a model without a row has a zero share of each key it knows. */
+/** A model without a row has a zero share of each key that `whole` knows. */
 const activityTotals = (
   rows: readonly ModelCall[],
   whole: Partial<Pick<ModelCall, ActivityKey>> = {}
@@ -184,7 +184,6 @@ const activityTotals = (
   return totals;
 };
 
-/** Reads one delegate launch's own session data in its launch window and folds rows into banded counters. */
 // oxlint-disable-next-line eslint/complexity -- delegate session fold enumerates host adapters and completeness checks; refactor deferred.
 export const readDelegateSession = (query: DelegateQuery): SessionRead => {
   if (validSessionId(query.sessionId) === null) {

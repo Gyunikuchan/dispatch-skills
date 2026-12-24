@@ -148,7 +148,7 @@ export const mustSpill = (
 /** The bound on each tree-kill step: SIGTERM to SIGKILL, and taskkill or group settlement after a kill. */
 export const KILL_ESCALATION_MS = 1000;
 
-/** The Windows tree-kill launch; POSIX signals the negative pid (process group) instead. */
+/** POSIX signals the negative pid (process group) instead. */
 export const killArgv = (pid: number) => [
   "taskkill",
   "/pid",
@@ -157,10 +157,7 @@ export const killArgv = (pid: number) => [
   "/F",
 ];
 
-/**
- * Spawns a child whose tree `signalGroup` and `killChildTree` can end: its own POSIX process group (`detached`), hidden on Windows, no shell,
- * and a `.bat`/`.cmd` launcher routed through the host's ComSpec with every argument escaped. Stdin is closed; stdout and stderr are pipes.
- */
+/** The child leads its own POSIX process group (`detached`), so `signalGroup` and `killChildTree` can end its tree. */
 export const spawnTree = (
   command: string,
   args: readonly string[],
@@ -190,7 +187,7 @@ export const spawnTree = (
   return Object.assign(child, { stdout, stderr });
 };
 
-/** Signals the POSIX process group `pid` leads; true when sent or when the group has already exited (ESRCH). */
+/** True also when the group has already exited (ESRCH). */
 export const signalGroup = (
   pid: number,
   signal: NodeJS.Signals | 0
@@ -204,10 +201,7 @@ export const signalGroup = (
   }
 };
 
-/**
- * Kills the tree of a child this module spawned, without a process port: taskkill on Windows, SIGKILL to the POSIX
- * group, the child alone when either cannot start. Returns the Windows killer so the caller can bound it.
- */
+/** Returns the Windows killer so the caller can bound it. */
 export const killChildTree = (
   child: ChildProcess,
   env?: EnvVars

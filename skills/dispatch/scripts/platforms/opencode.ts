@@ -75,7 +75,7 @@ const opencodeDesktopCandidates = (env: OsEnv) => {
   return ["/usr/lib/opencode/opencode-cli-*"];
 };
 
-/** The tokens of one `step_finish` event, whose `input` already excludes cache reads; undefined when a counter is malformed. */
+/** `input` already excludes cache reads; undefined when a counter is malformed. */
 const stepCounters = (event: JsonObject) => {
   const tokens = row(row(event["part"])?.["tokens"]);
   const cache = row(tokens?.["cache"]);
@@ -170,7 +170,6 @@ const parseEvents = (raw: string) => {
   };
 };
 
-/** The class a failure event alone shows; a reply with no recognized diagnostic is `empty-output`. */
 const eventFailure = (events: { capacity: boolean; auth: boolean }) => {
   if (events.capacity) {
     return "capacity";

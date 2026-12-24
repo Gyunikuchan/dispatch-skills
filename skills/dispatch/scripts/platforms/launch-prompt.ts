@@ -1,4 +1,3 @@
-// The prompt of each launch: the guarded brief or a one-line nudge, on argv or in a spill file.
 import { toPosixPath } from "../lib/fs-ext.ts";
 import { validSessionId } from "../lib/session-id.ts";
 import { mustSpill } from "./process-policy.ts";
@@ -14,7 +13,6 @@ import type {
 export const CONTINUE_PROMPT =
   "Your previous turn stopped before a final answer. Continue the task from where you stopped and return your final answer in the format the original prompt requires.";
 
-/** Prompt for the one-time wrap-up resume; `nudgeLine` prepends the run deadline. */
 export const WRAP_UP_PROMPT =
   "The delegate run is about to reach its deadline. Make no further tool calls. Wrap up now and return your final answer in the format the original prompt requires, based on the work done so far.";
 
@@ -25,7 +23,6 @@ const GUARDRAIL_REMINDER =
 export const nudgeLine = (notice: string, instruction: string) =>
   `${notice} ${instruction} ${GUARDRAIL_REMINDER}`;
 
-/** One-line deadline notice inside every guarded prompt. */
 export const deadlineNotice = (
   deadlineMs: number,
   remainingMs: number,
@@ -33,7 +30,7 @@ export const deadlineNotice = (
 ) =>
   `[DEADLINE]: ${new Date(deadlineMs).toISOString()} (${Math.max(0, Math.round(remainingMs / 60_000))}m remaining${wrapUpAtMs === undefined ? "" : `; wrap-up at ${new Date(wrapUpAtMs).toISOString()}`})`;
 
-/** The prompt of the first launch. The notice follows the body, so the body stays a stable prefix across launches. */
+/** The notice follows the body, so the body stays a stable prefix across launches. */
 export const firstPrompt = (
   req: DelegateRequest,
   notice: string,
@@ -53,7 +50,7 @@ const spillPointer = (briefFile: string) =>
   "Your full task brief was written to a file to keep it off the command line. " +
   `FIRST ACTION: read this file in full, then carry out the instructions it contains. Brief file: ${toPosixPath(briefFile)}`;
 
-/** Writes the prompt to the per-slot stable file when the launch has one; any failure there falls back to `briefPath`. */
+/** A failure to write the per-slot stable file falls back to `briefPath`. */
 const spill = (
   prompt: string,
   { briefPath }: DelegateRequest,
@@ -81,7 +78,6 @@ const spill = (
   }
 };
 
-/** `launch` with `prompt` on its argv, or with a pointer to the file that holds a prompt too long for it. */
 export const withPrompt = (
   spec: PlatformSpec,
   mode: ModeId,

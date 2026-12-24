@@ -37,7 +37,6 @@ const isUsage = (value: unknown): value is MeasuredUsage => {
   );
 };
 
-/** A stored baseline, or undefined when it cannot be trusted. */
 export const savedBaseline = (value: unknown): SessionBaseline | undefined => {
   if (!isRecord(value) || typeof value["known"] !== "boolean") {
     return undefined;
@@ -58,7 +57,7 @@ export const savedBaseline = (value: unknown): SessionBaseline | undefined => {
 
 // SECTION: Session-wide reports
 
-/** The counted total after one more launch; a launch without per-model counters ends the per-model split. */
+/** A launch without per-model counters ends the per-model split. */
 const addUsage = (
   counted: MeasuredUsage | undefined,
   launch: MeasuredUsage
@@ -162,7 +161,6 @@ const launchShare = (
   };
 };
 
-/** Gives a session-wide report the models that the platform's store recorded for each generation. */
 const withGenerations = (
   usage: StdoutUsage,
   generations: readonly Generation[] | undefined
@@ -231,7 +229,6 @@ const withGenerations = (
 interface Measured {
   usage?: DiagnosticUsage;
   coverage: CoverageReason[];
-  /** What the session's next launch starts from. */
   baseline: SessionBaseline;
 }
 
@@ -281,16 +278,15 @@ const measureStdout = (
     : { coverage: ["unverified zero"], baseline };
 };
 
-/** Measures one launch: the session store's record first, then the CLI's own report. */
 export const measureLaunch = ({
   read,
   stdout,
   ok,
   baseline,
 }: {
-  /** The launch's session read; absent when the caller collects none. */
+  /** Absent when the caller collects none. */
   read: SessionRead | undefined;
-  /** The launch's stdout usage; absent for a cut or recovered launch, whose stdout is incomplete. */
+  /** Absent for a cut or recovered launch, whose stdout is incomplete. */
   stdout: StdoutUsage | undefined;
   ok: boolean;
   baseline: SessionBaseline;

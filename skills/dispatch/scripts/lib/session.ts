@@ -1,5 +1,4 @@
-// Session paths and lifecycle. Sessions live under
-// `<repo>/.scratch/dispatch-skills/<folder>/`. The repo root is found by upward `.git` traversal, never git.
+// Sessions live under `<repo>/.scratch/dispatch-skills/<folder>/`. The repo root is found by upward `.git` traversal, never git.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -52,7 +51,7 @@ export interface Manifest {
 
 // SECTION: Repository root
 
-/** Nearest ancestor of `start` holding a `.git` directory or file (worktrees), or null. */
+/** A worktree holds a `.git` file, not a directory. */
 export const findRepoRoot = (
   start: string,
   exists: (file: string) => boolean = fs.existsSync
@@ -147,7 +146,6 @@ const MANIFEST_INVALID = "EMANIFEST";
 const manifestError = (message: string) =>
   Object.assign(new Error(message), { code: MANIFEST_INVALID });
 
-/** The session manifest is missing, unreadable or not this folder's own. */
 export const isManifestError = (error: unknown): error is Error =>
   error instanceof Error && nodeErrorCode(error) === MANIFEST_INVALID;
 
@@ -157,7 +155,7 @@ const legacyError = (dir: string) =>
     `Session ${dir} predates ${SESSION_DB}; start a new session.`
   );
 
-/** A legacy file is present and the factory reports no `session.db`; file presence only, so it opens nothing. */
+/** File presence only, so it opens nothing. */
 const isLegacySession = (dir: string) =>
   !sessionDbExists(dir) &&
   [MANIFEST, LEDGER_FILE].some((file) => fs.existsSync(path.join(dir, file)));
@@ -177,7 +175,7 @@ const checkedManifest = (body: unknown, dir: string) => {
   return manifest;
 };
 
-/** The single session gate: a legacy folder refuses `legacy-session`, a folder without a database or with a non-JSON manifest body keeps the manifest error, and an unsupported schema version refuses from the database open. It never creates a database. */
+/** The single session gate; it never creates a database. */
 export const readManifest = (dir: string) => {
   if (isLegacySession(dir)) {
     throw legacyError(dir);
@@ -220,7 +218,7 @@ const legacyFileManifest = (dir: string) => {
   }
 };
 
-/** Classifies one folder without the gate's refusals: legacy files, or a database older than the current version, are legacy with the manifest they still hold; a reserved folder without a database, an uncommitted creation or any other fault is unreadable. */
+/** Never refuses: legacy files or an older database are legacy with the manifest they still hold, and any other fault is unreadable. */
 export const scanSession = (dir: string): SessionScan => {
   try {
     if (isLegacySession(dir)) {
@@ -254,7 +252,6 @@ export class AmbiguousSessionIdentityError extends Error {
   }
 }
 
-/** Session folders directly under `root`; an unreadable root has none. */
 export const sessionFolders = (root: string) => {
   let names: string[];
 
@@ -301,7 +298,7 @@ const matchingSession = (
 
 // SECTION: Lifecycle
 
-/** Replaces the recorded orchestrator host; callers pass a validated canonical PlatformId. Skips the write when the host is unchanged. */
+/** Callers pass a validated canonical PlatformId. */
 export const recordHost = (sessionDir: string, host: string) => {
   const manifest = readManifest(sessionDir);
 
@@ -312,7 +309,7 @@ export const recordHost = (sessionDir: string, host: string) => {
   }
 };
 
-/** Reserves `<root>/<baseName>[-<n>]` with `mkdir`, then creates the scratch folder that the host rules and briefs name and writes the database with the manifest for that name and the seed rows in one transaction; returns the folder. The caller holds the claim, so one `sessionId` has one creator; a failed creation removes the reserved folder. */
+/** The caller holds the claim, so one `sessionId` has one creator; a failed creation removes the reserved folder. */
 const createSession = (
   root: string,
   baseName: string,
@@ -346,7 +343,7 @@ const createSession = (
   }
 };
 
-/** Whether this process now holds the claim directory; false while another creator holds it. */
+/** False while another creator holds the claim. */
 const takeClaim = (claim: string) => {
   try {
     fs.mkdirSync(claim, { mode: 0o700 });
@@ -367,7 +364,6 @@ interface InitOptions extends Pick<
 > {
   repositoryRoot: string;
   now: Date;
-  /** The ledger rows that a new session starts with. */
   records?: readonly SeedRow[];
 }
 
@@ -376,11 +372,7 @@ interface SessionLocation {
   reused: boolean;
 }
 
-/**
- * Finds or creates the session folder of one identity. A published folder for the same identity is reused as it is;
- * creation is collision-safe: an exclusive claim directory serialises creators, and a same-minute name
- * collision with another identity takes a numeric title suffix.
- */
+/** An exclusive claim directory serialises creators; a same-minute name of another identity takes a numeric title suffix. */
 export const initSession = ({
   repositoryRoot,
   sessionId,
@@ -452,7 +444,7 @@ export const initSession = ({
   }
 };
 
-/** Why `manifest` at `sessionDir` is not a session of `repositoryRoot` under its workspace session root; undefined when it is. */
+/** Undefined when the session belongs to the repository. */
 export const sessionOwnershipFault = (
   sessionDir: string,
   repositoryRoot: string,
@@ -470,7 +462,6 @@ export const sessionOwnershipFault = (
     : "outside-root";
 };
 
-/** Validates that a session belongs to the repository workspace root and sits under `.scratch/dispatch-skills`. */
 export const reactivateSession = (
   sessionDir: string,
   repositoryRoot: string

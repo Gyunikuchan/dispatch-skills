@@ -1,5 +1,4 @@
-// Pure cost estimation: the shipped rate table plus the config `pricing` override price banded usage counters.
-// Pricing never throws for facts or override input; only `loadPricing` reads files.
+// Pricing never throws for facts or override input.
 
 import path from "node:path";
 
@@ -15,7 +14,7 @@ import type { Bands, CacheRebuilds, Counters } from "./usage/rows.ts";
 
 // SECTION: Price of one usage
 
-/** The tier options that give the low and the high total; the parts come from them, so they add up to the totals. Null when an option has no rate. */
+/** The parts come from the chosen options, so they add up to the totals. Null when an option has no rate. */
 const extremes = <T extends { low: number; high: number }>(
   options: readonly (T | undefined)[]
 ) => {
@@ -360,7 +359,7 @@ const SUFFIXES = [
   /[-:]free$/u,
 ];
 
-/** Shipped table first, then the override on top; undefined when the shipped table is invalid. */
+/** Undefined when the shipped table is invalid. */
 export const resolvePricing = (
   table: unknown,
   override: unknown
@@ -476,7 +475,7 @@ export const resolvePricing = (
   };
 };
 
-/** The shipped rates under the config `pricing` override; undefined only when the shipped table is unusable. */
+/** Undefined only when the shipped table is unusable. */
 export const loadPricing = (
   skillRoot: string,
   config: ConfigFile,
@@ -546,7 +545,7 @@ const activeRateSet = (entry: PriceEntry, onDate: string | null) => {
 
 const exact = (value: number) => ({ low: value, high: value });
 
-/** Cost of one counter set at one rate object in USD per 1M tokens; undefined when a nonzero counter has no rate. */
+/** Undefined when a nonzero counter has no rate. */
 const rated = (
   c: Counters,
   r: Rates,

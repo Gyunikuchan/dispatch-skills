@@ -89,7 +89,7 @@ const MODEL_USAGE_FIELDS: FieldMap = {
   reasoning: "thinkingTokens",
 };
 
-/** The session so far by model; undefined when a model's counters are malformed. */
+/** Undefined when a model's counters are malformed. */
 const sessionUsage = (
   models: JsonObject,
   usage: unknown

@@ -41,7 +41,6 @@ const REMEDIATION = {
   "probe-error": "Check that the installed platform CLI starts successfully.",
 } as const;
 
-/** Failures whose way out the platform's spec states. */
 type SpecFailure = "unsupported-version" | "sandbox-unavailable";
 
 type ProbeFailureCategory = keyof typeof REMEDIATION | SpecFailure | null;

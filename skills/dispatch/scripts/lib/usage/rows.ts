@@ -38,7 +38,6 @@ const NOTE_GAPS: Readonly<Record<HostNote, ReadGap>> = {
 
 const GAP_ORDER: readonly ReadGap[] = ["stopped", "partial", "unrecorded"];
 
-/** The worst gap that the notes state for one role, or for the whole read; undefined when they state none. */
 export const readGap = (
   notes: HostNotes | undefined,
   role?: HostRole
@@ -114,12 +113,12 @@ export const BASE_COUNTER_KEYS = [
   ...BASE_OPTIONAL_COUNTER_KEYS,
 ] as const;
 
-/** Activity counters: summed only when both sides report them, and dropped from stdout usage, which holds no trusted call counts. */
+/** Summed only when both sides report them, and dropped from stdout usage, which holds no trusted call counts. */
 export const ACTIVITY_KEYS = ["turns", "toolCalls", "toolTurns"] as const;
 
 export type ActivityKey = (typeof ACTIVITY_KEYS)[number];
 
-/** `usage` without its activity counters; the destructure names every `ACTIVITY_KEYS` entry. */
+/** The destructure names every `ACTIVITY_KEYS` entry. */
 export const withoutActivity = <T extends Partial<Record<ActivityKey, number>>>(
   usage: T
 ) => {
@@ -140,7 +139,7 @@ export type Bands = Partial<Record<Band, Counters>>;
 
 export type BandedCounters = Counters & { bands?: Bands };
 
-/** Calls that wrote cached content again: their count, the longest wait before one, and the rewritten tokens by the call's prompt-size band (`input` and `output` stay 0). */
+/** `bands` holds the rewritten tokens by the call's prompt-size band, with `input` and `output` 0. */
 export interface CacheRebuilds {
   count: number;
   longestWaitMs: number;
@@ -165,7 +164,7 @@ type ResponseStage = (typeof RESPONSE_STAGES)[number];
 
 export type ResponseCoverage = (typeof RESPONSE_COVERAGES)[number];
 
-/** What the store itself proves about a call: its tokens, its place in the agent tree, its agent, and what it billed. */
+/** What the store itself proves about a call. */
 export interface CallEvidence {
   tokens: ResponseCoverage;
   lineage: ResponseCoverage;
@@ -213,7 +212,6 @@ export type DiagnosticModelUsage = Counters & {
 /** The most models one launch names; a stored capture that names more reads as ambiguous. */
 export const MAX_ACTUAL_MODELS = 8;
 
-/** Counters of one launch or session with the models they belong to. */
 export type MeasuredUsage = Counters & {
   evidence?: CallEvidence;
   actors?: ActorUsage[];
@@ -225,10 +223,9 @@ export type MeasuredUsage = Counters & {
   toolTurns?: number;
 };
 
-/** Usage with its source: the platform's session store, or the CLI's own report on stdout. */
 export type DiagnosticUsage = MeasuredUsage & { provenance: UsageSource };
 
-/** Why a launched CLI invocation has no or incomplete measured usage; fixed enum so exception text never renders. */
+/** A fixed enum, so exception text never renders. */
 export const COVERAGE_REASONS = [
   "no usage",
   "transcript unavailable",
@@ -256,7 +253,7 @@ export interface HostResponseAggregate {
   toolTurns?: number;
 }
 
-/** One model call as its store records it; the root session's calls have the role `host`. */
+/** The root session's calls have the role `host`. */
 export type ModelCall = Counters & {
   model: string;
   effort: string | null;
@@ -271,7 +268,6 @@ export type ModelCall = Counters & {
   turns?: number;
   toolCalls?: number;
   toolTurns?: number;
-  // Adapter-local identity, projected to an alias before returning facts.
   responseActor?: string;
   parentActor?: string;
   evidence?: CallEvidence;
@@ -281,7 +277,6 @@ export type ModelCall = Counters & {
   advisor?: true;
 };
 
-/** A model call with the role that Dispatch launched its agent in. */
 export type UsageRow = ModelCall & { dispatchRole?: DispatchRole };
 
 export type HostUsageRow = {
@@ -348,7 +343,6 @@ export interface ReadBudget {
   remaining: number;
 }
 
-/** Names one session tree in a platform's store and the time window its reader wants. */
 export interface StoreQuery {
   sessionId: string;
   startMs: number;
@@ -384,35 +378,32 @@ export interface HostUsageFs {
   stat: (file: string) => { size: number; mtimeMs: number } | null;
   read: (file: string, maxBytes: number) => Buffer;
   decompress: ((data: Buffer, maxBytes: number) => Buffer) | null;
-  /** Opens the database read-only for the call; a missing file throws ENOENT and stays missing. */
+  /** A missing file throws ENOENT and stays missing. */
   readDb: <T>(file: string, use: (db: DatabaseSync) => T) => T;
 }
 
-/** How a store counts responses; `limited` when this read cannot vouch for every one of them. */
+/** `limited` when this read cannot vouch for every response. */
 interface ResponseSource {
   basis: HostResponseBasis;
   limited?: true;
 }
 
-/** What a platform's store records of one session tree. */
 export interface StoreRead {
   /** A reader may leave out calls that the query window cannot hold. */
   calls: ModelCall[];
-  /** The times of the root session's user messages; absent when the store does not tell. */
+  /** Absent when the store does not tell. */
   userMessages?: number[];
-  /** The descendant sessions this read covered. */
   agents?: { id: string; launchPrompt?: string | undefined }[];
-  /** Reads the model calls of the root session that its store keeps apart from the transcript, also when the transcript gives none. */
+  /** Calls of the root session that its store keeps apart from the transcript, also when the transcript gives none. */
   generations?: () => Generation[];
   response?: ResponseSource;
   unavailable?: HostUnavailable;
   notes?: HostNotes;
 }
 
-/** One host session's calls with the stage and Dispatch role of each. */
 export interface HostUsageResult {
   rows: (UsageRow & { stage: HostStage })[];
-  /** Raw platform ids of the descendant sessions this read covered; in memory only, so a dedup can drop them from the report. */
+  /** In memory only, so a dedup can drop these sessions from the report. */
   childSessionIds?: string[];
   /** Per host subagent whose first prompt names launched prompt files: those files' digests and the subagent's first and last message time; in memory only, so a native slot can take its wall span. */
   subagentSpans?: { files: string[]; startMs: number; endMs: number }[];
@@ -424,7 +415,6 @@ export interface HostUsageResult {
 }
 
 export interface HostUsageAdapter {
-  /** The directory that holds the platform's own session store. */
   storeRoot: (home: string, env: StoreQuery["env"]) => string;
   /** One file or database holds the whole tree, so a read of it stands also when the root made no call. */
   treeStore?: true;
@@ -456,7 +446,7 @@ export interface ModelMap<V> {
   [key: string]: V;
 }
 
-/** The token counters of a usage record without its other fields; an unreported counter stays absent. */
+/** An unreported counter stays absent. */
 export const pickCounters = (usage: Counters): Counters => {
   const { input, output } = usage;
   const picked: Counters = { input, output };
@@ -470,14 +460,14 @@ export const pickCounters = (usage: Counters): Counters => {
   return picked;
 };
 
-/** Whether two usages agree on `keys`; an unreported counter counts as 0. */
+/** An unreported counter counts as 0. */
 export const sameCounters = (
   a: Counters,
   b: Counters,
   keys: readonly (keyof Counters)[] = COUNTER_KEYS
 ) => keys.every((key) => (a[key] ?? 0) === (b[key] ?? 0));
 
-/** A prototype-free map, so a model named like an `Object.prototype` member stays an ordinary key. */
+/** Prototype-free, so a model named like an `Object.prototype` member stays an ordinary key. */
 export const emptyModelMap = <V>() => {
   const map: ModelMap<V> = {};
   Object.setPrototypeOf(map, null);
@@ -493,7 +483,7 @@ export const splitUsageKey = (key: string) => {
     : { model: key.slice(0, at), effort: key.slice(at + 1) };
 };
 
-/** The evidence of a group; without a label for its agent, the group proves neither one agent nor its place. */
+/** Without a label for its agent, the group proves neither one agent nor its place. */
 export const mergeEvidence = (
   parts: readonly (CallEvidence | undefined)[],
   labelled: boolean
@@ -562,13 +552,13 @@ export const mergeEvidence = (
   };
 };
 
-/** The sum of one activity counter; undefined when a row does not report it. */
+/** Undefined when a row does not report the counter. */
 export const activitySum = (rows: readonly ModelCall[], key: ActivityKey) =>
   rows.every((row) => row[key] !== undefined)
     ? rows.reduce((sum, row) => sum + (row[key] ?? 0), 0)
     : undefined;
 
-/** A response group's tool totals; each stays reportable only while every row in the group reports it. */
+/** Each total stays reportable only while every row in the group reports it. */
 interface ToolTally {
   toolCalls: number;
   toolTurns: number;
@@ -576,7 +566,7 @@ interface ToolTally {
   allToolTurns: boolean;
 }
 
-/** Counts one row into a response group: its turns as observed (an absent count is one turn), the uncached input and cache-write sums (both dropped once either is not a safe integer) and the tool totals. */
+/** An absent turn count is one turn; both input sums are dropped once either is not a safe integer. */
 const tallyRow = (
   group: { observed?: number; uncachedInput?: number; cacheWrite?: number },
   tally: ToolTally,
@@ -624,7 +614,7 @@ interface ResponseGroup<R, H> {
   tally: ToolTally;
 }
 
-/** Folds rows into one response group per distinct head. A skipped row opens and joins its group, but counts no response. */
+/** A skipped row opens and joins its group, but counts no response. */
 export const foldResponses = <R extends ModelCall, H extends object>(
   rows: readonly R[],
   headOf: (row: R) => H
@@ -658,7 +648,6 @@ export const foldResponses = <R extends ModelCall, H extends object>(
 
   return [...groups.values()].map(({ tally, ...group }) => ({
     ...group,
-    /** The tool totals that every counted row reports. */
     tools: {
       ...(tally.allToolCalls && { toolCalls: tally.toolCalls }),
       ...(tally.allToolTurns && { toolTurns: tally.toolTurns }),
@@ -666,7 +655,6 @@ export const foldResponses = <R extends ModelCall, H extends object>(
   }));
 };
 
-/** A label for each of the first `room` agents of the rows, in row order. */
 export const labelActors = <R extends ModelCall>(
   rows: readonly R[],
   room: number,

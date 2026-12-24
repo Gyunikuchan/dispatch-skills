@@ -16,7 +16,7 @@ import type { CliDeps } from "./toolkit/handler.ts";
 import { nodeDeps } from "./toolkit/node-deps.ts";
 import { printReply, ToolError, toolFailure } from "./toolkit/output.ts";
 
-// SECTION: help — prints call table from contracts or one toolkit.md section as raw text; reads no session, config or ledger.
+// SECTION: Help
 const printHelp = (heading: string, deps: CliDeps) => {
   const fail = ({ message, reason, exit }: ToolError) => {
     printReply(deps.stdout, {
