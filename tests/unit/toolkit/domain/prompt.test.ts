@@ -23,7 +23,7 @@ import {
 } from "../../../../skills/dispatch/scripts/toolkit/domain/severity.ts";
 import {
   confirmationPrompt,
-  designContextSection,
+  designContextOf,
   reviewPrompt,
 } from "../../../../skills/dispatch/scripts/toolkit/prompts.ts";
 import type { RejectionRequest } from "../../../../skills/dispatch/scripts/toolkit/review-state.ts";
@@ -1499,8 +1499,8 @@ const readDesign =
   (relativePath: string): string | null =>
     relativePath === name ? designSource() : null;
 
-test("design context lists the pinned increment's contract and is empty without a readable pinned increment", () => {
-  const section = designContextSection(
+test("design context lists the pinned increment's contract and warns when the pin has no readable increment", () => {
+  const { section } = designContextOf(
     PINNED_PLAN,
     readDesign("strategy.design.md"),
     undefined
@@ -1516,7 +1516,7 @@ test("design context lists the pinned increment's contract and is empty without 
   // Contract fields clip at 2,400 bytes; the other rows clip at 600.
   const row = (field: string, value: string) =>
     defined(
-      designContextSection(
+      designContextOf(
         PINNED_PLAN,
         (relativePath) =>
           relativePath === "strategy.design.md"
@@ -1536,7 +1536,7 @@ test("design context lists the pinned increment's contract and is empty without 
             : null,
         undefined
       )
-        .split("\n")
+        .section.split("\n")
         .find((line) => line.startsWith(`- ${field}: `))
     );
 
@@ -1557,7 +1557,7 @@ test("design context lists the pinned increment's contract and is empty without 
   );
 
   // Several visible bullets join into one Behaviour row.
-  const several = designContextSection(
+  const { section: several } = designContextOf(
     PINNED_PLAN,
     (relativePath) =>
       relativePath === "strategy.design.md"
@@ -1575,7 +1575,7 @@ test("design context lists the pinned increment's contract and is empty without 
   );
 
   // The ledger-bound design wins over the path the plan pins.
-  const bound = designContextSection(
+  const { section: bound } = designContextOf(
     PINNED_PLAN,
     readDesign("bound.design.md"),
     "bound.design.md"
@@ -1594,14 +1594,27 @@ test("design context lists the pinned increment's contract and is empty without 
       ),
       readDesign("strategy.design.md"),
     ],
-    ["an unreadable design", PINNED_PLAN, readDesign("other.design.md")],
+  ] as const) {
+    assert.deepEqual(
+      designContextOf(source, reader, undefined),
+      { section: "" },
+      label
+    );
+  }
+
+  for (const [plan, design, id, problem] of [
+    [PINNED_PLAN, "other.design.md", "I01", "cannot be read"],
     [
-      "an increment the design lacks",
       PINNED_PLAN.replace("I01", "I02"),
-      readDesign("strategy.design.md"),
+      "strategy.design.md",
+      "I02",
+      "has no increment I02",
     ],
   ] as const) {
-    assert.equal(designContextSection(source, reader, undefined), "", label);
+    assert.deepEqual(designContextOf(plan, readDesign(design), undefined), {
+      section: "",
+      warning: `pinned design strategy.design.md ${problem}; the reviewers get no design context for ${id}`,
+    });
   }
 });
 

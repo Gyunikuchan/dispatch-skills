@@ -1502,7 +1502,11 @@ test("code review without a bound plan names no literal undefined plan path", as
   }
 });
 
-const designContextOf = async (pinned: boolean, bindDesign: boolean) => {
+const designRound = async (
+  pinned: boolean,
+  bindDesign: boolean,
+  prepare?: (root: string) => void
+) => {
   const f = await fixture();
 
   try {
@@ -1534,30 +1538,46 @@ const designContextOf = async (pinned: boolean, bindDesign: boolean) => {
       });
     };
 
+    prepare?.(f.root);
     const result = await f.call("code", "T1");
     assert.equal(result.exit, 0, JSON.stringify(result.output));
 
-    return fs.readFileSync(defined(f.launches[0]).request.promptPath, "utf-8");
+    return {
+      summary: result.output.summary,
+      prompt: fs.readFileSync(
+        defined(f.launches[0]).request.promptPath,
+        "utf-8"
+      ),
+    };
   } finally {
     f.cleanup();
   }
 };
 
 test("review prompts attach the pinned design increment and omit it when the plan pins none", async () => {
-  const bound = await designContextOf(true, true);
+  const { prompt: bound } = await designRound(true, true);
   assert.match(bound, /### Approved technical-design context/u);
   assert.match(bound, /Increment I01 of `strategy\.design\.md`/u);
   assert.match(bound, /- Behaviour: I01 behaviour is implemented\./u);
 
   // The plan's own pin locates the design when the ledger binds none.
+  const unbound = await designRound(true, false);
+  assert.match(unbound.prompt, /Approved technical-design context/u);
+
+  const unpinned = await designRound(false, true);
+  assert.doesNotMatch(unpinned.prompt, /Approved technical-design context/u);
+});
+
+test("a code review whose pinned design is gone still runs and warns that its reviewers lack the design", async () => {
+  const { summary, prompt } = await designRound(true, false, (root) => {
+    fs.rmSync(path.join(root, "strategy.design.md"));
+  });
+
   assert.match(
-    await designContextOf(true, false),
-    /Approved technical-design context/u
+    summary,
+    /^warning: pinned design strategy\.design\.md cannot be read; the reviewers get no design context for I01; /u
   );
-  assert.doesNotMatch(
-    await designContextOf(false, true),
-    /Approved technical-design context/u
-  );
+  assert.doesNotMatch(prompt, /Approved technical-design context/u);
 });
 
 // SECTION: Omission of contrived low-impact findings

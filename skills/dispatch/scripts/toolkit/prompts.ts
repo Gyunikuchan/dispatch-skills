@@ -37,33 +37,43 @@ const DESIGN_CONTEXT_FIELDS = [
   ["Rollback boundary", 2400],
 ] as const;
 
-/** The design increment a plan pins, as a prompt section; empty when the plan pins no increment of a readable design. */
-export const designContextSection = (
+interface DesignContext {
+  section: string;
+  /** Why the reviewers lack the increment that the plan pins. */
+  warning?: string;
+}
+
+/** The design increment a plan pins, as a prompt section; empty when the plan pins none. */
+export const designContextOf = (
   planSource: string | null,
   read: (relativePath: string) => string | null,
   boundDesign: string | undefined
-) => {
+): DesignContext => {
   const pin =
     planSource === null
       ? null
       : parentPin(parseHeader(structuralLines(planSource)));
 
   if (pin?.kind !== "design") {
-    return "";
+    return { section: "" };
   }
 
   const designPath = boundDesign ?? pin.path;
   const source = read(designPath);
 
-  const increment =
+  const resolved =
     source === null
-      ? undefined
-      : resolveIncrement(source, pin.increment).increment;
+      ? { problem: "cannot be read" }
+      : resolveIncrement(source, pin.increment);
 
-  if (increment === undefined) {
-    return "";
+  if (!("increment" in resolved)) {
+    return {
+      section: "",
+      warning: `pinned design ${designPath} ${resolved.problem}; the reviewers get no design context for ${pin.increment}`,
+    };
   }
 
+  const { increment } = resolved;
   const behaviour = increment.behaviour.join(" ");
 
   const rows = [
@@ -75,9 +85,11 @@ export const designContextSection = (
     }),
   ];
 
-  return rows.length
-    ? `\n\n### Approved technical-design context\nIncrement ${pin.increment} of \`${designPath}\`; its behaviour and acceptance bind this review like the spec.\n${rows.join("\n")}\n`
-    : "";
+  return {
+    section: rows.length
+      ? `\n\n### Approved technical-design context\nIncrement ${pin.increment} of \`${designPath}\`; its behaviour and acceptance bind this review like the spec.\n${rows.join("\n")}\n`
+      : "",
+  };
 };
 
 // SECTION: MUST rejection confirmation, shared by the full and compact prompts

@@ -29,7 +29,7 @@ import { integratedTasks } from "./integration-state.ts";
 import { loadPlan } from "./plan-view.ts";
 import {
   confirmationPrompt,
-  designContextSection,
+  designContextOf,
   REPORT_REQUEST,
   reviewPrompt,
 } from "./prompts.ts";
@@ -100,6 +100,29 @@ const reviewerArtifactFor = (
 
 // SECTION: Fan-out
 
+/** A plan or code review attaches the design increment its plan pins; a design review judges the design itself. */
+const pinnedDesign = (
+  { ctx, kind, cache }: ReviewRoundEnv,
+  current: Capture
+) => {
+  if (kind === "design") {
+    return { section: "" };
+  }
+
+  const bound = binding(cache.fold());
+  const read = repositoryReader(ctx.manifest.repositoryRoot);
+
+  let planSource: string | null = null;
+
+  if (kind === "plan") {
+    planSource = current.source ?? null;
+  } else if (bound?.plan !== undefined) {
+    planSource = read(bound.plan);
+  }
+
+  return designContextOf(planSource, read, bound?.design);
+};
+
 // oxlint-disable-next-line eslint/complexity -- fan-out branches per prompt kind, reply validation, target move and native pending.
 const fanOutRound = async (
   view: RoundView,
@@ -109,6 +132,7 @@ const fanOutRound = async (
     reviewerArtifact,
     fanoutDir,
     notice,
+    designContext,
     observeRecovery,
   }: {
     round: Round;
@@ -116,6 +140,7 @@ const fanOutRound = async (
     reviewerArtifact: string;
     fanoutDir: string;
     notice: RoundNotice;
+    designContext: string;
     observeRecovery: ((replies: readonly SlotOutcome[]) => void) | undefined;
   }
 ) => {
@@ -126,7 +151,7 @@ const fanOutRound = async (
 
   const { n, settled } = view;
 
-  const bound = binding(cache.fold());
+  const boundPlan = binding(cache.fold())?.plan;
   const targets = round.roster.filter((entry) => !entry.reserve);
   const confirmationRound = round.mode === "confirmation";
 
@@ -138,24 +163,6 @@ const fanOutRound = async (
     review,
     round.startSeq
   );
-
-  // A plan or code review attaches the design increment its plan pins; other rounds and unbound plans omit it.
-  const read = repositoryReader(manifest.repositoryRoot);
-
-  const boundPlan = bound?.plan;
-
-  let planSource: string | null = null;
-
-  if (kind === "plan") {
-    planSource = current.source ?? null;
-  } else if (boundPlan !== undefined) {
-    planSource = read(boundPlan);
-  }
-
-  const designContext =
-    kind === "design"
-      ? ""
-      : designContextSection(planSource, read, bound?.design);
 
   const packet = readTextIfPresent(reviewPacketFile(fanoutDir)) ?? "";
 
@@ -364,8 +371,14 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
   const plan = await chooseRound(view, saved, current);
   const { round } = plan;
 
+  const design = pinnedDesign(env, current);
+
   const notice = roundNotice(
-    [...targetWarnings, ...plan.warnings],
+    [
+      ...targetWarnings,
+      ...plan.warnings,
+      ...(design.warning === undefined ? [] : [design.warning]),
+    ],
     plan.lintWarnings
   );
 
@@ -401,6 +414,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
       reviewerArtifact,
       fanoutDir,
       notice,
+      designContext: design.section,
       observeRecovery,
     });
 
