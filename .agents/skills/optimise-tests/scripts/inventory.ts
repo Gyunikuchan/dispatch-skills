@@ -113,7 +113,6 @@ const clusterPrefixOf = (name: string) => {
   return words.length === 2 ? words.join(" ") : "";
 };
 
-/** Groups duplicate titles, shared imports, merge clusters, overruns, dense files and slowest tests. */
 export const findCandidates = (files: readonly FileEntry[]) => {
   const titles = new Map<string, { path: string; line: number }[]>();
 
@@ -223,7 +222,6 @@ export const findCandidates = (files: readonly FileEntry[]) => {
 const IMPORT_RE =
   /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"](?<specifier>[^'"]+)['"]/gu;
 
-/** Extracts production modules a test imports: relative specifiers resolving outside `tests/`. */
 const productionImports = (file: string, text: string) => {
   const found = new Set<string>();
 
@@ -275,7 +273,6 @@ export type RunEvent =
       data?: EventData | undefined;
     };
 
-/** Reads the events of every suite run. */
 export const readRun = async (
   events: AsyncIterable<RunEvent>
 ): Promise<MeasuredRun> => {
@@ -378,7 +375,6 @@ const failureKey = (failure: Failure) => `${failure.file}\u0000${failure.name}`;
 const formatFailure = (failure: Failure) =>
   `- ${failure.file ? `${failure.file}:${failure.line}` : "(run)"} ${failure.name}`;
 
-/** Formats measured before/after inventory totals, file changes, failures, and informational coverage changes. */
 export const formatDelta = (before: Inventory, after: Inventory) => {
   const lines = [
     "| Scope | Files | Tests | Duration (ms) |",

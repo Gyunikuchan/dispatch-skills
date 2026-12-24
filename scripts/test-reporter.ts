@@ -210,7 +210,6 @@ const reportPerformance = function* reportPerformance(
     );
   }
 
-  // NOTE: e2e budgets only warn; the file list names the critical path to split.
   if (e2eOverBudget.length) {
     yield `⚠ e2e file(s) over the ${formatDuration(E2E_FILE_BUDGET_MS)} budget: ${e2eOverBudget.map((file) => rel(file, root)).join(", ")}; split by describe block or move logic tests to the unit tier\n`;
   }
@@ -272,7 +271,6 @@ const quietReporter = async function* quietReporter(
 
   yield* reportPerformance(state, root, failedRun);
 
-  // NOTE: the per-file budget is a hint. It fails only with a test failure; a passing run warns.
   if (failedRun) {
     exit(1);
   }

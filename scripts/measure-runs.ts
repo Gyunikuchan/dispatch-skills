@@ -506,7 +506,6 @@ interface CaptureScan {
   untimed: number;
 }
 
-/** Reads each capture for its end (its start while opened), cleanup phase and timing; counts what carries no usable time. `untimed` also counts malformed captures and storage-failure markers, whose durations are unknown. */
 const scanCaptures = (folder: string) => {
   const scan: CaptureScan = {
     times: [],
@@ -650,7 +649,6 @@ interface EndEvidence {
   excludedOpened: number;
 }
 
-/** Latest timestamp across ledger records, captures and terminal results; after a successful report only cleanup work counts. */
 const endEvidenceOf = (
   fold: ReturnType<typeof foldLedger>,
   captures: CaptureScan,
@@ -702,7 +700,6 @@ const endEvidenceOf = (
 const counted = (count: number, text: string) =>
   count > 0 ? [`${text}: ${count}`] : [];
 
-/** Whole-run span from session creation to the latest timestamped ledger, capture or terminal-result activity, plus the limits that qualify it. */
 const wallClockOf = (
   createdAt: string,
   fold: ReturnType<typeof foldLedger>,
@@ -845,7 +842,6 @@ const parseLine = (line: string) => {
   }
 };
 
-/** Counts lines with a `toolDenialKind` field in the host transcript and its subagent transcripts. */
 const denialsOf = (
   host: string,
   hostId: string,
@@ -1058,8 +1054,6 @@ const measureSide = (
     run.reviews.map((review) => roundKey(review.phase ?? "", review.round))
   );
 
-  // Rounds without a readable result stay out of the totals and are named once: unfinished or corrupt-findings rows first,
-  // then round folders whose round.json never reached roundWorkload.
   const named = new Set<string>();
 
   const excluded = (review: string, round: number) => {
@@ -1358,7 +1352,6 @@ const pairedComparisonLimits = (sides: readonly SideResult[]) => {
   return limits;
 };
 
-/** Measures every side of every pair; a legacy-session side is skipped into `skipped`, and any other invalid folder or manifest throws naming the side. */
 export const measureRuns = (input: PairsFile, options: MeasureOptions) => {
   const pricer = loadPricer(options.pricing);
   const skipped: SkippedSide[] = [];
@@ -1436,7 +1429,6 @@ const rateBasisText = ({ cost: { rateBasis } }: SideResult) => {
   return `UTC day ${labels(rateBasis.effectiveDays, "base-rate fallback")} · effective period ${labels(rateBasis.periods, "base rate")} · ${origins || "origin unavailable"} · ${matches || "match unavailable"}`;
 };
 
-/** Markdown view of the comparison: one metric table per pair, per-round rows, then confounds and pricing. */
 export const renderComparison = (comparison: Comparison) => {
   const lines = [
     "# Matched measurement comparison",
@@ -1681,7 +1673,6 @@ const pushAttemptSpans = (lines: string[], sides: SideResult[]) => {
 
 // SECTION: Output guard
 
-/** Realpath of the nearest existing ancestor, with the folders that do not exist yet re-attached. */
 const canonicalPath = (target: string) => {
   const missing: string[] = [];
   let existing = target;

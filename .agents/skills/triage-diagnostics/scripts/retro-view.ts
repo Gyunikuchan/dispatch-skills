@@ -81,7 +81,7 @@ const GROUNDING_RE =
 const rawText = (value: unknown) =>
   (typeof value === "string" && oneLine(value)) || DASH;
 
-/** The stored start plus the stored span of a report of any schema version; `null` unless both are stored. */
+/** Reads a report of any schema version. */
 const storedEnd = (ports: Ports, file: string) => {
   try {
     const report: unknown = JSON.parse(ports.readText(file) ?? "null");
@@ -120,7 +120,6 @@ const parseRetro = (
     : { folder, skipped: "malformed: not an array" };
 };
 
-/** The notes of one session in file order, each with the component that groups it. */
 const notesOf = (
   ports: Ports,
   session: string,
@@ -188,7 +187,6 @@ const roundOf = (
   };
 };
 
-/** Reads `retro.json` of the sessions: grounding notes become rounds by phase, every other note joins its component group. */
 export const loadRetro = (
   ports: Ports,
   dir: string,

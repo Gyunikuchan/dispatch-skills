@@ -34,7 +34,6 @@ interface SessionDir {
   path: string;
 }
 
-/** The one session folder `session`, or every session folder under `dir` by name. */
 export const sessionDirs = (
   ports: Ports,
   dir: string,
@@ -52,7 +51,6 @@ export const sessionDirs = (
   return [{ folder: path.posix.basename(location), path: location }];
 };
 
-/** Parses one file of a session; a file that is absent or unreadable makes the session skipped. */
 export const readSessionFile = <T>(
   ports: Ports,
   session: SessionDir,
@@ -91,7 +89,6 @@ export const parseSpanMs = (summary: unknown) => {
   return null;
 };
 
-/** The `provenance.startedAt` text value as epoch milliseconds; `null` unless its state is `value`. A `value` state that is not a valid date is malformed. */
 export const parseStartMs = (provenance: unknown) => {
   const started = isRecord(provenance) ? provenance["startedAt"] : null;
 
@@ -128,7 +125,6 @@ export type ChangedState =
 
 export type ChangedSince = (component: string, runEnd: Date) => ChangedState;
 
-/** Asks Git for the newest commit to the component after the run end; any Git failure or unsafe component gives `n/a`. */
 export const gitChangedSince =
   (ports: Ports): ChangedSince =>
   (component, end) => {
@@ -163,7 +159,6 @@ export const gitChangedSince =
 
 // SECTION: Markdown
 
-/** Report text on one line. */
 export const oneLine = (text: string) => text.replaceAll(/\s+/gu, " ").trim();
 
 export const cell = (text: string) => text.replaceAll("|", String.raw`\|`);

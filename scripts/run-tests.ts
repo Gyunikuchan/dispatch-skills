@@ -30,7 +30,7 @@ const DEFAULT_CONCURRENCY = Math.max(
 /** E2E workers: half the cores, floored at 4; measured on 16 cores, 8 workers cut wall time 26% while spawn contention grew summed test time 42%, so more workers buy little. */
 const E2E_CONCURRENCY = Math.max(4, Math.floor(availableParallelism() / 2));
 
-/** Persistent compile cache for non-e2e runs so test workers skip recompiling unchanged modules; a caller-set NODE_COMPILE_CACHE wins. */
+/** Persistent, so test workers skip recompiling unchanged modules. */
 const COMPILE_CACHE_DIR = path.join(
   "node_modules",
   ".cache",
@@ -67,13 +67,11 @@ const suiteFiles = (patterns: readonly string[]) =>
     .toSorted((a, b) => b.size - a.size)
     .map(({ file }) => file);
 
-/** The files of both suites, or those inside the given folders and files. */
 export const testFiles = (paths: readonly string[] = ["."]) =>
   Object.values(SUITES)
     .flatMap(({ patterns }) => suiteFiles(patterns))
     .filter((file) => paths.some((entry) => within(path.resolve(entry), file)));
 
-/** Sets the environment that the test processes inherit: the direct `git.exe` first in `PATH` for e2e, else the compile cache. */
 const prepareEnv = (e2e: boolean, coverage = false) => {
   // NOTE: e2e processes load modules from per-run temp copies, so caching them only grows the cache; V8 coverage is less precise in functions that come from the cache.
   if (!e2e) {
@@ -92,7 +90,7 @@ const prepareEnv = (e2e: boolean, coverage = false) => {
   }
 };
 
-/** Runs files of one suite in-process through `run()`, which keeps the file order that `node --test` would sort. */
+/** In-process, because `run()` keeps the file order that `node --test` would sort. */
 const startSuite = async (
   mode: keyof typeof SUITES,
   files: string[],

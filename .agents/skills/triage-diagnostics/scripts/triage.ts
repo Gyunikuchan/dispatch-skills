@@ -153,7 +153,6 @@ const folderStart = (folder: string) => {
   );
 };
 
-/** The stored run start (else the folder timestamp) plus the stored span; `null` when neither start exists. */
 const runEnd = (
   folder: string,
   spanMs: number | null,
@@ -225,13 +224,11 @@ const parseSession = (folder: string, text: string): Session => {
   }
 };
 
-/** Reads `<dir>/<session>/diagnostics.json` for every session folder; a folder that cannot yield findings becomes a skipped entry. */
 export const loadSessions = (ports: Ports, dir: string): Session[] =>
   sessionDirs(ports, dir).map((target) =>
     readSessionFile(ports, target, REPORT_FILE, parseSession)
   );
 
-/** Reads the stored reports of one session folder (`session`) or of every session under `dir`. */
 const loadReports = (
   ports: Ports,
   dir: string,
@@ -241,11 +238,9 @@ const loadReports = (
     readSessionFile(ports, target, REPORT_FILE, parseReport)
   );
 
-/** The section of one stored report, or `null` when that report lacks it. */
 const sectionOf = (report: JsonObject, key: string): JsonValue =>
   SECTION_MAP.get(key)?.(report) ?? report[key] ?? null;
 
-/** Rejects a section key that no map entry or loaded report names; returns the error text. */
 const unknownSection = (key: string, entries: ReportEntry[]) => {
   const topLevel = new Set(
     entries.flatMap((entry) =>
@@ -260,7 +255,6 @@ const unknownSection = (key: string, entries: ReportEntry[]) => {
   return `Unknown section "${key}"; section keys: ${[...SECTION_MAP.keys()].join(", ")}; top-level keys: ${[...topLevel].toSorted().join(", ")}\n`;
 };
 
-/** Prints one section per session: a heading, then the section as JSON; a skipped session prints one skip line. */
 const renderSections = (entries: ReportEntry[], key: string) =>
   entries
     .map((entry) =>
@@ -273,7 +267,6 @@ const renderSections = (entries: ReportEntry[], key: string) =>
 const failedChecks = ({ reconcile = [] }: StoredReport) =>
   reconcile.filter(({ passed }) => passed === false);
 
-/** Lists each session's failed reconciliation checks; a session with none prints nothing, a skipped one prints its skip line. */
 const renderReconcile = (entries: ReportEntry[]) => {
   const lines = entries.flatMap((entry) => {
     if ("skipped" in entry) {
@@ -364,7 +357,6 @@ const parseRunRow = (
   }
 };
 
-/** One row per readable session, newest first; a session without a start sorts last. */
 const runsOf = (entries: ReportEntry[]) => {
   const parsed = entries.map((entry) =>
     "skipped" in entry ? entry : parseRunRow(entry.folder, entry.report)
@@ -422,7 +414,6 @@ const originalHolders = (sessions: Session[]) => {
   return holders;
 };
 
-/** Groups findings by code plus component and ranks the groups by run count, then finding count; a copy whose original sits in another read session is left out. */
 export const aggregate = (
   sessions: Session[],
   changedSince: ChangedSince
@@ -517,7 +508,6 @@ const elapsedCell = (elapsed: RunRow["elapsed"]) =>
     ? DASH
     : `${elapsed.lowerBound ? "≥" : ""}${formatDuration(elapsed.ms)}`;
 
-/** The columns of the `--view runs` table: each header with its cell. */
 const RUN_COLUMNS: readonly (readonly [
   header: string,
   cellOf: (run: RunRow) => string | number,
@@ -660,7 +650,6 @@ const defaultPorts: Ports = {
   },
 };
 
-/** Prints `--section` or `--view` over the stored reports; returns the exit code. */
 const printSlice = (
   ports: Ports,
   values: {
@@ -727,7 +716,6 @@ const printSlice = (
 const USAGE =
   "Usage: node triage.ts [--dir <sessions>] [--json] | --section <key> [--session <dir>] | --view reconcile [--session <dir>] | --view runs [--session <dir>] [--json] | --view retro [--session <dir>] [--json]";
 
-/** Prints the triage of every session diagnostics report under `--dir` as Markdown, or as JSON with `--json`; `--section` and `--view` print slices of the stored reports instead, and `--view retro` prints the stored retro notes. */
 export const main = (argv: string[], ports: Ports = defaultPorts) => {
   let values: {
     dir?: string;

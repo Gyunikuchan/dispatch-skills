@@ -12,7 +12,6 @@ export type Read = (file: string) => string;
 
 export const TOOLKIT = "references/toolkit.md";
 
-/** The file part of a `<file>#<anchor>` target. */
 export const fileOf = (target: string) => target.split("#")[0] ?? "";
 
 /** The text that a target names, a whole file or one section; null when the file or the heading is absent. */
@@ -39,7 +38,6 @@ export const targetText = (read: Read, target: string) => {
 
 const LINK = /\]\(\s*(?<target>[^)\s<]+)/gu;
 
-/** A link of `source` as a target from the root; null for an external link. */
 const resolveLink = (source: string, target: string) => {
   if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/iu.test(target)) {
     return null;
@@ -50,7 +48,7 @@ const resolveLink = (source: string, target: string) => {
     : path.posix.join(path.posix.dirname(source), target);
 };
 
-/** Every relative link of a text in `source`, resolved to a target from the root; a `<...>` destination is a placeholder. */
+/** The link targets from the root; a `<...>` destination is a placeholder. */
 export const linkTargets = (source: string, text: string) =>
   [...text.matchAll(LINK)].flatMap(
     ([, target = ""]) => resolveLink(source, target) ?? []
@@ -73,7 +71,6 @@ const helpHeadings = (text: string) =>
     ([, heading = ""]) => heading
   );
 
-/** The toolkit section that `help <heading>` prints, or null when it prints none. */
 const helpTarget = (read: Read, heading: string) => {
   const found = helpSection(read(TOOLKIT), heading);
 
@@ -159,7 +156,6 @@ export const requiredLinks = (
 
 // SECTION: Validation
 
-/** An error per relative link of `source` that leaves the root or names no file or heading. */
 export const linkErrors = (source: string, read: Read) =>
   [...new Set(linkTargets(source, read(source)))].flatMap((target) =>
     target.startsWith("../") || targetText(read, target) === null
@@ -167,7 +163,6 @@ export const linkErrors = (source: string, read: Read) =>
       : []
   );
 
-/** An error per link, `help` pointer and `## Step reads` cell of an agent guide that loads nothing. */
 export const pointerErrors = (source: string, read: Read) => [
   ...linkErrors(source, read),
   ...helpHeadings(read(source))

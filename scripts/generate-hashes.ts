@@ -9,7 +9,6 @@ import {
 } from "../skills/dispatch/scripts/lib/integrity.ts";
 import { isEntry } from "../skills/dispatch/scripts/lib/node-fs-ext.ts";
 
-/** `$version` from the repository package.json; omitted when it is absent. */
 const packageVersion = (root: string) => {
   try {
     const manifest: unknown = JSON.parse(

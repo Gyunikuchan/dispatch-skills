@@ -59,11 +59,9 @@ const fixedConfig = (diagnostics: boolean) =>
   });
 
 export interface BriefFixtureOptions {
-  /** Directory that holds the throwaway fixture; defaults to the OS temp directory. */
   fixtureParent?: string;
   /** Skill tree that the fixture copies; its config files never reach a render. */
   skillRoot: string;
-  /** Diagnostics setting of the fixed config. */
   diagnostics: boolean;
   /** Git port of the renderers; defaults to fixed answers, so rendering spawns nothing. */
   run?: GitDeps["run"];
@@ -71,7 +69,6 @@ export interface BriefFixtureOptions {
 
 export interface BriefRender {
   name: string;
-  /** Checkout the brief names; its placeholder is `<worktree>`. */
   worktree: string;
   render: () => Promise<string> | string;
 }
@@ -154,7 +151,6 @@ const writeJson = (file: string, value: unknown) => {
   fs.writeFileSync(file, `${JSON.stringify(value)}\n`);
 };
 
-/** `--json` values of a toolkit action. */
 export const toolkitValues = (value: unknown) => [
   "--json",
   JSON.stringify(value),
@@ -170,7 +166,6 @@ interface PathRoot {
 // Ends a path run inside prose: whitespace, quotes, the backtick and list punctuation.
 const PATH_END = String.raw`\s"'<>|*?()\[\]{},;` + String.fromCodePoint(96);
 
-/** CRLF becomes LF; each root becomes its placeholder and the separators of the path run after it become `/`. Other backslashes stay. */
 export const portableText = (text: string, roots: readonly PathRoot[]) => {
   let normalized = text.replaceAll("\r\n", "\n");
 
@@ -264,7 +259,6 @@ const writeSession = (
   });
 };
 
-/** Writes the artifacts, manifest, one completed plan-review round and the ledger that opens the writer gate. */
 const seedSession = (layout: Layout, kit: Toolkit) => {
   const { repo, session, specPath, planPath, designPath } = layout;
 
@@ -330,7 +324,6 @@ const seedSession = (layout: Layout, kit: Toolkit) => {
   );
 };
 
-/** Writes the design session of the child orchestrator brief: the increment design, a completed increment's walkthrough and the increment folders. */
 const seedDesignSession = (layout: Layout, kit: Toolkit) => {
   const { repo, designSession, incrementDesignPath } = layout;
   const { designFile, rows, walkthroughFile } = FIXTURE.orchestrator;
@@ -372,7 +365,6 @@ type BriefRunner = (
   session?: string
 ) => Promise<string>;
 
-/** Runs one toolkit action through `main` and reads the brief that the result names. */
 const briefRunner = (
   layout: Layout,
   kit: Toolkit,
@@ -427,7 +419,6 @@ export interface BriefFixture {
   brief: BriefRunner;
 }
 
-/** A review prompt of one kind from its fixed inputs. */
 export const reviewRender = (
   { layout, kit }: BriefFixture,
   kind: "code" | "plan" | "design",
@@ -453,7 +444,6 @@ export const reviewRender = (
     }),
 });
 
-/** The renders both consumers share, each through its production entry point. */
 export const briefRenders = (fixture: BriefFixture): BriefRender[] => {
   const { layout, kit, brief } = fixture;
   const { skillRoot, integration } = layout;
@@ -547,7 +537,6 @@ export const briefRenders = (fixture: BriefFixture): BriefRender[] => {
   ];
 };
 
-/** Renders in order, since renders share one ledger and briefs folder; each text keeps its raw and portable form. */
 export const renderAll = async (
   { layout }: BriefFixture,
   renders: readonly BriefRender[]
@@ -582,7 +571,6 @@ export const renderAll = async (
   return rendered;
 };
 
-/** Seeds a throwaway fixture, runs `body` on it and removes it, even when `body` fails. */
 export const withBriefFixture = async <T>(
   options: BriefFixtureOptions,
   body: (fixture: BriefFixture) => Promise<T>

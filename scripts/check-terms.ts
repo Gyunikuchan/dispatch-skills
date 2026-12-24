@@ -218,7 +218,6 @@ export const checkTerms = (root: string) => {
   return errors;
 };
 
-/** Validates every `Meaning` cell in `glossary.md` using the Layer 1 + Layer 2 prose scanner. */
 export const checkGlossaryMeanings = (root: string) => {
   const loaded = loadGlossary(root);
 

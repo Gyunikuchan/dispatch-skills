@@ -67,7 +67,6 @@ const contractRegions = () => {
   return regions;
 };
 
-/** Validates governed delimiters and replaces only the content between each pair. */
 export const renderContractRegions = (markdown: string) => {
   const regions = contractRegions();
 
@@ -215,7 +214,6 @@ const resolvePlacement = (
   return { bodyStart, current, expected, correct };
 };
 
-/** Each toolkit action's handler module, found by export identity so the map follows `ACTION_CONTRACTS` and its imports. */
 const toolModules = async (toolkitDir: string) => {
   const modules = await Promise.all(
     fs
@@ -252,7 +250,6 @@ const toolModules = async (toolkitDir: string) => {
   return { map, errors };
 };
 
-/** Regenerates the marked lines of one script; check mode reports drift instead of writing. */
 const refreshRegion = (
   skillDir: string,
   relative: string,
@@ -293,7 +290,6 @@ const refreshRegion = (
   return [];
 };
 
-/** Regenerates the H8 tool-module map. */
 const refreshToolModules = async (skillDir: string, check: boolean) => {
   const { map, errors } = await toolModules(
     path.join(skillDir, "scripts/toolkit")
@@ -313,7 +309,6 @@ const refreshToolModules = async (skillDir: string, check: boolean) => {
       );
 };
 
-/** One line per shipped file, or per directory and extension with several, which `files` expands. */
 const componentLines = (shipped: readonly string[]) => {
   const groups = Map.groupBy(shipped, (file) =>
     path.posix.dirname(file) === "."
@@ -335,7 +330,6 @@ const componentLines = (shipped: readonly string[]) => {
   });
 };
 
-/** Regenerates the list of shipped files that a finding can name. */
 const refreshComponents = (skillDir: string, check: boolean) =>
   refreshRegion(
     skillDir,
@@ -345,7 +339,6 @@ const refreshComponents = (skillDir: string, check: boolean) =>
     check
   );
 
-/** The agent-read copy of the quality bar: no HTML comment, and each relative link rebased to the copy's directory. */
 export const qualityBarCopy = (source: string) => {
   const kept: string[] = [];
   const lines = source.split(/\r?\n/u);
@@ -371,7 +364,6 @@ export const qualityBarCopy = (source: string) => {
   );
 };
 
-/** Writes the copy in generation mode; check mode reports it when it differs from the source or is missing. */
 const syncQualityBarCopy = (skillDir: string, check: boolean) => {
   const file = path.join(skillDir, QUALITY_BAR_COPY);
 
@@ -398,7 +390,6 @@ const syncQualityBarCopy = (skillDir: string, check: boolean) => {
   return [];
 };
 
-/** Checks the checkout, writing only an updated contract or copy in generation mode. */
 export const maintain = (skillDir: string, check: boolean) => {
   const read = (relative: string) =>
     fs.readFileSync(path.join(skillDir, relative), "utf-8");

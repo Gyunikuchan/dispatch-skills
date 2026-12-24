@@ -55,7 +55,6 @@ export const isNumber = (value: unknown): value is number =>
 
 export const record = (value: unknown) => (isData(value) ? value : {});
 
-/** The result that an event reports, or null for any other event. */
 export const testResultOf = ({
   type,
   data = {},
@@ -87,7 +86,6 @@ export const testResultOf = ({
   };
 };
 
-/** The duration of each test file. */
 export const fileDurations = (results: readonly TestResult[]) => {
   const durations = new Map<string, number>();
 
