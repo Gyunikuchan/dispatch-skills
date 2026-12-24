@@ -405,18 +405,11 @@ const owedCodeBlock = (
 
 // SECTION: focus
 
-/** `med` or `high` from the plan's `Risk` field; any other value reads as `low`. */
-export const riskOf = (plan: ParsedPlan) => {
-  const token = plan.box["Risk"]?.trim().split(/\s+/u, 1)[0];
-
-  return token === "med" || token === "high" ? token : "low";
-};
-
 /** The `focus-required` refusal for a med- or high-risk plan whose latest `focus` record holds fewer than three bullets. */
 export const focusRefusal = (fold: Fold, plan: ParsedPlan) => {
   const bullets = latest(fold, "focus")?.data.bullets ?? [];
 
-  return riskOf(plan) !== "low" && bullets.length < 3
+  return plan.risk.level !== "low" && bullets.length < 3
     ? new ToolError(
         "focus-required",
         "At least three review focus bullets are required for med- or high-risk plans"

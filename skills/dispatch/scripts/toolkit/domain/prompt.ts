@@ -4,8 +4,10 @@ import { escapeRegExp } from "../../lib/escape-regexp.ts";
 import { defined } from "./defined.ts";
 import { FINDING_ID_SOURCE } from "./ids.ts";
 import {
+  authoredText,
   closesFence,
   openingFence,
+  splitSections,
   structuralLines,
 } from "./markdown-structure.ts";
 
@@ -217,41 +219,22 @@ export const extractTemplate = (
 
 /** Leading `<Name>` bullets and `## NAME` sections of a kind block; fences never open a section. */
 const parseKindBlock = (markdown: string) => {
-  const variables: string[] = [];
-  const raw = new Map<string, string[]>();
-  let current: string[] | null = null;
+  const blocks = splitSections(structuralLines(markdown), 2);
 
-  for (const { text, original } of structuralLines(markdown)) {
-    const heading = /^##\s+(?<cap1>\S.*?)\s*$/u.exec(text)?.[1];
-
-    if (heading !== undefined) {
-      if (raw.has(heading)) {
-        throw new Error(`Kind block declares section "${heading}" twice`);
-      }
-
-      current = [];
-      raw.set(heading, current);
-      continue;
-    }
-
-    if (current === null) {
-      const variable = VARIABLE_BULLET.exec(text)?.[1];
-
-      if (variable !== undefined) {
-        variables.push(variable);
-      }
-    } else {
-      current.push(original);
-    }
-  }
+  const variables = blocks.lead.flatMap(
+    ({ text }) => VARIABLE_BULLET.exec(text)?.[1] ?? []
+  );
 
   const sections = new Map<string, string>();
 
-  for (const [name, body] of raw) {
+  for (const { title, body } of blocks.sections) {
+    if (sections.has(title)) {
+      throw new Error(`Kind block declares section "${title}" twice`);
+    }
+
     sections.set(
-      name,
-      body
-        .join("\n")
+      title,
+      authoredText(body)
         .replace(/^(?:[ \t]*\n)+/u, "")
         .replace(/\s+$/u, "")
     );

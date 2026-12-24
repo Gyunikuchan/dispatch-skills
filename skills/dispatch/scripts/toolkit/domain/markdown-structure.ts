@@ -34,6 +34,10 @@ export const closesFence = (
 export const CODE_SPAN =
   /(?<!`)(?<cap1>`+)(?!`)(?<cap2>[\s\S]*?)(?<!`)\1(?!`)/gu;
 
+/** The text inside each code span. */
+export const codeSpans = (text: string) =>
+  [...text.matchAll(CODE_SPAN)].map((match) => match[2] ?? "");
+
 const CODE_OR_COMMENT = new RegExp(`${CODE_SPAN.source}|<!--`, "gu");
 
 // NOTE: `<!--` inside a closed inline code span is literal (CommonMark); unmatched backticks stay literal too.
@@ -255,46 +259,83 @@ export const foldDetails = (
   "</details>",
 ];
 
-/** Index ranges of each exact `heading` line up to the next `##` heading. */
-export const sectionRanges = (
+// SECTION: Outline
+
+/** A heading with the lines beneath it. */
+export interface Section {
+  level: number;
+  title: string;
+  heading: StructuralLine;
+  /** The lines up to the next listed heading of the same or a higher level. */
+  body: readonly StructuralLine[];
+}
+
+const HEADING = /^(?<marks>#{1,6})\s+(?<title>[^]*?)\s*$/u;
+
+/** The sections that the headings of the listed `levels` open, in document order; a heading of another level is body text. */
+export const outline = (
   lines: readonly StructuralLine[],
-  heading: string
-) =>
-  lines.flatMap((entry, index) => {
-    if (entry.text.trimEnd() !== heading) {
-      return [];
-    }
+  levels: readonly number[] = [1, 2, 3, 4, 5, 6]
+): Section[] => {
+  const headings = lines.flatMap((heading, index) => {
+    const { marks = "", title = "" } = HEADING.exec(heading.text)?.groups ?? {};
 
-    const next = lines.findIndex(
-      (later, laterIndex) => laterIndex > index && /^##\s+/u.test(later.text)
-    );
-
-    return [{ start: index, end: next === -1 ? lines.length : next }];
+    return levels.includes(marks.length)
+      ? [{ level: marks.length, title, heading, index }]
+      : [];
   });
 
-/** Index ranges of each exact `subHeading` line inside `parentHeading`, up to the next `##`/`###` heading or `</details>` line. */
-export const subsectionRanges = (
+  return headings.map(({ index, ...section }, at) => {
+    const end = headings
+      .slice(at + 1)
+      .find(({ level }) => level <= section.level)?.index;
+
+    return { ...section, body: lines.slice(index + 1, end) };
+  });
+};
+
+/** The lines above the first heading of `level`, and the sections of that level. */
+export const splitSections = (
+  lines: readonly StructuralLine[],
+  level: number
+) => {
+  const sections = outline(lines, [level]);
+  const [first] = sections;
+
+  return {
+    lead: first ? lines.slice(0, lines.indexOf(first.heading)) : lines,
+    sections,
+  };
+};
+
+const isNamed = (heading: string) => (section: Section) =>
+  section.heading.text.trimEnd() === heading;
+
+/** Each `##` section with exactly this `heading` line. */
+export const sectionsNamed = (
+  lines: readonly StructuralLine[],
+  heading: string
+) => outline(lines, [2]).filter(isNamed(heading));
+
+/** Each `###` section with exactly this `heading` line inside a `parentHeading` section; a `</details>` line also ends it. */
+export const subsectionsNamed = (
   lines: readonly StructuralLine[],
   parentHeading: string,
-  subHeading: string
+  heading: string
 ) =>
-  sectionRanges(lines, parentHeading).flatMap((parent) =>
-    lines.slice(parent.start, parent.end).flatMap((entry, offset) => {
-      const start = parent.start + offset;
+  sectionsNamed(lines, parentHeading).flatMap(({ body }) =>
+    outline(body, [3])
+      .filter(isNamed(heading))
+      .map((section) => {
+        const fold = section.body.findIndex(
+          ({ text }) => text.trim() === "</details>"
+        );
 
-      if (entry.text.trimEnd() !== subHeading) {
-        return [];
-      }
-
-      const next = lines.findIndex(
-        (later, index) =>
-          index > start &&
-          index < parent.end &&
-          (/^#{2,3}\s+/u.test(later.text) || later.text.trim() === "</details>")
-      );
-
-      return [{ start, end: next === -1 ? parent.end : next }];
-    })
+        return {
+          ...section,
+          body: section.body.slice(0, fold === -1 ? undefined : fold),
+        };
+      })
   );
 
 /** The lines outside each exact `heading` section. */
@@ -302,13 +343,22 @@ export const withoutSection = (
   lines: readonly StructuralLine[],
   heading: string
 ) => {
-  const ranges = sectionRanges(lines, heading);
-
-  return lines.filter(
-    (_line, index) =>
-      !ranges.some(({ start, end }) => index >= start && index < end)
+  const dropped = new Set(
+    sectionsNamed(lines, heading).flatMap((section) => [
+      section.heading,
+      ...section.body,
+    ])
   );
+
+  return lines.filter((line) => !dropped.has(line));
 };
+
+export const authoredText = (lines: readonly StructuralLine[]) =>
+  lines.map(({ original }) => original).join("\n");
+
+/** A section as authored, from its heading line. */
+export const sectionText = ({ heading, body }: Section) =>
+  authoredText([heading, ...body]).trimEnd();
 
 /** GitHub-style heading anchor: lowercase, punctuation dropped, each whitespace char a hyphen. */
 export const headingSlug = (heading: string) =>
@@ -318,100 +368,52 @@ export const headingSlug = (heading: string) =>
     .replaceAll(/[^\p{L}\p{N}\s_-]/gu, "")
     .replaceAll(/\s/gu, "-");
 
-const headingLevel = (text: string) =>
-  /^(?<hashes>#{1,6})\s/u.exec(text)?.groups?.["hashes"]?.length;
-
-/** The heading line whose slug is `anchor` through the line before the next heading of the same or a higher level, outside fences, quotes and comments; null when absent. */
+/** The text of the section whose heading slug is `anchor`; null when absent. */
 export const sectionOf = (text: string, anchor: string, level?: number) => {
-  const lines = structuralLines(text);
-
-  const start = lines.findIndex(
-    (line) =>
-      headingSlug(line.text.replace(/^#{1,6}\s/u, "")) === anchor &&
-      headingLevel(line.text) === (level ?? headingLevel(line.text) ?? -1)
+  const section = outline(structuralLines(text)).find(
+    (entry) =>
+      headingSlug(entry.title) === anchor &&
+      entry.level === (level ?? entry.level)
   );
 
-  const depth = headingLevel(lines[start]?.text ?? "") ?? 0;
-
-  const end = lines.findIndex(
-    (line, index) => index > start && (headingLevel(line.text) ?? 7) <= depth
-  );
-
-  return start === -1
-    ? null
-    : lines
-        .slice(start, end === -1 ? undefined : end)
-        .map(({ original }) => original)
-        .join("\n")
-        .trimEnd();
+  return section ? sectionText(section) : null;
 };
 
-/** The `##`/`###` line equal to `heading` (case-insensitive) through the next heading of the same or a higher level; null when absent. */
-export const helpSection = (lines: readonly string[], heading: string) => {
+/** The `##` or `###` section whose heading equals `heading` (case-insensitive); null when absent. */
+export const helpSection = (text: string, heading: string) => {
   const key = heading.toLowerCase();
 
-  const start = lines.findIndex(
-    (line) =>
-      key !== "" && [`## ${key}`, `### ${key}`].includes(line.toLowerCase())
+  const section = outline(structuralLines(text), [1, 2, 3]).find(
+    ({ level, title }) => level > 1 && key !== "" && title.toLowerCase() === key
   );
 
-  const first = lines[start];
-
-  if (first === undefined) {
-    return null;
-  }
-
-  const stop = first.startsWith("## ") ? /^#{1,2} /u : /^#{1,3} /u;
-
-  const end = lines.findIndex(
-    (line, index) => index > start && stop.test(line)
-  );
-
-  return {
-    heading: first.replace(/^#{2,3} /u, ""),
-    text: lines
-      .slice(start, end === -1 ? undefined : end)
-      .join("\n")
-      .trimEnd(),
-  };
+  return section
+    ? { heading: section.title, text: sectionText(section) }
+    : null;
 };
 
-/** The trimmed body under each line that `heading` matches, by its `title`; a repeated title keeps the last body. */
-const bodiesByTitle = (source: string, heading: RegExp) => {
-  const bodies = new Map<string, string>();
-  let open: { title: string; rows: string[] } | undefined;
-
-  const save = () => {
-    if (open !== undefined) {
-      bodies.set(open.title, open.rows.join("\n").trim());
-    }
-  };
-
-  for (const line of structuralLines(source)) {
-    const title = heading.exec(line.text)?.groups?.["title"];
-
-    if (title === undefined) {
-      open?.rows.push(line.original);
-    } else {
-      save();
-      open = { title, rows: [] };
-    }
-  }
-
-  save();
-
-  return bodies;
-};
-
-/** The body of each `##` section, by title. */
+/** The body of each `##` section, by title; a repeated title keeps the last body. */
 export const sectionBodies = (source: string) =>
-  bodiesByTitle(source, /^##\s+(?<title>.+?)\s*$/u);
+  new Map(
+    outline(structuralLines(source), [2]).map(({ title, body }) => [
+      title,
+      authoredText(body).trim(),
+    ])
+  );
+
+/** The body of each `##` and `###` section without its `###` sections, by title. */
+const ownBodies = (source: string) =>
+  new Map(
+    outline(structuralLines(source), [2, 3]).map(({ title, body }) => [
+      title,
+      authoredText(splitSections(body, 3).lead).trim(),
+    ])
+  );
 
 /** The `##` and `###` titles whose own body differs between two texts, or that only one of them has. */
 export const changedHeadings = (before: string, after: string) => {
-  const heading = /^#{2,3}\s+(?<title>.+?)\s*$/u;
-  const previous = bodiesByTitle(before, heading);
-  const current = bodiesByTitle(after, heading);
+  const previous = ownBodies(before);
+  const current = ownBodies(after);
 
   return [...new Set([...current.keys(), ...previous.keys()])].filter(
     (title) => previous.get(title) !== current.get(title)

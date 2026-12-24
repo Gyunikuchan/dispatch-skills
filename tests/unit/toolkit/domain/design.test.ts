@@ -315,9 +315,16 @@ const binding = {
   increment: "I01",
 };
 
+const designPin = {
+  kind: "design" as const,
+  path: binding.path,
+  increment: "I01",
+};
+
 const makePlan = (overrides: Partial<ParsedPlan>) => ({
   title: null,
-  box: {},
+  parent: null,
+  risk: { level: "low" as const, reason: null },
   glance: null,
   criteria: [],
   tasks: [],
@@ -373,7 +380,7 @@ test("increment paths admit directory and glob forms while rejecting sibling pre
 
 test("template traceability binds Parent path, revision and increment", () => {
   const plan = makePlan({
-    box: { Parent: `\`${binding.path}\` · I01` },
+    parent: designPin,
     traceability: {
       "Approved revision": hash,
       "Increment ID and inherited contract": "I01 — Revert the first increment",
@@ -657,7 +664,7 @@ test("design parser requires the five increment fields and allows the relations 
 const traceMessages = (inherited: string) =>
   validateDesignTraceability(
     makePlan({
-      box: { Parent: `\`${binding.path}\` · I01` },
+      parent: designPin,
       traceability: {
         "Approved revision": hash,
         "Increment ID and inherited contract": inherited,

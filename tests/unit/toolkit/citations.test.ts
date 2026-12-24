@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { lintCitations } from "../../../skills/dispatch/scripts/toolkit/domain/citations.ts";
 import {
-  sectionRanges,
+  sectionsNamed,
   structuralLines,
 } from "../../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { defined } from "../../helpers/guards.ts";
@@ -250,9 +250,12 @@ test("structure and citation scans agree that a backtick info string opens no fe
     "",
   ].join("\n");
 
-  assert.deepEqual(sectionRanges(structuralLines(source), "## Inside"), [
-    { start: 3, end: 7 },
-  ]);
+  assert.deepEqual(
+    sectionsNamed(structuralLines(source), "## Inside").map(
+      ({ heading, body }) => [heading.line, body.length]
+    ),
+    [[4, 3]]
+  );
   assert.deepEqual(
     lintCitations(source, repoReader({})).map((item) => item.line),
     [5]
@@ -262,5 +265,5 @@ test("structure and citation scans agree that a backtick info string opens no fe
 test("a fence opener with a stray carriage return still opens a fence", () => {
   const source = "# Plan\r\r\n\r\r\n```ts\r\r\n## Inside\r\r\n```\r\r\n";
 
-  assert.deepEqual(sectionRanges(structuralLines(source), "## Inside"), []);
+  assert.deepEqual(sectionsNamed(structuralLines(source), "## Inside"), []);
 });

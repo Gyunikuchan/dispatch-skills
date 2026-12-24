@@ -62,7 +62,7 @@ const body = (text: string, title: string) =>
 
 /** The section of toolkit.md that `help <heading>` serves. */
 const help = (heading: string) => {
-  const found = helpSection(referenceDoc("toolkit").split("\n"), heading);
+  const found = helpSection(referenceDoc("toolkit"), heading);
   assert.ok(found !== null, `no help section for ${heading}`);
 
   return found.text;

@@ -1,8 +1,8 @@
 import type { LintDefect } from "./document-lint.ts";
 import {
   isDetailOpen,
-  sectionRanges,
-  subsectionRanges,
+  sectionsNamed,
+  subsectionsNamed,
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import { normalizePlanPath } from "./plan-paths.ts";
@@ -11,7 +11,7 @@ import { CHECKS_HEADING, lint, PLAN_HEADINGS } from "./plan-schema.ts";
 export const agentSubsections = (
   lines: readonly StructuralLine[],
   heading: string
-) => subsectionRanges(lines, PLAN_HEADINGS.agentDetails, heading);
+) => subsectionsNamed(lines, PLAN_HEADINGS.agentDetails, heading);
 
 // SECTION: Verification and seams
 
@@ -67,7 +67,7 @@ export const parseVerification = (
     testPaths: [],
   };
 
-  if (sectionRanges(lines, PLAN_HEADINGS.verification).length > 1) {
+  if (sectionsNamed(lines, PLAN_HEADINGS.verification).length > 1) {
     out.push(
       lint(
         "agent-details",
@@ -77,10 +77,9 @@ export const parseVerification = (
     );
   }
 
-  const agent = sectionRanges(lines, PLAN_HEADINGS.agentDetails);
-  const [range] = agent;
+  const [agent, ...repeats] = sectionsNamed(lines, PLAN_HEADINGS.agentDetails);
 
-  if (agent.length !== 1 || !range) {
+  if (!agent || repeats.length > 0) {
     out.push(
       lint(
         "agent-details",
@@ -92,22 +91,18 @@ export const parseVerification = (
     return empty;
   }
 
-  if (
-    !lines
-      .slice(range.start + 1, range.end)
-      .some((entry) => isDetailOpen(entry.text))
-  ) {
+  if (!agent.body.some((entry) => isDetailOpen(entry.text))) {
     out.push(
       lint(
         "unfolded-section",
-        lines[range.start]?.line ?? null,
+        agent.heading.line,
         "## Agent Details omits its <details> fold."
       )
     );
   }
 
-  const headings = lines.flatMap((entry, index) =>
-    entry.text.trimEnd() === CHECKS_HEADING ? [index] : []
+  const headings = lines.filter(
+    ({ text }) => text.trimEnd() === CHECKS_HEADING
   );
 
   const owned = agentSubsections(lines, CHECKS_HEADING);
@@ -122,7 +117,7 @@ export const parseVerification = (
     );
   }
 
-  if (headings.some((index) => !owned.some(({ start }) => start === index))) {
+  if (headings.length > owned.length) {
     out.push(
       lint("checks-owner", null, "Checks & Seams must belong to Agent Details.")
     );
@@ -134,17 +129,14 @@ export const parseVerification = (
     return empty;
   }
 
-  const listed = parseChecks(
-    lines.slice(subsection.start + 1, subsection.end),
-    out
-  );
+  const listed = parseChecks(subsection.body, out);
 
   // Fenced commands are not parsed into `checks`, so they cannot satisfy the section.
   if (!listed.checks.length && listed.noneLine === null) {
     out.push(
       lint(
         "checks-command",
-        lines[subsection.start]?.line ?? null,
+        subsection.heading.line,
         "Checks & Seams requires a command or - None: <reason>."
       )
     );

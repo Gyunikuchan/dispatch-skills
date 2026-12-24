@@ -8,10 +8,10 @@ import {
   liteNoteSkeleton,
   parseCommitNote,
   nextNoteOrdinal,
-  skipBlockers,
   parseLiteNote,
   unfilledPlaceholder,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
+import { skipBlockers } from "../../../../skills/dispatch/scripts/toolkit/domain/skip-blockers.ts";
 
 const added = (...lines: string[]) =>
   [

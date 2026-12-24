@@ -1565,10 +1565,10 @@ const DOC_CONTRACTS = {
 } satisfies Readonly<Record<string, CallerContract>>;
 
 // SECTION: Reading — the CLI serves `help <heading>` through `helpSection` over the marker-stripped file.
-const toolkitLines = () =>
+const toolkitText = () =>
   stripGeneratedMarkers(
     fs.readFileSync(path.join(REFERENCES, "toolkit.md"), "utf-8")
-  ).split(/\r?\n/u);
+  );
 
 /** The text `help <heading>` serves; a `##` intro keeps only the text before its first `###` child, which has its own key. */
 const sectionOf = (heading: string) => {
@@ -1578,8 +1578,7 @@ const sectionOf = (heading: string) => {
     return table.slice(0, table.indexOf("\n| Type"));
   }
 
-  const lines = toolkitLines();
-  const found = helpSection(lines, heading);
+  const found = helpSection(toolkitText(), heading);
 
   assert.ok(found !== null, `no help section for ${heading}`);
   const child = found.text.indexOf("\n### ");
@@ -1600,7 +1599,7 @@ const docSectionOf = (key: string) => {
     return text;
   }
 
-  const found = helpSection(text.split(/\r?\n/u), "Field notes");
+  const found = helpSection(text, "Field notes");
 
   assert.ok(found !== null, "walkthrough.md has no Field notes section");
 
@@ -1656,7 +1655,8 @@ const namesCode = (text: string, code: string) =>
 
 // SECTION: Tests
 test("the keys equal the toolkit headings and cover every action, kind and session command", () => {
-  const headings = toolkitLines()
+  const headings = toolkitText()
+    .split(/\r?\n/u)
     .filter((line) => /^#{2,3} /u.test(line))
     .map((line) => line.replace(/^#{2,3} /u, ""))
     .filter(
@@ -1693,7 +1693,7 @@ test("the toolkit reference names every refusal code that a script raises, and t
 
   assert.ok(delivery.length > 0, "delivery codes found");
 
-  const reference = toolkitLines().join("\n");
+  const reference = toolkitText();
   const help = sectionOf("worktree deliver");
 
   assert.deepEqual(

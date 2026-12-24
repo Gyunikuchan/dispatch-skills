@@ -158,18 +158,17 @@ test("reference prose lines stay within the line byte cap", () => {
 const HELP_SECTION_CEILING = 8192;
 
 test("every help section stays within the section ceiling", () => {
-  const lines = stripGeneratedMarkers(
+  const text = stripGeneratedMarkers(
     fs.readFileSync(path.join(skillRoot, "references/toolkit.md"), "utf-8")
-  ).split(/\r?\n/u);
+  );
 
-  const over = lines
+  const over = text
+    .split(/\r?\n/u)
     .filter((line) => line.startsWith("### "))
     .flatMap((line) => {
       const heading = line.slice("### ".length);
 
-      const bytes = Buffer.byteLength(
-        defined(helpSection(lines, heading)).text
-      );
+      const bytes = Buffer.byteLength(defined(helpSection(text, heading)).text);
 
       return bytes > HELP_SECTION_CEILING ? [`### ${heading}: ${bytes} B`] : [];
     });

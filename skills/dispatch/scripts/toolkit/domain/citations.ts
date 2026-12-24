@@ -1,6 +1,7 @@
 import { defined } from "./defined.ts";
 import { governedLines, linter } from "./document-lint.ts";
 import type { LintDefect } from "./document-lint.ts";
+import { codeSpans } from "./markdown-structure.ts";
 import {
   lineCount,
   lineRangeFits,
@@ -67,8 +68,8 @@ export const lintCitations = (
   const defects: LintDefect[] = [];
 
   for (const { line, prose } of governedLines(source)) {
-    for (const match of prose.matchAll(/`(?<cap1>[^`]+)`/gu)) {
-      const token = defined(match[1]).trim();
+    for (const span of codeSpans(prose)) {
+      const token = span.trim();
       const ref = parseLineRef(token);
 
       if (!ref || isNonRepoRef(token, ref.path)) {

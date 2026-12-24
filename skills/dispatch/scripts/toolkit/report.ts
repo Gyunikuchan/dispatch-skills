@@ -6,20 +6,20 @@ import { boundRejections } from "./confirmations.ts";
 import type { RejectionState } from "./confirmations.ts";
 import { readRepositoryFile } from "./contained-path.ts";
 import { coverageState } from "./coverage.ts";
-import { focusRefusal, riskOf } from "./delivery-gates.ts";
+import { focusRefusal } from "./delivery-gates.ts";
 import { diagnosticsEnabled } from "./diagnostics-capture.ts";
 import {
   joinWarnings,
   optionalDiagnostics,
   retroWarning,
 } from "./diagnostics.ts";
+import { parseGlance } from "./domain/glance.ts";
 import {
   CEILING_ID,
   INTEGRATION_REVIEW,
   parseReviewSubject,
 } from "./domain/ids.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
-import { parseGlance } from "./domain/plan-parse.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import {
   criterionStatusCounts,
@@ -240,7 +240,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
     planTaskIds.has(task)
   );
 
-  const risk = riskOf(plan);
+  const risk = plan.risk.level;
 
   const planStem =
     // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- empty stems and titles fall through to the walkthrough default.
@@ -335,8 +335,6 @@ const userDataSummary = (data: LedgerRecord["data"]) => {
     return "[unavailable]";
   }
 };
-
-const RISK_REASON = /^(?:low|med|high)\s+—\s+(?<reason>.+)$/u;
 
 /** Names each plan command as executed, waived by the user or unrun, from the `contract` row; only a passed command counts as executed, and the rest never read as run. An `inspect` or `review` criterion reads as inspected or declared but unrun. */
 const verificationContextOf = (
@@ -541,9 +539,7 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
 
   const runtimeProof = proofView(snapshot.fold, "integration");
 
-  const riskReason = RISK_REASON.exec(
-    snapshot.plan.box["Risk"]?.trim() ?? ""
-  )?.groups?.["reason"]?.trim();
+  const riskReason = snapshot.plan.risk.reason;
 
   const view: WalkthroughView = {
     // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- an empty plan title falls back to the plan stem.
@@ -553,7 +549,7 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     planPath: snapshot.planPath,
     planHash: snapshot.planHash,
     risk: snapshot.risk,
-    ...(riskReason !== undefined && riskReason !== "" && { riskReason }),
+    ...(riskReason !== null && { riskReason }),
     verificationContext: verificationContextOf(
       snapshot.plan,
       snapshot.statuses

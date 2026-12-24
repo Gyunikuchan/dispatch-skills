@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { resolveIncrement } from "./domain/design.ts";
-import { parentPin } from "./domain/plan-parse.ts";
+import { parentPin, parseHeader } from "./domain/document-lint.ts";
+import { structuralLines } from "./domain/markdown-structure.ts";
 import {
   assembleTemplate,
   extractTemplate,
@@ -45,7 +46,10 @@ export const designContextSection = (
   read: (relativePath: string) => string | null,
   boundDesign: string | undefined
 ) => {
-  const pin = planSource === null ? null : parentPin(planSource);
+  const pin =
+    planSource === null
+      ? null
+      : parentPin(parseHeader(structuralLines(planSource)));
 
   if (pin?.kind !== "design") {
     return "";

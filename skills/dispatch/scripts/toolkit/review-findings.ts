@@ -15,7 +15,7 @@ import {
 } from "./domain/ids.ts";
 import {
   foldDetails,
-  sectionRanges,
+  sectionsNamed,
   structuralLines,
 } from "./domain/markdown-structure.ts";
 import { isFindingOrigin } from "./domain/report.ts";
@@ -408,9 +408,9 @@ const replaceFindingsSection = (source: string, body: string) => {
   const eol = /\r\n|\n/u.exec(source)?.[0] ?? "\n";
   const rendered = body.replaceAll(/\r\n?/gu, "\n").split("\n").join(eol);
   const lines = structuralLines(source);
-  const [range] = sectionRanges(lines, RESOLUTION_HEADING);
+  const [section] = sectionsNamed(lines, RESOLUTION_HEADING);
 
-  if (!range) {
+  if (!section) {
     let separator = "";
 
     if (source) {
@@ -423,14 +423,14 @@ const replaceFindingsSection = (source: string, body: string) => {
 
   const starts = lineStarts(source, lines);
 
+  const { heading } = section;
+
   const headerStart = present(
-    starts[range.start],
+    starts[heading.line - 1],
     "the findings heading offset"
   );
 
-  const headerEnd =
-    headerStart +
-    present(lines[range.start], "the findings heading line").original.length;
+  const headerEnd = headerStart + heading.original.length;
 
   let headerEol = "";
 
@@ -442,10 +442,7 @@ const replaceFindingsSection = (source: string, body: string) => {
 
   const bodyStart = headerEnd + headerEol.length;
 
-  const end =
-    range.end < starts.length
-      ? present(starts[range.end], "the next section offset")
-      : source.length;
+  const end = starts[heading.line + section.body.length] ?? source.length;
 
   const separator = headerEol || eol;
 

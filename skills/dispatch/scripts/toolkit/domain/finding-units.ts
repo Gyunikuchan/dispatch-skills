@@ -6,7 +6,7 @@ import {
   documentIds,
   REQ_ID_SOURCE,
 } from "./ids.ts";
-import { structuralLines } from "./markdown-structure.ts";
+import { outline, structuralLines } from "./markdown-structure.ts";
 import {
   isUnresolvedLocus,
   parseCodeLocus,
@@ -58,35 +58,21 @@ const markdownSections = (text: string | undefined) => {
 
   const lines = text.split(/(?<=\n)/u);
 
-  const headings = structuralLines(text).flatMap((line) => {
-    const m = /^(?<cap1>#{2,3})\s+(?<cap2>.+?)\s*#*\s*$/u.exec(line.text);
-
-    if (!m) {
-      return [];
-    }
-
-    // Both groups are mandatory in the pattern.
-    const [, marks = "", title = ""] = m;
-
-    const [first] = marks === "###" ? documentIds(title) : [];
+  return outline(structuralLines(text), [2, 3]).map((section) => {
+    const { level, heading, body } = section;
+    const title = section.title.replace(/\s*#*$/u, "");
+    const [first] = level === 3 ? documentIds(title) : [];
     const id = first?.index === 0 ? first : undefined;
 
-    return [{ level: marks.length, title, id, line: line.line - 1 }];
+    return {
+      title,
+      id,
+      unit: id?.text ?? `§ ${title}`,
+      bytes: Buffer.byteLength(
+        lines.slice(heading.line - 1, heading.line + body.length).join("")
+      ),
+    };
   });
-
-  return headings.map((h, i) => ({
-    ...h,
-    unit: h.id?.text ?? `§ ${h.title}`,
-    bytes: Buffer.byteLength(
-      lines
-        .slice(
-          h.line,
-          headings.slice(i + 1).find((next) => next.level <= h.level)?.line ??
-            lines.length
-        )
-        .join("")
-    ),
-  }));
 };
 
 export const findingUnits = (input: {

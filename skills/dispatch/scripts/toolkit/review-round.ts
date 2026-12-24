@@ -13,6 +13,7 @@ import {
 import { lastSeq } from "../lib/session-db.ts";
 import { resolveWrapUp } from "../policy/roster.ts";
 import type { Pins, Roster, RosterSlot } from "../policy/roster.ts";
+import { contextMapOf } from "./artifacts.ts";
 import { loadRejections, rejectionRequest } from "./confirmations.ts";
 import type { ConfirmationRound } from "./confirmations.ts";
 import { repositoryReader } from "./contained-path.ts";
@@ -493,10 +494,7 @@ const readRoundView = (
     contextMapFile:
       kind === "code"
         ? undefined
-        : path.join(
-            env.ctx.session,
-            path.basename(artifact).replace(/\.md$/u, ".context.md")
-          ),
+        : path.join(env.ctx.session, contextMapOf(path.basename(artifact))),
   };
 };
 

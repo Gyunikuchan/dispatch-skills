@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { inheritsModelEffort } from "../lib/platform-registry.ts";
+import { contextMapOf } from "./artifacts.ts";
 import {
   dispatchRulesFor,
   publishBrief,
@@ -116,10 +117,7 @@ const designContextMaps = (
   { specFile, designFile }: IncrementBriefSource
 ) => {
   const maps = [specFile, designFile].flatMap((file) => {
-    const map = path.join(
-      ctx.session,
-      path.basename(file).replace(/\.md$/u, ".context.md")
-    );
+    const map = path.join(ctx.session, contextMapOf(path.basename(file)));
 
     return isReadableFile(map) ? [`\`${map}\``] : [];
   });

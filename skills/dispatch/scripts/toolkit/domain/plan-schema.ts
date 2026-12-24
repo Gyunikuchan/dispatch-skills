@@ -1,12 +1,20 @@
 // What references/templates/plan.md fixes for the plan parser and lint: headings, summary box and code severities.
 
-import { linter, RESOLUTION_HEADING, SPEC_PIN_VALUE } from "./document-lint.ts";
+import {
+  DESIGN_PIN_VALUE,
+  linter,
+  PLACEHOLDER_WORDS,
+  RESOLUTION_HEADING,
+  SPEC_PIN_VALUE,
+} from "./document-lint.ts";
 import type { DocumentSchema } from "./document-lint.ts";
-import { INCREMENT_ID_SOURCE, TASK_ID_SOURCE } from "./ids.ts";
+import { GLANCE_HEADING } from "./glance.ts";
+import { TASK_ID_SOURCE } from "./ids.ts";
+import type { SkippableText } from "./types.ts";
 
 /** The plan's `##` sections in template order; every section is optional to the order lint. */
 export const PLAN_HEADINGS = {
-  glance: "## At a Glance",
+  glance: GLANCE_HEADING,
   background: "## Background",
   taskMap: "## Task Map",
   interfaces: "## Key Interfaces & Data",
@@ -18,6 +26,10 @@ export const PLAN_HEADINGS = {
   verification: "## Verification Plan",
   agentDetails: "## Agent Details",
 } as const;
+
+export const PLAN_SKIPPABLE: SkippableText = {
+  sections: [PLAN_HEADINGS.glance, PLAN_HEADINGS.background],
+};
 
 /** The `###` subsections of `## Agent Details`. */
 export const AGENT_CONSTRAINTS_HEADING = "### Constraints";
@@ -37,12 +49,9 @@ export const TASK_HEADING = new RegExp(
   "u"
 );
 
-export const PROSE_PLACEHOLDER = /\b(?:TODO|TBD|implement later|fill in)\b/iu;
-
-/** A design increment pin: the second `Parent:` form. */
-export const DESIGN_PIN_VALUE = new RegExp(
-  `^\`(?<cap1>[^\`\\s]+\\.design\\.md)\` · (?<cap2>${INCREMENT_ID_SOURCE})$`,
-  "u"
+export const PROSE_PLACEHOLDER = new RegExp(
+  String.raw`\b(?:${PLACEHOLDER_WORDS})\b`,
+  "iu"
 );
 
 // NOTE: names are stripped because Node 22 (V8 12.4) rejects duplicate named groups, even across alternatives.

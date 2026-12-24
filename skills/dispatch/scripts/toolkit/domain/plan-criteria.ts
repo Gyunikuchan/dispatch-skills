@@ -1,6 +1,6 @@
 import type { LintDefect } from "./document-lint.ts";
 import { criterionHeading, isRequirementId } from "./ids.ts";
-import { sectionRanges } from "./markdown-structure.ts";
+import { sectionsNamed } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import { lint, PLAN_HEADINGS } from "./plan-schema.ts";
 import { skipsToolEvidence } from "./types.ts";
@@ -162,9 +162,9 @@ export const parseCriteria = (
   lines: readonly StructuralLine[],
   out: LintDefect[]
 ) => {
-  const ranges = sectionRanges(lines, PLAN_HEADINGS.criteria);
+  const [found, ...repeats] = sectionsNamed(lines, PLAN_HEADINGS.criteria);
 
-  if (!ranges.length) {
+  if (!found) {
     out.push(
       lint(
         "missing-success-criteria",
@@ -176,9 +176,7 @@ export const parseCriteria = (
     return [];
   }
 
-  const [range] = ranges;
-
-  if (ranges.length > 1 || !range) {
+  if (repeats.length > 0) {
     out.push(
       lint(
         "success-criteria",
@@ -190,7 +188,7 @@ export const parseCriteria = (
     return [];
   }
 
-  const section = lines.slice(range.start + 1, range.end);
+  const section = found.body;
 
   const starts = section.flatMap((entry, index) => {
     const text = ITEM.exec(entry.text)?.[1];
@@ -228,7 +226,7 @@ export const parseCriteria = (
     out.push(
       lint(
         "success-criteria",
-        lines[range.start]?.line ?? null,
+        found.heading.line,
         "Success Criteria requires at least one [SC#] criterion."
       )
     );
