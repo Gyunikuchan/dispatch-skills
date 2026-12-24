@@ -225,8 +225,6 @@ test("the explorer render holds no writer, verifier or reviewer launch text on a
   }
 });
 
-test("Antigravity maps research explorers to the research type and write-capable roles to self", () => {});
-
 const fallback = (role: DispatchRulesRole) =>
   renderedSection(render(role), "Replies and fallback");
 

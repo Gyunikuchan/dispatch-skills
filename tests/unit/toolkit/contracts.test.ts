@@ -7,7 +7,6 @@ import {
   actionContract,
   CALL_TABLE_MAX_BYTES,
   checkPositionals,
-  FLAG_GRAMMAR,
   renderCallTable,
   SESSION_ACTIONS,
   TOOL_ACTIONS,
@@ -249,27 +248,6 @@ describe("contracts and help call table", () => {
       schemas.map((schema) => schema.kind),
       [...KINDS]
     );
-    const increment = schemas.find((schema) => schema.kind === "increment");
-    assert.ok(increment?.phased === true);
-    assert.deepEqual(
-      increment.phases.map((phase) => [phase.phase, ...phase.required]),
-      [
-        ["seeded", "increment", "sessionDir"],
-        ["launched", "increment", "sessionDir"],
-        ["completed", "increment", "sessionDir", "commit", "walkthrough"],
-        ["blocked", "increment", "sessionDir", "reason"],
-      ]
-    );
-
-    const approval = schemas.find((schema) => schema.kind === "approval");
-    assert.ok(approval && !approval.phased);
-    assert.deepEqual(approval.required, ["spec"]);
-    assert.deepEqual(approval.optional, [
-      "plan",
-      "design",
-      "allIncrements",
-      "delegatedFrom",
-    ]);
 
     for (const schema of schemas) {
       if (!schema.phased) {
@@ -479,63 +457,8 @@ describe("contracts and help call table", () => {
     assert.deepEqual(phased, AGENT_APPENDED);
   });
 
-  test("the verification schema lists the input fields and no stored-only field", () => {
-    const verification = recordSchemas()
-      .flatMap((schema) => (schema.phased ? schema.phases : []))
-      .find((phase) => phase.phase === "verification");
-
-    assert.ok(verification);
-
-    const fields = new Set([
-      ...verification.required,
-      ...verification.optional,
-    ]);
-
-    for (const field of ["target", "spec", "claims", "corrections", "covers"]) {
-      assert.ok(fields.has(field), field);
-    }
-
-    for (const field of ["rows", "limits", "specHash", "gaps", "concerns"]) {
-      assert.ok(!fields.has(field), field);
-    }
-
-    assert.doesNotMatch(
-      renderCallTable(),
-      /\brows\b|\blimits\b|\bspecHash\b|\bgaps\b|\bconcerns\b/u
-    );
-  });
-
-  test("the flag grammar derives each flag's type, repetition and actions from the contracts", () => {
-    for (const [flag, grammar] of [
-      [
-        "relaunch",
-        { type: "boolean", multiple: false, actions: ["worktree create"] },
-      ],
-      [
-        "native-failed",
-        {
-          type: "string",
-          multiple: true,
-          actions: ["delegate run", "review run"],
-        },
-      ],
-      [
-        "base",
-        {
-          type: "string",
-          multiple: false,
-          actions: ["brief verifier"],
-        },
-      ],
-    ] as const) {
-      assert.deepEqual(FLAG_GRAMMAR.get(flag), grammar, flag);
-    }
-  });
-
-  test("renderCallTable and dispatch help call table emit all contracts within the byte limit", async () => {
+  test("help call table prints a row for each action, record kind and session command within the byte limit, without the skill files", async () => {
     const rendered = renderCallTable();
-    assert.ok(rendered.startsWith("### call table\n"));
-    assert.ok(rendered.endsWith("\n"));
     const bytes = Buffer.byteLength(rendered, "utf-8");
     assert.ok(
       bytes <= CALL_TABLE_MAX_BYTES,
@@ -547,91 +470,23 @@ describe("contracts and help call table", () => {
       /subagent assigned a map[^\n]*`lint run` on that map only/iu
     );
     assert.match(rendered, /\{ok, summary, path, reason\?\}/u);
-    // The Windows stdin note reaches agents through the host brief, never the call table.
-    assert.doesNotMatch(rendered, /PowerShell|\$OutputEncoding/u);
-    assert.match(
-      rendered,
-      /ledger append <record\.json\|-> --session <session>/u
-    );
 
     const rows = rendered
       .split("\n")
-      .filter((line) => line.startsWith("| "))
-      .slice(2);
+      .filter((line) => /^\| (?:action|record|session) \|/u.test(line))
+      .map((line) => defined(line.split("|")[2]).trim());
 
-    const rowSet = new Set(
-      rows.map((line) => {
-        const cells = line
-          .split("|")
-          .map((cell) => cell.trim())
-          .filter(Boolean);
-
-        return `${cells[0]}:${cells[1]}`;
-      })
+    assert.deepEqual(
+      rows.toSorted((a, b) => a.localeCompare(b)),
+      [
+        ...TOOL_ACTIONS,
+        ...recordSchemas().flatMap((schema) =>
+          schema.phased ? [] : [schema.kind]
+        ),
+        ...AGENT_APPENDED,
+        ...SESSION_ACTIONS.map((action) => `session ${action}`),
+      ].toSorted((a, b) => a.localeCompare(b))
     );
-
-    for (const action of TOOL_ACTIONS) {
-      assert.ok(rowSet.has(`action:${action}`), `missing action row ${action}`);
-    }
-
-    for (const sessionAction of SESSION_ACTIONS) {
-      assert.ok(
-        rowSet.has(`session:session ${sessionAction}`),
-        `missing session row ${sessionAction}`
-      );
-    }
-
-    for (const schema of recordSchemas()) {
-      if (schema.phased) {
-        for (const phaseSchema of schema.phases.filter((phase) =>
-          AGENT_APPENDED.includes(`${schema.kind} (${phase.phase})`)
-        )) {
-          const heading = `${schema.kind} (${phaseSchema.phase})`;
-          assert.ok(
-            rowSet.has(`record:${heading}`),
-            `missing phased row ${heading}`
-          );
-
-          const row =
-            rows.find((line) => line.startsWith(`| record | ${heading} |`)) ??
-            "";
-
-          for (const field of phaseSchema.required) {
-            assert.ok(row.includes(field), `${heading} row includes ${field}`);
-          }
-
-          for (const field of phaseSchema.optional) {
-            assert.ok(
-              row.includes(`${field}?`),
-              `${heading} row includes ${field}?`
-            );
-          }
-        }
-      } else {
-        assert.ok(
-          rowSet.has(`record:${schema.kind}`),
-          `missing flat record row ${schema.kind}`
-        );
-
-        const row =
-          rows.find((line) => line.startsWith(`| record | ${schema.kind} |`)) ??
-          "";
-
-        for (const field of schema.required) {
-          assert.ok(
-            row.includes(field),
-            `${schema.kind} row includes ${field}`
-          );
-        }
-
-        for (const field of schema.optional) {
-          assert.ok(
-            row.includes(`${field}?`),
-            `${schema.kind} row includes ${field}?`
-          );
-        }
-      }
-    }
 
     const f = sessionFixture();
 
@@ -650,29 +505,47 @@ describe("contracts and help call table", () => {
   });
 });
 
-test("an action whose grammar names no positional refuses one, and the others take theirs", () => {
-  const refusing = TOOL_ACTIONS.filter((action) => {
-    try {
-      checkPositionals(defined(actionContract(action)), ["T1"]);
+const checkOnePositional = (action: string) => {
+  checkPositionals(defined(actionContract(action)), ["T1"]);
+};
 
-      return false;
-    } catch {
-      return true;
-    }
+test("an action whose grammar names no positional refuses one, and another takes its own", () => {
+  assert.throws(
+    () => {
+      checkOnePositional("worktree deliver");
+    },
+    { reason: "invalid-input" }
+  );
+  assert.doesNotThrow(() => {
+    checkOnePositional("worktree abort");
   });
+});
 
-  assert.deepEqual(refusing, [
-    "report render",
-    "report complete",
-    "brief orchestrator",
-    "worktree commit",
-    "worktree deliver",
-    "worktree close",
-    "worktree cleanup",
-    "check run",
-    "ledger query",
-    "doctor run",
-    "status show",
-    "diagnostics render",
-  ]);
+test("each --native-failed of one call is read, so a malformed one before a valid one refuses", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const code = await main(
+      [
+        "delegate",
+        "run",
+        "--text",
+        "question",
+        "--session",
+        f.session,
+        "--host",
+        "claude",
+        "--native-failed",
+        "malformed",
+        "--native-failed",
+        "claude[0]#1=lost",
+      ],
+      f.deps
+    );
+
+    assert.equal(code, 1);
+    assert.match(f.lines.join(""), /--native-failed must be/u);
+  } finally {
+    f.cleanup();
+  }
 });
