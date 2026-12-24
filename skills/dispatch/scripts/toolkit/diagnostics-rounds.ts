@@ -164,6 +164,14 @@ export const placesOf = (rounds: readonly ReviewedRound[]) =>
 
 // SECTION: slot runs
 
+/** Whether the round files name a native reviewer for the slot; a recorded responder decides over the roster. */
+export const recordedAsNative = ({
+  target,
+  outcome,
+  responder,
+}: ReturnType<typeof slotRecord>) =>
+  responder?.native ?? (outcome?.state === "native" || target?.native === true);
+
 /** The key of one roster slot of one generation; a reserve's launch counts for the slot it serves. */
 export const slotRunKey = (row: {
   subject?: string | undefined;

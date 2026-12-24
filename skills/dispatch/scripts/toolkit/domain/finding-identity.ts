@@ -2,6 +2,7 @@
 
 import { toPosixPath } from "../../lib/fs-ext.ts";
 import { documentIds, findingId } from "./ids.ts";
+import { isOmittedRating } from "./severity.ts";
 import type { DraftFinding, Finding, FindingOrigin } from "./types.ts";
 
 // SECTION: Locus
@@ -306,4 +307,20 @@ export const collectFindings = (
   }
 
   return out;
+};
+
+/** The primaries of collected findings; one is omitted only when every report of its group is, so a kept duplicate keeps its primary. */
+export const splitOmitted = (collected: readonly Finding[]) => {
+  const kept = new Set(
+    collected.flatMap((f) =>
+      isOmittedRating(f.impact, f.trigger, f.category) ? [] : [f.dupOf ?? f.id]
+    )
+  );
+
+  const primaries = collected.filter((f) => f.dupOf === undefined);
+
+  return {
+    findings: primaries.filter(({ id }) => kept.has(id)),
+    omitted: primaries.filter(({ id }) => !kept.has(id)),
+  };
 };

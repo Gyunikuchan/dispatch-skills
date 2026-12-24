@@ -6,7 +6,11 @@ import type { StoredCapture } from "./capture-store.ts";
 import { callKeyOf } from "./capture-store.ts";
 import type { SubagentSpan } from "./diagnostics-hosts.ts";
 import type { ReviewedRound, placesOf } from "./diagnostics-rounds.ts";
-import { recordedModel, slotRunKey } from "./diagnostics-rounds.ts";
+import {
+  recordedAsNative,
+  recordedModel,
+  slotRunKey,
+} from "./diagnostics-rounds.ts";
 import { opt } from "./domain/defined.ts";
 import { UNRECORDED_NAME } from "./domain/diagnostic-events.ts";
 import type {
@@ -48,15 +52,13 @@ const outlives = (
     ? saved === "pending" || saved === "invalid"
     : saved === "pending" && captured !== undefined && captured !== "pending";
 
-/** Whether the slot had a native reviewer: its stored outcome says so, or a capture or the roster does and no CLI responder answered. */
+/** Whether the slot had a native reviewer: its round files or, when no CLI responder answered, a capture says so. */
 const wasNative = (
-  { target, outcome, responder }: ReturnType<typeof slotRecord>,
+  record: ReturnType<typeof slotRecord>,
   captured: InvocationFacts | undefined
 ) =>
-  responder?.native ??
-  (outcome?.state === "native" ||
-    target?.native === true ||
-    captured !== undefined);
+  recordedAsNative(record) ||
+  (captured !== undefined && record.responder?.native !== false);
 
 /** The native launch a slot outcome records, over the native row its captures left; `undefined` for a slot that only the CLI ran. */
 const recordedNative = (
