@@ -110,7 +110,6 @@ export const listCaptures = (session: string) =>
     ({ key, body }) => ({ name: key.slice(CAPTURE_PREFIX.length), body })
   );
 
-/** Removes every capture row of `session`. */
 export const clearCaptures = (session: string) => {
   writeDb(session, (tx) => {
     tx.prepare(
@@ -150,7 +149,6 @@ export const captureRuns = (session: string, invocations: unknown[]) => {
   );
 };
 
-/** The names of the lease rows a session holds. */
 export const leaseNames = (session: string) =>
   readDb(session, (db) =>
     db
@@ -159,7 +157,6 @@ export const leaseNames = (session: string) =>
       .map(({ name }) => name)
   );
 
-/** Merges `patch` into the manifest row of `session`. */
 export const patchManifest = (session: string, patch: JsonObject) => {
   const manifest = { ...readManifest(session), ...patch };
 

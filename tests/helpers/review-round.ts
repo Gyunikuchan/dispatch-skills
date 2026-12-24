@@ -36,13 +36,10 @@ export interface StoredRound {
   metadata?: StoredFields<{ readonly generation?: number }>;
   /** The rejections that a confirmation round asks about. */
   requests?: readonly object[] | undefined;
-  /** The slot files of the current generation. */
   slots?: readonly SlotFile[];
-  /** The failure entries of the current generation. */
   attempts?: readonly object[];
   /** A round without findings is unfinished. */
   findings?: readonly unknown[] | undefined;
-  /** Further fields of `findings.json`. */
   result?: object;
 }
 
@@ -55,12 +52,10 @@ export const roundDirectory = (
 export const slotPath = (dir: string, slot: string, generation = 1) =>
   slotFile(reviewGenerationDirectory(dir, generation), slot);
 
-/** Saves the outcome of one slot in the round at `dir`. */
 export const saveSlot = (dir: string, outcome: SlotFile, generation = 1) => {
   writeJson(slotPath(dir, outcome.slot, generation), outcome);
 };
 
-/** Saves the failure entries of one generation of the round at `dir`. */
 export const saveAttempts = (
   dir: string,
   attempts: readonly object[],

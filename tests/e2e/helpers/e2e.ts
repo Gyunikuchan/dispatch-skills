@@ -286,7 +286,6 @@ export const fixture = (scenario: Scenario = EMPTY_SCENARIO) => {
       }
     }
 
-    // Fixture roots are isolated and owned by this harness.
     fs.rmSync(dir, {
       recursive: true,
       force: true,

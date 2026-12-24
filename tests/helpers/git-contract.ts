@@ -251,7 +251,6 @@ const commit = (as: string, message: string): Step => ({
 const fails = (exit: number, stdout?: string): Omit<GitStep, "git"> =>
   stdout === undefined ? { exit } : { exit, stdout };
 
-// A query that answers by exit code alone.
 const no = (exit = 1): Omit<GitStep, "git"> => ({
   exit,
   stdout: "",

@@ -96,7 +96,6 @@ export interface OpencodeStore {
   /** Assistant messages of the root without a token record. */
   unrecorded?: number;
   userMessageTimes?: readonly number[];
-  /** The first user text of each session. */
   userTexts?: ReadonlyMap<string, string>;
   /** Adds rows of one kind until the read passes its cap for them. */
   over?: keyof typeof FILLERS;

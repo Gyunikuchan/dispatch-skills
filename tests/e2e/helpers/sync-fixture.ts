@@ -96,7 +96,6 @@ export const resumeOf = async (r: Repo) => {
   return { next, reason, action };
 };
 
-// Runs the plan checks on the merged integration tree.
 export const checked = async (r: Pick<Repo, "run">) => {
   const run = await r.run(["check", "run"]);
 

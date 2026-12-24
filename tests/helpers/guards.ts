@@ -124,13 +124,11 @@ export const jsonObject: Check<JsonObject> = (
   value: unknown
 ): value is JsonObject => isObject(value) && jsonValue(value);
 
-/** The reason and message fields that toolkit refusals expose. */
 export const refusal = withFields({
   reason: optional(text),
   message: optional(text),
 });
 
-/** A thrown toolkit refusal. */
 export const toolFailure = both(isError, withFields({ reason: text }));
 
 /** Returns the same value, typed; a mismatch fails the test and prints what arrived. */

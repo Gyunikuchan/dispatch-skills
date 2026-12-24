@@ -24,7 +24,6 @@ import { openRepo } from "./toolkit-repo.ts";
 import type { ToolkitRepo } from "./toolkit-repo.ts";
 
 interface Template {
-  /** Directory that holds the built repository. */
   dir: string;
   /** The spellings of the root the build ran at, which the copied files still hold. */
   forms: string[];

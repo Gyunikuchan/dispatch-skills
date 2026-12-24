@@ -32,7 +32,6 @@ export const saveReviewedRound = ({
   roster: ReturnType<typeof rosterSlot>[];
   outcomes: readonly SlotFile[];
   findings?: readonly unknown[] | undefined;
-  /** Further fields of `findings.json`. */
   result?: object;
   cap?: number;
   generation?: number;

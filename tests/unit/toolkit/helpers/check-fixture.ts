@@ -224,14 +224,12 @@ export const checkRepo = async (
     script: (command: string, body: ShellScript) => {
       scripts.set(command, body);
     },
-    /** The plan commands run so far, in order. */
     shells,
   };
 };
 
 export type CheckRepo = Awaited<ReturnType<typeof checkRepo>>;
 
-/** The ledger rows of one kind. */
 export const rowsOf = <K extends Kind>(
   r: Pick<CheckRepo, "session">,
   kind: K

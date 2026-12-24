@@ -77,7 +77,6 @@ export interface PlanTask {
   outcome?: string;
   /** `none` when absent. */
   prerequisites?: string;
-  /** The SC IDs that the task owns. */
   criteria: readonly string[];
   /** Each file entry as `[ACTION] path`. */
   files: readonly string[];

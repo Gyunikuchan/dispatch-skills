@@ -23,7 +23,6 @@ export const integrationGit = async (
     }
   };
 
-  /** Commits `files` on the integration checkout. */
   const commit = async (files: Record<string, string>, message = "") => {
     write(files);
     const head = git.commit(checkout, message);
