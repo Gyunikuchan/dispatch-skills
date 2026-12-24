@@ -5,7 +5,6 @@ import { test } from "node:test";
 
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
-import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
@@ -1141,14 +1140,12 @@ test("review run forwards round 2 on repository-rerun with empty settled", async
     assert.equal(second.exit, 0, JSON.stringify(second.output));
     assert.equal(narrow(second.value, withFields({ round: numeric })).round, 2);
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const round2 = JSON.parse(
-      fs.readFileSync(path.join(f.directory, "round-2/round.json"), "utf-8")
+    const round2 = narrow(
+      f.read(2, "round.json"),
+      withFields({ round: numeric, scope: text })
     );
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.equal(round2.round, 2);
-    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.match(round2.scope, /^Full review/u);
 
     const secondPrompt = fs.readFileSync(
@@ -1308,12 +1305,14 @@ test("findings file: long review IDs and trailing notices retain both paths in t
     delete f.deps.hook;
 
     // Resume from saved evidence sized to stress each summary count and suffix.
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const pending = JSON.parse(fs.readFileSync(pendingFile, "utf-8"));
-    // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    const first: Finding = pending.findings[0];
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    pending.findings = (["MUST", "SHOULD", "CONSIDER"] as const).flatMap(
+    const pending = readJson(
+      pendingFile,
+      withFields({ findings: listOf(withFields({})) })
+    );
+
+    const [first] = pending.findings;
+
+    const findings = (["MUST", "SHOULD", "CONSIDER"] as const).flatMap(
       (severity, group) =>
         Array.from({ length: 100 }, (_, i) => ({
           ...first,
@@ -1326,13 +1325,13 @@ test("findings file: long review IDs and trailing notices retain both paths in t
           }),
         }))
     );
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    pending.failed = Array.from({ length: 100 }, (_, i) => ({
+
+    const failed = Array.from({ length: 100 }, (_, i) => ({
       slot: `agy[${i}]`,
       reason: "blocked",
     }));
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    pending.repositoryChanges = [
+
+    const repositoryChanges = [
       {
         paths: Array.from(
           { length: 5 },
@@ -1340,7 +1339,11 @@ test("findings file: long review IDs and trailing notices retain both paths in t
         ),
       },
     ];
-    fs.writeFileSync(pendingFile, JSON.stringify(pending));
+
+    fs.writeFileSync(
+      pendingFile,
+      JSON.stringify({ ...pending, findings, failed, repositoryChanges })
+    );
 
     const result = await f.call("plan", plan);
     assert.equal(result.exit, 0, result.output.summary);

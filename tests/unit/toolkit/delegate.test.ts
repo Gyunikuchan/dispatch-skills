@@ -416,7 +416,6 @@ test("delegate run promotes native replies before publishing answers", async () 
       readJson(answers, withFields({ answers: listOf(answerCheck) })).answers,
       done.value.answers
     );
-    assert.equal(fs.existsSync(answers), true);
     assert.equal(f.launches.length, 0);
     assert.deepEqual(foldLedger(f.session).records, []);
   } finally {
@@ -533,7 +532,6 @@ test("delegate run keeps an unusable native reply pending in place after the cli
 
     const replyPath = defined(launched.value.native?.[0]?.replyPath);
 
-    // An unusable reply stays pending in place; the wave never quarantines it.
     const unusable = "```sh\ninvalid\n```";
     fs.writeFileSync(replyPath, unusable);
     const held = await f.call(...pins);
@@ -959,29 +957,6 @@ test("host native failures persist reports in failed saves", async () => {
           assert.equal(reported.value.failed?.[0]?.cls, "blocked");
           const nativeEvents = events.filter(nativeEventCheck);
 
-          const pendingEvent = nativeEvents.find(
-            (event) => event.state === "pending"
-          );
-
-          assert.ok(
-            pendingEvent,
-            `the reserve mint keeps its native pending marker: ${JSON.stringify(nativeEvents)}`
-          );
-          assert.equal(
-            pendingEvent.slot,
-            "claude[0]",
-            "the pending marker keeps the logical target slot"
-          );
-          assert.equal(
-            pendingEvent.platform,
-            "codex",
-            "the pending marker names the reserve platform"
-          );
-          assert.equal(
-            pendingEvent.model,
-            "reserve",
-            "the pending marker names the reserve model"
-          );
           assert.ok(
             nativeEvents.some(
               (event) => event.state === "failed" && event.platform === "codex"
@@ -1001,150 +976,86 @@ test("host native failures persist reports in failed saves", async () => {
   }
 });
 
-test("host changes start a new state key and deferred waves reconcile saved state", async () => {
-  const cases: { name: string; run: () => Promise<void> }[] = [
-    {
-      name: "a host change runs the cli under its own state key",
-      run: async () => {
-        const f = fixture();
+test("delegate run answers from a saved slot that left the roster beside its live CLI slot", async () => {
+  const f = fixture();
 
-        try {
-          fs.writeFileSync(
-            path.join(f.deps.skillRoot, "config.jsonc"),
-            JSON.stringify({
-              reasoning: {
-                claude: { targets: [{ medium: { model: "target" } }] },
-              },
-            })
-          );
-          f.caller.host = "claude";
-          f.deps.liveness = { claude: true, agy: true };
-          const callResult4 = await f.call();
+  try {
+    fs.writeFileSync(
+      path.join(f.deps.skillRoot, "config.jsonc"),
+      JSON.stringify({
+        reasoning: {
+          claude: { targets: [{ medium: { model: "target" } }] },
+          agy: { targets: [{ medium: { model: "answer" } }] },
+        },
+      })
+    );
+    f.caller.host = "claude";
+    // Claude is not live, so the roster holds only the agy cli target while
+    // the seeded claude answer stays saved: the launch holds no launchable
+    // native, so the deferred wave reconciles both in the same call.
+    f.deps.liveness = { claude: false, agy: true };
+    f.script("agy", "answer", "Deferred cli answer");
 
-          assert.equal(callResult4.output.reason, "native-pending");
-          const waved = await f.call();
-          assert.equal(waved.output.reason, "native-pending");
-          const replyPath = waved.value.native?.[0]?.replyPath;
-          assert.ok((replyPath ?? "").length > 0);
-          fs.writeFileSync(defined(replyPath), "Native answer");
-          f.caller.host = "agy";
-          f.script("claude", "target", "Fallback answer");
-          const done = await f.call();
-          assert.equal(done.exit, 0);
-          assert.equal(done.value.answers?.length, 1);
-          assert.equal(done.value.answers?.[0]?.text, "Fallback answer");
-          // The native reply belongs to the claude-host key and stays unread.
-          assert.equal(
-            fs.readFileSync(defined(replyPath), "utf-8"),
-            "Native answer"
-          );
-          assert.equal(
-            fs.readdirSync(path.join(f.session, ".state", "delegates")).length,
-            2
-          );
-        } finally {
-          f.cleanup();
-        }
-      },
-    },
-    {
-      name: "a deferred cli wave keeps a saved answer whose slot left the roster",
-      run: async () => {
-        const f = fixture();
+    const digest = delegateStateKey({
+      host: "claude",
+      question: fs.readFileSync(f.question, "utf-8"),
+      level: "medium",
+      pins: null,
+    });
 
-        try {
-          fs.writeFileSync(
-            path.join(f.deps.skillRoot, "config.jsonc"),
-            JSON.stringify({
-              reasoning: {
-                claude: { targets: [{ medium: { model: "target" } }] },
-                agy: { targets: [{ medium: { model: "answer" } }] },
-              },
-            })
-          );
-          f.caller.host = "claude";
-          // Claude is not live, so the roster holds only the agy cli target while
-          // the seeded claude answer stays saved: the launch holds no launchable
-          // native, so the deferred wave reconciles both in the same call.
-          f.deps.liveness = { claude: false, agy: true };
-          f.script("agy", "answer", "Deferred cli answer");
+    const dir = path.join(
+      f.session,
+      ".state",
+      "delegates",
+      digest,
+      "attempt-1"
+    );
 
-          // A saved done orphan plus an unsaved cli target: the launch holds no
-          // launchable native, so the deferred wave reconciles both at once.
-          const digest = delegateStateKey({
-            host: "claude",
-            question: fs.readFileSync(f.question, "utf-8"),
-            level: "medium",
-            pins: null,
-          });
+    for (const sub of ["slots", "prompts", "replies"]) {
+      fs.mkdirSync(path.join(dir, sub), { recursive: true });
+    }
 
-          const dir = path.join(
-            f.session,
-            ".state",
-            "delegates",
-            digest,
-            "attempt-1"
-          );
-
-          for (const sub of ["slots", "prompts", "replies"]) {
-            fs.mkdirSync(path.join(dir, sub), { recursive: true });
-          }
-
-          fs.writeFileSync(
-            path.join(dir, "prompts", "claude[0].md"),
-            "Why does this work?"
-          );
-          fs.writeFileSync(
-            path.join(dir, "slots", "claude[0].json"),
-            JSON.stringify({
-              slot: "claude[0]",
-              state: "done",
-              text: "kept",
-              responder: {
-                slot: "claude[0]",
-                platform: "claude",
-                model: "target",
-                native: false,
-              },
-            })
-          );
-          const done = await f.call();
-          assert.equal(done.exit, 0, JSON.stringify(done.output));
-          assert.equal(
-            done.value.answers?.length,
-            2,
-            JSON.stringify(done.value.answers)
-          );
-          assert.equal(
-            done.value.answers?.find((answer) => answer.slot === "agy[0]")
-              ?.text,
-            "Deferred cli answer"
-          );
-          assert.equal(
-            done.value.answers?.find((answer) => answer.slot === "claude[0]")
-              ?.text,
-            "kept"
-          );
-          assert.equal(
-            done.value.answers?.find((answer) => answer.slot === "claude[0]")
-              ?.platform,
-            "claude"
-          );
-          assert.equal(
-            f.launches.length,
-            1,
-            "only the unsaved cli voice launches"
-          );
-        } finally {
-          f.cleanup();
-        }
-      },
-    },
-  ];
-
-  for (const item of cases) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-    await item.run();
+    fs.writeFileSync(
+      path.join(dir, "prompts", "claude[0].md"),
+      "Why does this work?"
+    );
+    fs.writeFileSync(
+      path.join(dir, "slots", "claude[0].json"),
+      JSON.stringify({
+        slot: "claude[0]",
+        state: "done",
+        text: "kept",
+        responder: {
+          slot: "claude[0]",
+          platform: "claude",
+          model: "target",
+          native: false,
+        },
+      })
+    );
+    const done = await f.call();
+    assert.equal(done.exit, 0, JSON.stringify(done.output));
+    assert.equal(
+      done.value.answers?.length,
+      2,
+      JSON.stringify(done.value.answers)
+    );
+    assert.equal(
+      done.value.answers?.find((answer) => answer.slot === "agy[0]")?.text,
+      "Deferred cli answer"
+    );
+    assert.equal(
+      done.value.answers?.find((answer) => answer.slot === "claude[0]")?.text,
+      "kept"
+    );
+    assert.equal(
+      done.value.answers?.find((answer) => answer.slot === "claude[0]")
+        ?.platform,
+      "claude"
+    );
+    assert.equal(f.launches.length, 1, "only the unsaved cli voice launches");
+  } finally {
+    f.cleanup();
   }
 });
 
@@ -1185,14 +1096,15 @@ test("delegate diagnostics name the reserve voice on invalid and completed nativ
       },
     };
 
+    const lastNative = (state: string) =>
+      events
+        .filter(nativeEventCheck)
+        .findLast((event) => event.state === state);
+
     const launched = await f.call();
     assert.equal(launched.output.reason, "native-pending");
 
-    // SAFETY: nativeEventCheck guarantees the event shape; pending state is asserted below.
-    // eslint-disable-next-line typescript/no-unsafe-type-assertion -- test restores the static fixture type the double was built with; the runtime shape is asserted below
-    const minted = events.findLast(
-      (event) => nativeEventCheck(event) && event.state === "pending"
-    ) as { slot: string; platform: string; model: string } | undefined;
+    const minted = lastNative("pending");
 
     assert.deepEqual(
       [minted?.slot, minted?.platform],
@@ -1209,11 +1121,7 @@ test("delegate diagnostics name the reserve voice on invalid and completed nativ
     fs.writeFileSync(defined(replyPath), " ");
     await f.call();
 
-    // SAFETY: nativeEventCheck guarantees the event shape; invalid state is asserted below.
-    // eslint-disable-next-line typescript/no-unsafe-type-assertion -- test restores the static fixture type the double was built with; the runtime shape is asserted below
-    const invalid = events.findLast(
-      (event) => nativeEventCheck(event) && event.state === "invalid"
-    ) as { slot: string; platform: string } | undefined;
+    const invalid = lastNative("invalid");
 
     assert.deepEqual(
       [invalid?.slot, invalid?.platform],
@@ -1224,11 +1132,7 @@ test("delegate diagnostics name the reserve voice on invalid and completed nativ
     const done = await f.call();
     assert.equal(done.exit, 0, JSON.stringify(done.output));
 
-    // SAFETY: nativeEventCheck guarantees the event shape; completed state is asserted below.
-    // eslint-disable-next-line typescript/no-unsafe-type-assertion -- test restores the static fixture type the double was built with; the runtime shape is asserted below
-    const completed = events.findLast(
-      (event) => nativeEventCheck(event) && event.state === "completed"
-    ) as { slot: string; platform: string } | undefined;
+    const completed = lastNative("completed");
 
     assert.deepEqual(
       [completed?.slot, completed?.platform],

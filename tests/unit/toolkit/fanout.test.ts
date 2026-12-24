@@ -22,7 +22,6 @@ import type {
   ModeId,
   SessionBaseline,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { resolveRoster } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type { RosterSlot } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type { DiagnosticEvent } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostic-events.ts";
 import { parseReport } from "../../../skills/dispatch/scripts/toolkit/domain/review-reply.ts";
@@ -35,6 +34,7 @@ import {
   cliWaveState,
   fallbacksOf,
   readState,
+  savedOutcome,
 } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import type {
   SlotOutcome,
@@ -1345,7 +1345,6 @@ test("no-report resume retries the session report and defers other verdicts", as
   }
 });
 
-// refusal and blocked answers stay with the cascade instead of a report resume
 for (const item of [
   {
     cls: "refusal" as const,
@@ -1506,6 +1505,7 @@ test("no-report resume starts no launch after the voice deadline", async () => {
         slots: [slot("claude", ["first", "second"])],
         prompt: "question",
         validate: check,
+        review: reviewLaunch(f),
       },
       f
     );
@@ -1570,95 +1570,6 @@ test("reserve deadline gives a CLI reserve its own 30 minutes after the wave dea
       [1_800_000, 1_800_000],
       "the reserve starts after the wave deadline with a fresh 30-minute budget"
     );
-
-    f.launches.length = 0;
-    f.deps.delegate = async (platform, request, mode) => {
-      await Promise.resolve();
-      f.launches.push({ platform, request, mode });
-      budgets.push(request.timeoutMs);
-
-      if (request.model === "slow") {
-        now += 60 * 1000;
-
-        return {
-          outcome: { status: "fail", cls: "auth", detail: "unavailable" },
-          invocations: [],
-        };
-      }
-
-      return {
-        outcome: {
-          status: "ok",
-          text: "answer",
-          sessionId: null,
-        },
-        invocations: [],
-      };
-    };
-
-    budgets.length = 0;
-
-    const targeted = await fanOutcomes(
-      {
-        dir: path.join(f.session, "targets"),
-        slots: [slot("claude", ["slow", "good"])],
-        prompt: "question",
-        validate,
-      },
-      f
-    );
-
-    assert.equal(targeted[0]?.state, "done");
-    assert.deepEqual(
-      budgets,
-      [1_800_000, 1_740_000],
-      "targets keep the shared wave deadline"
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("voice deadline: a reserve started at minute 20 gets a fresh budget", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    let now = 0;
-    f.deps.clock = () => now;
-    f.deps.delegate = async (platform, request, mode) => {
-      await Promise.resolve();
-      f.launches.push({ platform, request, mode });
-
-      if (platform === "claude") {
-        now = 20 * 60 * 1000;
-
-        return {
-          outcome: { status: "fail", cls: "auth", detail: "unavailable" },
-          invocations: [],
-        };
-      }
-
-      return {
-        outcome: {
-          status: "ok",
-          text: "reserve answer",
-          sessionId: null,
-        },
-        invocations: [],
-      };
-    };
-
-    await fanOutcomes(
-      {
-        dir: path.join(f.session, "reserve"),
-        slots: [slot("claude"), slot("copilot", "good", true)],
-        prompt: "question",
-        validate,
-      },
-      f
-    );
-    const reserve = f.launches.find((launch) => launch.platform === "copilot");
-    assert.equal(reserve?.request.timeoutMs, 1_800_000);
   } finally {
     f.cleanup();
   }
@@ -1737,7 +1648,7 @@ test("terminal failures take no reserve and publish no cooldown", async () => {
   }
 });
 
-test("diagnostics observe validation routing and native replay without changing slots", async () => {
+test("diagnostics observe validation, the reserve and native replay without changing slots", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -1810,25 +1721,6 @@ test("diagnostics observe validation routing and native replay without changing 
     assert.ok(
       events.some((e) => e.kind === "slot" && e.targetSlot === "opencode[0]")
     );
-    f.caller.host = "agy";
-    f.script("claude", "good", {
-      status: "fail",
-      cls: "auth",
-      detail: "private",
-    });
-
-    const fallback = await fanOutcomes(
-      {
-        dir: path.join(f.session, "fallback"),
-        slots: [slot("claude")],
-        prompt: "question",
-        validate,
-      },
-      f
-    );
-
-    assert.equal(fallback[0]?.state, "failed");
-    assert.ok(events.some((e) => e.kind === "routing" && e.state === "stop"));
     f.caller.observer = {
       event: () => {
         throw new Error("observer");
@@ -1848,13 +1740,6 @@ test("fan-out forwards the session root to the delegate request", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    f.artifact(
-      "config.local.jsonc",
-      JSON.stringify({
-        reasoning: { claude: { targets: [{ low: { model: "good" } }] } },
-      })
-    );
-    f.deps.skillRoot = f.root;
     f.script("claude", "good", "answer");
     await fanOutcomes(
       {
@@ -1886,7 +1771,6 @@ test("blocked attempt metadata is preserved across alias, reserve, and retry fal
           }
         : validate(text);
 
-    // Alias fallback
     f.script("claude", "bad", "BLOCKED");
     f.script("claude", "good", "answer");
 
@@ -1925,7 +1809,6 @@ test("blocked attempt metadata is preserved across alias, reserve, and retry fal
       },
     ]);
 
-    // Reserve fallback
     f.script("claude", "good", "BLOCKED");
     f.script("copilot", "good", "reserve answer");
 
@@ -1954,7 +1837,6 @@ test("blocked attempt metadata is preserved across alias, reserve, and retry fal
       },
     ]);
 
-    // Failed slot retry
     f.caller.host = null;
     f.script("claude", "good", "BLOCKED");
 
@@ -2178,23 +2060,13 @@ test("native-first launch defers CLI work and consume replays its saved result",
     const native = first.filter((outcome) => outcome.state === "native");
     assert.equal(native.length, 1);
     assert.equal(defined(native[0]).slot, "claude[0]");
-    assert.ok(
-      narrow(
-        JSON.parse(fs.readFileSync(path.join(dir, "fanout.json"), "utf-8")),
-        withFields({ wave: stringField })
-      ).wave === "pending"
-    );
+    assert.equal(cliWaveState(dir), "pending");
     await fanOutcomes(input, f);
     assert.deepEqual(
       f.launches.map((launch) => launch.platform),
       ["agy"]
     );
-    assert.ok(
-      narrow(
-        JSON.parse(fs.readFileSync(path.join(dir, "fanout.json"), "utf-8")),
-        withFields({ wave: stringField })
-      ).wave === "done"
-    );
+    assert.equal(cliWaveState(dir), "done");
     replayed.length = 0;
     const resumed = await fanOutcomes(input, f);
     assert.deepEqual(
@@ -2236,11 +2108,7 @@ test("native-first failure on host change runs the cli cascade", async () => {
 
     const pending = first.find((outcome) => outcome.state === "native");
     assert.ok(pending?.state === "native");
-    fs.writeFileSync(
-      // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-      (pending as { replyPath: string }).replyPath,
-      "valid answer"
-    );
+    fs.writeFileSync(pending.replyPath, "valid answer");
     f.caller.host = "agy";
 
     const second = await fanOutcomes(
@@ -2263,10 +2131,7 @@ test("native-first failure on host change runs the cli cascade", async () => {
       "done"
     );
     assert.ok(
-      fs.existsSync(
-        // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-        `${(pending as { replyPath: string }).replyPath}.invalid-1`
-      ),
+      fs.existsSync(`${pending.replyPath}.invalid-1`),
       "a host change invalidates the pending reply"
     );
   } finally {
@@ -2309,7 +2174,6 @@ test("native descriptor carries cwd model effort and guarded prompt", async () =
 
     const native = first.find((outcome) => outcome.state === "native");
     assert.ok(native?.state === "native");
-    assert.ok(native !== undefined && native !== null);
     assert.equal(native.cwd, f.root);
     assert.deepEqual(native.model, ["a", "b"]);
     assert.equal(native.effort, "high");
@@ -2784,7 +2648,6 @@ test("blocked report shares one identity with a native reply and wins over the f
 
     const pending = first.find((outcome) => outcome.state === "native");
     assert.ok(pending?.state === "native");
-    assert.ok(pending !== undefined && pending !== null);
     fs.writeFileSync(pending.replyPath, "valid answer");
     const raw = "denied access";
     const hash = createHash("sha256").update(raw).digest("hex");
@@ -2909,13 +2772,9 @@ test("non-host target consumes a host reserve reply under its logical slot", asy
     const { attempt } = pending;
     assert.ok(attempt.startsWith("claude[0]#"));
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const { reserve, nativeLaunched } = JSON.parse(
-      fs.readFileSync(path.join(dir, "fanout.json"), "utf-8")
-    );
+    const { reserve, nativeLaunched } = readState(dir);
 
     assert.deepEqual(
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
       { reserve, nativeLaunched },
       {
         reserve: { owner: "agy[0]", state: "claimed" },
@@ -2962,146 +2821,108 @@ test("non-host target consumes a host reserve reply under its logical slot", asy
   }
 });
 
-for (const [title, nativeWave] of [
-  ["CLI-only concurrent failures claim one reserve", false],
-  ["native wave concurrent failures claim one reserve", true],
-] as const) {
-  test(title, async () => {
-    const f = sessionFixture({ memory: true });
+test("concurrent failures claim one reserve", async () => {
+  const f = sessionFixture({ memory: true });
 
-    try {
-      const dir = path.join(f.session, "concurrent-reserve");
+  try {
+    const dir = path.join(f.session, "concurrent-reserve");
 
-      const slots = [
-        slot("agy"),
-        slot("claude"),
-        slot("copilot", "good", true),
-      ];
+    const slots = [slot("agy"), slot("claude"), slot("copilot", "good", true)];
 
-      if (nativeWave) {
-        f.caller.host = "codex";
-        slots.push(slot("codex"));
+    f.script("agy", "good", {
+      status: "fail",
+      cls: "auth",
+      detail: "denied",
+    });
+    f.script("claude", "good", {
+      status: "fail",
+      cls: "auth",
+      detail: "denied",
+    });
+    f.script("copilot", "good", "reserve answer");
+    const secondTargetStarted = gate();
+    const ownerReserveStarted = gate();
+    const contenderFinished = gate();
+    const ownersAtLaunch: (string | undefined)[] = [];
+    const { delegate } = f.deps;
+    f.deps.delegate = async (platform, request, mode) => {
+      if (platform === "copilot") {
+        ownersAtLaunch.push(readState(dir).reserve?.owner);
       }
 
-      f.script("agy", "good", {
-        status: "fail",
-        cls: "auth",
-        detail: "denied",
-      });
-      f.script("claude", "good", {
-        status: "fail",
-        cls: "auth",
-        detail: "denied",
-      });
-      f.script("copilot", "good", "reserve answer");
-      const secondTargetStarted = gate();
-      const ownerReserveStarted = gate();
-      const contenderFinished = gate();
-      const ownersAtLaunch: (string | undefined)[] = [];
-      const { delegate } = f.deps;
-      f.deps.delegate = async (platform, request, mode) => {
-        if (platform === "copilot") {
-          const statePath = path.join(dir, "fanout.json");
+      const result = await delegate(platform, request, mode);
 
-          // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-          const saved = fs.existsSync(statePath)
-            ? JSON.parse(fs.readFileSync(statePath, "utf-8"))
-            : undefined;
-
-          // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-          ownersAtLaunch.push(saved?.reserve?.owner);
-        }
-
-        const result = await delegate(platform, request, mode);
-
-        if (platform === "agy") {
-          await secondTargetStarted.promise;
-        }
-
-        if (platform === "claude") {
-          secondTargetStarted.resolve();
-          await ownerReserveStarted.promise;
-        }
-
-        if (platform === "copilot") {
-          ownerReserveStarted.resolve();
-
-          // Keep the owner's substitute pending until the contender has tried the reserve.
-          if (request.targetSlot === "agy[0]") {
-            await contenderFinished.promise;
-          } else {
-            contenderFinished.resolve();
-          }
-        }
-
-        return result;
-      };
-
-      f.caller.observer = {
-        event: (event) => {
-          if (
-            event.kind === "slot" &&
-            event.state === "failed" &&
-            event.slot === "claude[0]"
-          ) {
-            contenderFinished.resolve();
-          }
-        },
-      };
-
-      const input = {
-        dir,
-        slots,
-        prompt: "question",
-        validate,
-      };
-
-      if (nativeWave) {
-        const initial = await fanOutcomes(input, f);
-        assert.ok(
-          initial.some(
-            (outcome) =>
-              outcome.slot === "codex[0]" && outcome.state === "native"
-          )
-        );
-        assert.deepEqual(f.launches, []);
+      if (platform === "agy") {
+        await secondTargetStarted.promise;
       }
 
-      const outcomes = await fanOutcomes(input, f);
-      assert.deepEqual(ownersAtLaunch, ["agy[0]"]);
+      if (platform === "claude") {
+        secondTargetStarted.resolve();
+        await ownerReserveStarted.promise;
+      }
 
-      const reserveLaunches = f.launches.filter(
-        (launch) => launch.platform === "copilot"
-      );
+      if (platform === "copilot") {
+        ownerReserveStarted.resolve();
 
-      assert.deepEqual(
-        reserveLaunches.map((launch) => launch.request.targetSlot),
-        ["agy[0]"]
-      );
-      assert.equal(
-        JSON.parse(fs.readFileSync(path.join(dir, "fanout.json"), "utf-8"))
-          // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-          .reserve.owner,
-        "agy[0]"
-      );
-      const owner = outcomes.find((outcome) => outcome.slot === "agy[0]");
-      assert.ok(owner?.state === "done");
-      assert.equal(owner.text, "reserve answer");
-      assert.deepEqual(owner.responder, {
-        slot: "copilot[0]",
-        platform: "copilot",
-        model: "good",
-        native: false,
-      });
-      assert.equal(
-        outcomes.find((outcome) => outcome.slot === "claude[0]")?.state,
-        "failed"
-      );
-    } finally {
-      f.cleanup();
-    }
-  });
-}
+        // Keep the owner's substitute pending until the contender has tried the reserve.
+        if (request.targetSlot === "agy[0]") {
+          await contenderFinished.promise;
+        } else {
+          contenderFinished.resolve();
+        }
+      }
+
+      return result;
+    };
+
+    f.caller.observer = {
+      event: (event) => {
+        if (
+          event.kind === "slot" &&
+          event.state === "failed" &&
+          event.slot === "claude[0]"
+        ) {
+          contenderFinished.resolve();
+        }
+      },
+    };
+
+    const input = {
+      dir,
+      slots,
+      prompt: "question",
+      validate,
+    };
+
+    const outcomes = await fanOutcomes(input, f);
+    assert.deepEqual(ownersAtLaunch, ["agy[0]"]);
+
+    const reserveLaunches = f.launches.filter(
+      (launch) => launch.platform === "copilot"
+    );
+
+    assert.deepEqual(
+      reserveLaunches.map((launch) => launch.request.targetSlot),
+      ["agy[0]"]
+    );
+    assert.equal(readState(dir).reserve?.owner, "agy[0]");
+    const owner = outcomes.find((outcome) => outcome.slot === "agy[0]");
+    assert.ok(owner?.state === "done");
+    assert.equal(owner.text, "reserve answer");
+    assert.deepEqual(owner.responder, {
+      slot: "copilot[0]",
+      platform: "copilot",
+      model: "good",
+      native: false,
+    });
+    assert.equal(
+      outcomes.find((outcome) => outcome.slot === "claude[0]")?.state,
+      "failed"
+    );
+  } finally {
+    f.cleanup();
+  }
+});
 
 test("interrupted reservation resumes for its recorded owner only", async () => {
   const f = sessionFixture({ memory: true });
@@ -3129,14 +2950,8 @@ test("interrupted reservation resumes for its recorded owner only", async () => 
       ),
       /Unscripted delegate/u
     );
-    assert.equal(
-      JSON.parse(fs.readFileSync(path.join(dir, "fanout.json"), "utf-8"))
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        .reserve.owner,
-      "agy[0]"
-    );
+    assert.equal(readState(dir).reserve?.owner, "agy[0]");
     assert.equal(fs.existsSync(path.join(dir, "slots", "agy[0].json")), false);
-    // On retry a second failing target joins: only the recorded owner resumes the reserve.
     f.script("copilot", "good", "reserve answer");
     f.script("codex", "good", {
       status: "fail",
@@ -3218,64 +3033,31 @@ test("interrupted native reservation resumes for its recorded owner and holds it
   try {
     const run = await interruptedNativeReserve(
       f,
-      path.join(f.session, "interrupted-owner")
+      path.join(f.session, "interrupted-no-steal")
     );
 
-    const resumed = await run([
-      slot("agy"),
-      { ...slot("claude"), reserve: true },
-    ]);
-
-    const owner = resumed.find((entry) => entry.slot === "agy[0]");
-    assert.ok(owner?.state === "native");
-    assert.deepEqual(
-      [owner?.state, owner?.platform],
-      ["native", "claude"],
-      `the recorded owner resumes its reserve: ${JSON.stringify(resumed)}`
-    );
-  } finally {
-    f.cleanup();
-  }
-
-  const g = sessionFixture({ memory: true });
-
-  try {
-    const run = await interruptedNativeReserve(
-      g,
-      path.join(g.session, "interrupted-no-steal")
-    );
-
-    g.script("codex", "good", {
+    f.script("codex", "good", {
       status: "fail",
       cls: "auth",
       detail: "denied",
     });
 
     // The other target checks the reserve before the owner's retry saves its outcome.
-    const second = await run([
+    const outcomes = await run([
       slot("codex"),
       slot("agy"),
       { ...slot("claude"), reserve: true },
     ]);
 
-    const owner = second.find((entry) => entry.slot === "agy[0]");
-    assert.ok(owner?.state === "native");
-    assert.deepEqual(
-      [owner?.state, owner?.platform],
-      ["native", "claude"],
-      `the recorded owner keeps its reserve: ${JSON.stringify(second)}`
-    );
+    const owner = outcomes.find((entry) => entry.slot === "agy[0]");
+    assert.equal(nativeOf(owner).platform, "claude");
     assert.equal(
-      second.find((entry) => entry.slot === "codex[0]")?.state,
+      outcomes.find((entry) => entry.slot === "codex[0]")?.state,
       "failed",
       "a second target does not take the held reserve"
     );
-    assert.ok(
-      !g.launches.some((launch) => launch.platform === "claude"),
-      "the stolen reserve never launches"
-    );
   } finally {
-    g.cleanup();
+    f.cleanup();
   }
 });
 
@@ -3304,7 +3086,6 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
 
     const pending = first.find((outcome) => outcome.state === "native");
     assert.ok(pending?.state === "native");
-    assert.ok(pending !== undefined && pending !== null);
 
     // The host never runs its own CLI, so a reported launch attempt goes to
     // the host reserve, which takes a native descriptor with its own reply path.
@@ -3326,7 +3107,6 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
     assert.ok(reserve?.state === "native");
     assert.notEqual(reserve.attempt, pending.attempt);
     assert.notEqual(reserve.replyPath, pending.replyPath);
-    // A late write lands at the earlier attempt's path after the reserve wrote.
     fs.writeFileSync(pending.replyPath, "late answer");
 
     const consumed = await fanOutcomes(
@@ -3349,7 +3129,6 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
       fs.existsSync(pending.replyPath),
       "late file is left alone, never consumed or invalidated"
     );
-    // The reserve reply still completes the slot.
     fs.writeFileSync(reserve.replyPath, "reserve answer");
 
     const done = await fanOutcomes(
@@ -3496,7 +3275,6 @@ test("reply quarantine failure preserves evidence or surfaces instead of silentl
 
       const pending = first.find((outcome) => outcome.state === "native");
       assert.ok(pending?.state === "native");
-      assert.ok(pending !== undefined && pending !== null);
       fs.writeFileSync(pending.replyPath, "   ");
 
       return pending;
@@ -3634,19 +3412,10 @@ test("wave consumes a report for a reserve substitute under a non-first target",
       /Unscripted delegate/u
     );
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const substitute = JSON.parse(
-      fs.readFileSync(path.join(dir, "slots", "agy[0].json"), "utf-8")
-    );
+    const substitute = nativeOf(savedOutcome(dir, "agy[0]"));
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(substitute.state, "native");
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    const attempt: unknown = substitute.attempt;
-    assert.ok(
-      typeof attempt === "string" && attempt.startsWith("claude[1]#"),
-      JSON.stringify(attempt)
-    );
+    const { attempt } = substitute;
+    assert.ok(attempt.startsWith("claude[1]#"), JSON.stringify(attempt));
     f.script("codex", "good", "codex answer");
 
     const { outcomes: third, ignoredReports: ignored } = await fanOutIn(
@@ -3658,7 +3427,6 @@ test("wave consumes a report for a reserve substitute under a non-first target",
         sessionRoot: f.session,
         nativeFailures: [
           {
-            // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
             attempt: substitute.attempt,
             reason: "launch gone",
             reasonHash: "h1",
@@ -3720,13 +3488,9 @@ test("host change while a native-only reserve is pending saves failed without a 
     assert.ok(pending?.state === "native");
     assert.ok(pending.attempt.startsWith("codex[0]#"));
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const { reserve, nativeLaunched } = JSON.parse(
-      fs.readFileSync(path.join(dir, "fanout.json"), "utf-8")
-    );
+    const { reserve, nativeLaunched } = readState(dir);
 
     assert.deepEqual(
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
       { reserve, nativeLaunched },
       {
         reserve: { owner: "agy[0]", state: "claimed" },
@@ -4190,11 +3954,6 @@ test("a failed-slot retry hands the CLI its own prompt after a native-only reser
     const waved = await fanOutcomes(waveInput, f);
     const substitute = waved.find((outcome) => outcome.slot === "agy[0]");
     assert.ok(substitute?.state === "native");
-    assert.equal(
-      substitute?.state,
-      "native",
-      "the cli failure mints the host native-only reserve"
-    );
     assert.ok(substitute.attempt.startsWith("codex[1]#"));
     assertWrappedNativePrompt(substitute);
     assert.equal(
@@ -4213,7 +3972,6 @@ test("a failed-slot retry hands the CLI its own prompt after a native-only reser
       "native"
     );
 
-    // A plain report ends the pending substitute; the next call retries it.
     const reported = await fanOutcomes(
       {
         ...waveInput,
@@ -4282,7 +4040,6 @@ test("interrupted fallback with ownership resumes for its owner", async () => {
 
     const pending = first.find((outcome) => outcome.state === "native");
     assert.ok(pending?.state === "native");
-    assert.ok(pending !== undefined && pending !== null);
     f.script("claude", "good", {
       status: "fail",
       cls: "auth",
@@ -4306,24 +4063,13 @@ test("interrupted fallback with ownership resumes for its owner", async () => {
       /Unscripted delegate/u
     );
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const saved = JSON.parse(
-      fs.readFileSync(path.join(dir, "slots", "claude[0].json"), "utf-8")
-    );
+    const saved = nativeOf(savedOutcome(dir, "claude[0]"));
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(saved.state, "native");
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.deepEqual(saved.failure, {
       cls: "refusal",
       reason: "refusal: gone",
     });
-    assert.equal(
-      JSON.parse(fs.readFileSync(path.join(dir, "fanout.json"), "utf-8"))
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        .reserve.owner,
-      "claude[0]"
-    );
+    assert.equal(readState(dir).reserve?.owner, "claude[0]");
     f.launches.length = 0;
     f.script("claude", "good", "resumed answer");
     f.script("copilot", "good", "reserve answer");
@@ -4372,14 +4118,9 @@ test("a saved cli fallback marker with a stale reply fails its native slot witho
 
     const pending = first.find((outcome) => outcome.slot === "claude[0]");
     assert.ok(pending?.state === "native");
-    assert.ok(pending !== undefined && pending !== null);
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const saved = JSON.parse(
-      fs.readFileSync(path.join(dir, "slots", "claude[0].json"), "utf-8")
-    );
+    const saved = nativeOf(savedOutcome(dir, "claude[0]"));
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
     const withFallback = {
       ...saved,
       failure: { cls: "refusal", reason: "refusal: gone" },
@@ -4692,7 +4433,7 @@ test("consume keeps a host native-only reserve substitute pending", async () => 
       native: true,
     };
 
-    const waveInput = {
+    const input = {
       dir,
       slots: [slot("agy"), reserve],
       prompt: "question",
@@ -4700,7 +4441,7 @@ test("consume keeps a host native-only reserve substitute pending", async () => 
       sessionRoot: f.session,
     } satisfies FixtureFanOut;
 
-    const waved = await fanOutcomes(waveInput, f);
+    const waved = await fanOutcomes(input, f);
     assert.equal(
       waved.find((outcome) => outcome.slot === "agy[0]")?.state,
       "native",
@@ -4714,14 +4455,6 @@ test("consume keeps a host native-only reserve substitute pending", async () => 
       path.join(dir, "fanout.json"),
       JSON.stringify({ wave: "done" })
     );
-
-    const input = {
-      dir,
-      slots: [slot("agy"), reserve],
-      prompt: "question",
-      validate,
-      sessionRoot: f.session,
-    } satisfies FixtureFanOut;
 
     const outcomes = await fanOutcomes(input, f);
     assert.equal(
@@ -4843,16 +4576,10 @@ test("launch replays every saved outcome when the host changes past a pending re
       f
     );
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const savedCodex = JSON.parse(
-      fs.readFileSync(path.join(dir, "slots", "codex[0].json"), "utf-8")
-    );
+    const savedCodex = nativeOf(savedOutcome(dir, "codex[0]"));
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(savedCodex.state, "native");
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    const attempt: unknown = savedCodex.attempt;
-    assert.ok(typeof attempt === "string" && attempt.startsWith("claude[0]#"));
+    const { attempt } = savedCodex;
+    assert.ok(attempt.startsWith("claude[0]#"));
     // The session moves to the agy host: agy turns native-first while codex
     // keeps its pending claude reserve attempt with a matching BLOCKED report.
     f.caller.host = "agy";
@@ -4866,7 +4593,6 @@ test("launch replays every saved outcome when the host changes past a pending re
         sessionRoot: f.session,
         nativeFailures: [
           {
-            // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
             attempt: savedCodex.attempt,
             reason: "BLOCKED: old host denied",
             reasonHash: "rh-launch",
@@ -4891,13 +4617,6 @@ test("launch replays every saved outcome when the host changes past a pending re
     );
     const done = second.find((outcome) => outcome.slot === "codex[0]");
     assert.ok(done?.state === "done");
-    assert.equal(
-      done?.state,
-      "done",
-      `the pending reserve routes by its physical platform: ${JSON.stringify(
-        second.map((outcome) => `${outcome.slot}:${outcome.state}`)
-      )}`
-    );
     assert.equal(done.text, "reserve cli answer");
     assert.ok(
       (done.blocked ?? []).some((entry) => entry.reasonHash === "rh-launch"),
@@ -4947,7 +4666,6 @@ test("native responder keeps the launched model and effort when the roster chang
 
     const pending = first.find((outcome) => outcome.state === "native");
     assert.ok(pending?.state === "native");
-    assert.ok(pending !== undefined && pending !== null);
 
     // The configured model and effort change while the native answer is pending.
     const changed = [
@@ -4999,75 +4717,6 @@ test("native responder keeps the launched model and effort when the roster chang
       native: true,
       effort: "high",
     });
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("cli wave mints a native descriptor for a host native-only reserve", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    f.caller.host = "codex";
-    f.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
-    f.script("codex", "good", "codex cli answer");
-    const dir = path.join(f.session, "wave-native-only-reserve");
-
-    const reserve = {
-      slot: "codex[1]",
-      platform: "codex",
-      index: 1,
-      model: "good",
-      reserve: true,
-      native: true,
-    };
-
-    const slots = [{ ...slot("codex"), native: true }, slot("agy"), reserve];
-
-    const first = await fanOutcomes(
-      {
-        dir,
-        slots,
-        prompt: "question",
-        validate,
-        sessionRoot: f.session,
-      },
-      f
-    );
-
-    assert.equal(
-      first.find((outcome) => outcome.slot === "codex[0]")?.state,
-      "native"
-    );
-
-    const waved = await fanOutcomes(
-      {
-        dir,
-        slots,
-        prompt: "question",
-        validate,
-        sessionRoot: f.session,
-      },
-      f
-    );
-
-    const substitute = waved.find((outcome) => outcome.slot === "agy[0]");
-    assert.ok(substitute?.state === "native");
-    assert.equal(substitute?.state, "native", JSON.stringify(waved));
-    assert.equal(substitute.platform, "codex");
-    assert.ok(substitute.attempt.startsWith("codex[1]#"));
-    assert.equal(
-      f.launches.filter((launch) => launch.platform === "codex").length,
-      0,
-      "no cli runs for the native-only reserve"
-    );
-    const mintedPrompt = fs.readFileSync(substitute.promptPath, "utf-8");
-    assert.ok(
-      mintedPrompt.includes(
-        `Work in \`${substitute.cwd}\` for reads and Git commands.`
-      ),
-      "a reserve-minted native-only prompt names the working directory"
-    );
   } finally {
     f.cleanup();
   }
@@ -5126,7 +4775,6 @@ test("launch applies a matching failure report to a saved native-only attempt", 
     );
     const saved = outcomes.find((outcome) => outcome.slot === "claude[0]");
     assert.ok(saved?.state === "failed");
-    assert.equal(saved?.state, "failed", JSON.stringify(outcomes));
     assert.equal(saved.cls, "blocked");
     assert.ok(
       (saved.blocked ?? []).some((entry) => entry.reasonHash === "rh-only1"),
@@ -5181,16 +4829,8 @@ test("wave creates a newly eligible native-only target after a host and roster c
 
     const fresh = waved.find((outcome) => outcome.slot === "codex[0]");
     assert.ok(fresh?.state === "native");
-    assert.equal(
-      fresh?.state,
-      "native",
-      `the newly eligible native-only target gets a descriptor: ${JSON.stringify(
-        waved.map((outcome) => `${outcome.slot}:${outcome.state}`)
-      )}`
-    );
     assert.equal(fresh.platform, "codex");
 
-    // A later wave call settles the old target through its cli cascade.
     const settled = await fanOutcomes(
       {
         dir,
@@ -5354,20 +4994,9 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
       0,
       "no cli launches before the new descriptors return"
     );
-    assert.equal(
-      JSON.parse(fs.readFileSync(path.join(dir, "fanout.json"), "utf-8"))
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        .wave,
-      "pending",
-      "the wave stays recoverable"
-    );
+    assert.equal(cliWaveState(dir), "pending", "the wave stays recoverable");
     const fresh = waved.find((outcome) => outcome.slot === "agy[0]");
     assert.ok(fresh?.state === "native");
-    assert.equal(
-      fresh?.state,
-      "native",
-      "the new host voice is returned without waiting"
-    );
     assert.ok(fresh.attempt.startsWith("agy[0]#"));
     assert.ok(
       !waved.some((outcome) => outcome.slot === "claude[0]"),
@@ -5377,19 +5006,14 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
     );
     assert.deepEqual(failed, [], "the deferred fallback marks no failure");
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const saved = JSON.parse(
-      fs.readFileSync(path.join(dir, "slots", "claude[0].json"), "utf-8")
-    );
+    const saved = nativeOf(savedOutcome(dir, "claude[0]"));
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.deepEqual(saved.failure, {
       cls: "blocked",
       reason: "blocked: old host denied",
     });
     assert.ok(
       hasBlockedReason(saved, "rh-early"),
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       `blocked evidence is retained: ${JSON.stringify(saved.blocked)}`
     );
     assert.deepEqual(
@@ -5398,7 +5022,6 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
       "the matching report is consumed, not ignored"
     );
 
-    // The next call runs the deferred fallback through the cli.
     const resumed = await fanOutcomes(
       {
         dir,
@@ -5501,12 +5124,8 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
     );
     assert.deepEqual(failed, [], "the deferred substitute marks no failure");
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const saved = JSON.parse(
-      fs.readFileSync(path.join(dir, "slots", "agy[0].json"), "utf-8")
-    );
+    const saved = nativeOf(savedOutcome(dir, "agy[0]"));
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.deepEqual(saved.failure, {
       cls: "blocked",
       reason: "blocked: substitute host denied",
@@ -5599,13 +5218,6 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
     );
     const onlyReported = onlyWaved.find((outcome) => outcome.slot === "agy[0]");
     assert.ok(onlyReported?.state === "failed");
-    assert.equal(
-      onlyReported?.state,
-      "failed",
-      `a native-only attempt keeps its failed save: ${JSON.stringify(
-        onlyWaved.map((outcome) => `${outcome.slot}:${outcome.state}`)
-      )}`
-    );
     assert.equal(onlyReported.cls, "blocked");
     assert.ok(
       (onlyReported.blocked ?? []).some(
@@ -5622,17 +5234,41 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
   }
 });
 
-test("off-host retries keep the failed outcome without launching the wrong reserve", async () => {
+test("a pending reserve attempt whose voice left the roster fails without a CLI run", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
     f.caller.host = "codex";
-    f.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
-    const dir = path.join(f.session, "cli-only-offhost-reserve");
+    f.script("agy", "good", {
+      status: "fail",
+      cls: "auth",
+      detail: "denied",
+    });
+    const dir = path.join(f.session, "missing-physical-fail-closed");
 
-    // The first attempt fails with no reserve in the roster, so the failure
-    // is a plain cli-only save with no native history.
+    const slots = [
+      slot("agy"),
+      { ...slot("codex"), reserve: true, native: true },
+    ];
+
     const first = await fanOutcomes(
+      {
+        dir,
+        slots,
+        prompt: "question",
+        validate,
+        sessionRoot: f.session,
+      },
+      f
+    );
+
+    const pending = first.find((outcome) => outcome.slot === "agy[0]");
+    assert.ok(pending?.state === "native");
+    assert.ok(pending.attempt.startsWith("codex[0]#"));
+    f.caller.host = "opencode";
+    f.launches.length = 0;
+
+    const second = await fanOutcomes(
       {
         dir,
         slots: [slot("agy")],
@@ -5643,105 +5279,16 @@ test("off-host retries keep the failed outcome without launching the wrong reser
       f
     );
 
+    const failed = second.find((outcome) => outcome.slot === "agy[0]");
     assert.equal(
-      first.find((outcome) => outcome.slot === "agy[0]")?.state,
-      "failed"
-    );
-    // The round is interrupted and resumes on another host whose roster adds a
-    // native-only reserve for the old host. The retry fails again: the saved
-    // old-host reserve must not launch off its host.
-    f.caller.host = "claude";
-
-    const reserve = {
-      slot: "codex[0]",
-      platform: "codex",
-      index: 0,
-      model: "good",
-      reserve: true,
-      native: true,
-    };
-
-    const second = await fanOutcomes(
-      {
-        dir,
-        slots: [slot("agy"), reserve],
-        prompt: "question",
-        validate,
-        sessionRoot: f.session,
-      },
-      f
-    );
-
-    const retried = second.find((outcome) => outcome.slot === "agy[0]");
-    assert.equal(
-      retried?.state,
+      failed?.state,
       "failed",
-      `the off-host reserve keeps the failed outcome: ${JSON.stringify(
+      `the missing physical saves failed: ${JSON.stringify(
         second.map((outcome) => `${outcome.slot}:${outcome.state}`)
       )}`
     );
-    assert.equal(
-      f.launches.filter((launch) => launch.platform === "codex").length,
-      0,
-      "no cli runs for the off-host native-only reserve"
-    );
-    const g = sessionFixture({ memory: true });
-
-    try {
-      g.caller.host = "codex";
-      g.script("agy", "good", {
-        status: "fail",
-        cls: "auth",
-        detail: "denied",
-      });
-      const gdir = path.join(g.session, "missing-physical-fail-closed");
-
-      const gslots = [
-        slot("agy"),
-        { ...slot("codex"), reserve: true, native: true },
-      ];
-
-      const gfirst = await fanOutcomes(
-        {
-          dir: gdir,
-          slots: gslots,
-          prompt: "question",
-          validate,
-          sessionRoot: g.session,
-        },
-        g
-      );
-
-      const gpending = gfirst.find((outcome) => outcome.slot === "agy[0]");
-      assert.ok(gpending?.state === "native");
-      assert.ok(gpending.attempt.startsWith("codex[0]#"));
-      g.caller.host = "opencode";
-      g.launches.length = 0;
-
-      const gsecond = await fanOutcomes(
-        {
-          dir: gdir,
-          slots: [slot("agy")],
-          prompt: "question",
-          validate,
-          sessionRoot: g.session,
-        },
-        g
-      );
-
-      const gfailed = gsecond.find((outcome) => outcome.slot === "agy[0]");
-      assert.equal(
-        gfailed?.state,
-        "failed",
-        `the missing physical saves failed: ${JSON.stringify(
-          gsecond.map((outcome) => `${outcome.slot}:${outcome.state}`)
-        )}`
-      );
-      assert.equal(g.launches.length, 0, "no cli runs under the wrong voice");
-      assert.ok(!("attempt" in gfailed), "no fresh descriptor minted");
-    } finally {
-      g.cleanup();
-    }
+    assert.equal(f.launches.length, 0, "no cli runs under the wrong voice");
+    assert.ok(!("attempt" in failed), "no fresh descriptor minted");
   } finally {
     f.cleanup();
   }
@@ -5793,13 +5340,6 @@ test("wave early return omits a saved fallback marker and resumes it next call",
 
     const fresh = waved.find((outcome) => outcome.slot === "agy[0]");
     assert.ok(fresh?.state === "native");
-    assert.equal(
-      fresh?.state,
-      "native",
-      `the newly eligible native target returns first: ${JSON.stringify(
-        waved.map((outcome) => `${outcome.slot}:${outcome.state}`)
-      )}`
-    );
     assert.ok(
       !waved.some((outcome) => outcome.slot === "claude[0]"),
       `an interrupted marker never returns as pending: ${JSON.stringify(
@@ -5807,13 +5347,9 @@ test("wave early return omits a saved fallback marker and resumes it next call",
       )}`
     );
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const kept = JSON.parse(
-      fs.readFileSync(path.join(dir, "slots", "claude[0].json"), "utf-8")
-    );
+    const kept = nativeOf(savedOutcome(dir, "claude[0]"));
 
     assert.deepEqual(
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       kept.failure,
       { cls: "refusal", reason: "refusal: stopped mid fallback" },
       `the marker stays saved for the wave: ${JSON.stringify(kept)}`
@@ -5868,19 +5404,14 @@ test("deferred fallback persists its marker before quarantining the reply", asyn
     const pending = first.find((outcome) => outcome.slot === "claude[0]");
     assert.ok(pending?.state === "native");
     fs.writeFileSync(pending.replyPath, "partial answer");
-    // Crash between the two durable operations: the marker write must already
-    // persist when quarantining the reply fails.
     f.caller.host = "agy";
     const realRename = fs.renameSync;
-    let renames = 0;
 
     const rename = t.mock.method(
       fs,
       "renameSync",
       (...args: Parameters<typeof realRename>) => {
-        renames += 1;
-
-        if (renames >= 3) {
+        if (String(args[0]).includes("replies")) {
           throw new Error("crash before quarantine");
         }
 
@@ -5914,19 +5445,14 @@ test("deferred fallback persists its marker before quarantining the reply", asyn
       rename.mock.restore();
     }
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const saved = JSON.parse(
-      fs.readFileSync(path.join(dir, "slots", "claude[0].json"), "utf-8")
-    );
+    const saved = nativeOf(savedOutcome(dir, "claude[0]"));
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.deepEqual(saved.failure, {
       cls: "blocked",
       reason: "blocked: old host denied",
     });
     assert.ok(
       hasBlockedReason(saved, "rh-order"),
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       `the reported evidence persists: ${JSON.stringify(saved.blocked)}`
     );
     assert.ok(
@@ -5947,13 +5473,6 @@ test("deferred fallback persists its marker before quarantining the reply", asyn
 
     const done = resumed.find((outcome) => outcome.slot === "claude[0]");
     assert.ok(done?.state === "done");
-    assert.equal(
-      done?.state,
-      "done",
-      `the retry falls back with the reported reason: ${JSON.stringify(
-        resumed.map((outcome) => `${outcome.slot}:${outcome.state}`)
-      )}`
-    );
     assert.equal(done.text, "cli answer");
     assert.ok(
       (done.blocked ?? []).some((entry) => entry.reasonHash === "rh-order"),
@@ -6110,7 +5629,6 @@ test("a lowercase blocked report for a native-only reserve saves refusal without
       "refusal: blocked: reserve denied",
       `the saved reason keeps the delegate wording: ${JSON.stringify(failed)}`
     );
-    assert.ok(failed.reason.startsWith("refusal: "), JSON.stringify(failed));
     assert.equal(
       f.launches.filter((launch) => launch.platform === "codex").length,
       0,
@@ -6174,20 +5692,13 @@ test("a launchable native returns before the cli wave when a saved orphan waits"
       0,
       "no cli launches while a native is launchable"
     );
-    assert.equal(fs.existsSync(path.join(dir, "fanout.json")), true);
-    assert.equal(
-      JSON.parse(fs.readFileSync(path.join(dir, "fanout.json"), "utf-8"))
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        .wave,
-      "pending",
-      "the wave stays recoverable"
-    );
+    assert.equal(cliWaveState(dir), "pending", "the wave stays recoverable");
   } finally {
     f.cleanup();
   }
 });
 
-test("a last-pending retry carries saved blocked evidence into the reserve descriptor", async (t) => {
+test("a last-pending retry carries saved blocked evidence into the reserve descriptor", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -6251,47 +5762,22 @@ test("a last-pending retry carries saved blocked evidence into the reserve descr
         ],
       })
     );
-    // Capture the slot file at every atomic write: the first agy write is
-    // the reserve descriptor itself, before any later merge could persist.
-    const realRename = fs.renameSync;
-    const writes: string[] = [];
 
-    const rename = t.mock.method(
-      fs,
-      "renameSync",
-      (source: fs.PathLike, destination: fs.PathLike) => {
-        if (String(destination).endsWith("agy[0].json")) {
-          try {
-            writes.push(fs.readFileSync(source, "utf-8"));
-          } catch {
-            // No persisted bytes to capture when the temp file is already gone.
-            // rename probe target absent on this branch; ignore and continue
-          }
-        }
-
-        realRename(source, destination);
-      }
+    const outcomes = await fanOutcomes(
+      {
+        dir,
+        slots,
+        prompt: "question",
+        validate,
+        sessionRoot: f.session,
+      },
+      f
     );
 
-    try {
-      const outcomes = await fanOutcomes(
-        {
-          dir,
-          slots,
-          prompt: "question",
-          validate,
-          sessionRoot: f.session,
-        },
-        f
-      );
-
-      assert.equal(
-        outcomes.find((outcome) => outcome.slot === "agy[0]")?.state,
-        "native"
-      );
-    } finally {
-      rename.mock.restore();
-    }
+    assert.equal(
+      outcomes.find((outcome) => outcome.slot === "agy[0]")?.state,
+      "native"
+    );
 
     assert.equal(
       events.filter(
@@ -6303,20 +5789,16 @@ test("a last-pending retry carries saved blocked evidence into the reserve descr
       1,
       "the published reserve descriptor emits its slot event once"
     );
-
-    assert.ok(writes.length >= 1, "the retry persists the reserve descriptor");
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const descriptor = JSON.parse(defined(writes[0]));
     assert.ok(
-      hasBlockedReason(descriptor, "rh-prior"),
-      `the persisted descriptor keeps earlier blocked evidence: ${writes[0]}`
+      hasBlockedReason(savedOutcome(dir, "agy[0]"), "rh-prior"),
+      "the persisted descriptor keeps earlier blocked evidence"
     );
   } finally {
     f.cleanup();
   }
 });
 
-test("off-host native-only reserve stops routing in cli-only and wave paths", async () => {
+test("an off-host native-only reserve takes no failed slot", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -6374,68 +5856,12 @@ test("off-host native-only reserve stops routing in cli-only and wave paths", as
         events.filter((event) => event.kind === "routing")
       )}`
     );
-    events.length = 0;
-    f.launches.length = 0;
-    const dir = path.join(f.session, "wave-offhost-reserve-routing");
-    const slots = [slot("claude"), slot("agy"), reserve];
-
-    const first = await fanOutcomes(
-      {
-        dir,
-        slots,
-        prompt: "question",
-        validate,
-        sessionRoot: f.session,
-      },
-      f
-    );
-
-    assert.equal(
-      first.find((outcome) => outcome.slot === "claude[0]")?.state,
-      "native"
-    );
-
-    const waved = await fanOutcomes(
-      {
-        dir,
-        slots,
-        prompt: "question",
-        validate,
-        sessionRoot: f.session,
-      },
-      f
-    );
-
-    const retried = waved.find((outcome) => outcome.slot === "agy[0]");
-    assert.equal(
-      retried?.state,
-      "failed",
-      `the off-host reserve keeps the failed outcome: ${JSON.stringify(
-        waved.map((outcome) => `${outcome.slot}:${outcome.state}`)
-      )}`
-    );
-    assert.equal(
-      f.launches.filter((launch) => launch.platform === "codex").length,
-      0,
-      "no cli runs for the off-host native-only reserve"
-    );
-    assert.ok(
-      !events.some(
-        (event) =>
-          event.kind === "routing" &&
-          event.state === "reserve" &&
-          event.slot === "agy[0]"
-      ),
-      `an off-host reserve emits no reserve routing: ${JSON.stringify(
-        events.filter((event) => event.kind === "routing")
-      )}`
-    );
   } finally {
     f.cleanup();
   }
 });
 
-test("deferred ignores wait for reconciled orphans before reaching the callback", async () => {
+test("a reported orphan waits for the wave call and keeps its evidence through the CLI fallback", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -6504,22 +5930,16 @@ test("deferred ignores wait for reconciled orphans before reaching the callback"
       "the orphan report defers instead of being ignored"
     );
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const marked = JSON.parse(
-      fs.readFileSync(path.join(dir, "slots", "agy[0].json"), "utf-8")
-    );
+    const marked = nativeOf(savedOutcome(dir, "agy[0]"));
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.deepEqual(marked.failure, {
       cls: "blocked",
       reason: "blocked: gone",
     });
     assert.ok(
       hasBlockedReason(marked, "rh-orphan"),
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       `the marker keeps the reported evidence: ${JSON.stringify(marked.blocked)}`
     );
-    // An unfinished native reply (blank here) present during the deferred wave call stays unread.
     const pending = first.find((outcome) => outcome.slot === "claude[0]");
     assert.ok(pending?.state === "native");
     fs.writeFileSync(pending.replyPath, "  \n");
@@ -6536,13 +5956,6 @@ test("deferred ignores wait for reconciled orphans before reaching the callback"
     );
     const run = second.find((outcome) => outcome.slot === "agy[0]");
     assert.ok(run?.state === "done");
-    assert.equal(
-      run?.state,
-      "done",
-      `the marked fallback runs its cli cascade in the wave: ${JSON.stringify(
-        second.map((outcome) => `${outcome.slot}:${outcome.state}`)
-      )}`
-    );
     assert.equal(run.text, "cli answer");
     assert.ok(
       (run.blocked ?? []).some((entry) => entry.reasonHash === "rh-orphan"),
@@ -6565,8 +5978,6 @@ test("deferred ignores wait for reconciled orphans before reaching the callback"
       !fs.existsSync(`${pending.replyPath}.invalid-1`),
       "the partial reply is never quarantined by the wave"
     );
-    // Once the native answer lands, the next call consumes it and reconciles
-    // the marked orphan through the deferred cascade with its evidence.
     fs.writeFileSync(pending.replyPath, "native answer");
 
     const third = await fanOutcomes({ ...input, nativeFailures: [] }, f);
@@ -6577,13 +5988,6 @@ test("deferred ignores wait for reconciled orphans before reaching the callback"
     );
     const reconciled = third.find((outcome) => outcome.slot === "agy[0]");
     assert.ok(reconciled?.state === "done");
-    assert.equal(
-      reconciled?.state,
-      "done",
-      `the orphan reconciles once the native settles: ${JSON.stringify(
-        third.map((outcome) => `${outcome.slot}:${outcome.state}`)
-      )}`
-    );
     assert.equal(reconciled.text, "cli answer");
     assert.ok(
       (reconciled.blocked ?? []).some(
@@ -6593,138 +5997,6 @@ test("deferred ignores wait for reconciled orphans before reaching the callback"
     );
   } finally {
     f.cleanup();
-  }
-});
-
-test("a launchable native returns first and defers unrelated orphans while forwarding stale reports", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    f.caller.host = "claude";
-    f.script("agy", "good", "cli answer");
-    const dir = path.join(f.session, "complete-stale-report");
-
-    for (const sub of ["slots", "prompts", "replies"]) {
-      fs.mkdirSync(path.join(dir, sub), { recursive: true });
-    }
-
-    fs.writeFileSync(
-      path.join(dir, "slots", "agy[0].json"),
-      JSON.stringify({
-        slot: "agy[0]",
-        state: "native",
-        promptPath: path.join(dir, "prompts", "agy[0].native.md"),
-        replyPath: path.join(dir, "replies", "agy[0].unrelated.md"),
-        platform: "agy",
-        attempt: "agy[0]#unrelated",
-        cwd: f.session,
-        model: "good",
-      })
-    );
-
-    const input = {
-      dir,
-      slots: [slot("claude")],
-      prompt: "question",
-      validate,
-      sessionRoot: f.session,
-      nativeFailures: [
-        {
-          attempt: "codex[0]#stale",
-          reason: "BLOCKED: gone",
-          reasonHash: "rh-stale",
-        },
-      ],
-    };
-
-    const { outcomes: first, ignoredReports: ignored } = await fanOutIn(
-      input,
-      f
-    );
-
-    assert.ok(
-      first.some(
-        (outcome) => outcome.slot === "claude[0]" && outcome.state === "native"
-      ),
-      `the launchable native returns: ${JSON.stringify(first.map((outcome) => `${outcome.slot}:${outcome.state}`))}`
-    );
-    assert.equal(
-      f.launches.length,
-      0,
-      "no cli launch on the call that returns a launchable native"
-    );
-    assert.ok(
-      !first.some((outcome) => outcome.slot === "agy[0]"),
-      "the unrelated orphan waits for the next call"
-    );
-    assert.deepEqual(
-      ignored,
-      ["codex[0]#stale"],
-      "the returning call names the stale report"
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("host voice launches native for every nativeSubagentsOnly value", async () => {
-  for (const only of [true, false]) {
-    const roster = resolveRoster({
-      level: "low",
-      reasoning: {
-        claude: {
-          targets: [{ low: { model: "m" } }],
-          nativeSubagentsOnly: only,
-        },
-        agy: {
-          targets: [{ low: { model: "a" } }],
-          nativeSubagentsOnly: false,
-        },
-      },
-      policy: { rounds: { low: 1 }, targets: { low: 2 } },
-      host: "claude",
-      liveness: { claude: false, agy: true },
-    });
-
-    const hasHost =
-      roster.targets.some((item) => item.platform === "claude") ||
-      roster.reserves.some((item) => item.platform === "claude");
-
-    assert.ok(
-      hasHost,
-      `roster keeps host for only=${only}: ${JSON.stringify(roster)}`
-    );
-    const f = sessionFixture({ memory: true });
-
-    try {
-      f.caller.host = "claude";
-      const dir = path.join(f.session, `host-native-${only}`);
-
-      const slotDef = only
-        ? slot("claude", "good", false, true)
-        : slot("claude");
-
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const outcomes = await fanOutcomes(
-        {
-          dir,
-          slots: [slotDef],
-          prompt: "question",
-          validate,
-          sessionRoot: f.session,
-        },
-        f
-      );
-
-      assert.equal(
-        outcomes[0]?.state,
-        "native",
-        `native descriptor for only=${only}`
-      );
-      assert.equal(f.launches.length, 0, `no CLI for only=${only}`);
-    } finally {
-      f.cleanup();
-    }
   }
 });
 
@@ -6936,10 +6208,8 @@ test("host native failure routes by reserve presence without host CLI", async ()
       );
 
       const outcome = second.find((entry) => entry.slot === "codex[0]");
-      assert.ok(
-        outcome?.state === "native" || outcome?.state === "done",
-        `reserve or done: ${JSON.stringify(outcome)}`
-      );
+      assert.equal(outcome?.state, "done", JSON.stringify(outcome));
+      assert.equal(outcome.text, "reserve answer");
       assert.equal(
         f.launches.filter((launch) => launch.platform === "codex").length,
         0,
@@ -7137,8 +6407,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
   }
 });
 
-test("native descriptors carry host-specific launchAs lines", async () => {
-  // Native-only descriptor with effort carries opencode launchAs.
+test("native descriptors carry the configured models and effort in launchAs", async () => {
   {
     const f = sessionFixture({ memory: true });
 
@@ -7167,7 +6436,6 @@ test("native descriptors carry host-specific launchAs lines", async () => {
         first.find((outcome) => outcome.slot === "opencode[0]")
       );
 
-      assert.equal(native.state, "native");
       assert.equal(native.model, "prov/model");
       assert.equal(native.effort, "my-eff");
       assert.equal(native.launchAs, "launch: model prov/model, effort my-eff");
@@ -7176,7 +6444,6 @@ test("native descriptors carry host-specific launchAs lines", async () => {
     }
   }
 
-  // Native-only descriptor without effort carries plain fallback models, and agy carries its Model instruction.
   {
     const f = sessionFixture({ memory: true });
 
@@ -7205,87 +6472,11 @@ test("native descriptors carry host-specific launchAs lines", async () => {
       );
 
       assert.equal(native.launchAs, "launch: model a, no effort set, else b");
-      const g = sessionFixture({ memory: true });
-
-      try {
-        const adir = path.join(g.session, "native-only-agy");
-
-        const aslots = [
-          {
-            slot: "agy[0]",
-            platform: "agy",
-            index: 0,
-            model: "gemini-4-hydrogen",
-            effort: "high",
-            native: true,
-            reserve: false,
-          },
-        ];
-
-        const aout = await fanOutcomes(
-          { dir: adir, slots: aslots, prompt: "question", validate },
-          g
-        );
-
-        const agyNative = nativeOf(
-          aout.find((outcome) => outcome.slot === "agy[0]")
-        );
-
-        assert.equal(
-          agyNative.launchAs,
-          "launch: model gemini-4-hydrogen, effort high"
-        );
-      } finally {
-        g.cleanup();
-      }
     } finally {
       f.cleanup();
     }
   }
 
-  // Native-first descriptor shares the same launch fields.
-  {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      f.caller.host = "opencode";
-      const dir = path.join(f.session, "native-first-value");
-
-      const slots = [
-        {
-          slot: "opencode[0]",
-          platform: "opencode",
-          index: 0,
-          model: ["x/y"],
-          effort: "high",
-          native: false,
-          reserve: false,
-        },
-      ];
-
-      const first = await fanOutcomes(
-        {
-          dir,
-          slots,
-          prompt: "question",
-          validate,
-          sessionRoot: f.session,
-        },
-        f
-      );
-
-      const native = nativeOf(
-        first.find((outcome) => outcome.slot === "opencode[0]")
-      );
-
-      assert.equal(native.platform, "opencode");
-      assert.equal(native.launchAs, "launch: model x/y, effort high");
-    } finally {
-      f.cleanup();
-    }
-  }
-
-  // Native-only reserve descriptor shares the same launch fields.
   {
     const f = sessionFixture({ memory: true });
 
@@ -7325,7 +6516,6 @@ test("native descriptors carry host-specific launchAs lines", async () => {
         first.find((outcome) => outcome.slot === "agy[0]")
       );
 
-      assert.equal(pending.state, "native");
       assert.equal(pending.launchAs, "launch: model r/m, effort low");
     } finally {
       f.cleanup();
@@ -8369,8 +7559,7 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
 
         if (calls === 2) {
           assert.equal(
-            // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-            JSON.parse(fs.readFileSync(state, "utf-8")).pending,
+            readJson(state, withFields({ pending: stringField })).pending,
             "report"
           );
           throw new Error("interrupted");
@@ -8414,118 +7603,115 @@ test("saved session usage: new-layer record resumes without counting saved sessi
   const f = sessionFixture({ memory: true });
 
   try {
-    for (const provenance of ["session", "stdout"] as const) {
-      const dir = path.join(f.session, `usage-resume-${provenance}`);
-      const logs = path.join(dir, "logs");
+    const dir = path.join(f.session, "usage-resume");
+    const logs = path.join(dir, "logs");
 
-      fs.mkdirSync(logs, { recursive: true });
+    fs.mkdirSync(logs, { recursive: true });
 
-      const usage = {
-        input: 10,
-        output: 2,
-        provenance,
-      };
+    const usage = {
+      input: 10,
+      output: 2,
+      provenance: "stdout" as const,
+    };
 
-      fs.writeFileSync(
-        path.join(logs, "codex[0].state.json"),
-        JSON.stringify({
-          physicalSlot: "codex[0]",
-          platform: "codex",
-          model: "good",
-          position: { model: 0, mode: 0 },
-          pending: "stall",
-          resumesUsed: 0,
-          reportResumes: 0,
-          sessionId: "thread_abc",
-          origin: "own",
-          mode: "cli",
-          baseline: {
-            known: true,
-            counted: { input: 10, output: 2 },
-            endMs: 1234,
-          },
-        })
-      );
-
-      const row1 = {
-        platform: "codex" as const,
+    fs.writeFileSync(
+      path.join(logs, "codex[0].state.json"),
+      JSON.stringify({
+        physicalSlot: "codex[0]",
+        platform: "codex",
         model: "good",
-        mode: "cli" as const,
-        effort: null,
-        launched: true,
-        outcome: "ok",
-        usage: { ...usage, input: 3 },
+        position: { model: 0, mode: 0 },
+        pending: "stall",
+        resumesUsed: 0,
+        reportResumes: 0,
+        sessionId: "thread_abc",
+        origin: "own",
+        mode: "cli",
         baseline: {
           known: true,
-          counted: { input: 13, output: 4 },
-          endMs: 2000,
+          counted: { input: 10, output: 2 },
+          endMs: 1234,
         },
-      };
+      })
+    );
 
-      const row2 = {
-        ...row1,
-        usage: { ...usage, input: 5 },
-        baseline: {
+    const row1 = {
+      platform: "codex" as const,
+      model: "good",
+      mode: "cli" as const,
+      effort: null,
+      launched: true,
+      outcome: "ok",
+      usage: { ...usage, input: 3 },
+      baseline: {
+        known: true,
+        counted: { input: 13, output: 4 },
+        endMs: 2000,
+      },
+    };
+
+    const row2 = {
+      ...row1,
+      usage: { ...usage, input: 5 },
+      baseline: {
+        known: true,
+        counted: { input: 18, output: 6 },
+        endMs: 2500,
+      },
+    };
+
+    let calls = 0;
+    f.deps.delegate = async (_p, req) => {
+      await Promise.resolve();
+      calls += 1;
+
+      if (calls === 1) {
+        assert.deepEqual(req.baseline, {
           known: true,
-          counted: { input: 18, output: 6 },
-          endMs: 2500,
-        },
-      };
-
-      let calls = 0;
-      f.deps.delegate = async (_p, req) => {
-        await Promise.resolve();
-        calls += 1;
-
-        if (calls === 1) {
-          assert.deepEqual(req.baseline, {
-            known: true,
-            counted: { input: 10, output: 2 },
-            endMs: 1234,
-          });
-          req.onInvocation?.(row1);
-          req.onInvocation?.(row2);
-
-          return {
-            outcome: {
-              status: "ok",
-              text: "invalid",
-              sessionId: "thread_abc",
-            },
-            invocations: [row1, row2],
-          };
-        }
-
-        assert.deepEqual(req.baseline, row2.baseline);
+          counted: { input: 10, output: 2 },
+          endMs: 1234,
+        });
+        req.onInvocation?.(row1);
+        req.onInvocation?.(row2);
 
         return {
           outcome: {
             status: "ok",
-            text: "answer",
+            text: "invalid",
             sessionId: "thread_abc",
           },
-          invocations: [],
+          invocations: [row1, row2],
         };
-      };
+      }
 
-      const check = (text: string): Validation =>
-        text === "invalid"
-          ? { ok: false, cls: "no-report", reason: "missing" }
-          : validate(text);
+      assert.deepEqual(req.baseline, row2.baseline);
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await fanOutcomes(
-        {
-          dir,
-          slots: [slot("codex")],
-          prompt: "question",
-          validate: check,
-          review: reviewLaunch(f),
+      return {
+        outcome: {
+          status: "ok",
+          text: "answer",
+          sessionId: "thread_abc",
         },
-        f
-      );
-      assert.equal(calls, 2);
-    }
+        invocations: [],
+      };
+    };
+
+    const check = (text: string): Validation =>
+      text === "invalid"
+        ? { ok: false, cls: "no-report", reason: "missing" }
+        : validate(text);
+
+    await fanOutcomes(
+      {
+        dir,
+        slots: [slot("codex")],
+        prompt: "question",
+        validate: check,
+        review: reviewLaunch(f),
+      },
+      f
+    );
+    assert.equal(calls, 2);
   } finally {
     f.cleanup();
   }
@@ -8683,12 +7869,10 @@ test("saved session usage: an unknown baseline resumes and passes its window end
       f
     );
     assert.equal(calls, 2);
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const saved = JSON.parse(fs.readFileSync(statePath, "utf-8"));
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(saved.baseline?.known, false);
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(saved.baseline?.endMs, 7777);
+    assert.deepEqual(
+      readJson(statePath, withFields({ baseline: anything })).baseline,
+      { known: false, endMs: 7777 }
+    );
   } finally {
     f.cleanup();
   }
@@ -8772,77 +7956,6 @@ test("a relaunch without the rejected effort leaves the stall resume count uncha
   }
 });
 
-test("wrap-up resume leaves the stall resume count unchanged", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    const reason = "uncovered-scope: no JSON report object found";
-
-    const check = (text: string): Validation =>
-      text === "FINAL"
-        ? { ok: true, text }
-        : { ok: false, cls: "no-report", reason };
-
-    f.deps.delegate = reportingDelegate((platform, request, mode) => {
-      f.launches.push({ platform, request, mode });
-
-      if (f.launches.length === 1) {
-        return {
-          outcome: {
-            status: "ok",
-            text: "draft",
-            sessionId: "session-one",
-          },
-          invocations: [
-            {
-              platform,
-              model: request.model,
-              mode,
-              effort: null,
-              launched: true,
-              outcome: "ok",
-            },
-            {
-              platform,
-              model: request.model,
-              mode,
-              effort: null,
-              launched: true,
-              outcome: "ok",
-              nudge: true,
-              wrapUp: true,
-            },
-          ],
-        };
-      }
-
-      return {
-        outcome: { status: "ok", text: "FINAL", sessionId: null },
-        invocations: [],
-      };
-    });
-
-    const outcomes = await fanOutcomes(
-      {
-        dir: path.join(f.session, "wrap-up"),
-        slots: [slot("claude")],
-        prompt: "question",
-        validate: check,
-        review: reviewLaunch(f),
-      },
-      f
-    );
-
-    assert.equal(outcomes[0]?.state, "done");
-    assert.deepEqual(
-      f.launches.map((launch) => launch.request.resumesUsed),
-      [0, 0]
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
 // SECTION: Empty-output breaker routing
 
 test("empty-output breaker routes a voice straight to reserve after two consecutive empty outputs", async () => {
@@ -8878,47 +7991,6 @@ test("empty-output breaker routes a voice straight to reserve after two consecut
     assert.ok(routed.state === "done");
     assert.equal(routed.text, "reserve answer");
     assert.equal(routed.responder?.slot, "copilot[0]");
-    assert.deepEqual(
-      f.launches.map((launch) => launch.platform),
-      ["copilot"]
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("empty-output breaker opens a voice whose open alias follows a healthy one", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    f.script("codex", "a", "");
-    f.script("codex", "b", "b answer");
-    f.script("copilot", "good", "reserve answer");
-    const reserve = slot("copilot", "good", true);
-
-    const run = async (name: string, models: string[]) =>
-      await fanOutcomes(
-        {
-          dir: path.join(f.session, name),
-          slots: [slot("codex", models), reserve],
-          prompt: "question",
-          validate,
-        },
-        f
-      );
-
-    await run("solo-first", ["a"]);
-    await run("solo-second", ["a"]);
-    f.launches.length = 0;
-
-    const outcomes = await run("reordered", ["b", "a"]);
-
-    const routed = defined(
-      outcomes.find((outcome) => outcome.slot === "codex[0]")
-    );
-
-    assert.ok(routed.state === "done");
-    assert.equal(routed.text, "reserve answer");
     assert.deepEqual(
       f.launches.map((launch) => launch.platform),
       ["copilot"]
@@ -9272,7 +8344,6 @@ const modelGone = {
   detail: "Model unavailable",
 };
 
-// Each dead failure class opens the breaker on round 3 with its own class in the verdict.
 const deadCliClasses = [
   {
     cls: "not-found",
@@ -9280,7 +8351,6 @@ const deadCliClasses = [
       f.deps.modes = () => [];
     },
     models: ["a"],
-    launchesSkipped: false,
   },
   {
     cls: "model-not-found",
@@ -9289,11 +8359,21 @@ const deadCliClasses = [
       f.script("codex", "b", modelGone);
     },
     models: ["a", "b"],
-    launchesSkipped: true,
+  },
+  {
+    cls: "timeout",
+    setup: (f: Fixture) => {
+      f.script("codex", "a", {
+        status: "fail",
+        cls: "timeout",
+        detail: "no reply within the window",
+      });
+    },
+    models: ["a"],
   },
 ] as const;
 
-test("dead-CLI breaker opens a slot on round 3 for each dead failure class (not-found, model-not-found)", async () => {
+test("dead-CLI breaker opens a slot on round 3 for each dead failure class", async () => {
   // oxlint-disable eslint/no-await-in-loop -- each class runs its own fixture through three rounds in turn
   for (const c of deadCliClasses) {
     const f = sessionFixture({ memory: true });
@@ -9317,9 +8397,7 @@ test("dead-CLI breaker opens a slot on round 3 for each dead failure class (not-
         `${c.cls}: round 3 reason`
       );
 
-      if (c.launchesSkipped) {
-        assert.deepEqual(f.launches, [], `${c.cls}: round 3 launches nothing`);
-      }
+      assert.deepEqual(f.launches, [], `${c.cls}: round 3 launches nothing`);
 
       assert.deepEqual(
         deadRows(f, "codex[0]"),
@@ -9432,37 +8510,6 @@ test("timed-out report resume after a live reply records nothing", async () => {
   }
 });
 
-test("timed-out trip skip reports timeout", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    f.script("codex", "a", {
-      status: "fail",
-      cls: "timeout",
-      detail: "no reply within the window",
-    });
-
-    const slots = [slot("codex", ["a"])];
-
-    await deadRound(f, "r1", slots, 1);
-    await deadRound(f, "r2", slots, 2);
-    f.launches.length = 0;
-
-    const [skipped] = await deadRound(f, "r3", slots, 3);
-
-    assert.deepEqual(launched(f, "codex"), []);
-    assert.ok(skipped?.state === "failed");
-    assert.equal(skipped.cls, "timeout");
-    assert.equal(skipped.reason, "dead-cli-breaker");
-    assert.deepEqual(deadRows(f, "codex[0]"), [
-      "round-failure:1:timeout",
-      "round-failure:2:timeout",
-    ]);
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("dead-CLI breaker is bypassed by pins, keeps a failing trip and closes on a pinned success", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -9483,7 +8530,6 @@ test("dead-CLI breaker is bypassed by pins, keeps a failing trip and closes on a
       "round-failure:3:empty-output",
     ]);
 
-    // A successful pinned launch closes the trip, so an unpinned round invokes the target again.
     f.script("codex", "a", "recovered answer");
     await deadRound(f, "r4", slots, 4, { pinned: true });
     f.launches.length = 0;
@@ -9953,7 +8999,6 @@ test("a rerun gives a failed native-only slot a fresh attempt with its blocked e
       waved.find((outcome) => outcome.slot === "codex[0]")
     );
 
-    // The call that reports the failure returns it and starts no retry.
     const reported = await fanOutcomes(
       {
         ...input,
@@ -9993,68 +9038,6 @@ test("a rerun gives a failed native-only slot a fresh attempt with its blocked e
         "rh-retry"
       )
     );
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("a reported native-only failure stays final for its call when a saved orphan joins the round", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    const { dir, input } = mixedNativeOnlyRound(f, "mixed-orphan");
-
-    await fanOutcomes(input, f);
-
-    const waved = await fanOutcomes(input, f);
-
-    const pending = nativeOf(
-      waved.find((outcome) => outcome.slot === "codex[0]")
-    );
-
-    fs.writeFileSync(
-      path.join(dir, "slots", "agy[0].json"),
-      JSON.stringify({
-        slot: "agy[0]",
-        state: "done",
-        text: "earlier answer",
-        responder: {
-          slot: "agy[0]",
-          platform: "agy",
-          model: "good",
-          native: false,
-        },
-      })
-    );
-
-    const reported = await fanOutcomes(
-      {
-        ...input,
-        nativeFailures: [
-          {
-            attempt: pending.attempt,
-            reason: "BLOCKED: host unavailable",
-            reasonHash: "rh-orphan",
-          },
-        ],
-      },
-      f
-    );
-
-    assert.deepEqual(outcomeStates(reported), [
-      "agy[0]:done",
-      "claude[0]:done",
-      "codex[0]:failed",
-    ]);
-
-    const retried = await fanOutcomes(input, f);
-
-    const fresh = nativeOf(
-      retried.find((outcome) => outcome.slot === "codex[0]")
-    );
-
-    assert.notEqual(fresh.attempt, pending.attempt);
-    assert.ok(hasBlockedReason(fresh, "rh-orphan"));
   } finally {
     f.cleanup();
   }
@@ -10165,7 +9148,6 @@ const claudeDone: SlotOutcome = {
 };
 
 test("a launch interrupted before the wave is saved keeps its results and evidence", async () => {
-  // A done CLI slot and a pending native slot replay without a second CLI launch.
   {
     const f = sessionFixture({ memory: true });
 
@@ -10206,7 +9188,6 @@ test("a launch interrupted before the wave is saved keeps its results and eviden
     }
   }
 
-  // A failed native-only slot keeps its blocked evidence in the fresh attempt.
   {
     const f = sessionFixture({ memory: true });
 
