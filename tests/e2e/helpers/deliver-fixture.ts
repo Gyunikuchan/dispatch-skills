@@ -10,10 +10,7 @@ import { toolkitRepo } from "./toolkit-repo.ts";
 
 export type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
-export type Session = Pick<
-  Repo,
-  "session" | "run" | "approveLow" | "seedDeliverable"
->;
+type Session = Pick<Repo, "session" | "run" | "approveLow" | "seedDeliverable">;
 
 export const ref = "refs/dispatch/test/delivered-source";
 
@@ -139,7 +136,7 @@ export const assertMatchesSource = (r: Repo, from: string, source: string) => {
 
 export const subject = "deliver increment";
 
-export const message = (r: Pick<Repo, "session">) => {
+const message = (r: Pick<Repo, "session">) => {
   const file = path.join(r.session, "message.txt");
 
   fs.writeFileSync(file, `${subject}\n`);
