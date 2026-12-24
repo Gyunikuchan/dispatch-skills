@@ -252,7 +252,7 @@ test("lint run --confirm refuses with no record and no write", async (t) => {
     ["--fix-review-lite"],
     ["--cycle", "1"],
   ]) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal reads the shared single-line output
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal shares the one session
     await refuse(
       ["--confirm", QUOTE, ...barred],
       file,

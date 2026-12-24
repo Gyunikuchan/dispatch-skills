@@ -889,7 +889,6 @@ describe("writer brief added context", () => {
 });
 
 test("writer brief keeps the task behaviour and criterion line of collapsed plan sections", async () => {
-  // Collapsed plan sections still contribute task behaviour and the criterion line.
   const behaviour = "- First returns the validated value after retrying once.";
 
   const collapsed = PLAN.replace(
@@ -1233,8 +1232,6 @@ describe("explorer brief", () => {
         ),
         /300 KB of file and command output/u
       );
-
-      // Unresolved entry gives contextLimit null and states not configured
 
       const { output: unresolved } = await expectCall(f, 0, [
         "brief",
@@ -1807,7 +1804,6 @@ test("brief results name the host model and effort", async () => {
     };
 
     writeConfig();
-    // Two distinct levels for the same host.
     const low = await writerValue("codex", "low");
     assert.deepEqual(low.model, ["codex-low"]);
     assert.equal(low.effort, "low-eff");
@@ -1822,34 +1818,29 @@ test("brief results name the host model and effort", async () => {
       high.summary,
       /^T1 launch \d+: launch: model codex-high-a, effort high-eff \(\+1 fallbacks in result\); /u
     );
-    // Level fallback through resolveLevel: medium resolves to the nearest defined below (low).
+    // An undefined level resolves to the nearest one defined below it.
     const medium = await writerValue("codex", "medium");
     assert.deepEqual(medium.model, ["codex-low"]);
     assert.equal(medium.effort, "low-eff");
     assert.equal(medium.launchAs, "launch: model codex-low, effort low-eff");
-    // OpenCode writer carries the exact launchAs value with effort and keeps launch as the writer launch ID.
     const openLow = await writerValue("opencode", "low");
     assert.deepEqual(openLow.model, ["prov/model"]);
     assert.equal(openLow.effort, "my-eff");
     assert.equal(typeof openLow.launch, "number");
     assert.equal(openLow.launchAs, "launch: model prov/model, effort my-eff");
     assert.ok(openLow.summary.includes(openLow.launchAs));
-    // OpenCode writer without effort carries the plain value.
     const openHigh = await writerValue("opencode", "high");
     assert.deepEqual(openHigh.model, ["prov/plain"]);
     assert.equal(openHigh.effort, null);
     assert.equal(openHigh.launchAs, "launch: model prov/plain, no effort set");
-    // agy writers carry the same launchAs format.
     const agyLow = await writerValue("agy", "low");
     assert.equal(agyLow.launchAs, "launch: model agy-low, effort low");
     assert.ok(agyLow.summary.includes(agyLow.launchAs));
-    // Missing entry resolves to null without refusing.
     const missing = await writerValue("copilot", "low");
     assert.equal(missing.model, null);
     assert.equal(missing.effort, null);
     assert.equal(missing.launchAs, null);
 
-    // The explorer reads the utility entry.
     const explorerCheck = withFields({
       briefPath: text,
       model: anything,
@@ -2066,7 +2057,7 @@ const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
   }[] = [];
 
   for (const [label, args, session = f.session] of calls) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits share one session and one output line each
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits share one session
     const { exit, output: out } = await callTool(f, [
       ...args,
       "--session",
@@ -3069,7 +3060,6 @@ const orchestratorFlags = (id: string) => [
   "claude-sonnet, high",
 ];
 
-// A copy with a chosen config sets the diagnostics state.
 const orchestratorSkillRoot = (f: Fixture, name: string, config?: string) =>
   copySkill(path.join(f.root, name), config);
 

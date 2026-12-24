@@ -154,7 +154,7 @@ test("a defect of a plan, spec or design refuses lint run and names the kind", a
       "missing-increments",
     ],
   ] as const) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential runs share one lines buffer
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each run shares the one session
     const refused = await lint(`bad.${kind}.md`, source);
 
     assert.equal(refused.exit, 4, kind);
@@ -1124,7 +1124,7 @@ describe("lint run claims files", () => {
       [file, "--cycle", "0"],
       [file, "--cycle", "x"],
     ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential runs share one lines buffer
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each run shares the one session
       const refused = await run(...args);
 
       assert.equal(refused.exit, 1, args.join(" "));
@@ -1147,7 +1147,7 @@ describe("lint run claims files", () => {
     );
 
     for (const target of [absent, outside, notJson, broken]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential runs share one lines buffer
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each run shares the one session
       const refused = await run(target, "--cycle", "1");
 
       assert.equal(refused.exit, 1, target);
@@ -1175,7 +1175,7 @@ describe("lint run claims files", () => {
       ["--fix"],
       ["--fix-review-lite"],
     ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential runs share one lines buffer
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each run shares the one session
       const refused = await run(file, ...flags);
 
       assert.equal(refused.exit, 1, flags.join(" "));
@@ -1277,7 +1277,7 @@ describe("lint run corrections files", () => {
     assert.match(flagged.summary, /cycle 2/u);
 
     for (const flags of [["--fix"], ["--json", "{}"], ["--fix-review-lite"]]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential runs share one lines buffer
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each run shares the one session
       const refused = await run(file, "--cycle", "2", ...flags);
 
       assert.equal(refused.exit, 1, flags.join(" "));
@@ -1531,7 +1531,7 @@ describe("lint run --fix", () => {
     ];
 
     for (const [label, args] of cases) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential runs share one lines buffer
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each run shares the one session
       const { output: refused } = await expectCall(f, 1, [
         "lint",
         "run",
