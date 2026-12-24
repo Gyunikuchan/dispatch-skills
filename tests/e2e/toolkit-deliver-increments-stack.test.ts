@@ -11,7 +11,7 @@ import { rows, head } from "./helpers/delivery-run.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const open = async (s: Session, render: (current: string) => string) => {
-  await s.level();
+  await s.approveLow();
 
   const made = await s.run(["worktree", "create", "T1"]);
 

@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { rows, tree, refused, stopAt } from "./helpers/delivery-run.ts";
+import { crashAt } from "../helpers/session-call.ts";
+import { rows, tree, refused } from "./helpers/delivery-run.ts";
 import {
   prepared,
   integrationHead,
@@ -19,7 +20,7 @@ describe("stale caller write through a sync", () => {
     const r = await prepared();
 
     try {
-      const stopped = await deliver(r, stopAt("deliver:before-commit"));
+      const stopped = await deliver(r, crashAt("deliver:before-commit"));
 
       assert.equal(stopped.exit, 2, JSON.stringify(stopped));
 

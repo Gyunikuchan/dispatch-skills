@@ -6,7 +6,6 @@ import { mock, test } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
@@ -29,7 +28,14 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject, JsonValue } from "../../helpers/guards.ts";
-import { recordOpened, recordLevel } from "../../helpers/ledger-setup.ts";
+import { pretendOs } from "../../helpers/host-os.ts";
+import {
+  recordOpened,
+  recordLevel,
+  integrationDir,
+  launchedWriter,
+  finishedWriter,
+} from "../../helpers/ledger-setup.ts";
 import {
   CLEAN,
   designSource,
@@ -39,6 +45,10 @@ import {
   treeSnapshot,
 } from "../../helpers/review-fixture.ts";
 import { saveRound } from "../../helpers/review-round.ts";
+import { callTool, expectCall } from "../../helpers/session-call.ts";
+import type { ToolReply } from "../../helpers/session-call.ts";
+import { pendingRun } from "../../helpers/session-results.ts";
+import { answer } from "./helpers/review-model-fixture.ts";
 
 const blockedReport = (reason: string) =>
   JSON.stringify({ status: "BLOCKED", reason });
@@ -77,12 +87,8 @@ const configure = (
 const failFirstRoundRenames = (dir: string) => {
   const rename = fs.renameSync;
 
-  const hostOsDescriptor = defined(
-    Object.getOwnPropertyDescriptor(process, "platform")
-  );
-
   const attempts = new Map<string, number>();
-  Object.defineProperty(process, "platform", { value: "win32" });
+  const restoreOs = pretendOs("win32");
 
   const lockedRename = mock.method(
     fs,
@@ -109,7 +115,7 @@ const failFirstRoundRenames = (dir: string) => {
     attempts,
     restore() {
       lockedRename.mock.restore();
-      Object.defineProperty(process, "platform", hostOsDescriptor);
+      restoreOs();
     },
   };
 };
@@ -262,7 +268,7 @@ test("blocked reasons list distinctly, carry failures and survive sanitizing", a
             );
           const callResult = await f.call();
 
-          assert.equal(callResult.exit, 0, JSON.stringify(f.output()));
+          assert.equal(callResult.exit, 0, JSON.stringify(callResult.output));
           await f.add("ruling", {
             subject: "review:plan-work.plan:R1-F001",
             ruling: "accepted",
@@ -445,7 +451,7 @@ test("blocked slots, blockers and pending keep their notice", async () => {
             delegate(platform, request, report());
           const callResult2 = await f.call();
 
-          assert.equal(callResult2.exit, 0, JSON.stringify(f.output()));
+          assert.equal(callResult2.exit, 0, JSON.stringify(callResult2.output));
           await f.add("ruling", {
             subject: "review:plan-work.plan:R1-F001",
             ruling: "accepted",
@@ -498,7 +504,7 @@ test("blocked slots, blockers and pending keep their notice", async () => {
             );
           const callResult3 = await f.call();
 
-          assert.equal(callResult3.exit, 0, JSON.stringify(f.output()));
+          assert.equal(callResult3.exit, 0, JSON.stringify(callResult3.output));
           await f.add("ruling", {
             subject: "review:plan-work.plan:R1-F001",
             ruling: "accepted",
@@ -573,7 +579,7 @@ test("blocked slots, blockers and pending keep their notice", async () => {
             );
           const callResult5 = await f.call();
 
-          assert.equal(callResult5.exit, 0, JSON.stringify(f.output()));
+          assert.equal(callResult5.exit, 0, JSON.stringify(callResult5.output));
           await f.add("ruling", {
             subject: "review:plan-work.plan:R1-F001",
             ruling: "accepted",
@@ -627,7 +633,7 @@ test("blocked slots, blockers and pending keep their notice", async () => {
             );
           const callResult6 = await f.call();
 
-          assert.equal(callResult6.exit, 0, JSON.stringify(f.output()));
+          assert.equal(callResult6.exit, 0, JSON.stringify(callResult6.output));
           fs.mkdirSync(path.join(f.directory, "round-2"), { recursive: true });
           const metadata = narrow(f.read(1, "round.json"), jsonObject);
           fs.mkdirSync(path.join(f.directory, "round-3"), { recursive: true });
@@ -807,12 +813,12 @@ const ceilingRefusal = (review: string, ceiling: number, options: string) =>
   )}`;
 
 const assertCeilingValue = (
-  f: ReviewFixture,
+  { output }: ToolReply,
   review: string,
   ceiling: number,
   options: string
 ) => {
-  assert.deepEqual(readJson(defined(f.output().path), jsonObject), {
+  assert.deepEqual(readJson(defined(output.path), jsonObject), {
     reason: "review-ceiling",
     message: ceilingMessage(review, ceiling),
     skeleton: ceilingSkeleton(review, ceiling, options),
@@ -824,7 +830,7 @@ const OPEN_ESCALATION =
   "Resolve the open review escalation (ledger query --kind escalation) before another round";
 
 const assertOpenCeiling = (
-  f: ReviewFixture,
+  { output }: ToolReply,
   review: string,
   ceiling: number,
   options: string
@@ -832,10 +838,10 @@ const assertOpenCeiling = (
   const skeleton = ceilingSkeleton(review, ceiling, options);
 
   assert.equal(
-    f.output().summary,
+    output.summary,
     `${OPEN_ESCALATION}; skeleton ${JSON.stringify(skeleton)}`
   );
-  assert.deepEqual(readJson(defined(f.output().path), jsonObject), {
+  assert.deepEqual(readJson(defined(output.path), jsonObject), {
     reason: "escalation-open",
     message: OPEN_ESCALATION,
     skeleton,
@@ -919,24 +925,15 @@ const planAccepted = async (f: ReviewFixture, step: number, change = true) => {
 };
 
 const callDefaultLevel = async (f: ReviewFixture) => {
-  f.lines.length = 0;
-
-  const exit = await main(
-    [
-      "review",
-      "run",
-      f.plan,
-      "--kind",
-      "plan",
-      "--session",
-      f.session,
-      "--host",
-      "opencode",
-    ],
-    f.deps
-  );
-
-  const output = f.output();
+  const { exit, output } = await callTool(f, [
+    "review",
+    "run",
+    f.plan,
+    "--kind",
+    "plan",
+    "--host",
+    "opencode",
+  ]);
 
   return {
     exit,
@@ -1247,21 +1244,6 @@ test("toolkit code review refuses an empty worktree diff before launching voices
 });
 
 // SECTION: Native-first voice beside a CLI voice on a worktree target
-const PendingRun = withFields({
-  cliWave: optional(text),
-  pending: listOf(withFields({ slot: text, replyPath: text })),
-});
-
-// Writes the source as every pending native reply.
-const fillNative = (value: unknown, source: string) => {
-  for (const slot of narrow(value, PendingRun).pending) {
-    fs.writeFileSync(slot.replyPath, source);
-  }
-};
-
-const hintOf = (output: unknown) =>
-  narrow(output, withFields({ hint: optional(text) })).hint;
-
 // The host platform claude runs natively first; agy is the CLI voice and answers CLEAN.
 const nativeBesideCli = async () => {
   const f = await fixture();
@@ -1296,7 +1278,7 @@ test("native-first round runs native beside the cli wave", async () => {
 
     assert.equal(launched.output.reason, "native-pending");
 
-    const first = narrow(launched.value, PendingRun);
+    const first = pendingRun(launched);
 
     assert.equal(first.cliWave, "pending");
     assert.deepEqual(
@@ -1308,12 +1290,12 @@ test("native-first round runs native beside the cli wave", async () => {
     const waved = await run();
 
     assert.equal(waved.output.reason, "native-pending");
-    assert.equal(narrow(waved.value, PendingRun).cliWave, "done");
+    assert.equal(pendingRun(waved).cliWave, "done");
     assert.deepEqual(
       f.launches.map((launch) => launch.platform),
       ["agy"]
     );
-    fillNative(waved.value, CLEAN);
+    answer(waved);
 
     const done = await run();
 
@@ -1368,14 +1350,14 @@ test("a native reply that is ready after the cli wave settles and finalizes in t
     const launched = await run();
 
     assert.equal(launched.output.reason, "native-pending");
-    fillNative(launched.value, CLEAN);
+    answer(launched);
 
     const waved = await run();
 
     assert.equal(waved.exit, 0, JSON.stringify(waved.output));
     assert.equal(waved.output.reason, "complete");
     assert.equal(
-      hintOf(waved.output),
+      waved.output.hint,
       "Review clean — help status show — status show --resume --session <session>"
     );
   } finally {
@@ -1389,9 +1371,7 @@ test("a partial native reply after the cli wave stays pending and unchanged unti
   try {
     const launched = await run();
 
-    const { replyPath } = defined(
-      narrow(launched.value, PendingRun).pending[0]
-    );
+    const { replyPath } = defined(pendingRun(launched).pending[0]);
 
     const partial = '{"status":"FIND';
 
@@ -1400,7 +1380,7 @@ test("a partial native reply after the cli wave stays pending and unchanged unti
     const waved = await run();
 
     assert.equal(waved.output.reason, "native-pending");
-    assert.equal(narrow(waved.value, PendingRun).cliWave, "done");
+    assert.equal(pendingRun(waved).cliWave, "done");
     assert.equal(fs.readFileSync(replyPath, "utf-8"), partial);
     assert.deepEqual(
       fs
@@ -1408,8 +1388,8 @@ test("a partial native reply after the cli wave stays pending and unchanged unti
         .filter((name) => name.includes(".invalid-")),
       []
     );
-    assert.equal(hintOf(waved.output), undefined);
-    fillNative(waved.value, CLEAN);
+    assert.equal(waved.output.hint, undefined);
+    answer(waved);
 
     const done = await run();
 
@@ -1425,10 +1405,7 @@ test("a completed review round carries findingsCount, stepBackDue and the ruling
   try {
     const launched = await run();
 
-    fillNative(
-      launched.value,
-      report("src.ts:L1", "Writes are unbounded", "MUST")
-    );
+    answer(launched, report("src.ts:L1", "Writes are unbounded", "MUST"));
 
     const done = await run();
 
@@ -1446,7 +1423,7 @@ test("a completed review round carries findingsCount, stepBackDue and the ruling
     assert.equal(value.stepBackDue, false);
     assert.equal(value.findingsCount, 1);
     assert.equal(
-      hintOf(done.output),
+      done.output.hint,
       "Adjudicate findings — help ruling — fill every ruling (fix: proposed | alternative: <reason> if accepted), then ledger append <rulingsFile> --session <session>"
     );
   } finally {
@@ -1465,7 +1442,7 @@ test("a worktree target that changes during native finalization returns target-m
     const waved = await run();
 
     assert.equal(waved.output.reason, "native-pending");
-    fillNative(waved.value, CLEAN);
+    answer(waved);
 
     const captured = f.deps.run;
 
@@ -1703,34 +1680,18 @@ const codeAccepted = async (
   return result;
 };
 
-const viaPlan = async (f: ReviewFixture) => {
-  const result = await f.call();
-
-  return { exit: result.exit, reason: result.output.reason };
-};
-
-const viaLow = async (f: ReviewFixture) => {
-  f.lines.length = 0;
-
-  const exit = await main(
-    [
-      "review",
-      "run",
-      f.plan,
-      "--kind",
-      "plan",
-      "--level",
-      "low",
-      "--session",
-      f.session,
-      "--host",
-      "opencode",
-    ],
-    f.deps
-  );
-
-  return { exit, reason: f.output().reason };
-};
+const viaLow = async (f: ReviewFixture) =>
+  await callTool(f, [
+    "review",
+    "run",
+    f.plan,
+    "--kind",
+    "plan",
+    "--level",
+    "low",
+    "--host",
+    "opencode",
+  ]);
 
 // A worktree code review with round cap 1 at level low, so its ceiling is 3.
 const lowCodeCap = (f: ReviewFixture) => {
@@ -1763,13 +1724,14 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
     name: string;
     seed: (f: ReviewFixture) => Promise<CeilingSeed>;
     invoke?: "low";
-    run?: (
-      f: ReviewFixture,
-      ctx: CeilingSeed
-    ) => Promise<{ exit: number; reason?: string }>;
+    run?: (f: ReviewFixture, ctx: CeilingSeed) => Promise<ToolReply>;
     exit: number;
     reason?: string;
-    check?: (f: ReviewFixture, ctx: CeilingSeed) => void | Promise<void>;
+    check?: (
+      f: ReviewFixture,
+      result: ToolReply,
+      ctx: CeilingSeed
+    ) => void | Promise<void>;
   }[] = [
     {
       name: "accepted MUST past the ceiling opens an escalation",
@@ -1778,12 +1740,12 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
       },
       exit: 4,
       reason: "review-ceiling",
-      check: (f) => {
+      check: (f, result) => {
         assert.equal(
-          f.output().summary,
+          result.output.summary,
           ceilingRefusal(PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS)
         );
-        assertCeilingValue(f, PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS);
+        assertCeilingValue(result, PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS);
         assert.equal(f.launches.length, 0);
         assert.equal(fs.existsSync(path.join(f.directory, "round-5")), false);
         const escalation = defined(foldLedger(f.session).records.at(-1));
@@ -1845,7 +1807,7 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
       },
       exit: 4,
       reason: "escalation-open",
-      check: async (f, ctx) => {
+      check: async (f, _result, ctx) => {
         const base = narrow(
           ctx,
           withFields({ launches: numeric, seq: numeric })
@@ -1853,28 +1815,21 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
 
         assert.equal(f.launches.length, base.launches);
         assert.equal(foldLedger(f.session).lastSeq, base.seq);
-        f.lines.length = 0;
 
-        const exit = await main(
-          [
-            "review",
-            "run",
-            f.plan,
-            "--kind",
-            "plan",
-            "--level",
-            "low",
-            "--session",
-            f.session,
-            "--host",
-            "opencode",
-          ],
-          f.deps
-        );
+        const viaLevel = await expectCall(f, 4, [
+          "review",
+          "run",
+          f.plan,
+          "--kind",
+          "plan",
+          "--level",
+          "low",
+          "--host",
+          "opencode",
+        ]);
 
-        assert.equal(exit, 4);
-        assert.equal(f.output().reason, "escalation-open");
-        assertOpenCeiling(f, PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS);
+        assert.equal(viaLevel.output.reason, "escalation-open");
+        assertOpenCeiling(viaLevel, PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS);
       },
     },
     {
@@ -1898,8 +1853,8 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
       invoke: "low",
       exit: 4,
       reason: "round-cap",
-      check: (f) => {
-        assert.match(f.output().summary, /round cap 2/u);
+      check: (f, result) => {
+        assert.match(result.output.summary, /round cap 2/u);
         assert.ok(!fs.existsSync(path.join(f.directory, "round-3")));
       },
     },
@@ -1964,7 +1919,7 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
         const sixth = await planAccepted(f, 6);
         assert.match(sixth.output.summary, /round 6\/2/u);
 
-        return { exit: sixth.exit };
+        return sixth;
       },
       exit: 0,
       check: (f) => {
@@ -1992,7 +1947,7 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
         const sixth = await planAccepted(f, 6);
         assert.match(sixth.output.summary, /round 6\/2/u);
 
-        return { exit: sixth.exit };
+        return sixth;
       },
       exit: 0,
       check: (f) => {
@@ -2124,18 +2079,18 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
       run: async (f) => {
         const blocked = await f.call("code", "worktree");
 
-        return { exit: blocked.exit, reason: blocked.output.reason ?? "" };
+        return blocked;
       },
       exit: 4,
       reason: "review-ceiling",
-      check: (f, ctx) => {
+      check: (f, result, ctx) => {
         const { review } = narrow(ctx, withFields({ review: text }));
 
         assert.equal(
-          f.output().summary,
+          result.output.summary,
           ceilingRefusal(review, 3, CODE_CEILING_OPTIONS)
         );
-        assertCeilingValue(f, review, 3, CODE_CEILING_OPTIONS);
+        assertCeilingValue(result, review, 3, CODE_CEILING_OPTIONS);
       },
     },
     {
@@ -2159,15 +2114,15 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
         await codeAccepted(f, 5, review);
         const blocked = await f.call("code", "worktree");
 
-        return { exit: blocked.exit, reason: blocked.output.reason ?? "" };
+        return blocked;
       },
       exit: 4,
       reason: "review-ceiling",
-      check: (f, ctx) => {
+      check: (f, result, ctx) => {
         const { review } = narrow(ctx, withFields({ review: text }));
 
         assert.equal(
-          f.output().summary,
+          result.output.summary,
           ceilingRefusal(review, 5, CODE_CEILING_OPTIONS)
         );
       },
@@ -2197,17 +2152,14 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
         const blocked = await f.call("code", "worktree");
         assert.equal(f.launches.length, launches);
 
-        return {
-          exit: blocked.exit,
-          reason: blocked.output.reason ?? "",
-        };
+        return blocked;
       },
       exit: 4,
       reason: "escalation-open",
-      check: (f, ctx) => {
+      check: (f, result, ctx) => {
         const { review } = narrow(ctx, withFields({ review: text }));
 
-        assertOpenCeiling(f, review, 3, CODE_CEILING_OPTIONS);
+        assertOpenCeiling(result, review, 3, CODE_CEILING_OPTIONS);
       },
     },
     {
@@ -2233,7 +2185,7 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
         const result = await planAccepted(f, 3);
         assert.match(result.output.summary, /round 3\/2/u);
 
-        return { exit: result.exit };
+        return result;
       },
       exit: 0,
       check: (f) => {
@@ -2298,30 +2250,21 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const ctx = await row.seed(f);
 
-      let outcome:
-        | Awaited<ReturnType<typeof viaLow>>
-        | Awaited<ReturnType<typeof viaPlan>>
-        | { exit: number; reason?: string };
+      const run =
+        row.run ??
+        (async () => await (row.invoke === "low" ? viaLow(f) : f.call()));
 
-      if (row.run) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        outcome = await row.run(f, ctx);
-      } else if (row.invoke === "low") {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        outcome = await viaLow(f);
-      } else {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        outcome = await viaPlan(f);
-      }
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const result = await run(f, ctx);
 
-      assert.equal(outcome.exit, row.exit, row.name);
+      assert.equal(result.exit, row.exit, row.name);
 
       if (row.reason !== undefined) {
-        assert.equal(outcome.reason, row.reason, row.name);
+        assert.equal(result.output.reason, row.reason, row.name);
       }
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await row.check?.(f, ctx);
+      await row.check?.(f, result, ctx);
     } finally {
       f.cleanup();
     }
@@ -2371,27 +2314,20 @@ test("moved incomplete round is refused without replacing pending state", async 
       );
       const pendingBytes = fs.readFileSync(pendingPath, "utf-8");
       fs.appendFileSync(f.plan, "\n## Moved\nChanged.\n");
-      f.lines.length = 0;
 
-      const exit = await main(
-        [
-          "review",
-          "run",
-          f.plan,
-          "--kind",
-          "plan",
-          "--level",
-          "low",
-          "--session",
-          f.session,
-          "--host",
-          "opencode",
-        ],
-        f.deps
-      );
+      const { output } = await expectCall(f, 4, [
+        "review",
+        "run",
+        f.plan,
+        "--kind",
+        "plan",
+        "--level",
+        "low",
+        "--host",
+        "opencode",
+      ]);
 
-      assert.equal(exit, 4);
-      assert.equal(f.output().reason, "level-unapproved");
+      assert.equal(output.reason, "level-unapproved");
       assert.ok(
         narrow(
           f.read(5, "round.json"),
@@ -2469,29 +2405,22 @@ test("moved incomplete round is refused without replacing pending state", async 
         copilot: false,
         opencode: false,
       };
-      f.lines.length = 0;
 
-      const exit = await main(
-        [
-          "review",
-          "run",
-          f.plan,
-          "--kind",
-          "plan",
-          "--level",
-          "medium",
-          "--session",
-          f.session,
-          "--host",
-          "opencode",
-        ],
-        f.deps
-      );
+      const { output } = await expectCall(f, 4, [
+        "review",
+        "run",
+        f.plan,
+        "--kind",
+        "plan",
+        "--level",
+        "medium",
+        "--host",
+        "opencode",
+      ]);
 
-      assert.equal(exit, 4);
-      assert.equal(f.output().reason, "level-unapproved");
-      assert.match(f.output().summary, /no live or usable reviewer/iu);
-      assert.match(f.output().summary, /underfill 0\/2 targets/u);
+      assert.equal(output.reason, "level-unapproved");
+      assert.match(output.summary, /no live or usable reviewer/iu);
+      assert.match(output.summary, /underfill 0\/2 targets/u);
       assert.equal(fs.readFileSync(pendingPath, "utf-8"), pendingBytes);
       assert.ok(
         !foldLedger(f.session).records.some(
@@ -2734,14 +2663,10 @@ test("saved ceiling and round cap ignore subsequent level cap raises", async () 
 
 // SECTION: Advisory review budget
 const statusBudget = async (f: ReviewFixture) => {
-  f.lines.length = 0;
-  assert.equal(
-    await main(["status", "show", "--session", f.session], f.deps),
-    0
-  );
+  const { value } = await expectCall(f, 0, ["status", "show"]);
 
-  const parsed = readJson(
-    defined(f.output().path),
+  const parsed = narrow(
+    value,
     withFields({
       reviews: dictionaryOf(
         withFields({
@@ -2786,7 +2711,7 @@ test("review budget matches admission after rulings and ceiling resolutions", as
     const callResult8 = await f.call();
 
     assert.equal(callResult8.output.reason, "escalation-open");
-    assertOpenCeiling(f, PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS);
+    assertOpenCeiling(callResult8, PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS);
 
     await resolveCeiling(
       f,
@@ -3066,12 +2991,12 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
       configureAssignable(f);
       await rejectedMustRound(f, f.plan, "plan");
       answerConfirmation(f);
-      const answer = f.deps.delegate;
+      const { delegate } = f.deps;
 
       // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
       f.deps.delegate = (platform, request, mode) => {
         if (platform !== "agy") {
-          return defined(answer)(platform, request, mode);
+          return defined(delegate)(platform, request, mode);
         }
 
         f.launches.push({ platform, request, mode });
@@ -3187,22 +3112,8 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
       base: "e".repeat(40),
       head: "f".repeat(40),
       seed: async (f: ReviewFixture) => {
-        await f.add("writer", {
-          phase: "launched",
-          task: "T1",
-          path: ".state/worktrees/T1-1",
-          base: {
-            commit: "e".repeat(40),
-            taskSection: `sha256:${"1".repeat(64)}`,
-            seq: 1,
-          },
-        });
-        await f.add("writer", {
-          phase: "finished",
-          task: "T1",
-          launch: 1,
-          candidate: "f".repeat(40),
-        });
+        await f.add("writer", launchedWriter("T1", { commit: "e".repeat(40) }));
+        await f.add("writer", finishedWriter("T1", "f".repeat(40)));
       },
     },
   ]) {
@@ -3795,30 +3706,20 @@ test("non-code re-review omits the changed segment without changed headings", as
 const runPinned = async (
   f: Awaited<ReturnType<typeof fixture>>,
   pins: string
-) => {
-  f.lines.length = 0;
-
-  const exit = await main(
-    [
-      "review",
-      "run",
-      f.plan,
-      "--kind",
-      "plan",
-      "--level",
-      "medium",
-      "--session",
-      f.session,
-      "--host",
-      "opencode",
-      "--pins",
-      pins,
-    ],
-    f.deps
-  );
-
-  return { exit, output: f.output() };
-};
+) =>
+  await callTool(f, [
+    "review",
+    "run",
+    f.plan,
+    "--kind",
+    "plan",
+    "--level",
+    "medium",
+    "--host",
+    "opencode",
+    "--pins",
+    pins,
+  ]);
 
 test("review run honors pins for all and platform selection and rejects invalid pins", async () => {
   {
@@ -3906,28 +3807,20 @@ test("explicit pins override prior-round narrowing on a non-decisive follow-up r
       return reply(CLEAN);
     };
 
-    f.lines.length = 0;
+    await expectCall(f, 0, [
+      "review",
+      "run",
+      f.plan,
+      "--kind",
+      "plan",
+      "--level",
+      "medium",
+      "--host",
+      "opencode",
+      "--pins",
+      "(agy)",
+    ]);
 
-    const secondExit = await main(
-      [
-        "review",
-        "run",
-        f.plan,
-        "--kind",
-        "plan",
-        "--level",
-        "medium",
-        "--session",
-        f.session,
-        "--host",
-        "opencode",
-        "--pins",
-        "(agy)",
-      ],
-      f.deps
-    );
-
-    assert.equal(secondExit, 0, JSON.stringify(f.output()));
     assert.deepEqual(
       narrow(
         f.read(2, "round.json"),
@@ -4011,28 +3904,20 @@ test("explicit pins override saved roster on an admitted repository rerun", asyn
       return reply(CLEAN);
     };
 
-    f.lines.length = 0;
+    await expectCall(f, 0, [
+      "review",
+      "run",
+      f.plan,
+      "--kind",
+      "plan",
+      "--level",
+      "medium",
+      "--host",
+      "opencode",
+      "--pins",
+      "(agy)",
+    ]);
 
-    const thirdExit = await main(
-      [
-        "review",
-        "run",
-        f.plan,
-        "--kind",
-        "plan",
-        "--level",
-        "medium",
-        "--session",
-        f.session,
-        "--host",
-        "opencode",
-        "--pins",
-        "(agy)",
-      ],
-      f.deps
-    );
-
-    assert.equal(thirdExit, 0, JSON.stringify(f.output()));
     assert.deepEqual(
       narrow(
         f.read(3, "round.json"),
@@ -4106,29 +3991,22 @@ test("review run refuses with host-sandboxed under sandboxed claude host", async
         recursive: true,
         force: true,
       });
-      f.lines.length = 0;
 
-      const refusedExit = await main(
-        [
-          "review",
-          "run",
-          f.plan,
-          "--kind",
-          "plan",
-          "--level",
-          "low",
-          "--session",
-          f.session,
-          "--host",
-          "claude",
-          "--native-failed",
-          "claude[0]=failed",
-        ],
-        f.deps
-      );
+      const { output } = await expectCall(f, 4, [
+        "review",
+        "run",
+        f.plan,
+        "--kind",
+        "plan",
+        "--level",
+        "low",
+        "--host",
+        "claude",
+        "--native-failed",
+        "claude[0]=failed",
+      ]);
 
-      assert.equal(refusedExit, 4);
-      assert.equal(f.output().reason, "host-sandboxed");
+      assert.equal(output.reason, "host-sandboxed");
       assert.equal(
         fs.existsSync(path.join(f.session, ".state", "reviews")),
         false
@@ -4144,10 +4022,9 @@ const WRONG_REVIEW_TARGET =
 
 const INTEGRATION_BASE = "c".repeat(40);
 const INTEGRATION_HEAD = "d".repeat(40);
-const integrationPath = ".state/worktrees/integration";
 
 const openReviewIntegration = async (f: ReviewFixture) => {
-  fs.mkdirSync(path.join(f.session, integrationPath), { recursive: true });
+  fs.mkdirSync(integrationDir(f.session), { recursive: true });
   await recordOpened(f, INTEGRATION_BASE);
   await f.add("integrate", {
     phase: "done",
@@ -4429,33 +4306,19 @@ test("reviewRun refuses broken-citation on new and superseded rounds but not nat
   }
 });
 
-const runPlan = async (
-  f: ReviewFixture,
-  level: string,
-  extra: string[] = []
-) => {
-  f.lines.length = 0;
-
-  const exit = await main(
-    [
-      "review",
-      "run",
-      f.plan,
-      "--kind",
-      "plan",
-      "--level",
-      level,
-      "--session",
-      f.session,
-      "--host",
-      "opencode",
-      ...extra,
-    ],
-    f.deps
-  );
-
-  return { exit, reason: f.output().reason };
-};
+const runPlan = async (f: ReviewFixture, level: string, extra: string[] = []) =>
+  await callTool(f, [
+    "review",
+    "run",
+    f.plan,
+    "--kind",
+    "plan",
+    "--level",
+    level,
+    "--host",
+    "opencode",
+    ...extra,
+  ]);
 
 const durableState = (f: ReviewFixture) => ({
   ledger: foldLedger(f.session).records,
@@ -4504,7 +4367,8 @@ test("review run --note at the ceiling appends the note and still returns the ce
 
     const result = await runPlan(f, "medium", ["--note", file]);
 
-    assert.deepEqual(result, { exit: 4, reason: "review-ceiling" });
+    assert.equal(result.exit, 4);
+    assert.equal(result.output.reason, "review-ceiling");
 
     const note = defined(
       foldLedger(f.session).records.find(
@@ -4512,7 +4376,7 @@ test("review run --note at the ceiling appends the note and still returns the ce
       )
     );
 
-    const out = f.output();
+    const { output: out } = result;
 
     assert.equal(
       out.summary,
@@ -4551,15 +4415,9 @@ const acceptedRoundOne = async (f: ReviewFixture) => {
   return other;
 };
 
-const resultWithHint = (f: ReviewFixture) =>
+const runValue = ({ value }: ToolReply) =>
   narrow(
-    JSON.parse(defined(f.lines[0])),
-    withFields({ path: text, hint: optional(text) })
-  );
-
-const runValue = (f: ReviewFixture) =>
-  readJson(
-    defined(f.output().path),
+    value,
     withFields({
       owedLite: optional(jsonObject),
       warning: optional(text),
@@ -4575,7 +4433,7 @@ test("review run reports an earlier accepted round that has no lite note as skip
     const result = await f.call("plan", other);
     assert.equal(result.exit, 0, JSON.stringify(result));
 
-    const { owedLite, warning } = runValue(f);
+    const { owedLite, warning } = runValue(result);
     assert.deepEqual(owedLite, { review: PLAN_REVIEW, round: 1 });
     assert.match(
       defined(warning),
@@ -4584,10 +4442,13 @@ test("review run reports an earlier accepted round that has no lite note as skip
         "u"
       )
     );
-    assert.match(f.output().summary, /^warning: fix-review-lite skipped for /u);
+    assert.match(
+      result.output.summary,
+      /^warning: fix-review-lite skipped for /u
+    );
 
     // A clean round has no findings hint to keep, so the hint names the skip and prescribes no lint run.
-    const hint = defined(resultWithHint(f).hint);
+    const hint = defined(result.output.hint);
     assert.match(hint, new RegExp(`${PLAN_REVIEW} round 1`, "u"));
     assert.doesNotMatch(hint, /lint run/u);
   } finally {
@@ -4619,7 +4480,7 @@ test("review run prefixes the owed-lite warning while the summary fits the byte 
       const result = await f.call("plan", other);
       assert.equal(result.exit, 0, JSON.stringify(result));
 
-      const { summary } = f.output();
+      const { summary } = result.output;
       const size = Buffer.byteLength(summary, "utf-8");
 
       assert.ok(size <= SUMMARY_MAX_BYTES, String(size));
@@ -4628,7 +4489,10 @@ test("review run prefixes the owed-lite warning while the summary fits the byte 
         prefixed,
         String(size)
       );
-      assert.match(defined(runValue(f).warning), /fix-review-lite skipped/u);
+      assert.match(
+        defined(runValue(result).warning),
+        /fix-review-lite skipped/u
+      );
 
       if (prefixed) {
         // The old 1,024 B bound would have dropped this prefix.
@@ -4649,8 +4513,11 @@ test("review run keeps the adjudication hint when an earlier round was skipped",
 
     const result = await f.call("plan", other);
     assert.equal(result.exit, 0, JSON.stringify(result));
-    assert.deepEqual(runValue(f).owedLite, { review: PLAN_REVIEW, round: 1 });
-    assert.match(defined(resultWithHint(f).hint), /^Adjudicate findings — /u);
+    assert.deepEqual(runValue(result).owedLite, {
+      review: PLAN_REVIEW,
+      round: 1,
+    });
+    assert.match(defined(result.output.hint), /^Adjudicate findings — /u);
   } finally {
     f.cleanup();
   }
@@ -4668,7 +4535,8 @@ test("review run --note refuses an orchestrator note that declares mode=skipped 
       noteFile(f, `mode=skipped; hash=${hashOfPlan(f)}; reason=Glance only`),
     ]);
 
-    assert.deepEqual(result, { exit: 1, reason: "invalid-input" });
+    assert.equal(result.exit, 1);
+    assert.equal(result.output.reason, "invalid-input");
     assert.deepEqual(durableState(f), before);
   } finally {
     f.cleanup();
@@ -4692,7 +4560,8 @@ test("review run --note refuses an unfilled skeleton and writes nothing, then ta
       ),
     ]);
 
-    assert.deepEqual(refused, { exit: 1, reason: "invalid-record" });
+    assert.equal(refused.exit, 1);
+    assert.equal(refused.output.reason, "invalid-record");
     assert.deepEqual(durableState(f), before);
     assert.equal(await resumeReason(f), "fix-review-lite-pending");
 
@@ -4720,7 +4589,7 @@ test("review run on an earlier round the brief cannot render adds a warning and 
     const result = await f.call("plan", other);
     assert.equal(result.exit, 0, JSON.stringify(result));
 
-    const { owedLite, warning } = runValue(f);
+    const { owedLite, warning } = runValue(result);
     assert.equal(owedLite, undefined);
     assert.match(
       defined(warning),
@@ -4729,22 +4598,16 @@ test("review run on an earlier round the brief cannot render adds a warning and 
         "u"
       )
     );
-    assert.match(f.output().summary, /^warning: .*round 1 of/u);
+    assert.match(result.output.summary, /^warning: .*round 1 of/u);
   } finally {
     f.cleanup();
   }
 });
 
 const resumeReason = async (f: ReviewFixture) => {
-  f.lines.length = 0;
+  const { value } = await expectCall(f, 0, ["status", "show", "--resume"]);
 
-  assert.equal(
-    await main(["status", "show", "--resume", "--session", f.session], f.deps),
-    0
-  );
-
-  return readJson(defined(f.output().path), withFields({ reason: text }))
-    .reason;
+  return narrow(value, withFields({ reason: text })).reason;
 };
 
 // A batch of either severity that the next round re-reviews owes no lite review; only the severity of the accepted batch differs.
@@ -4761,7 +4624,7 @@ for (const severity of ["MUST", "SHOULD"] as const) {
       const result = await f.call();
       assert.equal(result.exit, 0, `${severity}: ${JSON.stringify(result)}`);
 
-      const { owedLite, warning } = runValue(f);
+      const { owedLite, warning } = runValue(result);
       assert.equal(owedLite, undefined, severity);
       assert.equal(warning, undefined, severity);
     } finally {
@@ -4777,10 +4640,9 @@ test("a MUST batch past the ceiling still owes its lite review in status show", 
     await seedAcceptedCeiling(f);
     fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
     assert.equal(await resumeReason(f), "fix-review-lite-pending");
-    assert.deepEqual(await runPlan(f, "medium"), {
-      exit: 4,
-      reason: "review-ceiling",
-    });
+    const result = await runPlan(f, "medium");
+    assert.equal(result.exit, 4);
+    assert.equal(result.output.reason, "review-ceiling");
   } finally {
     f.cleanup();
   }
@@ -4930,8 +4792,8 @@ test("review run --model needs one pinned platform, as delegate run does", async
   try {
     const result = await runPlan(f, "medium", ["--model", "granted-model"]);
     assert.equal(result.exit, 1);
-    assert.equal(result.reason, "invalid-input");
-    assert.match(f.output().summary, /--model/u);
+    assert.equal(result.output.reason, "invalid-input");
+    assert.match(result.output.summary, /--model/u);
   } finally {
     f.cleanup();
   }
@@ -5008,7 +4870,7 @@ test("review run keeps the model of a confirmation-only slot on another platform
     assert.deepEqual(rosterOf(f, 2), [
       { slot: "agy[0]", reserve: false, model: "fake", effort: "high" },
     ]);
-    assert.match(defined(runValue(f).warning), /--model.*agy\[0\]/u);
+    assert.match(defined(runValue(result).warning), /--model.*agy\[0\]/u);
   } finally {
     f.cleanup();
   }
@@ -5063,7 +4925,7 @@ test("review run grants a pending-rejection request slot added to a moved-target
           { slot: "agy[0]", model: "fake" },
         ]
       );
-      assert.match(defined(runValue(f).warning), /--model.*agy\[0\]/u);
+      assert.match(defined(runValue(result).warning), /--model.*agy\[0\]/u);
     } finally {
       f.cleanup();
     }
@@ -5154,7 +5016,7 @@ test("review run continuing a saved round keeps its roster and warns naming the 
       { slot: "agy[0]", reserve: false, model: "fake", effort: undefined },
     ]);
     assert.match(
-      defined(runValue(f).warning),
+      defined(runValue(second).warning),
       /--model.*--effort|--effort.*--model/u
     );
   } finally {

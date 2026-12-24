@@ -11,7 +11,6 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   incompatibleIncrements,
   parseDesign,
@@ -46,7 +45,6 @@ import {
   numeric,
   optional,
   parseJson,
-  readJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
@@ -59,6 +57,9 @@ import {
   recordConfirmed,
   recordApproved,
   openedIntegration,
+  launchedWriter,
+  finishedWriter,
+  integrationDir,
 } from "../../helpers/ledger-setup.ts";
 import {
   saveRound,
@@ -67,6 +68,7 @@ import {
   failedSlot,
   failedAttempt,
 } from "../../helpers/review-round.ts";
+import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { gitModel } from "./helpers/git-model.ts";
@@ -129,14 +131,10 @@ test("status report exposes bindings approval gate open escalations without a le
     });
 
     const run = async () => {
-      f.lines.length = 0;
-      assert.equal(
-        await main(["status", "show", "--session", f.session], f.deps),
-        0
-      );
+      const { value } = await expectCall(f, 0, ["status", "show"]);
 
-      return readJson(
-        defined(f.output().path),
+      return narrow(
+        value,
         withFields({
           level: optional(text),
           bound: optional(jsonObject),
@@ -220,11 +218,10 @@ test("status retains missing automated criteria for manual completions and waive
     );
 
     const states = async () => {
-      f.lines.length = 0;
-      await main(["status", "show", "--session", f.session], f.deps);
+      const { value: raw } = await callTool(f, ["status", "show"]);
 
-      const value = readJson(
-        defined(f.output().path),
+      const value = narrow(
+        raw,
         withFields({
           criteria: listOf(text),
           criterionStatuses: listOf(
@@ -313,10 +310,10 @@ test("status opens every criterion when the Git tree reads fail", async (t) => {
 
   await recordOpened(f, base);
 
-  await main(["status", "show", "--session", f.session], f.deps);
+  const { value } = await callTool(f, ["status", "show"]);
 
-  const fallback = readJson(
-    defined(f.output().path),
+  const fallback = narrow(
+    value,
     withFields({
       criteria: listOf(text),
       criterionStatuses: listOf(jsonObject),
@@ -347,16 +344,7 @@ test("status retains recovery status with broken and missing plan", async () => 
         kind: "writer",
         key: "writer",
         by: "tool",
-        data: {
-          phase: "launched",
-          task: "T1",
-          path: ".state/worktrees/T1-1",
-          base: {
-            commit: base,
-            seq: 1,
-            taskSection: `sha256:${"a".repeat(64)}`,
-          },
-        },
+        data: launchedWriter("T1", { commit: base }),
       },
       f.deps
     );
@@ -370,24 +358,19 @@ test("status retains recovery status with broken and missing plan", async () => 
       },
       f.deps
     );
-    await main(["status", "show", "--session", f.session], f.deps);
+    const { output } = await callTool(f, ["status", "show"]);
 
     // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const before = JSON.parse(
-      fs.readFileSync(defined(f.output().path), "utf-8")
-    );
+    const before = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
 
     // Check broken plan behavior
-    f.lines.length = 0;
+
     fs.writeFileSync(plan, "# Broken plan\n");
-    assert.equal(
-      await main(["status", "show", "--session", f.session], f.deps),
-      0
-    );
+    const { output: brokenReply } = await expectCall(f, 0, ["status", "show"]);
 
     // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
     const broken = JSON.parse(
-      fs.readFileSync(defined(f.output().path), "utf-8")
+      fs.readFileSync(defined(brokenReply.path), "utf-8")
     );
 
     for (const field of ["level", "bound", "escalations", "recordCount"]) {
@@ -408,16 +391,13 @@ test("status retains recovery status with broken and missing plan", async () => 
     );
 
     // Check missing plan behavior
-    f.lines.length = 0;
+
     fs.rmSync(plan);
-    assert.equal(
-      await main(["status", "show", "--session", f.session], f.deps),
-      0
-    );
+    const { output: missingReply } = await expectCall(f, 0, ["status", "show"]);
 
     // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
     const missing = JSON.parse(
-      fs.readFileSync(defined(f.output().path), "utf-8")
+      fs.readFileSync(defined(missingReply.path), "utf-8")
     );
 
     for (const field of ["level", "bound", "escalations", "recordCount"]) {
@@ -466,14 +446,10 @@ test("landed delivery sets the status source: a written delivery has none until 
     );
 
     const show = async () => {
-      f.lines.length = 0;
-      assert.equal(
-        await main(["status", "show", "--session", f.session], f.deps),
-        0
-      );
+      const { value } = await expectCall(f, 0, ["status", "show"]);
 
-      return readJson(
-        defined(f.output().path),
+      return narrow(
+        value,
         withFields({
           integration: withFields({
             undelivered: flag,
@@ -531,16 +507,10 @@ test("status budget and coverage admission reflect rulings and open slots", asyn
       }
 
       const budget = async () => {
-        f.lines.length = 0;
-        assert.equal(
-          await main(["status", "show", "--session", f.session], f.deps),
-          0
-        );
+        const { value } = await expectCall(f, 0, ["status", "show"]);
 
-        return readJson(
-          defined(f.output().path),
-          withFields({ reviews: dictionaryOf(jsonObject) })
-        ).reviews[review];
+        return narrow(value, withFields({ reviews: dictionaryOf(jsonObject) }))
+          .reviews[review];
       };
 
       assert.deepEqual(await budget(), {
@@ -606,16 +576,10 @@ test("status budget and coverage admission reflect rulings and open slots", asyn
       });
 
       const budget = async () => {
-        f.lines.length = 0;
-        assert.equal(
-          await main(["status", "show", "--session", f.session], f.deps),
-          0
-        );
+        const { value } = await expectCall(f, 0, ["status", "show"]);
 
-        return readJson(
-          defined(f.output().path),
-          withFields({ reviews: dictionaryOf(jsonObject) })
-        ).reviews[review];
+        return narrow(value, withFields({ reviews: dictionaryOf(jsonObject) }))
+          .reviews[review];
       };
 
       // An entry-less failure cannot be ordered, so coverage is unreadable but status still answers.
@@ -670,14 +634,10 @@ test("statusReport reflects latest strict criterion evidence across pass-fail-pa
     };
 
     const readStatus = async () => {
-      f.lines.length = 0;
-      assert.equal(
-        await main(["status", "show", "--session", f.session], f.deps),
-        0
-      );
+      const { value } = await expectCall(f, 0, ["status", "show"]);
 
-      const report = readJson(
-        defined(f.output().path),
+      const report = narrow(
+        value,
         withFields({
           criteria: listOf(text),
           criterionStatuses: listOf(
@@ -726,22 +686,16 @@ test("compact status reports plan-pending before binding, including an empty led
   const f = sessionFixture({ memory: true });
 
   try {
-    assert.equal(
-      await main(
-        ["status", "show", "--resume", "--session", f.session],
-        f.deps
-      ),
-      0
-    );
+    const { output } = await expectCall(f, 0, ["status", "show", "--resume"]);
     assert.deepEqual(
-      JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8")),
+      JSON.parse(fs.readFileSync(defined(output.path), "utf-8")),
       {
         next: "continue",
         reason: "plan-pending",
         action: "plan",
       }
     );
-    f.lines.length = 0;
+
     await appendRecords(
       f.session,
       {
@@ -752,16 +706,15 @@ test("compact status reports plan-pending before binding, including an empty led
       },
       f.deps
     );
-    assert.equal(
-      await main(
-        ["status", "show", "--resume", "--session", f.session],
-        f.deps
-      ),
-      0
-    );
+
+    const { output: second } = await expectCall(f, 0, [
+      "status",
+      "show",
+      "--resume",
+    ]);
 
     assert.deepEqual(
-      JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8")),
+      JSON.parse(fs.readFileSync(defined(second.path), "utf-8")),
       {
         next: "continue",
         reason: "plan-pending",
@@ -769,20 +722,18 @@ test("compact status reports plan-pending before binding, including an empty led
       }
     );
 
-    f.lines.length = 0;
     f.artifact("mission.spec.md", "mission");
     f.artifact("work.design.md", "design");
     await recordBound(f, { spec: "mission.spec.md", design: "work.design.md" });
-    assert.equal(
-      await main(
-        ["status", "show", "--resume", "--session", f.session],
-        f.deps
-      ),
-      0
-    );
+
+    const { output: third } = await expectCall(f, 0, [
+      "status",
+      "show",
+      "--resume",
+    ]);
 
     const defective: unknown = JSON.parse(
-      fs.readFileSync(defined(f.output().path), "utf-8")
+      fs.readFileSync(defined(third.path), "utf-8")
     );
 
     assert.ok(jsonObject(defective));
@@ -797,22 +748,20 @@ test("compact status reports plan-pending before binding, including an empty led
       increments: [],
     });
 
-    f.lines.length = 0;
     writeDb(f.session, (tx) => {
       tx.prepare(
         "INSERT INTO ledger(seq, kind, key, by, at, record) VALUES (99, 'note', 'bad', 'tool', 'x', 'not json')"
       ).run();
     });
-    assert.equal(
-      await main(
-        ["status", "show", "--resume", "--session", f.session],
-        f.deps
-      ),
-      0
-    );
+
+    const { output: fourth } = await expectCall(f, 0, [
+      "status",
+      "show",
+      "--resume",
+    ]);
 
     const { evidence, ...unreadable } = narrow(
-      JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8")),
+      JSON.parse(fs.readFileSync(defined(fourth.path), "utf-8")),
       withFields({ evidence: text })
     );
 
@@ -835,16 +784,7 @@ const recordLaunched = async (f: ReturnType<typeof sessionFixture>) =>
     {
       kind: "writer",
       by: "tool",
-      data: {
-        phase: "launched",
-        task: "T1",
-        path: ".state/worktrees/T1-1",
-        base: {
-          commit: "a".repeat(40),
-          taskSection: `sha256:${"0".repeat(64)}`,
-          seq: 1,
-        },
-      },
+      data: launchedWriter("T1"),
     },
     f.deps
   );
@@ -882,8 +822,7 @@ const activeRound = async (
   const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
   await recordLevel(f, "low");
   await recordConfirmed(f);
-  const relative = ".state/worktrees/integration";
-  fs.mkdirSync(path.join(f.session, relative), { recursive: true });
+  fs.mkdirSync(integrationDir(f.session), { recursive: true });
   await recordOpened(f, base);
   await recordLaunched(f);
   await append("integrate", "done", {
@@ -921,15 +860,8 @@ const activeRound = async (
   };
 
   const resume = async () => {
-    f.lines.length = 0;
-    assert.equal(
-      await main(
-        ["status", "show", "--resume", "--session", f.session],
-        f.deps
-      ),
-      0
-    );
-    const bytes = fs.readFileSync(defined(f.output().path));
+    const { output } = await expectCall(f, 0, ["status", "show", "--resume"]);
+    const bytes = fs.readFileSync(defined(output.path));
 
     return {
       bytes: bytes.length,
@@ -1224,13 +1156,18 @@ test("compact status rejects a slots or round directory that links outside its r
 });
 
 const resumeCompact = async (f: ReturnType<typeof sessionFixture>) => {
-  f.lines.length = 0;
-  assert.equal(
-    await main(["status", "show", "--resume", "--session", f.session], f.deps),
-    0
+  const { output, value } = await expectCall(f, 0, [
+    "status",
+    "show",
+    "--resume",
+  ]);
+
+  assert.ok(
+    fs.statSync(defined(output.path)).size <= 2048,
+    "the --resume result fits 2,048 B"
   );
 
-  return readJson(defined(f.output().path), jsonObject);
+  return narrow(value, jsonObject);
 };
 
 const setupLowOpened = async (f: ReturnType<typeof sessionFixture>) => {
@@ -1239,9 +1176,9 @@ const setupLowOpened = async (f: ReturnType<typeof sessionFixture>) => {
   await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
   await recordLevel(f, "low");
   await recordConfirmed(f);
-  const { checkout: integrationDir, base } = await openIntegration(f);
+  const { checkout: checkoutDir, base } = await openIntegration(f);
 
-  return { planFile, integrationDir, base };
+  return { planFile, checkoutDir, base };
 };
 
 const pathVariant = (
@@ -1296,9 +1233,9 @@ const checkTerminalResumeState = async (
     const commitHash = "c".repeat(40);
     const dest = { path: f.root, branch: "main" };
 
-    const integrationDir = path.join(f.session, ".state/worktrees/integration");
+    const checkoutDir = integrationDir(f.session);
 
-    fs.mkdirSync(integrationDir, { recursive: true });
+    fs.mkdirSync(checkoutDir, { recursive: true });
     f.deps.run = () =>
       assert.fail(`${terminal} must resume from the ledger alone`);
 
@@ -1418,15 +1355,12 @@ const checkTerminalResumeState = async (
         action: "report complete",
       });
 
-      fs.rmSync(integrationDir, { recursive: true, force: true });
-      f.lines.length = 0;
-      assert.equal(
-        await main(["status", "show", "--session", f.session], f.deps),
-        0
-      );
+      fs.rmSync(checkoutDir, { recursive: true, force: true });
 
-      const detailed = readJson(
-        defined(f.output().path),
+      const { value } = await expectCall(f, 0, ["status", "show"]);
+
+      const detailed = narrow(
+        value,
         withFields({ integration: withFields({ state: text }) })
       );
 
@@ -1640,8 +1574,8 @@ test("compact status rejects missing integration worktree and missing or unparsa
     const f = sessionFixture({ memory: true });
 
     try {
-      const { integrationDir } = await setupLowOpened(f);
-      fs.rmSync(integrationDir, { recursive: true, force: true });
+      const { checkoutDir } = await setupLowOpened(f);
+      fs.rmSync(checkoutDir, { recursive: true, force: true });
       assert.deepEqual(await resumeCompact(f), {
         next: "inspect",
         reason: "state-unreadable",
@@ -1714,8 +1648,8 @@ const resumeWithVerification = async (
     const base = "a".repeat(40);
     const head = "b".repeat(40);
     const tree = "c".repeat(40);
-    const integrationDir = path.join(f.session, ".state/worktrees/integration");
-    fs.mkdirSync(integrationDir, { recursive: true });
+    const checkoutDir = integrationDir(f.session);
+    fs.mkdirSync(checkoutDir, { recursive: true });
 
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
     f.deps.run = ([, ...args]) => {
@@ -1743,16 +1677,7 @@ const resumeWithVerification = async (
         kind: "writer",
         key: "launched",
         by: "tool",
-        data: {
-          phase: "launched",
-          task: "T1",
-          path: ".state/worktrees/T1-1",
-          base: {
-            commit: base,
-            seq: 1,
-            taskSection: `sha256:${"a".repeat(64)}`,
-          },
-        },
+        data: launchedWriter("T1", { commit: base }),
       },
       f.deps
     );
@@ -1762,7 +1687,7 @@ const resumeWithVerification = async (
         kind: "writer",
         key: "finished",
         by: "tool",
-        data: { phase: "finished", task: "T1", launch: 1, candidate: head },
+        data: finishedWriter("T1", head),
       },
       f.deps
     );
@@ -1855,17 +1780,14 @@ const resumeWithVerification = async (
       );
     }
 
-    f.lines.length = 0;
-    assert.equal(
-      await main(
-        ["status", "show", "--resume", "--session", f.session],
-        f.deps
-      ),
-      0
-    );
+    const { output: resumed } = await expectCall(f, 0, [
+      "status",
+      "show",
+      "--resume",
+    ]);
 
     const output: unknown = JSON.parse(
-      fs.readFileSync(defined(f.output().path), "utf-8")
+      fs.readFileSync(defined(resumed.path), "utf-8")
     );
 
     return output;
@@ -2034,9 +1956,9 @@ const checkEscapingWriterPath = async (
     const base = "a".repeat(40);
     const tree = "b".repeat(40);
 
-    const integrationDir = path.join(f.session, ".state/worktrees/integration");
+    const checkoutDir = integrationDir(f.session);
 
-    fs.mkdirSync(integrationDir, { recursive: true });
+    fs.mkdirSync(checkoutDir, { recursive: true });
 
     await recordOpened(f, base);
 
@@ -2072,30 +1994,14 @@ const checkEscapingWriterPath = async (
         kind: "writer",
         key: `launched-${kind}`,
         by: "tool",
-        data: {
-          phase: "launched",
-          task: "T1",
-          path: stored,
-          base: {
-            commit: base,
-            seq: 1,
-            taskSection: `sha256:${"a".repeat(64)}`,
-          },
-        },
+        data: launchedWriter("T1", { path: stored, commit: base }),
       },
       f.deps
     );
 
-    f.lines.length = 0;
-    assert.equal(
-      await main(
-        ["status", "show", "--resume", "--session", f.session],
-        f.deps
-      ),
-      0
-    );
+    const { output } = await expectCall(f, 0, ["status", "show", "--resume"]);
     assert.deepEqual(
-      JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8")),
+      JSON.parse(fs.readFileSync(defined(output.path), "utf-8")),
       {
         next: "inspect",
         reason: "state-unreadable",
@@ -2103,14 +2009,10 @@ const checkEscapingWriterPath = async (
       }
     );
 
-    f.lines.length = 0;
-    assert.equal(
-      await main(["status", "show", "--session", f.session], f.deps),
-      0
-    );
+    const { value } = await expectCall(f, 0, ["status", "show"]);
 
-    const detailed = readJson(
-      defined(f.output().path),
+    const detailed = narrow(
+      value,
       withFields({
         writers: withFields({ state: text, reason: text }),
         integration: withFields({ state: text }),
@@ -2175,16 +2077,9 @@ const checkEscapingIntegrationPath = async (
       f.deps
     );
 
-    f.lines.length = 0;
-    assert.equal(
-      await main(
-        ["status", "show", "--resume", "--session", f.session],
-        f.deps
-      ),
-      0
-    );
+    const { output } = await expectCall(f, 0, ["status", "show", "--resume"]);
     assert.deepEqual(
-      JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8")),
+      JSON.parse(fs.readFileSync(defined(output.path), "utf-8")),
       {
         next: "inspect",
         reason: "state-unreadable",
@@ -2192,14 +2087,10 @@ const checkEscapingIntegrationPath = async (
       }
     );
 
-    f.lines.length = 0;
-    assert.equal(
-      await main(["status", "show", "--session", f.session], f.deps),
-      0
-    );
+    const { value } = await expectCall(f, 0, ["status", "show"]);
 
-    const detailed = readJson(
-      defined(f.output().path),
+    const detailed = narrow(
+      value,
       withFields({
         writers: listOf(withFields({ task: text, state: text })),
         integration: withFields({ state: text, reason: text }),
@@ -2262,7 +2153,7 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
 
     await recordLevel(f, "low");
     await recordConfirmed(f);
-    fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
+    fs.mkdirSync(integrationDir(f.session), {
       recursive: true,
     });
     await recordOpened(f, base);
@@ -2336,16 +2227,12 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
       replyPath,
     });
 
-    f.lines.length = 0;
-    assert.equal(
-      await main(
-        ["status", "show", "--resume", "--session", f.session],
-        f.deps
-      ),
-      0
-    );
+    const { output: out } = await expectCall(f, 0, [
+      "status",
+      "show",
+      "--resume",
+    ]);
 
-    const out = f.output();
     const resultBytes = fs.readFileSync(defined(out.path));
     assert.ok(resultBytes.length <= 2048, `result bytes ${resultBytes.length}`);
     assert.ok(
@@ -2608,14 +2495,10 @@ const lateFixStatus = async (steps: LateStep[]) => {
 
     const compact = await resumeCompact(f);
 
-    f.lines.length = 0;
-    assert.equal(
-      await main(["status", "show", "--session", f.session], f.deps),
-      0
-    );
+    const { value } = await expectCall(f, 0, ["status", "show"]);
 
-    const detailed = readJson(
-      defined(f.output().path),
+    const detailed = narrow(
+      value,
       withFields({
         lateFixes: optional(jsonObject),
         verificationWarnings: optional(jsonObject),
@@ -2986,26 +2869,16 @@ const syncFixture = async (plan = PLAN) => {
 
   await recordLevel(f, "low");
   await recordConfirmed(f);
-  fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
+  fs.mkdirSync(integrationDir(f.session), {
     recursive: true,
   });
   await recordOpened(f, SYNC.base);
-  await append("writer", "launched", {
-    phase: "launched",
-    task: "T1",
-    path: ".state/worktrees/T1-1",
-    base: {
-      commit: SYNC.base,
-      seq: 1,
-      taskSection: `sha256:${"a".repeat(64)}`,
-    },
-  });
-  await append("writer", "finished", {
-    phase: "finished",
-    task: "T1",
-    launch: 1,
-    candidate: SYNC.reviewed,
-  });
+  await append(
+    "writer",
+    "launched",
+    launchedWriter("T1", { commit: SYNC.base })
+  );
+  await append("writer", "finished", finishedWriter("T1", SYNC.reviewed));
   await append("integrate", "done", {
     phase: "done",
     task: "T1",
@@ -3318,10 +3191,6 @@ test("resume after a sync with a repair commit asks for the review note first, t
       reason: "sync-review-pending",
       action: "brief fix-review-lite",
     });
-    assert.ok(
-      fs.statSync(defined(s.f.output().path)).size <= 2048,
-      "the --resume result fits 2,048 B"
-    );
 
     await s.note(SYNC.merge);
 
@@ -3360,10 +3229,6 @@ test("resume routes fix-review-lite-pending once the predicate passes with a rev
       reason: "fix-review-lite-pending",
       action: "brief fix-review-lite",
     });
-    assert.ok(
-      fs.statSync(defined(s.f.output().path)).size <= 2048,
-      "the --resume result fits 2,048 B"
-    );
 
     await s.append(
       "note",
@@ -3922,14 +3787,10 @@ test("status show lists pending MUST rejections and stays silent once they are c
     await recordBound(f, { spec: "s.spec.md", plan: "p.plan.md" });
 
     const warnings = async () => {
-      f.lines.length = 0;
-      assert.equal(
-        await main(["status", "show", "--session", f.session], f.deps),
-        0
-      );
+      const { value } = await expectCall(f, 0, ["status", "show"]);
 
-      return readJson(
-        defined(f.output().path),
+      return narrow(
+        value,
         withFields({ rejectionWarnings: optional(listOf(text)) })
       ).rejectionWarnings;
     };
@@ -3978,14 +3839,10 @@ test("status show lists an inspect criterion as pending until a ruling inspects 
 
   try {
     const pending = async () => {
-      s.f.lines.length = 0;
-      assert.equal(
-        await main(["status", "show", "--session", s.f.session], s.f.deps),
-        0
-      );
+      const { value } = await expectCall(s.f, 0, ["status", "show"]);
 
-      return readJson(
-        defined(s.f.output().path),
+      return narrow(
+        value,
         withFields({
           criteria: listOf(text),
           criterionStatuses: listOf(
@@ -4119,15 +3976,11 @@ test("a clean sync keeps an inspection whose path is unchanged and asks again wh
       // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its session.
       assert.partialDeepStrictEqual(await resumeCompact(s.f), resume);
 
-      s.f.lines.length = 0;
-      assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its session.
-        await main(["status", "show", "--session", s.f.session], s.f.deps),
-        0
-      );
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its session.
+      const { value } = await expectCall(s.f, 0, ["status", "show"]);
 
-      const shown = readJson(
-        defined(s.f.output().path),
+      const shown = narrow(
+        value,
         withFields({
           criteria: listOf(text),
           criterionStatuses: listOf(
@@ -5634,14 +5487,10 @@ test("a plan round the brief cannot render routes approval-pending and the statu
       action: "approval",
     });
 
-    f.lines.length = 0;
-    assert.equal(
-      await main(["status", "show", "--session", f.session], f.deps),
-      0
-    );
+    const { value } = await expectCall(f, 0, ["status", "show"]);
 
-    const report = readJson(
-      defined(f.output().path),
+    const report = narrow(
+      value,
       withFields({ owedLite: optional(jsonObject), warnings: listOf(text) })
     );
 
@@ -5822,7 +5671,7 @@ const openCheckout = async (f: ReturnType<typeof sessionFixture>) => {
   const git = gitModel([".scratch"]);
   f.deps.run = git.run;
   const base = git.commit(f.root);
-  git.worktree(path.join(f.session, ".state/worktrees/integration"), base);
+  git.worktree(integrationDir(f.session), base);
   await recordOpened(f, base);
 };
 
@@ -5979,14 +5828,10 @@ test("status show reports the owed lite round", async () => {
     await seedLiteRound(f, "plan-work.plan", "work.plan.md");
 
     const run = async () => {
-      f.lines.length = 0;
-      assert.equal(
-        await main(["status", "show", "--session", f.session], f.deps),
-        0
-      );
+      const { value } = await expectCall(f, 0, ["status", "show"]);
 
-      return readJson(
-        defined(f.output().path),
+      return narrow(
+        value,
         withFields({
           owedLite: optional(jsonObject),
           warnings: optional(listOf(text)),
@@ -6023,16 +5868,10 @@ test("status show warns spec-status-pending only while the confirmed spec lacks 
     await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
 
     const warnings = async () => {
-      f.lines.length = 0;
-      assert.equal(
-        await main(["status", "show", "--session", f.session], f.deps),
-        0
-      );
+      const { value } = await expectCall(f, 0, ["status", "show"]);
 
-      return readJson(
-        defined(f.output().path),
-        withFields({ warnings: optional(listOf(text)) })
-      ).warnings;
+      return narrow(value, withFields({ warnings: optional(listOf(text)) }))
+        .warnings;
     };
 
     // No confirm record: nothing to reconcile.
@@ -6091,16 +5930,10 @@ test("an accepted MUST plan batch that round 2 re-reviews routes review-required
     assert.deepEqual(await resumeCompact(f), REVIEW_ROUTE);
 
     // The round never owed a lite review, so the status report names none.
-    f.lines.length = 0;
+
+    const { value } = await expectCall(f, 0, ["status", "show"]);
     assert.equal(
-      await main(["status", "show", "--session", f.session], f.deps),
-      0
-    );
-    assert.equal(
-      readJson(
-        defined(f.output().path),
-        withFields({ owedLite: optional(jsonObject) })
-      ).owedLite,
+      narrow(value, withFields({ owedLite: optional(jsonObject) })).owedLite,
       undefined
     );
   } finally {
@@ -6232,15 +6065,11 @@ const reportSession = async () => {
     );
 
   const open = async () => {
-    f.lines.length = 0;
-    assert.equal(
-      await main(["status", "show", "--session", f.session], f.deps),
-      0
-    );
+    const { value } = await expectCall(f, 0, ["status", "show"]);
 
     return (
-      readJson(
-        defined(f.output().path),
+      narrow(
+        value,
         withFields({ openRepositoryChanges: optional(listOf(OpenChangeCheck)) })
       ).openRepositoryChanges ?? []
     );

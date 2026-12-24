@@ -4,13 +4,12 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
-import { defined, narrow } from "../../helpers/guards.ts";
+import { defined } from "../../helpers/guards.ts";
+import { pendingRun, reviewResult } from "../../helpers/session-results.ts";
 import {
   CLEAN,
   MUST_FINDING,
   PLATFORMS,
-  PendingRun,
-  ReviewResult,
   coverageReview,
 } from "./helpers/review-model-fixture.ts";
 
@@ -144,7 +143,7 @@ test("a coverage round past the cap counts an all-failed open-only round as used
     assert.equal(used.exit, 0, JSON.stringify(used.output));
     assert.equal(t.round(2).coverageUse, "free");
     assert.deepEqual(t.targets(2), ["claude[0]", "codex[0]"]);
-    assert.equal(narrow(used.value, ReviewResult).round, 2);
+    assert.equal(reviewResult(used).round, 2);
     assert.equal(t.findings(2).failed.length, 2);
 
     const stopped = await t.review();
@@ -252,24 +251,23 @@ test("a full-roster all-failed coverage round reuses its number and keeps every 
     const launched = await t.review();
 
     assert.equal(launched.output.reason, "native-pending");
-    assert.equal(narrow(launched.value, PendingRun).cliWave, "pending");
+    assert.equal(pendingRun(launched).cliWave, "pending");
     assert.equal(t.attempts(1).length, 6);
 
     const pending = await t.review();
 
     assert.equal(pending.output.reason, "native-pending");
-    assert.equal(narrow(pending.value, PendingRun).cliWave, "done");
+    assert.equal(pendingRun(pending).cliWave, "done");
     assert.equal(t.attempts(1).length, 8);
     fs.writeFileSync(
-      defined(narrow(pending.value, PendingRun).pending[0], "pending")
-        .replyPath,
+      defined(pendingRun(pending).pending[0], "pending").replyPath,
       CLEAN
     );
 
     const resumed = await t.review();
 
     assert.equal(resumed.exit, 0, JSON.stringify(resumed.output));
-    assert.equal(narrow(resumed.value, ReviewResult).round, 1);
+    assert.equal(reviewResult(resumed).round, 1);
     assert.equal(t.findings(1).failed.length, 2);
     assert.equal(t.attempts(1).length, 10);
     assert.ok(

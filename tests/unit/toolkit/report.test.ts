@@ -21,6 +21,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { withHeader } from "../../helpers/artifacts.ts";
+import { writeJson } from "../../helpers/files.ts";
 import {
   anything,
   defined,
@@ -36,6 +37,7 @@ import {
   checkEvidence,
   recordPlanChecks,
   recordBound,
+  integrationDir,
 } from "../../helpers/ledger-setup.ts";
 import {
   saveRound,
@@ -57,7 +59,7 @@ import {
   invoke,
   recordDelivered,
 } from "./helpers/report-fixture.ts";
-import { writeCapture, writeJson } from "./helpers/session.ts";
+import { writeCapture } from "./helpers/session.ts";
 
 // Record data only: no test reads these two from Git.
 const HEAD = "a".repeat(40);
@@ -133,7 +135,6 @@ test("report render writes every missing criterion without Git and rewrites the 
     assert.doesNotMatch(initial, /Changed files/u);
     assert.doesNotMatch(initial, /## Visuals|\*\*What:\*\*/u);
     assert.match(initial, /- \*\*Delivery:\*\* not delivered\n/u);
-    assert.equal(f.lines.length, 1);
     fs.writeFileSync(walkthrough, "stale");
     const second = await invoke(f, "report", "render");
     assert.equal(second.exit, 0);
@@ -1238,7 +1239,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
 
     for (const removed of [false, true]) {
       if (removed) {
-        fs.rmSync(path.join(f.session, ".state/worktrees/integration"), {
+        fs.rmSync(integrationDir(f.session), {
           recursive: true,
         });
       }
@@ -1343,7 +1344,7 @@ for (const roundKind of [
       assert.equal(await status(), "verified but not re-reviewed");
 
       if (roundKind === "unfinished") {
-        fs.rmSync(path.join(f.session, ".state/worktrees/integration"), {
+        fs.rmSync(integrationDir(f.session), {
           recursive: true,
         });
         assert.equal(await status(), "not verified");

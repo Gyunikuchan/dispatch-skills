@@ -7,10 +7,10 @@ import { test } from "node:test";
 import { measureRuns, parsePairs } from "../../../scripts/measure-runs.ts";
 import { parseJson } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { launchDigest } from "../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { FILE_PLAN } from "../../helpers/artifacts.ts";
+import { writeJson } from "../../helpers/files.ts";
 import {
   defined,
   listOf,
@@ -20,16 +20,12 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture, createSession } from "../../helpers/session-world.ts";
 import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
 import { resumeSession } from "./helpers/resume-session.ts";
-import {
-  patchManifest,
-  writeCapture,
-  writeJson,
-  captureBody,
-} from "./helpers/session.ts";
+import { patchManifest, writeCapture, captureBody } from "./helpers/session.ts";
 
 // A one-task session that delivered its source: the integrated task, its evidence on the delivered tree and the landed delivery.
 const deliveredSession = async () => {
@@ -75,13 +71,9 @@ test("report complete, diagnostics render and the run measure agree on a deliver
     f.deps.skillRoot = skill;
 
     const call = async (...args: string[]) => {
-      f.lines.length = 0;
+      const { output } = await expectCall(f, 0, args);
 
-      const exit = await main([...args, "--session", f.session], f.deps);
-
-      assert.equal(exit, 0, f.lines.join("\n"));
-
-      return f.output();
+      return output;
     };
 
     // The model has no `--name-status` listing, so the walkthrough diff names the one file the task changed.
@@ -326,11 +318,8 @@ const designWithIncrements = async (windows: [number, number][]) => {
       env: { HOME, USERPROFILE: HOME, ...env },
       hostUsageFs: usageFs(files),
     });
-    f.lines.length = 0;
-    assert.equal(
-      await main(["diagnostics", "render", "--session", dir], f.deps),
-      0
-    );
+
+    await expectCall(f, 0, ["diagnostics", "render", "--session", dir]);
 
     return fs.readFileSync(path.join(dir, "diagnostics.md"), "utf-8");
   };

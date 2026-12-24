@@ -3,7 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
-import { main } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   abandonedRef,
@@ -14,42 +13,28 @@ import {
   FILE_PLAN,
   minimalSpec,
 } from "../../../helpers/artifacts.ts";
-import {
-  defined,
-  parseJson,
-  listOf,
-  optional,
-  text,
-  withFields,
-} from "../../../helpers/guards.ts";
+import { parseJson } from "../../../helpers/guards.ts";
 import {
   recordOpened,
   recordPlanChecks,
   recordBound,
   recordLevel,
   recordConfirmed,
+  recordFinished,
+  recordVerified,
+  launchedWriter,
+  noOpVerification,
+  writerPath,
+  integrationDir,
   INTEGRATION_BRANCH,
-  INTEGRATION_PATH,
 } from "../../../helpers/ledger-setup.ts";
 import { saveIntegrationRound } from "../../../helpers/review-round.ts";
+import { callTool } from "../../../helpers/session-call.ts";
+import { isCleanup } from "../../../helpers/session-results.ts";
 import { sessionFixture } from "../../../helpers/session-world.ts";
 import { gitModel } from "./git-model.ts";
 
 export const HASH = `sha256:${"a".repeat(64)}`;
-
-const cleanupValue = withFields({
-  removed: listOf(text),
-  kept: listOf(
-    withFields({
-      path: text,
-      reason: text,
-      code: optional(text),
-      message: optional(text),
-      recoveryPath: optional(text),
-      paths: optional(listOf(text)),
-    })
-  ),
-});
 
 const slash = (file: string) => file.replaceAll("\\", "/");
 
@@ -118,7 +103,7 @@ export const world = async (options: { bound?: boolean } = {}) => {
   }
 
   const dest = { path: root, branch: "main" };
-  const integration = path.join(session, INTEGRATION_PATH);
+  const integration = integrationDir(session);
 
   const registered = async () => {
     const listing = await git(root, "worktree", "list", "--porcelain");
@@ -155,17 +140,15 @@ export const world = async (options: { bound?: boolean } = {}) => {
   const launch = async () => {
     launches += 1;
 
-    const relative = `.state/worktrees/T1-${launches}`;
+    const relative = writerPath("T1", launches);
     const dir = path.join(session, relative);
 
     model.worktree(dir, base);
     control(dir);
-    await add("writer", {
-      phase: "launched",
-      task: "T1",
-      path: relative,
-      base: { commit: base, taskSection: HASH, seq: 4 },
-    });
+    await add(
+      "writer",
+      launchedWriter("T1", { launch: launches, commit: base, seq: 4 })
+    );
 
     return { relative, dir, number: launches };
   };
@@ -208,12 +191,7 @@ export const world = async (options: { bound?: boolean } = {}) => {
     const candidate = model.commit(writer.dir, `T1 ${writer.number}`);
 
     await setRef(candidateRef("test", "T1", writer.number), candidate);
-    await add("writer", {
-      phase: "finished",
-      task: "T1",
-      launch: writer.number,
-      candidate,
-    });
+    await recordFinished(f, "T1", candidate, writer.number);
 
     return candidate;
   };
@@ -240,14 +218,7 @@ export const world = async (options: { bound?: boolean } = {}) => {
   const deliver = async () => {
     const source = await git(integration, "rev-parse", "HEAD");
 
-    await add("integrate", {
-      phase: "verification",
-      cycle: 1,
-      outcome: "no-op",
-      head: source,
-      reason: "fixture",
-      open: [],
-    });
+    await add("integrate", noOpVerification(source));
     await add("integrate", {
       phase: "deliver-started",
       dest,
@@ -279,19 +250,12 @@ export const world = async (options: { bound?: boolean } = {}) => {
   };
 
   const cleanup = async () => {
-    f.lines.length = 0;
-
-    const exit = await main(
-      ["worktree", "cleanup", "--session", session],
-      f.deps
-    );
-
-    const output = f.output();
+    const { exit, output } = await callTool(f, ["worktree", "cleanup"]);
 
     return {
       exit,
       reason: output.reason,
-      value: parseJson(output.summary, cleanupValue),
+      value: parseJson(output.summary, isCleanup),
     };
   };
 
@@ -314,38 +278,19 @@ export const world = async (options: { bound?: boolean } = {}) => {
   /** The check evidence and the verification outcome a delivery needs, recorded by the orchestrator. */
   const prove = async () => {
     await evidence();
-    await add(
-      "integrate",
-      {
-        phase: "verification",
-        cycle: 1,
-        outcome: "no-op",
-        head: await git(integration, "rev-parse", "HEAD"),
-        reason: "fixture",
-        open: [],
-      },
-      undefined,
-      "orchestrator"
-    );
+    await recordVerified(f, await git(integration, "rev-parse", "HEAD"));
   };
 
   const deliverCli = async (args: string[] = []) => {
-    f.lines.length = 0;
+    const { exit, output } = await callTool(f, [
+      "worktree",
+      "deliver",
+      "--message",
+      "deliver the increment",
+      ...args,
+    ]);
 
-    const exit = await main(
-      [
-        "worktree",
-        "deliver",
-        "--message",
-        "deliver the increment",
-        ...args,
-        "--session",
-        session,
-      ],
-      f.deps
-    );
-
-    return { exit, ...f.output() };
+    return { exit, ...output };
   };
 
   const ref = async (name: string) => {
@@ -400,22 +345,7 @@ export const landed = async (options: { bound?: boolean } = {}) => {
   return { w, writer, candidate };
 };
 
-interface Kept {
-  kept: readonly {
-    path: string;
-    reason: string;
-    code?: string | undefined;
-    message?: string | undefined;
-    recoveryPath?: string | undefined;
-    paths?: readonly string[] | undefined;
-  }[];
-}
-
-export const row = (value: Kept, relative: string) =>
-  defined(
-    value.kept.find((one) => one.path === relative),
-    `kept row of ${relative}`
-  );
+export { keptRow as row } from "../../../helpers/session-results.ts";
 
 export const same = (left: string, right: string) =>
   path.resolve(left).toLowerCase() === path.resolve(right).toLowerCase();

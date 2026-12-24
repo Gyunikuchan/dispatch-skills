@@ -19,13 +19,9 @@ import {
   reviewRoundDirectory,
   reviewRoundFile,
 } from "../../skills/dispatch/scripts/toolkit/review-state.ts";
+import { writeJson } from "./files.ts";
 import { defined } from "./guards.ts";
 import type { JsonObject } from "./guards.ts";
-
-const writeJson = (file: string, value: unknown) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(value));
-};
 
 // SECTION: One stored round
 

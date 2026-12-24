@@ -5,7 +5,6 @@ import { after, describe, test } from "node:test";
 
 import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
 import type { IncrementRow } from "../../../scripts/fixtures/brief-golden-inputs.ts";
-import { main as dispatchMain } from "../../../skills/dispatch/scripts/dispatch.ts";
 import type { JsonObject as StoredObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
@@ -20,7 +19,6 @@ import {
   specScope,
   WHOLE_SPEC_MAX_BYTES,
 } from "../../../skills/dispatch/scripts/toolkit/brief.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { MAP_HARD_LIMIT } from "../../../skills/dispatch/scripts/toolkit/domain/context.ts";
 import { parsePlan } from "../../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
 import {
@@ -44,7 +42,7 @@ import {
   taskMap,
   successCriteria,
 } from "../../helpers/artifacts.ts";
-import { observerOf } from "../../helpers/call-context.ts";
+import { entryLine } from "../../helpers/entry-call.ts";
 import {
   anything,
   defined,
@@ -64,9 +62,11 @@ import {
   recordOpened,
   recordBound,
   recordLevel,
+  integrationDir,
+  launchedWriter,
 } from "../../helpers/ledger-setup.ts";
-import { mainWith } from "../../helpers/main-with.ts";
 import { treeSnapshot } from "../../helpers/review-fixture.ts";
+import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { copySkill } from "../../helpers/skill-copy.ts";
 import {
@@ -178,7 +178,7 @@ const fixture = async (design = false, source = PLAN) => {
 
   delete f.deps.hook;
   f.deps.skillRoot = shippedSkillRoot;
-  f.lines.length = 0;
+
   const planPath = f.artifact("work.plan.md", source);
   let key = cachedRows === undefined ? 0 : 2;
   let lastSeq = key;
@@ -240,16 +240,7 @@ const fixture = async (design = false, source = PLAN) => {
     await add("approval", hashes, { by: "user", quote: "Approved" });
 
   const launch = async (task = "T1") =>
-    await add("writer", {
-      phase: "launched",
-      task,
-      path: `.state/worktrees/${task}-1`,
-      base: {
-        commit: "a".repeat(40),
-        taskSection: `sha256:${"b".repeat(64)}`,
-        seq: 1,
-      },
-    });
+    await add("writer", launchedWriter(task));
 
   let processes = 0;
   f.deps.run = async () => {
@@ -261,7 +252,7 @@ const fixture = async (design = false, source = PLAN) => {
 
   /** Opens an integration whose stubbed Git reports one HEAD and no changes. */
   const openIntegration = async () => {
-    fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
+    fs.mkdirSync(integrationDir(f.session), {
       recursive: true,
     });
 
@@ -281,17 +272,17 @@ const fixture = async (design = false, source = PLAN) => {
   };
 
   const call = async (task = "T1") => {
-    f.lines.length = 0;
-
     const host = f.caller.host ?? "codex";
 
-    const exit = await main(
-      ["brief", "render", task, "--session", f.session, "--host", host],
-      f.deps
-    );
+    const { exit, output } = await callTool(f, [
+      "brief",
+      "render",
+      task,
+      "--host",
+      host,
+    ]);
 
     assert.equal(processes, 0);
-    const output = f.output();
 
     return {
       exit,
@@ -988,8 +979,6 @@ test("diagnostics add only the friction request to each subagent reply list", as
       };
 
     const verifier = async () => {
-      f.lines.length = 0;
-
       const valuesPath = path.join(f.session, "friction-verifier.json");
       fs.writeFileSync(
         valuesPath,
@@ -1000,34 +989,23 @@ test("diagnostics add only the friction request to each subagent reply list", as
           cycle: "1",
         })
       );
-      assert.equal(
-        await main(
-          [
-            "brief",
-            "verifier",
-            valuesPath,
-            "--session",
-            f.session,
-            "--host",
-            "codex",
-          ],
-          f.deps
-        ),
-        0,
-        JSON.stringify(f.lines)
-      );
 
-      const { briefPath } = readJson(
-        defined(f.output().path),
-        withFields({ briefPath: text })
-      );
+      const { value } = await expectCall(f, 0, [
+        "brief",
+        "verifier",
+        valuesPath,
+        "--host",
+        "codex",
+      ]);
+
+      const { briefPath } = narrow(value, withFields({ briefPath: text }));
 
       return fs.readFileSync(briefPath, "utf-8");
     };
 
     const writer = async () => {
       const result = await f.call();
-      assert.equal(result.exit, 0, JSON.stringify(f.lines));
+      assert.equal(result.exit, 0, JSON.stringify(result.output));
 
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion
       return fs.readFileSync(narrow(result.value.briefPath, text), "utf-8");
@@ -1106,23 +1084,15 @@ describe("explorer brief", () => {
 
       const valuesPath = path.join(f.session, "explorer-values.json");
       fs.writeFileSync(valuesPath, JSON.stringify(values));
-      f.lines.length = 0;
 
-      const exit = await main(
-        [
-          "brief",
-          "explorer",
-          valuesPath,
-          "--session",
-          f.session,
-          "--host",
-          "codex",
-        ],
-        f.deps
-      );
+      const { output } = await expectCall(f, 0, [
+        "brief",
+        "explorer",
+        valuesPath,
+        "--host",
+        "codex",
+      ]);
 
-      assert.equal(exit, 0, JSON.stringify(f.lines));
-      const output = f.output();
       // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
       const value = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
@@ -1160,27 +1130,17 @@ describe("explorer brief", () => {
 
       const valuesPath = path.join(f.session, "explorer-braces.json");
       fs.writeFileSync(valuesPath, JSON.stringify(values));
-      f.lines.length = 0;
 
-      const exit = await main(
-        [
-          "brief",
-          "explorer",
-          valuesPath,
-          "--session",
-          f.session,
-          "--host",
-          "codex",
-        ],
-        f.deps
-      );
-
-      assert.equal(exit, 0, JSON.stringify(f.lines));
+      const { output } = await expectCall(f, 0, [
+        "brief",
+        "explorer",
+        valuesPath,
+        "--host",
+        "codex",
+      ]);
 
       // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      const value = JSON.parse(
-        fs.readFileSync(defined(f.output().path), "utf-8")
-      );
+      const value = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
 
       // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       const brief = fs.readFileSync(value.briefPath, "utf-8");
@@ -1211,27 +1171,17 @@ describe("explorer brief", () => {
 
       const valuesPath = path.join(f.session, "explorer-values-sc4.json");
       fs.writeFileSync(valuesPath, JSON.stringify(values));
-      f.lines.length = 0;
 
-      const exit = await main(
-        [
-          "brief",
-          "explorer",
-          valuesPath,
-          "--session",
-          f.session,
-          "--host",
-          "claude",
-        ],
-        f.deps
-      );
-
-      assert.equal(exit, 0, JSON.stringify(f.lines));
+      const { output } = await expectCall(f, 0, [
+        "brief",
+        "explorer",
+        valuesPath,
+        "--host",
+        "claude",
+      ]);
 
       // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      const value = JSON.parse(
-        fs.readFileSync(defined(f.output().path), "utf-8")
-      );
+      const value = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
 
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       assert.equal(value.kind, "map");
@@ -1262,79 +1212,53 @@ describe("explorer brief", () => {
           questions: "- Why did step 3 fail?",
         })
       );
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          [
-            "brief",
-            "explorer",
-            splitResearchValues,
-            "--session",
-            f.session,
-            "--host",
-            "claude",
-          ],
-          f.deps
-        ),
-        0
-      );
+
+      const { value: split } = await expectCall(f, 0, [
+        "brief",
+        "explorer",
+        splitResearchValues,
+        "--host",
+        "claude",
+      ]);
 
       const splitResearchBrief = fs.readFileSync(
-        readJson(defined(f.output().path), withFields({ briefPath: text }))
-          .briefPath,
+        narrow(split, withFields({ briefPath: text })).briefPath,
         "utf-8"
       );
 
       assert.match(splitResearchBrief, /150 KB of file and command output/u);
 
       // Another host's limit changes the figure with no text edit.
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          [
-            "brief",
-            "explorer",
-            splitResearchValues,
-            "--session",
-            f.session,
-            "--host",
-            "codex",
-          ],
-          f.deps
-        ),
-        0
-      );
+
+      const { value: splitForCodex } = await expectCall(f, 0, [
+        "brief",
+        "explorer",
+        splitResearchValues,
+        "--host",
+        "codex",
+      ]);
 
       assert.match(
         fs.readFileSync(
-          readJson(defined(f.output().path), withFields({ briefPath: text }))
-            .briefPath,
+          narrow(splitForCodex, withFields({ briefPath: text })).briefPath,
           "utf-8"
         ),
         /300 KB of file and command output/u
       );
 
       // Unresolved entry gives contextLimit null and states not configured
-      f.lines.length = 0;
 
-      const unresExit = await main(
-        [
-          "brief",
-          "explorer",
-          valuesPath,
-          "--session",
-          f.session,
-          "--host",
-          "copilot",
-        ],
-        f.deps
-      );
-
-      assert.equal(unresExit, 0);
+      const { output: unresolved } = await expectCall(f, 0, [
+        "brief",
+        "explorer",
+        valuesPath,
+        "--host",
+        "copilot",
+      ]);
 
       // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
       const unresValue = JSON.parse(
-        fs.readFileSync(defined(f.output().path), "utf-8")
+        fs.readFileSync(defined(unresolved.path), "utf-8")
       );
 
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
@@ -1372,27 +1296,17 @@ describe("explorer brief", () => {
 
       const valuesPath = path.join(f.session, "research-values.json");
       fs.writeFileSync(valuesPath, JSON.stringify(researchValues));
-      f.lines.length = 0;
 
-      const exit = await main(
-        [
-          "brief",
-          "explorer",
-          valuesPath,
-          "--session",
-          f.session,
-          "--host",
-          "claude",
-        ],
-        f.deps
-      );
-
-      assert.equal(exit, 0, JSON.stringify(f.lines));
+      const { output } = await expectCall(f, 0, [
+        "brief",
+        "explorer",
+        valuesPath,
+        "--host",
+        "claude",
+      ]);
 
       // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      const value = JSON.parse(
-        fs.readFileSync(defined(f.output().path), "utf-8")
-      );
+      const value = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
 
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       assert.equal(value.kind, "research");
@@ -1422,26 +1336,17 @@ describe("explorer brief", () => {
 
       const arrayValuesPath = path.join(f.session, "array-questions.json");
       fs.writeFileSync(arrayValuesPath, JSON.stringify(arrayValues));
-      f.lines.length = 0;
 
-      const arrayExit = await main(
-        [
-          "brief",
-          "explorer",
-          arrayValuesPath,
-          "--session",
-          f.session,
-          "--host",
-          "codex",
-        ],
-        f.deps
-      );
-
-      assert.equal(arrayExit, 0, JSON.stringify(f.lines));
+      const { value: arrayReply } = await expectCall(f, 0, [
+        "brief",
+        "explorer",
+        arrayValuesPath,
+        "--host",
+        "codex",
+      ]);
 
       const arrayBrief = fs.readFileSync(
-        readJson(defined(f.output().path), withFields({ briefPath: text }))
-          .briefPath,
+        narrow(arrayReply, withFields({ briefPath: text })).briefPath,
         "utf-8"
       );
 
@@ -1449,10 +1354,8 @@ describe("explorer brief", () => {
 
       // 3. help brief explorer states both questions forms and optional outputPath
       f.deps.skillRoot = skillRoot;
-      f.lines.length = 0;
-      const helpExit = await dispatchMain(["help", "brief explorer"], f.deps);
-      assert.equal(helpExit, 0);
-      const helpText = f.lines.join("\n");
+
+      const helpText = await entryLine(f.deps, 0, ["help", "brief explorer"]);
       assert.match(helpText, /questions.*string.*array of strings/iu);
       assert.match(helpText, /optional `?outputPath`?/iu);
       assert.match(helpText, /map brief.*research brief/iu);
@@ -1497,45 +1400,31 @@ describe("explorer brief", () => {
       for (const [index, values] of cases.entries()) {
         const valuesPath = path.join(f.session, `explorer-bad-${index}.json`);
         fs.writeFileSync(valuesPath, JSON.stringify(values));
-        f.lines.length = 0;
 
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const exit = await main(
-          [
-            "brief",
-            "explorer",
-            valuesPath,
-            "--session",
-            f.session,
-            "--host",
-            "codex",
-          ],
-          f.deps
-        );
+        const { output } = await expectCall(f, 1, [
+          "brief",
+          "explorer",
+          valuesPath,
+          "--host",
+          "codex",
+        ]);
 
-        assert.equal(exit, 1, JSON.stringify(values));
-        assert.equal(f.output().reason, "invalid-input");
+        assert.equal(output.reason, "invalid-input");
       }
 
       const malformed = path.join(f.session, "explorer-malformed.json");
       fs.writeFileSync(malformed, "{");
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          [
-            "brief",
-            "explorer",
-            malformed,
-            "--session",
-            f.session,
-            "--host",
-            "codex",
-          ],
-          f.deps
-        ),
-        1
-      );
-      assert.equal(f.output().reason, "invalid-input");
+
+      const { output: refused } = await expectCall(f, 1, [
+        "brief",
+        "explorer",
+        malformed,
+        "--host",
+        "codex",
+      ]);
+
+      assert.equal(refused.reason, "invalid-input");
 
       // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
       const after = fs.existsSync(briefs)
@@ -1555,32 +1444,28 @@ interface ExplorerValues {
   outputPath?: string;
 }
 
-/** Renders an explorer brief on a codex host from `input` (values-file argument or direct flags) and returns the exit code, refusal reason and brief text. */
+/** Renders an explorer brief on a codex host from `input` (values-file argument or direct flags) and returns the exit code, reply and brief text. */
 const runExplorer = async (
   f: Awaited<ReturnType<typeof fixture>>,
   input: string[]
 ) => {
-  f.lines.length = 0;
-
-  const exit = await main(
-    ["brief", "explorer", ...input, "--session", f.session, "--host", "codex"],
-    f.deps
-  );
-
-  const output = f.output();
+  const { exit, output, value } = await callTool(f, [
+    "brief",
+    "explorer",
+    ...input,
+    "--host",
+    "codex",
+  ]);
 
   if (exit !== 0) {
-    return { exit, reason: output.reason, brief: "" };
+    return { exit, output, brief: "" };
   }
 
-  const { briefPath } = readJson(
-    defined(output.path),
-    withFields({ briefPath: text })
-  );
+  const { briefPath } = narrow(value, withFields({ briefPath: text }));
 
   return {
     exit,
-    reason: output.reason,
+    output,
     brief: fs.readFileSync(briefPath, "utf-8"),
   };
 };
@@ -1623,13 +1508,17 @@ describe("explorer map brief selection", () => {
     try {
       await f.approve();
 
-      const { exit, brief } = await renderExplorer(f, "explorer-nested-pre", {
-        objective: "Map a shared interface change.",
-        questions: "- Which callers cover the interface?",
-        outputPath: ".scratch/session/work.spec.context.md",
-      });
+      const { exit, output, brief } = await renderExplorer(
+        f,
+        "explorer-nested-pre",
+        {
+          objective: "Map a shared interface change.",
+          questions: "- Which callers cover the interface?",
+          outputPath: ".scratch/session/work.spec.context.md",
+        }
+      );
 
-      assert.equal(exit, 0, JSON.stringify(f.lines));
+      assert.equal(exit, 0, JSON.stringify(output));
       assert.doesNotMatch(brief, SCOPE_ROUND);
       assert.doesNotMatch(brief, /<!--/u);
       assert.match(brief, LEAD_SENTENCE);
@@ -1729,7 +1618,7 @@ describe("explorer map brief selection", () => {
 
       for (const suffix of ["plan", "design"]) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const { exit, brief } = await renderExplorer(
+        const { exit, output, brief } = await renderExplorer(
           f,
           `explorer-scope-${suffix}`,
           {
@@ -1739,7 +1628,7 @@ describe("explorer map brief selection", () => {
           }
         );
 
-        assert.equal(exit, 0, JSON.stringify(f.lines));
+        assert.equal(exit, 0, JSON.stringify(output));
 
         assert.match(brief, SCOPE_ROUND, suffix);
         assert.match(brief, LEAD_SENTENCE, suffix);
@@ -1755,13 +1644,13 @@ describe("explorer map brief selection", () => {
     try {
       await f.approve();
 
-      const { exit, brief } = await renderExplorer(
+      const { exit, output, brief } = await renderExplorer(
         f,
         "explorer-research-markers",
         { objective: "Research logs.", questions: "- Why did step 3 fail?" }
       );
 
-      assert.equal(exit, 0, JSON.stringify(f.lines));
+      assert.equal(exit, 0, JSON.stringify(output));
       assert.doesNotMatch(brief, /<!--/u);
       assert.match(brief, /8,192 UTF-8 bytes/u);
     } finally {
@@ -1848,7 +1737,7 @@ describe("explorer map brief selection", () => {
         "--solo",
       ]);
 
-      assert.equal(direct.exit, 0, JSON.stringify(f.output()));
+      assert.equal(direct.exit, 0, JSON.stringify(direct.output));
 
       const withoutFlag = await runExplorer(f, [
         "--objective",
@@ -1909,21 +1798,17 @@ test("agy briefs carry the host-neutral launch line", async () => {
     const brief = async (kind: string, values: Record<string, string>) => {
       const valuesPath = path.join(f.session, `${kind}-agy.json`);
       fs.writeFileSync(valuesPath, JSON.stringify(values));
-      f.lines.length = 0;
 
-      assert.equal(
-        await main(
-          ["brief", kind, valuesPath, "--session", f.session, "--host", "agy"],
-          f.deps
-        ),
-        0,
-        JSON.stringify(f.lines)
-      );
+      const { output: out, value } = await expectCall(f, 0, [
+        "brief",
+        kind,
+        valuesPath,
+        "--host",
+        "agy",
+      ]);
 
-      const out = f.output();
-
-      const launch = readJson(
-        defined(out.path),
+      const launch = narrow(
+        value,
         withFields({ launchAs: nullable(text), briefPath: text })
       );
 
@@ -2051,20 +1936,20 @@ test("brief results name the host model and effort", async () => {
 
     const writerValue = async (host: PlatformId, level: string) => {
       await f.add("level", { level });
-      f.lines.length = 0;
 
-      const exit = await main(
-        ["brief", "render", "T1", "--session", f.session, "--host", host],
-        f.deps
-      );
+      const { output: out, value } = await expectCall(f, 0, [
+        "brief",
+        "render",
+        "T1",
+        "--host",
+        host,
+      ]);
 
-      assert.equal(exit, 0, JSON.stringify(f.lines));
-      const out = f.output();
       assert.ok((out.path ?? "").length > 0);
 
       return {
         summary: out.summary,
-        ...readJson(defined(out.path), writerCheck),
+        ...narrow(value, writerCheck),
       };
     };
 
@@ -2136,28 +2021,20 @@ test("brief results name the host model and effort", async () => {
           outputPath: "out.md",
         })
       );
-      f.lines.length = 0;
 
-      const exit = await main(
-        [
-          "brief",
-          "explorer",
-          valuesPath,
-          "--session",
-          f.session,
-          "--host",
-          host,
-        ],
-        f.deps
-      );
+      const { output: out, value } = await expectCall(f, 0, [
+        "brief",
+        "explorer",
+        valuesPath,
+        "--host",
+        host,
+      ]);
 
-      assert.equal(exit, 0, JSON.stringify(f.lines));
-      const out = f.output();
       assert.ok((out.path ?? "").length > 0);
 
       return {
         summary: out.summary,
-        ...readJson(defined(out.path), explorerCheck),
+        ...narrow(value, explorerCheck),
       };
     };
 
@@ -2210,24 +2087,14 @@ test("brief results name the host model and effort", async () => {
         constraints: "Cycle 2. Re-check the proof.",
       })
     );
-    f.lines.length = 0;
-    assert.equal(
-      await main(
-        [
-          "brief",
-          "verifier",
-          verifierValuesPath,
-          "--session",
-          f.session,
-          "--host",
-          "opencode",
-        ],
-        f.deps
-      ),
-      0,
-      JSON.stringify(f.lines)
-    );
-    const verifierOut = f.output();
+
+    const { output: verifierOut } = await expectCall(f, 0, [
+      "brief",
+      "verifier",
+      verifierValuesPath,
+      "--host",
+      "opencode",
+    ]);
 
     // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
     const verifier = JSON.parse(
@@ -2363,15 +2230,16 @@ const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
   }[] = [];
 
   for (const [label, args, session = f.session] of calls) {
-    f.lines.length = 0;
-
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits share one session and one output line each
-    const exit = await mainWith(
-      [...args, "--session", session, "--host", "codex"],
-      { ...f.deps, ...observerOf(f) }
-    );
+    const { exit, output: out } = await callTool(f, [
+      ...args,
+      "--session",
+      session,
+      "--host",
+      "codex",
+    ]);
 
-    results.push({ label, exit, out: f.output() });
+    results.push({ label, exit, out });
   }
 
   return results;
@@ -2616,24 +2484,16 @@ test("a utility task without a utility entry refuses config-invalid before any b
     assert.equal(render.exit, 2);
     assert.equal(render.output.reason, "config-invalid");
 
-    f.lines.length = 0;
+    const { output } = await expectCall(f, 2, [
+      "worktree",
+      "create",
+      "T1",
+      "--brief",
+      "--host",
+      "codex",
+    ]);
 
-    const create = await main(
-      [
-        "worktree",
-        "create",
-        "T1",
-        "--brief",
-        "--session",
-        f.session,
-        "--host",
-        "codex",
-      ],
-      f.deps
-    );
-
-    assert.equal(create, 2);
-    assert.equal(f.output().reason, "config-invalid");
+    assert.equal(output.reason, "config-invalid");
     assert.deepEqual(stored(f.session), before);
   } finally {
     done();
@@ -2688,20 +2548,17 @@ test("verifier brief renders the cycle, constraints and evidence paths, and blan
 
     const file = path.join(f.session, "values.json");
     fs.writeFileSync(file, JSON.stringify(values));
-    f.lines.length = 0;
-    assert.equal(
-      await main(
-        ["brief", "verifier", file, "--session", f.session, "--host", "codex"],
-        f.deps
-      ),
-      0,
-      JSON.stringify(f.lines)
-    );
+
+    const { output } = await expectCall(f, 0, [
+      "brief",
+      "verifier",
+      file,
+      "--host",
+      "codex",
+    ]);
 
     // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const value = JSON.parse(
-      fs.readFileSync(defined(f.output().path), "utf-8")
-    );
+    const value = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
 
     // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.ok(fs.existsSync(value.evidenceDir));
@@ -2726,13 +2583,7 @@ test("verifier brief renders the cycle, constraints and evidence paths, and blan
 
     const before = fs.readdirSync(path.join(f.session, ".state", "briefs"));
     fs.writeFileSync(file, JSON.stringify({ ...values, constraints: " " }));
-    assert.equal(
-      await main(
-        ["brief", "verifier", file, "--session", f.session, "--host", "codex"],
-        f.deps
-      ),
-      1
-    );
+    await expectCall(f, 1, ["brief", "verifier", file, "--host", "codex"]);
     assert.deepEqual(
       fs.readdirSync(path.join(f.session, ".state", "briefs")),
       before
@@ -2844,23 +2695,16 @@ const runVerifierCommand = async (
     fs.writeFileSync(values, JSON.stringify(payload));
   }
 
-  f.lines.length = 0;
+  const { exit, output } = await callTool(f, [
+    "brief",
+    "verifier",
+    ...(payload === undefined ? [] : [values]),
+    "--host",
+    "codex",
+    ...flags,
+  ]);
 
-  const exit = await main(
-    [
-      "brief",
-      "verifier",
-      ...(payload === undefined ? [] : [values]),
-      "--session",
-      f.session,
-      "--host",
-      "codex",
-      ...flags,
-    ],
-    f.deps
-  );
-
-  return { exit, out: f.output() };
+  return { exit, out: output };
 };
 
 /** Runs `brief verifier` on the given values and flags and returns the exit code, the one output line and, on success, the stored value. */
@@ -3401,24 +3245,20 @@ const runOrchestratorBrief = async (
   hostOs?: NodeJS.Platform,
   host = "codex"
 ) => {
-  f.lines.length = 0;
-
-  const exit = await main(
-    ["brief", "orchestrator", ...args, "--session", f.session, "--host", host],
-    hostOs === undefined
-      ? { ...f.deps, skillRoot }
-      : { ...f.deps, skillRoot, hostOs }
+  const {
+    exit,
+    output: out,
+    value,
+  } = await callTool(
+    f,
+    ["brief", "orchestrator", ...args, "--host", host],
+    hostOs === undefined ? { skillRoot } : { skillRoot, hostOs }
   );
-
-  const out = f.output();
 
   return {
     exit,
     out,
-    value:
-      exit === 0
-        ? readJson(defined(out.path), orchestratorBriefCheck)
-        : undefined,
+    value: exit === 0 ? narrow(value, orchestratorBriefCheck) : undefined,
   };
 };
 
@@ -4114,29 +3954,15 @@ test("verifier and explorer briefs name the same forward-slash CLI path for lint
       })
     );
 
-    f.lines.length = 0;
+    const { value } = await expectCall(f, 0, [
+      "brief",
+      "explorer",
+      valuesPath,
+      "--host",
+      "codex",
+    ]);
 
-    assert.equal(
-      await main(
-        [
-          "brief",
-          "explorer",
-          valuesPath,
-          "--session",
-          f.session,
-          "--host",
-          "codex",
-        ],
-        f.deps
-      ),
-      0,
-      JSON.stringify(f.lines)
-    );
-
-    const explorer = readJson(
-      defined(f.output().path),
-      withFields({ briefPath: text })
-    );
+    const explorer = narrow(value, withFields({ briefPath: text }));
 
     const cli = lintCliOf(briefText(defined(run.value).briefPath));
 
@@ -4177,7 +4003,6 @@ test("brief verifier embeds the Windows shell block by injected OS", async () =>
 // SECTION: verifier values from records and assignment scaffold
 
 const BOUND_SPEC = "bound.spec.md";
-const INTEGRATION_PATH = ".state/worktrees/integration";
 const INTEGRATION_BASE = "c".repeat(40);
 
 /** Binds `BOUND_SPEC` (three REQs unless given) and opens an integration, so each omitted verifier value has a record. */
@@ -4187,7 +4012,7 @@ const openVerifyIntegration = async (
 ) => {
   f.artifact(BOUND_SPEC, spec);
   f.artifact("work.plan.md", PLAN);
-  fs.mkdirSync(path.join(f.session, INTEGRATION_PATH), { recursive: true });
+  fs.mkdirSync(integrationDir(f.session), { recursive: true });
 
   await recordBound(f, { spec: BOUND_SPEC, plan: "work.plan.md" });
 
@@ -4216,9 +4041,7 @@ test("verifier values: an omitted value comes from the open integration and the 
   try {
     await openVerifyIntegration(f);
 
-    const checkout = slash(
-      fs.realpathSync(path.join(f.session, INTEGRATION_PATH))
-    );
+    const checkout = slash(fs.realpathSync(integrationDir(f.session)));
 
     const defaulted = await runDefaultedVerifier(f);
     assert.equal(defaulted.exit, 0, defaulted.out.summary);

@@ -3,11 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
+import { isRecord } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
 import { artifactHash } from "../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { SUMMARY_MAX_BYTES } from "../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { addCriterion, contextMap, FILE_PLAN } from "../helpers/artifacts.ts";
 import {
@@ -15,12 +14,14 @@ import {
   flag,
   listOf,
   narrow,
-  nullable,
   optional,
   text,
+  readJson,
   withFields,
 } from "../helpers/guards.ts";
+import { integrationDir, noOpVerification } from "../helpers/ledger-setup.ts";
 import { fixture, CLEAN } from "./helpers/e2e.ts";
+import { processReply } from "./helpers/repo-cli.ts";
 import { DELIVER } from "./helpers/toolkit-repo.ts";
 
 // The fields this run reads from toolkit result files.
@@ -38,15 +39,6 @@ const replyGuard = withFields({
   skipped: optional(flag),
   findings: optional(listOf(isRecord)),
 });
-
-const outputGuard = withFields({
-  summary: text,
-  path: optional(nullable(text)),
-  reason: optional(text),
-});
-
-const readReply = (file: string) =>
-  narrow(parseJson(fs.readFileSync(file, "utf-8")), replyGuard);
 
 test("one caller commit through public entry preserves standalone review", async () => {
   const f = fixture({ responses: [CLEAN, CLEAN, CLEAN] });
@@ -87,24 +79,16 @@ test("one caller commit through public entry preserves standalone review", async
 
       assert.equal(result.exit, expected, result.stderr + result.stdout);
 
-      const lines = result.stdout.trim().split(/\r?\n/u);
-
-      assert.equal(lines.length, 1);
-
-      const output = narrow(parseJson(defined(lines[0])), outputGuard);
-
-      assert.ok(
-        Buffer.byteLength(output.summary, "utf-8") <= SUMMARY_MAX_BYTES
-      );
+      const reply = processReply(args, result);
 
       for (const key of ["v", "run", "reply", "await", "at"]) {
-        assert.equal(Object.hasOwn(output, key), false, key);
+        assert.equal(Object.hasOwn(reply.output, key), false, key);
       }
 
-      return output;
+      return reply;
     };
 
-    const sessionInit = await run([
+    const { output: sessionInit } = await run([
       "session",
       "init",
       "--objective",
@@ -118,9 +102,9 @@ test("one caller commit through public entry preserves standalone review", async
     const session = narrow(defined(sessionInit.path), text);
 
     const tool = async (args: string[]) => {
-      const output = await run([...args, "--session", session]);
+      const { value } = await run([...args, "--session", session]);
 
-      return readReply(narrow(defined(output.path), text));
+      return narrow(value, replyGuard);
     };
 
     const append = async (name: string, value: unknown) => {
@@ -160,7 +144,7 @@ test("one caller commit through public entry preserves standalone review", async
 
       assert.equal(result.skipped, undefined);
 
-      return readReply(narrow(defined(result.path), text));
+      return readJson(narrow(defined(result.path), text), replyGuard);
     };
 
     const reviewed = await review(["work.plan.md", "--kind", "plan"]);
@@ -220,14 +204,7 @@ test("one caller commit through public entry preserves standalone review", async
       {
         kind: "integrate",
         by: "orchestrator",
-        data: {
-          phase: "verification",
-          cycle: 1,
-          outcome: "no-op",
-          head: openedRecord.data.base,
-          reason: "fixture",
-          open: [],
-        },
+        data: noOpVerification(openedRecord.data.base),
       },
       {
         kind: "manual-complete",
@@ -249,14 +226,7 @@ test("one caller commit through public entry preserves standalone review", async
     // The delivered tree is exactly the verified integration tree, and delivery stages nothing.
     assert.equal(
       f.git("rev-parse", "HEAD^{tree}").trim(),
-      f
-        .git(
-          "-C",
-          path.join(session, ".state/worktrees/integration"),
-          "rev-parse",
-          "HEAD^{tree}"
-        )
-        .trim()
+      f.git("-C", integrationDir(session), "rev-parse", "HEAD^{tree}").trim()
     );
     assert.equal(f.git("diff", "--cached", "--name-only").trim(), "");
     assert.equal(

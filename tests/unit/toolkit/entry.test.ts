@@ -4,7 +4,6 @@ import path from "node:path";
 import { mock, test } from "node:test";
 
 import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
-import { main as entryMain } from "../../../skills/dispatch/scripts/dispatch.ts";
 import { escapeRegExp } from "../../../skills/dispatch/scripts/lib/escape-regexp.ts";
 import {
   PLATFORMS,
@@ -39,6 +38,7 @@ import {
   binding,
   KINDS,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { entryLine, expectEntry } from "../../helpers/entry-call.ts";
 import {
   defined,
   flag,
@@ -52,7 +52,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { mainWith } from "../../helpers/main-with.ts";
+import { expectCall } from "../../helpers/session-call.ts";
 import {
   createSession,
   SESSION_FOLDER,
@@ -74,12 +74,8 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
   fs.mkdirSync(path.join(f.root, ".git"));
   const deps = { ...f.deps, cwd: () => f.root };
 
-  const invoke = async (args: string[]) => {
-    f.lines.length = 0;
-    const exit = await entryMain(args, deps);
-
-    return { exit, ...f.output() };
-  };
+  const invoke = async (args: string[], exit = 0) =>
+    await expectEntry(deps, exit, args);
 
   try {
     const created = await invoke([
@@ -91,7 +87,6 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
       "claude",
     ]);
 
-    assert.equal(created.exit, 0);
     assert.equal(created.ok, true);
     assert.ok((created.path ?? "").length > 0);
     assert.match(
@@ -109,7 +104,6 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
       "claude",
     ]);
 
-    assert.equal(active.exit, 0);
     assert.equal(active.path, created.path);
     assert.ok(Buffer.byteLength(active.summary) <= SUMMARY_MAX_BYTES);
 
@@ -120,29 +114,22 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
       defined(created.path),
     ]);
 
-    assert.equal(status.exit, 0);
     assert.ok(
       (status.path ?? "").length > 0 && fs.existsSync(defined(status.path))
     );
 
-    f.lines.length = 0;
+    const quota = await entryLine(deps, 0, [
+      "session",
+      "quota-reprobe",
+      "--session-dir",
+      defined(created.path),
+      "--platform",
+      "codex",
+      "--mode",
+      "cli",
+    ]);
 
-    const quota = await entryMain(
-      [
-        "session",
-        "quota-reprobe",
-        "--session-dir",
-        defined(created.path),
-        "--platform",
-        "codex",
-        "--mode",
-        "cli",
-      ],
-      deps
-    );
-
-    assert.equal(quota, 0);
-    assert.deepEqual(JSON.parse(defined(f.lines[0])), {
+    assert.deepEqual(JSON.parse(quota), {
       v: 1,
       action: "quota-reprobe",
       key: { platform: "codex", model: null, mode: "cli" },
@@ -166,22 +153,23 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
       ["session", "init", "--unknown", "界".repeat(2000), "--host", "claude"],
     ]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const invalid = await invoke(defined(args));
-      assert.equal(invalid.exit, 1);
+      const invalid = await invoke(defined(args), 1);
       assert.equal(invalid.reason, "usage");
       assert.ok(Buffer.byteLength(invalid.summary) <= SUMMARY_MAX_BYTES);
     }
 
-    const broken = await invoke([
-      "session",
-      "reactivate",
-      "--session-dir",
-      path.join(f.root, "界".repeat(2000)),
-      "--host",
-      "claude",
-    ]);
+    const broken = await invoke(
+      [
+        "session",
+        "reactivate",
+        "--session-dir",
+        path.join(f.root, "界".repeat(2000)),
+        "--host",
+        "claude",
+      ],
+      2
+    );
 
-    assert.equal(broken.exit, 2);
     assert.equal(broken.reason, "fault");
     assert.ok(Buffer.byteLength(broken.summary) <= SUMMARY_MAX_BYTES);
 
@@ -216,9 +204,8 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
         "CREATE TRIGGER fault_docs BEFORE INSERT ON docs BEGIN SELECT RAISE(ABORT, 'docs store faulted'); END"
       );
     });
-    f.lines.length = 0;
-    assert.equal(await entryMain(quotaArgs, deps), 2);
-    const fault = f.output();
+
+    const fault = await expectEntry(deps, 2, quotaArgs);
     assert.equal(fault.reason, "state-unreadable");
     assert.equal(fault.path, null);
     assert.match(fault.summary, /docs store faulted/u);
@@ -229,9 +216,9 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
     patchManifest(defined(explicit.path), {
       repositoryRoot: "another-repository",
     });
-    f.lines.length = 0;
-    assert.equal(await entryMain(quotaArgs, deps), 1);
-    assert.equal(f.output().reason, "usage");
+
+    const mismatch = await expectEntry(deps, 1, quotaArgs);
+    assert.equal(mismatch.reason, "usage");
   } finally {
     f.cleanup();
   }
@@ -253,22 +240,18 @@ test("quota-reprobe resets the dead-CLI breaker", async () => {
       1
     );
 
-    const exit = await entryMain(
-      [
-        "session",
-        "quota-reprobe",
-        "--session-dir",
-        f.session,
-        "--platform",
-        "codex",
-        "--mode",
-        "cli",
-      ],
-      deps
-    );
+    const quota = await entryLine(deps, 0, [
+      "session",
+      "quota-reprobe",
+      "--session-dir",
+      f.session,
+      "--platform",
+      "codex",
+      "--mode",
+      "cli",
+    ]);
 
-    assert.equal(exit, 0);
-    assert.deepEqual(JSON.parse(defined(f.lines[0])), {
+    assert.deepEqual(JSON.parse(quota), {
       v: 1,
       action: "quota-reprobe",
       key: { platform: "codex", model: null, mode: "cli" },
@@ -304,8 +287,8 @@ test("quota-reprobe refuses a folder without a session manifest as usage and wri
     const unowned = path.join(f.root, "unowned");
     fs.mkdirSync(unowned);
 
-    assert.equal(await entryMain(reprobeArgs(unowned), deps), 1);
-    assert.equal(f.output().reason, "usage");
+    const refused = await expectEntry(deps, 1, reprobeArgs(unowned));
+    assert.equal(refused.reason, "usage");
     assert.deepEqual(fs.readdirSync(unowned), []);
   } finally {
     f.cleanup();
@@ -329,11 +312,9 @@ test("quota-reprobe refuses a session of another repository or outside the sessi
       const health = () => cliHealth(quotaStore(session));
 
       health().quotaFailed(key, 1);
-      f.lines.length = 0;
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      assert.equal(await entryMain(reprobeArgs(session), deps), 1);
 
-      const refused = f.output();
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const refused = await expectEntry(deps, 1, reprobeArgs(session));
 
       assert.equal(refused.reason, "usage");
       assert.match(refused.summary, /Quota session ownership mismatch/u);
@@ -360,7 +341,7 @@ test("quota-reprobe closes only the empty-output breaker of its platform and mod
       store.appendEmptyOutput(breaker, "empty-output-failure", 1);
     }
 
-    assert.equal(await entryMain(reprobeArgs(f.session, "m"), deps), 0);
+    await entryLine(deps, 0, reprobeArgs(f.session, "m"));
     assert.equal(emptyOutputBreakerOpen(store.emptyOutputs(target)), false);
     assert.equal(emptyOutputBreakerOpen(store.emptyOutputs(nullModel)), true);
   } finally {
@@ -383,7 +364,7 @@ test("quota-reprobe starts a new generation, so a stored quota failure stops ski
     cliHealth(store).quotaFailed(key, at);
     assert.equal(cooling(), true);
 
-    assert.equal(await entryMain(reprobeArgs(f.session), deps), 0);
+    await entryLine(deps, 0, reprobeArgs(f.session));
     assert.equal(cooling(), false);
   } finally {
     f.cleanup();
@@ -396,12 +377,8 @@ test("session actions record the declared host, replace it and refuse a missing 
   leanSkill(f);
   const deps = { ...f.deps, cwd: () => f.root };
 
-  const invoke = async (args: string[]) => {
-    f.lines.length = 0;
-    const exit = await entryMain(args, deps);
-
-    return { exit, ...f.output() };
-  };
+  const invoke = async (args: string[], exit = 0) =>
+    await expectEntry(deps, exit, args);
 
   try {
     const created = await invoke([
@@ -415,7 +392,6 @@ test("session actions record the declared host, replace it and refuse a missing 
       "github-copilot",
     ]);
 
-    assert.equal(created.exit, 0);
     assert.equal(readManifest(defined(created.path)).host, "copilot");
 
     const reused = await invoke([
@@ -432,7 +408,7 @@ test("session actions record the declared host, replace it and refuse a missing 
     assert.equal(reused.path, created.path);
     assert.equal(readManifest(defined(created.path)).host, "codex");
 
-    const switched = await invoke([
+    await invoke([
       "session",
       "reactivate",
       "--session-dir",
@@ -441,7 +417,6 @@ test("session actions record the declared host, replace it and refuse a missing 
       "claude",
     ]);
 
-    assert.equal(switched.exit, 0);
     assert.equal(readManifest(defined(created.path)).host, "claude");
 
     const before = readManifest(defined(created.path));
@@ -469,8 +444,7 @@ test("session actions record the declared host, replace it and refuse a missing 
       ],
     ]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const refused = await invoke(args);
-      assert.equal(refused.exit, 1, args.join(" "));
+      const refused = await invoke(args, 1);
       assert.equal(refused.reason, "usage", args.join(" "));
 
       if (args.includes("unknown-x")) {
@@ -506,9 +480,8 @@ test("ambiguous session identity exposes choices without changing retained work"
       "codex",
     ];
 
-    assert.equal(await entryMain(init, deps), 0);
-    assert.equal(f.output().path, f.session);
-    f.lines.length = 0;
+    const opened = await expectEntry(deps, 0, init);
+    assert.equal(opened.path, f.session);
 
     const root = path.dirname(f.session);
     const manifest = readManifest(f.session);
@@ -526,22 +499,23 @@ test("ambiguous session identity exposes choices without changing retained work"
     const before = retained();
     const entries = fs.readdirSync(root).toSorted();
 
-    assert.equal(await entryMain(init, deps), 2);
+    const ambiguous = await expectEntry(deps, 2, init);
     assert.deepEqual(fs.readdirSync(root).toSorted(), entries);
     assert.deepEqual(retained(), before);
 
-    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    const failure = f.output() as ReturnType<typeof f.output> & {
-      help?: string;
-      candidates?: string[];
-      candidateCount?: number;
-      omitted?: number;
-    };
+    const failure = narrow(
+      ambiguous,
+      withFields({
+        candidates: listOf(text),
+        candidateCount: numeric,
+        omitted: numeric,
+      })
+    );
 
-    assert.equal(failure.ok, false);
-    assert.equal(failure.reason, "fault");
-    assert.equal(failure.path, null);
-    assert.equal(failure.help, "session reactivate");
+    assert.equal(ambiguous.ok, false);
+    assert.equal(ambiguous.reason, "fault");
+    assert.equal(ambiguous.path, null);
+    assert.equal(ambiguous.help, "session reactivate");
     assert.deepEqual(failure.candidates, [
       path.basename(other),
       path.basename(f.session),
@@ -549,16 +523,18 @@ test("ambiguous session identity exposes choices without changing retained work"
     assert.equal(failure.candidateCount, 2);
     assert.equal(failure.omitted, 0);
 
-    f.lines.length = 0;
     const freshHost = { ...deps, env: { CODEX_THREAD_ID: "fresh" } };
-    assert.equal(
-      await entryMain(
-        ["session", "reactivate", "--session-dir", other, "--host", "codex"],
-        freshHost
-      ),
-      0
-    );
-    assert.equal(f.output().path, other);
+
+    const active = await expectEntry(freshHost, 0, [
+      "session",
+      "reactivate",
+      "--session-dir",
+      other,
+      "--host",
+      "codex",
+    ]);
+
+    assert.equal(active.path, other);
     assert.equal(readManifest(other).sessionId, "test");
   } finally {
     f.cleanup();
@@ -631,18 +607,11 @@ const hostBriefFixture = (hostOs: NodeJS.Platform) => {
 
   setDiagnostics(false);
 
-  const run = async (args: string[], exit = 0) => {
-    f.lines.length = 0;
-    assert.equal(await entryMain(["session", ...args], deps), exit);
+  const run = async (args: string[], exit = 0) =>
+    await expectEntry(deps, exit, ["session", ...args]);
 
-    return f.output();
-  };
-
-  const reply = async (args: string[]) => {
-    await run(args);
-
-    return parseJson(defined(f.lines[0]), sessionReplyCheck);
-  };
+  const reply = async (args: string[]) =>
+    narrow(await run(args), sessionReplyCheck);
 
   return { f, skill, setDiagnostics, run, reply };
 };
@@ -699,18 +668,14 @@ test("session init reports where the session id came from", async () => {
   leanSkill(f);
 
   const session = async (args: string[], env: Record<string, string> = {}) => {
-    f.lines.length = 0;
     f.deps.env = env;
 
-    assert.equal(
-      await entryMain(["session", ...args, "--host", "claude"], {
-        ...f.deps,
-        cwd: () => f.root,
-      }),
-      0
-    );
+    const deps = { ...f.deps, cwd: () => f.root };
 
-    return parseJson(defined(f.lines[0]), idOriginCheck);
+    return narrow(
+      await expectEntry(deps, 0, ["session", ...args, "--host", "claude"]),
+      idOriginCheck
+    );
   };
 
   const init = ["init", "--objective", "origin"];
@@ -752,19 +717,18 @@ test("session init on each host finds its earlier session through the host's own
       fs.mkdirSync(path.join(f.root, ".git"));
       leanSkill(f);
 
-      const init = async (env: Record<string, string>) => {
-        f.lines.length = 0;
-
-        assert.equal(
-          await entryMain(
-            ["session", "init", "--objective", "origin", "--host", host],
-            { ...f.deps, env, cwd: () => f.root }
-          ),
-          0
+      const init = async (env: Record<string, string>) =>
+        narrow(
+          await expectEntry({ ...f.deps, env, cwd: () => f.root }, 0, [
+            "session",
+            "init",
+            "--objective",
+            "origin",
+            "--host",
+            host,
+          ]),
+          idOriginCheck
         );
-
-        return parseJson(defined(f.lines[0]), idOriginCheck);
-      };
 
       // A terminal of another host leaves its own variable behind.
       const foreign = PLATFORMS.filter((id) => id !== host).map(
@@ -976,15 +940,17 @@ test("session init embeds the host doctor and names the host brief as a recovery
       })
     );
 
-    assert.equal(
-      await entryMain(
-        ["session", "init", "--objective", "doctor-embed", "--host", "claude"],
-        deps
-      ),
-      0
+    const created = narrow(
+      await expectEntry(deps, 0, [
+        "session",
+        "init",
+        "--objective",
+        "doctor-embed",
+        "--host",
+        "claude",
+      ]),
+      sessionReplyCheck
     );
-
-    const created = parseJson(defined(f.lines[0]), sessionReplyCheck);
 
     assert.equal(created.ok, true);
     assert.equal(created.reused, false);
@@ -1078,15 +1044,15 @@ test("the session init reply stays within its size budget", async () => {
       cwd: () => f.root,
     };
 
-    assert.equal(
-      await entryMain(
-        ["session", "init", "--objective", "cold-start", "--host", "claude"],
-        deps
-      ),
-      0
-    );
+    const stdout = await entryLine(deps, 0, [
+      "session",
+      "init",
+      "--objective",
+      "cold-start",
+      "--host",
+      "claude",
+    ]);
 
-    const stdout = defined(f.lines[0]);
     const { path: session } = parseJson(stdout, sessionReplyCheck);
 
     const root = path.resolve(session, "..", "..", "..");
@@ -1134,12 +1100,11 @@ test("session commands return the path when the doctor finds a corrupt ledger or
       })
     );
 
-    const session = async (args: string[]) => {
-      f.lines.length = 0;
-      assert.equal(await entryMain(["session", ...args], deps), 0);
-
-      return parseJson(defined(f.lines[0]), sessionReplyCheck);
-    };
+    const session = async (args: string[]) =>
+      narrow(
+        await expectEntry(deps, 0, ["session", ...args]),
+        sessionReplyCheck
+      );
 
     const created = await session([
       "init",
@@ -1290,13 +1255,9 @@ test("disabled diagnostics add neither lifecycle collection requests nor capture
       return { ok: true, exit: 0, summary: "done", value: null };
     };
 
-    assert.equal(
-      await mainWith(
-        ["delegate", "run", "--session", f.session, "--host", "opencode"],
-        { ...f.deps, handler }
-      ),
-      0
-    );
+    await expectCall(f, 0, ["delegate", "run", "--host", "opencode"], {
+      handler,
+    });
     assert.deepEqual(
       requests.map((r) => [r.collectUsage, r.collectLifecycle]),
       [[undefined, undefined]]
@@ -1356,24 +1317,22 @@ test("help prints exactly one section for each action, record kind, session comm
       ...Object.keys(SESSION_CONTRACTS).map((action) => `session ${action}`),
       "call table",
     ]) {
-      f.lines.length = 0;
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const printedSection = await entryLine(f.deps, 0, [
+        "help",
+        ...heading.split(" "),
+      ]);
+
+      assert.doesNotMatch(printedSection, /<!-- (?:END )?GENERATED:/u);
       assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await entryMain(["help", ...heading.split(" ")], f.deps),
-        0,
-        heading
-      );
-      assert.equal(f.lines.length, 1);
-      assert.doesNotMatch(defined(f.lines[0]), /<!-- (?:END )?GENERATED:/u);
-      assert.equal(
-        f.lines[0],
+        printedSection,
         heading === "call table" ? renderCallTable() : sectionOf(heading),
         heading
       );
 
       if (heading === "call table") {
         assert.ok(
-          Buffer.byteLength(f.lines[0], "utf-8") <= CALL_TABLE_MAX_BYTES
+          Buffer.byteLength(printedSection, "utf-8") <= CALL_TABLE_MAX_BYTES
         );
       }
     }
@@ -1411,21 +1370,20 @@ test("help prints each toolkit section linked from skill prose and nested subsec
     for (const anchor of anchors) {
       const heading = headingsByAnchor.get(anchor);
       assert.ok((heading ?? "").length > 0, anchor);
-      f.lines.length = 0;
-      assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await entryMain(["help", ...defined(heading).split(" ")], f.deps),
-        0,
-        anchor
-      );
-      assert.equal(f.lines.length, 1);
-      assert.equal(f.lines[0], sectionOf(defined(heading)), anchor);
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const printedSection = await entryLine(f.deps, 0, [
+        "help",
+        ...defined(heading).split(" "),
+      ]);
+
+      assert.equal(printedSection, sectionOf(defined(heading)), anchor);
 
       if (anchor === "session-commands") {
         for (const sub of Object.keys(SESSION_CONTRACTS).map(
           (action) => `### session ${action}`
         )) {
-          assert.ok(f.lines[0].includes(sub), sub);
+          assert.ok(printedSection.includes(sub), sub);
         }
       }
     }
@@ -1446,15 +1404,9 @@ test("help resolves headings regardless of letter case and trailing flags", asyn
     ];
 
     for (const [args, heading] of cases) {
-      f.lines.length = 0;
-      assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await entryMain(["help", ...args], f.deps),
-        0,
-        args.join(" ")
-      );
-      assert.equal(f.lines.length, 1);
-      assert.equal(f.lines[0], sectionOf(heading), args.join(" "));
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const printedSection = await entryLine(f.deps, 0, ["help", ...args]);
+      assert.equal(printedSection, sectionOf(heading), args.join(" "));
     }
   } finally {
     f.cleanup();
@@ -1465,9 +1417,9 @@ test("help worktree land names the out-of-scope recovery", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    assert.equal(await entryMain(["help", "worktree", "land"], f.deps), 0);
+    const section = await entryLine(f.deps, 0, ["help", "worktree", "land"]);
     assert.match(
-      f.lines[0] ?? "",
+      section,
       /out-of-scope[^\n]*lint run --edit[^\n]*--ack-stale/u
     );
   } finally {
@@ -1484,10 +1436,8 @@ test("help refuses an unknown or empty heading with the valid headings inside th
       ["help", "no", "such", "heading"],
       ["help", "Toolkit", "CLI", "contract"],
     ]) {
-      f.lines.length = 0;
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      assert.equal(await entryMain(args, f.deps), 1);
-      const out = f.output();
+      const out = await expectEntry(f.deps, 1, args);
       assert.equal(out.ok, false);
       assert.equal(out.reason, "usage");
       assert.equal(out.path, null);
@@ -1506,14 +1456,8 @@ test("help refuses an unreadable toolkit contract as a fault", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    assert.equal(
-      await entryMain(["help", "doctor", "run"], {
-        ...f.deps,
-        skillRoot: path.join(f.root, "missing"),
-      }),
-      2
-    );
-    const out = f.output();
+    const deps = { ...f.deps, skillRoot: path.join(f.root, "missing") };
+    const out = await expectEntry(deps, 2, ["help", "doctor", "run"]);
     assert.equal(out.reason, "fault");
     assert.equal(out.path, null);
   } finally {
@@ -1564,25 +1508,21 @@ test("session refusals name the section to read", async () => {
     ];
 
     for (const [args, exit, help] of cases) {
-      f.lines.length = 0;
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      assert.equal(await entryMain(args, deps), exit, args.join(" "));
-      assert.equal(
-        narrow(f.output(), withFields({ help: optional(text) })).help,
-        help,
-        args.join(" ")
-      );
+      const refused = await expectEntry(deps, exit, args);
+      assert.equal(refused.help, help, args.join(" "));
     }
 
-    f.lines.length = 0;
-    assert.equal(
-      await entryMain(
-        ["session", "init", "--objective", "ok", "--host", "claude"],
-        deps
-      ),
-      0
-    );
-    assert.equal("help" in f.output(), false);
+    const opened = await expectEntry(deps, 0, [
+      "session",
+      "init",
+      "--objective",
+      "ok",
+      "--host",
+      "claude",
+    ]);
+
+    assert.equal("help" in opened, false);
   } finally {
     f.cleanup();
   }
@@ -1606,12 +1546,8 @@ test("session init stores the objective, session list reports it and a bad limit
   leanSkill(f);
   const deps = { ...f.deps, cwd: () => f.root };
 
-  const run = async (args: string[], exit = 0) => {
-    f.lines.length = 0;
-    assert.equal(await entryMain(["session", ...args], deps), exit);
-
-    return f.output();
-  };
+  const run = async (args: string[], exit = 0) =>
+    await expectEntry(deps, exit, ["session", ...args]);
 
   try {
     const init = await run([
@@ -1629,10 +1565,11 @@ test("session init stores the objective, session list reports it and a bad limit
       "Ship the importer"
     );
 
-    f.lines.length = 0;
-    assert.equal(await entryMain(["session", "list", "--limit", "1"], deps), 0);
+    const listed = parseJson(
+      await entryLine(deps, 0, ["session", "list", "--limit", "1"]),
+      sessionListCheck
+    );
 
-    const listed = parseJson(defined(f.lines[0]), sessionListCheck);
     assert.equal(listed.ok, true);
     assert.deepEqual(
       listed.sessions.map((row) => [
@@ -1668,12 +1605,8 @@ test("session seed-increment names its refusal reason through the entry", async 
   fs.writeFileSync(path.join(f.root, "work.design.md"), "design");
   const deps = { ...f.deps, cwd: () => f.root };
 
-  const run = async (args: string[], exit: number) => {
-    f.lines.length = 0;
-    assert.equal(await entryMain(["session", ...args], deps), exit);
-
-    return f.output();
-  };
+  const run = async (args: string[], exit = 0) =>
+    await expectEntry(deps, exit, ["session", ...args]);
 
   try {
     const init = await run(
@@ -1741,13 +1674,7 @@ test("status show --resume on a design session lists the ready increment, then r
   fs.writeFileSync(path.join(f.root, "work.design.md"), TWO_INCREMENT_DESIGN);
   const deps = { ...f.deps, cwd: () => f.root };
 
-  const run = async (args: string[]) => {
-    f.lines.length = 0;
-    const exit = await entryMain(args, deps);
-    assert.equal(exit, 0, f.lines.join(""));
-
-    return f.output();
-  };
+  const run = async (args: string[]) => await expectEntry(deps, 0, args);
 
   try {
     const opened = await run([
@@ -1872,16 +1799,8 @@ test("session seed-increment --brief renders the orchestrator brief for the --ho
     cwd: () => f.root,
   };
 
-  const run = async (args: string[], exit = 0) => {
-    f.lines.length = 0;
-    assert.equal(
-      await entryMain(["session", ...args], deps),
-      exit,
-      f.lines.join("")
-    );
-
-    return f.output();
-  };
+  const run = async (args: string[], exit = 0) =>
+    await expectEntry(deps, exit, ["session", ...args]);
 
   try {
     const opened = await run([
@@ -1933,7 +1852,7 @@ test("session seed-increment --brief renders the orchestrator brief for the --ho
     const codex = await run(seedWith(design, "codex", "--brief"));
     assert.equal(codex.ok, true);
 
-    const kept = parseJson(defined(f.lines[0]), seedReplyCheck);
+    const kept = narrow(codex, seedReplyCheck);
     assert.deepEqual(fs.readdirSync(scratchFolder(kept.path)), []);
 
     assert.equal(kept.reused, false);
@@ -1946,9 +1865,10 @@ test("session seed-increment --brief renders the orchestrator brief for the --ho
       1
     );
 
-    await run(seedWith(design, "claude", "--brief"));
-
-    const briefed = parseJson(defined(f.lines[0]), seedReplyCheck);
+    const briefed = narrow(
+      await run(seedWith(design, "claude", "--brief")),
+      seedReplyCheck
+    );
 
     assert.equal(briefed.reused, true);
     assert.equal(briefed.path, kept.path);
@@ -1959,9 +1879,7 @@ test("session seed-increment --brief renders the orchestrator brief for the --ho
     assert.equal(Buffer.byteLength(brief), briefed.bytes);
     assert.ok(brief.includes("- Parent model and effort: inherited\n"), brief);
 
-    await run(seedWith(design, "claude"));
-
-    const plain = parseJson(defined(f.lines[0]), seedReplyCheck);
+    const plain = narrow(await run(seedWith(design, "claude")), seedReplyCheck);
 
     assert.equal(plain.reused, true);
     assert.equal(plain.briefPath, undefined);
@@ -1982,28 +1900,20 @@ test("session init hints at grounding for a new session; init of a reused sessio
   leanSkill(f);
   const deps = { ...f.deps, cwd: () => f.root };
 
-  const init = async () => {
-    f.lines.length = 0;
-
-    assert.equal(
-      await entryMain(
-        [
-          "session",
-          "init",
-          "--objective",
-          "Hint",
-          "--session-id",
-          "hinted",
-          "--host",
-          "claude",
-        ],
-        deps
-      ),
-      0
+  const init = async () =>
+    narrow(
+      await expectEntry(deps, 0, [
+        "session",
+        "init",
+        "--objective",
+        "Hint",
+        "--session-id",
+        "hinted",
+        "--host",
+        "claude",
+      ]),
+      hintCheck
     );
-
-    return parseJson(defined(f.lines[0]), hintCheck);
-  };
 
   try {
     const created = await init();
@@ -2025,24 +1935,17 @@ test("session init hints at grounding for a new session; init of a reused sessio
       "Resume session — help status show — status show --resume --session <session>"
     );
 
-    f.lines.length = 0;
+    const active = await expectEntry(deps, 0, [
+      "session",
+      "reactivate",
+      "--session-dir",
+      created.path,
+      "--host",
+      "claude",
+    ]);
 
     assert.equal(
-      await entryMain(
-        [
-          "session",
-          "reactivate",
-          "--session-dir",
-          created.path,
-          "--host",
-          "claude",
-        ],
-        deps
-      ),
-      0
-    );
-    assert.equal(
-      parseJson(defined(f.lines[0]), hintCheck).hint,
+      active.hint,
       "Resume session — help status show — status show --resume --session <session>"
     );
   } finally {
@@ -2065,18 +1968,18 @@ test("a user confirm appended before any bind returns the Scope Round hint", asy
       })
     );
 
-    f.lines.length = 0;
+    const deps = { ...f.deps, cwd: () => f.root };
+
+    const appended = await expectEntry(deps, 0, [
+      "ledger",
+      "append",
+      record,
+      "--session",
+      f.session,
+    ]);
 
     assert.equal(
-      await entryMain(["ledger", "append", record, "--session", f.session], {
-        ...f.deps,
-        cwd: () => f.root,
-      }),
-      0
-    );
-
-    assert.equal(
-      f.output().hint,
+      appended.hint,
       'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session> --host <platform>'
     );
   } finally {

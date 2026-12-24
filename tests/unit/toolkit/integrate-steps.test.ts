@@ -13,6 +13,7 @@ import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
 import { FILE_PLAN } from "../../helpers/artifacts.ts";
 import { listOf, narrow, text, withFields } from "../../helpers/guards.ts";
+import { crashAt } from "../../helpers/session-call.ts";
 import { taskStep } from "../../helpers/task-step.ts";
 import { checkRepo, rowsOf } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
@@ -66,12 +67,6 @@ const integrateStep = async (
     hook,
     { handler: taskStep(integrate) }
   );
-
-const crash = (point: string) => (at: string) => {
-  if (at === point) {
-    throw new Error("simulated crash");
-  }
-};
 
 describe("integrate steps on the Git model", () => {
   it("recovers continue after a resolved conflict commit", async () => {
@@ -146,7 +141,7 @@ describe("integrate steps on the Git model", () => {
 
       const crashed = await r.run(
         ["worktree", "continue", "T1"],
-        crash("continue:after-commit")
+        crashAt("continue:after-commit")
       );
 
       assert.equal(crashed.exit, 2);
@@ -357,7 +352,7 @@ describe("integrate steps on the Git model", () => {
       await r.level();
       await candidate(r);
 
-      await integrateStep(r, "T1", { hook: crash("integrate:after-pick") });
+      await integrateStep(r, "T1", { hook: crashAt("integrate:after-pick") });
 
       const aborted = await r.run([
         "worktree",
@@ -455,7 +450,7 @@ describe("integrate steps on the Git model", () => {
 
       const crashed = await r.run(
         ["worktree", "commit", "--reason", "fix"],
-        crash("commit:after-commit")
+        crashAt("commit:after-commit")
       );
 
       assert.equal(crashed.exit, 2);

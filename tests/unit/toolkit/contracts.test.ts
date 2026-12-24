@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { describe, test } from "node:test";
 
-import { main } from "../../../skills/dispatch/scripts/dispatch.ts";
 import {
   actionContract,
   CALL_TABLE_MAX_BYTES,
@@ -16,8 +15,10 @@ import {
   recordSchemas,
   validateRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { entryLine } from "../../helpers/entry-call.ts";
 import { defined } from "../../helpers/guards.ts";
 import type { JsonValue } from "../../helpers/guards.ts";
+import { expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 const HASH = `sha256:${"a".repeat(64)}`;
@@ -491,14 +492,12 @@ describe("contracts and help call table", () => {
     const f = sessionFixture();
 
     try {
-      const code = await main(["help", "call", "table"], {
-        ...f.deps,
-        skillRoot: path.join(f.root, "missing"),
-      });
+      const deps = { ...f.deps, skillRoot: path.join(f.root, "missing") };
 
-      assert.equal(code, 0);
-      assert.equal(f.lines.length, 1);
-      assert.equal(f.lines[0], rendered);
+      assert.equal(
+        await entryLine(deps, 0, ["help", "call", "table"]),
+        rendered
+      );
     } finally {
       f.cleanup();
     }
@@ -525,26 +524,20 @@ test("each --native-failed of one call is read, so a malformed one before a vali
   const f = sessionFixture({ memory: true });
 
   try {
-    const code = await main(
-      [
-        "delegate",
-        "run",
-        "--text",
-        "question",
-        "--session",
-        f.session,
-        "--host",
-        "claude",
-        "--native-failed",
-        "malformed",
-        "--native-failed",
-        "claude[0]#1=lost",
-      ],
-      f.deps
-    );
+    const { output } = await expectCall(f, 1, [
+      "delegate",
+      "run",
+      "--text",
+      "question",
+      "--host",
+      "claude",
+      "--native-failed",
+      "malformed",
+      "--native-failed",
+      "claude[0]#1=lost",
+    ]);
 
-    assert.equal(code, 1);
-    assert.match(f.lines.join(""), /--native-failed must be/u);
+    assert.match(output.summary, /--native-failed must be/u);
   } finally {
     f.cleanup();
   }

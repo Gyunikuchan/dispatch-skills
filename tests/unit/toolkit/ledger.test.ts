@@ -6,7 +6,6 @@ import {
   insertLedgerRows,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   appendRecords,
   assertHandWritten,
@@ -28,10 +27,10 @@ import {
   isError,
   jsonObject,
   narrow,
-  readJson,
   refusal,
 } from "../../helpers/guards.ts";
 import { saveRound } from "../../helpers/review-round.ts";
+import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { leaseNames } from "./helpers/session.ts";
 
@@ -51,15 +50,13 @@ test("ledger records preserve retries and refuse a corrupt row", async () => {
     const input = f.artifact("record.json", "");
 
     const call = async (record: unknown) => {
-      f.lines.length = 0;
       fs.writeFileSync(input, JSON.stringify(record));
 
-      const exit = await main(
-        ["ledger", "append", "--session", f.session, input],
-        f.deps
-      );
-
-      const o = f.output();
+      const { exit, output: o } = await callTool(f, [
+        "ledger",
+        "append",
+        input,
+      ]);
 
       return {
         exit,
@@ -493,15 +490,15 @@ test("ledger append processes record arrays atomically", async () => {
   const e = sessionFixture({ memory: true });
 
   try {
-    assert.equal(
-      await main(
-        ["ledger", "append", "--json", "[]", "--session", e.session],
-        e.deps
-      ),
-      1
-    );
-    assert.equal(e.output().reason, "invalid-record");
-    assert.match(e.output().summary, /non-empty array/u);
+    const { output } = await expectCall(e, 1, [
+      "ledger",
+      "append",
+      "--json",
+      "[]",
+    ]);
+
+    assert.equal(output.reason, "invalid-record");
+    assert.match(output.summary, /non-empty array/u);
 
     for (const input of [[null], [1], ["note"]]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -790,19 +787,17 @@ const lintFixture = (files: Record<string, string>) => {
 
   const append = async (record: unknown) => {
     const input = f.artifact("record.json", JSON.stringify(record));
-    f.lines.length = 0;
 
-    const exit = await main(
-      ["ledger", "append", input, "--session", f.session],
-      f.deps
-    );
-
-    const output = f.output();
+    const { exit, output, value } = await callTool(f, [
+      "ledger",
+      "append",
+      input,
+    ]);
 
     return {
       exit,
       output,
-      value: readJson(defined(output.path), jsonObject),
+      value: narrow(value, jsonObject),
     };
   };
 

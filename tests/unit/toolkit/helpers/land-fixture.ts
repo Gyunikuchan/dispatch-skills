@@ -3,33 +3,20 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { parseJson } from "../../../../skills/dispatch/scripts/lib/json.ts";
-import { main } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
-import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { SUMMARY_MAX_BYTES } from "../../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import { addCriterion, FILE_PLAN } from "../../../helpers/artifacts.ts";
 import {
   defined,
-  flag,
   listOf,
   narrow,
   nullable,
   numeric,
-  optional,
   text,
   withFields,
 } from "../../../helpers/guards.ts";
+import { createdPath } from "../../../helpers/session-results.ts";
 import type { CheckRepo } from "./check-fixture.ts";
-
-const envelopeShape = withFields({
-  ok: flag,
-  summary: text,
-  path: optional(nullable(text)),
-  reason: optional(text),
-  step: optional(text),
-  help: optional(text),
-});
 
 const landSummary = withFields({
   tasks: listOf(
@@ -68,38 +55,6 @@ export const landValue = withFields({
   ),
 });
 
-// The shared test helper drops `step` and `help`, so this call reads the raw envelope.
-export const call = async (
-  r: CheckRepo,
-  args: string[],
-  hook?: CliDeps["hook"]
-) => {
-  const lines: string[] = [];
-
-  const exit = await main([...args, "--session", r.session], {
-    ...r.deps,
-    stdout: (line) => {
-      lines.push(line);
-    },
-    ...(hook && { hook }),
-  });
-
-  assert.equal(lines.length, 1);
-
-  const envelope = narrow(parseJson(defined(lines[0])), envelopeShape);
-
-  assert.ok(Buffer.byteLength(envelope.summary) <= SUMMARY_MAX_BYTES);
-
-  const value =
-    envelope.path === undefined ||
-    envelope.path === null ||
-    envelope.path === ""
-      ? null
-      : parseJson(fs.readFileSync(envelope.path, "utf-8"));
-
-  return { exit, envelope, value };
-};
-
 export const exited = async (r: CheckRepo, args: string[]) => {
   const { exit } = await r.run(args);
 
@@ -120,26 +75,10 @@ export const write = async (
 
   assert.equal(made.exit, 0, JSON.stringify(made));
 
-  const { path: wtPath } = narrow(
-    defined(made.value),
-    withFields({ path: text })
+  fs.writeFileSync(
+    path.join(r.session, createdPath(made), "src/file.ts"),
+    content
   );
-
-  fs.writeFileSync(path.join(r.session, wtPath, "src/file.ts"), content);
-};
-
-export const crashAt = (point: string, nth = 1) => {
-  let seen = 0;
-
-  return (at: string) => {
-    if (at === point) {
-      seen += 1;
-
-      if (seen === nth) {
-        throw new Error("simulated crash");
-      }
-    }
-  };
 };
 
 export const conflictInIntegration = async (r: CheckRepo) => {

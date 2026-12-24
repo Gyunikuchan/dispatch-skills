@@ -3,9 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { recordOpened } from "../../helpers/ledger-setup.ts";
+import { recordOpened, noOpVerification } from "../../helpers/ledger-setup.ts";
+import { expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { landed } from "./helpers/delivery-world.ts";
 import type { World } from "./helpers/delivery-world.ts";
@@ -290,14 +290,7 @@ describe("worktree deliver sign-off orders on the Git model", () => {
         if (proofAfter) {
           await w.add(
             "integrate",
-            {
-              phase: "verification",
-              cycle: 1,
-              outcome: "no-op",
-              head: reviewFix,
-              reason: "fixture",
-              open: [],
-            },
+            noOpVerification(reviewFix),
             undefined,
             "orchestrator"
           );
@@ -414,16 +407,14 @@ describe("worktree close", () => {
     const f = sessionFixture({ memory: true });
 
     const close = async () => {
-      f.lines.length = 0;
+      const { output } = await expectCall(f, 0, [
+        "worktree",
+        "close",
+        "--reason",
+        "stop",
+      ]);
 
-      const exit = await main(
-        ["worktree", "close", "--reason", "stop", "--session", f.session],
-        f.deps
-      );
-
-      assert.equal(exit, 0);
-
-      return f.output().summary;
+      return output.summary;
     };
 
     const kinds = () =>

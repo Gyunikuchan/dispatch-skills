@@ -4,7 +4,6 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   currentHashes,
@@ -23,7 +22,13 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/writer-state.ts";
 import { minimalSpec, planOf } from "../../helpers/artifacts.ts";
 import { defined, flag, narrow, withFields } from "../../helpers/guards.ts";
-import { recordBound, recordLevel } from "../../helpers/ledger-setup.ts";
+import {
+  recordBound,
+  recordLevel,
+  launchedWriter,
+  finishedWriter,
+} from "../../helpers/ledger-setup.ts";
+import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
 
@@ -111,7 +116,7 @@ describe("writer records", () => {
       ledgerRow({
         seq: 3,
         kind: "writer",
-        data: { phase: "finished", task: "T1", launch: 1, candidate: "commit" },
+        data: finishedWriter("T1", "commit"),
         key: "3",
         at: "now",
         by: "tool",
@@ -158,12 +163,7 @@ describe("writer records", () => {
       "launch-abandoned"
     );
 
-    const finished = row(3, "writer", {
-      phase: "finished",
-      task: "T1",
-      launch: 1,
-      candidate: "commit",
-    });
+    const finished = row(3, "writer", finishedWriter("T1", "commit"));
 
     assert.equal(state(fold(launch, finished)), "candidate-unintegrated");
     assert.equal(
@@ -194,12 +194,7 @@ describe("writer records", () => {
 
   it("keeps an abandoned candidate abandoned after a later launch of the task integrates", () => {
     const candidateOf = (seq: number, number: number) =>
-      row(seq, "writer", {
-        phase: "finished",
-        task: "T1",
-        launch: number,
-        candidate: `candidate-${number}`,
-      });
+      row(seq, "writer", finishedWriter("T1", `candidate-${number}`, number));
 
     const relaunched = fold(
       launch,
@@ -233,12 +228,7 @@ describe("writer records", () => {
       noop: true,
     });
 
-    const finished = row(3, "writer", {
-      phase: "finished",
-      task: "T1",
-      launch: 1,
-      candidate: "commit",
-    });
+    const finished = row(3, "writer", finishedWriter("T1", "commit"));
 
     const terminal = (...rows: LedgerRecord[]) => {
       const all = fold(opened, ...rows);
@@ -305,25 +295,15 @@ describe("worktree create --brief gates", () => {
       f.artifact("work.plan.md", PLAN);
       await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
 
-      const attempt = async (task: string) => {
-        f.lines.length = 0;
-
-        const exit = await main(
-          [
-            "worktree",
-            "create",
-            task,
-            "--brief",
-            "--host",
-            "codex",
-            "--session",
-            f.session,
-          ],
-          f.deps
-        );
-
-        return { exit, output: f.output() };
-      };
+      const attempt = async (task: string) =>
+        await callTool(f, [
+          "worktree",
+          "create",
+          task,
+          "--brief",
+          "--host",
+          "codex",
+        ]);
 
       const unapproved = await attempt("T1");
 
@@ -401,22 +381,16 @@ describe("worktree create --brief gates", () => {
       fs.writeFileSync(path.join(skillRoot, "config.jsonc"), "{");
       f.deps.skillRoot = skillRoot;
 
-      const exit = await main(
-        [
-          "worktree",
-          "create",
-          "T1",
-          "--brief",
-          "--host",
-          "codex",
-          "--session",
-          f.session,
-        ],
-        f.deps
-      );
+      const { output } = await expectCall(f, 2, [
+        "worktree",
+        "create",
+        "T1",
+        "--brief",
+        "--host",
+        "codex",
+      ]);
 
-      assert.equal(exit, 2, JSON.stringify(f.lines));
-      assert.equal(f.output().reason, "config-invalid");
+      assert.equal(output.reason, "config-invalid");
       assert.deepEqual(
         foldLedger(f.session).records.filter(
           (record) => record.kind === "writer"
@@ -437,31 +411,13 @@ describe("worktree create --brief gates", () => {
   });
 });
 
-const launchedAt = (worktree: string) => ({
-  phase: "launched",
-  task: "T1",
-  path: worktree,
-  base: {
-    commit: "a".repeat(40),
-    taskSection: `sha256:${"b".repeat(64)}`,
-    seq: 1,
-  },
-});
+const launchedAt = (worktree: string) =>
+  launchedWriter("T1", { path: worktree });
 
 describe("worktree create --relaunch", () => {
   it("refuses a launch that is no longer open and names plain worktree create", async () => {
     const cases = [
-      [
-        "finished",
-        [
-          {
-            phase: "finished",
-            task: "T1",
-            launch: 1,
-            candidate: "c".repeat(40),
-          },
-        ],
-      ],
+      ["finished", [finishedWriter("T1", "c".repeat(40))]],
       [
         "abandoned",
         [{ phase: "abandoned", task: "T1", launch: 1, reason: "stopped" }],
@@ -506,16 +462,19 @@ describe("worktree create --relaunch", () => {
         }
 
         // oxlint-disable-next-line eslint/no-await-in-loop -- each launch history gets its own session fixture
-        const exit = await main(
-          ["worktree", "create", "T1", "--relaunch", "--session", f.session],
-          f.deps
+        const { output } = await expectCall(f, 4, [
+          "worktree",
+          "create",
+          "T1",
+          "--relaunch",
+        ]);
+
+        assert.equal(output.reason, "no-open-launch", label);
+        assert.match(
+          output.summary,
+          /worktree create T1(?! --relaunch)/u,
+          label
         );
-
-        const { reason, summary } = f.output();
-
-        assert.equal(exit, 4, `${label}: ${JSON.stringify(f.lines)}`);
-        assert.equal(reason, "no-open-launch", label);
-        assert.match(summary, /worktree create T1(?! --relaunch)/u, label);
       } finally {
         f.cleanup();
       }
@@ -538,17 +497,11 @@ describe("writer commands without an open launch", () => {
         ["create", "T1", "--relaunch"],
         ["abandon", "T1", "--reason", "stop"],
       ]) {
-        f.lines.length = 0;
-
         // The fixture's Git throws, so only a refusal that precedes every Git call exits with this reason.
         // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed alone
-        const exit = await main(
-          ["worktree", ...args, "--session", f.session],
-          f.deps
-        );
+        const { output } = await expectCall(f, 4, ["worktree", ...args]);
 
-        assert.equal(exit, 4, args.join(" "));
-        assert.equal(f.output().reason, "no-open-launch", args.join(" "));
+        assert.equal(output.reason, "no-open-launch", args.join(" "));
       }
 
       assert.equal(foldLedger(f.session).records.length, before);

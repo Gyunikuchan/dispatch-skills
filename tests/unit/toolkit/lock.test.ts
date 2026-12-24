@@ -5,9 +5,10 @@ import type { TestContext } from "node:test";
 import { test } from "node:test";
 
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { withLockFile } from "../../../skills/dispatch/scripts/toolkit/lock.ts";
+import { pretendOs } from "../../helpers/host-os.ts";
+import { expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { leaseNames } from "./helpers/session.ts";
 
@@ -66,14 +67,8 @@ test("session lease waits refuses reclaims and releases on failure", async () =>
       })
     );
 
-    const run = async () => {
-      f.lines.length = 0;
-
-      return await main(
-        ["ledger", "append", "--session", f.session, input],
-        f.deps
-      );
-    };
+    const run = async (exit: number) =>
+      await expectCall(f, exit, ["ledger", "append", input]);
 
     const plant = (pid: number, host: string) => {
       writeDb(f.session, (tx) => {
@@ -85,15 +80,15 @@ test("session lease waits refuses reclaims and releases on failure", async () =>
 
     f.deps.isAlive = () => true;
     plant(99, f.deps.host);
-    assert.equal(await run(), 3);
+    const { output } = await run(3);
     assert.equal(
       f.sleeps.reduce((a, b) => a + b, 0),
       10_000
     );
-    assert.match(f.output().summary, /99/u);
+    assert.match(output.summary, /99/u);
     assert.deepEqual(leaseNames(f.session), ["session"]);
     f.deps.isAlive = () => false;
-    assert.equal(await run(), 0);
+    await run(0);
     assert.deepEqual(leaseNames(f.session), []);
 
     const records = foldLedger(f.session).records.map((row) => [
@@ -106,10 +101,10 @@ test("session lease waits refuses reclaims and releases on failure", async () =>
       ["tool", "a"],
     ]);
     fs.writeFileSync(input, '{"kind":"bad"}');
-    assert.equal(await run(), 1);
+    await run(1);
     assert.deepEqual(leaseNames(f.session), []);
     plant(99, "foreign");
-    assert.equal(await run(), 3);
+    await run(3);
     assert.deepEqual(leaseNames(f.session), ["session"]);
   } finally {
     f.cleanup();
@@ -125,17 +120,6 @@ const FOREIGN_HOLDER = JSON.stringify({
   host: "foreign",
   at: "now",
 });
-
-const pretendOs = (osId: NodeJS.Platform) => {
-  const original = Object.getOwnPropertyDescriptor(process, "platform");
-  Object.defineProperty(process, "platform", { value: osId });
-
-  return () => {
-    if (original) {
-      Object.defineProperty(process, "platform", original);
-    }
-  };
-};
 
 const codeError = (code: string) =>
   Object.assign(new Error(`${code}: injected`), { code });

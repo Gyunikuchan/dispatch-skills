@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { integrate } from "../../../skills/dispatch/scripts/toolkit/integrate.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
@@ -11,8 +10,13 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { minimalSpec, planOf } from "../../helpers/artifacts.ts";
-import { recordBound, recordLevel } from "../../helpers/ledger-setup.ts";
-import { mainWith } from "../../helpers/main-with.ts";
+import {
+  recordBound,
+  recordLevel,
+  launchedWriter,
+  finishedWriter,
+} from "../../helpers/ledger-setup.ts";
+import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { taskStep } from "../../helpers/task-step.ts";
 import { skipLowApproval } from "./helpers/session.ts";
@@ -60,24 +64,13 @@ const bound = async () => {
   };
 
   const launched = async (task: string, finished: boolean) => {
-    const base = {
-      commit: "a".repeat(40),
-      taskSection: `sha256:${"b".repeat(64)}`,
-      seq: 1,
-    };
-
     await appendRecords(
       f.session,
       {
         kind: "writer",
         by: "tool",
         key: `launched-${task}`,
-        data: {
-          phase: "launched",
-          task,
-          path: `.state/worktrees/${task}-1`,
-          base,
-        },
+        data: launchedWriter(task),
       },
       f.deps
     );
@@ -89,12 +82,7 @@ const bound = async () => {
           kind: "writer",
           by: "tool",
           key: `finished-${task}`,
-          data: {
-            phase: "finished",
-            task,
-            launch: 1,
-            candidate: "c".repeat(40),
-          },
+          data: finishedWriter(task, "c".repeat(40)),
         },
         f.deps
       );
@@ -103,17 +91,11 @@ const bound = async () => {
 
   // Runs only the integrate step of `worktree land`; the fixture's Git throws, so only a refusal that precedes every Git call returns.
   const step = async (task: string) => {
-    f.lines.length = 0;
+    const { exit, output } = await callTool(f, ["worktree", "land", task], {
+      handler: taskStep(integrate),
+    });
 
-    const exit = await mainWith(
-      ["worktree", "land", task, "--session", f.session],
-      {
-        ...f.deps,
-        handler: taskStep(integrate),
-      }
-    );
-
-    return { exit, ...f.output() };
+    return { exit, ...output };
   };
 
   const records = () => foldLedger(f.session).records.length;
@@ -133,19 +115,11 @@ test("worktree commit and abort refuse a missing or blank reason before any Git 
       ["abort", "T1"],
       ["abort", "T1", "--reason", ""],
     ]) {
-      f.lines.length = 0;
-
       // The fixture's Git throws, so only a refusal that precedes every Git call exits with this reason.
       // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed alone
-      const exit = await main(
-        ["worktree", ...args, "--session", f.session],
-        f.deps
-      );
+      const { output } = await expectCall(f, 1, ["worktree", ...args]);
 
-      const { reason } = f.output();
-
-      assert.equal(exit, 1, args.join(" "));
-      assert.equal(reason, "invalid-input", args.join(" "));
+      assert.equal(output.reason, "invalid-input", args.join(" "));
     }
 
     assert.equal(records(), before);

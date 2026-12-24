@@ -5,63 +5,37 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import {
-  isRecord,
-  parseJson,
-} from "../../../skills/dispatch/scripts/lib/json.ts";
-import type {
-  JsonObject,
-  JsonValue,
-} from "../../../skills/dispatch/scripts/lib/json.ts";
+import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { createSessionDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { initSession } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { hostRequired } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { nextNoteOrdinal } from "../../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts";
-import { STRUCTURED_SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { contextMap, FILE_PLAN, minimalSpec } from "../../helpers/artifacts.ts";
 import type { Caller } from "../../helpers/call-context.ts";
-import { defaultTestHost } from "../../helpers/default-host.ts";
-import {
-  flag,
-  narrow,
-  nullable,
-  optional,
-  text,
-  withFields,
-} from "../../helpers/guards.ts";
+import { writeFiles } from "../../helpers/files.ts";
+import { text } from "../../helpers/guards.ts";
 import {
   recordPlanChecks,
   recordBound,
   recordLevel,
   recordConfirmed,
   recordApproved,
+  integrationDir,
+  recordVerified,
 } from "../../helpers/ledger-setup.ts";
-import type { StubDeps } from "../../helpers/main-with.ts";
-import { mainWith } from "../../helpers/main-with.ts";
 import { saveIntegrationRound } from "../../helpers/review-round.ts";
-import { sessionManifest } from "../../helpers/session-world.ts";
-
-const envelopeGuard = withFields({
-  ok: flag,
-  summary: text,
-  reason: optional(text),
-  path: optional(nullable(text)),
-});
-
-const readEnvelope = (raw: string) => narrow(parseJson(raw), envelopeGuard);
-
-type Envelope = ReturnType<typeof readEnvelope>;
-
-interface ConcurrentResult {
-  exit: number;
-  output: Envelope;
-  value: JsonValue | null;
-}
+import type { CallPorts } from "../../helpers/session-call.ts";
+import { callTool, withHost } from "../../helpers/session-call.ts";
+import {
+  SESSION_FOLDER,
+  sessionManifest,
+} from "../../helpers/session-world.ts";
+import { processReply, REPO_CLI, REPO_CLI_ENV } from "./repo-cli.ts";
 
 // One caller commit lands the delivery; the message is the only required input.
 export const DELIVER = [
@@ -104,11 +78,7 @@ export const initRepo = (
   // Each commit would spawn a background maintenance run (about 25 ms); fixture repos are short-lived.
   git(["config", "maintenance.auto", "false"]);
 
-  for (const [relative, body] of Object.entries(files)) {
-    const file = path.join(dir, relative);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, body);
-  }
+  writeFiles(dir, files);
 
   if (message !== undefined) {
     git(["add", "."]);
@@ -158,8 +128,7 @@ const getBaseTemplate = () => {
       try {
         fs.rmSync(dir, { recursive: true, force: true });
       } catch {
-        // Ignore cleanup errors on exit.
-        // WARNING: template cleanup is best-effort; failures must not fail process exit.
+        // A held Windows handle leaves it for the OS.
       }
     });
 
@@ -167,7 +136,7 @@ const getBaseTemplate = () => {
       dir,
       {
         "src/file.ts": "initial\n",
-        ".gitignore": "20261023T0000Z-test/\nignored\n",
+        ".gitignore": `${SESSION_FOLDER}/\nignored\n`,
         "work.plan.md": FILE_PLAN,
         "work.plan.context.md": contextMap(),
         "work.spec.md": minimalSpec(),
@@ -176,14 +145,8 @@ const getBaseTemplate = () => {
     );
   }
 
-  if (baseTemplate === null) {
-    throw new Error("base template missing");
-  }
-
   return baseTemplate;
 };
-
-const SESSION_FOLDER = "20261023T0000Z-test";
 
 const gitIn =
   (root: string) =>
@@ -208,22 +171,10 @@ const repoAt = async (root: string, bind: boolean) => {
   deps.sandboxSupported = {};
   const caller: Caller = { host: null };
 
-  // An empty flag set adds --host only where it is unconditional, so `worktree create --brief` tests can still omit it.
-  const withHost = (args: string[]) => {
-    if (args.includes("--host")) {
-      return args;
-    }
-
-    if (!hostRequired(`${args[0]} ${args[1]}`, {})) {
-      return args;
-    }
-
-    return [...args, "--host", caller.host ?? defaultTestHost(deps.skillRoot)];
-  };
-
   // Each session folder binds the same spec and plan and gets its own run helpers.
   const attach = async (target: string, seed = true) => {
-    const world = { session: target, deps };
+    const world = { session: target, deps, caller };
+    const integration = integrationDir(target);
 
     if (seed) {
       await recordBound(world, { spec: "work.spec.md", plan: "work.plan.md" });
@@ -232,19 +183,13 @@ const repoAt = async (root: string, bind: boolean) => {
 
     const approve = async () => {
       await recordConfirmed(world);
-
-      return await recordApproved(world);
+      await recordApproved(world);
     };
 
-    // The base overlay keeps `plan-review` targets at 1 for `low`, so a low session needs the plan approval its flows once skipped.
-    const level = async (value = "low") => {
-      const recorded = await recordLevel(world, value);
-
-      if (value === "low") {
-        await approve();
-      }
-
-      return recorded;
+    /** Sets the session to `low` with its artifacts approved, because the config keeps `plan-review` targets at that level. */
+    const approveLow = async () => {
+      await recordLevel(world, "low");
+      await approve();
     };
 
     const edit = async (data: JsonObject) =>
@@ -268,7 +213,7 @@ const repoAt = async (root: string, bind: boolean) => {
         fold.records.some(
           (r) => r.kind === "integrate" && r.data.phase === "opened"
         ) &&
-        fs.existsSync(path.join(target, ".state/worktrees/integration")) &&
+        fs.existsSync(integration) &&
         !(
           fs.existsSync(reviews) &&
           fs.readdirSync(reviews).some((name) => /^round-\d+$/u.test(name))
@@ -276,10 +221,7 @@ const repoAt = async (root: string, bind: boolean) => {
       ) {
         saveIntegrationRound(
           { session: target, root },
-          git(
-            ["rev-parse", "HEAD"],
-            path.join(target, ".state/worktrees/integration")
-          )
+          git(["rev-parse", "HEAD"], integration)
         );
       }
     };
@@ -300,25 +242,7 @@ const repoAt = async (root: string, bind: boolean) => {
             r.data.phase === "verification"
         )
       ) {
-        await appendRecords(
-          target,
-          {
-            kind: "integrate",
-            by: "orchestrator",
-            data: {
-              phase: "verification",
-              cycle: 1,
-              outcome: "no-op",
-              head: git(
-                ["rev-parse", "HEAD"],
-                path.join(target, ".state/worktrees/integration")
-              ),
-              reason: "fixture",
-              open: [],
-            },
-          },
-          deps
-        );
+        await recordVerified(world, git(["rev-parse", "HEAD"], integration));
       }
     };
 
@@ -341,7 +265,7 @@ const repoAt = async (root: string, bind: boolean) => {
       await recordPassingChecks({
         session: target,
         deps,
-        integration: path.join(target, ".state/worktrees/integration"),
+        integration,
       });
     };
 
@@ -355,85 +279,35 @@ const repoAt = async (root: string, bind: boolean) => {
     const run = async (
       args: string[],
       hook?: CliDeps["hook"],
-      overrides: Partial<StubDeps> = {}
-    ) => {
-      const lines: string[] = [];
-
-      const exit = await mainWith([...withHost(args), "--session", target], {
-        ...deps,
-        stdout: (line) => {
-          lines.push(line);
-        },
+      overrides: CallPorts = {}
+    ) =>
+      await callTool(world, withHost(world, args), {
         ...(hook && { hook }),
         ...overrides,
       });
 
-      assert.equal(lines.length, 1);
-
-      const [line] = lines;
-      assert.ok(line !== undefined);
-
-      const output = readEnvelope(line);
-      assert.ok(
-        Buffer.byteLength(output.summary) <= STRUCTURED_SUMMARY_MAX_BYTES
-      );
-
-      const value: JsonValue | null =
-        output.path === undefined || output.path === null || output.path === ""
-          ? null
-          : parseJson(fs.readFileSync(output.path, "utf-8"));
-
-      return { exit, output, value };
-    };
-
     const spawned = (
       args: string[],
-      entry = path.resolve("skills/dispatch/scripts/dispatch.ts"),
-      env?: NodeJS.ProcessEnv
+      entry = REPO_CLI,
+      env: NodeJS.ProcessEnv = REPO_CLI_ENV
     ) =>
       spawnSync(
         process.execPath,
-        [entry, ...withHost(args), "--session", target],
-        {
-          encoding: "utf-8",
-          windowsHide: true,
-          env: env ?? process.env,
-        }
+        [entry, ...withHost(world, args), "--session", target],
+        { encoding: "utf-8", windowsHide: true, env }
       );
 
     const concurrent = async (
       args: string[],
-      entry = path.resolve("skills/dispatch/scripts/dispatch.ts"),
-      env?: NodeJS.ProcessEnv
+      entry = REPO_CLI,
+      env: NodeJS.ProcessEnv = REPO_CLI_ENV
     ) => {
-      const { stdout, stderr, exit } = await spawnNode(
-        [entry, ...withHost(args), "--session", target],
+      const child = await spawnNode(
+        [entry, ...withHost(world, args), "--session", target],
         env
       );
 
-      const lines = stdout.trim().split(/\r?\n/u);
-      assert.equal(lines.length, 1, stderr);
-
-      const [line] = lines;
-      assert.ok(line !== undefined);
-
-      const output = readEnvelope(line);
-      assert.ok(
-        Buffer.byteLength(output.summary) <= STRUCTURED_SUMMARY_MAX_BYTES
-      );
-
-      const value: JsonValue | null =
-        output.path === undefined || output.path === null || output.path === ""
-          ? null
-          : parseJson(fs.readFileSync(output.path, "utf-8"));
-
-      const result: ConcurrentResult = {
-        exit,
-        output,
-        value,
-      };
-
-      return result;
+      return { exit: child.exit, ...processReply(args, child) };
     };
 
     /** Runs `script` as a node process on this session with `job` as its JSON argument; the script judges its own work by exit code. */
@@ -448,9 +322,9 @@ const repoAt = async (root: string, bind: boolean) => {
       concurrent,
       publish,
       approve,
-      level,
+      approveLow,
       edit,
-      integration: path.join(target, ".state/worktrees/integration"),
+      integration,
     };
   };
 
@@ -500,10 +374,7 @@ export const toolkitRepo = async (
       fs.writeFileSync(path.join(root, "work.plan.md"), source);
     }
 
-    for (const [file, content] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-      fs.writeFileSync(path.join(root, file), content);
-    }
+    writeFiles(root, files);
 
     git(["add", "."]);
     git(["commit", "--amend", "-m", "base"]);

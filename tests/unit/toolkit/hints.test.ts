@@ -9,7 +9,6 @@ import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import type { Manifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   actionContract,
   FLAG_GRAMMAR,
@@ -36,8 +35,13 @@ import type {
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { minimalSpec, planOf } from "../../helpers/artifacts.ts";
 import { defined } from "../../helpers/guards.ts";
-import { openedIntegration, recordLevel } from "../../helpers/ledger-setup.ts";
-import { mainWith } from "../../helpers/main-with.ts";
+import {
+  openedIntegration,
+  recordLevel,
+  launchedWriter,
+  finishedWriter,
+} from "../../helpers/ledger-setup.ts";
+import { expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { patchManifest } from "./helpers/session.ts";
 
@@ -142,18 +146,7 @@ const hintOf = ({
   }));
 
 const openedIntegrate = (seq: number) =>
-  rec(
-    seq,
-    "integrate",
-    {
-      phase: "opened",
-      path: ".state/worktrees/integration",
-      branch: "dispatch/test/integration",
-      base: COMMIT_A,
-      dest: { path: "/repo", branch: "main" },
-    },
-    "tool"
-  );
+  rec(seq, "integrate", openedIntegration("/repo", COMMIT_A), "tool");
 
 test("every hint command names flags its action's grammar accepts", () => {
   const source = fs.readFileSync(
@@ -481,7 +474,7 @@ type Row = readonly [kind: string, data: JsonObject, by?: string];
 
 const finished = (task: string, commit: string): Row => [
   "writer",
-  { phase: "finished", task, launch: 1, candidate: commit },
+  finishedWriter(task, commit),
 ];
 
 const edit = (
@@ -531,16 +524,12 @@ const landing = async (plan = PLAN_SOURCE, second = "T2") => {
 
   const launched = (task: string, launch = 1): Row => [
     "writer",
-    {
-      phase: "launched",
-      task,
-      path: `.state/worktrees/${task}-${launch}`,
-      base: {
-        commit: COMMIT_A,
-        taskSection: taskSection(loadPlan(fold(), manifest), task),
-        seq: fold().lastSeq,
-      },
-    },
+    launchedWriter(task, {
+      launch,
+      commit: COMMIT_A,
+      taskSection: taskSection(loadPlan(fold(), manifest), task),
+      seq: fold().lastSeq,
+    }),
   ];
 
   await append(
@@ -1223,34 +1212,25 @@ describe("stepHint state machine and router hint envelope", () => {
 
       // Successful review run via router (no handler-supplied reason -> router sets complete) omits hint
       assert.equal(actionContract("status show")?.hint, undefined);
-      f.lines.length = 0;
-      assert.equal(
-        await mainWith(
-          [
-            "review",
-            "run",
-            "worktree",
-            "--session",
-            f.session,
-            "--host",
-            "codex",
-          ],
-          {
-            ...f.deps,
-            // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-            handler: () =>
-              Promise.resolve({
-                ok: true,
-                summary: "clean",
-                value: { skipped: true },
-                exit: 0,
-              }),
-          }
-        ),
-        0
+
+      const { output } = await expectCall(
+        f,
+        0,
+        ["review", "run", "worktree", "--host", "codex"],
+        {
+          // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+          handler: () =>
+            Promise.resolve({
+              ok: true,
+              summary: "clean",
+              value: { skipped: true },
+              exit: 0,
+            }),
+        }
       );
-      assert.equal(f.output().reason, "complete");
-      assert.equal("hint" in f.output(), false);
+
+      assert.equal(output.reason, "complete");
+      assert.equal("hint" in output, false);
 
       // Post-bind ledger append after level selection emits hint
       f.artifact("s.spec.md", SPEC_SOURCE);
@@ -1283,17 +1263,14 @@ describe("stepHint state machine and router hint envelope", () => {
         })
       );
 
-      f.lines.length = 0;
+      const { output: bound } = await expectCall(f, 0, [
+        "ledger",
+        "append",
+        bindFile,
+      ]);
+
       assert.equal(
-        await mainWith(
-          ["ledger", "append", bindFile, "--session", f.session],
-          f.deps
-        ),
-        0
-      );
-      assert.equal(
-        // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-        (f.output() as { hint?: string }).hint,
+        bound.hint,
         "Run review — help review run — review run p.plan.md --session <session> --host <platform> [--pins <pins>]"
       );
 
@@ -1303,25 +1280,20 @@ describe("stepHint state machine and router hint envelope", () => {
         ["brief", "explorer", "--host", "codex"],
         ["doctor", "run", "--host", "codex"],
       ]) {
-        f.lines.length = 0;
-        assert.equal(
-          // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
-          await mainWith([...argv, "--session", f.session], {
-            ...f.deps,
-            // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-            handler: () =>
-              Promise.resolve({
-                ok: true,
-                summary: "done",
-                value: {},
-                exit: 0,
-              }),
-          }),
-          0,
-          argv.join(" ")
-        );
-        assert.equal(f.output().ok, true, argv.join(" "));
-        assert.equal("hint" in f.output(), false, argv.join(" "));
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
+        const { output: read } = await expectCall(f, 0, argv, {
+          // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+          handler: () =>
+            Promise.resolve({
+              ok: true,
+              summary: "done",
+              value: {},
+              exit: 0,
+            }),
+        });
+
+        assert.equal(read.ok, true, argv.join(" "));
+        assert.equal("hint" in read, false, argv.join(" "));
       }
 
       // Corrupt ledger + explicit --level on doctor run still succeeds (fail-open hint omission); excluded actions also omit without folding
@@ -1330,28 +1302,18 @@ describe("stepHint state machine and router hint envelope", () => {
           "INSERT INTO ledger(seq, kind, key, by, at, record) VALUES (99, 'note', 'bad', 'tool', 'x', 'not json')"
         ).run();
       });
-      f.lines.length = 0;
-      assert.equal(
-        await mainWith(
-          [
-            "doctor",
-            "run",
-            "--session",
-            f.session,
-            "--host",
-            "codex",
-            "--level",
-            "medium",
-          ],
-          {
-            ...f.deps,
-            skillRoot: skill,
-          }
-        ),
-        0
+
+      const { output: doctor } = await expectCall(
+        f,
+        0,
+        ["doctor", "run", "--host", "codex", "--level", "medium"],
+        {
+          skillRoot: skill,
+        }
       );
-      assert.equal(f.output().ok, true);
-      assert.equal("hint" in f.output(), false);
+
+      assert.equal(doctor.ok, true);
+      assert.equal("hint" in doctor, false);
     } finally {
       f.cleanup();
     }
@@ -1739,16 +1701,9 @@ describe("level-change coding hint", () => {
           })
         );
 
-        f.lines.length = 0;
-        assert.equal(
-          await main(
-            ["ledger", "append", file, "--session", f.session],
-            f.deps
-          ),
-          0
-        );
+        const { output } = await expectCall(f, 0, ["ledger", "append", file]);
 
-        return f.output().hint;
+        return output.hint;
       };
 
       await append("low");

@@ -3,12 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { reviewId } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { recordBound } from "../../helpers/ledger-setup.ts";
 import { saveRound } from "../../helpers/review-round.ts";
+import { callTool } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 interface Seeded {
@@ -25,14 +25,8 @@ const correctionHarness = () => {
   const append = async (record: JsonObject) => {
     const file = path.join(f.root, "record.json");
     fs.writeFileSync(file, JSON.stringify(record));
-    f.lines.length = 0;
 
-    const exit = await main(
-      ["ledger", "append", file, "--session", f.session],
-      f.deps
-    );
-
-    return { exit, output: f.output() };
+    return await callTool(f, ["ledger", "append", file]);
   };
 
   const seed = (review: string, findings: readonly Seeded[]) => {

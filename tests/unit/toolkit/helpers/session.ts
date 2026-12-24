@@ -25,11 +25,7 @@ import { observerField } from "../../../helpers/call-context.ts";
 import type { Caller } from "../../../helpers/call-context.ts";
 import { copySkill, minimalConfig } from "../../../helpers/skill-copy.ts";
 
-/** Writes `value` as one JSON line, creating its directory. */
-export const writeJson = (file: string, value: unknown) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(value)}\n`);
-};
+export { writeJson } from "../../../helpers/files.ts";
 
 /** Records a quota failure of `key` now, so its next launch is skipped for cooldown. */
 export const coolQuota = (

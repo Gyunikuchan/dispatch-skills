@@ -14,7 +14,6 @@ import {
   readManifest,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { parseSessionCommand } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { confirmGate } from "../../../skills/dispatch/scripts/toolkit/gates.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
@@ -44,6 +43,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import { callTool, expectCall } from "../../helpers/session-call.ts";
 import {
   sessionFixture,
   sessionManifest,
@@ -1085,10 +1085,14 @@ test("a seeded increment's report shows its orchestrator as a child orchestrator
     for (const at of [3000, 4000]) {
       now = at;
       // oxlint-disable-next-line eslint/no-await-in-loop -- captures are ordered by the clock
-      await main(
-        ["status", "show", "--session", session, "--host", "claude"],
-        r.f.deps
-      );
+      await callTool(r.f, [
+        "status",
+        "show",
+        "--session",
+        session,
+        "--host",
+        "claude",
+      ]);
     }
 
     const project = path.join(os.homedir(), ".claude", "projects", "p");
@@ -1115,12 +1119,8 @@ test("a seeded increment's report shows its orchestrator as a child orchestrator
         }),
       ].join("\n"),
     });
-    r.f.lines.length = 0;
 
-    assert.equal(
-      await main(["diagnostics", "render", "--session", session], r.f.deps),
-      0
-    );
+    await expectCall(r.f, 0, ["diagnostics", "render", "--session", session]);
 
     const report = fs.readFileSync(
       path.join(session, "diagnostics.md"),

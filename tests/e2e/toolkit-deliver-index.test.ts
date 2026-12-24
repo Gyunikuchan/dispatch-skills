@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { defined } from "../helpers/guards.ts";
+import { crashAt } from "../helpers/session-call.ts";
 import { deliverCommit, noCommit, ready } from "./helpers/deliver-fixture.ts";
 import { rows, each, tree, refused, gitHook } from "./helpers/delivery-run.ts";
 import { ruleFixesUnaffected } from "./helpers/toolkit-repo.ts";
@@ -76,11 +77,7 @@ describe("worktree deliver caller index", () => {
       assert.notEqual(next, source);
 
       // The first hook behind the withdraw and its record.
-      const stopped = await deliverCommit(r, (point) => {
-        if (point === "deliver:after-preserve") {
-          throw new Error("stopped");
-        }
-      });
+      const stopped = await deliverCommit(r, crashAt("deliver:after-preserve"));
 
       assert.equal(stopped.exit, 2, JSON.stringify(stopped));
       assert.equal(rows(r, "withdrawn").length, 1);

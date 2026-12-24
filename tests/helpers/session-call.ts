@@ -1,0 +1,197 @@
+// The one place that knows how a toolkit call starts and what it prints: argv defaults, the reply envelope and the value behind `path`.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+
+import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
+import { readManifest } from "../../skills/dispatch/scripts/lib/session.ts";
+import {
+  actionContract,
+  hostRequired,
+} from "../../skills/dispatch/scripts/toolkit/contracts.ts";
+import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
+import {
+  STRUCTURED_SUMMARY_MAX_BYTES,
+  SUMMARY_MAX_BYTES,
+} from "../../skills/dispatch/scripts/toolkit/output.ts";
+import type { Caller } from "./call-context.ts";
+import { defaultTestHost } from "./default-host.ts";
+import {
+  flag,
+  narrow,
+  nullable,
+  optional,
+  text,
+  withFields,
+} from "./guards.ts";
+import { mainWith } from "./main-with.ts";
+import type { StubDeps } from "./main-with.ts";
+
+/** What a toolkit call needs of a session fixture. */
+export interface CallScope {
+  session: string;
+  deps: CliDeps;
+  caller?: Caller;
+}
+
+// SECTION: The reply
+
+const envelope = withFields({
+  ok: flag,
+  summary: text,
+  path: nullable(text),
+  reason: optional(text),
+  step: optional(text),
+  help: optional(text),
+  hint: optional(text),
+});
+
+/** The envelope that one printed line holds; its further fields stay on it. */
+export const readOutput = (line: string) => narrow(parseJson(line), envelope);
+
+/** The one line in `lines`: a call that prints more, or leaves its line open, breaks its reader. */
+export const onlyLine = (lines: readonly string[]) => {
+  const [line] = lines;
+
+  return lines.length === 1 && line?.endsWith("\n") === true
+    ? line
+    : assert.fail(`expected one output line: ${JSON.stringify(lines)}`);
+};
+
+/** The JSON value behind the `path` of a reply; a session command names its session folder there instead, which holds none. */
+const valueAt = (file: string | null) =>
+  file === null || file === "" || fs.statSync(file).isDirectory()
+    ? null
+    : parseJson(fs.readFileSync(file, "utf-8"));
+
+/** The one reply in `lines`, with the JSON value that its `path` names. */
+export const readReply = (lines: readonly string[]) => {
+  const output = readOutput(onlyLine(lines));
+
+  return { output, value: valueAt(output.path) };
+};
+
+/** Runs `start` on `deps` with a sink of its own in place of `stdout`; returns its exit and the lines it printed. */
+export const printed = async (
+  deps: StubDeps,
+  start: (deps: StubDeps) => Promise<number>
+) => {
+  const lines: string[] = [];
+
+  const exit = await start({
+    ...deps,
+    stdout: (line) => {
+      lines.push(line);
+    },
+  });
+
+  return { exit, lines };
+};
+
+// SECTION: The call
+
+const recordedHost = (session: string) => {
+  try {
+    return readManifest(session).host ?? null;
+  } catch {
+    return null;
+  }
+};
+
+/** `args` with the host of the fixture, its session or the config where the action always needs `--host` and the test names none. */
+export const withHost = (
+  { session, deps, caller }: CallScope,
+  args: readonly string[]
+) =>
+  args.includes("--host") || !hostRequired(`${args[0]} ${args[1]}`, {})
+    ? [...args]
+    : [
+        ...args,
+        "--host",
+        caller?.host ??
+          recordedHost(session) ??
+          defaultTestHost(deps.skillRoot),
+      ];
+
+const summaryLimit = (args: readonly string[]) => {
+  const structured = actionContract(`${args[0]} ${args[1]}`)?.structured;
+
+  return structured === true ||
+    (structured !== undefined && args.includes(`--${structured}`))
+    ? STRUCTURED_SUMMARY_MAX_BYTES
+    : SUMMARY_MAX_BYTES;
+};
+
+/** The one reply to `args` in `lines`, whose summary keeps the limit of its action. */
+export const boundedReply = (
+  args: readonly string[],
+  lines: readonly string[]
+) => {
+  const reply = readReply(lines);
+
+  assert.ok(Buffer.byteLength(reply.output.summary) <= summaryLimit(args));
+
+  return reply;
+};
+
+export type CallPorts = Partial<StubDeps>;
+
+/** Runs exactly `args` as the command line does, for a test of a call that names no session. */
+export const callBare = async (deps: StubDeps, args: readonly string[]) => {
+  const { exit, lines } = await printed(
+    deps,
+    async (sinkDeps) => await mainWith([...args], sinkDeps)
+  );
+
+  return { exit, ...boundedReply(args, lines) };
+};
+
+/** Runs one toolkit action on the session of `f`; `ports` replace its dependencies for this call. A missing `--host` stays missing: see `withHost`. */
+export const callTool = async (
+  f: CallScope,
+  args: readonly string[],
+  ports: CallPorts = {}
+) => {
+  const observer = f.caller?.observer;
+
+  return await callBare(
+    { ...(observer && { observer }), ...f.deps, ...ports },
+    args.includes("--session") ? args : [...args, "--session", f.session]
+  );
+};
+
+export type ToolReply = Awaited<ReturnType<typeof callTool>>;
+
+/** The reply of a call that must end with `exit`. */
+export const expectCall = async (
+  f: CallScope,
+  exit: number,
+  args: readonly string[],
+  ports?: CallPorts
+) => {
+  const reply = await callTool(f, args, ports);
+
+  assert.equal(
+    reply.exit,
+    exit,
+    `${args.join(" ")}: ${JSON.stringify(reply.output)}`
+  );
+
+  return reply;
+};
+
+// SECTION: The hook
+
+/** A hook that stops the run at the `nth` pass of `point`, as a killed process would. */
+export const crashAt = (point: string, nth = 1) => {
+  let seen = 0;
+
+  return (at: string) => {
+    if (at === point) {
+      seen += 1;
+
+      if (seen === nth) {
+        throw new Error("simulated crash");
+      }
+    }
+  };
+};

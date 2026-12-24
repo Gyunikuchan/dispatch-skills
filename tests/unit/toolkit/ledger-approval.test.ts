@@ -6,7 +6,6 @@ import { test } from "node:test";
 
 import { SESSION_DB } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { initSession } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { loadRejections } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import { gate } from "../../../skills/dispatch/scripts/toolkit/gates.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
@@ -38,6 +37,7 @@ import {
 } from "../../helpers/ledger-setup.ts";
 import { designSource, MISSION_SPEC } from "../../helpers/review-fixture.ts";
 import { saveRound, doneSlot } from "../../helpers/review-round.ts";
+import { callTool } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import {
   confirmRejection,
@@ -154,8 +154,6 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
     );
 
     const call = async (args: string[]) => {
-      f.lines.length = 0;
-
       const hostSensitive =
         (args[0] === "doctor" && args[1] === "run") ||
         (args[0] === "review" && args[1] === "run") ||
@@ -168,9 +166,7 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
           ? [...args, "--host", "codex"]
           : args;
 
-      const exit = await main([...withHost, "--session", f.session], f.deps);
-
-      return { exit, output: f.output() };
+      return await callTool(f, withHost);
     };
 
     for (const args of [

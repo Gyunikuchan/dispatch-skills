@@ -3,11 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { isPhase } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { recordOpened } from "../../helpers/ledger-setup.ts";
+import { recordOpened, integrationDir } from "../../helpers/ledger-setup.ts";
+import { callTool } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 const BASE = "a".repeat(40);
@@ -83,7 +83,7 @@ const ancestryOf = (
 // An opened integration at BASE whose worktree is at SOURCE, delivering into branch main of the fixture root.
 const opened = async () => {
   const f = sessionFixture({ memory: true });
-  const integration = path.join(f.session, ".state/worktrees/integration");
+  const integration = integrationDir(f.session);
 
   fs.mkdirSync(integration, { recursive: true });
   await recordOpened(f, BASE);
@@ -134,23 +134,8 @@ const opened = async () => {
     };
   };
 
-  const deliver = async () => {
-    f.lines.length = 0;
-
-    const exit = await main(
-      [
-        "worktree",
-        "deliver",
-        "--message",
-        "deliver work",
-        "--session",
-        f.session,
-      ],
-      f.deps
-    );
-
-    return { exit, output: f.output() };
-  };
+  const deliver = async () =>
+    await callTool(f, ["worktree", "deliver", "--message", "deliver work"]);
 
   const phases = () =>
     foldLedger(f.session).records.map(({ data }) =>

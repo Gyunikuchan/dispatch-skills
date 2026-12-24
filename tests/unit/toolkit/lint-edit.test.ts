@@ -8,7 +8,6 @@ import {
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { gate } from "../../../skills/dispatch/scripts/toolkit/gates.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -20,12 +19,12 @@ import {
   narrow,
   numeric,
   optional,
-  readJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { saveRound } from "../../helpers/review-round.ts";
+import { callTool } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 const PLAN = planOf(
@@ -86,21 +85,19 @@ const fixture = async (t: { after: (fn: () => void) => void }) => {
     artifact = file,
     action = ["lint", "run", artifact]
   ) => {
-    f.lines.length = 0;
     const fieldsFile = f.artifact("edit.json", JSON.stringify(fields));
 
-    const exit = await main(
-      [...action, "--edit", fieldsFile, "--session", f.session],
-      f.deps
-    );
-
-    const output = f.output();
+    const {
+      exit,
+      output,
+      value: raw,
+    } = await callTool(f, [...action, "--edit", fieldsFile]);
 
     const value =
       (output.path ?? "") === ""
         ? undefined
-        : readJson(
-            defined(output.path),
+        : narrow(
+            raw,
             withFields({
               hash: optional(text),
               errors: optional(listOf(withFields({ code: text }))),
@@ -226,15 +223,11 @@ test("lint run takes the edit fields as stdin - or inline --json and refuses an 
   const file = path.join(f.root, PLAN_NAME);
 
   const lint = async (args: string[], stdin?: string) => {
-    f.lines.length = 0;
     f.deps.readStdin = () => defined(stdin, "stdin");
 
-    const exit = await main(
-      ["lint", "run", file, ...args, "--session", f.session],
-      f.deps
-    );
+    const { exit, output } = await callTool(f, ["lint", "run", file, ...args]);
 
-    return { ...f.output(), exit };
+    return { ...output, exit };
   };
 
   const before = artifactHash("plan", PLAN);
@@ -734,17 +727,7 @@ test("lint run direct edit flags record the same edit as the JSON payload", asyn
   const after = write("First change");
 
   const direct = async (...flags: string[]) =>
-    await main(
-      [
-        "lint",
-        "run",
-        path.join(f.root, PLAN_NAME),
-        ...flags,
-        "--session",
-        f.session,
-      ],
-      f.deps
-    );
+    await callTool(f, ["lint", "run", path.join(f.root, PLAN_NAME), ...flags]);
 
   const all = [
     "--class",
@@ -757,19 +740,19 @@ test("lint run direct edit flags record the same edit as the JSON payload", asyn
     FIELDS.diffRef,
   ];
 
-  f.lines.length = 0;
-  assert.equal(await direct(...all.slice(0, 6)), 1);
-  assert.equal(f.output().reason, "invalid-input");
-  assert.match(f.output().summary, /missing --diff-ref/u);
+  const partial = await direct(...all.slice(0, 6));
+  assert.equal(partial.exit, 1);
+  assert.equal(partial.output.reason, "invalid-input");
+  assert.match(partial.output.summary, /missing --diff-ref/u);
 
-  f.lines.length = 0;
-  assert.equal(await direct(...all, "--json", JSON.stringify(FIELDS)), 1);
-  assert.equal(f.output().reason, "invalid-input");
-  assert.match(f.output().summary, /only one input form/u);
+  const both = await direct(...all, "--json", JSON.stringify(FIELDS));
+  assert.equal(both.exit, 1);
+  assert.equal(both.output.reason, "invalid-input");
+  assert.match(both.output.summary, /only one input form/u);
   assert.deepEqual(edits(), []);
 
-  f.lines.length = 0;
-  assert.equal(await direct(...all), 0, f.output().summary);
+  const complete = await direct(...all);
+  assert.equal(complete.exit, 0, complete.output.summary);
   assert.deepEqual(defined(edits()[0]).data, {
     ...FIELDS,
     artifact: "plan",

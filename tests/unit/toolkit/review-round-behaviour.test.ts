@@ -5,7 +5,6 @@ import { test } from "node:test";
 
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -23,7 +22,12 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { recordOpened, recordBound } from "../../helpers/ledger-setup.ts";
+import {
+  recordOpened,
+  recordBound,
+  launchedWriter,
+  finishedWriter,
+} from "../../helpers/ledger-setup.ts";
 import {
   CLEAN,
   CONTEXT_MAP,
@@ -32,6 +36,7 @@ import {
   report,
   taskPlan,
 } from "../../helpers/review-fixture.ts";
+import { expectCall } from "../../helpers/session-call.ts";
 import { leaseNames, patchManifest } from "./helpers/session.ts";
 
 test("review rounds capture dedupe clusters scope caps and design prompts", async () => {
@@ -198,13 +203,10 @@ const unchecked = async (
 
   assert.ok(!("repositoryChanges" in result), JSON.stringify(result));
   assert.ok(!("repositoryCheck" in result), JSON.stringify(result));
-  f.lines.length = 0;
-  assert.equal(
-    await main(["status", "show", "--session", f.session], f.deps),
-    0
-  );
 
-  const status = readJson(defined(f.output().path), withFields({}));
+  const { value: raw } = await expectCall(f, 0, ["status", "show"]);
+
+  const status = narrow(raw, withFields({}));
 
   assert.ok(!("openRepositoryChanges" in status), "no open report");
 };
@@ -501,22 +503,8 @@ test("review rounds code review prompt uses intent and raw task markdown and ref
         { checks: ["node check"] }
       )
     );
-    await f.add("writer", {
-      phase: "launched",
-      task: "T1",
-      path: ".state/worktrees/T1-1",
-      base: {
-        commit: "a".repeat(40),
-        taskSection: `sha256:${"b".repeat(64)}`,
-        seq: 1,
-      },
-    });
-    await f.add("writer", {
-      phase: "finished",
-      task: "T1",
-      launch: 1,
-      candidate: "c".repeat(40),
-    });
+    await f.add("writer", launchedWriter("T1"));
+    await f.add("writer", finishedWriter("T1", "c".repeat(40)));
     f.deps.run = async () => {
       await Promise.resolve();
 
@@ -640,22 +628,8 @@ test("review voices receive prompts rotated by roster position", async () => {
         { checks: ["node check"] }
       )
     );
-    await f.add("writer", {
-      phase: "launched",
-      task: "T1",
-      path: ".state/worktrees/T1-1",
-      base: {
-        commit: "a".repeat(40),
-        taskSection: `sha256:${"b".repeat(64)}`,
-        seq: 1,
-      },
-    });
-    await f.add("writer", {
-      phase: "finished",
-      task: "T1",
-      launch: 1,
-      candidate: "c".repeat(40),
-    });
+    await f.add("writer", launchedWriter("T1"));
+    await f.add("writer", finishedWriter("T1", "c".repeat(40)));
     f.deps.run = async () => {
       await Promise.resolve();
 
@@ -762,23 +736,15 @@ test("review rounds hold an exclusive lease while a run is in flight", async () 
 
     f.deps.isAlive = () => true;
 
-    const first = main(
-      [
-        "review",
-        "run",
-        f.plan,
-        "--kind",
-        "plan",
-        "--session",
-        f.session,
-        "--host",
-        "opencode",
-      ],
-      {
-        ...f.deps,
-        stdout: () => {},
-      }
-    );
+    const first = expectCall(f, 0, [
+      "review",
+      "run",
+      f.plan,
+      "--kind",
+      "plan",
+      "--host",
+      "opencode",
+    ]);
 
     assert.equal(
       await Promise.race([ready.then(() => true), first.then(() => false)]),
@@ -791,7 +757,7 @@ test("review rounds hold an exclusive lease while a run is in flight", async () 
     assert.equal(other.exit, 3);
     assert.equal(other.output.reason, "lock-held");
     release();
-    assert.equal(await first, 0);
+    await first;
     assert.deepEqual(leaseNames(f.session), []);
     assert.equal(fs.existsSync(path.join(f.directory, "claim")), false);
   } finally {
@@ -1550,22 +1516,8 @@ const designContextOf = async (pinned: boolean, bindDesign: boolean) => {
       plan: "work.plan.md",
       ...(bindDesign && { design: "strategy.design.md" }),
     });
-    await f.add("writer", {
-      phase: "launched",
-      task: "T1",
-      path: ".state/worktrees/T1-1",
-      base: {
-        commit: "a".repeat(40),
-        taskSection: `sha256:${"b".repeat(64)}`,
-        seq: 1,
-      },
-    });
-    await f.add("writer", {
-      phase: "finished",
-      task: "T1",
-      launch: 1,
-      candidate: "c".repeat(40),
-    });
+    await f.add("writer", launchedWriter("T1"));
+    await f.add("writer", finishedWriter("T1", "c".repeat(40)));
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
     f.deps.run = () =>
       Promise.resolve({ exit: 0, stdout: "src/t1.ts\0", stderr: "" });

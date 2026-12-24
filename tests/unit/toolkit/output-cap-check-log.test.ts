@@ -2,18 +2,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { planOf } from "../../helpers/artifacts.ts";
 import {
-  defined,
   listOf,
   narrow,
   optional,
-  readJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { expectCall } from "../../helpers/session-call.ts";
 import { resumeSession } from "./helpers/resume-session.ts";
 
 const IDS = Array.from({ length: 5 }, (_, i) => `SC${i + 1}`);
@@ -52,21 +50,13 @@ test("a check run keeps the full 200 KB output of each check in its log file whi
       };
     };
 
-    s.f.lines.length = 0;
+    const { output, value } = await expectCall(s.f, 0, ["check", "run"]);
 
-    const exit = await main(
-      ["check", "run", "--session", s.f.session],
-      s.f.deps
-    );
-
-    const output = s.f.output();
-
-    assert.equal(exit, 0, s.f.lines.join("\n"));
     assert.equal(output.ok, true);
     assert.ok(Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES);
 
-    const { checks } = readJson(
-      defined(output.path),
+    const { checks } = narrow(
+      value,
       withFields({
         checks: listOf(withFields({ command: text, logPath: optional(text) })),
       })

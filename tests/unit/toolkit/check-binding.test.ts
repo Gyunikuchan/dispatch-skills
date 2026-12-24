@@ -19,7 +19,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { mainWith } from "../../helpers/main-with.ts";
+import { callTool } from "../../helpers/session-call.ts";
 import { taskStep } from "../../helpers/task-step.ts";
 import { checkRepo, rowsOf } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
@@ -245,16 +245,14 @@ describe("check run on the Git model", () => {
       await r.level();
       await write(r);
 
-      // The second claimant sees a live holder, as another process would.
-      const deps = { ...r.deps, isAlive: () => true };
-
       r.script(PASS, async () => {
-        const submitted = await mainWith(
-          ["worktree", "land", "T1", "--session", r.session],
-          { ...deps, stdout: () => {}, handler: taskStep(submit) }
-        );
+        const { exit } = await callTool(r, ["worktree", "land", "T1"], {
+          // The second claimant sees a live holder, as another process would.
+          isAlive: () => true,
+          handler: taskStep(submit),
+        });
 
-        return { exit: submitted };
+        return { exit };
       });
 
       const checked = await r.run(["check", "run"]);

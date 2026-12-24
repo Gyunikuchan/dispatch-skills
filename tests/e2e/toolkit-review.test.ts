@@ -11,13 +11,12 @@ import {
   withFields,
   readJson,
 } from "../helpers/guards.ts";
+import { createdPath, pendingRun } from "../helpers/session-results.ts";
 import { copySkill } from "../helpers/skill-copy.ts";
 import { CLEAN } from "./helpers/e2e.ts";
 import {
   reviewRepo,
   cleanReviewer,
-  createdPath,
-  pendingRun,
   readRoundFile,
 } from "./helpers/review-run.ts";
 
@@ -144,8 +143,7 @@ const stoppedIntegrationReview = async () => {
       };
     };
 
-    await f.level("low");
-    await f.approve();
+    await f.approveLow();
 
     const made = await f.run(["worktree", "create", "T1"]);
 

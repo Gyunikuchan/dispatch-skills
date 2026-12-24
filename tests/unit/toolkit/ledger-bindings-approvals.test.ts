@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   currentHashes,
   foldLedger,
@@ -13,6 +12,7 @@ import { cleanPlan, cleanSpec } from "../../helpers/artifacts.ts";
 import { defined } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { recordBound } from "../../helpers/ledger-setup.ts";
+import { callTool } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 test("ledger bindings validate paths and gate stale approvals", async () => {
@@ -23,15 +23,9 @@ test("ledger bindings validate paths and gate stale approvals", async () => {
     let n = 0;
 
     const call = async (record: unknown) => {
-      f.lines.length = 0;
       fs.writeFileSync(input, JSON.stringify(record));
 
-      const exit = await main(
-        ["ledger", "append", "--session", f.session, input],
-        f.deps
-      );
-
-      const output = f.output();
+      const { exit, output } = await callTool(f, ["ledger", "append", input]);
 
       return {
         exit,

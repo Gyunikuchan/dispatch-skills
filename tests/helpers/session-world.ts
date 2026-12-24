@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { isRecord } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { PlatformId } from "../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { createSessionDb } from "../../skills/dispatch/scripts/lib/session-db.ts";
@@ -17,6 +16,7 @@ import type { SlotRequest } from "../../skills/dispatch/scripts/toolkit/handler.
 import type { Caller } from "./call-context.ts";
 import { stubDeps } from "./cli-deps.ts";
 import { memoryFs } from "./memory-fs.ts";
+import { readReply } from "./session-call.ts";
 import { useMemorySessionDb } from "./session-db.ts";
 
 /** The folder name of the session that `createSession` opens by default. */
@@ -123,41 +123,8 @@ export const sessionFixture = ({
     artifact,
     script,
     launches,
-    output: () => {
-      const [line] = lines;
-
-      if (lines.length !== 1 || line === undefined) {
-        throw new Error("Expected one output line");
-      }
-
-      const output: unknown = JSON.parse(line);
-
-      if (!isRecord(output)) {
-        throw new Error("Expected a toolkit response");
-      }
-
-      // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-      const { ok, summary, path, reason, hint } = output;
-
-      if (
-        typeof ok !== "boolean" ||
-        typeof summary !== "string" ||
-        (path !== null && typeof path !== "string") ||
-        (reason !== undefined && typeof reason !== "string") ||
-        (hint !== undefined && typeof hint !== "string")
-      ) {
-        throw new Error("Invalid toolkit response");
-      }
-
-      return {
-        ...output,
-        ok,
-        summary,
-        path,
-        ...(reason !== undefined && { reason }),
-        ...(hint !== undefined && { hint }),
-      };
-    },
+    /** The one reply printed since the test last emptied `lines`; `callTool` reads its own. */
+    output: () => readReply(lines).output,
     cleanup: () => {
       restoreDb();
 

@@ -6,14 +6,15 @@ import path from "node:path";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { PhaseOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { writeFiles } from "../../helpers/files.ts";
 import {
   flag,
   listOf,
   optional,
   text,
   withFields,
-  narrow,
 } from "../../helpers/guards.ts";
+import { createdPath } from "../../helpers/session-results.ts";
 import type { ToolkitRepo } from "./toolkit-repo.ts";
 
 export const rows = <P extends PhaseOf<"integrate">>(
@@ -63,13 +64,6 @@ export const refused = (
   assert.equal(result.output.reason, reason, JSON.stringify(result.output));
 };
 
-// Hook that stops the run at one point, as a killed process would.
-export const stopAt = (point: string) => (at: string) => {
-  if (at === point) {
-    throw new Error("stop");
-  }
-};
-
 export const gitHook = (
   r: Pick<ToolkitRepo, "root">,
   name: string,
@@ -84,24 +78,16 @@ export const gitHook = (
 
 /** Lands a T1 writer that holds `files`, by default a changed `src/file.ts`; returns the writer directory. */
 export const landTask = async (
-  r: Pick<ToolkitRepo, "session" | "run" | "level">,
+  r: Pick<ToolkitRepo, "session" | "run" | "approveLow">,
   files?: Record<string, string>
 ) => {
-  await r.level();
+  await r.approveLow();
 
   const made = await r.run(["worktree", "create", "T1"]);
 
-  const writer = path.join(
-    r.session,
-    narrow(made.value, withFields({ path: text })).path
-  );
+  const writer = path.join(r.session, createdPath(made));
 
-  for (const [name, content] of Object.entries(
-    files ?? { "src/file.ts": "delivered\n" }
-  )) {
-    fs.mkdirSync(path.dirname(path.join(writer, name)), { recursive: true });
-    fs.writeFileSync(path.join(writer, name), content);
-  }
+  writeFiles(writer, files ?? { "src/file.ts": "delivered\n" });
 
   const landed = await r.run(["worktree", "land", "T1"]);
 

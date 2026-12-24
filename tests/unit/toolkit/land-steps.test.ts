@@ -11,15 +11,14 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { crashAt } from "../../helpers/session-call.ts";
 import { checkRepo } from "./helpers/check-fixture.ts";
 import {
   doneRows,
   summaryOf,
-  call,
   exited,
   shape,
   write,
-  crashAt,
   conflictInIntegration,
   twoTasks,
   ledgerEvidence,
@@ -67,19 +66,19 @@ describe("worktree land", () => {
       await landed.level();
       await write(landed);
 
-      const one = await call(landed, ["worktree", "land", "T1"]);
+      const one = await landed.run(["worktree", "land", "T1"]);
 
       assert.equal(one.exit, 0, JSON.stringify(one));
-      assert.equal(one.envelope.ok, true);
-      assert.equal(one.envelope.step, undefined);
-      assert.equal(one.envelope.help, undefined);
+      assert.equal(one.output.ok, true);
+      assert.equal(one.output.step, undefined);
+      assert.equal(one.output.help, undefined);
 
-      const summary = summaryOf(one.envelope).only;
+      const summary = summaryOf(one.output).only;
 
       assert.deepEqual(summary.steps, { submit: "done", integrate: "done" });
       assert.equal(summary.task, "T1");
       assert.equal(summary.launch, 1);
-      assert.equal(summaryOf(one.envelope).check, "2 passed");
+      assert.equal(summaryOf(one.output).check, "2 passed");
       assert.equal(
         summary.commit,
         await landed.gitOut(["rev-parse", "HEAD"], landed.integration)
@@ -115,11 +114,11 @@ describe("worktree land", () => {
 
       await write(landed, "T1", "second\n");
 
-      const second = await call(landed, ["worktree", "land", "T1"]);
+      const second = await landed.run(["worktree", "land", "T1"]);
 
       assert.equal(second.exit, 0, JSON.stringify(second));
 
-      const secondSummary = summaryOf(second.envelope).only;
+      const secondSummary = summaryOf(second.output).only;
 
       assert.equal(secondSummary.launch, 2);
       assert.deepEqual(secondSummary.steps, {
@@ -141,15 +140,15 @@ describe("worktree land", () => {
       await write(landed);
       await conflictInIntegration(landed);
 
-      const first = await call(landed, ["worktree", "land", "T1"]);
+      const first = await landed.run(["worktree", "land", "T1"]);
 
       assert.equal(first.exit, 0);
-      assert.equal(first.envelope.ok, false);
-      assert.equal(first.envelope.reason, "conflict");
-      assert.equal(first.envelope.step, "integrate");
-      assert.equal(first.envelope.help, "worktree land");
+      assert.equal(first.output.ok, false);
+      assert.equal(first.output.reason, "conflict");
+      assert.equal(first.output.step, "integrate");
+      assert.equal(first.output.help, "worktree land");
       assert.equal(
-        first.envelope.summary,
+        first.output.summary,
         "integrate: conflict; 1 paths; first 1: src/file.ts"
       );
       assert.deepEqual(
@@ -161,10 +160,10 @@ describe("worktree land", () => {
       );
       assert.equal(ledgerEvidence(landed).length, 0);
 
-      const rerun = await call(landed, ["worktree", "land", "T1"]);
+      const rerun = await landed.run(["worktree", "land", "T1"]);
 
-      assert.equal(rerun.envelope.reason, "conflict");
-      assert.equal(rerun.envelope.step, "integrate");
+      assert.equal(rerun.output.reason, "conflict");
+      assert.equal(rerun.output.step, "integrate");
       assert.deepEqual(shape(landed), CONFLICTED);
 
       fs.writeFileSync(
@@ -174,10 +173,10 @@ describe("worktree land", () => {
       await landed.gitOut(["add", "src/file.ts"], landed.integration);
       assert.equal(await exited(landed, ["worktree", "continue", "T1"]), 0);
 
-      const resumed = await call(landed, ["worktree", "land", "T1"]);
+      const resumed = await landed.run(["worktree", "land", "T1"]);
 
       assert.equal(resumed.exit, 0, JSON.stringify(resumed));
-      assert.deepEqual(summaryOf(resumed.envelope).only.steps, {
+      assert.deepEqual(summaryOf(resumed.output).only.steps, {
         submit: "skipped",
         integrate: "skipped",
       });
@@ -195,16 +194,15 @@ describe("worktree land", () => {
       await landed.level();
       await write(landed);
 
-      const crashed = await call(
-        landed,
+      const crashed = await landed.run(
         ["worktree", "land", "T1"],
         crashAt("integrate:after-pick")
       );
 
       assert.equal(crashed.exit, 2);
-      assert.equal(crashed.envelope.reason, "fault");
-      assert.equal(crashed.envelope.step, "integrate");
-      assert.equal(crashed.envelope.help, "worktree land");
+      assert.equal(crashed.output.reason, "fault");
+      assert.equal(crashed.output.step, "integrate");
+      assert.equal(crashed.output.help, "worktree land");
       assert.equal(doneRows(landed).length, 0);
 
       const head = await landed.gitOut(
@@ -212,10 +210,10 @@ describe("worktree land", () => {
         landed.integration
       );
 
-      const rerun = await call(landed, ["worktree", "land", "T1"]);
+      const rerun = await landed.run(["worktree", "land", "T1"]);
 
       assert.equal(rerun.exit, 0, JSON.stringify(rerun));
-      assert.deepEqual(summaryOf(rerun.envelope).only.steps, {
+      assert.deepEqual(summaryOf(rerun.output).only.steps, {
         submit: "skipped",
         integrate: "done",
       });
@@ -229,10 +227,10 @@ describe("worktree land", () => {
         "writer"
       );
 
-      const repeat = await call(landed, ["worktree", "land", "T1"]);
+      const repeat = await landed.run(["worktree", "land", "T1"]);
 
       assert.equal(repeat.exit, 0, JSON.stringify(repeat));
-      assert.deepEqual(summaryOf(repeat.envelope).only.steps, {
+      assert.deepEqual(summaryOf(repeat.output).only.steps, {
         submit: "skipped",
         integrate: "skipped",
       });

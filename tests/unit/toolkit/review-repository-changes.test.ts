@@ -8,7 +8,6 @@ import {
   isRecord,
   parseJson,
 } from "../../../skills/dispatch/scripts/lib/json.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { admission } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
@@ -20,11 +19,11 @@ import {
   text,
   optional,
 } from "../../helpers/guards.ts";
+import { callTool } from "../../helpers/session-call.ts";
+import { pendingRun, reviewResult } from "../../helpers/session-results.ts";
 import {
   CLEAN,
   MUST_FINDING,
-  PendingRun,
-  ReviewResult,
   answer,
   answerWith,
   nativeTask,
@@ -33,10 +32,8 @@ import {
 
 type Task = Awaited<ReturnType<typeof nativeTask>>;
 
-const paths = (result: ReturnType<typeof narrowResult>) =>
+const paths = (result: ReturnType<typeof reviewResult>) =>
   (result.repositoryChanges ?? []).flatMap((entry) => entry.paths);
-
-const narrowResult = (value: unknown) => narrow(value, ReviewResult);
 
 /** One native round that ends with `reply`, with `source` written over the root file while the voices work. */
 const completeRound = async (t: Task, source: string, reply = CLEAN) => {
@@ -100,7 +97,7 @@ test("repository changes list edits from a native-only round", async () => {
   try {
     const launched = await t.launch();
 
-    assert.equal(narrow(launched.value, PendingRun).pending.length, 1);
+    assert.equal(pendingRun(launched).pending.length, 1);
     assert.ok(!("cliWave" in narrow(launched.value, isRecord)));
     t.edit("native-only edit\n");
     answer(launched);
@@ -466,14 +463,8 @@ test("repository changes refuse a rerun at the ceiling but keep the report open"
 
     const append = async (record: unknown) => {
       fs.writeFileSync(recordFile, JSON.stringify(record));
-      t.f.lines.length = 0;
 
-      const exit = await main(
-        ["ledger", "append", recordFile, "--session", t.f.session],
-        t.f.deps
-      );
-
-      return { exit, output: t.f.output() };
+      return await callTool(t.f, ["ledger", "append", recordFile]);
     };
 
     const unedited = await append(skeleton);
@@ -512,7 +503,7 @@ test("repository changes carry the baseline across a superseded round", async ()
     const launched = await carried.launch();
 
     // A native-first-only roster has no CLI work: one wait, one consume call.
-    assert.equal(narrow(launched.value, PendingRun).cliWave, "done");
+    assert.equal(pendingRun(launched).cliWave, "done");
 
     const review = reviewName(launched);
 
@@ -623,7 +614,7 @@ test("a reused round number keeps a later report open and admits a whole-target 
     const rerun = await later.launch();
 
     assert.equal(
-      narrowResult(rerun.value).round,
+      reviewResult(rerun).round,
       2,
       "the rerun grant admits round 2 above the cap"
     );
@@ -690,7 +681,7 @@ test("a reused round number keeps a later report open and admits a whole-target 
     const rerun = await equal.launch();
 
     assert.equal(
-      narrowResult(rerun.value).round,
+      reviewResult(rerun).round,
       2,
       "the equal-seq report admits the rerun grant"
     );
@@ -786,7 +777,7 @@ test("a quoted rerun for an all-failed report starts a fresh whole-target round"
 
     const rerun = await t.launch();
 
-    assert.equal(narrowResult(rerun.value).round, 2);
+    assert.equal(reviewResult(rerun).round, 2);
 
     const round2 = t.roundFile(review, 2);
 
@@ -878,7 +869,7 @@ const bindNotes = async (stale: boolean) => {
 
       const rerun = await t.launch();
 
-      assert.equal(narrowResult(rerun.value).round, 2);
+      assert.equal(reviewResult(rerun).round, 2);
     }
   } finally {
     t.close();
@@ -960,28 +951,20 @@ test("an all-failed round keeps an ignored failure report visible", async () => 
     answer(waved, "INVALID REPORT");
 
     // A report that matches no saved attempt is ignored, but the all-failed result still names it.
-    t.f.lines.length = 0;
 
-    await main(
-      [
-        "review",
-        "run",
-        "T1",
-        "--kind",
-        "code",
-        "--level",
-        "low",
-        "--native-failed",
-        "stale[0]#m9=voice gone",
-        "--session",
-        t.f.session,
-        "--host",
-        "claude",
-      ],
-      t.f.deps
-    );
-
-    const output = t.f.output();
+    const { output } = await callTool(t.f, [
+      "review",
+      "run",
+      "T1",
+      "--kind",
+      "code",
+      "--level",
+      "low",
+      "--native-failed",
+      "stale[0]#m9=voice gone",
+      "--host",
+      "claude",
+    ]);
 
     assert.equal(output.reason, "review-failed", JSON.stringify(output));
     assert.match(output.summary, /ignored reports: stale\[0\]#m9/u);

@@ -9,7 +9,6 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { GUARDRAIL_HEADER } from "../../../skills/dispatch/scripts/platforms/sensitive-paths.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { rejectionState } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
@@ -37,7 +36,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { recordOpened } from "../../helpers/ledger-setup.ts";
+import { recordOpened, integrationDir } from "../../helpers/ledger-setup.ts";
 import {
   CLEAN,
   CONTEXT_MAP,
@@ -49,6 +48,7 @@ import {
   treeSnapshot,
 } from "../../helpers/review-fixture.ts";
 import { saveRound } from "../../helpers/review-round.ts";
+import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { patchManifest } from "./helpers/session.ts";
 
 // SECTION: Later-round roster policy
@@ -1469,7 +1469,7 @@ test("inter-round diff, rerun labels and unavailable inputs carry the accepted l
       before = f.launches.length;
       const callResult25 = await f.call();
 
-      assert.equal(callResult25.exit, 0, JSON.stringify(f.output()));
+      assert.equal(callResult25.exit, 0, JSON.stringify(callResult25.output));
       assert.doesNotMatch(readRound(f, 4).scope, /confirmation-only/u);
       assert.deepEqual(readRound(f, 4).interRound, {
         diff: UNCHANGED_TEXT,
@@ -1519,7 +1519,7 @@ test("inter-round diff, rerun labels and unavailable inputs carry the accepted l
       const before = f.launches.length;
       const callResult27 = await f.call();
 
-      assert.equal(callResult27.exit, 0, JSON.stringify(f.output()));
+      assert.equal(callResult27.exit, 0, JSON.stringify(callResult27.output));
       const round = readRound(f, 2);
       assert.match(round.scope, /^Full review/u);
       assert.doesNotMatch(round.scope, /Re-review/u);
@@ -1592,7 +1592,7 @@ test("inter-round diff, rerun labels and unavailable inputs carry the accepted l
       script(f, () => CLEAN);
       const callResult29 = await f.call();
 
-      assert.equal(callResult29.exit, 0, JSON.stringify(f.output()));
+      assert.equal(callResult29.exit, 0, JSON.stringify(callResult29.output));
       const file = path.join(f.directory, "round-2", "inter-round.diff");
       assert.deepEqual(readRound(f, 2).interRound, {
         diff: `\`${file}\` (unified diff of the governed text)`,
@@ -1729,7 +1729,7 @@ const reviewOnce = async (f: RoundFixture, body: string) => {
   script(f, (platform) => (first && platform === "agy" ? body : CLEAN));
   const result = await f.call();
   first = false;
-  assert.equal(result.exit, 0, JSON.stringify(f.output()));
+  assert.equal(result.exit, 0, JSON.stringify(result.output));
 };
 
 const acceptWith = async (f: RoundFixture, id: string, fix: string) => {
@@ -1823,7 +1823,7 @@ test("packet: a plan round 2 prompt lists changed citations, the check and accep
     changeInput(f);
     const before = f.launches.length;
     const result = await f.call();
-    assert.equal(result.exit, 0, JSON.stringify(f.output()));
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
     assert.ok(calls.some((argv) => argv.includes("ls-files")));
 
     const citations = [
@@ -1889,7 +1889,7 @@ test("packet: a plan round 2 neither lists nor counts a cited path the plan decl
     changeInput(f);
     const before = f.launches.length;
     const second = await f.call();
-    assert.equal(second.exit, 0, JSON.stringify(f.output()));
+    assert.equal(second.exit, 0, JSON.stringify(second.output));
 
     const expected = [
       "Citation check: 0 resolved, 1 unresolved, 0 withheld.",
@@ -2203,7 +2203,7 @@ test("packet: a file listing failure omits the packet while the round completes"
     changeInput(f);
     const before = f.launches.length;
     const result = await f.call();
-    assert.equal(result.exit, 0, JSON.stringify(f.output()));
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
 
     assert.deepEqual(readRound(f, 2).interRound, {
       diff: interDiffText(f),
@@ -2233,7 +2233,7 @@ test("packet: a cited untracked env file is withheld by name and never resolved"
     changeInput(f);
     const before = f.launches.length;
     const second = await f.call();
-    assert.equal(second.exit, 0, JSON.stringify(f.output()));
+    assert.equal(second.exit, 0, JSON.stringify(second.output));
 
     const expected = [
       "Citation check: 0 resolved, 0 unresolved, 1 withheld.",
@@ -2311,7 +2311,7 @@ test("packet bounds: each list shows 12 entries then a count and every line and 
     changeInput(f);
     const before = f.launches.length;
     const result = await f.call();
-    assert.equal(result.exit, 0, JSON.stringify(f.output()));
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
     const prompt = defined(promptsOf(f).slice(before)[0]);
     const lines = renderedPacket(prompt);
 
@@ -3287,6 +3287,7 @@ const DEFECTS = [
 const churned = async () => {
   const f = await fixture();
   fs.writeFileSync(f.plan, planOf("Original."));
+  let summary = "";
 
   for (const [index, defect] of DEFECTS.entries()) {
     const round = index + 1;
@@ -3297,6 +3298,7 @@ const churned = async () => {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     const result = await f.call();
     assert.equal(result.exit, 0, JSON.stringify(result.output));
+    ({ summary } = result.output);
 
     if (round < DEFECTS.length) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -3308,7 +3310,7 @@ const churned = async () => {
     }
   }
 
-  return f;
+  return { f, summary };
 };
 
 const rulingsOf = (f: RoundFixture, round: number) =>
@@ -3318,13 +3320,13 @@ const rulingsOf = (f: RoundFixture, round: number) =>
   );
 
 test("step-back: a unit hot for two rounds saves the marker, names it in the summary and adds the outcome skeleton", async () => {
-  const f = await churned();
+  const { f, summary } = await churned();
 
   try {
     assert.deepEqual(readFindings(f, 3).stepBack, { units: ["T1"] });
     assert.equal(readFindings(f, 2).stepBack, undefined);
     assert.equal(readFindings(f, 1).stepBack, undefined);
-    assert.match(f.output().summary, /; step-back due: T1(?:;|$)/u);
+    assert.match(summary, /; step-back due: T1(?:;|$)/u);
 
     assert.deepEqual(
       rulingsOf(f, 3).map((entry) => entry.key),
@@ -3395,7 +3397,7 @@ test("step-back: a round of mostly fix-induced findings is marked from round 2 b
 });
 
 test("step-back: a marked round refuses its accepted rulings until an outcome is recorded", async () => {
-  const f = await churned();
+  const { f } = await churned();
 
   try {
     await assert.rejects(acceptAll(f, ["R3-F001"]), {
@@ -3432,7 +3434,7 @@ const recurredMust = async (
   const second = await f.call();
   assert.equal(second.exit, 0, JSON.stringify(second.output));
 
-  return f;
+  return { f, summary: second.output.summary };
 };
 
 test("step-back: a MUST that recurs after an accepted MUST marks round 2 and gates its accepted rulings", async () => {
@@ -3443,7 +3445,7 @@ test("step-back: a MUST that recurs after an accepted MUST marks round 2 and gat
     ["MUST", "should"],
   ] as const) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-    const f = await recurredMust(first, correction);
+    const { f, summary } = await recurredMust(first, correction);
 
     try {
       assert.deepEqual(
@@ -3451,7 +3453,7 @@ test("step-back: a MUST that recurs after an accepted MUST marks round 2 and gat
         { units: ["T1"] },
         `${first} ${correction}`
       );
-      assert.match(f.output().summary, /; step-back due: T1(?:;|$)/u);
+      assert.match(summary, /; step-back due: T1(?:;|$)/u);
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await assert.rejects(acceptAll(f, ["R2-F001"]), {
         reason: "invalid-record",
@@ -3470,7 +3472,7 @@ test("step-back: a MUST that recurs after an accepted MUST marks round 2 and gat
 test("step-back: no outcome value changes the next round's admission or roster", async () => {
   for (const ruling of ["patch", "rewrite", "re-author", "user"]) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-    const f = await churned();
+    const { f } = await churned();
 
     try {
       const roster = targetSlots(readRound(f, 3));
@@ -3583,32 +3585,27 @@ const deadClaude = (
   );
 };
 
-// One review round: run it and report which providers launched.
-const deadRound = async (f: RoundFixture, pins?: string): Promise<string[]> => {
+// One review round: run it and report which providers launched and the summary.
+const deadRound = async (f: RoundFixture, pins?: string) => {
   f.launches.length = 0;
-  f.lines.length = 0;
 
-  const exit = await main(
-    [
-      "review",
-      "run",
-      f.plan,
-      "--kind",
-      "plan",
-      "--level",
-      "medium",
-      "--session",
-      f.session,
-      "--host",
-      "opencode",
-      ...(pins === undefined ? [] : ["--pins", pins]),
-    ],
-    f.deps
-  );
+  const { output } = await expectCall(f, 0, [
+    "review",
+    "run",
+    f.plan,
+    "--kind",
+    "plan",
+    "--level",
+    "medium",
+    "--host",
+    "opencode",
+    ...(pins === undefined ? [] : ["--pins", pins]),
+  ]);
 
-  assert.equal(exit, 0, JSON.stringify(f.output()));
-
-  return f.launches.map((launch) => launch.platform);
+  return {
+    providers: f.launches.map((launch) => launch.platform),
+    summary: output.summary,
+  };
 };
 
 // Accepting the round's finding and editing the plan makes the next round a full re-review of every target.
@@ -3641,12 +3638,12 @@ test("dead-CLI breaker routes round 3 to the reserve", async () => {
 
     for (step = 1; step <= 3; step += 1) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const providers = await deadRound(f);
+      const { providers, summary } = await deadRound(f);
       claudeLaunches.push(count(providers, "claude"));
       reserveLaunches.push(count(providers, "copilot"));
       // The routed round launches no claude, so only the summary shows why the reserve answers.
       assert.match(
-        f.output().summary,
+        summary,
         step < 3
           ? /; fallback claude\[0\]: \S+ took over from \S+ \(/u
           : /; fallback claude\[0\]: \S+ took over from \S+ \(dead-cli-breaker\)/u
@@ -3672,32 +3669,23 @@ test("a host reserve reports the failed CLI model while it is pending and after 
   deadClaude(f, () => 1, ["claude", "agy", "codex"]);
 
   const call = async () => {
-    f.lines.length = 0;
-
-    const exit = await main(
-      [
-        "review",
-        "run",
-        f.plan,
-        "--kind",
-        "plan",
-        "--level",
-        "medium",
-        "--session",
-        f.session,
-        "--host",
-        "codex",
-      ],
-      f.deps
-    );
-
-    const output = f.output();
+    const { exit, output, value } = await callTool(f, [
+      "review",
+      "run",
+      f.plan,
+      "--kind",
+      "plan",
+      "--level",
+      "medium",
+      "--host",
+      "codex",
+    ]);
 
     return {
       exit,
       output,
-      value: readJson(
-        defined(output.path),
+      value: narrow(
+        value,
         withFields({
           pending: optional(listOf(withFields({ replyPath: text }))),
           fallbacks: listOf(withFields({ slot: text, by: jsonObject })),
@@ -3747,7 +3735,8 @@ test("dead-CLI breaker is bypassed in round 3 by pins naming the target", async 
       await settleRound(f, step);
     }
 
-    assert.equal(count(await deadRound(f, "(claude, agy)"), "claude"), 1);
+    const pinned = await deadRound(f, "(claude, agy)");
+    assert.equal(count(pinned.providers, "claude"), 1);
   } finally {
     f.cleanup();
   }
@@ -3891,8 +3880,7 @@ const deadCoverage = async (
     })
   );
 
-  const checkout = ".state/worktrees/integration";
-  fs.mkdirSync(path.join(f.session, checkout), { recursive: true });
+  fs.mkdirSync(integrationDir(f.session), { recursive: true });
 
   await recordOpened(f, "a".repeat(40));
 

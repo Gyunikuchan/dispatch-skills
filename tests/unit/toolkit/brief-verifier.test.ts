@@ -4,7 +4,6 @@ import path from "node:path";
 import { test } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   claimsName,
@@ -22,9 +21,15 @@ import {
   readJson,
   text,
   withFields,
+  narrow,
 } from "../../helpers/guards.ts";
-import { recordOpened, checkEvidence } from "../../helpers/ledger-setup.ts";
+import {
+  recordOpened,
+  checkEvidence,
+  noOpVerification,
+} from "../../helpers/ledger-setup.ts";
 import { planSource } from "../../helpers/review-fixture.ts";
+import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { copySkill } from "../../helpers/skill-copy.ts";
 import { recordInput } from "./helpers/ledger-row.ts";
@@ -157,25 +162,14 @@ const render = async (f: Fixture, given: VerifierValues) => {
   const valuesFile = path.join(f.session, "values.json");
 
   fs.writeFileSync(valuesFile, JSON.stringify(given));
-  f.lines.length = 0;
 
-  const exit = await main(
-    [
-      "brief",
-      "verifier",
-      valuesFile,
-      "--session",
-      f.session,
-      "--host",
-      "codex",
-    ],
-    f.deps
-  );
+  const {
+    exit,
+    output: out,
+    value,
+  } = await callTool(f, ["brief", "verifier", valuesFile, "--host", "codex"]);
 
-  const out = f.output();
-
-  const reply =
-    exit === 0 ? readJson(defined(out.path), briefReply) : undefined;
+  const reply = exit === 0 ? narrow(value, briefReply) : undefined;
 
   return {
     exit,
@@ -992,14 +986,14 @@ const lintAsWritten = async (prefix: string) => {
 
     put(f, "verification/1/claims.json", VALID_CLAIMS);
     put(f, "verification/1/report.txt", "# Report");
-    f.lines.length = 0;
 
-    const lintExit = await main(
-      ["lint", "run", defined(claims), "--session", defined(session)],
-      f.deps
-    );
-
-    assert.equal(lintExit, 0, f.output().summary);
+    await expectCall(f, 0, [
+      "lint",
+      "run",
+      defined(claims),
+      "--session",
+      defined(session),
+    ]);
   } finally {
     f.cleanup();
   }
@@ -1049,14 +1043,7 @@ const recheckWorld = async (
 
   await recordOpened(f, "a".repeat(40));
 
-  await add(f, "integrate", "orchestrator", {
-    phase: "verification",
-    cycle: 1,
-    outcome: "no-op",
-    head: HEAD,
-    reason: "nothing runnable",
-    open: [],
-  });
+  await add(f, "integrate", "orchestrator", noOpVerification(HEAD));
 
   await add(f, "integrate", "tool", {
     phase: "fix",

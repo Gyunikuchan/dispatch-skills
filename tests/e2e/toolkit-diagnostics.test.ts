@@ -15,31 +15,23 @@ import {
   readManifest,
   recordHost,
 } from "../../skills/dispatch/scripts/lib/session.ts";
-import { STRUCTURED_SUMMARY_MAX_BYTES } from "../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   defined,
   listOf,
   literal,
   narrow,
-  nullable,
-  optional,
   text,
   withFields,
 } from "../helpers/guards.ts";
+import { processReply } from "./helpers/repo-cli.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
-
-const outputGuard = withFields({
-  summary: text,
-  path: optional(nullable(text)),
-  reason: optional(text),
-});
 
 // NOTE: the delivered-session half (report complete, diagnostics render, run measure) is a unit case in diagnostics-delivered-session.test.ts.
 test("diagnostics stay observational across CLI recovery and report render", async () => {
   const f = await toolkitRepo();
 
   try {
-    await f.level("low");
+    await f.approveLow();
 
     const skill = path.join(f.session, "private-skill");
 
@@ -111,22 +103,7 @@ test("diagnostics stay observational across CLI recovery and report render", asy
 
       assert.equal(child.status, expected, child.stderr + child.stdout);
 
-      const lines = child.stdout.trim().split(/\r?\n/u);
-
-      assert.equal(lines.length, 1);
-
-      const output = narrow(parseJson(defined(lines[0])), outputGuard);
-
-      assert.ok(
-        Buffer.byteLength(output.summary) <= STRUCTURED_SUMMARY_MAX_BYTES
-      );
-
-      const value =
-        output.path === undefined || output.path === null || output.path === ""
-          ? null
-          : parseJson(fs.readFileSync(output.path, "utf-8"));
-
-      return { output, value };
+      return processReply(args, child);
     };
 
     const doctor = run(["doctor", "run", "--host", "codex"]);

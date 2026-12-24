@@ -5,7 +5,6 @@ import path from "node:path";
 import { after, describe, test } from "node:test";
 
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { GitResult } from "../../../skills/dispatch/scripts/toolkit/git.ts";
 import {
   defined,
@@ -15,7 +14,9 @@ import {
   readJson,
   text,
   withFields,
+  narrow,
 } from "../../helpers/guards.ts";
+import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { gitModel } from "./helpers/git-model.ts";
 
@@ -78,17 +79,14 @@ const CONTEXT_MAP = contextMap();
 const MARKED = " (uncommitted)";
 
 const lint = async (name: string, source: string) => {
-  scoped.lines.length = 0;
+  const { exit, output, value } = await callTool(scoped, [
+    "lint",
+    "run",
+    scoped.artifact(name, source),
+  ]);
 
-  const exit = await main(
-    ["lint", "run", scoped.artifact(name, source), "--session", scoped.session],
-    scoped.deps
-  );
-
-  const output = scoped.output();
-
-  const result = readJson(
-    defined(output.path),
+  const result = narrow(
+    value,
     withFields({
       kind: text,
       hash: text,
@@ -178,21 +176,13 @@ describe("lint run on a context map", () => {
       1
     );
 
-    scoped.lines.length = 0;
+    const { output } = await expectCall(scoped, 2, [
+      "lint",
+      "run",
+      scoped.artifact("fault.context.md", CONTEXT_MAP),
+    ]);
 
-    const exit = await main(
-      [
-        "lint",
-        "run",
-        scoped.artifact("fault.context.md", CONTEXT_MAP),
-        "--session",
-        scoped.session,
-      ],
-      scoped.deps
-    );
-
-    assert.equal(exit, 2);
-    assert.equal(scoped.output().reason, "fault");
+    assert.equal(output.reason, "fault");
   });
 
   test("lint run needs (uncommitted) on a citation of an untracked, edited or renamed-in path", async () => {
@@ -251,35 +241,27 @@ describe("lint run on a context map", () => {
     const file = scoped.artifact("edit.context.md", CONTEXT_MAP);
     const fields = scoped.artifact("edit.json", JSON.stringify(EDIT_FIELDS));
     calls.length = 0;
-    scoped.lines.length = 0;
 
-    assert.equal(
-      await main(
-        ["lint", "run", file, "--session", scoped.session, "--edit", fields],
-        scoped.deps
-      ),
-      1
-    );
-    assert.equal(scoped.output().reason, "invalid-input");
-    assert.match(
-      scoped.output().summary,
-      /--edit cannot record a context map/u
-    );
+    const { output } = await expectCall(scoped, 1, [
+      "lint",
+      "run",
+      file,
+      "--edit",
+      fields,
+    ]);
 
-    scoped.lines.length = 0;
+    assert.equal(output.reason, "invalid-input");
+    assert.match(output.summary, /--edit cannot record a context map/u);
 
-    assert.equal(
-      await main(
-        ["lint", "run", file, "--session", scoped.session, "--fix"],
-        scoped.deps
-      ),
-      1
-    );
-    assert.equal(scoped.output().reason, "invalid-input");
-    assert.match(
-      scoped.output().summary,
-      /--fix applies to a \.plan\.md artifact/u
-    );
+    const { output: fixed } = await expectCall(scoped, 1, [
+      "lint",
+      "run",
+      file,
+      "--fix",
+    ]);
+
+    assert.equal(fixed.reason, "invalid-input");
+    assert.match(fixed.summary, /--fix applies to a \.plan\.md artifact/u);
     assert.deepEqual(calls, []);
   });
 
@@ -310,20 +292,14 @@ describe("lint run on a context map", () => {
     };
 
     const check = async (name: string, cited: string, tag = "") => {
-      f.lines.length = 0;
-
-      const exit = await main(
-        [
-          "lint",
-          "run",
-          f.artifact(name, contextMap(cited, tag, sha)),
-          "--session",
-          f.session,
-        ],
-        f.deps
-      );
-
-      const { path: out } = f.output();
+      const {
+        exit,
+        output: { path: out },
+      } = await callTool(f, [
+        "lint",
+        "run",
+        f.artifact(name, contextMap(cited, tag, sha)),
+      ]);
 
       const { errors } = readJson(
         defined(out),
@@ -426,20 +402,10 @@ describe("lint run on a context map", () => {
       scoped.root,
       scoped.artifact("unknown.txt", "text"),
     ]) {
-      scoped.lines.length = 0;
-      assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await main(
-          ["lint", "run", artifact, "--session", scoped.session],
-          scoped.deps
-        ),
-        1
-      );
-      assert.match(
-        fs.readFileSync(defined(scoped.output().path), "utf-8"),
-        /artifact/u
-      );
-      assert.equal(scoped.output().reason, "invalid-input");
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { output } = await expectCall(scoped, 1, ["lint", "run", artifact]);
+      assert.match(fs.readFileSync(defined(output.path), "utf-8"), /artifact/u);
+      assert.equal(output.reason, "invalid-input");
     }
   });
 });

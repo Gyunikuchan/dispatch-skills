@@ -17,58 +17,10 @@ import {
   rowsOf,
 } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "../helpers/append-one.ts";
-import {
-  defined,
-  flag,
-  narrow,
-  optional,
-  text,
-  withFields,
-} from "../helpers/guards.ts";
+import { defined, narrow, text, withFields } from "../helpers/guards.ts";
 import { fixture } from "./helpers/e2e.ts";
+import { REPO_CLI, REPO_CLI_ENV, runRepoCli } from "./helpers/repo-cli.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
-
-const CLI_ENTRY = path.resolve("skills/dispatch/scripts/dispatch.ts");
-
-const runCli = (
-  args: string[],
-  options: {
-    cwd: string;
-    stdin: string;
-  }
-) => {
-  const res = spawnSync(process.execPath, [CLI_ENTRY, ...args], {
-    cwd: options.cwd,
-    input: options.stdin,
-    encoding: "utf-8",
-    windowsHide: true,
-  });
-
-  assert.equal(res.error, undefined, res.error?.message);
-
-  const lines = res.stdout.trim().split(/\r?\n/u).filter(Boolean);
-
-  assert.equal(
-    lines.length,
-    1,
-    `Expected 1 JSON stdout line, got:\nstdout: ${res.stdout}\nstderr: ${res.stderr}`
-  );
-
-  const output = narrow(
-    parseJson(defined(lines[0], "cli line")),
-    withFields({
-      ok: flag,
-      summary: text,
-      reason: optional(text),
-      hint: optional(text),
-    })
-  );
-
-  return {
-    exit: res.status ?? -1,
-    output,
-  };
-};
 
 const hasShell = (cmd: string, args: string[]) => {
   const res = spawnSync(cmd, args, { encoding: "utf-8", windowsHide: true });
@@ -97,11 +49,11 @@ describe("CLI payload matrix and shell quoting", () => {
     try {
       const words = "feat: 日本語 café";
 
-      const appended = runCli(
+      const appended = runRepoCli(
         ["ledger", "append", "-", "--session", r.session],
         {
           cwd: r.root,
-          stdin: `\uFEFF${JSON.stringify({
+          input: `\uFEFF${JSON.stringify({
             kind: "note",
             by: "orchestrator",
             key: "piped",
@@ -145,7 +97,7 @@ describe("CLI payload matrix and shell quoting", () => {
           "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
           "$OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
           `$json = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${recordsB64}'))`,
-          `$json | & '${process.execPath.replaceAll("'", "''")}' '${CLI_ENTRY.replaceAll("'", "''")}' ledger append - --session '${r.session.replaceAll("'", "''")}'`,
+          `$json | & '${process.execPath.replaceAll("'", "''")}' '${REPO_CLI.replaceAll("'", "''")}' ledger append - --session '${r.session.replaceAll("'", "''")}'`,
         ].join("; ");
 
         const psAppend = spawnSync(
@@ -153,6 +105,7 @@ describe("CLI payload matrix and shell quoting", () => {
           ["-NoProfile", "-Command", psScript],
           {
             cwd: r.root,
+            env: REPO_CLI_ENV,
             encoding: "utf-8",
             windowsHide: true,
           }
@@ -183,8 +136,7 @@ describe("CLI payload matrix and shell quoting", () => {
       const r = await toolkitRepo();
 
       try {
-        await r.approve();
-        await r.level("low");
+        await r.approveLow();
 
         const initRes = await f.launch([
           "session",
@@ -281,13 +233,14 @@ describe("CLI payload matrix and shell quoting", () => {
           String.raw`$<slashes>$<slashes>\"`
         );
 
-        const psLint = `& '${process.execPath.replaceAll("'", "''")}' '${CLI_ENTRY.replaceAll("'", "''")}' lint run '${psPlanPath.replaceAll("'", "''")}' --% --json "${psEscapedJson}" --session "${r.session}"`;
+        const psLint = `& '${process.execPath.replaceAll("'", "''")}' '${REPO_CLI.replaceAll("'", "''")}' lint run '${psPlanPath.replaceAll("'", "''")}' --% --json "${psEscapedJson}" --session "${r.session}"`;
 
         const lintOut = spawnSync(
           "powershell.exe",
           ["-NoProfile", "-Command", psLint],
           {
             cwd: r.root,
+            env: REPO_CLI_ENV,
             encoding: "utf-8",
             windowsHide: true,
           }
@@ -319,8 +272,7 @@ describe("CLI payload matrix and shell quoting", () => {
       const r = await toolkitRepo();
 
       try {
-        await r.approve();
-        await r.level("low");
+        await r.approveLow();
 
         const planPath = path.join(r.root, "work.plan.md");
 
@@ -344,10 +296,11 @@ describe("CLI payload matrix and shell quoting", () => {
           before: beforeHash,
         });
 
-        const shLintCmd = `${shQuote(process.execPath)} ${shQuote(CLI_ENTRY)} lint run ${shQuote(planPath)} --json ${shQuote(editJson)} --session ${shQuote(r.session)}`;
+        const shLintCmd = `${shQuote(process.execPath)} ${shQuote(REPO_CLI)} lint run ${shQuote(planPath)} --json ${shQuote(editJson)} --session ${shQuote(r.session)}`;
 
         const shLint = spawnSync("sh", ["-c", shLintCmd], {
           cwd: r.root,
+          env: REPO_CLI_ENV,
           encoding: "utf-8",
           windowsHide: true,
         });

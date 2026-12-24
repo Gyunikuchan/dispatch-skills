@@ -1,13 +1,13 @@
-import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { main } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { appendOne } from "../../../helpers/append-one.ts";
 import { cleanSpec, planOf } from "../../../helpers/artifacts.ts";
 import type { PlanTask } from "../../../helpers/artifacts.ts";
 import { recordBound } from "../../../helpers/ledger-setup.ts";
+import { callTool } from "../../../helpers/session-call.ts";
+import type { CallScope } from "../../../helpers/session-call.ts";
 import { sessionFixture } from "../../../helpers/session-world.ts";
 import { minimalConfig } from "../../../helpers/skill-copy.ts";
 import type { LedgerInput } from "./ledger-row.ts";
@@ -69,15 +69,6 @@ export const reportFixture = async (
   return { ...f, skillRoot };
 };
 
-/** Runs one toolkit action on the session through the command line and reads its one reply. */
-export const invoke = async (f: Session, ...args: string[]) => {
-  f.lines.splice(0);
-  const exit = await main([...args, "--session", f.session], f.deps);
-  assert.equal(f.lines.length, 1);
-
-  return { exit, output: f.output() };
-};
-
 /** Records the delivery of the integration commit `head` as one that the caller already holds. */
 export const recordDelivered = async (
   f: Pick<Session, "root" | "session" | "deps">,
@@ -95,3 +86,7 @@ export const recordDelivered = async (
     },
   });
 };
+
+/** `callTool` with the arguments spread. */
+export const invoke = async (f: CallScope, ...args: string[]) =>
+  await callTool(f, args);

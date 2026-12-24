@@ -18,7 +18,6 @@ import { binding } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { FILE_PLAN } from "../helpers/artifacts.ts";
 import {
   defined,
-  flag,
   narrow,
   numeric,
   text,
@@ -27,6 +26,7 @@ import {
 import { saveIntegrationRound } from "../helpers/review-round.ts";
 import { copySkill } from "../helpers/skill-copy.ts";
 import { refused } from "./helpers/delivery-run.ts";
+import { runRepoCli } from "./helpers/repo-cli.ts";
 import {
   prepared,
   base,
@@ -562,10 +562,8 @@ test("lint run --fix-review-lite from a repository subdirectory renders the cano
     const subdirectory = path.join(f.root, "src");
 
     // A relative target resolves against the process directory, so the real CLI runs from a subdirectory.
-    const run = spawnSync(
-      process.execPath,
+    const { exit, output } = runRepoCli(
       [
-        path.resolve("skills/dispatch/scripts/dispatch.ts"),
         "lint",
         "run",
         path.relative(subdirectory, planFile(f)),
@@ -575,17 +573,12 @@ test("lint run --fix-review-lite from a repository subdirectory renders the cano
         "--session",
         g.session,
       ],
-      { cwd: subdirectory, encoding: "utf-8", windowsHide: true }
+      { cwd: subdirectory }
     );
 
-    const envelope = narrow(
-      parseJson(defined(run.stdout, "stdout")),
-      withFields({ ok: flag, summary: text })
-    );
-
-    assert.equal(run.status, 0, run.stdout);
-    assert.equal(envelope.ok, true);
-    assert.doesNotMatch(envelope.summary, /nothing-to-review/u);
+    assert.equal(exit, 0, JSON.stringify(output));
+    assert.equal(output.ok, true);
+    assert.doesNotMatch(output.summary, /nothing-to-review/u);
     assert.ok(briefFiles(g).some((name) => name.startsWith("fix-review-lite")));
   } finally {
     f.cleanup();

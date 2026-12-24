@@ -1,25 +1,26 @@
-import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
 import { readManifest } from "../../../../skills/dispatch/scripts/lib/session.ts";
-import { main } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import {
-  loadPlan,
-  taskSection,
-} from "../../../../skills/dispatch/scripts/toolkit/plan-view.ts";
+import { loadPlan } from "../../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { planOf } from "../../../helpers/artifacts.ts";
-import { defined, jsonObject, readJson } from "../../../helpers/guards.ts";
+import { writeFiles } from "../../../helpers/files.ts";
+import { jsonObject, narrow } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
 import {
+  integrationDir,
+  recordFinished,
+  recordLaunched,
   recordOpened,
   recordPlanChecks,
   recordBound,
   recordLevel,
   recordConfirmed,
+  writerPath,
 } from "../../../helpers/ledger-setup.ts";
+import { expectCall } from "../../../helpers/session-call.ts";
 import { sessionFixture } from "../../../helpers/session-world.ts";
 import { gitModel } from "./git-model.ts";
 import { skipLowApproval } from "./session.ts";
@@ -40,8 +41,6 @@ export const PLAN = planOf([
   },
 ]);
 
-const WORKTREES = ".state/worktrees";
-
 // A session of PLAN whose integration and writer checkouts live in the Git model; each helper appends the records that the toolkit writes between two resumes.
 export const resumeSession = async (
   source = PLAN,
@@ -53,19 +52,16 @@ export const resumeSession = async (
   f.deps.run = git.run;
   // The session runs at `low`, where plan approval is skipped only by config.
   skipLowApproval(f);
-  fs.mkdirSync(path.join(f.root, "src"), { recursive: true });
-  fs.writeFileSync(path.join(f.root, "src/file.ts"), "initial\n");
-  fs.writeFileSync(path.join(f.root, "src/other.ts"), "initial other\n");
-  f.artifact("work.spec.md", "mission");
-  f.artifact("work.plan.md", source);
-
-  for (const [file, body] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(f.root, file)), { recursive: true });
-    fs.writeFileSync(path.join(f.root, file), body);
-  }
+  writeFiles(f.root, {
+    "src/file.ts": "initial\n",
+    "src/other.ts": "initial other\n",
+    "work.spec.md": "mission",
+    "work.plan.md": source,
+    ...files,
+  });
 
   const base = git.commit(f.root);
-  const integration = path.join(f.session, WORKTREES, "integration");
+  const integration = integrationDir(f.session);
 
   const add = async (
     kind: string,
@@ -112,32 +108,22 @@ export const resumeSession = async (
     },
     // Launch `task`; `checkedOut: false` leaves the recorded worktree absent.
     launch: async (task: string, launch = 1, checkedOut = true) => {
-      const relative = `${WORKTREES}/${task}-${launch}`;
-      const dir = path.join(f.session, relative);
+      const dir = path.join(f.session, writerPath(task, launch));
 
       if (checkedOut) {
         git.worktree(dir, base);
       }
 
-      await add("writer", {
-        phase: "launched",
-        task,
-        path: relative,
-        base: {
-          commit: base,
-          taskSection: taskSection(plan(), task),
-          seq: rows().records.length,
-        },
-      });
+      await recordLaunched(f, task, base, launch);
 
       return dir;
     },
     finish: async (task: string, launch = 1) => {
-      const dir = path.join(f.session, `${WORKTREES}/${task}-${launch}`);
+      const dir = path.join(f.session, writerPath(task, launch));
       fs.writeFileSync(path.join(dir, "src/file.ts"), `${task} candidate\n`);
       const candidate = git.commit(dir, `${task} candidate`);
 
-      await add("writer", { phase: "finished", task, launch, candidate });
+      await recordFinished(f, task, candidate, launch);
 
       return candidate;
     },
@@ -158,16 +144,9 @@ export const resumeSession = async (
       });
     },
     resume: async () => {
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          ["status", "show", "--resume", "--session", f.session],
-          f.deps
-        ),
-        0
-      );
+      const { value } = await expectCall(f, 0, ["status", "show", "--resume"]);
 
-      return readJson(defined(f.output().path), jsonObject);
+      return narrow(value, jsonObject);
     },
   };
 

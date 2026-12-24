@@ -783,6 +783,8 @@ test("accepted MUST fixes extend the round cap until a round has none", async ()
         fix: ruling === "accepted" ? "proposed" : "",
       });
       fs.appendFileSync(f.plan, `\n## Fix ${step}\nChanged.\n`);
+
+      return callResult26.output.summary;
     };
 
     await round("accepted");
@@ -803,8 +805,7 @@ test("accepted MUST fixes extend the round cap until a round has none", async ()
       rationale: "Fixed after all",
     });
     severity = "SHOULD";
-    await round("accepted");
-    assert.match(f.output().summary, /round 3\/2/u);
+    assert.match(await round("accepted"), /round 3\/2/u);
     const callResult28 = await f.call();
 
     assert.equal(callResult28.output.reason, "round-cap");

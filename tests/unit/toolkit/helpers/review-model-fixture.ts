@@ -2,18 +2,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { readManifest } from "../../../../skills/dispatch/scripts/lib/session.ts";
-import { main } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import {
-  loadPlan,
-  taskSection,
-} from "../../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { appendOne } from "../../../helpers/append-one.ts";
+import { writeFiles } from "../../../helpers/files.ts";
 import {
   defined,
   flag,
-  jsonValue,
   listOf,
   narrow,
   numeric,
@@ -22,8 +15,21 @@ import {
   text,
   withFields,
 } from "../../../helpers/guards.ts";
-import { recordOpened } from "../../../helpers/ledger-setup.ts";
+import {
+  integrationDir,
+  recordFinished,
+  recordLaunched,
+  recordOpened,
+  writerPath,
+} from "../../../helpers/ledger-setup.ts";
 import { CLEAN, fixture } from "../../../helpers/review-fixture.ts";
+import { callTool } from "../../../helpers/session-call.ts";
+import {
+  isRepositoryChange,
+  isRoundFile,
+  pendingRun,
+  reviewResult,
+} from "../../../helpers/session-results.ts";
 import { gitModel } from "./git-model.ts";
 
 export { CLEAN } from "../../../helpers/review-fixture.ts";
@@ -46,30 +52,12 @@ export const MUST_FINDING = {
   ],
 };
 
-const RepoChange = withFields({ cwd: text, paths: listOf(text) });
-
-export const PendingRun = withFields({
-  cliWave: optional(text),
-  review: optional(text),
-  pending: listOf(withFields({ slot: text, replyPath: text })),
-});
-
-export const ReviewResult = withFields({
-  path: optional(text),
-  review: optional(text),
-  round: optional(numeric),
-  repositoryChanges: optional(listOf(RepoChange)),
-  repositoryCheck: optional(
-    withFields({ state: text, reason: optional(text) })
-  ),
-});
-
 const OpenChange = withFields({
   review: text,
   round: numeric,
   reportSeq: optional(numeric),
   rerunPending: optional(flag),
-  repositoryChanges: optional(listOf(RepoChange)),
+  repositoryChanges: optional(listOf(isRepositoryChange)),
   repositoryCheck: optional(withFields({ state: text })),
 });
 
@@ -77,22 +65,13 @@ const StatusShow = withFields({
   openRepositoryChanges: optional(listOf(OpenChange)),
 });
 
-export const RoundFile = withFields({
-  scope: text,
-  roster: listOf(withFields({ slot: text, reserve: optional(flag) })),
-  target: withFields({ base: text, head: text }),
-  coverage: optional(text),
-  coverageUse: optional(text),
-  mode: text,
-});
-
-export const FindingsFile = withFields({
+const FindingsFile = withFields({
   failed: listOf(withFields({ slot: text })),
 });
 
 const CheckoutReport = withFields({
   asOfSeq: optional(numeric),
-  repositoryChanges: optional(listOf(RepoChange)),
+  repositoryChanges: optional(listOf(isRepositoryChange)),
 });
 
 const Attempt = withFields({ slot: text, seq: numeric, wholeTarget: flag });
@@ -140,15 +119,6 @@ export const answerWith = (f: ReviewFixture, reply: string) => {
   };
 };
 
-const writeFiles = (dir: string, files: Readonly<Record<string, string>>) => {
-  for (const [name, content] of Object.entries(files)) {
-    const file = path.join(dir, name);
-
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, content);
-  }
-};
-
 /**
  * A repository whose base commit holds the plan's file; the session directory is
  * ignored, as in a host repository. A throw for an unmodelled Git command is kept in
@@ -179,48 +149,70 @@ export const modelRepository = (
   return { git, base: git.commit(f.root), unmodelled };
 };
 
-const TASK_PATH = ".state/worktrees/T1-1";
+type Model = ReturnType<typeof modelRepository>["git"];
 
-/** T1 holds one candidate commit in its own worktree, as `worktree create` and the submit step of `worktree land` leave it. */
-const submittedTask = async (f: ReviewFixture) => {
-  const { git, base, unmodelled } = modelRepository(f);
-  const worktree = path.join(f.session, TASK_PATH);
+/** One writer launch of `task` whose worktree holds `files` over `base`, as `worktree create` and the submit step leave it. */
+export const launchTask = async (
+  f: ReviewFixture,
+  git: Model,
+  task: string,
+  launch: number,
+  base: string,
+  files: Readonly<Record<string, string>>
+) => {
+  const worktree = path.join(f.session, writerPath(task, launch));
 
   git.worktree(worktree, base);
-  fs.writeFileSync(path.join(worktree, "src/work.ts"), "candidate\n");
+  writeFiles(worktree, files);
 
   const candidate = git.commit(worktree);
 
-  const section = taskSection(
-    loadPlan(foldLedger(f.session), readManifest(f.session)),
-    "T1"
-  );
+  await recordLaunched(f, task, base, launch);
+  await recordFinished(f, task, candidate, launch);
 
-  await f.add("writer", {
-    phase: "launched",
-    task: "T1",
-    path: TASK_PATH,
-    base: { commit: base, taskSection: section, seq: 1 },
-  });
-  await f.add("writer", {
-    phase: "finished",
-    task: "T1",
-    launch: 1,
-    candidate,
-  });
+  return { worktree, candidate };
+};
 
-  return { git, unmodelled, worktree };
+/** The open integration checkout over `base`; `land` commits a task's files into it, as the land step leaves it. */
+export const openIntegration = async (
+  f: ReviewFixture,
+  git: Model,
+  base: string
+) => {
+  const checkout = integrationDir(f.session);
+
+  git.worktree(checkout, base);
+  await recordOpened(f, base);
+
+  let head = base;
+
+  return {
+    checkout,
+    head: () => head,
+    commit: () => {
+      head = git.commit(checkout);
+
+      return head;
+    },
+    land: async (task: string, files: Readonly<Record<string, string>>) => {
+      writeFiles(checkout, files);
+      head = git.commit(checkout);
+      await f.add("integrate", { phase: "done", task, commit: head });
+
+      return head;
+    },
+  };
 };
 
 /** Writes `reply` to every pending native slot of a call result. */
 export const answer = (waved: { value: unknown }, reply = CLEAN) => {
-  for (const slot of narrow(waved.value, PendingRun).pending) {
+  for (const slot of pendingRun(waved).pending) {
     fs.writeFileSync(slot.replyPath, reply);
   }
 };
 
 export const reviewName = (result: { value: unknown }) =>
-  defined(narrow(result.value, ReviewResult).review, "review");
+  defined(reviewResult(result).review, "review");
 
 const reviewsDirectory = (f: ReviewFixture) =>
   path.join(f.session, ".state/reviews");
@@ -263,7 +255,11 @@ export const nativeTask = async (rounds: number, nativeOnly = false) => {
     answerWith(f, CLEAN);
   }
 
-  const { git, unmodelled, worktree } = await submittedTask(f);
+  const { git, base, unmodelled } = modelRepository(f);
+
+  const { worktree } = await launchTask(f, git, "T1", 1, base, {
+    "src/work.ts": "candidate\n",
+  });
 
   const run = async () => await f.call("code", "T1", "low");
 
@@ -296,7 +292,7 @@ export const nativeTask = async (rounds: number, nativeOnly = false) => {
 
     assert.equal(done.exit, 0, JSON.stringify(done.output));
 
-    return { ...done, result: narrow(done.value, ReviewResult) };
+    return { ...done, result: reviewResult(done) };
   };
 
   /** Writes `source` over T1's file in the repository root, as an edit made while the native voices work. */
@@ -323,17 +319,16 @@ export const nativeTask = async (rounds: number, nativeOnly = false) => {
     );
 
   const roundFile = (review: string, round: number) =>
-    readJson(path.join(roundDirectory(review, round), "round.json"), RoundFile);
+    readJson(
+      path.join(roundDirectory(review, round), "round.json"),
+      isRoundFile
+    );
 
   /** The open reports `status show` lists. */
   const open = async () => {
-    f.lines.length = 0;
-    await main(["status", "show", "--session", f.session], f.deps);
+    const { value } = await callTool(f, ["status", "show"]);
 
-    return (
-      narrow(readJson(defined(f.output().path), jsonValue), StatusShow)
-        .openRepositoryChanges ?? []
-    );
+    return narrow(value, StatusShow).openRepositoryChanges ?? [];
   };
 
   const entry = async (review: string, round = 1) => {
@@ -415,16 +410,9 @@ export const coverageReview = async (rounds: number) => {
   );
 
   const { git, base, unmodelled } = modelRepository(f);
-  const relative = ".state/worktrees/integration";
-  const checkout = path.join(f.session, relative);
+  const integration = await openIntegration(f, git, base);
 
-  git.worktree(checkout, base);
-  fs.writeFileSync(path.join(checkout, "src/work.ts"), "first\n");
-
-  const head = git.commit(checkout);
-
-  await recordOpened(f, base);
-  await f.add("integrate", { phase: "done", task: "T1", commit: head });
+  await integration.land("T1", { "src/work.ts": "first\n" });
 
   const failing = new Set<string>();
   const replies = new Map<string, object>();
@@ -458,7 +446,7 @@ export const coverageReview = async (rounds: number) => {
     path.join(f.session, ".state/reviews/code-integration", `round-${n}`);
 
   const roundFile = (n: number) =>
-    readJson(path.join(dir(n), "round.json"), RoundFile);
+    readJson(path.join(dir(n), "round.json"), isRoundFile);
 
   return {
     f,
@@ -503,73 +491,6 @@ export const coverageReview = async (rounds: number) => {
       } finally {
         f.cleanup();
       }
-    },
-  };
-};
-
-type Model = ReturnType<typeof modelRepository>["git"];
-
-/** One writer launch of `task` whose worktree holds `files` over `base`, as `worktree create` and the submit step leave it; returns the candidate commit. */
-export const launchTask = async (
-  f: ReviewFixture,
-  git: Model,
-  task: string,
-  launch: number,
-  base: string,
-  files: Readonly<Record<string, string>>
-) => {
-  const relative = `.state/worktrees/${task}-${launch}`;
-  const worktree = path.join(f.session, relative);
-
-  git.worktree(worktree, base);
-  writeFiles(worktree, files);
-
-  const candidate = git.commit(worktree);
-
-  const section = taskSection(
-    loadPlan(foldLedger(f.session), readManifest(f.session)),
-    task
-  );
-
-  await f.add("writer", {
-    phase: "launched",
-    task,
-    path: relative,
-    base: { commit: base, taskSection: section, seq: launch },
-  });
-  await f.add("writer", { phase: "finished", task, launch, candidate });
-
-  return candidate;
-};
-
-/** The open integration checkout over `base`; `land` commits a task's files into it, as the land step leaves it. */
-export const openIntegration = async (
-  f: ReviewFixture,
-  git: Model,
-  base: string
-) => {
-  const relative = ".state/worktrees/integration";
-  const checkout = path.join(f.session, relative);
-
-  git.worktree(checkout, base);
-  await recordOpened(f, base);
-
-  let head = base;
-
-  return {
-    checkout,
-    head: () => head,
-    commit: () => {
-      head = git.commit(checkout);
-
-      return head;
-    },
-    land: async (task: string, files: Readonly<Record<string, string>>) => {
-      writeFiles(checkout, files);
-      head = git.commit(checkout);
-      await f.add("integrate", { phase: "done", task, commit: head });
-
-      return head;
     },
   };
 };

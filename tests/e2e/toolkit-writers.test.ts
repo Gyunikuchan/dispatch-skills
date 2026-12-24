@@ -9,6 +9,7 @@ import { rowsOf } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import { FILE_PLAN } from "../helpers/artifacts.ts";
 import { defined, narrow, text, withFields } from "../helpers/guards.ts";
+import { crashAt } from "../helpers/session-call.ts";
 import { taskStep } from "../helpers/task-step.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
@@ -34,12 +35,6 @@ const launchPath = (r: Awaited<ReturnType<typeof toolkitRepo>>) =>
       "launched writer"
     ).data.path
   );
-
-const crash = (point: string) => (at: string) => {
-  if (at === point) {
-    throw new Error("crash");
-  }
-};
 
 describe("toolkit writer worktrees", () => {
   it("submits modifications additions deletions and untracked files within ownership", async (t) => {
@@ -81,12 +76,12 @@ describe("toolkit writer worktrees", () => {
     fs.unlinkSync(path.join(cwd, "src/delete.ts"));
     fs.writeFileSync(path.join(cwd, "src/untracked.ts"), "new");
 
-    const interrupted = await submitStep(r, crash("submit:after-commit"));
+    const interrupted = await submitStep(r, crashAt("submit:after-commit"));
 
     assert.equal(interrupted.exit, 2, JSON.stringify(interrupted));
     assert.equal(
       narrow(interrupted.value, isMessage).message,
-      "crash",
+      "simulated crash",
       JSON.stringify(interrupted)
     );
 

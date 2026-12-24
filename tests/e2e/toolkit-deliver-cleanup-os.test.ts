@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
@@ -11,19 +11,10 @@ import {
   abandonedRef,
   candidateRef,
 } from "../../skills/dispatch/scripts/toolkit/refs.ts";
-import {
-  defined,
-  narrow,
-  parseJson,
-  text,
-  withFields,
-} from "../helpers/guards.ts";
-import {
-  cleanupGuard,
-  createdGuard,
-  prepared,
-  registered,
-} from "./helpers/deliver-fixture.ts";
+import { defined, narrow, parseJson } from "../helpers/guards.ts";
+import { createdPath, isCleanup, keptRow } from "../helpers/session-results.ts";
+import { prepared, registered } from "./helpers/deliver-fixture.ts";
+import { runRepoCli } from "./helpers/repo-cli.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const holdCwd = async (cwd: string) => {
@@ -70,12 +61,6 @@ const isRefusedAsShared = (work: () => void) => {
   }
 };
 
-const keptRow = (value: unknown, relative: string) =>
-  defined(
-    narrow(value, cleanupGuard).kept.find((row) => row.path === relative),
-    `kept row of ${relative}`
-  );
-
 describe("toolkit delivery cleanup against OS semantics", () => {
   // The unit cleanup tests simulate this refusal with an EBUSY from `rmSync`.
   it(
@@ -117,10 +102,10 @@ describe("toolkit delivery cleanup against OS semantics", () => {
       let holder: Awaited<ReturnType<typeof holdCwd>> | undefined;
 
       try {
-        await r.level();
+        await r.approveLow();
 
         const made = await r.run(["worktree", "create", "T1"]);
-        const relative = narrow(made.value, createdGuard).path;
+        const relative = createdPath(made);
         const writer = path.join(r.session, relative);
         const file = path.join(writer, "src/file.ts");
 
@@ -150,7 +135,10 @@ describe("toolkit delivery cleanup against OS semantics", () => {
 
         assert.equal(locked.exit, 2, JSON.stringify(locked));
         assert.equal(locked.output.reason, "cleanup-incomplete");
-        assert.equal(keptRow(locked.value, relative).reason, "removal-failed");
+        assert.equal(
+          keptRow(narrow(locked.value, isCleanup), relative).reason,
+          "removal-failed"
+        );
         assert.ok(fs.existsSync(path.join(writer, ".git")));
         assert.equal(fs.readFileSync(file, "utf-8"), "preserved\n");
         assert.ok(registered(r, writer));
@@ -163,7 +151,7 @@ describe("toolkit delivery cleanup against OS semantics", () => {
 
         assert.equal(changed.exit, 0, JSON.stringify(changed));
 
-        const kept = keptRow(changed.value, relative);
+        const kept = keptRow(narrow(changed.value, isCleanup), relative);
 
         assert.equal(kept.reason, "unpreserved");
         assert.deepEqual(kept.paths, ["src/file.ts"]);
@@ -212,7 +200,7 @@ describe("toolkit delivery cleanup against OS semantics", () => {
         assert.equal(result.exit, 2, JSON.stringify(result));
         assert.equal(result.output.reason, "cleanup-incomplete");
 
-        const blocked = keptRow(result.value, relative);
+        const blocked = keptRow(narrow(result.value, isCleanup), relative);
 
         assert.equal(blocked.reason, "recovery-failed");
         assert.equal(blocked.code, code);
@@ -253,9 +241,7 @@ describe("toolkit delivery cleanup against OS semantics", () => {
         const cleaned = await r.run(["worktree", "cleanup"]);
 
         assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
-        assert.deepEqual(narrow(cleaned.value, cleanupGuard).removed, [
-          relative,
-        ]);
+        assert.deepEqual(narrow(cleaned.value, isCleanup).removed, [relative]);
         assert.ok(!fs.existsSync(writer));
         assert.equal(
           fs.readFileSync(path.join(target, "keep"), "utf-8"),
@@ -282,35 +268,17 @@ describe("toolkit delivery cleanup against OS semantics", () => {
     const { r, writer } = await prepared();
 
     try {
-      const spawned = spawnSync(
-        process.execPath,
-        [
-          path.resolve("skills/dispatch/scripts/dispatch.ts"),
-          "worktree",
-          "cleanup",
-          "--session",
-          r.session,
-        ],
-        { cwd: path.join(writer, "src"), encoding: "utf-8", windowsHide: true }
+      const { exit, output } = runRepoCli(
+        ["worktree", "cleanup", "--session", r.session],
+        { cwd: path.join(writer, "src") }
       );
 
-      const envelope = parseJson(
-        spawned.stdout.trim(),
-        withFields({ summary: text, reason: text })
-      );
-
-      const value = parseJson(envelope.summary, cleanupGuard);
+      const value = parseJson(output.summary, isCleanup);
       const relative = path.relative(r.session, writer).replaceAll("\\", "/");
 
-      assert.equal(spawned.status, 2, spawned.stderr);
-      assert.equal(envelope.reason, "cleanup-incomplete");
-      assert.equal(
-        defined(
-          value.kept.find((row) => row.path === relative),
-          "kept row"
-        ).reason,
-        "caller-cwd"
-      );
+      assert.equal(exit, 2, JSON.stringify(output));
+      assert.equal(output.reason, "cleanup-incomplete");
+      assert.equal(keptRow(value, relative).reason, "caller-cwd");
       assert.ok(fs.existsSync(path.join(writer, "src/file.ts")));
       assert.ok(registered(r, writer));
     } finally {

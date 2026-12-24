@@ -9,7 +9,6 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { actionContract } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import {
   formatFixCommit,
@@ -43,15 +42,16 @@ import {
   openedIntegration,
   recordOpened,
   recordBound,
+  integrationDir,
 } from "../../helpers/ledger-setup.ts";
-import type { StubDeps } from "../../helpers/main-with.ts";
-import { mainWith } from "../../helpers/main-with.ts";
 import {
   CONTEXT_MAP,
   planSource,
   MISSION_SPEC,
 } from "../../helpers/review-fixture.ts";
 import { saveRound } from "../../helpers/review-round.ts";
+import { callBare, callTool, expectCall } from "../../helpers/session-call.ts";
+import type { CallPorts, CallScope } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { listCaptures, patchManifest } from "./helpers/session.ts";
@@ -71,7 +71,7 @@ describe("toolkit CLI contract", () => {
       const head = "a".repeat(40);
       const reason = "repair bounded SHOULD";
 
-      const directory = path.join(f.session, ".state/worktrees/integration");
+      const directory = integrationDir(f.session);
       fs.mkdirSync(directory, { recursive: true });
       f.artifact("mission.spec.md", "# Mission\n");
       f.artifact("work.plan.md", "# Work\n");
@@ -121,16 +121,16 @@ describe("toolkit CLI contract", () => {
         `${digestLine}\n${digestLine}\n${data}`,
       ]) {
         message = prefix + damaged;
-        f.lines.length = 0;
-        assert.equal(
-          // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-          await main(
-            ["worktree", "commit", "--reason", reason, "--session", f.session],
-            f.deps
-          ),
-          1
-        );
-        assert.equal(f.output().reason, "invalid-review-fix");
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const { output } = await expectCall(f, 1, [
+          "worktree",
+          "commit",
+          "--reason",
+          reason,
+        ]);
+
+        assert.equal(output.reason, "invalid-review-fix");
         assert.equal(
           rowsOf(foldLedger(f.session), "integrate", "fix").length,
           0
@@ -138,23 +138,17 @@ describe("toolkit CLI contract", () => {
       }
 
       message = `${prefix}${digestLine}\n${data}`;
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          ["worktree", "commit", "--reason", reason, "--session", f.session],
-          f.deps
-        ),
-        0
-      );
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          ["worktree", "commit", "--reason", reason, "--session", f.session],
-          f.deps
-        ),
-        4
-      );
-      assert.equal(f.output().reason, "no-changes");
+
+      await expectCall(f, 0, ["worktree", "commit", "--reason", reason]);
+
+      const { output: repeated } = await expectCall(f, 4, [
+        "worktree",
+        "commit",
+        "--reason",
+        reason,
+      ]);
+
+      assert.equal(repeated.reason, "no-changes");
     } finally {
       f.cleanup();
     }
@@ -192,17 +186,12 @@ describe("toolkit CLI contract", () => {
           "worktree land",
         ],
       ] as const) {
-        f.lines.length = 0;
-
         const argv = value === undefined ? [option] : [option, value];
 
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
-        const exit = await main(
-          [...action, ...argv, "--session", f.session],
-          f.deps
-        );
+        const { exit, output } = await callTool(f, [...action, ...argv]);
+        const { reason, summary } = output;
 
-        const { reason, summary } = f.output();
         const label = [...action, option].join(" ");
 
         assert.equal(exit, 1, label);
@@ -226,50 +215,35 @@ describe("toolkit CLI contract", () => {
     try {
       const missing = path.join(f.root, "missing-review-fix.json");
 
-      assert.equal(
-        await main(
-          [
-            "worktree",
-            "commit",
-            "--reason",
-            "fix",
-            "--review-fix",
-            missing,
-            "--session",
-            f.session,
-          ],
-          f.deps
-        ),
-        1
-      );
-      assert.equal(f.output().reason, "invalid-input");
-      assert.match(f.output().summary, /Cannot read review-fix file/u);
-      assert.match(f.output().summary, /--review-fix-json/u);
+      const { output } = await expectCall(f, 1, [
+        "worktree",
+        "commit",
+        "--reason",
+        "fix",
+        "--review-fix",
+        missing,
+      ]);
+
+      assert.equal(output.reason, "invalid-input");
+      assert.match(output.summary, /Cannot read review-fix file/u);
+      assert.match(output.summary, /--review-fix-json/u);
 
       const malformed = f.artifact("malformed-review-fix.json", "{");
 
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          [
-            "worktree",
-            "commit",
-            "--reason",
-            "fix",
-            "--review-fix",
-            malformed,
-            "--session",
-            f.session,
-          ],
-          f.deps
-        ),
-        1
-      );
+      const { output: malformedReply } = await expectCall(f, 1, [
+        "worktree",
+        "commit",
+        "--reason",
+        "fix",
+        "--review-fix",
+        malformed,
+      ]);
+
       assert.match(
-        f.output().summary,
+        malformedReply.summary,
         /review-fix from .+ is not valid JSON: .+/u
       );
-      assert.doesNotMatch(f.output().summary, /--review-fix-json/u);
+      assert.doesNotMatch(malformedReply.summary, /--review-fix-json/u);
     } finally {
       f.cleanup();
     }
@@ -280,7 +254,7 @@ describe("toolkit CLI contract", () => {
 
     try {
       const reason = "repair bounded SHOULD";
-      fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
+      fs.mkdirSync(integrationDir(f.session), {
         recursive: true,
       });
       f.artifact("mission.spec.md", "# Mission\n");
@@ -337,22 +311,14 @@ describe("toolkit CLI contract", () => {
         throw new Error(`Unexpected Git call: ${JSON.stringify(argv)}`);
       };
 
-      assert.equal(
-        await main(
-          [
-            "worktree",
-            "commit",
-            "--reason",
-            reason,
-            "--review-fix",
-            file,
-            "--session",
-            f.session,
-          ],
-          f.deps
-        ),
-        0
-      );
+      await expectCall(f, 0, [
+        "worktree",
+        "commit",
+        "--reason",
+        reason,
+        "--review-fix",
+        file,
+      ]);
       const lines = message.split("\n");
       assert.deepEqual(
         lines.filter((line) => line.length > 100),
@@ -381,22 +347,23 @@ describe("toolkit CLI contract", () => {
         ["lint", "run"],
         ["lint", "run", "--session", f.root],
       ]) {
-        f.lines.length = 0;
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        assert.equal(await main(args, f.deps), 1);
-        assert.equal(f.output().path, null);
-        assert.ok(defined(f.lines[0]).endsWith("\n"));
+        const { exit, output } = await callBare(f.deps, args);
+        assert.equal(exit, 1);
+        assert.equal(output.path, null);
       }
 
       writeDb(f.session, (tx) => {
         writeManifestBody(tx, {});
       });
-      f.lines.length = 0;
-      assert.equal(
-        await main(["lint", "run", "spec.md", "--session", f.session], f.deps),
-        1
-      );
-      assert.equal(f.output().path, null);
+
+      const { output: specReply } = await expectCall(f, 1, [
+        "lint",
+        "run",
+        "spec.md",
+      ]);
+
+      assert.equal(specReply.path, null);
     } finally {
       f.cleanup();
     }
@@ -434,12 +401,12 @@ describe("toolkit CLI contract", () => {
       ];
 
       for (const [args, detail] of cases) {
-        f.lines.length = 0;
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        assert.equal(await main(args, f.deps), 1);
+        const { exit, output } = await callBare(f.deps, args);
+        assert.equal(exit, 1);
 
         const { summary, reason } = narrow(
-          f.output(),
+          output,
           withFields({ summary: text, reason: text })
         );
 
@@ -461,10 +428,10 @@ describe("toolkit CLI contract", () => {
         ["lint", "unknown"],
         ["brief", "test-cleanup"],
       ]) {
-        f.lines.length = 0;
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        assert.equal(await main(args, f.deps), 1);
-        assert.doesNotMatch(f.output().summary, /Usage:/u);
+        const { exit, output } = await callBare(f.deps, args);
+        assert.equal(exit, 1);
+        assert.doesNotMatch(output.summary, /Usage:/u);
       }
     } finally {
       f.cleanup();
@@ -480,18 +447,18 @@ describe("toolkit CLI contract", () => {
         ["lock-held", 3],
         ["lint-errors", 4],
       ] as const) {
-        f.lines.length = 0;
-        assert.equal(
-          // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-          await mainWith(["lint", "run", "spec.md", "--session", f.session], {
-            ...f.deps,
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const { output: out } = await expectCall(
+          f,
+          exit,
+          ["lint", "run", "spec.md"],
+          {
             handler: () => {
               throw new ToolError(reason, "input field rejected");
             },
-          }),
-          exit
+          }
         );
-        const out = f.output();
+
         assert.equal(out.reason, reason);
         assert.ok(
           out.path?.startsWith(path.join(f.session, ".state", "results")) ===
@@ -504,11 +471,12 @@ describe("toolkit CLI contract", () => {
       }
 
       for (const fail of [false, true]) {
-        f.lines.length = 0;
-        assert.equal(
-          // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-          await mainWith(["lint", "run", "spec.md", "--session", f.session], {
-            ...f.deps,
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const { output } = await expectCall(
+          f,
+          fail ? 2 : 0,
+          ["lint", "run", "spec.md"],
+          {
             // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
             handler: async () => {
               if (fail) {
@@ -522,11 +490,11 @@ describe("toolkit CLI contract", () => {
                 exit: 0,
               };
             },
-          }),
-          fail ? 2 : 0
+          }
         );
-        assert.ok(fs.existsSync(defined(f.output().path)));
-        assert.equal(f.output().ok, !fail);
+
+        assert.ok(fs.existsSync(defined(output.path)));
+        assert.equal(output.ok, !fail);
       }
     } finally {
       f.cleanup();
@@ -536,24 +504,21 @@ describe("toolkit CLI contract", () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      assert.equal(
-        await mainWith(["lint", "run", "spec.md", "--session", f.session], {
-          ...f.deps,
-          // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-          handler: async () => ({
-            ok: true,
-            summary: "done",
-            value: {},
-            exit: 0,
-          }),
-          writeResult: () => {
-            throw new Error("disk full");
-          },
+      const { output } = await expectCall(f, 2, ["lint", "run", "spec.md"], {
+        // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
+        handler: async () => ({
+          ok: true,
+          summary: "done",
+          value: {},
+          exit: 0,
         }),
-        2
-      );
-      assert.equal(f.output().reason, "fault");
-      assert.equal(f.output().path, null);
+        writeResult: () => {
+          throw new Error("disk full");
+        },
+      });
+
+      assert.equal(output.reason, "fault");
+      assert.equal(output.path, null);
     } finally {
       f.cleanup();
     }
@@ -599,10 +564,9 @@ describe("toolkit CLI contract", () => {
           "a#1=",
         ],
       ]) {
-        f.lines.length = 0;
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        assert.equal(await main(args, f.deps), 1);
-        assert.equal(f.output().reason, "invalid-input");
+        const { output } = await expectCall(f, 1, args);
+        assert.equal(output.reason, "invalid-input");
       }
     } finally {
       f.cleanup();
@@ -612,38 +576,23 @@ describe("toolkit CLI contract", () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      assert.equal(
-        await main(
-          [
-            "ledger",
-            "append",
-            "--session",
-            f.session,
-            "--json",
-            `\uFEFF${JSON.stringify(inlineNote("inline-note"))}`,
-          ],
-          f.deps
-        ),
-        0
-      );
-      assert.match(f.output().summary, /^seq \d+ appended$/u);
+      const { output } = await expectCall(f, 0, [
+        "ledger",
+        "append",
+        "--json",
+        `\uFEFF${JSON.stringify(inlineNote("inline-note"))}`,
+      ]);
 
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          [
-            "ledger",
-            "append",
-            "--session",
-            f.session,
-            "--json",
-            JSON.stringify([inlineNote("batch-a"), inlineNote("batch-b")]),
-          ],
-          f.deps
-        ),
-        0
-      );
-      assert.match(f.output().summary, /^2 records \(last seq \d+\)$/u);
+      assert.match(output.summary, /^seq \d+ appended$/u);
+
+      const { output: batch } = await expectCall(f, 0, [
+        "ledger",
+        "append",
+        "--json",
+        JSON.stringify([inlineNote("batch-a"), inlineNote("batch-b")]),
+      ]);
+
+      assert.match(batch.summary, /^2 records \(last seq \d+\)$/u);
       assert.deepEqual(
         foldLedger(f.session).records.map((row) => row.key),
         ["inline-note", "batch-a", "batch-b"]
@@ -684,18 +633,18 @@ describe("toolkit CLI contract", () => {
           /from --json is not valid JSON: .+/u,
         ],
       ] as const) {
-        f.lines.length = 0;
-        assert.equal(
-          // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
-          await main(["ledger", "append", "--session", f.session, ...argv], {
-            ...f.deps,
-            readStdin: () => json,
-          }),
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
+        const { output } = await expectCall(
+          f,
           1,
-          label
+          ["ledger", "append", ...argv],
+          {
+            readStdin: () => json,
+          }
         );
-        assert.equal(f.output().reason, "invalid-input", label);
-        assert.match(f.output().summary, summary, label);
+
+        assert.equal(output.reason, "invalid-input", label);
+        assert.match(output.summary, summary, label);
         assert.deepEqual(foldLedger(f.session).records, [], label);
       }
     } finally {
@@ -715,13 +664,10 @@ test("lint run summary lists first defects with remaining count", async () => {
       "# Work\n## Task Map\n| ID | Title | Outcome | Prerequisites | Criteria |\n| --- | --- | --- | --- | --- |\n## Success Criteria\n"
     );
 
-    assert.equal(
-      await main(["lint", "run", file, "--session", f.session], f.deps),
-      4
-    );
-    assert.equal(f.output().reason, "lint-errors");
+    const { output } = await expectCall(f, 4, ["lint", "run", file]);
+    assert.equal(output.reason, "lint-errors");
     assert.match(
-      f.output().summary,
+      output.summary,
       /^plan: 4 errors, 2 warnings; sha256:[0-9a-f]{64}; first 5: L- proposed-changes: .*; L4 task-map: .*; L- agent-details: .*; L5 success-criteria: .*; L- missing-section: .*; \+1 more in result$/u
     );
   } finally {
@@ -741,20 +687,17 @@ test("lint run on a bound plan checks the governing spec's requirements", async 
     const plan = f.artifact("work.plan.md", planSource());
     f.artifact("work.plan.context.md", CONTEXT_MAP);
 
-    const lint = async () => {
-      f.lines.length = 0;
+    const unbound = await callTool(f, ["lint", "run", plan]);
 
-      return await main(["lint", "run", plan, "--session", f.session], f.deps);
-    };
-
-    assert.equal(await lint(), 0, "an unbound plan has no governing spec");
+    assert.equal(unbound.exit, 0, "an unbound plan has no governing spec");
 
     await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
 
-    assert.equal(await lint(), 4);
-    assert.equal(f.output().reason, "lint-errors");
+    const { output } = await expectCall(f, 4, ["lint", "run", plan]);
+
+    assert.equal(output.reason, "lint-errors");
     assert.match(
-      f.output().summary,
+      output.summary,
       /unsatisfied-requirement: Requirement REQ-2 is not cited by a criterion/u
     );
   } finally {
@@ -782,42 +725,29 @@ test("a malformed or invalid config refuses config-invalid on every action but d
       fs.writeFileSync(path.join(skillRoot, "config.jsonc"), body);
 
       for (const args of actions) {
-        f.lines.length = 0;
         const before = foldLedger(f.session).records.length;
 
-        assert.equal(
-          // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed alone
-          await main([...args, "--session", f.session], {
-            ...f.deps,
-            skillRoot,
-          }),
-          2,
-          args.join(" ")
-        );
-
-        const refused = f.output();
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed alone
+        const { output: refused } = await expectCall(f, 2, args, {
+          skillRoot,
+        });
 
         assert.equal(refused.reason, "config-invalid", args.join(" "));
         assert.ok(refused.summary.includes(fragment), refused.summary);
         assert.equal(foldLedger(f.session).records.length, before);
       }
 
-      f.lines.length = 0;
-      assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each config is observed alone
-        await main(
-          ["doctor", "run", "--host", "codex", "--session", f.session],
-          {
-            ...f.deps,
-            skillRoot,
-          }
-        ),
-        0
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each config is observed alone
+      const { value } = await expectCall(
+        f,
+        0,
+        ["doctor", "run", "--host", "codex"],
+        {
+          skillRoot,
+        }
       );
-      assert.equal(
-        readJson(defined(f.output().path), withFields({ ok: flag })).ok,
-        false
-      );
+
+      assert.equal(narrow(value, withFields({ ok: flag })).ok, false);
     }
   } finally {
     f.cleanup();
@@ -866,26 +796,19 @@ test("host-sensitive actions refuse missing or unknown host without manifest cha
     for (const args of cases) {
       const before = readManifest(f.session);
 
-      f.lines.length = 0;
-      assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await main([...args, "--session", f.session], f.deps),
-        1,
-        args.join(" ")
-      );
-      assert.equal(f.output().reason, "usage", args.join(" "));
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { output } = await expectCall(f, 1, args);
+      assert.equal(output.reason, "usage", args.join(" "));
       assert.deepEqual(readManifest(f.session), before, args.join(" "));
-      f.lines.length = 0;
-      assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await main(
-          [...args, "--session", f.session, "--host", "unknown-x"],
-          f.deps
-        ),
-        1,
-        args.join(" ")
-      );
-      assert.equal(f.output().reason, "usage", args.join(" "));
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { output: unknownHost } = await expectCall(f, 1, [
+        ...args,
+        "--host",
+        "unknown-x",
+      ]);
+
+      assert.equal(unknownHost.reason, "usage", args.join(" "));
       assert.deepEqual(readManifest(f.session), before, args.join(" "));
     }
   } finally {
@@ -907,19 +830,11 @@ test("host flag refused on other actions", async () => {
       ["diagnostics", "render"],
       ["worktree", "create", "T1"],
     ]) {
-      f.lines.length = 0;
-      assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await main(
-          [...args, "--session", f.session, "--host", "claude"],
-          f.deps
-        ),
-        1,
-        args.join(" ")
-      );
-      assert.equal(f.output().reason, "usage", args.join(" "));
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { output } = await expectCall(f, 1, [...args, "--host", "claude"]);
+      assert.equal(output.reason, "usage", args.join(" "));
       assert.match(
-        f.output().summary,
+        output.summary,
         /--host is only for .*brief orchestrator/u,
         args.join(" ")
       );
@@ -954,14 +869,7 @@ test("host flag replaces recorded host and reroutes voices", async () => {
       },
     };
 
-    f.lines.length = 0;
-    assert.equal(
-      await mainWith(
-        ["doctor", "run", "--session", f.session, "--host", "opencode"],
-        deps
-      ),
-      0
-    );
+    await expectCall(f, 0, ["doctor", "run", "--host", "opencode"], deps);
     assert.equal(readManifest(f.session).host, "opencode");
 
     const captured = narrow(
@@ -974,14 +882,7 @@ test("host flag replaces recorded host and reroutes voices", async () => {
 
     assert.deepEqual(captured.manifestHost, "opencode");
     assert.equal(captured.host, "opencode");
-    f.lines.length = 0;
-    assert.equal(
-      await mainWith(
-        ["doctor", "run", "--session", f.session, "--host", "github-copilot"],
-        deps
-      ),
-      0
-    );
+    await expectCall(f, 0, ["doctor", "run", "--host", "github-copilot"], deps);
     assert.equal(readManifest(f.session).host, "copilot");
   } finally {
     f.cleanup();
@@ -1014,14 +915,8 @@ test("cli ledger append names the derived outcome of a verification record that 
       })
     );
 
-    assert.equal(
-      await main(["ledger", "append", file, "--session", f.session], f.deps),
-      0
-    );
-    assert.match(
-      f.output().summary,
-      /^seq 1 appended, outcome partial(?:;|$)/u
-    );
+    const { output } = await expectCall(f, 0, ["ledger", "append", file]);
+    assert.match(output.summary, /^seq 1 appended, outcome partial(?:;|$)/u);
     assert.deepEqual(
       rowsOf(foldLedger(f.session), "integrate", "verification").map(
         (row) => row.data.outcome
@@ -1069,12 +964,10 @@ test("cli ledger append summarises a refusal that names every row gap", async ()
       })
     );
 
-    assert.equal(
-      await main(["ledger", "append", file, "--session", f.session], f.deps),
-      1
-    );
+    const {
+      output: { reason, summary },
+    } = await expectCall(f, 1, ["ledger", "append", file]);
 
-    const { reason, summary } = f.output();
     assert.equal(reason, "invalid-record");
     assert.match(summary, /id C1 field source/u);
     assert.match(summary, /id C2 field reason/u);
@@ -1100,17 +993,14 @@ test("cli ledger append formats array summary and refreshes findings for new and
     const append = async (name: string, record: unknown) => {
       const file = path.join(f.root, `${name}.json`);
       fs.writeFileSync(file, JSON.stringify(record));
-      f.lines.length = 0;
 
-      const exit = await main(
-        ["ledger", "append", file, "--session", f.session],
-        f.deps
-      );
+      const {
+        exit,
+        output,
+        value: raw,
+      } = await callTool(f, ["ledger", "append", file]);
 
-      const output = f.output();
-
-      const value =
-        exit === 0 ? readJson(defined(output.path), jsonObject) : null;
+      const value = exit === 0 ? narrow(raw, jsonObject) : null;
 
       return { exit, output, value };
     };
@@ -1348,96 +1238,87 @@ test("cli ledger append formats array summary and refreshes findings for new and
 
 // SECTION: refusal pointer
 
+const answers =
+  (result: Awaited<ReturnType<Handler>>): Handler =>
+  // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
+  async () =>
+    result;
+
 test("refusal names the section for a resolved action and the call table otherwise", async () => {
   const f = sessionFixture({ memory: true });
 
-  const help = () =>
-    narrow(f.output(), withFields({ help: optional(text) })).help;
-
-  const run = async (
+  const refused = async (
+    exit: number,
     args: string[],
-    mutate: (deps: StubDeps) => void = () => {}
+    ports: CallPorts = {}
   ) => {
-    f.lines.length = 0;
-    const deps = { ...f.deps };
-    mutate(deps);
+    const { output } = await expectCall(f, exit, args, ports);
 
-    return await mainWith(args, deps);
+    return output;
   };
+
+  const show = ["status", "show"];
 
   try {
     // Unresolved action and parse failure on a valid action.
-    assert.equal(await run(["bogus", "action", "--session", f.session]), 1);
-    assert.equal(help(), "call table");
-    assert.equal(f.output().summary, "Unknown tool or action");
-    assert.equal(
-      await run(["worktree", "submit", "T1", "--session", f.session]),
-      1
-    );
-    assert.equal(help(), "call table");
+    const unknown = await refused(1, ["bogus", "action"]);
+    assert.equal(unknown.help, "call table");
+    assert.equal(unknown.summary, "Unknown tool or action");
+
+    const wrongAction = await refused(1, ["worktree", "submit", "T1"]);
+    assert.equal(wrongAction.help, "call table");
     assert.match(
-      f.output().summary,
+      wrongAction.summary,
       /^Unknown action worktree submit; worktree actions: .*\bland\b/u
     );
-    assert.equal(await run(["--session", f.session]), 1);
-    assert.equal(help(), "call table");
-    assert.equal(
-      await run(["status", "show", "--unknown-flag", "--session", f.session]),
-      1
-    );
-    assert.equal(help(), "status show");
+
+    const bare = await refused(1, ["--session", f.session]);
+    assert.equal(bare.help, "call table");
+
+    const unknownFlag = await refused(1, [...show, "--unknown-flag"]);
+    assert.equal(unknownFlag.help, "status show");
+
     // Handler fault and result-write fault.
-    assert.equal(
-      await run(["status", "show", "--session", f.session], (deps) => {
-        deps.handler = () => {
-          throw new Error("boom");
-        };
-      }),
-      2
-    );
-    assert.equal(help(), "status show");
-    assert.equal(
-      await run(["status", "show", "--session", f.session], (deps) => {
-        deps.writeResult = () => {
-          throw new Error("disk");
-        };
-      }),
-      2
-    );
-    assert.equal(help(), "status show");
+    const handlerFault = await refused(2, show, {
+      handler: () => {
+        throw new Error("boom");
+      },
+    });
+
+    assert.equal(handlerFault.help, "status show");
+
+    const writeFault = await refused(2, show, {
+      writeResult: () => {
+        throw new Error("disk");
+      },
+    });
+
+    assert.equal(writeFault.help, "status show");
+
     // Gate refusal.
     const file = f.artifact("bad.plan.md", "# Work\n");
-    assert.equal(await run(["lint", "run", file, "--session", f.session]), 4);
-    assert.equal(f.output().reason, "lint-errors");
-    assert.equal(help(), "lint run");
+    const gated = await refused(4, ["lint", "run", file]);
+    assert.equal(gated.reason, "lint-errors");
+    assert.equal(gated.help, "lint run");
+
     // native-pending and ok:true carry no pointer.
-    assert.equal(
-      await run(["status", "show", "--session", f.session], (deps) => {
-        // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-        deps.handler = async () => ({
-          ok: false,
-          value: {},
-          summary: "pending",
-          exit: 4,
-          reason: "native-pending",
-        });
+    const pending = await refused(4, show, {
+      handler: answers({
+        ok: false,
+        value: {},
+        summary: "pending",
+        exit: 4,
+        reason: "native-pending",
       }),
-      4
-    );
-    assert.equal("help" in f.output(), false);
-    assert.equal(
-      await run(["status", "show", "--session", f.session], (deps) => {
-        // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-        deps.handler = async () => ({
-          ok: true,
-          value: {},
-          summary: "fine",
-          exit: 0,
-        });
-      }),
-      0
-    );
-    assert.equal("help" in f.output(), false);
+    });
+
+    assert.equal("help" in pending, false);
+
+    const fine = await refused(0, show, {
+      handler: answers({ ok: true, value: {}, summary: "fine", exit: 0 }),
+    });
+
+    assert.equal("help" in fine, false);
   } finally {
     f.cleanup();
   }
@@ -1480,26 +1361,15 @@ test("doctor run --probe reports probe-failed without the subprocess text", asyn
       },
     };
 
-    assert.equal(
-      await main(
-        [
-          "doctor",
-          "run",
-          "--session",
-          f.session,
-          "--host",
-          "codex",
-          "--level",
-          "low",
-          "--probe",
-        ],
-        // SAFETY: deps spreads the live CliDeps fixture, so the unknown step preserves the CliDeps shape.
-        //oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- CliDeps is reachable only through unknown; the direct assertion lacks overlap; test restores the static fixture type the double was built with; the runtime shape is asserted below
-        deps as unknown as CliDeps
-      ),
-      0
+    const { output } = await expectCall(
+      f,
+      0,
+      ["doctor", "run", "--host", "codex", "--level", "low", "--probe"],
+      // SAFETY: deps spreads the live CliDeps fixture, so the unknown step preserves the CliDeps shape.
+      //oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- CliDeps is reachable only through unknown; the direct assertion lacks overlap; test restores the static fixture type the double was built with; the runtime shape is asserted below
+      deps as unknown as CliDeps
     );
-    const output = f.output();
+
     assert.deepEqual(
       [output.ok, output.reason, calls],
       [false, "probe-failed", ["codex"]]
@@ -1534,16 +1404,12 @@ test("worktree deliver refuses a missing, blank or unreadable commit message bef
       ["worktree", "deliver", "--message", " "],
       ["worktree", "deliver", "--commit", path.join(f.session, "absent.txt")],
     ]) {
-      f.lines.length = 0;
-
       // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal must leave the ledger as it was.
-      const exit = await main([...args, "--session", f.session], {
-        ...f.deps,
+      const { output } = await expectCall(f, 1, args, {
         readStdin: () => " \n",
       });
 
-      assert.equal(exit, 1, JSON.stringify(args));
-      assert.equal(f.output().reason, "invalid-input", JSON.stringify(args));
+      assert.equal(output.reason, "invalid-input", JSON.stringify(args));
     }
 
     assert.equal(foldLedger(f.session).records.length, records);
@@ -1562,29 +1428,18 @@ const boundSession = async () => {
   return f;
 };
 
+/** Runs `args` with `handler` in place of the action's own. */
+const handled = async (
+  f: CallScope,
+  args: string[],
+  handler: Handler,
+  ports: CallPorts = {}
+) => await callTool(f, args, { ...ports, handler });
+
+const land = async (f: CallScope, args: string[]) =>
+  await callTool(f, ["worktree", "land", ...args]);
+
 describe("stepped outcomes", () => {
-  const stepped = withFields({
-    step: optional(text),
-    help: optional(text),
-    reason: optional(text),
-    summary: text,
-  });
-
-  const run = async (
-    f: ReturnType<typeof sessionFixture>,
-    args: string[],
-    handler: Handler
-  ) => {
-    f.lines.length = 0;
-
-    const exit = await mainWith([...args, "--session", f.session], {
-      ...f.deps,
-      handler,
-    });
-
-    return { exit, out: narrow(f.output(), stepped) };
-  };
-
   test("a step prefixes the summary and sets the help heading of that step", async () => {
     const f = sessionFixture({ memory: true });
 
@@ -1600,7 +1455,7 @@ describe("stepped outcomes", () => {
         ["review", "level-pending", "review run"],
       ] as const) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
-        const { exit, out } = await run(
+        const { exit, output: out } = await handled(
           f,
           ["worktree", "land", "T1"],
           // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
@@ -1654,7 +1509,7 @@ describe("stepped outcomes", () => {
         ) > SUMMARY_MAX_BYTES
       );
 
-      const { out } = await run(
+      const { output: out } = await handled(
         f,
         ["worktree", "land", "T1"],
         // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
@@ -1687,44 +1542,36 @@ describe("stepped outcomes", () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      const plain = await run(f, ["worktree", "land", "T1"], () => {
+      const plain = await handled(f, ["worktree", "land", "T1"], () => {
         throw new ToolError("no-open-launch", "no-open-launch", "submit");
       });
 
       assert.equal(plain.exit, 4);
-      assert.equal(plain.out.summary, "submit: no-open-launch");
-      assert.equal(plain.out.step, "submit");
-      assert.equal(plain.out.help, "worktree land");
+      assert.equal(plain.output.summary, "submit: no-open-launch");
+      assert.equal(plain.output.step, "submit");
+      assert.equal(plain.output.help, "worktree land");
 
-      const detailed = await run(f, ["worktree", "land", "T1"], () => {
+      const detailed = await handled(f, ["worktree", "land", "T1"], () => {
         throw new ToolError("integration-pending", "T2", "integrate");
       });
 
-      assert.equal(detailed.out.summary, "integrate: integration-pending: T2");
-      assert.equal(detailed.out.help, "worktree land");
+      assert.equal(
+        detailed.output.summary,
+        "integrate: integration-pending: T2"
+      );
+      assert.equal(detailed.output.help, "worktree land");
 
-      const bare = await run(f, ["worktree", "land", "T1"], () => {
+      const bare = await handled(f, ["worktree", "land", "T1"], () => {
         throw new ToolError("no-open-launch", "no-open-launch");
       });
 
-      assert.equal(bare.out.summary, "no-open-launch");
-      assert.equal(bare.out.step, undefined);
-      assert.equal(bare.out.help, "worktree land");
+      assert.equal(bare.output.summary, "no-open-launch");
+      assert.equal(bare.output.step, undefined);
+      assert.equal(bare.output.help, "worktree land");
     } finally {
       f.cleanup();
     }
   });
-
-  const land = async (f: ReturnType<typeof sessionFixture>, args: string[]) => {
-    f.lines.length = 0;
-
-    const exit = await main(
-      ["worktree", "land", ...args, "--session", f.session],
-      f.deps
-    );
-
-    return { exit, out: narrow(f.output(), stepped) };
-  };
 
   test("worktree land names the submit step of a submit refusal and no step for an unknown task", async () => {
     const f = await boundSession();
@@ -1734,17 +1581,17 @@ describe("stepped outcomes", () => {
       const noLaunch = await land(f, ["T1"]);
 
       assert.equal(noLaunch.exit, 4);
-      assert.equal(noLaunch.out.reason, "no-open-launch");
-      assert.equal(noLaunch.out.step, "submit");
-      assert.equal(noLaunch.out.help, "worktree land");
-      assert.ok(noLaunch.out.summary.startsWith("submit: no-open-launch"));
+      assert.equal(noLaunch.output.reason, "no-open-launch");
+      assert.equal(noLaunch.output.step, "submit");
+      assert.equal(noLaunch.output.help, "worktree land");
+      assert.ok(noLaunch.output.summary.startsWith("submit: no-open-launch"));
 
       const unknown = await land(f, ["T9"]);
 
       assert.equal(unknown.exit, 1);
-      assert.equal(unknown.out.reason, "invalid-input");
-      assert.equal(unknown.out.step, undefined);
-      assert.match(unknown.out.summary, /Unknown task T9; valid: T1/u);
+      assert.equal(unknown.output.reason, "invalid-input");
+      assert.equal(unknown.output.step, undefined);
+      assert.match(unknown.output.summary, /Unknown task T9; valid: T1/u);
       assert.equal(foldLedger(f.session).records.length, records);
     } finally {
       f.cleanup();
@@ -1759,8 +1606,8 @@ describe("stepped outcomes", () => {
       const both = await land(f, ["T1", "--no-check", "--no-reuse"]);
 
       assert.equal(both.exit, 1);
-      assert.equal(both.out.reason, "invalid-input");
-      assert.equal(both.out.step, undefined);
+      assert.equal(both.output.reason, "invalid-input");
+      assert.equal(both.output.step, undefined);
       assert.equal(foldLedger(f.session).records.length, records);
     } finally {
       f.cleanup();
@@ -1796,9 +1643,18 @@ describe("stepped outcomes", () => {
         ["clipped stepped", "review", long, undefined],
       ] as const) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
-        const { exit, out } = await run(f, ["worktree", "land", "T1"], () => {
-          throw new ToolError("sync-review-required", message, step, skeleton);
-        });
+        const { exit, output: out } = await handled(
+          f,
+          ["worktree", "land", "T1"],
+          () => {
+            throw new ToolError(
+              "sync-review-required",
+              message,
+              step,
+              skeleton
+            );
+          }
+        );
 
         assert.equal(exit, 4, label);
         assert.ok(
@@ -1822,7 +1678,7 @@ describe("stepped outcomes", () => {
         }
 
         const stored = readJson(
-          defined(f.output().path),
+          defined(out.path),
           withFields({ reason: text, message: text, skeleton: jsonObject })
         );
 
@@ -1832,11 +1688,15 @@ describe("stepped outcomes", () => {
       }
 
       // Without a skeleton the value holds only reason and message.
-      await run(f, ["worktree", "land", "T1"], () => {
-        throw new ToolError("checks-required", "run check run");
-      });
+      const { output: out } = await handled(
+        f,
+        ["worktree", "land", "T1"],
+        () => {
+          throw new ToolError("checks-required", "run check run");
+        }
+      );
 
-      assert.deepEqual(readJson(defined(f.output().path), jsonObject), {
+      assert.deepEqual(readJson(defined(out.path), jsonObject), {
         reason: "checks-required",
         message: "run check run",
       });
@@ -1858,40 +1718,15 @@ const noteRecord = (
     ...overrides,
   });
 
+const reviewWithNote = async (f: CallScope, args: string[], payload: string) =>
+  await callTool(
+    f,
+    ["review", "run", ...args, "--host", "codex", "--note", "-"],
+    { readStdin: () => payload }
+  );
+
 describe("bookkeeping flags", () => {
-  const stepped = withFields({
-    step: optional(text),
-    help: optional(text),
-    reason: optional(text),
-    summary: text,
-  });
-
   const noteKey = "fix-review-lite:plan-work.plan:1:1";
-
-  const review = async (
-    f: ReturnType<typeof sessionFixture>,
-    args: string[],
-    payload: string
-  ) => {
-    f.lines.length = 0;
-
-    const exit = await main(
-      [
-        "review",
-        "run",
-        ...args,
-        "--host",
-        "codex",
-        "--note",
-        "-",
-        "--session",
-        f.session,
-      ],
-      { ...f.deps, readStdin: () => payload }
-    );
-
-    return { exit, out: narrow(f.output(), stepped) };
-  };
 
   test("a bare --fix-review-lite parses as a boolean and leaves the next flag alone", async () => {
     const f = sessionFixture({ memory: true });
@@ -1899,7 +1734,9 @@ describe("bookkeeping flags", () => {
     try {
       const seen: unknown[] = [];
 
-      const exit = await mainWith(
+      await expectCall(
+        f,
+        0,
         [
           "lint",
           "run",
@@ -1907,11 +1744,8 @@ describe("bookkeeping flags", () => {
           "--edit",
           "fields.json",
           "--fix-review-lite",
-          "--session",
-          f.session,
         ],
         {
-          ...f.deps,
           // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
           handler: async (ctx: HandlerContext) => {
             seen.push(
@@ -1925,7 +1759,6 @@ describe("bookkeeping flags", () => {
         }
       );
 
-      assert.equal(exit, 0);
       assert.deepEqual(seen, [["work.plan.md"], "fields.json", true]);
     } finally {
       f.cleanup();
@@ -1938,27 +1771,17 @@ describe("bookkeeping flags", () => {
     try {
       const before = foldLedger(f.session).lastSeq;
 
-      assert.equal(
-        await main(
-          [
-            "lint",
-            "run",
-            "work.plan.md",
-            "--fix-review-lite",
-            "--session",
-            f.session,
-          ],
-          f.deps
-        ),
-        1
-      );
+      const { output } = await expectCall(f, 1, [
+        "lint",
+        "run",
+        "work.plan.md",
+        "--fix-review-lite",
+      ]);
 
-      const out = narrow(f.output(), stepped);
-
-      assert.equal(out.reason, "invalid-input");
-      assert.equal(out.step, undefined);
+      assert.equal(output.reason, "invalid-input");
+      assert.equal(output.step, undefined);
       assert.match(
-        out.summary,
+        output.summary,
         /--fix-review-lite needs --edit, --json or --class/u
       );
       assert.equal(foldLedger(f.session).lastSeq, before);
@@ -2011,7 +1834,7 @@ describe("bookkeeping flags", () => {
 
       for (const [label, args, payload] of cases) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
-        const { exit, out } = await review(f, args, payload);
+        const { exit, output: out } = await reviewWithNote(f, args, payload);
 
         assert.equal(exit, 1, label);
         assert.equal(out.reason, "invalid-input", label);
@@ -2026,14 +1849,6 @@ describe("bookkeeping flags", () => {
   });
 });
 
-const call = async (f: ReturnType<typeof sessionFixture>, args: string[]) => {
-  f.lines.length = 0;
-
-  const exit = await main([...args, "--session", f.session], f.deps);
-
-  return { exit, output: f.output() };
-};
-
 const kinds = (f: ReturnType<typeof sessionFixture>) =>
   foldLedger(f.session).records.map((row) => row.kind);
 
@@ -2042,13 +1857,13 @@ describe("refusals before any Git write", () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      const noHost = await call(f, ["worktree", "create", "T1", "--brief"]);
+      const noHost = await callTool(f, ["worktree", "create", "T1", "--brief"]);
 
       assert.equal(noHost.exit, 1);
       assert.equal(noHost.output.reason, "invalid-input");
       assert.equal(noHost.output.summary, "--brief needs --host <platform>");
 
-      const hostOnly = await call(f, [
+      const hostOnly = await callTool(f, [
         "worktree",
         "create",
         "T1",
@@ -2089,23 +1904,6 @@ const respond =
     },
   });
 
-const framed = async (
-  f: ReturnType<typeof sessionFixture>,
-  args: string[],
-  handler: Handler,
-  deps: Partial<CliDeps> = {}
-) => {
-  f.lines.length = 0;
-
-  const exit = await mainWith([...args, "--session", f.session], {
-    ...f.deps,
-    ...deps,
-    handler,
-  });
-
-  return { exit, out: f.output() };
-};
-
 /** A skill root whose config turns diagnostics on. */
 const diagnosticsSkill = (f: ReturnType<typeof sessionFixture>) => {
   const skill = path.join(f.root, "skill");
@@ -2130,7 +1928,7 @@ describe("structured summary framing", () => {
         const value = valueOfBytes(STRUCTURED_SUMMARY_MAX_BYTES);
 
         // oxlint-disable-next-line eslint/no-await-in-loop -- each reply is observed alone
-        const { exit, out } = await framed(f, args, respond(value));
+        const { exit, output: out } = await handled(f, args, respond(value));
 
         assert.equal(exit, 0, args.join(" "));
         assert.equal(
@@ -2153,7 +1951,7 @@ describe("structured summary framing", () => {
         const value = valueOfBytes(STRUCTURED_SUMMARY_MAX_BYTES + 1);
 
         // oxlint-disable-next-line eslint/no-await-in-loop -- each reply is observed alone
-        const { out } = await framed(f, args, respond(value));
+        const { output: out } = await handled(f, args, respond(value));
 
         assert.equal(
           out.summary,
@@ -2188,7 +1986,7 @@ describe("structured summary framing", () => {
         [["ledger", "query"], respond(valueOfBytes(SUMMARY_MAX_BYTES + 500))],
       ] as const) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- each reply is observed alone
-        const { out } = await framed(f, [...args], handler);
+        const { output: out } = await handled(f, [...args], handler);
 
         assert.equal(Buffer.byteLength(out.summary), SUMMARY_MAX_BYTES);
         assert.ok(out.summary.endsWith("…"));
@@ -2211,11 +2009,13 @@ describe("structured summary framing", () => {
         extra: "stays in the file",
       };
 
-      await framed(f, ["status", "show"], respond(value));
+      const { output: out } = await handled(
+        f,
+        ["status", "show"],
+        respond(value)
+      );
 
-      const line: unknown = JSON.parse(defined(f.lines[0]));
-
-      const printed = narrow(line, jsonObject);
+      const printed = narrow(out, jsonObject);
 
       assert.deepEqual(
         [printed["briefPath"], printed["findingsCount"], printed["warning"]],
@@ -2223,10 +2023,10 @@ describe("structured summary framing", () => {
       );
 
       for (const key of ["hash", "rulingsFile", "extra"]) {
-        assert.ok(!Object.hasOwn(narrow(line, jsonObject), key), key);
+        assert.ok(!Object.hasOwn(printed, key), key);
       }
 
-      assert.deepEqual(readJson(defined(f.output().path), jsonObject), value);
+      assert.deepEqual(readJson(defined(out.path), jsonObject), value);
     } finally {
       f.cleanup();
     }
@@ -2245,11 +2045,11 @@ describe("structured summary framing", () => {
         ["diagnostics", "render"],
       ]) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- each action is captured on its own
-        await framed(f, args, respond({}), { skillRoot });
+        await handled(f, args, respond({}), { skillRoot });
         assert.equal(captures(), 0, args.join(" "));
       }
 
-      await framed(f, resume, respond({}), { skillRoot });
+      await handled(f, resume, respond({}), { skillRoot });
       assert.equal(captures(), 1);
     } finally {
       f.cleanup();
@@ -2262,7 +2062,7 @@ describe("structured summary framing", () => {
     const seen: unknown[] = [];
 
     try {
-      const { exit } = await framed(
+      const { exit } = await handled(
         f,
         [
           "review",
@@ -2293,21 +2093,21 @@ describe("structured summary framing", () => {
     try {
       const skill = diagnosticsSkill(f);
 
-      const small = await framed(f, resume, respond(valueOfBytes(100)), {
+      const small = await handled(f, resume, respond(valueOfBytes(100)), {
         skillRoot: skill,
       });
 
       const { resumeRef } = narrow(
-        JSON.parse(small.out.summary),
+        JSON.parse(small.output.summary),
         withFields({ resumeRef: text })
       );
 
-      assert.deepEqual(readJson(defined(small.out.path), jsonObject), {
+      assert.deepEqual(readJson(defined(small.output.path), jsonObject), {
         ...valueOfBytes(100),
         resumeRef,
       });
 
-      const large = await framed(
+      const large = await handled(
         f,
         resume,
         respond(valueOfBytes(STRUCTURED_SUMMARY_MAX_BYTES)),
@@ -2317,12 +2117,12 @@ describe("structured summary framing", () => {
       );
 
       const stored = readJson(
-        defined(large.out.path),
+        defined(large.output.path),
         withFields({ resumeRef: text })
       );
 
       assert.equal(
-        large.out.summary,
+        large.output.summary,
         `{"truncated":true,"bytes":${Buffer.byteLength(JSON.stringify(stored))}}`
       );
       assert.ok(stored.resumeRef !== "");

@@ -35,6 +35,7 @@ import {
   recordBound,
   recordLevel,
   recordConfirmed,
+  integrationDir,
 } from "../../helpers/ledger-setup.ts";
 import {
   saveRound,
@@ -305,7 +306,7 @@ const build = async (plan = PLAN) => {
   const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
   await recordLevel(f, "low");
   await recordConfirmed(f);
-  fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
+  fs.mkdirSync(integrationDir(f.session), {
     recursive: true,
   });
 
@@ -503,7 +504,7 @@ const build = async (plan = PLAN) => {
         phases,
       },
       foldLedger(f.session),
-      path.join(f.session, ".state/worktrees/integration")
+      integrationDir(f.session)
     );
   };
 
@@ -2255,7 +2256,7 @@ const gates = async (s: Gates) => {
       appendBatch: async () =>
         await Promise.reject(new Error("the gates append nothing")),
     },
-    path.join(s.f.session, ".state/worktrees/integration")
+    integrationDir(s.f.session)
   );
 };
 

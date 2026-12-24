@@ -8,7 +8,6 @@ import {
   insertLedgerRows,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { parseRepositoryNoteKey } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import {
   appendRecords,
@@ -27,6 +26,7 @@ import { appendOne } from "../../helpers/append-one.ts";
 import { addCriterion, FILE_PLAN } from "../../helpers/artifacts.ts";
 import { defined, isError, narrow, toolFailure } from "../../helpers/guards.ts";
 import { recordOpened, recordBound } from "../../helpers/ledger-setup.ts";
+import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { recordInput } from "./helpers/ledger-row.ts";
 
@@ -614,15 +614,9 @@ test("ledger records validate closed fields and user-only input", async () => {
 
     // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
     const call = async (record: unknown) => {
-      f.lines.length = 0;
       fs.writeFileSync(input, JSON.stringify(record));
 
-      const exit = await main(
-        ["ledger", "append", "--session", f.session, input],
-        f.deps
-      );
-
-      const output = f.output();
+      const { exit, output } = await callTool(f, ["ledger", "append", input]);
 
       return {
         exit,
@@ -877,14 +871,8 @@ test("review focus records require link evidence on every bullet", async () => {
     // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
     const append = async (record: unknown) => {
       const file = f.artifact(`focus-${(n += 1)}.json`, JSON.stringify(record));
-      f.lines.splice(0);
 
-      const exit = await main(
-        ["ledger", "append", "--session", f.session, file],
-        f.deps
-      );
-
-      return { exit, output: f.output() };
+      return await callTool(f, ["ledger", "append", file]);
     };
 
     const bullets = [
@@ -1536,11 +1524,8 @@ test("severity correction names the allowed finding when the target is absent", 
       JSON.stringify(correction({ impact: "degrades", trigger: "realistic" }))
     );
 
-    assert.equal(
-      await main(["ledger", "append", "--session", f.session, file], f.deps),
-      1
-    );
-    const output = f.output();
+    const { output } = await expectCall(f, 1, ["ledger", "append", file]);
+
     assert.equal(output.reason, "invalid-record");
     assert.match(
       output.summary,
@@ -2012,11 +1997,8 @@ test("one accepted ruling without a fix choice refuses the whole batch and appen
       ])
     );
 
-    assert.equal(
-      await main(["ledger", "append", "--session", f.session, batch], f.deps),
-      1
-    );
-    const output = f.output();
+    const { output } = await expectCall(f, 1, ["ledger", "append", batch]);
+
     assert.equal(output.reason, "invalid-record");
     assert.match(output.summary, /data\.fix/u);
     assert.deepEqual(ledgerRows(f), []);

@@ -111,8 +111,6 @@ test("an inspection ruling on the delivered tree completes the report while an o
     const blocked = await invoke(f, "report", "complete");
     assert.equal(blocked.output.reason, "criteria-unmet");
 
-    f.lines.splice(0);
-
     const refused = await invoke(
       f,
       "ledger",

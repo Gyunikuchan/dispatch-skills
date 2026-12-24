@@ -1,10 +1,15 @@
+import path from "node:path";
+
 import { readManifest } from "../../skills/dispatch/scripts/lib/session.ts";
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
   currentHashes,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { loadPlan } from "../../skills/dispatch/scripts/toolkit/plan-view.ts";
+import {
+  loadPlan,
+  taskSection,
+} from "../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { binding } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "./append-one.ts";
 import type { JsonObject } from "./guards.ts";
@@ -63,6 +68,10 @@ export const recordApproved = async (f: Session) =>
 
 export const INTEGRATION_PATH = ".state/worktrees/integration";
 
+/** The integration checkout of `session`. */
+export const integrationDir = (session: string) =>
+  path.join(session, INTEGRATION_PATH);
+
 export const INTEGRATION_BRANCH = "dispatch/test/integration";
 
 /** The data of the record that opens the integration of the repository `root` at `base`. */
@@ -82,6 +91,95 @@ export const recordOpened = async (
   await appendOne(
     f.session,
     { kind: "integrate", by: "tool", data: openedIntegration(f.root, base) },
+    f.deps
+  );
+
+/** The data of a verification that found nothing to run on `head`, which satisfies the delivery gate. */
+export const noOpVerification = (head: string) => ({
+  phase: "verification" as const,
+  cycle: 1,
+  outcome: "no-op" as const,
+  head,
+  reason: "fixture",
+  open: [],
+});
+
+/** Records that verification as the orchestrator. */
+export const recordVerified = async (f: Session, head: string) =>
+  await appendOne(
+    f.session,
+    { kind: "integrate", by: "orchestrator", data: noOpVerification(head) },
+    f.deps
+  );
+
+// SECTION: Writers
+
+/** The worktree of one writer launch, relative to its session. */
+export const writerPath = (task: string, launch = 1) =>
+  `.state/worktrees/${task}-${launch}`;
+
+interface Launch {
+  launch?: number;
+  path?: string;
+  commit?: string;
+  taskSection?: string;
+  seq?: number;
+}
+
+/** The data of the record that `worktree create` leaves for one launch of `task`; without a commit or section the base names ones that nothing holds. */
+export const launchedWriter = (
+  task: string,
+  {
+    launch = 1,
+    path: worktree = writerPath(task, launch),
+    commit = "a".repeat(40),
+    taskSection: section = `sha256:${"b".repeat(64)}`,
+    seq = 1,
+  }: Launch = {}
+) => ({
+  phase: "launched" as const,
+  task,
+  path: worktree,
+  base: { commit, taskSection: section, seq },
+});
+
+/** The data of the record that ends that launch with its `candidate` commit. */
+export const finishedWriter = (
+  task: string,
+  candidate: string,
+  launch = 1
+) => ({ phase: "finished" as const, task, launch, candidate });
+
+/** Records a launch of `task` from the bound plan at `commit`. */
+export const recordLaunched = async (
+  f: Session,
+  task: string,
+  commit: string,
+  launch = 1
+) => {
+  const fold = foldLedger(f.session);
+
+  const data = launchedWriter(task, {
+    launch,
+    commit,
+    taskSection: taskSection(loadPlan(fold, readManifest(f.session)), task),
+    seq: fold.lastSeq,
+  });
+
+  return await appendOne(
+    f.session,
+    { kind: "writer", by: "tool", data },
+    f.deps
+  );
+};
+
+export const recordFinished = async (
+  f: Session,
+  ...writer: Parameters<typeof finishedWriter>
+) =>
+  await appendOne(
+    f.session,
+    { kind: "writer", by: "tool", data: finishedWriter(...writer) },
     f.deps
   );
 

@@ -10,7 +10,6 @@ import {
   doneRows,
   summaryOf,
   landValue,
-  call,
   exited,
   write,
   independentTasks,
@@ -40,7 +39,7 @@ const writeTo = async (
   fs.writeFileSync(path.join(r.session, wtPath, file), content);
 };
 
-const commandsOf = (value: Awaited<ReturnType<typeof call>>["value"]) =>
+const commandsOf = (value: unknown) =>
   narrow(defined(value), landValue).check?.checks.map((row) => row.command);
 
 const PLAN_COMMANDS = [
@@ -58,10 +57,10 @@ describe("worktree land across tasks", () => {
       await writeTo(r, "T1", "src/file.ts", "one\n");
       await writeTo(r, "T2", "src/other.ts", "two\n");
 
-      const both = await call(r, ["worktree", "land", "T1,T2"]);
+      const both = await r.run(["worktree", "land", "T1,T2"]);
 
       assert.equal(both.exit, 0, JSON.stringify(both));
-      assert.equal(both.envelope.ok, true);
+      assert.equal(both.output.ok, true);
 
       const value = narrow(defined(both.value), landValue);
 
@@ -73,9 +72,9 @@ describe("worktree land across tasks", () => {
         ]
       );
       assert.deepEqual(commandsOf(both.value), PLAN_COMMANDS);
-      assert.equal(summaryOf(both.envelope).check, "2 passed");
+      assert.equal(summaryOf(both.output).check, "2 passed");
       assert.deepEqual(
-        summaryOf(both.envelope).tasks.map((row) => row.task),
+        summaryOf(both.output).tasks.map((row) => row.task),
         ["T1", "T2"]
       );
       assert.equal(
@@ -104,13 +103,13 @@ describe("worktree land across tasks", () => {
       await write(r, "T1", "one\n");
       await write(r, "T2", "two\n");
 
-      const first = await call(r, ["worktree", "land", "T1,T2"]);
+      const first = await r.run(["worktree", "land", "T1,T2"]);
 
       assert.equal(first.exit, 0, JSON.stringify(first));
-      assert.equal(first.envelope.ok, false);
-      assert.equal(first.envelope.reason, "conflict");
-      assert.equal(first.envelope.step, "integrate");
-      assert.match(first.envelope.summary, /\bT2\b/u);
+      assert.equal(first.output.ok, false);
+      assert.equal(first.output.reason, "conflict");
+      assert.equal(first.output.step, "integrate");
+      assert.match(first.output.summary, /\bT2\b/u);
       assert.deepEqual(
         doneRows(r).map((row) => row.data.task),
         ["T1"]
@@ -121,7 +120,7 @@ describe("worktree land across tasks", () => {
       await r.gitOut(["add", "src/file.ts"], r.integration);
       assert.equal(await exited(r, ["worktree", "continue", "T2"]), 0);
 
-      const resumed = await call(r, ["worktree", "land", "T1,T2"]);
+      const resumed = await r.run(["worktree", "land", "T1,T2"]);
 
       assert.equal(resumed.exit, 0, JSON.stringify(resumed));
       assert.deepEqual(

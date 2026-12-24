@@ -3,17 +3,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   defined,
   flag,
   listOf,
   nullable,
   optional,
-  readJson,
   text,
   withFields,
+  narrow,
 } from "../../helpers/guards.ts";
+import { expectCall } from "../../helpers/session-call.ts";
 import { resumeSession } from "./helpers/resume-session.ts";
 import type { Session } from "./helpers/resume-session.ts";
 import { leaseNames } from "./helpers/session.ts";
@@ -36,18 +36,14 @@ const Section = withFields({
 const ALL = ["SC1", "SC2", "contract"];
 
 const status = async (s: Session) => {
-  s.f.lines.length = 0;
-  assert.equal(
-    await main(["status", "show", "--session", s.f.session], s.f.deps),
-    0
-  );
+  const { value } = await expectCall(s.f, 0, ["status", "show"]);
   // Reading status holds no `session` lease, and none remains afterwards.
   assert.deepEqual(
     leaseNames(s.f.session).filter((n) => n === "session"),
     []
   );
 
-  return readJson(defined(s.f.output().path), Section);
+  return narrow(value, Section);
 };
 
 const criteria = async (s: Session) => {
@@ -216,14 +212,7 @@ test("worktree create restores a writer checkout that was removed from disk", as
     fs.rmSync(writer, { recursive: true, force: true });
     assert.equal(writerOf(await status(s)), "missing-worktree");
 
-    s.f.lines.length = 0;
-    assert.equal(
-      await main(
-        ["worktree", "create", "T1", "--session", s.f.session],
-        s.f.deps
-      ),
-      0
-    );
+    await expectCall(s.f, 0, ["worktree", "create", "T1"]);
     assert.ok(fs.existsSync(path.join(writer, "src/file.ts")));
     assert.equal(writerOf(await status(s)), "no-progress");
   } finally {
@@ -266,12 +255,7 @@ test("check run restores a delivered integration checkout that was removed and r
         ? await gitRun(argv, options)
         : { exit: 0, stdout: "", stderr: "" };
 
-    s.f.lines.length = 0;
-    assert.equal(
-      await main(["check", "run", "--session", s.f.session], s.f.deps),
-      0,
-      s.f.lines.join("\n")
-    );
+    await expectCall(s.f, 0, ["check", "run"]);
     assert.ok(fs.existsSync(path.join(s.integration, "src/file.ts")));
 
     const restored = await status(s);

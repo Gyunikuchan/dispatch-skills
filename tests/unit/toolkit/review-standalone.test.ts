@@ -4,7 +4,6 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
@@ -23,6 +22,7 @@ import {
   designSource,
   fixture,
 } from "../../helpers/review-fixture.ts";
+import { callTool, expectCall } from "../../helpers/session-call.ts";
 
 test("plan and design review rounds update the bound findings section", async () => {
   const f = await fixture();
@@ -155,27 +155,18 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
       target: string,
       spec: string | null = "mission.spec.md"
     ) => {
-      f.lines.length = 0;
-
-      const exit = await main(
-        [
-          "review",
-          "run",
-          target,
-          "--kind",
-          kind,
-          "--level",
-          "medium",
-          "--session",
-          f.session,
-          "--host",
-          "codex",
-          ...(spec === null ? [] : ["--spec", spec]),
-        ],
-        f.deps
-      );
-
-      const output = f.output();
+      const { exit, output } = await callTool(f, [
+        "review",
+        "run",
+        target,
+        "--kind",
+        kind,
+        "--level",
+        "medium",
+        "--host",
+        "codex",
+        ...(spec === null ? [] : ["--spec", spec]),
+      ]);
 
       return {
         exit,
@@ -383,17 +374,17 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
       unresolved.output.summary,
       `Cannot resolve revision T1; ${ACCEPTED}`
     );
-    f.lines.length = 0;
+
+    const { output: noTarget } = await expectCall(f, 1, [
+      "review",
+      "run",
+      "--host",
+      "codex",
+    ]);
+
+    assert.equal(noTarget.reason, "invalid-input");
     assert.equal(
-      await main(
-        ["review", "run", "--session", f.session, "--host", "codex"],
-        f.deps
-      ),
-      1
-    );
-    assert.equal(f.output().reason, "invalid-input");
-    assert.equal(
-      f.output().summary,
+      noTarget.summary,
       `One review target is required: ${ACCEPTED}; plan and design targets are artifact paths`
     );
     unrelated = true;
@@ -520,27 +511,18 @@ test("standalone Git reviews explain unsupported three dot ranges", async () => 
       return { exit: 1, stdout: "", stderr: "unknown revision" };
     };
 
-    f.lines.length = 0;
+    const { output } = await expectCall(f, 1, [
+      "review",
+      "run",
+      "main...feature",
+      "--kind",
+      "code",
+      "--spec",
+      f.spec,
+      "--host",
+      "opencode",
+    ]);
 
-    const exit = await main(
-      [
-        "review",
-        "run",
-        "main...feature",
-        "--kind",
-        "code",
-        "--spec",
-        f.spec,
-        "--session",
-        f.session,
-        "--host",
-        "opencode",
-      ],
-      f.deps
-    );
-
-    const output = f.output();
-    assert.equal(exit, 1);
     assert.equal(output.reason, "invalid-input");
     assert.match(output.summary, /three-dot.*not supported.*a\.\.b/iu);
   } finally {
@@ -619,33 +601,27 @@ test("review native-pending summary lists distinct summaryLaunch items within th
 
     f.artifact("seven.design.context.md", CONTEXT_MAP);
 
-    const exit = await main(
-      [
-        "review",
-        "run",
-        design,
-        "--kind",
-        "design",
-        "--level",
-        "medium",
-        "--pins",
-        "(all)",
-        "--spec",
-        f.spec,
-        "--session",
-        f.session,
-        "--host",
-        "opencode",
-      ],
-      f.deps
-    );
+    const {
+      exit,
+      output,
+      value: raw,
+    } = await callTool(f, [
+      "review",
+      "run",
+      design,
+      "--kind",
+      "design",
+      "--level",
+      "medium",
+      "--pins",
+      "(all)",
+      "--spec",
+      f.spec,
+      "--host",
+      "opencode",
+    ]);
 
-    const output = f.output();
-
-    const value = readJson(
-      defined(output.path),
-      withFields({ pending: listOf(anything) })
-    );
+    const value = narrow(raw, withFields({ pending: listOf(anything) }));
 
     assert.equal(exit, 4);
     assert.equal(output.reason, "native-pending");

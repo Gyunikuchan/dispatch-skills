@@ -12,14 +12,16 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
+import {
+  isRepositoryChange,
+  pendingRun,
+  reviewResult,
+} from "../helpers/session-results.ts";
 import { copySkill } from "../helpers/skill-copy.ts";
 import { CLEAN } from "./helpers/e2e.ts";
 import {
   reviewRepo,
   cleanReviewer,
-  pendingRun,
-  isRepositoryChange,
-  reviewResult,
   readRoundFile,
 } from "./helpers/review-run.ts";
 import type { ReviewRepo } from "./helpers/review-run.ts";
@@ -281,8 +283,7 @@ test("repository changes list a moved HEAD diff in a plan review including both 
     f.deps.liveness = { claude: true };
     f.deps.delegate = cleanReviewer;
 
-    await f.level("low");
-    await f.approve();
+    await f.approveLow();
 
     const run = async () =>
       await f.run([
@@ -343,8 +344,7 @@ test("inter-round diff holds governed text from real Git", async () => {
     f.deps.liveness = { agy: true };
     f.deps.delegate = cleanReviewer;
 
-    await f.level("low");
-    await f.approve();
+    await f.approveLow();
 
     const run = async () =>
       await f.run([

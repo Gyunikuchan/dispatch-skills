@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { defined, narrow } from "../helpers/guards.ts";
+import { crashAt } from "../helpers/session-call.ts";
 import {
   rows,
   deliveredGuard,
@@ -9,7 +10,6 @@ import {
   head,
   tree,
   refused,
-  stopAt,
 } from "./helpers/delivery-run.ts";
 import {
   prepared,
@@ -28,11 +28,11 @@ describe("caller sync into integration, caller already holds the commit", () => 
         const start = head(r);
 
         if (mode === "dispatch-made") {
-          const stopped = await deliver(r, stopAt("deliver:after-commit"));
+          const stopped = await deliver(r, crashAt("deliver:after-commit"));
 
           assert.equal(stopped.exit, 2, JSON.stringify(stopped));
         } else {
-          const stopped = await deliver(r, stopAt("deliver:before-commit"));
+          const stopped = await deliver(r, crashAt("deliver:before-commit"));
 
           assert.equal(stopped.exit, 2, JSON.stringify(stopped));
           r.git(["add", "-A", "--", "src/file.ts"]);

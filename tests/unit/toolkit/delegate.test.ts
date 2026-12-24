@@ -5,13 +5,11 @@ import { test } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { delegateStateKey } from "../../../skills/dispatch/scripts/toolkit/delegate.ts";
 import { assertHostNotSandboxed } from "../../../skills/dispatch/scripts/toolkit/fanout/launch.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { observerOf } from "../../helpers/call-context.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
 import {
   anything,
@@ -25,7 +23,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { mainWith } from "../../helpers/main-with.ts";
+import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { leaseNames } from "./helpers/session.ts";
 
@@ -91,19 +89,18 @@ const fixture = (native = false) => {
   const hostFor = () => f.caller.host ?? defaultTestHost(f.deps.skillRoot);
 
   const call = async (...options: string[]) => {
-    f.lines.length = 0;
     const args = [...options];
 
     if (!args.includes("--host")) {
       args.push("--host", hostFor());
     }
 
-    const exit = await mainWith(
-      ["delegate", "run", question, "--session", f.session, ...args],
-      { ...f.deps, ...observerOf(f) }
-    );
-
-    const output = f.output();
+    const { exit, output } = await callTool(f, [
+      "delegate",
+      "run",
+      question,
+      ...args,
+    ]);
 
     const raw: unknown =
       (output.path ?? "").length > 0
@@ -207,18 +204,13 @@ test("delegate run takes the question from stdin - or inline --text and refuses 
 
     const host = defaultTestHost(f.deps.skillRoot);
 
-    const run = async (args: string[], stdin?: string) => {
-      f.lines.length = 0;
-      f.deps.readStdin = () => defined(stdin, "stdin");
+    const run = async (exit: number, args: string[], stdin?: string) =>
+      await expectCall(f, exit, ["delegate", "run", ...args, "--host", host], {
+        readStdin: () => defined(stdin, "stdin"),
+      });
 
-      return await main(
-        ["delegate", "run", ...args, "--session", f.session, "--host", host],
-        f.deps
-      );
-    };
-
-    assert.equal(await run(["-"], "\uFEFFQuestion via stdin?"), 0);
-    assert.equal(await run(["--text", "Question via inline?"]), 0);
+    await run(0, ["-"], "\uFEFFQuestion via stdin?");
+    await run(0, ["--text", "Question via inline?"]);
     assert.deepEqual(
       f.launches.map(
         ({ request }) =>
@@ -234,8 +226,9 @@ test("delegate run takes the question from stdin - or inline --text and refuses 
       ["--text", "   "],
     ]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed against the same session
-      assert.equal(await run(refused), 1, refused.join(" "));
-      assert.equal(f.output().reason, "invalid-input", refused.join(" "));
+      const { output } = await run(1, refused);
+
+      assert.equal(output.reason, "invalid-input", refused.join(" "));
     }
 
     assert.equal(f.launches.length, 2);
@@ -325,36 +318,21 @@ test("delegate run holds an exclusive lease while a delegate is active", async (
 
     f.deps.isAlive = () => true;
 
-    const first = main(
-      [
-        "delegate",
-        "run",
-        f.question,
-        "--session",
-        f.session,
-        "--host",
-        "opencode",
-      ],
-      {
-        ...f.deps,
-        stdout: () => {},
-      }
-    );
-
-    await Promise.race([
-      active,
-      first.then((exit) => {
-        assert.equal(exit, 0);
-
-        return exit;
-      }),
+    const first = expectCall(f, 0, [
+      "delegate",
+      "run",
+      f.question,
+      "--host",
+      "opencode",
     ]);
+
+    await Promise.race([active, first]);
     assert.deepEqual(leaseNames(f.session), [`delegate:${f.digest()}`]);
     const held = await f.call();
     assert.equal(held.exit, 3);
     assert.equal(held.output.reason, "lock-held");
     release();
-    assert.equal(await first, 0);
+    await first;
     assert.deepEqual(leaseNames(f.session), []);
     assert.equal(fs.existsSync(path.join(f.digestDirectory(), "claim")), false);
   } finally {

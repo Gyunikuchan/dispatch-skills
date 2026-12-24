@@ -2,10 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
-import { normalizePlatform } from "../../skills/dispatch/scripts/lib/platform-registry.ts";
-import { readManifest } from "../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../skills/dispatch/scripts/toolkit/artifacts.ts";
-import { main } from "../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendOne } from "./append-one.ts";
 import {
   taskMap,
@@ -15,9 +12,9 @@ import {
   cleanDesign,
   contextMap,
 } from "./artifacts.ts";
-import { defaultTestHost } from "./default-host.ts";
 import { jsonValue, readJson } from "./guards.ts";
 import { recordBound } from "./ledger-setup.ts";
+import { callTool, withHost } from "./session-call.ts";
 import { sessionFixture } from "./session-world.ts";
 import { copySkill } from "./skill-copy.ts";
 
@@ -150,22 +147,6 @@ export const designSource = (body = "Single writer.", title = "Gate design") =>
 
 export const CONTEXT_MAP = contextMap("- Work — `work.plan.md:1`");
 
-const tryReadHost = (session: string) => {
-  try {
-    return readManifest(session).host ?? "";
-  } catch {
-    return "";
-  }
-};
-
-const tryNormalize = (host: string) => {
-  try {
-    return normalizePlatform(host);
-  } catch {
-    return null;
-  }
-};
-
 export const fixture = async (bound = true, confirmed = true) => {
   const f = sessionFixture({ memory: true });
   const skill = copySkill(path.join(f.root, "skill"));
@@ -254,49 +235,11 @@ export const fixture = async (bound = true, confirmed = true) => {
     });
   };
 
-  const call = async (kind = "plan", target = plan, level = "medium") => {
-    f.lines.length = 0;
-
-    const host = (() => {
-      if (f.caller.host !== null) {
-        return f.caller.host;
-      }
-
-      const recorded = tryReadHost(f.session);
-      const fromManifest = recorded === "" ? null : tryNormalize(recorded);
-
-      /* NOTE: an unreadable manifest falls back to the config-derived host. */
-      return fromManifest ?? defaultTestHost(f.deps.skillRoot);
-    })();
-
-    const exit = await main(
-      [
-        "review",
-        "run",
-        target,
-        "--kind",
-        kind,
-        "--level",
-        level,
-        "--session",
-        f.session,
-        "--host",
-        host,
-      ],
-      f.deps
+  const call = async (kind = "plan", target = plan, level = "medium") =>
+    await callTool(
+      f,
+      withHost(f, ["review", "run", target, "--kind", kind, "--level", level])
     );
-
-    const output = f.output();
-
-    return {
-      exit,
-      output,
-      value:
-        output.path !== null && output.path !== ""
-          ? readJson(output.path, jsonValue)
-          : null,
-    };
-  };
 
   const directory = path.join(f.session, ".state/reviews/plan-work.plan");
 

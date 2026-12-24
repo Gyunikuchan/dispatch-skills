@@ -14,7 +14,6 @@ import {
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { getSqlite } from "../../../skills/dispatch/scripts/lib/sqlite.ts";
 import type { ProbeDeps } from "../../../skills/dispatch/scripts/platforms/probe.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   doctorFault,
   doctorReport,
@@ -31,8 +30,10 @@ import {
   readJson,
   text,
   withFields,
+  narrow,
 } from "../../helpers/guards.ts";
 import { recordLevel } from "../../helpers/ledger-setup.ts";
+import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { leaseNames } from "./helpers/session.ts";
 
@@ -109,16 +110,14 @@ const probedDoctor = async (
   skillRoot: string,
   probe: ProbeDeps
 ) => {
-  f.lines.length = 0;
-  assert.equal(
-    await main(
-      ["doctor", "run", "--session", f.session, "--host", "codex", "--probe"],
-      { ...f.deps, skillRoot, probe }
-    ),
-    0
+  const { value } = await expectCall(
+    f,
+    0,
+    ["doctor", "run", "--host", "codex", "--probe"],
+    { skillRoot, probe }
   );
 
-  return readJson(defined(f.output().path), probedDoctorCheck);
+  return narrow(value, probedDoctorCheck);
 };
 
 const readDoctorOutput = (filePath: string | null | undefined) => {
@@ -159,19 +158,20 @@ test("doctor report resolves writers and level and reports integrity and config 
     );
 
     const run = async (args: string[] = []) => {
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          ["doctor", "run", "--session", f.session, "--host", "codex", ...args],
-          {
-            ...f.deps,
-            skillRoot: skill,
-          }
-        ),
-        0
+      const { output } = await expectCall(
+        f,
+        0,
+        ["doctor", "run", "--host", "codex", ...args],
+        {
+          skillRoot: skill,
+        }
       );
 
-      return readDoctorOutput(f.output().path);
+      const written = readDoctorOutput(output.path);
+
+      assert.equal(output.ok, written.ok);
+
+      return written;
     };
 
     let report = await run();
@@ -198,8 +198,8 @@ test("doctor report resolves writers and level and reports integrity and config 
     assert.equal(runResult.level, "low");
     fs.writeFileSync(path.join(skill, "SKILL.md"), "drift");
     report = await run();
+    assert.equal(report.ok, false);
     assert.equal(report.reason, "integrity-drift");
-    assert.equal(f.output().ok, false);
     fs.writeFileSync(
       path.join(skill, "skill-hashes.json"),
       JSON.stringify(generateSkillHashes(skill))
@@ -250,19 +250,16 @@ test("doctor resolves the utility entry of the host and reports a missing one", 
     );
 
     const run = async (args: string[] = []) => {
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          ["doctor", "run", "--session", f.session, "--host", "codex", ...args],
-          {
-            ...f.deps,
-            skillRoot: skill,
-          }
-        ),
-        0
+      const { output } = await expectCall(
+        f,
+        0,
+        ["doctor", "run", "--host", "codex", ...args],
+        {
+          skillRoot: skill,
+        }
       );
 
-      return readDoctorOutput(f.output().path);
+      return readDoctorOutput(output.path);
     };
 
     const report = await run();
@@ -357,20 +354,16 @@ test("doctor resolves the utility entry per canonical platform", async () => {
     );
 
     const run = async (args: string[] = []) => {
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          ["doctor", "run", "--session", f.session, "--host", "codex", ...args],
-          {
-            ...f.deps,
-            skillRoot: skill,
-          }
-        ),
+      const { output } = await expectCall(
+        f,
         0,
-        JSON.stringify(f.lines)
+        ["doctor", "run", "--host", "codex", ...args],
+        {
+          skillRoot: skill,
+        }
       );
 
-      return readDoctorOutput(f.output().path);
+      return readDoctorOutput(output.path);
     };
 
     const expected = {
@@ -485,15 +478,14 @@ test("doctor reports the session host and keeps it inside the capped summary", a
     );
 
     const run = async (host: string) => {
-      f.lines.length = 0;
-      assert.equal(
-        await main(["doctor", "run", "--session", f.session, "--host", host], {
-          ...f.deps,
+      const { output: out } = await expectCall(
+        f,
+        0,
+        ["doctor", "run", "--host", host],
+        {
           skillRoot: skill,
-        }),
-        0
+        }
       );
-      const out = f.output();
 
       return {
         out,
@@ -559,15 +551,13 @@ test("doctor lists sandbox removals only for dropped delegates excluding the hos
       sandboxSupported: Record<string, boolean> | undefined,
       liveness: Record<string, boolean>
     ) => {
-      f.lines.length = 0;
-      await main(["doctor", "run", "--session", f.session, "--host", "agy"], {
-        ...f.deps,
+      const { output } = await callTool(f, ["doctor", "run", "--host", "agy"], {
         skillRoot: skill,
         liveness,
         ...(sandboxSupported && { sandboxSupported }),
       });
 
-      return readDoctorOutput(f.output().path);
+      return readDoctorOutput(output.path);
     };
 
     const live = { opencode: true, claude: true, codex: true, copilot: true };
@@ -641,16 +631,14 @@ test("doctor reports configured writeConcurrency defaulting to 5 when omitted or
     );
 
     const run = async () => {
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          ["doctor", "run", "--session", f.session, "--host", "codex"],
-          { ...f.deps, skillRoot: skill }
-        ),
-        0
+      const { output } = await expectCall(
+        f,
+        0,
+        ["doctor", "run", "--host", "codex"],
+        { skillRoot: skill }
       );
 
-      return readDoctorOutput(f.output().path);
+      return readDoctorOutput(output.path);
     };
 
     const configured = await run();
@@ -701,16 +689,15 @@ test("doctor pricing override problems are warnings that never fail the report",
 
     const run = async (config: string) => {
       fs.writeFileSync(path.join(skill, "config.jsonc"), config);
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          ["doctor", "run", "--session", f.session, "--host", "codex"],
-          { ...f.deps, skillRoot: skill }
-        ),
-        0
+
+      const { output } = await expectCall(
+        f,
+        0,
+        ["doctor", "run", "--host", "codex"],
+        { skillRoot: skill }
       );
 
-      return readDoctorOutput(f.output().path);
+      return readDoctorOutput(output.path);
     };
 
     let report = await run(JSON.stringify(base));
@@ -779,16 +766,16 @@ test("doctor requires an alias-normalized coding entry for the host", async () =
     const config = path.join(skill, "config.jsonc");
 
     const run = async (host: string) => {
-      f.lines.length = 0;
-      assert.equal(
-        await main(["doctor", "run", "--session", f.session, "--host", host], {
-          ...f.deps,
+      const { output } = await expectCall(
+        f,
+        0,
+        ["doctor", "run", "--host", host],
+        {
           skillRoot: skill,
-        }),
-        0
+        }
       );
 
-      return readDoctorOutput(f.output().path);
+      return readDoctorOutput(output.path);
     };
 
     // Missing host writer entry (other host present)
@@ -1018,16 +1005,11 @@ test("doctor run on a declared host adds ledger status, per-level writers and de
     const skill = doctorSkill(f.root);
 
     const run = async (args: string[]) => {
-      f.lines.length = 0;
-      assert.equal(
-        await main(["doctor", "run", "--session", f.session, ...args], {
-          ...f.deps,
-          skillRoot: skill,
-        }),
-        0
-      );
+      const { output } = await expectCall(f, 0, ["doctor", "run", ...args], {
+        skillRoot: skill,
+      });
 
-      return { out: f.output(), report: readDoctorOutput(f.output().path) };
+      return { out: output, report: readDoctorOutput(output.path) };
     };
 
     const { out, report } = await run(["--host", "codex"]);
@@ -1089,29 +1071,27 @@ test("doctor run keeps exit 0 and reports config-invalid when the gates would re
   try {
     const skill = doctorSkill(f.root, "skill-gates", { diagnostics: "yes" });
 
-    assert.equal(
-      await main(["doctor", "run", "--session", f.session, "--host", "codex"], {
-        ...f.deps,
+    const { output } = await expectCall(
+      f,
+      0,
+      ["doctor", "run", "--host", "codex"],
+      {
         skillRoot: skill,
-      }),
-      0
+      }
     );
 
-    const invalid = readDoctorOutput(f.output().path);
+    const invalid = readDoctorOutput(output.path);
 
     assert.equal(invalid.ok, false);
     assert.equal(invalid.reason, "config-invalid");
 
     // The same config refuses every other action.
-    f.lines.length = 0;
-    assert.equal(
-      await main(["status", "show", "--session", f.session], {
-        ...f.deps,
-        skillRoot: skill,
-      }),
-      2
-    );
-    assert.equal(f.output().reason, "config-invalid");
+
+    const { output: status } = await expectCall(f, 2, ["status", "show"], {
+      skillRoot: skill,
+    });
+
+    assert.equal(status.reason, "config-invalid");
   } finally {
     f.cleanup();
   }
@@ -1125,14 +1105,13 @@ test("doctor run reports a corrupt ledger as a structured finding and skips it u
     corruptLedger(f.session);
 
     const run = async (args: string[]) => {
-      f.lines.length = 0;
-
-      const exit = await main(
-        ["doctor", "run", "--session", f.session, "--host", "codex", ...args],
-        { ...f.deps, skillRoot: skill }
+      const { exit, output } = await callTool(
+        f,
+        ["doctor", "run", "--host", "codex", ...args],
+        { skillRoot: skill }
       );
 
-      return { exit, out: f.output() };
+      return { exit, out: output };
     };
 
     const corrupt = await run([]);

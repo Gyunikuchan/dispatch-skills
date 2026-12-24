@@ -5,6 +5,7 @@ import path from "node:path";
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { FILE_PLAN } from "../../helpers/artifacts.ts";
+import { writeFile, writeFiles } from "../../helpers/files.ts";
 import { narrow, text, withFields } from "../../helpers/guards.ts";
 import { head, landTask } from "./delivery-run.ts";
 import { snapshot } from "./repo-snapshot.ts";
@@ -48,11 +49,7 @@ export const callerCommit = (
   files: Record<string, string>,
   message = "caller change"
 ) => {
-  for (const [name, content] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(r.root, name)), { recursive: true });
-    fs.writeFileSync(path.join(r.root, name), content);
-  }
-
+  writeFiles(r.root, files);
   r.git(["add", "--", ...Object.keys(files)]);
   r.git(["commit", "-q", "-m", message]);
 
@@ -134,8 +131,7 @@ export const repair = async (r: Repo, files: Record<string, string | null>) => {
     if (content === null) {
       fs.rmSync(file);
     } else {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, content);
+      writeFile(file, content);
     }
   }
 

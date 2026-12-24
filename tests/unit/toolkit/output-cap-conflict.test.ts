@@ -3,15 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import {
-  defined,
-  listOf,
-  readJson,
-  text,
-  withFields,
-} from "../../helpers/guards.ts";
+import { listOf, text, withFields, narrow } from "../../helpers/guards.ts";
+import { integrationDir } from "../../helpers/ledger-setup.ts";
+import { expectCall } from "../../helpers/session-call.ts";
 import { PLAN, resumeSession } from "./helpers/resume-session.ts";
 
 const PATHS = Array.from(
@@ -35,7 +30,7 @@ test("a conflict of 60 paths keeps every path in the result file and the printed
     await s.open();
 
     const writer = await s.launch("T1");
-    const integration = path.join(s.f.session, ".state/worktrees/integration");
+    const integration = integrationDir(s.f.session);
 
     for (const file of PATHS) {
       fs.writeFileSync(path.join(writer, file), "writer\n");
@@ -45,16 +40,12 @@ test("a conflict of 60 paths keeps every path in the result file and the printed
     await s.finish("T1");
     s.git.commit(integration, "conflicting change");
 
-    s.f.lines.length = 0;
+    const { output, value } = await expectCall(s.f, 0, [
+      "worktree",
+      "land",
+      "T1",
+    ]);
 
-    const exit = await main(
-      ["worktree", "land", "T1", "--session", s.f.session],
-      s.f.deps
-    );
-
-    const output = s.f.output();
-
-    assert.equal(exit, 0, s.f.lines.join("\n"));
     assert.equal(output.reason, "conflict");
     assert.ok(
       Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES,
@@ -63,10 +54,7 @@ test("a conflict of 60 paths keeps every path in the result file and the printed
 
     assert.match(output.summary, /\+\d+ more in result/u);
 
-    const { paths } = readJson(
-      defined(output.path),
-      withFields({ paths: listOf(text) })
-    );
+    const { paths } = narrow(value, withFields({ paths: listOf(text) }));
 
     assert.deepEqual(paths.toSorted(), PATHS);
   } finally {

@@ -26,7 +26,6 @@ import {
   callKeyOf,
   callStageOf,
 } from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import { rowsInSeveralRuns } from "../../../skills/dispatch/scripts/toolkit/diagnostics-hosts.ts";
 import type { HostReadLog } from "../../../skills/dispatch/scripts/toolkit/diagnostics-hosts.ts";
@@ -59,6 +58,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { cleanSpec } from "../../helpers/artifacts.ts";
 import { observe } from "../../helpers/call-context.ts";
+import { writeJson } from "../../helpers/files.ts";
 import {
   defined,
   listOf,
@@ -68,7 +68,6 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
-import { mainWith } from "../../helpers/main-with.ts";
 import { reportingDelegate } from "../../helpers/reporting-delegate.ts";
 import {
   saveRound,
@@ -76,6 +75,7 @@ import {
   roundDirectory,
 } from "../../helpers/review-round.ts";
 import { EMPTY_RUN } from "../../helpers/run-facts.ts";
+import { expectCall, callTool } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { minimalConfig, copySkill } from "../../helpers/skill-copy.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
@@ -92,7 +92,6 @@ import {
   listCaptures,
   patchManifest,
   writeCapture,
-  writeJson,
   captureBody,
 } from "./helpers/session.ts";
 
@@ -2402,15 +2401,10 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
     };
 
     for (let i = 0; i < 2; i += 1) {
-      f.lines.length = 0;
-      assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await mainWith(
-          ["delegate", "run", "--session", f.session, "--host", "opencode"],
-          { ...f.deps, handler }
-        ),
-        0
-      );
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await expectCall(f, 0, ["delegate", "run", "--host", "opencode"], {
+        handler,
+      });
     }
 
     const facts = sessionFacts(
@@ -2483,24 +2477,16 @@ test("disabled toolkit diagnostics add no fields or artifacts and diagnostic I/O
         };
       };
 
-      assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await mainWith(
-          [
-            "review",
-            "run",
-            "plan.md",
-            "--session",
-            f.session,
-            "--host",
-            "codex",
-          ],
-          { ...f.deps, handler }
-        ),
-        4
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { output } = await expectCall(
+        f,
+        4,
+        ["review", "run", "plan.md", "--host", "codex"],
+        { handler }
       );
-      assert.equal(f.output().reason, "native-pending");
-      assert.doesNotMatch(defined(f.lines[0]), /diagnostic|retro/u);
+
+      assert.equal(output.reason, "native-pending");
+      assert.doesNotMatch(JSON.stringify(output), /diagnostic|retro/u);
 
       if (!enabled) {
         assert.deepEqual(listCaptures(f.session), []);
@@ -2582,20 +2568,11 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
       throw new Error("after durable slot boundary");
     };
 
-    assert.equal(
-      await mainWith(
-        [
-          "review",
-          "run",
-          "example.plan.md",
-          "--session",
-          f.session,
-          "--host",
-          "codex",
-        ],
-        { ...f.deps, handler }
-      ),
-      2
+    await expectCall(
+      f,
+      2,
+      ["review", "run", "example.plan.md", "--host", "codex"],
+      { handler }
     );
     writeCapture(f.session, "corrupt.json", { notACapture: true });
 
@@ -5104,23 +5081,14 @@ test("diagnostics render reads review choices only while diagnostics are enabled
           })
         );
 
-        assert.equal(
-          // oxlint-disable-next-line eslint/no-await-in-loop -- sequential appends build the ledger the render reads
-          await main(
-            ["ledger", "append", file, "--session", f.session],
-            f.deps
-          ),
-          0
-        );
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential appends build the ledger the render reads
+        await expectCall(f, 0, ["ledger", "append", file]);
       }
 
       const diagnostics = path.join(f.session, "diagnostics.md");
 
-      assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each iteration observes its own fixture
-        await main(["diagnostics", "render", "--session", f.session], f.deps),
-        0
-      );
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each iteration observes its own fixture
+      await expectCall(f, 0, ["diagnostics", "render"]);
 
       if (enabled) {
         assert.match(
@@ -5459,22 +5427,13 @@ test("verification stage names a brief verifier capture and collects nothing whe
       );
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- each iteration observes its own fixture
-      const exit = await main(
-        [
-          "brief",
-          "verifier",
-          values,
-          "--session",
-          f.session,
-          "--host",
-          "codex",
-        ],
-        f.deps
-      );
-
-      assert.equal(exit, 0, f.lines.join(" | "));
-
-      const output = f.lines.join("\n");
+      const { output } = await expectCall(f, 0, [
+        "brief",
+        "verifier",
+        values,
+        "--host",
+        "codex",
+      ]);
 
       assert.equal(
         rowsOf(foldLedger(f.session), "integrate", "verification-brief").length,
@@ -5491,7 +5450,7 @@ test("verification stage names a brief verifier capture and collects nothing whe
         );
       } else {
         assert.deepEqual(listCaptures(f.session), []);
-        assert.equal(/diagnostic|retro/iu.test(output), false, output);
+        assert.doesNotMatch(JSON.stringify(output), /diagnostic|retro/iu);
       }
     } finally {
       f.cleanup();
@@ -6001,28 +5960,20 @@ test("launch record: brief explorer and brief orchestrator each record the brief
     const deps = { ...f.deps, skillRoot: skill };
     seedDesignSession(f);
 
-    const explorerExit = await main(
+    await expectCall(
+      f,
+      0,
       [
         "brief",
         "explorer",
         "--json",
         '{"objective":"Explore","questions":["How?"]}',
-        "--session",
-        f.session,
         "--host",
         "codex",
       ],
       deps
     );
-
-    assert.equal(explorerExit, 0, f.lines.join(" | "));
-
-    const orchestratorExit = await main(
-      [...orchestratorFlags, "--session", f.session, "--host", "codex"],
-      deps
-    );
-
-    assert.equal(orchestratorExit, 0, f.lines.join(" | "));
+    await expectCall(f, 0, [...orchestratorFlags, "--host", "codex"], deps);
     assert.deepEqual(
       launchesOfSession(f.session).toSorted(byFile),
       [
@@ -6048,7 +5999,9 @@ test("launch record: brief verifier records the verifier lead brief it wrote as 
     const skill = skillWithConfig(f.root, true);
     f.artifact("mission.spec.md", cleanSpec());
 
-    const exit = await main(
+    await expectCall(
+      f,
+      0,
       [
         "brief",
         "verifier",
@@ -6060,15 +6013,12 @@ test("launch record: brief verifier records the verifier lead brief it wrote as 
           cycle: "1",
           constraints: "Check the first increment goal",
         }),
-        "--session",
-        f.session,
         "--host",
         "codex",
       ],
-      { ...f.deps, skillRoot: skill }
+      { skillRoot: skill }
     );
 
-    assert.equal(exit, 0, f.lines.join(" | "));
     assert.deepEqual(launchesOfSession(f.session), [
       {
         role: "verifier-lead",
@@ -6089,19 +6039,13 @@ test("launch record: a failed brief orchestrator writes no record", async () => 
     seedDesignSession(f);
 
     // The seeded increment is complete but for one required flag, so the render refuses before it writes a brief.
-    assert.notEqual(
-      await main(
-        [
-          ...orchestratorFlags.slice(0, 4),
-          "--session",
-          f.session,
-          "--host",
-          "codex",
-        ],
-        { ...f.deps, skillRoot: skill }
-      ),
-      0
+    const { exit } = await callTool(
+      f,
+      [...orchestratorFlags.slice(0, 4), "--host", "codex"],
+      { skillRoot: skill }
     );
+
+    assert.notEqual(exit, 0);
     assert.deepEqual(launchesOfSession(f.session), []);
   } finally {
     f.cleanup();

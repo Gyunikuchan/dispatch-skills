@@ -9,14 +9,21 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { normalizeBindPath } from "../../../skills/dispatch/scripts/toolkit/bind-path.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "../../helpers/append-one.ts";
 import { cleanPlan, cleanSpec } from "../../helpers/artifacts.ts";
-import { defined, isError, narrow, refusal } from "../../helpers/guards.ts";
+import {
+  defined,
+  flag,
+  isError,
+  narrow,
+  refusal,
+  withFields,
+} from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import { expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 test("ledger bind suffixes match their keys while prior retries stay write-free", async () => {
@@ -28,14 +35,10 @@ test("ledger bind suffixes match their keys while prior retries stay write-free"
     f.artifact("p.plan.md", cleanPlan());
     f.artifact("d.design.md", "design");
 
-    const append = async (record: JsonObject) => {
-      f.lines.length = 0;
+    const append = async (exit: number, record: JsonObject) => {
       fs.writeFileSync(input, JSON.stringify(record));
 
-      return await main(
-        ["ledger", "append", "--session", f.session, input],
-        f.deps
-      );
+      return await expectCall(f, exit, ["ledger", "append", input]);
     };
 
     const bind = {
@@ -50,26 +53,21 @@ test("ledger bind suffixes match their keys while prior retries stay write-free"
       ["plan", "s.spec.md"],
       ["design", "p.plan.md"],
     ]) {
-      assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await append({
-          ...bind,
-          data: { ...bind.data, [defined(kind)]: file },
-        }),
-        1
-      );
-      assert.equal(f.output().reason, "invalid-record");
-      assert.match(
-        f.output().summary,
-        new RegExp(String.raw`data\.` + kind, "u")
-      );
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { output } = await append(1, {
+        ...bind,
+        data: { ...bind.data, [defined(kind)]: file },
+      });
+
+      assert.equal(output.reason, "invalid-record");
+      assert.match(output.summary, new RegExp(String.raw`data\.` + kind, "u"));
       assert.deepEqual(foldLedger(f.session).records, []);
     }
 
-    assert.equal(await append(bind), 0);
+    await append(0, bind);
     const stored = foldLedger(f.session).records;
     fs.unlinkSync(path.join(f.root, "s.spec.md"));
-    assert.equal(await append(bind), 0);
+    await append(0, bind);
     assert.deepEqual(foldLedger(f.session).records, stored);
 
     const legacy = {
@@ -84,12 +82,8 @@ test("ledger bind suffixes match their keys while prior retries stay write-free"
     });
 
     const prior = foldLedger(f.session);
-    assert.equal(await append(legacy), 0);
-    assert.equal(
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8")).deduped,
-      true
-    );
+    const { value } = await append(0, legacy);
+    assert.equal(narrow(value, withFields({ deduped: flag })).deduped, true);
     assert.deepEqual(foldLedger(f.session), prior);
   } finally {
     f.cleanup();
@@ -203,8 +197,7 @@ test("ledger records reject escaping links and allow contained links", async () 
     fs.writeFileSync(path.join(f.session, "s.spec.md"), cleanSpec());
     f.artifact("p.plan.md", cleanPlan());
 
-    const append = async (key: string) => {
-      f.lines.length = 0;
+    const append = async (exit: number, key: string) => {
       fs.writeFileSync(
         input,
         JSON.stringify({
@@ -215,13 +208,10 @@ test("ledger records reject escaping links and allow contained links", async () 
         })
       );
 
-      return await main(
-        ["ledger", "append", "--session", f.session, input],
-        f.deps
-      );
+      return await expectCall(f, exit, ["ledger", "append", input]);
     };
 
-    assert.equal(await append("contained"), 0);
+    await append(0, "contained");
     outside.artifact("s.spec.md", "outside spec");
     fs.unlinkSync(linked);
     fs.symlinkSync(
@@ -229,9 +219,9 @@ test("ledger records reject escaping links and allow contained links", async () 
       linked,
       process.platform === "win32" ? "junction" : "dir"
     );
-    assert.equal(await append("escaped"), 1);
-    assert.equal(f.output().reason, "invalid-record");
-    assert.match(f.output().summary, /data.spec/u);
+    const { output } = await append(1, "escaped");
+    assert.equal(output.reason, "invalid-record");
+    assert.match(output.summary, /data.spec/u);
     fs.unlinkSync(linked);
   } finally {
     f.cleanup();

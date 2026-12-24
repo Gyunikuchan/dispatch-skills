@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { main as entryMain } from "../../../skills/dispatch/scripts/dispatch.ts";
 import { generateSkillHashes } from "../../../skills/dispatch/scripts/lib/integrity.ts";
+import { runEntry } from "../../helpers/entry-call.ts";
 import {
   anything,
   defined,
@@ -15,6 +15,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { onlyLine, readOutput } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { patchManifest } from "./helpers/session.ts";
 
@@ -42,21 +43,16 @@ const captureFixture = (memory = false) => {
   };
 
   const capture = async () => {
-    f.lines.length = 0;
+    const { exit, lines } = await runEntry(deps, [
+      "session",
+      "controller-capture",
+      "--session-dir",
+      f.session,
+      "--host",
+      "codex",
+    ]);
 
-    const exit = await entryMain(
-      [
-        "session",
-        "controller-capture",
-        "--session-dir",
-        f.session,
-        "--host",
-        "codex",
-      ],
-      deps
-    );
-
-    return { exit, out: f.output() };
+    return { exit, out: readOutput(onlyLine(lines)) };
   };
 
   return {
@@ -312,25 +308,18 @@ const modelFixture = () => {
   const deps = { ...f.deps, cwd: () => f.root, run: repo.run };
 
   const capture = async (extra: string[] = []) => {
-    f.lines.length = 0;
+    const { exit, lines } = await runEntry(deps, [
+      "session",
+      "controller-capture",
+      "--session-dir",
+      f.session,
+      ...(extra.includes("--host") ? [] : ["--host", "codex"]),
+      ...extra,
+    ]);
 
-    const exit = await entryMain(
-      [
-        "session",
-        "controller-capture",
-        "--session-dir",
-        f.session,
-        ...(extra.includes("--host") ? [] : ["--host", "codex"]),
-        ...extra,
-      ],
-      deps
-    );
+    const line = onlyLine(lines);
 
-    return {
-      exit,
-      out: f.output(),
-      value: parseJson(defined(f.lines.at(-1)), anything),
-    };
+    return { exit, out: readOutput(line), value: parseJson(line, anything) };
   };
 
   const controller = path.join(f.session, "controller");

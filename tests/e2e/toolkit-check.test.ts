@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined } from "../helpers/guards.ts";
+import { crashAt } from "../helpers/session-call.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 // The rest of `check run` (evidence, reuse, mutation, waivers) runs against the Git model in
@@ -83,11 +84,10 @@ test("moves an unused checkout to a moved caller once, also after a stop between
 
     const moved = commitCaller("first.txt");
 
-    const stopped = await f.run(["check", "run"], (at) => {
-      if (at === "refresh:after-move") {
-        throw new Error("stop");
-      }
-    });
+    const stopped = await f.run(
+      ["check", "run"],
+      crashAt("refresh:after-move")
+    );
 
     assert.equal(stopped.exit, 2);
     assert.equal(f.git(["rev-parse", "HEAD"], f.integration), moved);

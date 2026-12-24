@@ -18,17 +18,16 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
+import {
+  createdPath,
+  isRepositoryChange,
+  pendingRun,
+  reviewResult,
+} from "../helpers/session-results.ts";
 import { copySkill } from "../helpers/skill-copy.ts";
 import { taskStep } from "../helpers/task-step.ts";
 import { CLEAN } from "./helpers/e2e.ts";
-import {
-  reviewRepo,
-  cleanReviewer,
-  createdPath,
-  pendingRun,
-  isRepositoryChange,
-  reviewResult,
-} from "./helpers/review-run.ts";
+import { reviewRepo, cleanReviewer } from "./helpers/review-run.ts";
 import type { ReviewRepo } from "./helpers/review-run.ts";
 
 // A report names a checkout by its stored path, which folds case on Windows.
@@ -78,8 +77,7 @@ const nativeRound = async (f: ReviewRepo) => {
   f.deps.liveness = { claude: true };
   f.deps.delegate = cleanReviewer;
 
-  await f.level("low");
-  await f.approve();
+  await f.approveLow();
 };
 
 // Creates T1 with a candidate edit to src/file.ts, then submits it without integrating; returns the task worktree.

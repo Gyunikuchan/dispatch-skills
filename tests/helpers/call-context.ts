@@ -25,11 +25,6 @@ const silent: CallObserver = {
   },
 };
 
-/** The observer of the fixture, as `mainWith` takes it. */
-export const observerOf = ({ caller: { observer } }: { caller: Caller }) => ({
-  ...(observer && { observer }),
-});
-
 /** The context field for `observer`, whose missing members stay silent. */
 export const observerField = (observer: Partial<CallObserver> | undefined) =>
   observer && { observer: { ...silent, ...observer } };

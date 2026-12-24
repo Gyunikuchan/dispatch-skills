@@ -9,6 +9,7 @@ import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import { FILE_PLAN } from "../helpers/artifacts.ts";
 import { listOf, narrow, text, withFields } from "../helpers/guards.ts";
+import { crashAt } from "../helpers/session-call.ts";
 import { taskStep } from "../helpers/task-step.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
@@ -67,12 +68,6 @@ const integrateStep = async (
     { handler: taskStep(integrate) }
   );
 
-const crash = (point: string) => (at: string) => {
-  if (at === point) {
-    throw new Error("simulated crash");
-  }
-};
-
 describe("toolkit integrate step", () => {
   it("tells an applied pick from one that never ran by patch-id, and faults with the subcommand and cwd when patch-id fails", async () => {
     const r = await toolkitRepo();
@@ -99,7 +94,7 @@ describe("toolkit integrate step", () => {
 
       // The recorded start has no pick behind it, so the retry must pick instead of taking HEAD for the applied candidate.
       const crashed = await integrateStep(r, "T1", {
-        hook: crash("integrate:after-pick"),
+        hook: crashAt("integrate:after-pick"),
       });
 
       assert.equal(crashed.exit, 2);
@@ -141,7 +136,7 @@ describe("toolkit integrate step", () => {
     });
 
     try {
-      await r.level();
+      await r.approveLow();
       await candidate(r, "T1", "writer\n", { [SPECIAL]: "writer\n" });
       fs.writeFileSync(path.join(r.integration, SPECIAL), "integration\n");
 

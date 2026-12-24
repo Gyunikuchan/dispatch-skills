@@ -26,13 +26,12 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { saveIntegrationRound } from "../../helpers/review-round.ts";
+import { crashAt } from "../../helpers/session-call.ts";
 import { taskStep } from "../../helpers/task-step.ts";
 import { checkRepo } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
 import {
   doneRows,
-  call,
-  crashAt,
   ledgerEvidence,
   landValue,
   summaryOf,
@@ -136,12 +135,12 @@ describe("worktree land on the Git model", () => {
     try {
       await integrated(r, ONE);
 
-      const unchecked = await call(r, ["worktree", "land", "T1", "--no-check"]);
+      const unchecked = await r.run(["worktree", "land", "T1", "--no-check"]);
 
       assert.equal(unchecked.exit, 0, JSON.stringify(unchecked));
       assert.equal(narrow(defined(unchecked.value), landValue).check, null);
-      assert.equal(summaryOf(unchecked.envelope).check, "skipped");
-      assert.deepEqual(summaryOf(unchecked.envelope).only.steps, STEPS);
+      assert.equal(summaryOf(unchecked.output).check, "skipped");
+      assert.deepEqual(summaryOf(unchecked.output).only.steps, STEPS);
       assert.equal(ledgerEvidence(r).length, 0);
 
       const pending = await gate(r);
@@ -165,17 +164,17 @@ describe("worktree land on the Git model", () => {
     try {
       await integrated(r, ONE);
 
-      const checked = await call(r, ["worktree", "land", "T1"]);
+      const checked = await r.run(["worktree", "land", "T1"]);
 
       assert.equal(checked.exit, 0, JSON.stringify(checked));
-      assert.deepEqual(summaryOf(checked.envelope).only.steps, STEPS);
-      assert.equal(summaryOf(checked.envelope).check, "2 passed");
+      assert.deepEqual(summaryOf(checked.output).only.steps, STEPS);
+      assert.equal(summaryOf(checked.output).check, "2 passed");
       assert.deepEqual(
         ledgerEvidence(r).map((row) => row.data.command),
         PLAN_COMMANDS
       );
 
-      const reused = await call(r, ["worktree", "land", "T1"]);
+      const reused = await r.run(["worktree", "land", "T1"]);
 
       assert.equal(reused.exit, 0, JSON.stringify(reused));
 
@@ -184,7 +183,7 @@ describe("worktree land on the Git model", () => {
       assert.equal(check.reused, 2);
       assert.equal(check.executed, 0);
 
-      const fresh = await call(r, ["worktree", "land", "T1", "--no-reuse"]);
+      const fresh = await r.run(["worktree", "land", "T1", "--no-reuse"]);
 
       assert.equal(fresh.exit, 0, JSON.stringify(fresh));
 
@@ -203,11 +202,11 @@ describe("worktree land on the Git model", () => {
     try {
       await integrated(r, ONE);
 
-      const once = await call(r, ["worktree", "land", "T1"]);
+      const once = await r.run(["worktree", "land", "T1"]);
 
       assert.equal(once.exit, 0, JSON.stringify(once));
       assert.equal(narrow(defined(once.value), landValue).check, null);
-      assert.equal(summaryOf(once.envelope).check, "no checks");
+      assert.equal(summaryOf(once.output).check, "no checks");
       assert.equal(ledgerEvidence(r).length, 0);
     } finally {
       r.cleanup();
@@ -220,15 +219,15 @@ describe("worktree land on the Git model", () => {
     try {
       await integrated(r, ONE);
 
-      const failed = await call(r, ["worktree", "land", "T1"]);
+      const failed = await r.run(["worktree", "land", "T1"]);
 
       assert.equal(failed.exit, 0);
-      assert.equal(failed.envelope.ok, false);
-      assert.equal(failed.envelope.reason, "checks-failed");
-      assert.equal(failed.envelope.step, "check");
-      assert.equal(failed.envelope.help, "check run");
+      assert.equal(failed.output.ok, false);
+      assert.equal(failed.output.reason, "checks-failed");
+      assert.equal(failed.output.step, "check");
+      assert.equal(failed.output.help, "check run");
       assert.match(
-        failed.envelope.summary,
+        failed.output.summary,
         /^check: checks-failed; 2 checks, 1 failed, 0 mutated, 0 dirty; first 1: node -e "process\.exit\(1\)" \(\.state\/evidence\/[0-9a-f]+\.json\)$/u
       );
       assert.deepEqual(
@@ -238,10 +237,10 @@ describe("worktree land on the Git model", () => {
       );
       assert.equal(ledgerEvidence(r).length, 2);
 
-      const rerun = await call(r, ["worktree", "land", "T1"]);
+      const rerun = await r.run(["worktree", "land", "T1"]);
 
-      assert.equal(rerun.envelope.reason, "checks-failed");
-      assert.equal(rerun.envelope.step, "check");
+      assert.equal(rerun.output.reason, "checks-failed");
+      assert.equal(rerun.output.step, "check");
       assert.equal(ledgerEvidence(r).length, 4);
       assert.equal(
         rowsOf(foldLedger(r.session), "writer", "finished").length,
@@ -259,22 +258,21 @@ describe("worktree land on the Git model", () => {
     try {
       await integrated(r, ONE);
 
-      const crashed = await call(
-        r,
+      const crashed = await r.run(
         ["worktree", "land", "T1"],
         crashAt("check:after-evidence", 2)
       );
 
       assert.equal(crashed.exit, 2);
-      assert.equal(crashed.envelope.step, "check");
-      assert.equal(crashed.envelope.help, "check run");
+      assert.equal(crashed.output.step, "check");
+      assert.equal(crashed.output.help, "check run");
       assert.equal(ledgerEvidence(r).length, 1);
 
-      const rerun = await call(r, ["worktree", "land", "T1"]);
+      const rerun = await r.run(["worktree", "land", "T1"]);
 
       assert.equal(rerun.exit, 0, JSON.stringify(rerun));
-      assert.deepEqual(summaryOf(rerun.envelope).only.steps, STEPS);
-      assert.equal(summaryOf(rerun.envelope).check, "2 passed");
+      assert.deepEqual(summaryOf(rerun.output).only.steps, STEPS);
+      assert.equal(summaryOf(rerun.output).check, "2 passed");
       assert.deepEqual(
         ledgerEvidence(r)
           .slice(-2)
@@ -304,14 +302,14 @@ describe("worktree land on the Git model", () => {
       assert.equal(aborted.exit, 0, JSON.stringify(aborted));
 
       const before = foldLedger(r.session).records.length;
-      const stopped = await call(r, ["worktree", "land", "T1"]);
+      const stopped = await r.run(["worktree", "land", "T1"]);
 
       assert.equal(stopped.exit, 0);
-      assert.equal(stopped.envelope.ok, false);
-      assert.equal(stopped.envelope.reason, "integration-abandoned");
-      assert.equal(stopped.envelope.step, "integrate");
-      assert.equal(stopped.envelope.help, "worktree create");
-      assert.match(stopped.envelope.summary, /worktree create T1/u);
+      assert.equal(stopped.output.ok, false);
+      assert.equal(stopped.output.reason, "integration-abandoned");
+      assert.equal(stopped.output.step, "integrate");
+      assert.equal(stopped.output.help, "worktree create");
+      assert.match(stopped.output.summary, /worktree create T1/u);
       assert.deepEqual(
         narrow(
           defined(stopped.value),
@@ -354,15 +352,13 @@ describe("worktree land on the Git model", () => {
       });
 
       const head = await r.gitOut(["rev-parse", "HEAD"], r.integration);
-      const stale = await call(r, ["worktree", "land", "T1"]);
+      const stale = await r.run(["worktree", "land", "T1"]);
 
       assert.equal(stale.exit, 4);
-      assert.equal(stale.envelope.reason, "stale-candidate");
-      assert.equal(stale.envelope.step, "integrate");
-      assert.equal(stale.envelope.help, "worktree land");
-      assert.ok(
-        stale.envelope.summary.startsWith("integrate: stale-candidate")
-      );
+      assert.equal(stale.output.reason, "stale-candidate");
+      assert.equal(stale.output.step, "integrate");
+      assert.equal(stale.output.help, "worktree land");
+      assert.ok(stale.output.summary.startsWith("integrate: stale-candidate"));
       assert.equal(await r.gitOut(["rev-parse", "HEAD"], r.integration), head);
       assert.equal(rowsOf(foldLedger(r.session), "ruling").length, 0);
 
@@ -371,15 +367,15 @@ describe("worktree land on the Git model", () => {
 
       fs.writeFileSync(extra, "dirty");
 
-      const dirty = await call(r, ack);
+      const dirty = await r.run(ack);
 
       assert.equal(dirty.exit, 4);
-      assert.equal(dirty.envelope.reason, "integration-dirty");
+      assert.equal(dirty.output.reason, "integration-dirty");
       assert.equal(await r.gitOut(["rev-parse", "HEAD"], r.integration), head);
 
       fs.rmSync(extra);
 
-      const acked = await call(r, ack);
+      const acked = await r.run(ack);
 
       assert.equal(acked.exit, 0, JSON.stringify(acked));
       assert.equal(doneRows(r).length, 1);

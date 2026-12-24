@@ -9,7 +9,6 @@ import {
   readDb,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   foldLedger,
   queryLedger,
@@ -22,6 +21,7 @@ import { appendOne } from "../../helpers/append-one.ts";
 import { cleanPlan, cleanSpec } from "../../helpers/artifacts.ts";
 import { defined, narrow, refusal } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 test("ledger bindings preserve rulings queries and input validation", async () => {
@@ -32,15 +32,9 @@ test("ledger bindings preserve rulings queries and input validation", async () =
     let n = 0;
 
     const call = async (record: unknown) => {
-      f.lines.length = 0;
       fs.writeFileSync(input, JSON.stringify(record));
 
-      const exit = await main(
-        ["ledger", "append", "--session", f.session, input],
-        f.deps
-      );
-
-      const output = f.output();
+      const { exit, output } = await callTool(f, ["ledger", "append", input]);
 
       return {
         exit,
@@ -167,17 +161,17 @@ test("ledger bindings preserve rulings queries and input validation", async () =
       ).length,
       2
     );
-    f.lines.length = 0;
-    assert.equal(
-      await main(
-        ["ledger", "query", "--session", f.session, "--kind", "integrate"],
-        f.deps
-      ),
-      0
-    );
+
+    const { output: queried } = await expectCall(f, 0, [
+      "ledger",
+      "query",
+      "--kind",
+      "integrate",
+    ]);
+
     assert.equal(
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8")).length,
+      JSON.parse(fs.readFileSync(defined(queried.path), "utf-8")).length,
       2
     );
     const folded = foldLedger(f.session);
@@ -219,43 +213,33 @@ test("ledger bindings preserve rulings queries and input validation", async () =
       );
     }
 
-    f.lines.length = 0;
-    assert.equal(
-      await main(
-        ["ledger", "query", "--session", f.session, "--kind", "bad"],
-        f.deps
-      ),
-      1
-    );
-    assert.equal(f.output().reason, "invalid-input");
+    const { output: badKind } = await expectCall(f, 1, [
+      "ledger",
+      "query",
+      "--kind",
+      "bad",
+    ]);
+
+    assert.equal(badKind.reason, "invalid-input");
 
     for (const file of ["missing", f.root]) {
-      f.lines.length = 0;
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { output } = await expectCall(f, 1, ["ledger", "append", file]);
+
+      assert.equal(output.reason, "invalid-input");
       assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await main(["ledger", "append", "--session", f.session, file], f.deps),
-        1
-      );
-      assert.equal(f.output().reason, "invalid-input");
-      assert.equal(
-        f.output().summary,
+        output.summary,
         `Cannot read ledger append record file ${file}`
       );
     }
 
     for (const extra of [[], [input, input]]) {
-      f.lines.length = 0;
-      assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await main(
-          ["ledger", "append", "--session", f.session, ...extra],
-          f.deps
-        ),
-        1
-      );
-      assert.equal(f.output().reason, "invalid-input");
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { output } = await expectCall(f, 1, ["ledger", "append", ...extra]);
+
+      assert.equal(output.reason, "invalid-input");
       assert.match(
-        f.output().summary,
+        output.summary,
         extra.length
           ? /ledger append record accepts at most one record\.json\|- input/u
           : /ledger append record requires input/u
@@ -263,18 +247,18 @@ test("ledger bindings preserve rulings queries and input validation", async () =
     }
 
     fs.writeFileSync(input, "bad");
-    f.lines.length = 0;
-    assert.equal(
-      await main(["ledger", "append", "--session", f.session, input], f.deps),
-      1
-    );
-    assert.equal(f.output().reason, "invalid-input");
+
+    const { output: usage } = await expectCall(f, 1, [
+      "ledger",
+      "append",
+      input,
+    ]);
+
+    assert.equal(usage.reason, "invalid-input");
     assert.ok(
-      f
-        .output()
-        .summary.startsWith(
-          `ledger append record from ${input} is not valid JSON: `
-        )
+      usage.summary.startsWith(
+        `ledger append record from ${input} is not valid JSON: `
+      )
     );
     const corruptSeq = foldLedger(f.session).lastSeq + 1;
 
@@ -304,12 +288,9 @@ const run = async (text: string) => {
   const f = sessionFixture({ memory: true });
 
   try {
-    const exit = await main(["ledger", "append", "--session", f.session, "-"], {
-      ...f.deps,
+    const { exit, output } = await callTool(f, ["ledger", "append", "-"], {
       readStdin: () => text,
     });
-
-    const output = f.output();
 
     return {
       exit,
@@ -384,17 +365,14 @@ test("stdin ledger appends validate records and preserve atomic batches", async 
     const f = sessionFixture({ memory: true });
 
     try {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { output } = await expectCall(f, 1, ["ledger", "append", "-"], {
+        ...(readStdin && { readStdin }),
+      });
+
+      assert.equal(output.reason, "invalid-input");
       assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await main(["ledger", "append", "--session", f.session, "-"], {
-          ...f.deps,
-          ...(readStdin && { readStdin }),
-        }),
-        1
-      );
-      assert.equal(f.output().reason, "invalid-input");
-      assert.equal(
-        f.output().summary,
+        output.summary,
         "Cannot read ledger append record from stdin"
       );
       assert.deepEqual(foldLedger(f.session).records, []);

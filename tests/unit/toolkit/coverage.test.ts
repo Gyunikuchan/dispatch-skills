@@ -20,6 +20,7 @@ import {
   admission,
   renderBudget,
 } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
+import { writeJson } from "../../helpers/files.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { memoryFs } from "../../helpers/memory-fs.ts";
 import {
@@ -80,11 +81,6 @@ interface Put {
   unfinished?: boolean;
   findings?: object[];
 }
-
-const writeJson = (file: string, value: unknown) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(value));
-};
 
 const tree = () => {
   const root = path.join(

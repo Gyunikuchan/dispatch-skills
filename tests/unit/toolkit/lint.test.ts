@@ -5,7 +5,6 @@ import { after, describe, test } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { lintArtifact } from "../../../skills/dispatch/scripts/toolkit/lint.ts";
@@ -28,9 +27,11 @@ import {
   readJson,
   text,
   withFields,
+  narrow,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { recordBound } from "../../helpers/ledger-setup.ts";
+import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 const scoped = sessionFixture({ memory: true });
@@ -54,17 +55,14 @@ const PLAN = planOf(
 const SPEC = `${minimalSpec()}## Decisions\n### DEC-1 — Use it\n`;
 
 const lint = async (name: string, source: string) => {
-  scoped.lines.length = 0;
+  const { exit, output, value } = await callTool(scoped, [
+    "lint",
+    "run",
+    scoped.artifact(name, source),
+  ]);
 
-  const exit = await main(
-    ["lint", "run", scoped.artifact(name, source), "--session", scoped.session],
-    scoped.deps
-  );
-
-  const output = scoped.output();
-
-  const result = readJson(
-    defined(output.path),
+  const result = narrow(
+    value,
     withFields({
       kind: text,
       hash: text,
@@ -77,27 +75,23 @@ const lint = async (name: string, source: string) => {
 };
 
 test("lint run arity refusal names usage", async () => {
-  scoped.lines.length = 0;
-  assert.equal(
-    await main(["lint", "run", "--session", scoped.session], scoped.deps),
-    1
-  );
-  const output = scoped.output();
+  const { output } = await expectCall(scoped, 1, ["lint", "run"]);
+
   assert.equal(output.reason, "invalid-input");
   assert.match(output.summary, /lint run <artifact> --session <session>/u);
 });
 
 test("lint run unknown edit field names allowed fields", async () => {
-  scoped.lines.length = 0;
   const file = scoped.artifact("unknown-edit.json", '{"after":"not allowed"}');
-  assert.equal(
-    await main(
-      ["lint", "run", "a.plan.md", "--session", scoped.session, "--edit", file],
-      scoped.deps
-    ),
-    1
-  );
-  const output = scoped.output();
+
+  const { output } = await expectCall(scoped, 1, [
+    "lint",
+    "run",
+    "a.plan.md",
+    "--edit",
+    file,
+  ]);
+
   assert.equal(output.reason, "invalid-input");
   assert.match(
     output.summary,
@@ -106,8 +100,6 @@ test("lint run unknown edit field names allowed fields", async () => {
 });
 
 test("lint run names a faulty edit field and the values it takes, not the fields that the ledger supplies", async () => {
-  scoped.lines.length = 0;
-
   const fields = {
     class: "typo",
     affects: ["T1"],
@@ -115,23 +107,14 @@ test("lint run names a faulty edit field and the values it takes, not the fields
     diffRef: "HEAD",
   };
 
-  assert.equal(
-    await main(
-      [
-        "lint",
-        "run",
-        "a.plan.md",
-        "--session",
-        scoped.session,
-        "--json",
-        JSON.stringify(fields),
-      ],
-      scoped.deps
-    ),
-    1
-  );
+  const { output } = await expectCall(scoped, 1, [
+    "lint",
+    "run",
+    "a.plan.md",
+    "--json",
+    JSON.stringify(fields),
+  ]);
 
-  const output = scoped.output();
   assert.equal(output.reason, "invalid-input");
   assert.match(output.summary, /class.*non-intent, intent, dependency/u);
   assert.doesNotMatch(output.summary, /artifact|after/u);
@@ -881,14 +864,9 @@ const claimsFixture = (t: { after: (fn: () => void) => void }) => {
   };
 
   const run = async (...args: string[]) => {
-    f.lines.length = 0;
+    const { exit, output } = await callTool(f, ["lint", "run", ...args]);
 
-    const exit = await main(
-      ["lint", "run", ...args, "--session", f.session],
-      f.deps
-    );
-
-    return { exit, ...f.output() };
+    return { exit, ...output };
   };
 
   return { f, write, run };
@@ -1334,14 +1312,9 @@ const fixFixture = async (t: { after: (fn: () => void) => void }) => {
   });
 
   const run = async (...args: string[]) => {
-    f.lines.length = 0;
+    const { exit, output } = await callTool(f, ["lint", "run", file, ...args]);
 
-    const exit = await main(
-      ["lint", "run", file, ...args, "--session", f.session],
-      f.deps
-    );
-
-    return { exit, ...f.output() };
+    return { exit, ...output };
   };
 
   const source = () => fs.readFileSync(file, "utf-8");
@@ -1558,16 +1531,13 @@ describe("lint run --fix", () => {
     ];
 
     for (const [label, args] of cases) {
-      f.lines.length = 0;
-
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential runs share one lines buffer
-      const exit = await main(
-        ["lint", "run", ...args, "--session", f.session],
-        f.deps
-      );
+      const { output: refused } = await expectCall(f, 1, [
+        "lint",
+        "run",
+        ...args,
+      ]);
 
-      const refused = f.output();
-      assert.equal(exit, 1, label);
       assert.equal(refused.reason, "invalid-input", label);
     }
 

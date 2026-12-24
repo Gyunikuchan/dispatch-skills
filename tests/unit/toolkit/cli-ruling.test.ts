@@ -3,7 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { criterionStatuses } from "../../../skills/dispatch/scripts/toolkit/evidence.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
@@ -20,13 +19,13 @@ import {
   listOf,
   narrow,
   optional,
-  readJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { openedIntegration } from "../../helpers/ledger-setup.ts";
 import { saveRound } from "../../helpers/review-round.ts";
+import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 const OPEN_FINDING = { id: "R1-F001", severity: "SHOULD" };
@@ -53,19 +52,17 @@ describe("toolkit CLI rulings contract", () => {
       const append = async (name: string, record: JsonObject) => {
         const file = path.join(f.root, `${name}.json`);
         fs.writeFileSync(file, JSON.stringify(record));
-        f.lines.length = 0;
 
-        const exit = await main(
-          ["ledger", "append", file, "--session", f.session],
-          f.deps
-        );
-
-        const output = f.output();
+        const { exit, output, value } = await callTool(f, [
+          "ledger",
+          "append",
+          file,
+        ]);
 
         return {
           exit,
           output,
-          value: readJson(defined(output.path), jsonObject),
+          value: narrow(value, jsonObject),
         };
       };
 
@@ -156,19 +153,17 @@ describe("toolkit CLI rulings contract", () => {
       const append = async (record: JsonObject) => {
         const file = path.join(f.root, "ruling.json");
         fs.writeFileSync(file, JSON.stringify(record));
-        f.lines.length = 0;
 
-        const exit = await main(
-          ["ledger", "append", file, "--session", f.session],
-          f.deps
-        );
-
-        const output = f.output();
+        const { exit, output, value } = await callTool(f, [
+          "ledger",
+          "append",
+          file,
+        ]);
 
         return {
           exit,
           output,
-          value: readJson(defined(output.path), jsonObject),
+          value: narrow(value, jsonObject),
         };
       };
 
@@ -251,14 +246,14 @@ describe("toolkit CLI rulings contract", () => {
             data: { spec: "mission.spec.md", plan: "work.plan.md" },
           })
         );
-        assert.equal(
-          await main(
-            ["ledger", "append", file, "--session", f.session],
-            f.deps
-          ),
-          0
-        );
-        const value = readJson(defined(f.output().path), jsonObject);
+
+        const { value: raw } = await expectCall(f, 0, [
+          "ledger",
+          "append",
+          file,
+        ]);
+
+        const value = narrow(raw, jsonObject);
         assert.equal(
           value["findingsSection"],
           "updated",
@@ -291,14 +286,14 @@ describe("toolkit CLI rulings contract", () => {
             data: { spec: "mission.spec.md", plan: "work.plan.md" },
           })
         );
-        assert.equal(
-          await main(
-            ["ledger", "append", file, "--session", f.session],
-            f.deps
-          ),
-          0
-        );
-        const value = readJson(defined(f.output().path), jsonObject);
+
+        const { value: raw } = await expectCall(f, 0, [
+          "ledger",
+          "append",
+          file,
+        ]);
+
+        const value = narrow(raw, jsonObject);
         assert.equal("findingsSection" in value, false);
         assert.equal(fs.readFileSync(plan, "utf-8"), source);
       } finally {
@@ -367,20 +362,18 @@ const rulingFixture = () => {
     sequence += 1;
     const file = path.join(f.root, `ruling-${sequence}.json`);
     fs.writeFileSync(file, JSON.stringify(record));
-    f.lines.length = 0;
 
-    const exit = await main(
-      ["ledger", "append", file, "--session", f.session],
-      f.deps
-    );
-
-    const output = f.output();
+    const {
+      exit,
+      output,
+      value: raw,
+    } = await callTool(f, ["ledger", "append", file]);
 
     const value =
       output.path === null
         ? undefined
-        : readJson(
-            output.path,
+        : narrow(
+            raw,
             withFields({
               deduped: optional(flag),
               warnings: optional(listOf(text)),

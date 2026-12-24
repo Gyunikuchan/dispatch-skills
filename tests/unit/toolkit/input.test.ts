@@ -7,7 +7,6 @@ import { readConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
 import { renderVerifierBrief } from "../../../skills/dispatch/scripts/toolkit/brief-verifier.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { commit } from "../../../skills/dispatch/scripts/toolkit/commit.ts";
 import type { HandlerContext } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
@@ -23,7 +22,6 @@ import {
   listOf,
   narrow,
   optional,
-  readJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
@@ -31,7 +29,9 @@ import {
   recordOpened,
   recordPlanChecks,
   recordBound,
+  integrationDir,
 } from "../../helpers/ledger-setup.ts";
+import { callTool } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { copySkill } from "../../helpers/skill-copy.ts";
 
@@ -86,7 +86,7 @@ const openBriefSession = async (f: ReturnType<typeof sessionFixture>) => {
   await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
   f.caller.host = "codex";
 
-  fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
+  fs.mkdirSync(integrationDir(f.session), {
     recursive: true,
   });
 
@@ -112,7 +112,7 @@ const openCommitSession = async (f: ReturnType<typeof sessionFixture>) => {
   const to = "b".repeat(40);
   const tree = "c".repeat(40);
 
-  fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
+  fs.mkdirSync(integrationDir(f.session), {
     recursive: true,
   });
   f.artifact("mission.spec.md", "# Mission\n");
@@ -718,7 +718,6 @@ const cli = async (
   args: string[],
   stdin?: string
 ) => {
-  f.lines.length = 0;
   f.deps.readStdin = () => {
     if (stdin === undefined) {
       throw new Error("unexpected stdin read");
@@ -727,13 +726,12 @@ const cli = async (
     return stdin;
   };
 
-  const exit = await main([...args, "--session", f.session], f.deps);
-  const output = f.output();
+  const { exit, output, value } = await callTool(f, args);
 
   return {
     exit,
     output,
-    value: output.path === null ? null : readJson(output.path, jsonObject),
+    value: output.path === null ? null : narrow(value, jsonObject),
   };
 };
 

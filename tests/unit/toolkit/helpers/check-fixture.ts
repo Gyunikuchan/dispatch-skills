@@ -2,11 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { parseJson } from "../../../../skills/dispatch/scripts/lib/json.ts";
-import type {
-  JsonObject,
-  JsonValue,
-} from "../../../../skills/dispatch/scripts/lib/json.ts";
+import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -17,30 +13,17 @@ import {
   FILE_PLAN,
   minimalSpec,
 } from "../../../helpers/artifacts.ts";
+import { writeFiles } from "../../../helpers/files.ts";
 import {
-  flag,
-  narrow,
-  nullable,
-  optional,
-  text,
-  withFields,
-} from "../../../helpers/guards.ts";
-import {
+  integrationDir,
   recordBound,
   recordLevel,
   recordConfirmed,
 } from "../../../helpers/ledger-setup.ts";
-import type { StubDeps } from "../../../helpers/main-with.ts";
-import { mainWith } from "../../../helpers/main-with.ts";
+import { callTool } from "../../../helpers/session-call.ts";
+import type { CallPorts } from "../../../helpers/session-call.ts";
 import { sessionFixture } from "../../../helpers/session-world.ts";
 import { gitModel } from "./git-model.ts";
-
-const envelope = withFields({
-  ok: flag,
-  summary: text,
-  reason: optional(text),
-  path: optional(nullable(text)),
-});
 
 interface ShellResult {
   exit?: number;
@@ -183,10 +166,7 @@ export const checkRepo = async (
     ...files,
   };
 
-  for (const [name, body] of Object.entries(base)) {
-    fs.mkdirSync(path.dirname(path.join(f.root, name)), { recursive: true });
-    fs.writeFileSync(path.join(f.root, name), body);
-  }
+  writeFiles(f.root, base);
 
   git.init(f.root);
   git.commit(f.root, "base");
@@ -198,33 +178,10 @@ export const checkRepo = async (
   const exec = async (
     args: string[],
     hook?: CliDeps["hook"],
-    overrides: Partial<StubDeps> = {}
-  ) => {
-    f.lines.length = 0;
+    overrides: CallPorts = {}
+  ) => await callTool(f, args, { ...(hook && { hook }), ...overrides });
 
-    const exit = await mainWith([...args, "--session", f.session], {
-      ...f.deps,
-      ...(hook && { hook }),
-      ...overrides,
-    });
-
-    const [line] = f.lines;
-
-    if (f.lines.length !== 1 || line === undefined) {
-      throw new Error("Expected one output line");
-    }
-
-    const output = narrow(parseJson(line), envelope);
-
-    const value: JsonValue | null =
-      output.path === undefined || output.path === null || output.path === ""
-        ? null
-        : parseJson(fs.readFileSync(output.path, "utf-8"));
-
-    return { exit, output, value };
-  };
-
-  const integration = path.join(f.session, ".state/worktrees/integration");
+  const integration = integrationDir(f.session);
 
   return {
     ...f,

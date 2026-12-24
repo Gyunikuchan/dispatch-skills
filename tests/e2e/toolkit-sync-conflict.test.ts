@@ -6,15 +6,9 @@ import { describe, it } from "node:test";
 import { integrate } from "../../skills/dispatch/scripts/toolkit/integrate.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined } from "../helpers/guards.ts";
+import { crashAt } from "../helpers/session-call.ts";
 import { taskStep } from "../helpers/task-step.ts";
-import {
-  rows,
-  each,
-  head,
-  refused,
-  stopAt,
-  gitHook,
-} from "./helpers/delivery-run.ts";
+import { rows, each, head, refused, gitHook } from "./helpers/delivery-run.ts";
 import {
   base,
   prepared,
@@ -225,7 +219,7 @@ describe("sync conflict in integration", { concurrency: true }, () => {
           let caller = callerState(r);
 
           if (mode === "after-merge") {
-            const stopped = await deliver(r, stopAt("sync:after-merge"));
+            const stopped = await deliver(r, crashAt("sync:after-merge"));
 
             assert.equal(stopped.exit, 2, JSON.stringify(stopped));
 

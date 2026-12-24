@@ -5,7 +5,6 @@ import type { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
-import { main as entryMain } from "../../../skills/dispatch/scripts/dispatch.ts";
 import {
   createSessionDb,
   readDb,
@@ -21,6 +20,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { minimalSpec } from "../../helpers/artifacts.ts";
+import { runEntry, entryLine, expectEntry } from "../../helpers/entry-call.ts";
 import {
   defined,
   flag,
@@ -31,6 +31,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { onlyLine, readOutput } from "../../helpers/session-call.ts";
 import {
   sessionFixture,
   sessionManifest,
@@ -59,10 +60,9 @@ const legacyRepo = () => {
   const deps = { ...f.deps, cwd: () => f.root };
 
   const invoke = async (args: string[]) => {
-    f.lines.length = 0;
-    const exit = await entryMain(args, deps);
+    const { exit, lines } = await runEntry(deps, args);
 
-    return { exit, ...f.output() };
+    return { exit, ...readOutput(onlyLine(lines)) };
   };
 
   const legacyManifest = (name: string) =>
@@ -254,11 +254,8 @@ test("session list marks every legacy folder and older database and keeps listin
     r.legacyDatabase("20260923T1754Z-legacy");
     names.push("20260923T1754Z-legacy");
 
-    r.f.lines.length = 0;
-    assert.equal(await entryMain(["session", "list"], r.deps), 0);
-
     const { sessions } = parseJson(
-      defined(r.f.lines[0]),
+      await entryLine(r.deps, 0, ["session", "list"]),
       withFields({
         sessions: listOf(
           withFields({ folderName: text, legacy: optional(flag) })
@@ -338,24 +335,17 @@ test("a child seeded from a design session resumes from its own session database
     });
 
     const deps = { ...f.deps, cwd: () => f.root };
-    f.lines.length = 0;
 
-    const seeded = await entryMain(
-      [
-        "session",
-        "seed-increment",
-        "--design-session",
-        f.session,
-        "--increment",
-        "I01",
-        "--host",
-        "claude",
-      ],
-      deps
-    );
-
-    const reply = f.output();
-    assert.equal(seeded, 0, reply.summary);
+    const reply = await expectEntry(deps, 0, [
+      "session",
+      "seed-increment",
+      "--design-session",
+      f.session,
+      "--increment",
+      "I01",
+      "--host",
+      "claude",
+    ]);
 
     const child = defined(reply.path);
     assert.equal(readManifest(child).increment, "I01");
@@ -364,15 +354,16 @@ test("a child seeded from a design session resumes from its own session database
       ["bind", "level", "confirm"]
     );
 
-    f.lines.length = 0;
-
-    assert.equal(
-      await entryMain(["status", "show", "--resume", "--session", child], deps),
-      0
-    );
+    const resumed = await expectEntry(deps, 0, [
+      "status",
+      "show",
+      "--resume",
+      "--session",
+      child,
+    ]);
 
     const resume = readJson(
-      defined(f.output().path),
+      defined(resumed.path),
       withFields({ next: text, reason: text, action: text })
     );
 

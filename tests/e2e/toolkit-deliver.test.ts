@@ -12,6 +12,7 @@ import {
   failedSlot,
   failedAttempt,
 } from "../helpers/review-round.ts";
+import { crashAt } from "../helpers/session-call.ts";
 import {
   assertMatchesSource,
   caller,
@@ -164,7 +165,7 @@ describe("toolkit delivery and cleanup", () => {
     const r = await toolkitRepo();
 
     try {
-      await r.level();
+      await r.approveLow();
 
       const checked = await r.run(["check", "run"]);
 
@@ -333,11 +334,7 @@ describe("deliver coverage gate", () => {
     const { r } = await prepared();
 
     try {
-      const crash = await deliver(r, (p) => {
-        if (p === "deliver:before-apply") {
-          throw new Error("injected");
-        }
-      });
+      const crash = await deliver(r, crashAt("deliver:before-apply"));
 
       assert.equal(crash.exit, 2);
       assert.equal(rows(r, "deliver-started").length, 1);

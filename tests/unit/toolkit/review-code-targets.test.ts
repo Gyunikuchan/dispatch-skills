@@ -8,16 +8,14 @@ import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-a
 import {
   defined,
   listOf,
-  narrow,
   optional,
   readJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
 import { CLEAN, fixture, taskPlan } from "../../helpers/review-fixture.ts";
+import { reviewResult, isRoundFile } from "../../helpers/session-results.ts";
 import {
-  ReviewResult,
-  RoundFile,
   launchTask,
   modelRepository,
   openIntegration,
@@ -55,10 +53,7 @@ const integrationReview = async (f: ReviewFixture) => {
 
   assert.equal(result.exit, 0, JSON.stringify(result.output));
 
-  return readJson(
-    defined(narrow(result.value, ReviewResult).path, "path"),
-    Findings
-  );
+  return readJson(defined(reviewResult(result).path, "path"), Findings);
 };
 
 test("a code review runs without admission gates and tracks changed targets", async () => {
@@ -90,7 +85,7 @@ test("a code review runs without admission gates and tracks changed targets", as
 
     assert.equal(nothing.output.reason, "nothing-to-review");
 
-    const head = await launchTask(f, git, "T1", 1, base, {
+    const { candidate: head } = await launchTask(f, git, "T1", 1, base, {
       "src/work.ts": "first\n",
     });
 
@@ -103,10 +98,7 @@ test("a code review runs without admission gates and tracks changed targets", as
 
       assert.equal(result.exit, 0, JSON.stringify(result.output));
 
-      return readJson(
-        defined(narrow(result.value, ReviewResult).path, "path"),
-        Findings
-      );
+      return readJson(defined(reviewResult(result).path, "path"), Findings);
     };
 
     const first = await review();
@@ -123,7 +115,7 @@ test("a code review runs without admission gates and tracks changed targets", as
 
     const metadata = readJson(
       path.join(f.session, ".state/reviews/code-T1/round-1/round.json"),
-      RoundFile
+      isRoundFile
     );
 
     assert.equal(metadata.target.head, head);
@@ -135,9 +127,16 @@ test("a code review runs without admission gates and tracks changed targets", as
 
     await review();
 
-    const next = await launchTask(f, git, "T1", 2, integration.head(), {
-      "src/work.ts": "second\n",
-    });
+    const { candidate: next } = await launchTask(
+      f,
+      git,
+      "T1",
+      2,
+      integration.head(),
+      {
+        "src/work.ts": "second\n",
+      }
+    );
 
     await integration.land("T1", { "src/work.ts": "second\n" });
     await review();
@@ -159,7 +158,7 @@ test("a code review runs without admission gates and tracks changed targets", as
         f.session,
         ".state/reviews/code-integration/round-1/round.json"
       ),
-      RoundFile
+      isRoundFile
     ).target;
 
     assert.ok(

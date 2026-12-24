@@ -10,6 +10,7 @@ import { generateSkillHashes } from "../../skills/dispatch/scripts/lib/integrity
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
 import { initSession } from "../../skills/dispatch/scripts/lib/session.ts";
 import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/node-deps.ts";
+import { writeFiles } from "../helpers/files.ts";
 import {
   defined,
   flag,
@@ -19,6 +20,7 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
+import { printed, onlyLine } from "../helpers/session-call.ts";
 import { initRepo } from "./helpers/toolkit-repo.ts";
 
 const parseJsonValue: (text: string) => JsonValue = JSON.parse;
@@ -59,30 +61,19 @@ const git = (cwd: string, args: string[]) =>
 const gitBytes = (cwd: string, args: string[]) =>
   execFileSync("git", args, { cwd, windowsHide: true });
 
-const write = (root: string, relative: string, body: string) => {
-  const file = path.join(root, relative);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, body);
-};
-
 /** Commits a minimal skill whose manifest matches its files. */
 const commitSkill = (repo: string, marker: string) => {
   const skill = path.join(repo, SKILL);
-  write(repo, `${SKILL}/SKILL.md`, `# Skill ${marker}\n`);
-  write(repo, `${SKILL}/scripts/package.json`, '{"type":"module"}\n');
-  write(
-    repo,
-    `${SKILL}/scripts/dispatch.ts`,
-    `export const id = "${marker}";\n`
-  );
-  write(repo, `${SKILL}/references/guide.md`, `# Guide ${marker}\n`);
-  write(repo, `${SKILL}/config.jsonc`, CONFIG);
-
-  write(
-    repo,
-    `${SKILL}/skill-hashes.json`,
-    `${JSON.stringify(generateSkillHashes(skill))}\n`
-  );
+  writeFiles(skill, {
+    "SKILL.md": `# Skill ${marker}\n`,
+    "scripts/package.json": '{"type":"module"}\n',
+    "scripts/dispatch.ts": `export const id = "${marker}";\n`,
+    "references/guide.md": `# Guide ${marker}\n`,
+    "config.jsonc": CONFIG,
+  });
+  writeFiles(skill, {
+    "skill-hashes.json": `${JSON.stringify(generateSkillHashes(skill))}\n`,
+  });
 
   git(repo, ["add", "-A"]);
   git(repo, ["commit", "-qm", marker]);
@@ -112,32 +103,26 @@ const fixture = (marker = "first") => {
     now: new Date("2026-01-02T03:04:05Z"),
   }).path;
 
-  const lines: string[] = [];
-
-  const deps = {
-    ...nodeDeps(),
-    cwd: () => repo,
-    stdout: (line: string) => {
-      lines.push(line);
-    },
-  };
+  const deps = { ...nodeDeps(), cwd: () => repo };
 
   const capture = async (extra: string[] = [], sessionDir = session) => {
-    lines.length = 0;
-
-    const exit = await entryMain(
-      [
-        "session",
-        "controller-capture",
-        "--session-dir",
-        sessionDir,
-        ...(extra.includes("--host") ? [] : ["--host", "codex"]),
-        ...extra,
-      ],
-      deps
+    const { exit, lines } = await printed(
+      deps,
+      async (sinkDeps) =>
+        await entryMain(
+          [
+            "session",
+            "controller-capture",
+            "--session-dir",
+            sessionDir,
+            ...(extra.includes("--host") ? [] : ["--host", "codex"]),
+            ...extra,
+          ],
+          sinkDeps
+        )
     );
 
-    const value = parseJsonValue(defined(lines.at(-1)));
+    const value = parseJsonValue(onlyLine(lines));
 
     return { exit, out: narrow(value, reply), value };
   };
@@ -190,7 +175,10 @@ describe("session controller-capture", () => {
 
     try {
       // Without an ignored config the tracked one is the active candidate; check-ignore must keep its committed bytes.
-      write(f.repo, `${SKILL}/config.jsonc`, `${CONFIG}\n// dirty\n`);
+      fs.writeFileSync(
+        path.join(f.repo, SKILL, "config.jsonc"),
+        `${CONFIG}\n// dirty\n`
+      );
 
       const { exit, out, value } = await f.capture();
       assert.equal(exit, 0, JSON.stringify(value));
@@ -235,8 +223,14 @@ describe("session controller-capture", () => {
     const f = fixture();
 
     try {
-      write(f.repo, `${SKILL}/config.local.jsonc`, `// local\n${LOCAL_CONFIG}`);
-      write(f.repo, `${SKILL}/config.jsonc`, `${CONFIG}\n// dirty\n`);
+      fs.writeFileSync(
+        path.join(f.repo, SKILL, "config.local.jsonc"),
+        `// local\n${LOCAL_CONFIG}`
+      );
+      fs.writeFileSync(
+        path.join(f.repo, SKILL, "config.jsonc"),
+        `${CONFIG}\n// dirty\n`
+      );
 
       const { exit, out, value } = await f.capture();
       assert.equal(exit, 0, JSON.stringify(value));

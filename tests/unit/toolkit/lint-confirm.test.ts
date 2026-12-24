@@ -8,7 +8,6 @@ import {
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { appendOne } from "../../helpers/append-one.ts";
@@ -22,8 +21,10 @@ import {
   readJson,
   text,
   withFields,
+  narrow,
 } from "../../helpers/guards.ts";
 import { recordBound } from "../../helpers/ledger-setup.ts";
+import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 const SPEC = minimalSpec();
@@ -48,20 +49,17 @@ const fixture = async (
     foldLedger(f.session).records.filter((row) => row.kind === "confirm");
 
   const run = async (args: string[], target = file) => {
-    f.lines.length = 0;
-
-    const exit = await main(
-      ["lint", "run", target, ...args, "--session", f.session],
-      f.deps
-    );
-
-    const output = f.output();
+    const {
+      exit,
+      output,
+      value: raw,
+    } = await callTool(f, ["lint", "run", target, ...args]);
 
     const value =
       (output.path ?? "") === ""
         ? undefined
-        : readJson(
-            defined(output.path),
+        : narrow(
+            raw,
             withFields({
               hash: optional(text),
               stamped: optional(flag),
@@ -112,16 +110,10 @@ test("lint run --confirm appends confirm first, stamps Status, and keeps the spe
   assert.equal(confirms().length, 1);
 
   // The stamped spec reports no pending stamp.
-  f.lines.length = 0;
+
+  const { value } = await expectCall(f, 0, ["status", "show"]);
   assert.equal(
-    await main(["status", "show", "--session", f.session], f.deps),
-    0
-  );
-  assert.equal(
-    readJson(
-      defined(f.output().path),
-      withFields({ warnings: optional(listOf(text)) })
-    ).warnings,
+    narrow(value, withFields({ warnings: optional(listOf(text)) })).warnings,
     undefined
   );
 });
@@ -304,14 +296,15 @@ test("before any bind --confirm takes a spec and refuses another kind; a bind wi
   const plan = f.artifact("p.plan.md", "# Plan\n");
 
   const confirm = async (target: string) => {
-    f.lines.length = 0;
+    const { exit, output } = await callTool(f, [
+      "lint",
+      "run",
+      target,
+      "--confirm",
+      QUOTE,
+    ]);
 
-    const exit = await main(
-      ["lint", "run", target, "--confirm", QUOTE, "--session", f.session],
-      f.deps
-    );
-
-    return { ...f.output(), exit };
+    return { ...output, exit };
   };
 
   const confirms = () =>

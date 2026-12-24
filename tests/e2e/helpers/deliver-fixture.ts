@@ -4,13 +4,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { FILE_PLAN } from "../../helpers/artifacts.ts";
-import {
-  listOf,
-  numeric,
-  optional,
-  text,
-  withFields,
-} from "../../helpers/guards.ts";
 import { landTask } from "./delivery-run.ts";
 import { snapshot } from "./repo-snapshot.ts";
 import { toolkitRepo } from "./toolkit-repo.ts";
@@ -19,27 +12,8 @@ export type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
 export type Session = Pick<
   Repo,
-  "session" | "run" | "level" | "seedDeliverable"
+  "session" | "run" | "approveLow" | "seedDeliverable"
 >;
-
-export const createdGuard = withFields({
-  path: text,
-  launch: optional(numeric),
-});
-
-export const cleanupGuard = withFields({
-  removed: listOf(text),
-  kept: listOf(
-    withFields({
-      path: text,
-      reason: text,
-      code: optional(text),
-      message: optional(text),
-      recoveryPath: optional(text),
-      paths: optional(listOf(text)),
-    })
-  ),
-});
 
 export const ref = "refs/dispatch/test/delivered-source";
 

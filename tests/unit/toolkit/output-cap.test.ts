@@ -7,7 +7,6 @@ import {
   insertLedgerRows,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   currentHashes,
@@ -24,17 +23,19 @@ import {
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { cleanSpec, planOf } from "../../helpers/artifacts.ts";
 import {
+  parseJson,
   anything,
   defined,
   listOf,
-  parseJson,
   readJson,
   text,
   withFields,
+  narrow,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { recordBound } from "../../helpers/ledger-setup.ts";
+import { recordBound, launchedWriter } from "../../helpers/ledger-setup.ts";
 import { planSource, MISSION_SPEC } from "../../helpers/review-fixture.ts";
+import { expectCall, onlyLine } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { copySkill } from "../../helpers/skill-copy.ts";
 import { seedRows } from "./helpers/ledger-row.ts";
@@ -132,13 +133,13 @@ test("summary byte cap preserves large delegate answers review findings and nati
 
       const host = f.caller.host ?? "claude";
 
-      assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await main([...args, "--session", f.session, "--host", host], f.deps),
-        native ? 4 : 0,
-        f.lines.join("\n")
-      );
-      const output = f.output();
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { output, value } = await expectCall(f, native ? 4 : 0, [
+        ...args,
+        "--host",
+        host,
+      ]);
+
       assert.ok(
         Buffer.byteLength(output.summary, "utf-8") <= SUMMARY_MAX_BYTES
       );
@@ -151,10 +152,7 @@ test("summary byte cap preserves large delegate answers review findings and nati
       assert.ok((output.path ?? "") !== "");
 
       if (scenario === "delegate") {
-        const result = readJson(
-          defined(output.path),
-          withFields({ answers: listOf(anything) })
-        );
+        const result = narrow(value, withFields({ answers: listOf(anything) }));
 
         assert.deepEqual(defined(result.answers), [
           {
@@ -172,10 +170,7 @@ test("summary byte cap preserves large delegate answers review findings and nati
       }
 
       if (scenario === "findings") {
-        const result = readJson(
-          defined(output.path),
-          withFields({ path: text })
-        );
+        const result = narrow(value, withFields({ path: text }));
 
         const captured = readJson(
           defined(result.path),
@@ -190,8 +185,8 @@ test("summary byte cap preserves large delegate answers review findings and nati
       }
 
       if (native) {
-        const result = readJson(
-          defined(output.path),
+        const result = narrow(
+          value,
           withFields({
             pending: listOf(
               withFields({ slot: text, promptPath: text, replyPath: text })
@@ -234,6 +229,7 @@ test("summary byte cap includes marker and preserves multibyte code points", () 
 
 const print = (summary: string, opts?: { summaryMaxBytes: number }) => {
   const lines: string[] = [];
+
   printReply(
     (line) => {
       lines.push(line);
@@ -242,7 +238,7 @@ const print = (summary: string, opts?: { summaryMaxBytes: number }) => {
     opts
   );
 
-  return parseJson(defined(lines[0]), withFields({ summary: text })).summary;
+  return parseJson(onlyLine(lines), withFields({ summary: text })).summary;
 };
 
 const json = (size: number) =>
@@ -325,32 +321,22 @@ test("summary byte cap keeps the full gated multibyte brief for two hundred crit
         quote: "Approved",
       }
     );
-    await add("writer", {
-      phase: "launched",
-      task: "T1",
-      path: ".state/worktrees/T1-1",
-      base: {
-        commit: "a".repeat(40),
-        taskSection: `sha256:${"b".repeat(64)}`,
-        seq: 1,
-      },
-    });
-    assert.equal(
-      await main(
-        ["brief", "render", "T1", "--session", f.session, "--host", "codex"],
-        {
-          ...f.deps,
-          skillRoot: skill,
-          hook: (point) => {
-            if (point === "brief:after-gate") {
-              fs.writeFileSync(plan, "UNGATED");
-            }
-          },
-        }
-      ),
-      0
+    await add("writer", launchedWriter("T1"));
+
+    const { output } = await expectCall(
+      f,
+      0,
+      ["brief", "render", "T1", "--host", "codex"],
+      {
+        skillRoot: skill,
+        hook: (point) => {
+          if (point === "brief:after-gate") {
+            fs.writeFileSync(plan, "UNGATED");
+          }
+        },
+      }
     );
-    const output = f.output();
+
     assert.ok(Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES);
     // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
     const result = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
@@ -433,17 +419,15 @@ test("summary byte cap applies to every tool with full result files including re
       [["ledger", "query", "--kind", "unknown"], 1],
       [["lint", "run", "missing.plan.md"], 1],
     ] as const) {
-      f.lines.length = 0;
-      assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await main(
-          [...args, "--session", f.session],
-          // Only `doctor run` reports an invalid config; every other action refuses it, so it reads the default root.
-          args[0] === "doctor" ? { ...f.deps, skillRoot: skill } : f.deps
-        ),
-        exit
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { output } = await expectCall(
+        f,
+        exit,
+        args,
+        // Only `doctor run` reports an invalid config; every other action refuses it, so it reads the default root.
+        args[0] === "doctor" ? { skillRoot: skill } : {}
       );
-      const output = f.output();
+
       // `doctor run` frames its JSON summary at the structured bound.
       assert.ok(
         Buffer.byteLength(output.summary) <=
@@ -538,20 +522,16 @@ test("summary byte cap keeps all report rows in its result file", async () => {
       })
     );
 
-    assert.equal(
-      await main(["report", "render", "--session", f.session], {
-        ...f.deps,
-        skillRoot: skill,
-      }),
-      0
-    );
-    const output = f.output();
+    const { output, value } = await expectCall(f, 0, ["report", "render"], {
+      skillRoot: skill,
+    });
+
     assert.ok(Buffer.byteLength(output.summary, "utf-8") <= SUMMARY_MAX_BYTES);
     assert.equal(output.ok, true);
     assert.ok((output.path ?? "") !== "");
 
-    const result = readJson(
-      defined(output.path),
+    const result = narrow(
+      value,
       withFields({
         statuses: listOf(withFields({ criterion: text, state: text })),
         deviations: withFields({
