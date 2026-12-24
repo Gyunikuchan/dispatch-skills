@@ -1,7 +1,7 @@
 import { hasText } from "../json.ts";
 import { validSessionId } from "../session.ts";
 import { readSessionTree } from "./adapters.ts";
-import { boundModels, foldRows, OTHER_KEY } from "./bands.ts";
+import { boundedKeyOf, boundModels, foldRows, OTHER_KEY } from "./bands.ts";
 import { baseCounters } from "./read.ts";
 import type {
   HostRole,
@@ -12,18 +12,16 @@ import type {
   MeasuredUsage,
   ModelCall,
   StoreRead,
-  ToolTally,
   ActivityKey,
 } from "./rows.ts";
 import {
   ACTIVITY_KEYS,
+  foldResponses,
+  labelActors,
   mergeEvidence,
   MAX_ACTUAL_MODELS,
   MAX_RESPONSE_AGENTS,
   readGap,
-  tallyRow,
-  toolTally,
-  toolTotals,
   usageKey,
   activitySum,
 } from "./rows.ts";
@@ -36,24 +34,21 @@ const actorUsages = (
   rows: readonly ModelCall[],
   models: Record<string, DiagnosticModelUsage>
 ) => {
-  const aliases = new Map<string, string>();
+  let serial = 0;
 
-  for (const r of rows) {
-    if (
-      hasText(r.responseActor) &&
-      !aliases.has(r.responseActor) &&
-      aliases.size < MAX_RESPONSE_AGENTS
-    ) {
-      aliases.set(r.responseActor, `actor-${aliases.size + 1}`);
-    }
-  }
+  const aliases = labelActors(rows, MAX_RESPONSE_AGENTS, () => {
+    serial += 1;
+
+    return `actor-${serial}`;
+  });
 
   const groups = new Map<string, ModelCall[]>();
 
   for (const original of rows) {
-    const r = Object.hasOwn(models, usageKey(original.model, original.effort))
-      ? original
-      : { ...original, model: OTHER_KEY, effort: null };
+    const r =
+      boundedKeyOf(models, original) === OTHER_KEY
+        ? { ...original, model: OTHER_KEY, effort: null }
+        : original;
 
     const agent = aliases.get(r.responseActor ?? "");
     const key = JSON.stringify([r.role, agent, r.model, r.effort]);
@@ -109,7 +104,6 @@ export interface SessionRead {
   generations?: Generation[];
 }
 
-// oxlint-disable-next-line eslint/complexity -- response attribution mirrors every row role and coverage state; refactor deferred.
 const responseCounts = (
   query: DelegateQuery,
   result: StoreRead,
@@ -124,67 +118,33 @@ const responseCounts = (
 
   const { basis, limited } = result.response;
 
-  const groups = new Map<
-    string,
-    {
-      response: DelegateResponse;
-      activeCount: number;
-      tools: ToolTally;
-    }
-  >();
+  const calls = result.calls.filter((row) => baseCounters(row));
 
-  const named = new Set<string>();
-  let capped = false;
+  const identityOf = (row: ModelCall) =>
+    row.role === "host" ? query.sessionId : row.responseActor;
 
-  for (const row of result.calls) {
-    if (!baseCounters(row)) {
-      continue;
-    }
+  const identities = new Set(calls.map(identityOf).filter(hasText));
+  const named = new Set([...identities].slice(0, MAX_RESPONSE_AGENTS));
 
-    const role = delegateRole(row.role);
-    const identity = role === "delegate" ? query.sessionId : row.responseActor;
+  const groups = foldResponses(calls, (row): DelegateResponse => {
+    const identity = identityOf(row);
 
     const actor =
-      hasText(identity) &&
-      (named.has(identity) || named.size < MAX_RESPONSE_AGENTS)
-        ? identity
-        : undefined;
+      identity !== undefined && named.has(identity) ? identity : undefined;
 
-    if (actor !== undefined) {
-      named.add(actor);
-    } else if (hasText(identity)) {
-      capped = true;
-    }
+    return {
+      role: delegateRole(row.role),
+      basis,
+      coverage:
+        incomplete || limited || actor === undefined ? "partial" : "complete",
+      ...(actor !== undefined && { actor }),
+    };
+  });
 
-    const key = JSON.stringify([role, actor]);
-    let entry = groups.get(key);
-
-    if (!entry) {
-      const response: DelegateResponse = {
-        role,
-        basis,
-        coverage:
-          incomplete || limited || actor === undefined ? "partial" : "complete",
-        observed: 0,
-        uncachedInput: 0,
-        ...(actor !== undefined && { actor }),
-      };
-
-      entry = { response, activeCount: 0, tools: toolTally() };
-      groups.set(key, entry);
-    }
-
-    if (!row.skipResponse) {
-      entry.activeCount += 1;
-      tallyRow(entry.response, entry.tools, row);
-    }
-  }
-
-  const out = [...groups.values()].map(({ response, activeCount, tools }) =>
-    !incomplete && activeCount > 0
-      ? Object.assign(response, toolTotals(tools))
-      : response
-  );
+  const out = groups.map(({ response, counted, tools }): DelegateResponse => ({
+    ...response,
+    ...(!incomplete && counted > 0 && tools),
+  }));
 
   if (incomplete) {
     if (!out.some((group) => group.role === "delegate")) {
@@ -201,7 +161,7 @@ const responseCounts = (
 
   return {
     ...(out.length > 0 && { responses: out }),
-    ...(capped && { agentsDropped: true }),
+    ...(identities.size > named.size && { agentsDropped: true }),
   };
 };
 
@@ -341,8 +301,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
     const delegateByModel = new Map<string, typeof activeDelegateRows>();
 
     for (const r of activeDelegateRows) {
-      const rawKey = usageKey(r.model, r.effort);
-      const key = Object.hasOwn(models, rawKey) ? rawKey : OTHER_KEY;
+      const key = boundedKeyOf(models, r);
       const list = delegateByModel.get(key) ?? [];
       list.push(r);
       delegateByModel.set(key, list);

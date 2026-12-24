@@ -155,6 +155,16 @@ export const foldRows = (rows: readonly UsageRow[]) => {
   return { total, models };
 };
 
+/** The key that holds a row in models that `boundModels` returned. */
+export const boundedKeyOf = (
+  models: Record<string, Counters>,
+  row: Pick<UsageRow, "model" | "effort">
+) => {
+  const key = usageKey(row.model, row.effort);
+
+  return Object.hasOwn(models, key) ? key : OTHER_KEY;
+};
+
 /** Keeps at most `MAX_MODEL_KEYS` largest keys by `tokenTotal` (ties by ascending key) and merges the rest into `other`. */
 export const boundModels = <T extends Counters>(models: Record<string, T>) => {
   const existingOther = models[OTHER_KEY];

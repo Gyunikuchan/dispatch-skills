@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
+import { hasText } from "../json.ts";
 import {
   hasLimitedResponses,
   PLATFORMS,
@@ -568,22 +569,15 @@ export const activitySum = (rows: readonly ModelCall[], key: ActivityKey) =>
     : undefined;
 
 /** A response group's tool totals; each stays reportable only while every row in the group reports it. */
-export interface ToolTally {
+interface ToolTally {
   toolCalls: number;
   toolTurns: number;
   allToolCalls: boolean;
   allToolTurns: boolean;
 }
 
-export const toolTally = (): ToolTally => ({
-  toolCalls: 0,
-  toolTurns: 0,
-  allToolCalls: true,
-  allToolTurns: true,
-});
-
 /** Counts one row into a response group: its turns as observed (an absent count is one turn), the uncached input and cache-write sums (both dropped once either is not a safe integer) and the tool totals. */
-export const tallyRow = (
+const tallyRow = (
   group: { observed?: number; uncachedInput?: number; cacheWrite?: number },
   tally: ToolTally,
   row: Pick<
@@ -623,8 +617,72 @@ export const tallyRow = (
   }
 };
 
-/** The tool totals that every row of the group reported. */
-export const toolTotals = (tally: ToolTally) => ({
-  ...(tally.allToolCalls && { toolCalls: tally.toolCalls }),
-  ...(tally.allToolTurns && { toolTurns: tally.toolTurns }),
-});
+interface ResponseGroup<R, H> {
+  response: H & Parameters<typeof tallyRow>[0];
+  members: R[];
+  counted: number;
+  tally: ToolTally;
+}
+
+/** Folds rows into one response group per distinct head. A skipped row opens and joins its group, but counts no response. */
+export const foldResponses = <R extends ModelCall, H extends object>(
+  rows: readonly R[],
+  headOf: (row: R) => H
+) => {
+  const groups = new Map<string, ResponseGroup<R, H>>();
+
+  for (const row of rows) {
+    const head = headOf(row);
+    const key = JSON.stringify(head);
+
+    const group: ResponseGroup<R, H> = groups.get(key) ?? {
+      response: { ...head, observed: 0, uncachedInput: 0 },
+      members: [],
+      counted: 0,
+      tally: {
+        toolCalls: 0,
+        toolTurns: 0,
+        allToolCalls: true,
+        allToolTurns: true,
+      },
+    };
+
+    groups.set(key, group);
+    group.members.push(row);
+
+    if (!row.skipResponse) {
+      group.counted += 1;
+      tallyRow(group.response, group.tally, row);
+    }
+  }
+
+  return [...groups.values()].map(({ tally, ...group }) => ({
+    ...group,
+    /** The tool totals that every counted row reports. */
+    tools: {
+      ...(tally.allToolCalls && { toolCalls: tally.toolCalls }),
+      ...(tally.allToolTurns && { toolTurns: tally.toolTurns }),
+    },
+  }));
+};
+
+/** A label for each of the first `room` agents of the rows, in row order. */
+export const labelActors = <R extends ModelCall>(
+  rows: readonly R[],
+  room: number,
+  nextLabel: (row: R) => string
+) => {
+  const labels = new Map<string, string>();
+
+  for (const row of rows) {
+    if (
+      hasText(row.responseActor) &&
+      !labels.has(row.responseActor) &&
+      labels.size < room
+    ) {
+      labels.set(row.responseActor, nextLabel(row));
+    }
+  }
+
+  return labels;
+};

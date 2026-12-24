@@ -10,10 +10,10 @@ import { getSqlite } from "../sqlite.ts";
 import { readSessionTree } from "./adapters.ts";
 import {
   addRebuilds,
+  boundedKeyOf,
   boundModels,
   cacheRebuilds,
   foldRows,
-  OTHER_KEY,
 } from "./bands.ts";
 import { dispatchRoleOf, launchesIn } from "./dispatch-role.ts";
 import type { DispatchRole, LaunchScope } from "./dispatch-role.ts";
@@ -21,15 +21,14 @@ import { MAX_TOTAL_BYTES, phaseAt, readErrorReason, stageAt } from "./read.ts";
 import {
   activitySum,
   mergeEvidence,
+  foldResponses,
   HOST_ROLES,
+  labelActors,
   MAX_RESPONSE_AGENTS,
   pickCounters,
   readGap,
   splitUsageKey,
   STAGE_ORDER,
-  tallyRow,
-  toolTally,
-  toolTotals,
   usageKey,
 } from "./rows.ts";
 import type {
@@ -47,7 +46,6 @@ import type {
   ModelCall,
   PhaseMilestone,
   StoreRead,
-  ToolTally,
   UsageRow,
 } from "./rows.ts";
 
@@ -66,20 +64,17 @@ export interface AliasSerials {
 
 /** The label of each agent of one read, numbered after `start`; earlier sessions' labels count against the same cap, so every label passes the gate. */
 const aliasesOf = (rows: readonly UsageRow[], start: AliasSerials) => {
-  const aliases = new Map<string, string>();
   const serial = { ...start };
-  const room = MAX_RESPONSE_AGENTS - start.host - start.subagent;
 
-  for (const { responseActor, role } of rows) {
-    if (
-      hasText(responseActor) &&
-      !aliases.has(responseActor) &&
-      aliases.size < room
-    ) {
+  const aliases = labelActors(
+    rows,
+    MAX_RESPONSE_AGENTS - start.host - start.subagent,
+    ({ role }) => {
       serial[role] += 1;
-      aliases.set(responseActor, `${role}-${serial[role]}`);
+
+      return `${role}-${serial[role]}`;
     }
-  }
+  );
 
   return { aliases, serial };
 };
@@ -165,16 +160,15 @@ const foldHostRows = (
   const out: HostUsageRow[] = [];
 
   for (const group of groups.values()) {
+    const bounded = boundModels(foldRows(group.rows).models);
     const byKey = new Map<string, UsageRow[]>();
 
     for (const r of group.rows) {
-      const k = usageKey(r.model, r.effort);
+      const k = boundedKeyOf(bounded, r);
       const list = byKey.get(k) ?? [];
       list.push(r);
       byKey.set(k, list);
     }
-
-    const bounded = boundModels(foldRows(group.rows).models);
 
     const roleComplete =
       group.role === "host" ? hostComplete : subagentComplete;
@@ -184,12 +178,7 @@ const foldHostRows = (
       // SAFETY: `bounded` is produced by foldRows, which builds only BandedCounters values.
       const typed = value as BandedCounters;
 
-      const inputs =
-        k === OTHER_KEY
-          ? [...byKey].flatMap(([key, list]) =>
-              key === OTHER_KEY || !Object.hasOwn(bounded, key) ? list : []
-            )
-          : (byKey.get(k) ?? []);
+      const inputs = byKey.get(k) ?? [];
 
       const active = inputs.filter((r) => !r.skipResponse);
 
@@ -277,7 +266,6 @@ const foldHostRows = (
   );
 };
 
-// oxlint-disable-next-line eslint/complexity -- response grouping enumerates every agent/tool-coverage combination; refactor deferred.
 const foldHostResponses = (
   result: HostUsageResult,
   stages: readonly Milestone[],
@@ -303,85 +291,43 @@ const foldHostResponses = (
   const hostGap = readGap(result.notes, "host");
   let agentsDropped = false;
 
-  const groups = new Map<
-    string,
-    {
-      aggregate: HostResponseAggregate;
-      members: UsageRow[];
-      tools: ToolTally;
-    }
-  >();
-
-  for (const row of result.rows) {
+  const groups = foldResponses(
     // A skipped row of turns 0 is a call of another context: its tokens count, and it is no response.
-    if (row.skipResponse && row.turns !== 0) {
-      continue;
-    }
+    result.rows.filter((row) => !row.skipResponse || row.turns === 0),
+    (row) => {
+      const { role } = row;
+      const agent = aliases.get(row.responseActor ?? "");
 
-    const { role } = row;
-
-    const stage =
-      row.atMs >= firstMilestone ? effectiveStageOf(row) : "unattributed";
-
-    const agent = aliases.get(row.responseActor ?? "");
-
-    if (agent === undefined && hasText(row.responseActor)) {
-      agentsDropped = true;
-    }
-
-    const key = `${stage}\0${role}\0${agent ?? ""}`;
-
-    const coverage =
-      source.limited === true ||
-      hasText(result.unavailable) ||
-      readGap(result.notes, role) !== undefined ||
-      agent === undefined
-        ? "partial"
-        : "complete";
-
-    let entry = groups.get(key);
-
-    if (!entry) {
-      entry = {
-        aggregate: {
-          stage,
-          role,
-          basis: source.basis,
-          coverage,
-          observed: 0,
-          uncachedInput: 0,
-          ...(!(agent === undefined) && { agent }),
-        },
-        members: [],
-        tools: toolTally(),
-      };
-      groups.set(key, entry);
-    }
-
-    entry.members.push(row);
-
-    if (!row.skipResponse) {
-      tallyRow(entry.aggregate, entry.tools, row);
-    }
-  }
-
-  const aggregates = [...groups.values()].map(
-    ({ aggregate, members, tools }) => {
-      if (aggregate.coverage === "complete" && hostGap === undefined) {
-        Object.assign(aggregate, toolTotals(tools));
+      if (agent === undefined && hasText(row.responseActor)) {
+        agentsDropped = true;
       }
 
-      if (aggregate.role === "subagent") {
-        aggregate.dispatchRole = commonDispatchRole(
-          members,
-          aggregate.agent !== undefined
-        );
-      }
-
-      aggregate.models = boundModels(foldRows(members).models);
-
-      return aggregate;
+      return {
+        stage:
+          row.atMs >= firstMilestone ? effectiveStageOf(row) : "unattributed",
+        role,
+        basis: source.basis,
+        coverage:
+          source.limited === true ||
+          hasText(result.unavailable) ||
+          readGap(result.notes, role) !== undefined ||
+          agent === undefined
+            ? "partial"
+            : "complete",
+        ...(agent !== undefined && { agent }),
+      } as const;
     }
+  );
+
+  const aggregates = groups.map(
+    ({ response, members, tools }): HostResponseAggregate => ({
+      ...response,
+      ...(response.coverage === "complete" && hostGap === undefined && tools),
+      ...(response.role === "subagent" && {
+        dispatchRole: commonDispatchRole(members, response.agent !== undefined),
+      }),
+      models: boundModels(foldRows(members).models),
+    })
   );
 
   for (const role of HOST_ROLES) {
