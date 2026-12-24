@@ -294,17 +294,7 @@ const incrementDetails = (lines: readonly StructuralLine[]) => {
       continue;
     }
 
-    const text = entry.text.trim();
-
     if (afterDetails) {
-      if (
-        text === "</details>" ||
-        text.startsWith("<summary>") ||
-        text === "</summary>"
-      ) {
-        continue;
-      }
-
       current.fields.push(entry);
       continue;
     }

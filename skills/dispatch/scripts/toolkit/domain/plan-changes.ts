@@ -1,5 +1,6 @@
 import type { LintDefect } from "./document-lint.ts";
 import {
+  authoredText,
   isDetailOpen,
   isDetailWrapper,
   sectionsNamed,
@@ -542,10 +543,7 @@ const parseSection = (
     line: heading.line,
     ...header,
     paths: changes.map(({ path }) => path),
-    source: [heading, ...body]
-      .map(({ original }) => original)
-      .join("\n")
-      .trim(),
+    source: authoredText([heading, ...body]).trim(),
   };
 
   return { section, changes };

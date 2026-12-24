@@ -195,6 +195,9 @@ test("spec ID faults block in Requirements, warn in Decisions and pass in prose"
     ),
     ["defect malformed-id"]
   );
+  assert.deepEqual(findings(spec({ Requirements: `${REQS}### \n` })), [
+    "defect malformed-id",
+  ]);
   assert.deepEqual(
     findings(spec({ Decisions: `${DECS}### REQ-2 — misplaced\n` })),
     ["warning malformed-id"]

@@ -23,13 +23,8 @@ import {
   isSeverity,
   shapesRound,
 } from "./domain/severity.ts";
-import type { refutedRating } from "./domain/severity.ts";
-import type {
-  Finding,
-  RoundCause,
-  Severity,
-  StepBack,
-} from "./domain/types.ts";
+import type { refutedRating, Severity } from "./domain/severity.ts";
+import type { Finding, RoundCause, StepBack } from "./domain/types.ts";
 import { isSlotOutcome, SLOTS_DIR } from "./fanout/store.ts";
 import type { FanoutState, SlotOutcome } from "./fanout/store.ts";
 import type { Hashes, LedgerRecord } from "./records.ts";

@@ -7,6 +7,7 @@ import {
   TASK_ID_SOURCE,
 } from "./ids.ts";
 import {
+  authoredText,
   cellSpans,
   sectionsNamed,
   splitRow,
@@ -87,7 +88,6 @@ const taskMapHeaderOk = (
 const taskMapList = (
   value: string,
   label: "Prerequisites" | "Criteria",
-  noneAllowed: boolean,
   id: string,
   line: number,
   failRow: FailRow
@@ -104,7 +104,7 @@ const taskMapList = (
   }
 
   if (/^none$/iu.test(text)) {
-    if (!noneAllowed) {
+    if (label === "Criteria") {
       failRow(
         line,
         `Task ${id || "(blank)"} Criteria cell must name at least one criterion.`
@@ -235,7 +235,6 @@ export const parseTaskMap = (
       prerequisites: taskMapList(
         defined(cells[3]),
         "Prerequisites",
-        true,
         id,
         entry.line,
         failRow
@@ -243,7 +242,6 @@ export const parseTaskMap = (
       criteria: taskMapList(
         defined(cells[4]),
         "Criteria",
-        false,
         id,
         entry.line,
         failRow
@@ -254,10 +252,7 @@ export const parseTaskMap = (
   }
 
   return {
-    head: entries
-      .slice(0, 2)
-      .map(({ original }) => original)
-      .join("\n"),
+    head: authoredText(entries.slice(0, 2)),
     rows,
   };
 };

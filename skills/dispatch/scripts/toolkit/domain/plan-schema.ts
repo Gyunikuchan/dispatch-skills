@@ -37,12 +37,12 @@ export const CHECKS_HEADING = "### Checks & Seams";
 export const TRACEABILITY_HEADING = "### Technical-Design Traceability";
 
 /** The entries that `### Technical-Design Traceability` requires. */
-export const TRACE_FIELDS = [
-  "Approved revision",
-  "Increment ID and inherited contract",
-  "Prerequisite evidence",
-  "Acceptance mapping",
-];
+export const TRACE_FIELDS = {
+  revision: "Approved revision",
+  inherited: "Increment ID and inherited contract",
+  prerequisites: "Prerequisite evidence",
+  acceptance: "Acceptance mapping",
+} as const;
 
 export const TASK_HEADING = new RegExp(
   String.raw`^###\s+(?<cap1>${TASK_ID_SOURCE})\s+[—–-]\s+(?<cap2>\S.*?)\s*$`,

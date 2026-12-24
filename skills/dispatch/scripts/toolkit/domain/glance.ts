@@ -1,5 +1,5 @@
 import { defined } from "./defined.ts";
-import { sectionsNamed } from "./markdown-structure.ts";
+import { authoredText, sectionsNamed } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import type { Glance } from "./types.ts";
 
@@ -71,11 +71,10 @@ export const parseGlance = (
   const visuals =
     visualStart === null
       ? ""
-      : entries
-          .slice(visualStart)
-          .map(({ original }) => original)
-          .join("\n")
-          .replaceAll(/^(?:\r?\n)+|(?:\r?\n)+$/gu, "");
+      : authoredText(entries.slice(visualStart)).replaceAll(
+          /^(?:\r?\n)+|(?:\r?\n)+$/gu,
+          ""
+        );
 
   return { what, visuals };
 };

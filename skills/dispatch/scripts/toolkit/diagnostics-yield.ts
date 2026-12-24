@@ -24,7 +24,7 @@ import {
   latestRuling,
   SEVERITIES,
 } from "./domain/severity.ts";
-import type { Severity } from "./domain/types.ts";
+import type { Severity } from "./domain/severity.ts";
 import { isLaunchedCli } from "./domain/usage-math.ts";
 import type { SlotOutcome } from "./fanout/store.ts";
 import { present } from "./narrow.ts";

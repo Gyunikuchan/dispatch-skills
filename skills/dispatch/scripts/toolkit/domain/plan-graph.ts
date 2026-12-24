@@ -203,7 +203,6 @@ const lintGeneratedInputs = (
   }
 };
 
-/** Write paths shared by tasks with no transitive Task Map prerequisite path warn unless either task justifies them with Overlap:. */
 const lintUnjustifiedOverlaps = (
   tasks: readonly PlanTask[],
   owned: readonly ReadonlyMap<string, string>[],
@@ -224,6 +223,7 @@ const lintUnjustifiedOverlaps = (
   }
 };
 
+/** Write paths shared by tasks with no transitive Task Map prerequisite path warn unless either task justifies them with Overlap:. */
 const lintSharedPaths = (
   tasks: readonly PlanTask[],
   ancestors: ReadonlyMap<string, ReadonlySet<string>>,

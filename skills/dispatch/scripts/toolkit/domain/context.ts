@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import { toPosixPath } from "../../lib/fs-ext.ts";
+import { keysOf } from "./defined.ts";
 import { linter, partitionFindings } from "./document-lint.ts";
 import type { LintDefect } from "./document-lint.ts";
 import {
@@ -15,18 +16,19 @@ import {
 } from "./relative-path.ts";
 import type { FileRef } from "./relative-path.ts";
 
-const CONTEXT_SECTIONS = [
-  "Map",
-  "Flows",
-  "Invariants",
-  "Coverage",
-  "Precedent",
-  "Conventions",
-  "Surprises",
-  "Not covered",
-] as const;
+/** The map sections in template order, each with the reference that its entries need. */
+const SECTION_REFS = {
+  Map: "line",
+  Flows: "line",
+  Invariants: "line",
+  Coverage: "path",
+  Precedent: "path",
+  Conventions: "line",
+  Surprises: "line",
+  "Not covered": null,
+} as const;
 
-type ContextSection = (typeof CONTEXT_SECTIONS)[number];
+type ContextSection = keyof typeof SECTION_REFS;
 
 /** Map byte budget rendered into the explorer brief; the warning threshold for context maps, below the failure threshold `MAP_HARD_LIMIT`. */
 export const DEFAULT_MAP_BUDGET = 16_384;
@@ -56,14 +58,6 @@ interface ContextLintOptions {
 }
 
 const MARKER = "(uncommitted)";
-
-const REQUIRED_LINE_SECTIONS = new Set<ContextSection>([
-  "Map",
-  "Flows",
-  "Invariants",
-  "Conventions",
-  "Surprises",
-]);
 
 const COMMIT = /^>\s*\*\*Commit:\*\*\s*(?<cap1>.*?)\s*$/u;
 
@@ -107,9 +101,6 @@ const quoteFrom = (text: string) => {
 const normalizeWhitespace = (value: string) =>
   value.replaceAll(/\s+/gu, " ").trim();
 
-const sectionReferences = (section: ContextSection, entry: string) =>
-  inlineReferences(entry, section === "Coverage" || section === "Precedent");
-
 export const parseContextMap = (source: string) => {
   const lines = structuralLines(source);
   const commitLine = lines.find((entry) => COMMIT.test(entry.original));
@@ -119,7 +110,7 @@ export const parseContextMap = (source: string) => {
     /** Null for an absent or malformed value. */
     commit: /^[0-9a-f]{7,64}$/iu.test(commit) ? commit : null,
     commitLine: commitLine?.line ?? null,
-    sections: CONTEXT_SECTIONS.map((section) => {
+    sections: keysOf(SECTION_REFS).map((section) => {
       const found = sectionsNamed(lines, `## ${section}`);
 
       return {
@@ -132,7 +123,10 @@ export const parseContextMap = (source: string) => {
           .map((entry) => ({
             ...entry,
             section,
-            refs: sectionReferences(section, entry.text),
+            refs: inlineReferences(
+              entry.text,
+              SECTION_REFS[section] === "path"
+            ),
           })),
       };
     }),
@@ -252,25 +246,20 @@ const missingRefRequirement = (
   refs: readonly FileRef[],
   text: string
 ) => {
-  const missingLineRef =
-    REQUIRED_LINE_SECTIONS.has(section) &&
-    (refs.length === 0 || refs.some((ref) => ref.start === null));
+  const needed = SECTION_REFS[section];
 
-  const missingPathRef =
-    (section === "Coverage" &&
-      refs.length === 0 &&
-      !/\bnot covered\b/iu.test(text)) ||
-    (section === "Precedent" && refs.length === 0);
-
-  if (!missingLineRef && !missingPathRef) {
-    return null;
+  if (
+    needed === "line" &&
+    (refs.length === 0 || refs.some((ref) => ref.start === null))
+  ) {
+    return `${section} entry needs a backticked repository path and line ref.`;
   }
 
-  const requirement = REQUIRED_LINE_SECTIONS.has(section)
-    ? "repository path and line ref"
-    : "repository path ref";
-
-  return `${section} entry needs a backticked ${requirement}.`;
+  return needed === "path" &&
+    refs.length === 0 &&
+    !(section === "Coverage" && /\bnot covered\b/iu.test(text))
+    ? `${section} entry needs a backticked repository path ref.`
+    : null;
 };
 
 /** Checks map refs, invariant quotes and each cited path's Git status through the caller's readers. */

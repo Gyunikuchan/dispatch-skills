@@ -2,7 +2,7 @@ import { escapeRegExp } from "../../lib/escape-regexp.ts";
 import { toPosixPath } from "../../lib/fs-ext.ts";
 import { defined } from "./defined.ts";
 import type { LintDefect } from "./document-lint.ts";
-import { lint } from "./plan-schema.ts";
+import { lint, TRACE_FIELDS } from "./plan-schema.ts";
 import type { ParsedPlan, PlanChange } from "./types.ts";
 
 /** Whether an increment's path, directory or glob covers `file`, a path as the plan parser normalizes it. */
@@ -98,31 +98,29 @@ const approvedTraceDefects = (
     );
   }
 
-  if (value("Approved revision") !== binding.revision) {
+  if (value(TRACE_FIELDS.revision) !== binding.revision) {
     defects.push(
-      traceDefect(`Approved revision must equal ${binding.revision}.`)
+      traceDefect(`${TRACE_FIELDS.revision} must equal ${binding.revision}.`)
     );
   }
 
-  const inherited = value("Increment ID and inherited contract") ?? "";
+  const inherited = value(TRACE_FIELDS.inherited) ?? "";
 
   if (!new RegExp(`^${binding.increment}(?:\\s|$)`, "u").test(inherited)) {
     defects.push(
-      traceDefect(
-        `Increment ID and inherited contract must name ${binding.increment}.`
-      )
+      traceDefect(`${TRACE_FIELDS.inherited} must name ${binding.increment}.`)
     );
   } else if (
     inherited.slice(binding.increment.length).replace(/^[\s:—–-]+/u, "") === ""
   ) {
     defects.push(
       traceDefect(
-        `Increment ID and inherited contract must summarize ${binding.increment} after its ID.`
+        `${TRACE_FIELDS.inherited} must summarize ${binding.increment} after its ID.`
       )
     );
   }
 
-  for (const key of ["Prerequisite evidence", "Acceptance mapping"]) {
+  for (const key of [TRACE_FIELDS.prerequisites, TRACE_FIELDS.acceptance]) {
     const entry = value(key);
 
     if (entry === undefined || entry === "") {
@@ -152,10 +150,10 @@ export const validateDesignTraceability = (
 
   const value = (name: string) => trace[name]?.replaceAll("`", "").trim();
 
-  return value("Approved revision") === undefined
+  return value(TRACE_FIELDS.revision) === undefined
     ? [
         traceDefect(
-          "### Technical-Design Traceability requires Approved revision."
+          `### Technical-Design Traceability requires ${TRACE_FIELDS.revision}.`
         ),
       ]
     : approvedTraceDefects(plan, binding, value);

@@ -31,24 +31,22 @@ const WELL_KNOWN_ROOT_FILES = new Set([
   "Justfile",
 ]);
 
+const isHost = (value: string) =>
+  IPV4.test(value) ||
+  /^localhost$/iu.test(value) ||
+  (!value.includes("/") && HOSTNAME_TLD.test(value));
+
 const isNonRepoRef = (token: string, prefix: string) =>
-  prefix.includes("://") ||
-  /^sha256:/iu.test(token) ||
-  IPV4.test(prefix) ||
-  /^localhost$/iu.test(prefix) ||
-  (!prefix.includes("/") && HOSTNAME_TLD.test(prefix));
+  prefix.includes("://") || /^sha256:/iu.test(token) || isHost(prefix);
 
 const skipUnreadableRef = (prefix: string) => {
   if (/\s/u.test(prefix)) {
     const tokens = prefix.trim().split(/\s+/u);
     const firstToken = defined(tokens[0]);
-    const lastToken = defined(tokens.at(-1));
 
     return (
       /\s--?[A-Za-z]/u.test(prefix) ||
-      /^localhost$/iu.test(lastToken) ||
-      IPV4.test(lastToken) ||
-      (!lastToken.includes("/") && HOSTNAME_TLD.test(lastToken)) ||
+      isHost(defined(tokens.at(-1))) ||
       !firstToken.includes("/")
     );
   }

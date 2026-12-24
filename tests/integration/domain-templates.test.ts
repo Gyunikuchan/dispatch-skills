@@ -388,7 +388,7 @@ test("templates: skeletons parse under layered lint", async (t) => {
         AGENT_CONSTRAINTS_HEADING,
         CHECKS_HEADING,
         TRACEABILITY_HEADING,
-        ...TRACE_FIELDS,
+        ...Object.values(TRACE_FIELDS),
         "Enforcement infeasibility:",
         "Integration:",
       ]) {

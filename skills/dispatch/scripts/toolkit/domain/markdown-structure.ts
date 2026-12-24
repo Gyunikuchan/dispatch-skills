@@ -262,7 +262,7 @@ export const foldDetails = (
 // SECTION: Outline
 
 /** A heading with the lines beneath it. */
-export interface Section {
+interface Section {
   level: number;
   title: string;
   heading: StructuralLine;
@@ -369,22 +369,26 @@ export const headingSlug = (heading: string) =>
     .replaceAll(/\s/gu, "-");
 
 /** The text of the section whose heading slug is `anchor`; null when absent. */
-export const sectionOf = (text: string, anchor: string, level?: number) => {
+export const sectionOf = (text: string, anchor: string) => {
   const section = outline(structuralLines(text)).find(
-    (entry) =>
-      headingSlug(entry.title) === anchor &&
-      entry.level === (level ?? entry.level)
+    ({ title }) => headingSlug(title) === anchor
   );
 
   return section ? sectionText(section) : null;
 };
 
+const helpSections = (text: string) =>
+  outline(structuralLines(text), [1, 2, 3]).filter(({ level }) => level > 1);
+
+export const helpHeadings = (text: string) =>
+  helpSections(text).map(({ title }) => title);
+
 /** The `##` or `###` section whose heading equals `heading` (case-insensitive); null when absent. */
 export const helpSection = (text: string, heading: string) => {
   const key = heading.toLowerCase();
 
-  const section = outline(structuralLines(text), [1, 2, 3]).find(
-    ({ level, title }) => level > 1 && key !== "" && title.toLowerCase() === key
+  const section = helpSections(text).find(
+    ({ title }) => key !== "" && title.toLowerCase() === key
   );
 
   return section

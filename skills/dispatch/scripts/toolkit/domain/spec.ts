@@ -11,6 +11,7 @@ import {
 } from "./ids.ts";
 import {
   isDetailOpen,
+  outline,
   sectionsNamed,
   structuralLines,
 } from "./markdown-structure.ts";
@@ -70,7 +71,7 @@ const ID_SOURCES = { REQ: REQ_ID_SOURCE, DEC: DEC_ID_SOURCE } as const;
 interface Block {
   id: number;
   heading: StructuralLine;
-  body: StructuralLine[];
+  body: readonly StructuralLine[];
 }
 
 /** Lints every `heading` section; a repeat is a defect, and its blocks still lint so no ID or acceptance gap hides. */
@@ -103,36 +104,21 @@ const lintIds = (
   const blocks: Block[] = [];
 
   for (const section of sections) {
-    let current: Block | null = null;
-
-    for (const entry of section.body) {
-      const sub = /^###\s+(?<cap1>.*)$/u.exec(entry.text.trimEnd())?.[1];
-
-      if (sub === undefined) {
-        current?.body.push(entry);
-        continue;
-      }
-
-      const match = pattern.exec(sub);
+    for (const { title, heading: entry, body } of outline(section.body, [3])) {
+      const match = pattern.exec(title);
 
       if (match) {
-        current = {
+        blocks.push({
           id: Number(match[1]?.slice(prefix.length + 1)),
           heading: entry,
-          body: [],
-        };
-        blocks.push(current);
-        continue;
-      }
-
-      current = null;
-
-      if (COLLIDING.test(sub)) {
+          body,
+        });
+      } else if (COLLIDING.test(title)) {
         out.push(
           idDefect(
             "colliding-id",
             entry.line,
-            `Heading "${sub}" uses a plan, criterion, increment, or finding ID; use ${prefix}-<n>.`
+            `Heading "${title}" uses a plan, criterion, increment, or finding ID; use ${prefix}-<n>.`
           )
         );
       } else {
@@ -140,7 +126,7 @@ const lintIds = (
           idDefect(
             "malformed-id",
             entry.line,
-            `Heading "${sub}" under ${heading} must be "### ${prefix}-<n> — <title>".`
+            `Heading "${title}" under ${heading} must be "### ${prefix}-<n> — <title>".`
           )
         );
       }

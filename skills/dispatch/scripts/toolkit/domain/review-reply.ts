@@ -14,6 +14,7 @@ import {
 import { REQUIRED_RULES_BY_CONSUMER } from "./prompt.ts";
 import { sanitizeText } from "./sanitize.ts";
 import { IMPACTS, TRIGGERS, severityOf } from "./severity.ts";
+import { FINDING_ORIGINS } from "./types.ts";
 import type { DraftFinding, FindingOrigin, ReviewKind } from "./types.ts";
 
 // SECTION: Kind contracts
@@ -54,14 +55,8 @@ const FINDING_FIELDS = [
 
 const OPTIONAL_FIELDS = ["origin"];
 
-const ORIGINS: readonly FindingOrigin[] = [
-  "original",
-  "fix-induced",
-  "unknown",
-];
-
 export const isFindingOrigin = (value: unknown): value is FindingOrigin =>
-  ORIGINS.some((origin) => origin === value);
+  FINDING_ORIGINS.some((origin) => origin === value);
 
 const CONFIRMATION_DECISIONS = ["agree", "disagree"] as const;
 
@@ -514,8 +509,7 @@ const parseFinding = (
   item: JsonValue | undefined,
   index: number,
   kind: ReviewKind,
-  source: string,
-  pattern: RegExp
+  source: string
 ): ParseResult<ParsedFinding> => {
   if (!isRecord(item)) {
     return {
@@ -576,7 +570,7 @@ const parseFinding = (
   const { defect: safeDefect, proposedFix: safeFix } = texts.value;
 
   const normalizedLocus = isNonBlank(locus) ? normalizeLocus(kind, locus) : "";
-  const resolved = pattern.test(normalizedLocus);
+  const resolved = LOCUS[kind].test(normalizedLocus);
 
   // Markup-inert by construction; the raw spelling stays only in the platform log.
   const originalTag = known
@@ -595,7 +589,7 @@ const parseFinding = (
     proposedFix: safeFix,
     sources: [source],
     scope,
-    ...(!(originalTag === undefined) && { originalTag }),
+    ...(originalTag !== undefined && { originalTag }),
     ...(known && normalizedTag !== category && { sourceTag: normalizedTag }),
     ...(origin !== undefined && { origin }),
   };
@@ -702,7 +696,7 @@ export const parseReport = (input: ReportInput): ReportResult => {
   }
 
   const parsedConfirmations = parseConfirmations(
-    Object.hasOwn(value, "confirmations") ? value["confirmations"] : undefined,
+    value["confirmations"],
     input.expectedRequests
   );
 
@@ -725,11 +719,10 @@ export const parseReport = (input: ReportInput): ReportResult => {
   const findings: DraftFinding[] = [];
   const repeats: DraftFinding[] = [];
   const seen = new Map<string, DraftFinding>();
-  const pattern = LOCUS[kind];
   let folded = 0;
 
   for (const [index, item] of items.entries()) {
-    const parsedFinding = parseFinding(item, index, kind, source, pattern);
+    const parsedFinding = parseFinding(item, index, kind, source);
 
     if (!parsedFinding.ok) {
       return fail("uncovered-scope", parsedFinding.detail);

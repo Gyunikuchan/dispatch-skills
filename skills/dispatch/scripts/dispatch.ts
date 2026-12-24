@@ -12,7 +12,10 @@ import {
   SESSION_CONTRACTS,
   stripGeneratedMarkers,
 } from "./toolkit/contracts.ts";
-import { helpSection } from "./toolkit/domain/markdown-structure.ts";
+import {
+  helpHeadings,
+  helpSection,
+} from "./toolkit/domain/markdown-structure.ts";
 import type { CliDeps } from "./toolkit/handler.ts";
 import { nodeDeps } from "./toolkit/node-deps.ts";
 import { printReply, ToolError, toolFailure } from "./toolkit/output.ts";
@@ -50,11 +53,7 @@ const printHelp = (heading: string, deps: CliDeps) => {
 
   if (section === null) {
     return fail(
-      `Unknown or empty heading; valid headings: ${text
-        .split(/\r?\n/u)
-        .filter((line) => /^#{2,3} /u.test(line))
-        .map((line) => line.replace(/^#{2,3} /u, ""))
-        .join(", ")}`,
+      `Unknown or empty heading; valid headings: ${helpHeadings(text).join(", ")}`,
       "usage",
       1
     );

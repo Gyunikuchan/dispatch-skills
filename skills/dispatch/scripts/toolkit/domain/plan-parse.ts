@@ -114,7 +114,9 @@ export const parsePlan = (source: string): PlanResult => {
     checks,
     seams: seams ?? [],
     ...(testPaths.length > 0 && { testPaths }),
-    traceability: trace ? labelledValues(trace.body, TRACE_FIELDS) : null,
+    traceability: trace
+      ? labelledValues(trace.body, Object.values(TRACE_FIELDS))
+      : null,
     sharedContext: sharedPlanContext(lines),
     taskMapHead: taskMap.head,
   };

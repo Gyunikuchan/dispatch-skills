@@ -210,12 +210,11 @@ export const VERIFICATION_SUBJECT = prefixed(
   `(?<cycle>${POSITIVE}):V${POSITIVE}`
 );
 
-const ISSUE_ID = new RegExp(`^(?<cycle>${POSITIVE}):V${POSITIVE}$`, "u");
-
 /** Whether `value` is an issue ID `<cycle>:V<n>` of this verification cycle. */
 export const isIssueId = (value: unknown, cycle: unknown) =>
   typeof value === "string" &&
-  ISSUE_ID.exec(value)?.groups?.["cycle"] === String(cycle);
+  VERIFICATION_SUBJECT.parse(VERIFICATION_SUBJECT.prefix + value)?.["cycle"] ===
+    String(cycle);
 
 export const DEVIATION_SUBJECT = prefixed(
   "deviation:",

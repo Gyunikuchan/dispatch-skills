@@ -1,12 +1,10 @@
 import type { LintDefect } from "./document-lint.ts";
 import { criterionHeading, isRequirementId } from "./ids.ts";
-import { sectionsNamed } from "./markdown-structure.ts";
+import { authoredText, sectionsNamed } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import { lint, PLAN_HEADINGS } from "./plan-schema.ts";
-import { skipsToolEvidence } from "./types.ts";
-import type { EvidenceClass, PlanCriterion } from "./types.ts";
-
-const EVIDENCE: readonly EvidenceClass[] = ["check", "review", "inspect"];
+import { EVIDENCE_CLASSES, skipsToolEvidence } from "./types.ts";
+import type { PlanCriterion } from "./types.ts";
 
 const CRITICAL = /\b(?:correctness|safety|recovery|durability|protocol)\b/iu;
 
@@ -71,7 +69,8 @@ const readHead = (text: string, line: number, out: LintDefect[]) => {
     );
   }
 
-  const evidence = EVIDENCE.find((item) => item === evidenceRaw) ?? null;
+  const evidence =
+    EVIDENCE_CLASSES.find((item) => item === evidenceRaw) ?? null;
 
   if (evidence === null) {
     out.push(
@@ -79,8 +78,8 @@ const readHead = (text: string, line: number, out: LintDefect[]) => {
         "criterion-evidence",
         line,
         evidenceRaw !== null && evidenceRaw !== ""
-          ? `Unknown Evidence class "${evidenceRaw}"; accepted classes are ${EVIDENCE.join(", ")}.`
-          : `Criterion ${id} requires an Evidence class in its trailing (REQ-<n> · <class>): ${EVIDENCE.join(", ")}.`
+          ? `Unknown Evidence class "${evidenceRaw}"; accepted classes are ${EVIDENCE_CLASSES.join(", ")}.`
+          : `Criterion ${id} requires an Evidence class in its trailing (REQ-<n> · <class>): ${EVIDENCE_CLASSES.join(", ")}.`
       )
     );
   }
@@ -145,12 +144,10 @@ const parseCriterion = (
       )?.value ?? null,
     integration:
       fields.findLast(({ name }) => name === "integration")?.value ?? null,
-    source: [
+    source: authoredText([
       head,
       ...body.filter((entry) => entry.fenced || entry.text.trim() !== ""),
-    ]
-      .map(({ original }) => original)
-      .join("\n"),
+    ]),
   };
 
   reviewDefects(criterion, reviews, CRITICAL.test(text), out);

@@ -7,6 +7,7 @@ import {
   withoutSection,
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
+import { RISK_LEVELS } from "./types.ts";
 import type { GoverningPin, Risk } from "./types.ts";
 
 export const RESOLUTION_TITLE = "Review Findings & Resolutions";
@@ -114,8 +115,6 @@ interface ValueRules {
   readonly [label: string]: ValueRule | undefined;
 }
 
-const RISK_LEVELS = ["low", "med", "high"] as const;
-
 const BOX_VALUE_RULES: ValueRules = {
   Risk: new RegExp(`^(?<cap1>${RISK_LEVELS.join("|")}) — \\S`, "u"),
 };
@@ -126,7 +125,7 @@ interface SummaryBox {
   trailing: boolean;
 }
 
-export interface DocumentHeader {
+interface DocumentHeader {
   title: string | null;
   box: SummaryBox | null;
 }

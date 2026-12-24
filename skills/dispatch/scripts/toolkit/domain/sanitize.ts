@@ -26,8 +26,7 @@ export const line = (value: unknown) =>
   neutralizeComments(
     // oxlint-disable-next-line typescript/no-base-to-string -- renderer input is a scalar string or nullish; String renders its scalar text.
     String(value ?? "")
-      .replaceAll(/\r\n?/gu, "\n")
-      .replaceAll("\n", " ")
+      .replaceAll(/\r\n?|\n/gu, " ")
       .trim()
   );
 
@@ -43,15 +42,9 @@ export const displayPath = (rel: string) =>
     .replaceAll("`", "%60");
 
 export const cell = (value: unknown) =>
-  neutralizeComments(
-    // oxlint-disable-next-line typescript/no-base-to-string -- renderer input is a scalar string or nullish; String renders its scalar text.
-    String(value ?? "")
-      .replaceAll(/\r\n?/gu, "\n")
-      .replaceAll("\n", " ")
-      .replaceAll("\\", String.raw`\\`)
-      .replaceAll("|", String.raw`\|`)
-      .trim()
-  );
+  line(value)
+    .replaceAll("\\", String.raw`\\`)
+    .replaceAll("|", String.raw`\|`);
 
 /**
  * One-line relay text: drops fenced blocks, tool-call lines, embedded tool markup, and control sequences;

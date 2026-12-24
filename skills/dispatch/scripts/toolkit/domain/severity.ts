@@ -3,10 +3,18 @@
 import { isRecord } from "../../lib/json.ts";
 import type { JsonObject } from "../../lib/json.ts";
 import { reviewSubject, reviewSubjectPrefix } from "./ids.ts";
-import type { Impact, Severity, Trigger } from "./types.ts";
 
 export const IMPACTS = ["critical", "blocks", "degrades", "minor"] as const;
 export const TRIGGERS = ["realistic", "contrived"] as const;
+
+/** Highest first. */
+export const SEVERITIES = ["MUST", "SHOULD", "CONSIDER"] as const;
+
+export type Impact = (typeof IMPACTS)[number];
+
+export type Trigger = (typeof TRIGGERS)[number];
+
+export type Severity = (typeof SEVERITIES)[number];
 
 const TABLE: Readonly<Record<Impact, Readonly<Record<Trigger, Severity>>>> = {
   critical: { realistic: "MUST", contrived: "MUST" },
@@ -15,14 +23,7 @@ const TABLE: Readonly<Record<Impact, Readonly<Record<Trigger, Severity>>>> = {
   minor: { realistic: "CONSIDER", contrived: "CONSIDER" },
 };
 
-/** Highest first. */
-export const SEVERITIES = [
-  "MUST",
-  "SHOULD",
-  "CONSIDER",
-] as const satisfies readonly Severity[];
-
-export type SeverityCounts = Record<(typeof SEVERITIES)[number], number>;
+export type SeverityCounts = Record<Severity, number>;
 
 export const RANK: Readonly<Record<Severity, number>> = {
   MUST: 2,
@@ -186,6 +187,9 @@ const ratingFrom = (
   };
 };
 
+const higherSeverity = (a: Severity, b: Severity) =>
+  RANK[a] > RANK[b] ? a : b;
+
 /** `rulings` holds the finding's rulings in ledger order; a later ruling without values leaves a correction in force. */
 export const effectiveSeverity = (
   finding: { severity: Severity; impact?: unknown; trigger?: unknown },
@@ -206,29 +210,16 @@ export const effectiveSeverity = (
   )?.data;
 
   // NOTE: an unfixed disposition keeps the higher rating so a correction cannot avoid MUST rejection confirmation or delivery gates in either direction.
-  if (
-    isRecord(decision) &&
-    (decision["ruling"] === "rejected" || decision["ruling"] === "deferred")
-  ) {
-    return RANK[corrected] > RANK[finding.severity]
-      ? corrected
-      : finding.severity;
-  }
-
-  return corrected;
+  return isRecord(decision) && decision["ruling"] !== "accepted"
+    ? higherSeverity(corrected, finding.severity)
+    : corrected;
 };
 
 /** The rating that delivery and review admission gate on: the higher of the stored and corrected severity, so a lowered rating never skips the re-review of a fix. */
 export const gatingSeverity = (
   finding: { severity: Severity; impact?: unknown; trigger?: unknown },
   rulings: readonly Ruling[]
-) => {
-  const corrected = effectiveSeverity(finding, rulings);
-
-  return RANK[corrected] > RANK[finding.severity]
-    ? corrected
-    : finding.severity;
-};
+) => higherSeverity(effectiveSeverity(finding, rulings), finding.severity);
 
 /** Whether a rejection closes the finding; only one that the review confirmed closes a MUST. */
 export const rejectionSettles = (
