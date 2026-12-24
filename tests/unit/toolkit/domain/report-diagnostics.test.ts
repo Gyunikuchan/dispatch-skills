@@ -32,7 +32,6 @@ import {
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type {
   ReportModel,
-  Finding,
   RatioValue,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import {
@@ -52,7 +51,14 @@ import {
 import { defined, jsonObject, narrow } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
 import { readHostUsage } from "../../../helpers/host-usage.ts";
-import { EMPTY_RUN } from "../../../helpers/run-facts.ts";
+import {
+  assertStructure,
+  bare,
+  EMPTY_RUN,
+  facts,
+  invocation,
+  only,
+} from "../../../helpers/run-facts.ts";
 import { missingDb } from "../../../helpers/usage-fs.ts";
 
 // SECTION: Diagnostics reports
@@ -69,28 +75,6 @@ const whole = (model: ReportModel) => {
 const SKILL_ROOT = fileURLToPath(
   new URL("../../../../skills/dispatch/", import.meta.url)
 );
-
-// SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
-const invocation = (overrides: Partial<InvocationFacts> = {}) =>
-  ({
-    phase: "review",
-    platform: "codex",
-    model: "gpt-6-sol",
-    effort: "medium",
-    mode: "cli",
-    surface: "cli",
-    launched: true,
-    durationMs: 60_000,
-    outcome: "ok",
-    usage: { input: 1000, cacheRead: 2000, cacheWrite: 300, output: 40 },
-    ...overrides,
-  }) as InvocationFacts;
-
-const bare = (overrides: Partial<InvocationFacts> = {}) => {
-  const { usage: _usage, ...rest } = invocation(overrides);
-
-  return rest;
-};
 
 const YIELD_REVIEW = "review-1234567890abcdef";
 
@@ -137,29 +121,6 @@ const yieldFacts = (
   };
 };
 
-// SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
-const facts = (overrides: Partial<RunFacts> = {}) =>
-  ({
-    ...EMPTY_RUN,
-    provenance: [{ version: "0.7.1", build: "ab".repeat(32) }],
-    os: "windows",
-    hosts: ["claude"],
-    retroState: overrides.observations === undefined ? "missing" : "collected",
-    verb: "review",
-    level: "medium",
-    outcome: "complete",
-    phases: [
-      {
-        key: "review",
-        name: "code review",
-        outcome: "complete",
-        wallMs: 3_723_000,
-      },
-    ],
-    invocations: [invocation()],
-    ...overrides,
-  }) as RunFacts;
-
 const observation = (overrides: JsonObject = {}) => ({
   id: "o1",
   component: "scripts/toolkit/records.ts",
@@ -172,27 +133,6 @@ const observation = (overrides: JsonObject = {}) => ({
 });
 
 const render = (runs: RunFacts[]) => renderDiagnostics(runs).text;
-
-const only = (findings: readonly Finding[], source: string) =>
-  findings.filter((f) => f.source === source);
-
-const assertStructure = (
-  finding: Finding | undefined,
-  category: keyof typeof CATEGORIES
-) => {
-  assert.ok(finding, "finding expected");
-  assert.equal(finding.category, category);
-  assert.ok(
-    COMPONENTS.has(finding.component),
-    `dispatch component: ${finding.component}`
-  );
-
-  for (const field of [finding.evidence, finding.impact, finding.proposedFix]) {
-    assert.ok(field.trim().length > 0);
-  }
-
-  return finding;
-};
 
 const GLOSSARY_SUMMARY = "<summary>Glossary & metric definitions</summary>";
 
@@ -1096,6 +1036,11 @@ test("diagnostics report: renders per-model token rows across launch states", ()
   assert.doesNotMatch(multi, /\(configured\)/u);
 });
 
+const rejectionLine = (observations: unknown[]) =>
+  renderDiagnostics([facts({ observations })])
+    .text.split("\n")
+    .find((line) => line.startsWith("- Host retro:"));
+
 test("retro rejection reasons name each rejected item", () => {
   const attributed = retroObservations([
     observation({ id: "ok" }),
@@ -1143,11 +1088,6 @@ test("retro rejection reasons name each rejected item", () => {
 
   assert.deepEqual(retroObservations("bad").rejectedBy, {});
   assert.deepEqual(retroObservations([observation({})]).rejectedBy, {});
-
-  const rejectionLine = (observations: unknown[]) =>
-    renderDiagnostics([facts({ observations })])
-      .text.split("\n")
-      .find((line) => line.startsWith("- Host retro:"));
 
   assert.equal(
     rejectionLine([
@@ -7641,6 +7581,9 @@ test("agent rows: one agent over two stages prices each row from its own entries
   );
 });
 
+const smallInvocation = (id: string) =>
+  invocation({ slot: id, usage: { input: 2000, output: 0 } });
+
 test("H5: reasoning tokens outside the output count toward the dominant invocation", () => {
   const reasoning = invocation({
     slot: "opencode[0]",
@@ -7652,12 +7595,15 @@ test("H5: reasoning tokens outside the output count toward the dominant invocati
     },
   });
 
-  const small = (id: string) =>
-    invocation({ slot: id, usage: { input: 2000, output: 0 } });
-
   const found = only(
     heuristics(
-      facts({ invocations: [reasoning, small("codex[1]"), small("codex[2]")] })
+      facts({
+        invocations: [
+          reasoning,
+          smallInvocation("codex[1]"),
+          smallInvocation("codex[2]"),
+        ],
+      })
     ),
     "H5"
   );

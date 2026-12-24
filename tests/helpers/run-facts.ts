@@ -1,4 +1,14 @@
-import type { RunFacts } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import assert from "node:assert/strict";
+
+import { COMPONENTS } from "../../skills/dispatch/scripts/toolkit/domain/components.ts";
+import type {
+  InvocationFacts,
+  RunFacts,
+} from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import type {
+  CATEGORIES,
+  Finding,
+} from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 
 /** The facts of a run with no capture, review or retro note. */
 export const EMPTY_RUN: RunFacts = {
@@ -15,4 +25,70 @@ export const EMPTY_RUN: RunFacts = {
     storageFailed: 0,
   },
   retroState: "missing",
+};
+
+export const invocation = (
+  overrides: Partial<InvocationFacts> = {}
+): InvocationFacts => ({
+  phase: "review",
+  platform: "codex",
+  model: "gpt-6-sol",
+  effort: "medium",
+  mode: "cli",
+  surface: "cli",
+  launched: true,
+  durationMs: 60_000,
+  outcome: "ok",
+  usage: { input: 1000, cacheRead: 2000, cacheWrite: 300, output: 40 },
+  ...overrides,
+});
+
+/** An invocation that recorded no usage. */
+export const bare = (overrides: Partial<InvocationFacts> = {}) => {
+  const { usage: _usage, ...rest } = invocation(overrides);
+
+  return rest;
+};
+
+/** The facts of one complete review run on Windows. */
+export const facts = (overrides: Partial<RunFacts> = {}): RunFacts => ({
+  ...EMPTY_RUN,
+  provenance: [{ version: "0.7.1", build: "ab".repeat(32) }],
+  os: "windows",
+  hosts: ["claude"],
+  retroState: overrides.observations === undefined ? "missing" : "collected",
+  verb: "review",
+  level: "medium",
+  outcome: "complete",
+  phases: [
+    {
+      key: "review",
+      name: "code review",
+      outcome: "complete",
+      wallMs: 3_723_000,
+    },
+  ],
+  invocations: [invocation()],
+  ...overrides,
+});
+
+export const only = (findings: readonly Finding[], source: string) =>
+  findings.filter((f) => f.source === source);
+
+export const assertStructure = (
+  found: Finding | undefined,
+  category: keyof typeof CATEGORIES
+) => {
+  assert.ok(found, "finding expected");
+  assert.equal(found.category, category);
+  assert.ok(
+    COMPONENTS.has(found.component),
+    `dispatch component: ${found.component}`
+  );
+
+  for (const field of [found.evidence, found.impact, found.proposedFix]) {
+    assert.ok(field.trim().length > 0);
+  }
+
+  return found;
 };

@@ -25,52 +25,7 @@ import type {
 import { formatDuration } from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
 import { costValueOf } from "../../../../skills/dispatch/scripts/toolkit/domain/report-values.ts";
 import { defined } from "../../../helpers/guards.ts";
-import { EMPTY_RUN } from "../../../helpers/run-facts.ts";
-
-// SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
-const invocation = (overrides: Partial<InvocationFacts> = {}) =>
-  ({
-    phase: "review",
-    platform: "codex",
-    model: "gpt-6-sol",
-    effort: "medium",
-    mode: "cli",
-    surface: "cli",
-    launched: true,
-    durationMs: 60_000,
-    outcome: "ok",
-    usage: { input: 1000, cacheRead: 2000, cacheWrite: 300, output: 40 },
-    ...overrides,
-  }) as InvocationFacts;
-
-const bare = (overrides: Partial<InvocationFacts> = {}) => {
-  const { usage: _usage, ...rest } = invocation(overrides);
-
-  return rest;
-};
-
-// SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
-const facts = (overrides: Partial<RunFacts> = {}) =>
-  ({
-    ...EMPTY_RUN,
-    provenance: [{ version: "0.7.1", build: "ab".repeat(32) }],
-    os: "windows",
-    hosts: ["claude"],
-    retroState: overrides.observations === undefined ? "missing" : "collected",
-    verb: "review",
-    level: "medium",
-    outcome: "complete",
-    phases: [
-      {
-        key: "review",
-        name: "code review",
-        outcome: "complete",
-        wallMs: 3_723_000,
-      },
-    ],
-    invocations: [invocation()],
-    ...overrides,
-  }) as RunFacts;
+import { bare, facts, invocation } from "../../../helpers/run-facts.ts";
 
 const PRICES = {
   asOf: "2026-11-14",
