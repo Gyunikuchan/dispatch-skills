@@ -1,6 +1,5 @@
 import { sortedJson } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
-import { readManifest } from "../lib/session.ts";
 import { artifactKind, readSpec } from "./artifacts.ts";
 import type { ArtifactKind } from "./artifacts.ts";
 import { normalizeBindPath } from "./bind-path.ts";
@@ -23,7 +22,7 @@ import type { GitDeps } from "./git.ts";
 import { integrationCheckout } from "./integration-state.ts";
 import { currentHashes } from "./ledger.ts";
 import { present } from "./narrow.ts";
-import { ToolError, refuse } from "./output.ts";
+import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
 import { danglingConcernWarning, storedConcernSubjects } from "./proof-view.ts";
 import {
@@ -181,9 +180,9 @@ const inspectionRefusal = (why: string) =>
   new ToolError("invalid-record", `inspection ruling refused: ${why}`);
 
 /** Refuses an `inspection:` ruling unless the bound plan reads, parses and holds the criterion as `inspect`; only that class lets the orchestrator complete a criterion. */
-const checkInspection = (session: string, fold: Fold, subject: string) => {
+const checkInspection = (root: string, fold: Fold, subject: string) => {
   const criterion = INSPECTION_SUBJECT.parse(subject)?.["criterion"] ?? "";
-  const read = boundPlan(fold, readManifest(session).repositoryRoot);
+  const read = boundPlan(fold, root);
 
   if (read.state === "unbound") {
     throw inspectionRefusal(
@@ -217,14 +216,14 @@ const waiverRefusal = (why: string) =>
 
 /** Refuses a waiver whose subject the bound plan does not hold: a command must be one the plan lists, and a criterion must be an `inspect` or `review` one. A plan that cannot be read stores the waiver with a warning, because a user decision must not vanish with an unreadable file. */
 const checkWaiver = (
-  session: string,
+  root: string,
   fold: Fold,
   { command, criterion = "" }: RecordInput<"waiver">["data"]
 ) => {
   const subject =
     command === undefined ? `criterion ${criterion}` : `\`${command}\``;
 
-  const read = boundPlan(fold, readManifest(session).repositoryRoot);
+  const read = boundPlan(fold, root);
 
   if (read.state !== "ok") {
     return [
@@ -258,7 +257,7 @@ const checkWaiver = (
 };
 
 /** Warnings for a `deviation:` ruling: it appends either way, but a REQ that the bound spec cannot confirm is never left silent. */
-const deviationWarnings = (session: string, fold: Fold, subject: string) => {
+const deviationWarnings = (root: string, fold: Fold, subject: string) => {
   const req = DEVIATION_SUBJECT.parse(subject)?.["req"] ?? "";
   const spec = binding(fold)?.spec;
 
@@ -266,7 +265,7 @@ const deviationWarnings = (session: string, fold: Fold, subject: string) => {
     return [`deviation ${req} not verified: no spec is bound`];
   }
 
-  const read = readSpec(readManifest(session).repositoryRoot, spec);
+  const read = readSpec(root, spec);
 
   if (read === null) {
     return [`spec ${spec} cannot be read; deviation ${req} not verified`];
@@ -283,8 +282,13 @@ const deviationWarnings = (session: string, fold: Fold, subject: string) => {
     : [`deviation ${req} is absent from spec ${spec}`];
 };
 
-const NO_CHECKOUT_WARNING = (what: string) =>
-  `no readable integration checkout; the ${what} is stored without a tree`;
+// SECTION: Tree binding
+
+/** A decision on the integration tree, as the two messages about its binding name it. */
+interface TreeDecision {
+  refused: string;
+  stored: string;
+}
 
 /** The tree of the open integration checkout that an append binds to, and whether the checkout holds uncommitted work. */
 interface TreeBinding {
@@ -292,11 +296,8 @@ interface TreeBinding {
   dirty: boolean;
 }
 
-/** An inspection ruling or a `manual-complete` takes its tree from the append, never from the input. The tree joins the stored key (`<key>@<tree>`), so the same input dedupes on one tree and re-records on a moved tree. */
-const stampTree = <R extends RecordInput<"ruling" | "manual-complete">>(
-  record: R,
-  tree: string | null
-) => ({
+/** A decision takes its tree from the append, never from the input. The tree joins the stored key (`<key>@<tree>`), so the same input dedupes on one tree and re-records on a moved tree. */
+const stampTree = <R extends RecordInput>(record: R, tree: string | null) => ({
   ...record,
   ...(tree !== null &&
     record.key !== undefined && { key: `${record.key}@${tree}` }),
@@ -312,13 +313,8 @@ const stampTree = <R extends RecordInput<"ruling" | "manual-complete">>(
 export const integrationHeadTree = async (
   session: string,
   fold: Fold,
-  { run }: Partial<GitDeps>
+  deps: GitDeps
 ): Promise<TreeBinding | null> => {
-  // NOTE: a caller without Git deps (some unit callers) binds no tree.
-  if (run === undefined) {
-    return null;
-  }
-
   const cwd = integrationCheckout(session, fold);
 
   if (cwd === null) {
@@ -326,12 +322,35 @@ export const integrationHeadTree = async (
   }
 
   try {
-    const current = await currentTree({ run }, session, cwd);
+    const current = await currentTree(deps, session, cwd);
 
     return { tree: current.headTree, dirty: !isCleanTree(current) };
   } catch {
     return null;
   }
+};
+
+/** Binds a decision to the integration tree it judged, or warns when no checkout is readable; uncommitted work refuses, because the tree would not name what was judged. */
+export const bindDecision = <R extends RecordInput>(
+  record: R,
+  { decision, head }: { decision: TreeDecision; head: TreeBinding | null }
+) => {
+  if (head?.dirty === true) {
+    throw new ToolError(
+      "integration-dirty",
+      `${decision.refused} refused: the integration checkout holds uncommitted work; commit or discard it, then record the decision on the tree that was judged`
+    );
+  }
+
+  return {
+    record: stampTree(record, head?.tree ?? null),
+    warnings:
+      head === null
+        ? [
+            `no readable integration checkout; the ${decision.stored} is stored without a tree`,
+          ]
+        : [],
+  };
 };
 
 const bindPathMessage = (kind: string, root: string) =>
@@ -370,12 +389,6 @@ const normalizedBind = (
 
 // SECTION: Rule per kind
 
-interface NormalizeContext {
-  root: string;
-  /** The integration tree that a `judgesTree` record binds; null when no checkout is readable. */
-  tree: TreeBinding | null;
-}
-
 interface PrepareContext {
   session: string;
   root: string;
@@ -384,13 +397,10 @@ interface PrepareContext {
 }
 
 interface AppendRule<K extends Kind> {
-  /** Whether the record is a decision on the integration tree, which the append binds to it. */
-  judgesTree?: (record: RecordInput<K>) => boolean;
+  /** The decision on the integration tree that the record holds; the append binds the record to that tree. */
+  judges?: (record: RecordInput<K>) => TreeDecision | undefined;
   /** The record in the one form that dedupe compares. */
-  normalize?: (
-    record: RecordInput<K>,
-    context: NormalizeContext
-  ) => RecordInput<K>;
+  normalize?: (record: RecordInput<K>, root: string) => RecordInput<K>;
   /** The data that a retry must repeat: `data` without the fields that `prepare` adds; `input` is the data of the incoming record. */
   identity?: (
     data: RecordInput<K>["data"],
@@ -402,25 +412,6 @@ interface AppendRule<K extends Kind> {
     context: PrepareContext
   ) => { record: RecordInput<K>; warnings: string[] };
 }
-
-const isInspection = ({ data }: RecordInput<"ruling">) =>
-  INSPECTION_SUBJECT.has(data.subject);
-
-/** Binds a decision to the integration tree it judged; uncommitted work refuses, because the tree would not name what was judged. */
-const judgedOnTree = <R extends RecordInput<"ruling" | "manual-complete">>(
-  record: R,
-  decision: string,
-  { tree }: NormalizeContext
-) => {
-  if (tree?.dirty === true) {
-    refuse(
-      "integration-dirty",
-      `${decision} refused: the integration checkout holds uncommitted work; commit or discard it, then record the decision on the tree that was judged`
-    );
-  }
-
-  return stampTree(record, tree?.tree ?? null);
-};
 
 /** Warnings of a record that can move the verification window: the late-fix entries that the move leaves unmatched. */
 const windowWarnings = (record: RecordInput, { fold, key }: PrepareContext) => {
@@ -497,7 +488,7 @@ type AppendRules = { readonly [K in Kind]?: AppendRule<K> };
 /** What an append does beyond the registry's field and author rules, per kind; a kind without a rule is stored as validated. */
 const APPEND_RULES: AppendRules = {
   bind: {
-    normalize: (record, { root }) => normalizedBind(record, root),
+    normalize: normalizedBind,
     identity: bindPaths,
     prepare: (record, { root }) => {
       for (const kind of artifactKinds(record.data)) {
@@ -524,7 +515,11 @@ const APPEND_RULES: AppendRules = {
       // Warns only: delivery and report completion keep refusing a pending rejection.
       return {
         record,
-        warnings: pendingRejectionWarnings(context.session, context.fold),
+        warnings: pendingRejectionWarnings(
+          context.session,
+          context.root,
+          context.fold
+        ),
       };
     },
   },
@@ -536,41 +531,30 @@ const APPEND_RULES: AppendRules = {
     },
   },
   waiver: {
-    prepare: (record, { session, fold }) => ({
+    prepare: (record, { root, fold }) => ({
       record,
-      warnings: checkWaiver(session, fold, record.data),
+      warnings: checkWaiver(root, fold, record.data),
     }),
   },
   "manual-complete": {
-    judgesTree: () => true,
-    normalize: (record, context) =>
-      judgedOnTree(record, "manual-complete", context),
-    prepare: (record) => ({
-      record,
-      warnings: "tree" in record.data ? [] : [NO_CHECKOUT_WARNING(record.kind)],
-    }),
+    judges: () => ({ refused: "manual-complete", stored: "manual-complete" }),
   },
   ruling: {
-    judgesTree: isInspection,
-    normalize: (record, context) =>
-      isInspection(record)
-        ? judgedOnTree(record, "inspection ruling", context)
-        : record,
+    judges: ({ data }) =>
+      INSPECTION_SUBJECT.has(data.subject)
+        ? { refused: "inspection ruling", stored: "inspection" }
+        : undefined,
     prepare: (record, context) => {
-      const { session, fold } = context;
+      const { session, root, fold } = context;
       const { subject } = record.data;
       const warnings = concernWarnings(fold, subject);
 
       if (DEVIATION_SUBJECT.has(subject)) {
-        warnings.push(...deviationWarnings(session, fold, subject));
+        warnings.push(...deviationWarnings(root, fold, subject));
       }
 
-      if (isInspection(record)) {
-        checkInspection(session, fold, subject);
-
-        if (!("tree" in record.data)) {
-          warnings.push(NO_CHECKOUT_WARNING("inspection"));
-        }
+      if (INSPECTION_SUBJECT.has(subject)) {
+        checkInspection(root, fold, subject);
       }
 
       checkCorrection(session, fold, record.data);
@@ -616,3 +600,17 @@ const APPEND_RULES: AppendRules = {
 
 export const appendRule = <K extends Kind>(kind: K): AppendRule<K> =>
   APPEND_RULES[kind] ?? {};
+
+/** Whether a stored row holds what `input` records, apart from the fields that an append adds. */
+export const sameContent = (stored: RecordInput, input: RecordInput) => {
+  if (stored.kind !== input.kind) {
+    return false;
+  }
+
+  const { identity } = appendRule(input.kind);
+
+  const content = ({ by, quote, data }: RecordInput) =>
+    sortedJson([by, quote, identity?.(data, input.data) ?? data]);
+
+  return content(stored) === content(input);
+};

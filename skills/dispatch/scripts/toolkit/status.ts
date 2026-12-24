@@ -358,7 +358,12 @@ export const statusReport = async (
     fold
   );
 
-  const rejectionWarnings = pendingRejectionWarnings(session, fold);
+  const rejectionWarnings = pendingRejectionWarnings(
+    session,
+    repositoryRoot,
+    fold
+  );
+
   const lite = owedLite(session, fold);
 
   // A crash between the `confirm` append and the stamp leaves the Status line without the quote.

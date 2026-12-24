@@ -15,10 +15,9 @@ import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
 import type { DirectFieldSpec } from "./input.ts";
 import { withLedger } from "./ledger-append.ts";
-import type { AppendResult } from "./ledger-append.ts";
+import type { AppendResult, LedgerDeps } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import { fixPlan, lintArtifact, lintContextMapFile, lintLine } from "./lint.ts";
-import type { LockDeps } from "./lock.ts";
 import { present } from "./narrow.ts";
 import { inStep, stepPrefix, summaryWithItems, ToolError } from "./output.ts";
 import {
@@ -93,7 +92,7 @@ const appendLintEdit = async (
   session: string,
   artifactPath: string,
   fields: EditInput,
-  deps: LockDeps
+  deps: LedgerDeps
 ) =>
   // oxlint-disable-next-line eslint/complexity -- lint-run branches per artifact errors, binding match, and prior record.
   await withLedger(session, deps, async (tx) => {

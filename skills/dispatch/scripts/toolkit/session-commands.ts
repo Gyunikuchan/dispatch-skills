@@ -6,7 +6,7 @@ import path from "node:path";
 
 import type { Phases } from "../lib/config-types.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
-import { hasText, sortedJson } from "../lib/json.ts";
+import { hasText } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { isPlatformId, normalizePlatform } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
@@ -34,7 +34,7 @@ import {
   withSessionClaim,
   workspaceSessionRoot,
 } from "../lib/session.ts";
-import { withBindHashes } from "./append-rules.ts";
+import { sameContent } from "./append-rules.ts";
 import { renderOrchestratorBrief } from "./brief-orchestrator.ts";
 import { reprobeCli } from "./cli-health.ts";
 import { captureController } from "./controller-capture.ts";
@@ -46,10 +46,10 @@ import type { CliDeps, HandlerContext } from "./handler.ts";
 import { sessionInitHint } from "./hints.ts";
 import { configRootOf, loadPhases, orchestratorFor } from "./host-config.ts";
 import { designGates, incrementBoard } from "./increments.ts";
-import { appendRecords, stampRecords } from "./ledger-append.ts";
+import { appendRecords, seedRows } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import { ToolError, toolFailure } from "./output.ts";
-import { bindPaths, isPhase, latest } from "./records.ts";
+import { isPhase, latest } from "./records.ts";
 import type { LedgerRecord, RecordInput } from "./records.ts";
 import { resumeStatus } from "./status.ts";
 
@@ -91,13 +91,7 @@ const verifySeededSession = (
   for (const seed of expected.seeds) {
     const found = records.find((row) => row.kind === seed.kind);
 
-    const stored = found?.kind === "bind" ? bindPaths(found.data) : found?.data;
-
-    if (
-      found === undefined ||
-      sortedJson([found.by, found.quote, stored]) !==
-        sortedJson([seed.by, seed.quote, seed.data])
-    ) {
+    if (found === undefined || !sameContent(found, seed)) {
       throw mismatch(`${dir} holds a different ${seed.kind} record`);
     }
   }
@@ -275,9 +269,7 @@ export const seedIncrement = async ({
           increment,
           objective,
         }),
-        stampRecords([...seeds, ...edits], 1, instant).map((row) =>
-          row.kind === "bind" ? withBindHashes(row, hashes) : row
-        )
+        seedRows([...seeds, ...edits], instant, hashes)
       );
 
       return { dir: fs.realpathSync(dir), reused: false };

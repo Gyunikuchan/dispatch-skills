@@ -1,11 +1,13 @@
-import { sortedJson } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { insertLedgerRows, writeDb } from "../lib/session-db.ts";
 import { readManifest } from "../lib/session.ts";
 import {
   appendRule,
+  bindDecision,
   checkStepBack,
   integrationHeadTree,
+  sameContent,
+  withBindHashes,
 } from "./append-rules.ts";
 import {
   isExternalSkippedNote,
@@ -18,7 +20,7 @@ import type { LockDeps } from "./lock.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { defaultKey, validateRecord } from "./records.ts";
-import type { Fold, LedgerRecord, RecordInput } from "./records.ts";
+import type { Fold, Hashes, LedgerRecord, RecordInput } from "./records.ts";
 
 // The `JsonObject` view lets the stamped record go into a ledger row.
 const stampRecord = (
@@ -28,22 +30,24 @@ const stampRecord = (
   at: string
 ): LedgerRecord & JsonObject => ({ ...record, key, seq, at });
 
-/** Validates and stamps one batch with consecutive seqs from `firstSeq`; it reads no manifest and takes no lease, so it runs before a session exists. */
-export const stampRecords = (
+/** The first rows of a session that does not exist yet, so no lease, manifest or dedupe applies; a `bind` takes `hashes`, which the caller's gate judged. */
+export const seedRows = (
   inputs: readonly RecordInput[],
-  firstSeq: number,
-  at: string
+  at: string,
+  hashes: Hashes
 ) =>
   inputs.map((input, index) => {
     // `stored` defaults to false, so the envelope refuses the `seq` and `at` this stamp sets.
     const record = validateRecord(input);
 
-    return stampRecord(
+    const row = stampRecord(
       record,
       record.key ?? defaultKey(record),
-      firstSeq + index,
+      index + 1,
       at
     );
+
+    return row.kind === "bind" ? withBindHashes(row, hashes) : row;
   });
 
 /** Refuses a note that only the toolkit may write; a caller that appends an agent's own record passes it as `admit`. */
@@ -90,53 +94,48 @@ export interface LedgerTransaction {
 
 /** The record to store under a new key, or the seq of the record that already holds the key with the same content. */
 const prepareRecord = (
-  session: string,
-  fold: Fold,
+  context: { session: string; root: string; fold: Fold },
   validated: RecordInput,
-  tree: Awaited<ReturnType<typeof integrationHeadTree>>
+  judged: Parameters<typeof bindDecision>[1] | undefined
 ) => {
   const rule = appendRule(validated.kind);
-  const root = readManifest(session).repositoryRoot;
 
   // Normalizing before dedupe makes the absolute and relative forms of one file one record.
-  const record = rule.normalize?.(validated, { root, tree }) ?? validated;
+  const normalized = rule.normalize?.(validated, context.root) ?? validated;
+
+  const { record, warnings } =
+    judged === undefined
+      ? { record: normalized, warnings: [] }
+      : bindDecision(normalized, judged);
 
   const key = record.key ?? defaultKey(record);
-  const existing = fold.records.find((row) => row.key === key);
+  const existing = context.fold.records.find((row) => row.key === key);
 
   if (existing) {
-    const content = ({ kind, by, quote, data }: RecordInput) =>
-      sortedJson({
-        kind,
-        by,
-        ...(quote !== undefined && { quote }),
-        data:
-          kind === record.kind
-            ? (rule.identity?.(data, record.data) ?? data)
-            : data,
-      });
-
-    if (content(existing) !== content(record)) {
+    if (!sameContent(existing, record)) {
       throw new ToolError("key-conflict", `key ${key} has different content`);
     }
 
     return { seq: existing.seq };
   }
 
+  const prepared = rule.prepare?.(record, { ...context, key });
+
   return {
     key,
-    ...(rule.prepare?.(record, { session, root, fold, key }) ?? {
-      record,
-      warnings: [],
-    }),
+    record: prepared?.record ?? record,
+    warnings: [...warnings, ...(prepared?.warnings ?? [])],
   };
 };
+
+/** What every ledger write needs: the lease, and Git for a record that binds the integration tree. */
+export type LedgerDeps = LockDeps & GitDeps;
 
 /** The one write path: validates, dedupes and stamps `items` against the fold, refuses missing step-back rulings, commits the batch in one transaction, then extends the fold. */
 const commitBatch = async (
   session: string,
   fold: Fold,
-  deps: LockDeps & Partial<GitDeps>,
+  deps: LedgerDeps,
   items: readonly unknown[],
   admit?: (record: LedgerRecord) => void
 ): Promise<AppendBatch> => {
@@ -148,6 +147,12 @@ const commitBatch = async (
     lastSeq: fold.lastSeq,
   };
 
+  const context = {
+    session,
+    root: readManifest(session).repositoryRoot,
+    fold: working,
+  };
+
   const results: AppendResult[] = [];
   const toWrite: (LedgerRecord & JsonObject)[] = [];
   const warnings: string[] = [];
@@ -156,13 +161,15 @@ const commitBatch = async (
     // `stored` defaults to false, so the envelope refuses the stored-only `seq` and `at`.
     const validated = validateRecord(item);
 
-    const tree =
-      appendRule(validated.kind).judgesTree?.(validated) === true
-        ? // oxlint-disable-next-line eslint/no-await-in-loop -- the first decision starts the read that later ones share.
-          await (head ??= integrationHeadTree(session, fold, deps))
-        : null;
+    const decision = appendRule(validated.kind).judges?.(validated);
 
-    const prepared = prepareRecord(session, working, validated, tree);
+    const judged = decision && {
+      decision,
+      // oxlint-disable-next-line eslint/no-await-in-loop -- the first decision starts the read that later ones share.
+      head: await (head ??= integrationHeadTree(session, fold, deps)),
+    };
+
+    const prepared = prepareRecord(context, validated, judged);
 
     if ("seq" in prepared) {
       results.push({ seq: prepared.seq, deduped: true });
@@ -200,7 +207,7 @@ const commitBatch = async (
 
 export const withLedger = async <T>(
   session: string,
-  deps: LockDeps & Partial<GitDeps>,
+  deps: LedgerDeps,
   fn: (tx: LedgerTransaction) => Promise<T>
 ) =>
   await withLease(session, "session", deps, LOCK_WAIT_MS, async (broken) => {
@@ -233,7 +240,7 @@ export const withLedger = async <T>(
 
 export const withPostFold = async <T extends object>(
   session: string,
-  deps: LockDeps & Partial<GitDeps>,
+  deps: LedgerDeps,
   fn: (tx: LedgerTransaction) => Promise<T>
 ) =>
   await withLedger(session, deps, async (tx) => ({
@@ -245,7 +252,7 @@ export const withPostFold = async <T extends object>(
 export const appendRecords = async (
   session: string,
   input: unknown,
-  deps: LockDeps & Partial<GitDeps>
+  deps: LedgerDeps
 ) =>
   await withLedger(session, deps, async ({ fold, appendBatch }) => ({
     ...(await appendBatch(Array.isArray(input) ? input : [input])),

@@ -3,7 +3,6 @@ import path from "node:path";
 
 import { errorMessage } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
-import { readManifest } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
 import {
   rejectionId,
@@ -451,7 +450,7 @@ export const loadRejections = (
 
 /** The MUST rejection states of every review that the bound artifacts select. */
 export const boundRejections = (
-  scope: { session: string; manifest: Manifest },
+  scope: { session: string; manifest: Pick<Manifest, "repositoryRoot"> },
   fold: Fold
 ) =>
   loadRejections(
@@ -461,9 +460,13 @@ export const boundRejections = (
   );
 
 /** One warning per unconfirmed MUST rejection, named by state, matching the report and deliver refusals; an unreadable state warns with its reason because a warning never refuses. */
-export const pendingRejectionWarnings = (session: string, fold: Fold) => {
+export const pendingRejectionWarnings = (
+  session: string,
+  repositoryRoot: string,
+  fold: Fold
+) => {
   try {
-    return boundRejections({ session, manifest: readManifest(session) }, fold)
+    return boundRejections({ session, manifest: { repositoryRoot } }, fold)
       .filter(({ state }) => state !== "confirmed")
       .map(
         ({ request, state }) =>

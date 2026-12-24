@@ -12,7 +12,7 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { parseRepositoryNoteKey } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import {
   appendRecords,
-  stampRecords,
+  seedRows,
 } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
@@ -548,7 +548,7 @@ test("increment records refuse a malformed id, path, commit or reason", () => {
   }
 });
 
-test("stamped records carry consecutive seqs and fold back from the ledger", () => {
+test("seed rows carry consecutive seqs and fold back from the ledger", () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -560,7 +560,7 @@ test("stamped records carry consecutive seqs and fold back from the ledger", () 
       recordInput(incrementRecord(INCREMENT_PHASES.seeded)),
     ];
 
-    const stamped = stampRecords(inputs, 1, at);
+    const stamped = seedRows(inputs, at, {});
 
     assert.deepEqual(
       stamped.map(({ seq, at: stampedAt }) => ({ seq, stampedAt })),
@@ -569,7 +569,6 @@ test("stamped records carry consecutive seqs and fold back from the ledger", () 
     assert.equal(stamped[0]?.key, "n1");
     assert.equal(stamped[1]?.key, "n2");
     assert.equal(stamped[2]?.key, defaultKey(defined(inputs[2])));
-    assert.equal(stampRecords(inputs.slice(0, 1), 7, at)[0]?.seq, 7);
 
     writeDb(f.session, (tx) => {
       insertLedgerRows(tx, stamped);
@@ -591,16 +590,16 @@ test("stamped records carry consecutive seqs and fold back from the ledger", () 
   }
 });
 
-test("stamping validates every record before it assigns a seq", () => {
+test("seeding validates every record before it assigns a seq", () => {
   assert.throws(
     () =>
-      stampRecords(
+      seedRows(
         [
           { kind: "note", by: "tool", key: "n1", data: { text: "ok" } },
           recordInput(incrementRecord({ phase: "seeded", increment: "I1" })),
         ],
-        1,
-        "2026-12-08T00:00:00.000Z"
+        "2026-12-08T00:00:00.000Z",
+        {}
       ),
     { reason: "invalid-record" }
   );

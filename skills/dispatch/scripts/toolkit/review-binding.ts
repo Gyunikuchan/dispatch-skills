@@ -38,7 +38,10 @@ type RoundPredicate = (
   round: Pick<Round, "spec" | "artifactPath" | "target">
 ) => boolean;
 
-export const applicableReviewIds = (manifest: Manifest, fold: Fold) => {
+export const applicableReviewIds = (
+  manifest: Pick<Manifest, "repositoryRoot">,
+  fold: Fold
+) => {
   const selected = new Map<string, RoundPredicate>();
   const bound = binding(fold);
 
