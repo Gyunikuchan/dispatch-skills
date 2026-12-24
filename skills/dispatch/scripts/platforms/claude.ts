@@ -23,7 +23,6 @@ import { inEditorExtensions, osJoin } from "./os-path.ts";
 import {
   classifyFailure,
   exitDetail,
-  extractSessionId,
   failOutcome,
   isSandboxUnsupported,
 } from "./response.ts";
@@ -248,7 +247,6 @@ const claudeSuccess = (
   return {
     status: "ok",
     text,
-    sessionId: envelope?.sessionId ?? extractSessionId(out.stdout, "claude"),
   };
 };
 

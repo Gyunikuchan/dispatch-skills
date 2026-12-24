@@ -86,18 +86,6 @@ export const isSandboxUnsupported = (
   ).test(text);
 };
 
-/** JSON `session_id`, a `session id:` line, or the CLI's own `--resume` mention. */
-export const extractSessionId = (text: string, resumePrefix: string) => {
-  const match =
-    /"session_id"\s*:\s*"(?<rg1>[a-zA-Z0-9_-]+)"/u.exec(text) ??
-    /session\s+id[:=]\s*(?<rg1>[a-zA-Z0-9_-]{8,})/iu.exec(text) ??
-    new RegExp(`${resumePrefix}\\s+--resume\\s+([a-zA-Z0-9_-]{8,})`, "iu").exec(
-      text
-    );
-
-  return match?.[1] ?? null;
-};
-
 export const failOutcome = (cls: FailureClass, detail: string) =>
   ({
     status: "fail",

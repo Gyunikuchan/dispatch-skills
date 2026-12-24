@@ -164,7 +164,6 @@ const codexOutcome = (
     return {
       status: "ok",
       text: events.answer.trim(),
-      sessionId: events.threadId,
     };
   }
 

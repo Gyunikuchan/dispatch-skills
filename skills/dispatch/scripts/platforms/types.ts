@@ -146,21 +146,19 @@ export interface AttemptIds {
   sessionPreset?: string | null | undefined;
 }
 
-export type RunOutcome =
-  | {
-      status: "ok";
-      text: string;
-      sessionId: string | null;
-    }
+export type RunOutcome = (
+  | { status: "ok"; text: string }
   | {
       status: "fail";
       cls: FailureClass;
       detail: string;
       retryAfterMs?: number;
       retryWithoutEffort?: boolean;
-      /** The session the failed launch created or resumed, so a caller can resume it on another model. */
-      sessionId?: string;
-    };
+    }
+) & {
+  /** The session that the last launch created or resumed, so a caller can resume it on another model; the runner sets it. */
+  sessionId?: string | null;
+};
 
 export const LIFECYCLE_STEPS = [
   "debug-config",

@@ -589,12 +589,9 @@ const startRun = (call: Call, binary: string): Run => {
 };
 
 const finish = (run: Run, outcome: RunOutcome, ended: Ended) => {
-  // A failed launch names its session so the caller can resume it on another model.
   const sessionId =
-    outcome.status === "fail"
-      ? (sessionOf(run, ended.report, ended.result) ??
-        validSessionId(run.current.resume))
-      : null;
+    sessionOf(run, ended.report, ended.result) ??
+    validSessionId(run.current.resume);
 
   return {
     outcome: sessionId === null ? outcome : { ...outcome, sessionId },

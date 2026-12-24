@@ -70,6 +70,21 @@ const parse = (
   over: Partial<LaunchRequest> = {}
 ) => SPECS[id].report(result.stdout).outcome(result, { ...req, ...over });
 
+const attempt = (
+  id: PlatformId,
+  result: ProcessResult,
+  over: Partial<LaunchRequest> = {}
+): string | null =>
+  validSessionId(
+    SPECS[id].report(result.stdout).session({ ...req, ...over, ...result })
+  );
+
+/** What the adapter reads from one launch: its outcome and its session. */
+const settled = (id: PlatformId, result: ProcessResult) => ({
+  ...parse(id, result),
+  sessionId: attempt(id, result),
+});
+
 const cls = (outcome: RunOutcome) =>
   outcome.status === "fail" ? outcome.cls : "ok";
 
@@ -120,7 +135,7 @@ function runnerPorts(
 
 test("recorded successes yield text and session id per platform", () => {
   assert.deepEqual(
-    parse(
+    settled(
       "claude",
       out('{"type":"result","result":"R","session_id":"abc123"}')
     ),
@@ -131,7 +146,7 @@ test("recorded successes yield text and session id per platform", () => {
     }
   );
   assert.deepEqual(
-    parse("agy", out('{"conversationId":"c-1","response":"R"}')),
+    settled("agy", out('{"conversationId":"c-1","response":"R"}')),
     {
       status: "ok",
       text: "R",
@@ -139,7 +154,10 @@ test("recorded successes yield text and session id per platform", () => {
     }
   );
   assert.deepEqual(
-    parse("copilot", out("R\n\nTo resume: copilot --resume 0123456789abcdef")),
+    settled(
+      "copilot",
+      out("R\n\nTo resume: copilot --resume 0123456789abcdef")
+    ),
     {
       status: "ok",
       text: "R\n\nTo resume: copilot --resume 0123456789abcdef",
@@ -153,12 +171,12 @@ test("recorded successes yield text and session id per platform", () => {
     '{"type":"item.completed","item":{"type":"agent_message","text":"R"}}',
   ].join("\n");
 
-  assert.deepEqual(parse("codex", out(codexStream)), {
+  assert.deepEqual(settled("codex", out(codexStream)), {
     status: "ok",
     text: "R",
     sessionId: "t-9",
   });
-  assert.deepEqual(parse("opencode", out(opencodeText("R"))), {
+  assert.deepEqual(settled("opencode", out(opencodeText("R"))), {
     status: "ok",
     text: "R",
     sessionId: "ses",
@@ -374,15 +392,6 @@ test("copilot effort rejection yields to sandbox and auth errors", () => {
     undefined
   );
 });
-
-const attempt = (
-  id: PlatformId,
-  result: ProcessResult,
-  over: Partial<LaunchRequest> = {}
-): string | null =>
-  validSessionId(
-    SPECS[id].report(result.stdout).session({ ...req, ...over, ...result })
-  );
 
 const codexStream = (threadId: string | null): string =>
   [

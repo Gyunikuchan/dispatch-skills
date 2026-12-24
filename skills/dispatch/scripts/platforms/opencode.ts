@@ -355,7 +355,6 @@ const opencodeOutcome = (
     return {
       status: "ok",
       text: events.text,
-      sessionId: validSessionId(events.sessionId),
     };
   }
 

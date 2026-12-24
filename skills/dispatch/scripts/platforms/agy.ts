@@ -198,7 +198,6 @@ const agyOutcome = (
     return {
       status: "ok",
       text,
-      sessionId: envelope?.conversationId ?? null,
     };
   }
 
