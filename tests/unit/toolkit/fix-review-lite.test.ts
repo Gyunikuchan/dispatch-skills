@@ -50,6 +50,7 @@ import { saveRound } from "../../helpers/review-round.ts";
 import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { createSession } from "../../helpers/session-world.ts";
 import { ledgerRow, seedRows } from "./helpers/ledger-row.ts";
+import { rewriteRound } from "./helpers/review-seeds.ts";
 import { patchManifest } from "./helpers/session.ts";
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -2158,17 +2159,6 @@ const accept = async (f: Fixture, review: string, id: string) => {
     fix: "proposed",
     rationale: "Serialized writes fix it",
   });
-};
-
-const rewriteRound = (
-  f: Fixture,
-  round: number,
-  change: (metadata: { [key: string]: JsonValue }) => void
-) => {
-  const file = path.join(f.directory, `round-${round}`, "round.json");
-  const metadata = readJson(file, jsonObject);
-  change(metadata);
-  fs.writeFileSync(file, JSON.stringify(metadata));
 };
 
 // A round-1 cap of 1 leaves a SHOULD-only batch of round 1 without an admitted round 2, so it is owed.

@@ -11,7 +11,7 @@ import {
   reportName,
   reportRel,
 } from "../../../skills/dispatch/scripts/toolkit/verification-layout.ts";
-import { withCriteria } from "../../helpers/artifacts.ts";
+import { cleanSpec, withCriteria } from "../../helpers/artifacts.ts";
 import {
   defined,
   listOf,
@@ -39,42 +39,7 @@ type Fixture = ReturnType<typeof sessionFixture>;
 const HEAD = "a".repeat(40);
 const TREE = "b".repeat(40);
 
-const SPEC = [
-  "# Spec",
-  "",
-  "> **Status:** draft",
-  "",
-  "## At a Glance",
-  "- What: it works.",
-  "## Intent & Problem",
-  "- Users need it.",
-  "## Background",
-  "- Notes.",
-  "## Requirements",
-  "### REQ-1 — Title 1",
-  "- Acceptance: it works.",
-  "### REQ-2 — Title 2",
-  "- Acceptance: it works.",
-  "## Non-goals",
-  "- None.",
-  "## Open Questions",
-  "- None.",
-  "## Decisions",
-  "### DEC-1 — Choice",
-  "- Choice: yes.",
-  "## Constraints",
-  "",
-  "<details>",
-  "<summary>Spec constraints</summary>",
-  "",
-  "- None.",
-  "",
-  "</details>",
-  "",
-  "## Discussion Record",
-  "- None.",
-  "",
-].join("\n");
+const SPEC = cleanSpec(2);
 
 const slash = (value: string) => value.replaceAll("\\", "/");
 

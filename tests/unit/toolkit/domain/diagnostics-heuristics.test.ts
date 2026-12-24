@@ -2,79 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { TOOL_ACTIONS } from "../../../../skills/dispatch/scripts/toolkit/contracts.ts";
-import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/components.ts";
 import { sanitizeFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import type {
   InvocationFacts,
   RunFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { heuristics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
-import type {
-  CATEGORIES,
-  Finding,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import { defined } from "../../../helpers/guards.ts";
-import { EMPTY_RUN } from "../../../helpers/run-facts.ts";
-
-// SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
-const invocation = (overrides: Partial<InvocationFacts> = {}) =>
-  ({
-    phase: "review",
-    platform: "codex",
-    model: "gpt-6-sol",
-    effort: "medium",
-    mode: "cli",
-    surface: "cli",
-    launched: true,
-    durationMs: 60_000,
-    outcome: "ok",
-    usage: { input: 1000, cacheRead: 2000, cacheWrite: 300, output: 40 },
-    ...overrides,
-  }) as InvocationFacts;
-
-// SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
-const facts = (overrides: Partial<RunFacts> = {}) =>
-  ({
-    ...EMPTY_RUN,
-    provenance: [{ version: "0.7.1", build: "ab".repeat(32) }],
-    os: "windows",
-    hosts: ["claude"],
-    retroState: overrides.observations === undefined ? "missing" : "collected",
-    verb: "review",
-    level: "medium",
-    outcome: "complete",
-    phases: [
-      {
-        key: "review",
-        name: "code review",
-        outcome: "complete",
-        wallMs: 3_723_000,
-      },
-    ],
-    invocations: [invocation()],
-    ...overrides,
-  }) as RunFacts;
-
-const only = (findings: readonly Finding[], source: string) =>
-  findings.filter((f) => f.source === source);
-
-const assertStructure = (
-  found: Finding | undefined,
-  category: keyof typeof CATEGORIES
-) => {
-  assert.ok(found, "finding expected");
-  assert.equal(found.category, category);
-  assert.ok(
-    COMPONENTS.has(found.component),
-    `dispatch component: ${found.component}`
-  );
-
-  for (const field of [found.evidence, found.impact, found.proposedFix]) {
-    assert.ok(field.trim().length > 0);
-  }
-
-  return found;
-};
+import {
+  assertStructure,
+  facts,
+  invocation,
+  only,
+} from "../../../helpers/run-facts.ts";
 
 const rejections = (tool: string, action: string, cls: string, count = 2) =>
   Array.from({ length: count }, () => ({ tool, action, cls }));
@@ -82,32 +22,43 @@ const rejections = (tool: string, action: string, cls: string, count = 2) =>
 const h8 = (rejectedTools: NonNullable<RunFacts["rejectedTools"]>) =>
   only(heuristics(facts({ rejectedTools })), "H8");
 
+const quotaFailure = (
+  subject: string,
+  slot: string,
+  overrides: Partial<InvocationFacts> = {}
+) =>
+  invocation({
+    platform: "agy",
+    model: "gemini-4-argon",
+    outcome: "quota",
+    subject,
+    slot,
+    attempt: 1,
+    ...overrides,
+  });
+
+const quotaFinding = (invocations: InvocationFacts[]) =>
+  assertStructure(
+    only(heuristics(facts({ invocations })), "H1").find((item) =>
+      item.evidence.startsWith("`quota`")
+    ),
+    "correctness"
+  );
+
+const h1 = (rows: InvocationFacts[]) =>
+  assertStructure(
+    only(heuristics(facts({ invocations: rows })), "H1")[0],
+    "correctness"
+  );
+
+const repeated = (row: Partial<InvocationFacts>) => [
+  invocation({ ...row, slot: "codex[0]" }),
+  invocation({ ...row, slot: "codex[0]" }),
+];
+
 test("heuristic H1 reports repeated failures with model attribution and fallback recovery", () => {
   // H1 quota names model and fallback recoveries
   {
-    const quotaFailure = (
-      subject: string,
-      slot: string,
-      overrides: Partial<InvocationFacts> = {}
-    ) =>
-      invocation({
-        platform: "agy",
-        model: "gemini-4-argon",
-        outcome: "quota",
-        subject,
-        slot,
-        attempt: 1,
-        ...overrides,
-      });
-
-    const quotaFinding = (invocations: InvocationFacts[]) =>
-      assertStructure(
-        only(heuristics(facts({ invocations })), "H1").find((item) =>
-          item.evidence.startsWith("`quota`")
-        ),
-        "correctness"
-      );
-
     const repeatedAttempts = quotaFinding([
       quotaFailure("aaaaaaaaaaaaaaaa", "agy[0]", {
         routingOutcome: "next-model",
@@ -324,17 +275,6 @@ test("heuristic H1 reports repeated failures with model attribution and fallback
 
   // capacity and no-report have their own fix text
   {
-    const h1 = (rows: InvocationFacts[]) =>
-      assertStructure(
-        only(heuristics(facts({ invocations: rows })), "H1")[0],
-        "correctness"
-      );
-
-    const repeated = (row: Partial<InvocationFacts>) => [
-      invocation({ ...row, slot: "codex[0]" }),
-      invocation({ ...row, slot: "codex[0]" }),
-    ];
-
     const capacity = h1(repeated({ outcome: "capacity" }));
 
     const noReport = h1(
@@ -410,6 +350,12 @@ const acceptedRounds = (
     rejected: 0,
     ...extra,
   }));
+
+const capOf = (cap: unknown) =>
+  sanitizeFacts({
+    ...facts(),
+    reviews: [{ phase: "review", round: 1, accepted: 0, rejected: 0, cap }],
+  }).reviews[0]?.cap;
 
 test("diagnostics amendment convergence: cap screening and reraises", () => {
   {
@@ -490,18 +436,10 @@ test("diagnostics amendment convergence: cap screening and reraises", () => {
   }
 
   // heuristic precision screens the review cap as a bounded integer
-  {
-    const capOf = (cap: unknown) =>
-      sanitizeFacts({
-        ...facts(),
-        reviews: [{ phase: "review", round: 1, accepted: 0, rejected: 0, cap }],
-      }).reviews[0]?.cap;
+  assert.equal(capOf(3), 3);
 
-    assert.equal(capOf(3), 3);
-
-    for (const bad of [-1, 2.5, 1_000_001, "3", null]) {
-      assert.equal(capOf(bad), undefined, String(bad));
-    }
+  for (const bad of [-1, 2.5, 1_000_001, "3", null]) {
+    assert.equal(capOf(bad), undefined, String(bad));
   }
 });
 

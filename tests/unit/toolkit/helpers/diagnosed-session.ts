@@ -51,7 +51,7 @@ export const onlyCapture = (session: string) => {
   return defined(capture);
 };
 
-export const launchEntry = withFields({ role: text, file: text });
+const launchEntry = withFields({ role: text, file: text });
 
 /** The launch records a capture holds; undefined when it holds none. */
 export const launchesOf = (capture: unknown) =>
@@ -202,7 +202,7 @@ export const choiceFold = (...records: ReturnType<typeof choiceRuling>[]) => {
   return fold;
 };
 
-export const STAGE_T0 = Date.parse("2026-11-01T10:00:00.000Z");
+const STAGE_T0 = Date.parse("2026-11-01T10:00:00.000Z");
 
 export const stageMin = (minutes: number) => STAGE_T0 + minutes * 60_000;
 

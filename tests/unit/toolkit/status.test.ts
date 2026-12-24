@@ -29,7 +29,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "../../helpers/append-one.ts";
-import { planOf, withHeader } from "../../helpers/artifacts.ts";
+import { cleanSpec, planOf, withHeader } from "../../helpers/artifacts.ts";
 import {
   defined,
   dictionaryOf,
@@ -2295,43 +2295,6 @@ const LATE_DECISION = "re-check or record late-fix:<commit> unaffected";
 
 const LATE_SPEC = "docs/verified.spec.md";
 
-const lateSpecSource = [
-  "# Spec",
-  "",
-  "> **Status:** draft",
-  "",
-  "## At a Glance",
-  "- What: it works.",
-  "## Intent & Problem",
-  "- Users need it.",
-  "## Background",
-  "- Notes.",
-  "## Requirements",
-  ...[1, 2, 3].flatMap((id) => [
-    `### REQ-${id} — Title ${id}`,
-    "- Acceptance: it works.",
-  ]),
-  "## Non-goals",
-  "- None.",
-  "## Open Questions",
-  "- None.",
-  "## Decisions",
-  "### DEC-1 — Choice",
-  "- Choice: yes.",
-  "## Constraints",
-  "",
-  "<details>",
-  "<summary>Spec constraints</summary>",
-  "",
-  "- None.",
-  "",
-  "</details>",
-  "",
-  "## Discussion Record",
-  "- None.",
-  "",
-].join("\n");
-
 type LateStep =
   | { fix: string }
   | { brief: number }
@@ -2345,7 +2308,7 @@ const lateFixStatus = async (steps: LateStep[]) => {
   try {
     await setupLowOpened(f);
     fs.mkdirSync(path.join(f.root, "docs"), { recursive: true });
-    fs.writeFileSync(path.join(f.root, LATE_SPEC), lateSpecSource);
+    fs.writeFileSync(path.join(f.root, LATE_SPEC), cleanSpec(3));
     fs.mkdirSync(path.join(f.session, "verification"), { recursive: true });
     fs.writeFileSync(path.join(f.session, "verification/report.txt"), "# R\n");
     const baseline = await resumeCompact(f);

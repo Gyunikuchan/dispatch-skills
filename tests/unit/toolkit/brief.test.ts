@@ -1909,7 +1909,7 @@ test("brief results name the host model and effort", async () => {
       JSON.stringify({
         checkoutPath: "integration",
         base: "a".repeat(40),
-        specPath: f.artifact("verifier.spec.md", specWithCriteria(1)),
+        specPath: f.artifact("verifier.spec.md", cleanSpec(1)),
         cycle: "2",
         constraints: "Cycle 2. Re-check the proof.",
       })
@@ -2037,7 +2037,7 @@ const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
         values("verifier", {
           checkoutPath: "checkout",
           base: "base",
-          specPath: f.artifact("spec.md", specWithCriteria(1)),
+          specPath: f.artifact("spec.md", cleanSpec(1)),
           cycle: "1",
           constraints: "Cycle 1. Re-check the proof. No test edits.",
         }),
@@ -2368,7 +2368,7 @@ test("verifier brief renders the cycle, constraints and evidence paths, and blan
     const values = {
       checkoutPath: "checkout",
       base: "base",
-      specPath: f.artifact("spec.md", specWithCriteria(1)),
+      specPath: f.artifact("spec.md", cleanSpec(1)),
       cycle: "2",
       constraints: "Cycle 2. Re-check the proof. No test edits.",
     };
@@ -2440,37 +2440,6 @@ test("writer briefs state the Git-write rule", async () => {
 });
 
 // SECTION: verifier brief render paths
-
-const specWithCriteria = (count: number) =>
-  [
-    "# Spec",
-    "",
-    "> **Status:** draft",
-    "",
-    "## At a Glance",
-    "- What: it works.",
-    "## Intent & Problem",
-    "- Users need it.",
-    "## Background",
-    "- Notes.",
-    "## Requirements",
-    ...Array.from({ length: count }, (_unused, index) => [
-      `### REQ-${index + 1} — Title ${index + 1}`,
-      "- Acceptance: it works.",
-    ]).flat(),
-    "## Non-goals",
-    "- None.",
-    "## Open Questions",
-    "- None.",
-    "## Decisions",
-    "### DEC-1 — Choice",
-    "- Choice: yes.",
-    "## Constraints",
-    "- None.",
-    "## Discussion Record",
-    "- None.",
-    "",
-  ].join("\n");
 
 type Fixture = ReturnType<typeof sessionFixture>;
 
@@ -2569,7 +2538,7 @@ const runVerifierBrief = async (
     {
       checkoutPath: "checkout",
       base: "base",
-      specPath: f.artifact("default.spec.md", specWithCriteria(1)),
+      specPath: f.artifact("default.spec.md", cleanSpec(1)),
       cycle: "1",
       constraints: "Cycle 1. Re-check the proof. No test edits.",
       ...extra,
@@ -2649,7 +2618,7 @@ test("brief record: a missing or malformed cycle refuses before any file or reco
     const base = {
       checkoutPath: "checkout",
       base: "base",
-      specPath: f.artifact("spec.md", specWithCriteria(1)),
+      specPath: f.artifact("spec.md", cleanSpec(1)),
       constraints: "Cycle 2. Re-check the proof.",
     };
 
@@ -3723,7 +3692,7 @@ test("brief value refusals name the accepted form", async () => {
     const verifierBase = {
       checkoutPath: "checkout",
       base: "base",
-      specPath: f.artifact("spec.md", specWithCriteria(1)),
+      specPath: f.artifact("spec.md", cleanSpec(1)),
       cycle: "1",
     };
 
@@ -3764,7 +3733,7 @@ test("verifier and explorer briefs name the same forward-slash CLI path for lint
   const f = sessionFixture({ memory: true });
 
   try {
-    const spec = f.artifact("spec.md", specWithCriteria(1));
+    const spec = f.artifact("spec.md", cleanSpec(1));
     const run = await runVerifierBrief(f, { specPath: spec });
     assert.equal(run.exit, 0, run.out.summary);
 
@@ -3803,7 +3772,7 @@ test("brief verifier embeds the Windows shell block by injected OS", async () =>
   const f = sessionFixture({ memory: true });
 
   try {
-    const spec = f.artifact("spec.md", specWithCriteria(1));
+    const spec = f.artifact("spec.md", cleanSpec(1));
 
     const read = async (hostOs: NodeJS.Platform, cycle: string) => {
       f.deps.hostOs = hostOs;
@@ -3831,10 +3800,7 @@ const BOUND_SPEC = "bound.spec.md";
 const INTEGRATION_BASE = "c".repeat(40);
 
 /** Binds `BOUND_SPEC` (three REQs unless given) and opens an integration, so each omitted verifier value has a record. */
-const openVerifyIntegration = async (
-  f: Fixture,
-  spec = specWithCriteria(3)
-) => {
+const openVerifyIntegration = async (f: Fixture, spec = cleanSpec(3)) => {
   f.artifact(BOUND_SPEC, spec);
   f.artifact("work.plan.md", PLAN);
   fs.mkdirSync(integrationDir(f.session), { recursive: true });
@@ -4036,7 +4002,7 @@ test("verifier values: a value with neither a given value nor a record refuses b
     assertNothingWrittenOrRecorded(f);
 
     // A bind record alone gives the spec but no checkout, base or cycle.
-    f.artifact(BOUND_SPEC, specWithCriteria(3));
+    f.artifact(BOUND_SPEC, cleanSpec(3));
     f.artifact("work.plan.md", "# Plan");
 
     await recordBound(f, { spec: BOUND_SPEC, plan: "work.plan.md" });
