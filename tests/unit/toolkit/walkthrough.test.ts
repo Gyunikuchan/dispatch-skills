@@ -833,79 +833,75 @@ const coverage = (overrides: Partial<CoverageState> = {}): CoverageState => ({
 const findings = (rendered: string) =>
   section(rendered, "## Review Findings & Resolutions", "## Appendix");
 
-test("walkthrough reports coverage open slots, overrides, rounds, unreadable and clean states", () => {
-  // walkthrough reports coverage open slots, majority reduction, overrides with quotes and coverage rounds
-  {
-    const majority = findings(
-      renderWalkthrough(
-        view({
-          reviewRounds: [
-            {
-              review: "code-integration",
-              round: 1,
-              findings: 0,
-              path: ".state/reviews/code-integration/round-1/findings.json",
-            },
+test("walkthrough reports coverage open slots, majority reduction, overrides with quotes and coverage rounds", () => {
+  const majority = findings(
+    renderWalkthrough(
+      view({
+        reviewRounds: [
+          {
+            review: "code-integration",
+            round: 1,
+            findings: 0,
+            path: ".state/reviews/code-integration/round-1/findings.json",
+          },
+        ],
+        coverage: coverage({
+          targets: ["codex[0]", "opencode[1]", "claude[2]"],
+          completed: ["opencode[1]", "claude[2]"],
+          open: ["codex[0]"],
+          coverageRounds: [2, 3],
+          decision: "majority",
+        }),
+      })
+    )
+  );
+
+  assert.match(
+    majority,
+    /^- Open coverage slots: codex\[0\]; reduced coverage accepted under the majority rule \(2 of 3 target slots completed\)$/mu
+  );
+  assert.match(
+    majority,
+    /^- \*\*Round 1\*\*: 0 findings — \[full findings\]\(.+\)$/mu
+  );
+  assert.doesNotMatch(majority, /<details>/u);
+  assert.match(majority, /^- Coverage rounds: 2, 3$/mu);
+
+  const overridden = findings(
+    renderWalkthrough(
+      view({
+        coverage: coverage({
+          open: ["agy[3]"],
+          overridden: [
+            { slot: "codex[0]", quote: "ship it | <!-- x -->", seq: 9 },
           ],
-          coverage: coverage({
-            targets: ["codex[0]", "opencode[1]", "claude[2]"],
-            completed: ["opencode[1]", "claude[2]"],
-            open: ["codex[0]"],
-            coverageRounds: [2, 3],
-            decision: "majority",
-          }),
-        })
-      )
-    );
+          coverageRounds: [2],
+          decision: "user",
+        }),
+      })
+    )
+  );
 
-    assert.match(
-      majority,
-      /^- Open coverage slots: codex\[0\]; reduced coverage accepted under the majority rule \(2 of 3 target slots completed\)$/mu
-    );
-    assert.match(
-      majority,
-      /^- \*\*Round 1\*\*: 0 findings — \[full findings\]\(.+\)$/mu
-    );
-    assert.doesNotMatch(majority, /<details>/u);
-    assert.match(majority, /^- Coverage rounds: 2, 3$/mu);
+  assert.match(overridden, /^- Open coverage slots: agy\[3\]$/mu);
+  assert.doesNotMatch(overridden, /majority/u);
+  assert.match(
+    overridden,
+    /^- Coverage override: codex\[0\] at seq 9; user quote: ship it \| &lt;!-- x --&gt;$/mu
+  );
+});
 
-    const overridden = findings(
+test("walkthrough reports an unreadable coverage state, and nothing when no slot failed", () => {
+  assert.match(
+    findings(
       renderWalkthrough(
-        view({
-          coverage: coverage({
-            open: ["agy[3]"],
-            overridden: [
-              { slot: "codex[0]", quote: "ship it | <!-- x -->", seq: 9 },
-            ],
-            coverageRounds: [2],
-            decision: "user",
-          }),
-        })
+        view({ coverage: { state: "unreadable", message: "torn" } })
       )
-    );
-
-    assert.match(overridden, /^- Open coverage slots: agy\[3\]$/mu);
-    assert.doesNotMatch(overridden, /majority/u);
-    assert.match(
-      overridden,
-      /^- Coverage override: codex\[0\] at seq 9; user quote: ship it \| &lt;!-- x --&gt;$/mu
-    );
-  }
-
-  // walkthrough reports coverage unreadable state and nothing when no slot failed
-  {
-    assert.match(
-      findings(
-        renderWalkthrough(
-          view({ coverage: { state: "unreadable", message: "torn" } })
-        )
-      ),
-      /^- Coverage state unreadable$/mu
-    );
-    const plain = renderWalkthrough(view());
-    assert.equal(renderWalkthrough(view({ coverage: coverage() })), plain);
-    assert.doesNotMatch(plain, /overage/u);
-  }
+    ),
+    /^- Coverage state unreadable$/mu
+  );
+  const plain = renderWalkthrough(view());
+  assert.equal(renderWalkthrough(view({ coverage: coverage() })), plain);
+  assert.doesNotMatch(plain, /overage/u);
 });
 
 const linkFixture = () =>

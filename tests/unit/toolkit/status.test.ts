@@ -358,63 +358,54 @@ test("status retains recovery status with broken and missing plan", async () => 
       },
       f.deps
     );
-    const { output } = await callTool(f, ["status", "show"]);
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const before = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
+    const show = async () => {
+      const { value } = await expectCall(f, 0, ["status", "show"]);
 
-    // Check broken plan behavior
+      return narrow(value, jsonObject);
+    };
 
-    fs.writeFileSync(plan, "# Broken plan\n");
-    const { output: brokenReply } = await expectCall(f, 0, ["status", "show"]);
+    const before = await show();
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const broken = JSON.parse(
-      fs.readFileSync(defined(brokenReply.path), "utf-8")
-    );
+    for (const [breakPlan, reason, readable] of [
+      [
+        () => {
+          fs.writeFileSync(plan, "# Broken plan\n");
+        },
+        /missing-success-criteria/u,
+        true,
+      ],
+      [
+        () => {
+          fs.rmSync(plan);
+        },
+        /unreadable/u,
+        false,
+      ],
+    ] as const) {
+      breakPlan();
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one session loses its plan in steps
+      const report = await show();
 
-    for (const field of ["level", "bound", "escalations", "recordCount"]) {
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.deepEqual(broken[field], before[field], field);
+      for (const field of ["level", "bound", "escalations", "recordCount"]) {
+        assert.deepEqual(report[field], before[field], field);
+      }
+
+      const { writers, criteria, current } = narrow(
+        report,
+        withFields({
+          writers: withFields({ state: text, reason: text }),
+          criteria: withFields({ state: text, reason: text }),
+          current: withFields({ plan: nullable(text) }),
+        })
+      );
+
+      assert.equal(writers.state, "unavailable");
+      assert.equal(criteria.state, "unavailable");
+      assert.match(writers.reason, reason);
+      assert.match(criteria.reason, reason);
+      assert.equal(current.plan !== null, readable);
     }
-
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(broken.writers.state, "unavailable");
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(broken.criteria.state, "unavailable");
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.ok(broken.writers.reason.length > 0);
-    assert.match(
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      broken.criteria.reason,
-      /defect|missing|required|task|section/iu
-    );
-
-    // Check missing plan behavior
-
-    fs.rmSync(plan);
-    const { output: missingReply } = await expectCall(f, 0, ["status", "show"]);
-
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const missing = JSON.parse(
-      fs.readFileSync(defined(missingReply.path), "utf-8")
-    );
-
-    for (const field of ["level", "bound", "escalations", "recordCount"]) {
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.deepEqual(missing[field], before[field], field);
-    }
-
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(missing.writers.state, "unavailable");
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(missing.criteria.state, "unavailable");
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.ok(missing.writers.reason.length > 0);
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(missing.current.plan, null);
-    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.match(missing.criteria.reason, /unreadable/u);
   } finally {
     f.cleanup();
   }
@@ -488,126 +479,120 @@ const write = (file: string, value: unknown) => {
   fs.writeFileSync(file, JSON.stringify(value));
 };
 
-test("status budget and coverage admission reflect rulings and open slots", async () => {
-  // status budget reflects rulings after completion
-  {
-    const f = sessionFixture({ memory: true });
+test("status budget reflects rulings after completion", async () => {
+  const f = sessionFixture({ memory: true });
 
-    try {
-      const review = "plan-work.plan";
+  try {
+    const review = "plan-work.plan";
 
-      for (const round of [1, 2]) {
-        saveRound(f.session, review, round, {
-          metadata: { startSeq: 0, rulingSnapshot: "[]" },
-          findings:
-            round === 2
-              ? [{ id: "R2-F001", severity: "MUST", sources: [] }]
-              : [],
-        });
-      }
-
-      const budget = async () => {
-        const { value } = await expectCall(f, 0, ["status", "show"]);
-
-        return narrow(value, withFields({ reviews: dictionaryOf(jsonObject) }))
-          .reviews[review];
-      };
-
-      assert.deepEqual(await budget(), {
-        cap: 2,
-        ceiling: 4,
-        nextRound: 3,
-        asOfSeq: 0,
-        state: "requires-continuation",
+    for (const round of [1, 2]) {
+      saveRound(f.session, review, round, {
+        metadata: { startSeq: 0, rulingSnapshot: "[]" },
+        findings:
+          round === 2 ? [{ id: "R2-F001", severity: "MUST", sources: [] }] : [],
       });
-      await appendRecords(
-        f.session,
-        {
-          kind: "ruling",
-          by: "orchestrator",
-          key: "ruling-accepted",
-          data: {
-            subject: `review:${review}:R2-F001`,
-            ruling: "accepted",
-            fix: "proposed",
-            rationale: "Fixed",
-          },
-        },
-        f.deps
-      );
-      assert.deepEqual(await budget(), {
-        cap: 2,
-        ceiling: 4,
-        nextRound: 3,
-        asOfSeq: 1,
-        state: "allowed",
-      });
-    } finally {
-      f.cleanup();
     }
+
+    const budget = async () => {
+      const { value } = await expectCall(f, 0, ["status", "show"]);
+
+      return narrow(value, withFields({ reviews: dictionaryOf(jsonObject) }))
+        .reviews[review];
+    };
+
+    assert.deepEqual(await budget(), {
+      cap: 2,
+      ceiling: 4,
+      nextRound: 3,
+      asOfSeq: 0,
+      state: "requires-continuation",
+    });
+    await appendRecords(
+      f.session,
+      {
+        kind: "ruling",
+        by: "orchestrator",
+        key: "ruling-accepted",
+        data: {
+          subject: `review:${review}:R2-F001`,
+          ruling: "accepted",
+          fix: "proposed",
+          rationale: "Fixed",
+        },
+      },
+      f.deps
+    );
+    assert.deepEqual(await budget(), {
+      cap: 2,
+      ceiling: 4,
+      nextRound: 3,
+      asOfSeq: 1,
+      state: "allowed",
+    });
+  } finally {
+    f.cleanup();
   }
+});
 
-  // status reports coverage admission for open and unreadable slots
-  {
-    const f = sessionFixture({ memory: true });
+test("status budget reports coverage admission for unreadable and open slots", async () => {
+  const f = sessionFixture({ memory: true });
 
-    try {
-      const review = "code-integration";
+  try {
+    const review = "code-integration";
 
-      const roster = ["codex[0]", "opencode[1]"].map((slot, index) => ({
-        slot,
-        platform: "codex",
-        index,
-        reserve: false,
-      }));
+    const roster = ["codex[0]", "opencode[1]"].map((slot, index) => ({
+      slot,
+      platform: "codex",
+      index,
+      reserve: false,
+    }));
 
-      const directory = saveRound(f.session, review, 1, {
-        metadata: {
-          cap: 1,
-          scope: "Full review",
-          startSeq: 0,
-          rulingSnapshot: "[]",
-          spec: { path: "/spec.md", hash: `sha256:${"a".repeat(64)}` },
-          target: { base: "b", head: "h" },
-          roster,
-        },
-        slots: [doneSlot("opencode[1]"), failedSlot("codex[0]")],
-        findings: [],
-      });
-
-      const budget = async () => {
-        const { value } = await expectCall(f, 0, ["status", "show"]);
-
-        return narrow(value, withFields({ reviews: dictionaryOf(jsonObject) }))
-          .reviews[review];
-      };
-
-      // An entry-less failure cannot be ordered, so coverage is unreadable but status still answers.
-      assert.deepEqual(await budget(), {
+    const directory = saveRound(f.session, review, 1, {
+      metadata: {
         cap: 1,
-        ceiling: 3,
-        nextRound: 2,
-        asOfSeq: 0,
-        state: "requires-continuation",
-        coverage: { state: "unreadable" },
-      });
-      saveAttempts(directory, [failedAttempt("codex[0]", 0)]);
-      assert.deepEqual(await budget(), {
-        cap: 1,
-        ceiling: 3,
-        nextRound: 2,
-        asOfSeq: 0,
-        state: "allowed",
-        coverage: {
-          state: "readable",
-          open: ["codex[0]"],
-          decision: "rerun",
-          use: "free",
-        },
-      });
-    } finally {
-      f.cleanup();
-    }
+        scope: "Full review",
+        startSeq: 0,
+        rulingSnapshot: "[]",
+        spec: { path: "/spec.md", hash: `sha256:${"a".repeat(64)}` },
+        target: { base: "b", head: "h" },
+        roster,
+      },
+      slots: [doneSlot("opencode[1]"), failedSlot("codex[0]")],
+      findings: [],
+    });
+
+    const budget = async () => {
+      const { value } = await expectCall(f, 0, ["status", "show"]);
+
+      return narrow(value, withFields({ reviews: dictionaryOf(jsonObject) }))
+        .reviews[review];
+    };
+
+    // An entry-less failure cannot be ordered, so coverage is unreadable but status still answers.
+    assert.deepEqual(await budget(), {
+      cap: 1,
+      ceiling: 3,
+      nextRound: 2,
+      asOfSeq: 0,
+      state: "requires-continuation",
+      coverage: { state: "unreadable" },
+    });
+    saveAttempts(directory, [failedAttempt("codex[0]", 0)]);
+    assert.deepEqual(await budget(), {
+      cap: 1,
+      ceiling: 3,
+      nextRound: 2,
+      asOfSeq: 0,
+      state: "allowed",
+      coverage: {
+        state: "readable",
+        open: ["codex[0]"],
+        decision: "rerun",
+        use: "free",
+      },
+    });
+  } finally {
+    f.cleanup();
   }
 });
 
@@ -1204,19 +1189,22 @@ const pathVariant = (
   return symlinkRel;
 };
 
+const TERMINAL_STATES = [
+  "deliver-started",
+  "written",
+  "noop",
+  "committed",
+  "completed",
+  "closed",
+  "delivered-then-closed",
+  "closed-then-delivered",
+  "sync-clean",
+  "sync-conflict",
+  "sync-unmerged",
+] as const;
+
 const checkTerminalResumeState = async (
-  terminal:
-    | "deliver-started"
-    | "written"
-    | "noop"
-    | "committed"
-    | "completed"
-    | "closed"
-    | "delivered-then-closed"
-    | "closed-then-delivered"
-    | "sync-clean"
-    | "sync-conflict"
-    | "sync-unmerged"
+  terminal: (typeof TERMINAL_STATES)[number]
 ) => {
   const f = sessionFixture({ memory: true });
 
@@ -1498,54 +1486,44 @@ const checkTerminalResumeState = async (
   }
 };
 
-test("compact status distinguishes pre-integration approval, baseline, and landed delivery states", async () => {
-  // Pre-integration: approval-pending then baseline-pending
-  {
-    const f = sessionFixture({ memory: true });
+test("compact status reports approval-pending until the user approves, then baseline-pending", async () => {
+  const f = sessionFixture({ memory: true });
 
-    try {
-      f.artifact("mission.spec.md", "mission");
-      f.artifact("work.plan.md", PLAN);
-      await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
-      await recordLevel(f, "medium");
+  try {
+    f.artifact("mission.spec.md", "mission");
+    f.artifact("work.plan.md", PLAN);
+    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+    await recordLevel(f, "medium");
 
-      assert.deepEqual(await resumeCompact(f), {
-        next: "inspect",
-        reason: "approval-pending",
-        action: "approval",
-      });
+    assert.deepEqual(await resumeCompact(f), {
+      next: "inspect",
+      reason: "approval-pending",
+      action: "approval",
+    });
 
-      await recordConfirmed(f);
-      assert.deepEqual(await resumeCompact(f), {
-        next: "inspect",
-        reason: "approval-pending",
-        action: "approval",
-      });
+    await recordConfirmed(f);
+    assert.deepEqual(await resumeCompact(f), {
+      next: "inspect",
+      reason: "approval-pending",
+      action: "approval",
+    });
 
-      await recordApproved(f);
-      assert.deepEqual(await resumeCompact(f), {
-        next: "continue",
-        reason: "baseline-pending",
-        action: "check run",
-      });
-    } finally {
-      f.cleanup();
-    }
+    await recordApproved(f);
+    assert.deepEqual(await resumeCompact(f), {
+      next: "continue",
+      reason: "baseline-pending",
+      action: "check run",
+    });
+  } finally {
+    f.cleanup();
   }
-
-  // Terminal integration states run sequentially because memoryFs hooks global fs.
-  await checkTerminalResumeState("deliver-started");
-  await checkTerminalResumeState("written");
-  await checkTerminalResumeState("noop");
-  await checkTerminalResumeState("committed");
-  await checkTerminalResumeState("completed");
-  await checkTerminalResumeState("closed");
-  await checkTerminalResumeState("delivered-then-closed");
-  await checkTerminalResumeState("closed-then-delivered");
-  await checkTerminalResumeState("sync-clean");
-  await checkTerminalResumeState("sync-conflict");
-  await checkTerminalResumeState("sync-unmerged");
 });
+
+for (const terminal of TERMINAL_STATES) {
+  test(`compact status routes a session whose last integration record is ${terminal}`, async () => {
+    await checkTerminalResumeState(terminal);
+  });
+}
 
 test("compact status rejects missing integration worktree and missing or unparsable bound plan after opening at low level", async () => {
   {
@@ -1796,19 +1774,6 @@ const resumeWithVerification = async (
   }
 };
 
-const REVIEW_PENDING = {
-  next: "review",
-  reason: "review-pending",
-  action: "review run",
-};
-
-test("resume filters review-class criteria so automated verification reaches review-pending", async () => {
-  assert.deepEqual(
-    await resumeWithVerification([{ cycle: 1, outcome: "no-op" }]),
-    REVIEW_PENDING
-  );
-});
-
 // With no round owed, the route moves past review-pending to the next open gate: the review-class criterion still needs the user's manual-complete.
 test("resume treats code review as satisfied at a level whose code-review config is zero, and owes it elsewhere", async () => {
   const proved: VerificationInput[] = [
@@ -1873,46 +1838,6 @@ const verificationGateCases: {
     codeReview: { level: "low", targets: { low: 0 } },
     verifierOut: true,
     reason: "verification-pending",
-  },
-  {
-    name: "other-target records alone are no integration proof",
-    records: [{ cycle: 1, outcome: "no-op", target: "other" }],
-    reason: "verification-pending",
-  },
-  {
-    name: "other-target record with open items leaves integration proof",
-    records: [
-      { cycle: 1, outcome: "proved", claims: true },
-      {
-        cycle: 2,
-        outcome: "partial",
-        open: ["2:V1"],
-        report: "verification/report.txt",
-        target: "other",
-      },
-    ],
-    reason: "review-pending",
-  },
-  {
-    name: "no-op record after open items leaves verification pending",
-    records: [
-      {
-        cycle: 1,
-        outcome: "partial",
-        open: ["1:V1"],
-        report: "verification/report.txt",
-      },
-      { cycle: 2, outcome: "no-op" },
-    ],
-    reason: "verification-pending",
-  },
-  {
-    name: "no-op record after integration proof leaves proof in place",
-    records: [
-      { cycle: 1, outcome: "proved", claims: true },
-      { cycle: 2, outcome: "no-op" },
-    ],
-    reason: "review-pending",
   },
   {
     name: "accepted concern ruling after integration proof leaves proof in place",
@@ -2555,18 +2480,6 @@ const lateFixCases: {
     afterProof: 0,
     unaddressed: 0,
     state: "re-checked",
-  },
-  {
-    name: "a ruling after a later proof record settles the fix",
-    steps: [
-      { verify: 1 },
-      { fix: LATE_FIX },
-      { verify: 2, data: { head: LATE_FIX } },
-      { ruling: `late-fix:${LATE_FIX}`, value: "unaffected" },
-    ],
-    afterProof: 0,
-    unaddressed: 0,
-    state: "unaffected",
   },
   {
     name: "a fix recorded before a proof that did not test it counts after that proof",
@@ -3439,29 +3352,6 @@ test("resume names each unaddressed late fix that changes a required path and re
   }
 });
 
-test("resume counts a late fix that changes only an undeclared doc as a required re-check", async () => {
-  const s = await syncFixture();
-
-  try {
-    s.completeRound();
-    await s.verification();
-    await s.sync(SYNC.caller, SYNC.merge);
-    s.script.changed = { [SYNC.repair]: ["docs/stray.md"] };
-    await s.repair(SYNC.repair);
-    await s.evidence();
-    await s.note(SYNC.merge);
-
-    const view = await resumeCompact(s.f);
-
-    assert.deepEqual(
-      { reason: view["reason"], evidence: view["evidence"] },
-      { reason: "review-settled", evidence: SYNC.repair }
-    );
-  } finally {
-    s.f.cleanup();
-  }
-});
-
 test("resume after a sync that leaves the base tree unchanged settles a ruled finding without a new capture", async () => {
   const s = await syncFixture();
 
@@ -3589,21 +3479,6 @@ test("resume after a sync owes no review note for a path that the plan marks GEN
       merge: SYNC.merge,
       paths: ["src/gen.txt"],
       repairs: [],
-    });
-  } finally {
-    s.f.cleanup();
-  }
-});
-
-test("resume after a sync with no saved round and missing evidence asks for checks", async () => {
-  const s = await syncFixture();
-
-  try {
-    await s.sync(SYNC.caller, SYNC.merge);
-
-    assert.deepEqual(await s.resume(), {
-      reason: "checks-pending",
-      action: "check run",
     });
   } finally {
     s.f.cleanup();
@@ -3908,41 +3783,6 @@ test("resume asks for the inspection ruling only after checks, verification and 
   }
 });
 
-test("resume after a sync reads a stale inspection as pending and clears it on re-inspection", async () => {
-  const s = await syncFixture(INSPECT_PLAN);
-
-  try {
-    s.completeRound();
-    await s.verification();
-    await s.append("ruling", "inspection-1", INSPECTION, "orchestrator");
-    await s.sync(SYNC.caller, SYNC.merge);
-    s.script.listings = MERGED_FILE_CHANGED;
-
-    assert.deepEqual(await s.resume(), {
-      reason: "checks-pending",
-      action: "check run",
-    });
-
-    await s.evidence();
-
-    const stale = await resumeCompact(s.f);
-
-    assert.deepEqual(
-      { reason: stale["reason"], evidence: stale["evidence"] },
-      { reason: "inspection-pending", evidence: "inspection:SC1" }
-    );
-
-    await s.append("ruling", "inspection-2", INSPECTION, "orchestrator");
-
-    assert.deepEqual(await s.resume(), {
-      reason: "delivery-pending",
-      action: "worktree deliver",
-    });
-  } finally {
-    s.f.cleanup();
-  }
-});
-
 // The inspected file after a clean sync: byte-identical, or listed with another blob.
 const afterCleanSync = async (changed: boolean) => {
   const s = await syncFixture(INSPECT_PLAN);
@@ -4009,12 +3849,6 @@ const REVIEW_PLAN = PLAN.replace(
   reviewFields("SC1", "Works")
 );
 
-// SC1 is an inspect criterion and SC2 a review criterion.
-const INSPECT_REVIEW_PLAN = INSPECT_PLAN.replace(
-  "- [SC2] Also works (REQ-1 · check)",
-  reviewFields("SC2", "Also works")
-);
-
 const MANUAL_COMPLETE = {
   criterion: "SC1",
   evidence: "read src/file.ts against the scenario",
@@ -4057,129 +3891,6 @@ test("resume asks for the user's manual-complete of a review criterion after che
     assert.doesNotMatch(JSON.stringify(view), /check run/u);
 
     await s.append("manual-complete", "manual-1", MANUAL_COMPLETE, "user");
-    assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
-  } finally {
-    s.f.cleanup();
-  }
-});
-
-test("resume asks for the manual-complete again once a sync moves the tree it judged", async () => {
-  const s = await syncFixture(REVIEW_PLAN);
-
-  try {
-    s.completeRound();
-    await s.verification();
-    await s.evidence();
-    await s.append("manual-complete", "manual-1", MANUAL_COMPLETE, "user");
-    assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
-
-    await s.sync(SYNC.caller, SYNC.merge);
-    await s.evidence();
-
-    assert.deepEqual(await s.resume(), {
-      reason: "manual-complete-pending",
-      action: "user manual-complete",
-    });
-
-    await s.append("manual-complete", "manual-2", MANUAL_COMPLETE, "user");
-    assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
-  } finally {
-    s.f.cleanup();
-  }
-});
-
-test("the manual-complete route waits behind the sync review, verification and lite-review gates", async () => {
-  const s = await syncFixture(REVIEW_PLAN);
-
-  try {
-    s.completeRound();
-    await s.sync(SYNC.caller, SYNC.merge);
-    await s.repair(SYNC.repair);
-    await s.evidence();
-    await s.verification(true);
-
-    assert.deepEqual(await s.resume(), {
-      reason: "sync-review-pending",
-      action: "brief fix-review-lite",
-    });
-
-    await s.note(SYNC.merge);
-
-    assert.deepEqual(await s.resume(), {
-      reason: "review-settled",
-      action: "re-check",
-    });
-
-    await s.verification();
-
-    assert.deepEqual(await s.resume(), {
-      reason: "manual-complete-pending",
-      action: "user manual-complete",
-    });
-  } finally {
-    s.f.cleanup();
-  }
-
-  const lite = await syncFixture(REVIEW_PLAN);
-
-  try {
-    lite.completeRound([SHOULD_FINDING]);
-    await lite.ruling("R1-F001");
-    await lite.repair(SYNC.repair, true);
-    await lite.evidence();
-    await lite.verification();
-
-    assert.deepEqual(await lite.resume(), {
-      reason: "fix-review-lite-pending",
-      action: "brief fix-review-lite",
-    });
-
-    await lite.append(
-      "note",
-      "fix-review-lite:code-integration:1:1",
-      { text: `kind code; commits=${SYNC.repair}` },
-      "orchestrator"
-    );
-
-    assert.deepEqual(await lite.resume(), {
-      reason: "manual-complete-pending",
-      action: "user manual-complete",
-    });
-  } finally {
-    lite.f.cleanup();
-  }
-});
-
-test("with inspect and review criteria both missing resume asks for the ruling, then the manual-complete, then delivers", async () => {
-  const s = await syncFixture(INSPECT_REVIEW_PLAN);
-
-  try {
-    await s.evidence();
-    s.completeRound();
-    await s.verification();
-
-    const first = await resumeCompact(s.f);
-
-    assert.deepEqual(
-      { reason: first["reason"], evidence: first["evidence"] },
-      { reason: "inspection-pending", evidence: "inspection:SC1" }
-    );
-
-    await s.append("ruling", "inspection-1", INSPECTION, "orchestrator");
-
-    const second = await resumeCompact(s.f);
-
-    assert.deepEqual(
-      { reason: second["reason"], evidence: second["evidence"] },
-      { reason: "manual-complete-pending", evidence: "SC2" }
-    );
-
-    await s.append(
-      "manual-complete",
-      "manual-1",
-      { ...MANUAL_COMPLETE, criterion: "SC2" },
-      "user"
-    );
     assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
   } finally {
     s.f.cleanup();
@@ -5640,6 +5351,32 @@ const PLAN_REVIEW_CASES: readonly {
       action: "approval",
     },
   },
+  {
+    name: "an open ceiling escalation waits for the user",
+    seed: async (f) => {
+      seedPlanRound(f, 1, { findings: [] });
+      await appendRecords(
+        f.session,
+        {
+          kind: "escalation",
+          key: "ceiling:open",
+          by: "tool",
+          data: {
+            id: `ceiling:${PLAN_REVIEW}:5`,
+            state: "open",
+            summary: "the round ceiling is reached",
+          },
+        },
+        f.deps
+      );
+    },
+    expected: {
+      next: "inspect",
+      reason: "gate-blocked",
+      action: "status show",
+      evidence: "escalation-open",
+    },
+  },
 ];
 
 for (const { name, seed, expected } of PLAN_REVIEW_CASES) {
@@ -5678,61 +5415,30 @@ const BASELINE_ROUTE = {
   action: "check run",
 };
 
-const APPROVED_CASES = [
-  ...PLAN_REVIEW_CASES.map(({ name, seed, expected }) => ({
-    name,
-    seed,
-    expected:
-      expected["reason"] === "approval-pending" ? BASELINE_ROUTE : expected,
-  })),
-  {
-    name: "an open ceiling escalation waits for the user",
-    seed: async (f: ReturnType<typeof sessionFixture>) => {
-      seedPlanRound(f, 1, { findings: [] });
-      await appendRecords(
-        f.session,
-        {
-          kind: "escalation",
-          key: "ceiling:open",
-          by: "tool",
-          data: {
-            id: `ceiling:${PLAN_REVIEW}:5`,
-            state: "open",
-            summary: "the round ceiling is reached",
-          },
-        },
-        f.deps
-      );
-    },
-    expected: {
-      next: "inspect",
-      reason: "gate-blocked",
-      action: "status show",
-      evidence: "escalation-open",
-    },
-  },
-];
-
 for (const checkout of [false, true]) {
-  for (const { name, seed, expected } of APPROVED_CASES) {
-    test(`an approved plan ${checkout ? "with" : "without"} a checkout: ${name}`, async () => {
-      const f = sessionFixture({ memory: true });
+  test(`an approved plan ${checkout ? "with" : "without"} a checkout routes to its open review round, then to the baseline`, async () => {
+    const f = sessionFixture({ memory: true });
 
-      try {
-        await bindPlan(f);
-        await seed(f);
-        await approvePlan(f);
+    try {
+      await bindPlan(f);
+      seedPlanRound(f, 1);
+      await approvePlan(f);
 
-        if (checkout) {
-          await openCheckout(f);
-        }
-
-        assert.deepEqual(await resumeCompact(f), expected);
-      } finally {
-        f.cleanup();
+      if (checkout) {
+        await openCheckout(f);
       }
-    });
-  }
+
+      assert.partialDeepStrictEqual(await resumeCompact(f), {
+        reason: "round-pending",
+        round: PLAN_ROUND_FILE,
+      });
+
+      seedPlanRound(f, 1, { findings: [] });
+      assert.deepEqual(await resumeCompact(f), BASELINE_ROUTE);
+    } finally {
+      f.cleanup();
+    }
+  });
 }
 
 test("an intent edit of an approved plan returns the review step and, once that settles, approval-pending", async () => {

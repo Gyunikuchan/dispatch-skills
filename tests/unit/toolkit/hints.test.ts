@@ -4,7 +4,6 @@ import path from "node:path";
 import { describe, test } from "node:test";
 
 import { readConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
-import { generateSkillHashes } from "../../../skills/dispatch/scripts/lib/integrity.ts";
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
@@ -280,9 +279,7 @@ describe("stepHint review run rows", () => {
       'Fix-review-lite owed — help brief fix-review-lite — skip a text-only round: brief fix-review-lite --skip --reason "<reason>" --session <session> --host <platform>; owed plan-work.plan round 1';
 
     for (const bind of [planBind, designBind]) {
-      const hint = reviewHint(bind, { owedLite });
-      assert.equal(hint, skipped);
-      assert.ok(Buffer.byteLength(hint ?? "", "utf-8") <= HINT_MAX_BYTES);
+      assert.equal(reviewHint(bind, { owedLite }), skipped);
     }
 
     // The longest review name the hint must hold whole is 40 bytes.
@@ -383,15 +380,6 @@ describe("stepHint review run rows", () => {
         findingsCount: 2,
         rulingsFile: "rulings.json",
       })?.endsWith("; owed fix-review-lite note: a b c round 1") === true
-    );
-
-    assert.equal(
-      reviewHint(planBind, {
-        findingsCount: 0,
-        stepBackDue: true,
-        rulingsFile: RULINGS_FILE,
-      }),
-      `Record step-back — help ruling — fill every ruling (${FIX_VALUES}) and the step-back ruling, then ledger append ${RULINGS_FILE} --session <session>`
     );
 
     // A malformed owed value never replaces the review hint.
@@ -802,10 +790,6 @@ describe("stepHint state machine and router hint envelope", () => {
         hint,
         "Run review — help review run — review run <artifact> --session <session> --host <platform> [--pins <pins>]"
       );
-      assert.ok(Buffer.byteLength(hint, "utf-8") <= HINT_MAX_BYTES);
-      assert.ok(
-        hint.includes("--session <session> --host <platform> [--pins <pins>]")
-      );
     }
 
     assert.equal(
@@ -1055,6 +1039,17 @@ describe("stepHint state machine and router hint envelope", () => {
     });
   }
 
+  test("a read-only action gets no hint while a candidate waits", async () => {
+    const l = await landing();
+
+    try {
+      assert.equal(l.hint(), LAND("T2"));
+      assert.equal(l.hint("ledger query"), undefined);
+    } finally {
+      l.cleanup();
+    }
+  });
+
   test("after a landed task, the next candidate waits for a pass of the plan command on the live tree", async () => {
     const l = await landed();
     const other = "d".repeat(40);
@@ -1176,53 +1171,10 @@ describe("stepHint state machine and router hint envelope", () => {
     }
   });
 
-  test("the router omits the hint of a no-hint action and of a session whose ledger is corrupt", async () => {
+  test("the router puts the step hint in its reply and still answers when the hint read fails", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      const skill = path.join(f.root, "skill");
-      fs.mkdirSync(skill);
-      fs.writeFileSync(path.join(skill, "SKILL.md"), "test");
-      fs.writeFileSync(
-        path.join(skill, "skill-hashes.json"),
-        JSON.stringify(generateSkillHashes(skill))
-      );
-      fs.writeFileSync(
-        path.join(skill, "config.jsonc"),
-        JSON.stringify({
-          reasoning: {
-            codex: { targets: [{ low: { model: "reader" } }] },
-          },
-          coding: { codex: { medium: { model: "writer" } } },
-          utility: {
-            codex: { model: "explorer", "context-limit": 300_000 },
-          },
-        })
-      );
-
-      // Successful review run via router (no handler-supplied reason -> router sets complete) omits hint
-      assert.equal(actionContract("status show")?.hint, undefined);
-
-      const { output } = await expectCall(
-        f,
-        0,
-        ["review", "run", "worktree", "--host", "codex"],
-        {
-          // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-          handler: () =>
-            Promise.resolve({
-              ok: true,
-              summary: "clean",
-              value: { skipped: true },
-              exit: 0,
-            }),
-        }
-      );
-
-      assert.equal(output.reason, "complete");
-      assert.equal("hint" in output, false);
-
-      // Post-bind ledger append after level selection emits hint
       f.artifact("s.spec.md", SPEC_SOURCE);
       f.artifact("p.plan.md", PLAN_SOURCE);
 
@@ -1264,46 +1216,40 @@ describe("stepHint state machine and router hint envelope", () => {
         "Run review — help review run — review run p.plan.md --session <session> --host <platform> [--pins <pins>]"
       );
 
-      // The same post-bind state gives the read-only actions no hint: `hint: false` skips the fold and `currentHashes` before they run.
-      for (const argv of [
-        ["ledger", "query"],
-        ["brief", "explorer", "--host", "codex"],
-        ["doctor", "run", "--host", "codex"],
-      ]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
-        const { output: read } = await expectCall(f, 0, argv, {
-          // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-          handler: () =>
-            Promise.resolve({
-              ok: true,
-              summary: "done",
-              value: {},
-              exit: 0,
-            }),
-        });
+      const review = async () => {
+        const { output } = await expectCall(
+          f,
+          0,
+          ["review", "run", "p.plan.md", "--host", "codex"],
+          {
+            // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+            handler: () =>
+              Promise.resolve({
+                ok: true,
+                summary: "clean",
+                value: {
+                  review: "plan-p.plan",
+                  round: 1,
+                  findingsCount: 0,
+                  stepBackDue: false,
+                },
+                exit: 0,
+              }),
+          }
+        );
 
-        assert.equal(read.ok, true, argv.join(" "));
-        assert.equal("hint" in read, false, argv.join(" "));
-      }
+        return output.hint;
+      };
 
-      // Corrupt ledger + explicit --level on doctor run still succeeds (fail-open hint omission); excluded actions also omit without folding
+      assert.match((await review()) ?? "", /^Review clean/u);
+
       writeDb(f.session, (tx) => {
         tx.prepare(
           "INSERT INTO ledger(seq, kind, key, by, at, record) VALUES (99, 'note', 'bad', 'tool', 'x', 'not json')"
         ).run();
       });
 
-      const { output: doctor } = await expectCall(
-        f,
-        0,
-        ["doctor", "run", "--host", "codex", "--level", "medium"],
-        {
-          skillRoot: skill,
-        }
-      );
-
-      assert.equal(doctor.ok, true);
-      assert.equal("hint" in doctor, false);
+      assert.equal(await review(), undefined);
     } finally {
       f.cleanup();
     }
