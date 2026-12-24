@@ -6,30 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-- For a plan, your agent now asks for your approval while plan review is still running, and says so. Writers wait until the review settles, fixes that keep your intent are reported to you without a second approval, and any other change asks again. `status show --resume` names the open review first, and `worktree create` refuses `plan-review-open` until it settles.
-- The baseline checks now run during planning, beside plan review, and run again only when your branch moved or the plan gained a command. The new `check run --open` opens the integration checkout without running a command, so a plan's setup command can run there first.
-- `implement` now runs every plan check on the integrated tree and, when fixes changed it, once more on the final tree. Affected tests cover the steps between. Delivery still needs passing evidence for every plan command.
-- One wrap-up rule now applies at every level, `high` and above included: by default, no platform delegate is asked to wrap up before 15 minutes. Once 75% of all voices in a round, native ones included, have settled, a platform delegate still running is asked after a grace period; otherwise it is asked at 25 minutes. The default 8 and 12 minute caps of `low` and `medium` are gone, and `softCapMs` in a `wrapUp` entry is now optional ([Tune early wrap-up](skills/dispatch/references/readme/configuration.md#tune-early-wrap-up)).
-- Writers are told to start from the source ranges that their task names and to group independent reads in one turn.
-- Your agent is told to open a toolkit result file only for a value that the printed output lacks, and to issue independent calls in one turn. `session init` and `session reactivate` now ask it to reread the saved host rules only if compaction removed them, and `session controller-capture` prints `doctor: {ok: true}` instead of the full report.
-- On Windows, a platform delegate stopped for passing its output limit can no longer leave a child process running.
-- `implement` no longer runs a test cleanup stage: once the plan checks pass, verification and code review start at once, with no cleanup worker or extra check run. Writers now delete their own tests that miss the testing bar, and code review enforces it.
-- Verification now runs the verifications that your repository's rule files ask for in ordinary prose, such as a clean implementation or rules that do not contradict each other, and reports each one. A check proved by reading that names no requirement no longer makes the outcome `partial`.
-- The doctor report shows the utility tier's reading budget in KB, so your agent no longer converts the token limit itself.
-- With diagnostics on, `diagnostics render` and `report complete` now name each refused retro note with its reason and the accepted form, so your agent can repair it.
-- With diagnostics on, retro notes now name the rule at fault, the counted cost and the smallest fix, are written when the friction happens, and include one measured note per grounding round. The `warning` names each friction note that cites no valid Dispatch rule.
-- With diagnostics on, the report lists the retro notes first, each with its proposed fix, and no longer reports that the host dominates the cost. Cost tables put the largest row first, `Phases` follows start order, the review round table shows what each round raised, what earlier fixes caused and how it was ruled, and reviews print as `code review` or `code review 2`.
-- With diagnostics on, the report now flags a review that kept patching after three step-back warnings in a row, and tells your agent to rewrite the cause instead.
-- Dispatch now finds the Codex CLI inside the VS Code Insiders, VS Code Server and Cursor extension, as it does for Claude. It no longer looks in the Antigravity, OpenCode and Copilot extensions, which hold no CLI.
-- With diagnostics on, writers, explorers and verifier leads may report up to two lines of Dispatch friction in their replies.
-- **Breaking:** Finish open sessions on the version that started them. This version refuses a review round that an earlier version left open, and reads diagnostics captures from earlier versions as corrupt. It also removes `brief test-cleanup`, `worktree commit --test-cleanup`, `--test-cleanup-json`, `--helper-cleanup` and `ledger append --cleanup`, and can no longer read a session that recorded a cleanup.
-- Fixes in review: a renamed file shows both paths to reviewers, a corrupt `findings.json` always stops with `review-corrupt`, a slot that an interrupted call left open no longer hides the fallback notes of the other slots, and your agent can correct the severity of a finding from a commit-range review.
-- Fixes in fix reviews: a lite fix review now sees each finding's whole defect and the ruling that accepted it, where the brief cut both at 400 bytes.
-- Fixes in delivery: a commit waits for a short index lock that another program holds, a Git process that was killed no longer reads as an answer, a second run after a failed worktree creation reuses its branch, `report render` works after Git has pruned a reviewed commit, and a verification row with a misspelled requirement ID counts toward the outcome of a design increment.
-- Fixes in plans and designs: a code fence that opens on a list bullet no longer hides the sections after it, a changed code fence in a change note marks the writer launch as out of date, and an edit to a `Review:` line updates the task.
-- Fixes on OpenCode, Copilot and nested hosts: `session init` takes the host's own session ID. It no longer reads `CODEX_SESSION_ID`, `OPENAI_CODEX_THREAD_ID` or `ANTIGRAVITY_SESSION_ID`, and an ID that is unsafe as a file name gives a random ID and a warning.
-- A delegate answer keeps its first lines when they look like tool output, such as `$ npm test` or `> build`.
-- Fixes in cost data: token counts are right for resumed, retried and wrapped-up delegates, a model name that holds a local path no longer reaches a report, and an agent has the same label in every table.
+## [0.9.3] - 2026-12-24
+
+Finish any open session on the version that started it: this version refuses a review round that an earlier version left open, cannot read a session that recorded a test cleanup, and reads earlier diagnostics captures as corrupt.
+
+- Less waiting on a plan: your agent asks for your approval while plan review is still running, and says so. Writers wait until the review settles, and you are asked again only when a review fix changes your intent.
+- Faster `implement`: baseline checks run during planning, and every plan check runs on the integrated tree and once more only if fixes changed it. Delivery still needs passing evidence for every plan command.
+- **Breaking:** The test cleanup stage is gone. Writers delete their own tests that miss the testing bar, and code review enforces it. This removes `brief test-cleanup`, `worktree commit --test-cleanup`, `--test-cleanup-json`, `--helper-cleanup` and `ledger append --cleanup`.
+- Verification also runs the verifications that your repository's rule files ask for in ordinary prose, and reports each one.
+- One wrap-up rule applies to slow platform delegates at every level: by default, none is asked to wrap up before 15 minutes. The shorter default caps of `low` and `medium` are gone, and `softCapMs` is optional ([Tune early wrap-up](skills/dispatch/references/readme/configuration.md#tune-early-wrap-up)).
+- Lower token cost: your agent, writers and explorers read less, and issue independent calls in one turn.
+- Diagnostics is easier to act on: the report leads with the notes that name a Dispatch rule to change, each with its proposed fix, puts the largest cost first, and flags a review that keeps patching instead of fixing the cause.
+- Dispatch finds the Codex CLI inside the VS Code Insiders, VS Code Server and Cursor extensions, and no longer looks in the Antigravity, OpenCode and Copilot extensions, which hold no CLI.
+- `session init` takes the host's own session ID on OpenCode, Copilot and nested hosts, and no longer reads `CODEX_SESSION_ID`, `OPENAI_CODEX_THREAD_ID` or `ANTIGRAVITY_SESSION_ID`.
+- Fixes in review: fix reviewers see each finding in full, renamed files show both paths, corrupt findings always stop the review, and your agent can correct the severity of a finding from a commit-range review.
+- Fixes in delivery: a commit waits for an index lock that another program holds briefly, a failed worktree creation can be retried, and a report still renders after Git has pruned a reviewed commit.
+- Fixes in plans and designs: a code fence that opens on a list bullet no longer hides the sections after it, and an edit to a `Review:` line updates the task.
+- Fixes in delegates and cost data: on Windows, a delegate stopped for its output limit leaves no child process running; an answer keeps first lines that look like tool output; and token counts are right for resumed, retried and wrapped-up delegates.
 
 ## [0.9.2] - 2026-12-22
 
