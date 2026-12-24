@@ -82,7 +82,7 @@ interface PairsFile {
   confounds: string[];
 }
 
-export interface MeasureOptions {
+interface MeasureOptions {
   baseDir: string;
   home: string;
   env: NodeJS.ProcessEnv;
@@ -177,6 +177,8 @@ export interface Comparison {
 }
 
 const DEFAULT_PRICING = "skills/dispatch/references/pricing.json";
+const JSON_FILE = "comparison.json";
+const MARKDOWN_FILE = "comparison.md";
 const OUTCOME = "measured";
 const USAGE = "Usage: node scripts/measure-runs.ts <pairs.json> --out <dir>\n";
 
@@ -438,10 +440,8 @@ const folderOf = (given: string, where: string) => {
   throw new Error(`${where}: session folder missing: ${given}`);
 };
 
-const LEGACY_SESSION = "legacy-session";
-
 const isLegacyRefusal = (error: unknown): error is ToolError =>
-  error instanceof ToolError && error.reason === LEGACY_SESSION;
+  error instanceof ToolError && error.reason === "legacy-session";
 
 // NOTE: a legacy folder reaches the side loop unwrapped, because the loop skips that side and still aborts on every other refusal.
 const manifestOf = (folder: string, where: string) => {
@@ -1725,7 +1725,7 @@ const assertOutside = (
 
 /** Refuses an --out whose comparison files are symbolic links, so no write can follow a link outside --out. */
 const assertNoLinkedOutputs = (dir: string) => {
-  for (const name of ["comparison.json", "comparison.md"]) {
+  for (const name of [JSON_FILE, MARKDOWN_FILE]) {
     const file = path.join(dir, name);
     let stat: fs.Stats;
 
@@ -1823,8 +1823,8 @@ export const runMeasureRuns = (argv: readonly string[], io: RunIo) => {
     assertNoLinkedOutputs(dir);
     fs.mkdirSync(dir, { recursive: true });
 
-    const jsonFile = path.join(dir, "comparison.json");
-    const markdownFile = path.join(dir, "comparison.md");
+    const jsonFile = path.join(dir, JSON_FILE);
+    const markdownFile = path.join(dir, MARKDOWN_FILE);
 
     fs.writeFileSync(jsonFile, `${JSON.stringify(comparison, null, 2)}\n`);
     fs.writeFileSync(markdownFile, renderComparison(comparison));

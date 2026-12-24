@@ -427,12 +427,35 @@ export interface BriefFixture {
   brief: BriefRunner;
 }
 
+/** A review prompt of one kind from its fixed inputs. */
+export const reviewRender = (
+  { layout, kit }: BriefFixture,
+  kind: "code" | "plan" | "design",
+  artifact: string,
+  extra: { planPath?: string; taskSummary?: string; native?: boolean } = {}
+): BriefRender => ({
+  name: `review-${kind}`,
+  worktree: layout.integration,
+  render: () =>
+    kit.prompts.reviewPrompt(kind, {
+      skillRoot: layout.skillRoot,
+      spec: {
+        path: layout.specPath,
+        hash:
+          kit.ledger.currentHashes(layout.repo, { spec: FIXTURE.specFile })
+            .spec ?? "",
+      },
+      artifact,
+      ...extra,
+      scope: REVIEW_PROMPT_INPUTS[kind]["Review Scope"] ?? "",
+      round: 1,
+      diffPacket: REVIEW_PROMPT_PACKET,
+    }),
+});
+
 /** The renders both consumers share, each through its production entry point. */
-export const briefRenders = ({
-  layout,
-  kit,
-  brief,
-}: BriefFixture): BriefRender[] => {
+export const briefRenders = (fixture: BriefFixture): BriefRender[] => {
+  const { layout, kit, brief } = fixture;
   const { skillRoot, integration } = layout;
   const { questions, objective } = FIXTURE.explorer;
 
@@ -440,30 +463,6 @@ export const briefRenders = ({
     name: string,
     render: () => Promise<string> | string
   ): BriefRender => ({ name, worktree: integration, render });
-
-  const spec = {
-    path: layout.specPath,
-    hash:
-      kit.ledger.currentHashes(layout.repo, { spec: FIXTURE.specFile }).spec ??
-      "",
-  };
-
-  const review = (
-    kind: "code" | "plan" | "design",
-    artifact: string,
-    extra: { planPath?: string; taskSummary?: string } = {}
-  ) =>
-    onIntegration(`review-${kind}`, () =>
-      kit.prompts.reviewPrompt(kind, {
-        skillRoot,
-        spec,
-        artifact,
-        ...extra,
-        scope: REVIEW_PROMPT_INPUTS[kind]["Review Scope"] ?? "",
-        round: 1,
-        diffPacket: REVIEW_PROMPT_PACKET,
-      })
-    );
 
   return [
     onIntegration("host", () =>
@@ -539,12 +538,12 @@ export const briefRenders = ({
         FIXTURE.delegate.context
       )
     ),
-    review("code", "integration", {
+    reviewRender(fixture, "code", "integration", {
       planPath: layout.planPath,
       taskSummary: REVIEW_PROMPT_INPUTS.code["Task Summary"] ?? "",
     }),
-    review("plan", layout.planPath),
-    review("design", layout.designPath),
+    reviewRender(fixture, "plan", layout.planPath),
+    reviewRender(fixture, "design", layout.designPath),
   ];
 };
 

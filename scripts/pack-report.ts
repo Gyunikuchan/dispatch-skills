@@ -3,6 +3,7 @@ import path from "node:path";
 import {
   briefRenders,
   renderAll,
+  reviewRender,
   toolkitValues,
   withBriefFixture,
 } from "./brief-fixture.ts";
@@ -12,10 +13,6 @@ import type {
   BriefRender,
 } from "./brief-fixture.ts";
 import { BRIEF_GOLDEN_INPUTS as FIXTURE } from "./fixtures/brief-golden-inputs.ts";
-import {
-  REVIEW_PROMPT_INPUTS,
-  REVIEW_PROMPT_PACKET,
-} from "./fixtures/review-prompt-inputs.ts";
 
 // SECTION: Packs
 
@@ -88,7 +85,7 @@ export const fixtureIdentity = () =>
 
 /** The shared renders plus the pre-spec explorer map, the solo research explorer and the native plan review. */
 const packRenders = (fixture: BriefFixture): BriefRender[] => {
-  const { layout, kit, brief } = fixture;
+  const { layout, brief } = fixture;
   const { objective, questions, preSpecMapFile } = FIXTURE.explorer;
 
   return [
@@ -119,23 +116,8 @@ const packRenders = (fixture: BriefFixture): BriefRender[] => {
         ]),
     },
     {
+      ...reviewRender(fixture, "plan", layout.planPath, { native: true }),
       name: "review-plan-native",
-      worktree: layout.integration,
-      render: () =>
-        kit.prompts.reviewPrompt("plan", {
-          skillRoot: layout.skillRoot,
-          spec: {
-            path: layout.specPath,
-            hash:
-              kit.ledger.currentHashes(layout.repo, { spec: FIXTURE.specFile })
-                .spec ?? "",
-          },
-          artifact: layout.planPath,
-          scope: REVIEW_PROMPT_INPUTS.plan["Review Scope"] ?? "",
-          round: 1,
-          native: true,
-          diffPacket: REVIEW_PROMPT_PACKET,
-        }),
     },
   ];
 };

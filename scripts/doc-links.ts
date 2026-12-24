@@ -10,7 +10,7 @@ import {
 /** Reads a file by its path from the root that its documents share; throws when the file is absent. */
 export type Read = (file: string) => string;
 
-const TOOLKIT = "references/toolkit.md";
+export const TOOLKIT = "references/toolkit.md";
 
 /** The file part of a `<file>#<anchor>` target. */
 export const fileOf = (target: string) => target.split("#")[0] ?? "";
@@ -37,19 +37,36 @@ export const targetText = (read: Read, target: string) => {
 
 // SECTION: Parsing
 
+const LINK = /\]\(\s*(?<target>[^)\s<]+)/gu;
+
+/** A link of `source` as a target from the root; null for an external link. */
+const resolveLink = (source: string, target: string) => {
+  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/iu.test(target)) {
+    return null;
+  }
+
+  return target.startsWith("#")
+    ? source + target
+    : path.posix.join(path.posix.dirname(source), target);
+};
+
 /** Every relative link of a text in `source`, resolved to a target from the root; a `<...>` destination is a placeholder. */
 export const linkTargets = (source: string, text: string) =>
-  [...text.matchAll(/\]\(\s*(?<target>[^)\s<]+)/gu)].flatMap(
-    ([, target = ""]) => {
-      if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/iu.test(target)) {
-        return [];
-      }
-
-      return target.startsWith("#")
-        ? [source + target]
-        : [path.posix.join(path.posix.dirname(source), target)];
-    }
+  [...text.matchAll(LINK)].flatMap(
+    ([, target = ""]) => resolveLink(source, target) ?? []
   );
+
+/** The text of `source` as `copy` holds it: each link to another file names the same target from the copy's directory. */
+export const rebaseLinks = (text: string, source: string, copy: string) =>
+  text.replaceAll(LINK, (link, target: string) => {
+    const resolved = target.startsWith("#")
+      ? null
+      : resolveLink(source, target);
+
+    return resolved === null
+      ? link
+      : `](${path.posix.relative(path.posix.dirname(copy), resolved)}`;
+  });
 
 const helpHeadings = (text: string) =>
   [...text.matchAll(/`help (?<heading>[^`<]+)`/gu)].map(

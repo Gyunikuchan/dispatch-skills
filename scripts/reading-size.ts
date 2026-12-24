@@ -12,7 +12,7 @@ export const VERBS = [
   "implement",
 ] as const;
 
-export type Verb = (typeof VERBS)[number];
+type Verb = (typeof VERBS)[number];
 
 /** What the text of `SKILL.md` and a guide does not state about the reads of a normal run. */
 interface VerbReads {
