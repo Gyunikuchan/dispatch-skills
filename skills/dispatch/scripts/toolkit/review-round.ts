@@ -320,6 +320,7 @@ const admit = async (env: ReviewRoundEnv) => {
     budget: admitted,
     rounds,
     openCeiling,
+    unreadableCoverage,
   } = admission(session, env.cache.fold(), review, {
     cap,
     rejections: env.cache.rejections(),
@@ -378,11 +379,8 @@ const admit = async (env: ReviewRoundEnv) => {
     );
   }
 
-  if (admitted.coverage?.state === "unreadable") {
-    throw new ToolError(
-      "coverage-required",
-      `Cannot establish coverage for ${review}`
-    );
+  if (unreadableCoverage !== undefined) {
+    throw new ToolError("coverage-required", unreadableCoverage);
   }
 
   // NOTE: a started all-failed round has no findings.json and counts as neither complete nor incomplete, so its reuse skips the new-round decision.
@@ -540,8 +538,22 @@ const decisiveRound = (
 const isRerunRound = ({ env: { ctx, review, cache }, n }: RoundView) =>
   n > 1 && rerunGranted(ctx.session, cache.fold(), review, n - 1);
 
+const openCoverage = ({ env: { ctx, review, cache }, n }: RoundView) => {
+  if (review !== INTEGRATION_REVIEW) {
+    return { live: [], skipped: [] };
+  }
+
+  const coverage = coverageState(ctx.session, cache.fold(), review);
+
+  if (coverage.state === "unreadable") {
+    throw new ToolError("coverage-required", coverage.message);
+  }
+
+  return liveCoverageSlots(ctx.session, coverage, review, n);
+};
+
 const replacement = (view: RoundView, round: Round | null): Replacement => {
-  const { ctx, review, pins, roster, directory, cache } = view.env;
+  const { pins, roster, directory } = view.env;
   const { n } = view;
 
   if (pins) {
@@ -571,15 +583,7 @@ const replacement = (view: RoundView, round: Round | null): Replacement => {
   }
 
   // Open coverage replaces the narrowed slot, and a decisive finding keeps the full roster; both run at whole-target scope. A slot that only fails at launch replaces nothing, nor serves as the narrowed target.
-  const { live: open, skipped } =
-    review === INTEGRATION_REVIEW
-      ? liveCoverageSlots(
-          ctx.session,
-          coverageState(ctx.session, cache.fold(), review),
-          review,
-          n
-        )
-      : { live: [], skipped: [] };
+  const { live: open, skipped } = openCoverage(view);
 
   const target = previous?.metadata.roster.find(
     (slot) => !slot.reserve && !skipped.includes(slot.slot)

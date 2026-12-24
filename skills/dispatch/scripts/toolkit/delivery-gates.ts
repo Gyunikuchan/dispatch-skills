@@ -268,16 +268,10 @@ const coverageBlock = (
   ctx: Pick<HandlerContext, "session">,
   fold: Fold
 ): DeliveryBlock | null => {
-  let coverage;
+  const coverage = coverageState(ctx.session, fold, INTEGRATION_REVIEW);
 
-  try {
-    coverage = coverageState(ctx.session, fold, INTEGRATION_REVIEW);
-  } catch (error) {
-    if (error instanceof ToolError && error.reason === "coverage-required") {
-      return reviewBlock("coverage-required", error.message);
-    }
-
-    throw error;
+  if (coverage.state === "unreadable") {
+    return reviewBlock("coverage-required", coverage.message);
   }
 
   if (coverage.decision !== "rerun" && coverage.decision !== "user") {

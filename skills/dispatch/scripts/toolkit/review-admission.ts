@@ -1,9 +1,8 @@
 import { loadRejections } from "./confirmations.ts";
 import { coverageState, liveCoverageSlots } from "./coverage.ts";
-import type { CoverageDecision, CoverageState } from "./coverage.ts";
+import type { Coverage, CoverageDecision, CoverageState } from "./coverage.ts";
 import { ceilingIdPrefix, INTEGRATION_REVIEW } from "./domain/ids.ts";
 import { acceptedFindings, gatingSeverity } from "./domain/severity.ts";
-import { ToolError } from "./output.ts";
 import {
   ceilingDecision,
   isQuotedByUser,
@@ -94,19 +93,6 @@ export interface ReviewBudget {
   coverage?: BudgetCoverage;
 }
 
-/** The coverage state of the integration review, or "unreadable" when its rounds cannot establish one. */
-const readCoverage = (session: string, fold: Fold, review: string) => {
-  try {
-    return coverageState(session, fold, review);
-  } catch (error) {
-    if (error instanceof ToolError && error.reason === "coverage-required") {
-      return "unreadable";
-    }
-
-    throw error;
-  }
-};
-
 /** Applies open coverage to a state that the escalation, ceiling and accepted-MUST rules already set. */
 const coverageAdmission = (input: {
   coverage: CoverageState;
@@ -174,8 +160,8 @@ const coverageAdmission = (input: {
 /** The coverage part of a budget; only the integration review has one. */
 const coverageBudget = (
   session: string,
-  fold: Fold,
   review: string,
+  coverage: Coverage | undefined,
   input: Pick<
     Parameters<typeof coverageAdmission>[0],
     "state" | "eligible" | "past"
@@ -183,13 +169,11 @@ const coverageBudget = (
 ): Pick<ReviewBudget, "state" | "coverage"> => {
   const { round, cap, ...admitted } = input;
 
-  if (review !== INTEGRATION_REVIEW) {
+  if (coverage === undefined) {
     return { state: input.state };
   }
 
-  const coverage = readCoverage(session, fold, review);
-
-  if (coverage === "unreadable") {
+  if (coverage.state === "unreadable") {
     return { state: input.state, coverage: { state: "unreadable" } };
   }
 
@@ -289,14 +273,21 @@ export const admission = (
       : "allowed";
   };
 
+  const state = base();
+
+  const coverage =
+    review === INTEGRATION_REVIEW
+      ? coverageState(session, fold, review)
+      : undefined;
+
   return {
     budget: {
       cap: cap1,
       ceiling: ceiling.ceiling,
       nextRound: n,
       asOfSeq: fold.lastSeq,
-      ...coverageBudget(session, fold, review, {
-        state: base(),
+      ...coverageBudget(session, review, coverage, {
+        state,
         eligible: !fixed && !pending && n !== last?.number,
         past,
         round: n,
@@ -305,6 +296,9 @@ export const admission = (
     },
     rounds: rounds.length,
     openCeiling: ceiling.open,
+    /** Why the coverage cannot be read; the budget holds only the state. */
+    unreadableCoverage:
+      coverage?.state === "unreadable" ? coverage.message : undefined,
   };
 };
 
