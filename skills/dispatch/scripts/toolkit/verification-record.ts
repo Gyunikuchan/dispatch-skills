@@ -203,10 +203,9 @@ export const claimDocument = (
 /** Existence of the named paths, then the parsed claims and corrections files. */
 const readVerificationFiles = (
   session: string,
-  data: VerificationInput["data"],
-  cycle: number
+  data: VerificationInput["data"]
 ) => {
-  const { report, corrections, claims: claimPaths = [] } = data;
+  const { cycle, report, corrections, claims: claimPaths = [] } = data;
 
   if (report !== undefined) {
     checkReference(session, "data.report", report);
@@ -262,12 +261,8 @@ const readVerificationFiles = (
 };
 
 /** The reports of a record: each `report*.txt` file of its cycle folder in run order, then each explicit path not yet listed. */
-const recordReports = (
-  session: string,
-  cycle: number,
-  data: VerificationInput["data"]
-) => {
-  const folder = cycleRel(cycle);
+const recordReports = (session: string, data: VerificationInput["data"]) => {
+  const folder = cycleRel(data.cycle);
 
   return [
     ...new Set([
@@ -316,9 +311,9 @@ const carryAndMerge = (
   fold: Fold,
   data: VerificationInput["data"],
   { documents, correctionsDocument }: ReturnType<typeof readVerificationFiles>,
-  { cycle, named, open }: { cycle: number; named: boolean; open: string[] }
+  named: boolean
 ) => {
-  const carries = named || open.length > 0;
+  const carries = named || data.open.length > 0;
 
   const scope = carries ? verifiedReqScope(session, fold) : {};
 
@@ -330,7 +325,7 @@ const carryAndMerge = (
     carried,
     documents,
     correctionsDocument,
-    cycle
+    data.cycle
   );
 
   if (assembled.reused.length > 0) {
@@ -352,8 +347,7 @@ export const prepareVerification = (
 
   const { documents, correctionsDocument } = readVerificationFiles(
     session,
-    data,
-    cycle
+    data
   );
 
   const named = documents.length > 0 || correctionsDocument !== undefined;
@@ -368,7 +362,7 @@ export const prepareVerification = (
     fold,
     data,
     { documents, correctionsDocument },
-    { cycle, named, open }
+    named
   );
 
   const { table, warnings } = assembled;
@@ -428,8 +422,7 @@ export const prepareVerification = (
     warnings.push(`REQ gaps: ${gaps.join(", ")}`);
   }
 
-  const reports =
-    derived === "no-op" ? [] : recordReports(session, cycle, data);
+  const reports = derived === "no-op" ? [] : recordReports(session, data);
 
   return {
     data: {

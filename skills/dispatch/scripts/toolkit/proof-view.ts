@@ -158,7 +158,7 @@ const recordWarnings = (
     }
   }
 
-  return [...new Set(warnings)];
+  return warnings;
 };
 
 /** Warns of each brief cycle with no verification record: with the integration when its first brief follows the opening, else with the other trees. */
