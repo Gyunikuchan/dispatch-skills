@@ -232,10 +232,14 @@ export const INSPECTION_SUBJECT = prefixed(
 export const inspectionSubject = (criterion: string) =>
   `${INSPECTION_SUBJECT.prefix}${criterion}`;
 
+const CONCERN_ID_SOURCE = `C${POSITIVE}`;
+
+export const isConcernId = whole(CONCERN_ID_SOURCE);
+
 export const CONCERN_SUBJECT = prefixed(
   "concern:",
   "concern:<cycle>:C<n>",
-  `(?<cycle>${POSITIVE}):(?<id>C${POSITIVE})`
+  `(?<cycle>${POSITIVE}):(?<id>${CONCERN_ID_SOURCE})`
 );
 
 export const concernSubject = (concern: { cycle: number; id: string }) =>

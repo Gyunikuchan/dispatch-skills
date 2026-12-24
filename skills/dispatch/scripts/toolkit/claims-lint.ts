@@ -8,7 +8,6 @@ import { parseClaimDocument } from "./claim-table.ts";
 import { sessionRegularFile } from "./contained-path.ts";
 import { ToolError } from "./output.ts";
 import { cycleOfPath, parseCycle, reportRel } from "./verification-layout.ts";
-import { evidenceGaps } from "./verification-record.ts";
 
 const refuse = (message: string): never => {
   throw new ToolError("invalid-input", message);
@@ -84,10 +83,16 @@ export const lintDocument = (
   const cycle = documentCycle(kind, relative, cycleFlag);
   const gaps: string[] = [];
 
-  const { rows } = parseClaimDocument(kind, kind, relative, bytes, cycle, gaps);
-
-  gaps.push(
-    ...evidenceGaps(realSession, relative, bytes).map(({ text }) => text)
+  const { rows } = parseClaimDocument(
+    kind,
+    kind,
+    {
+      file: relative,
+      bytes,
+      cycle,
+      exists: (item) => sessionRegularFile(realSession, item) !== undefined,
+    },
+    gaps
   );
 
   if (gaps.length > 0) {

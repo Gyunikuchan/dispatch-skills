@@ -407,6 +407,27 @@ test("row contract refuses a corrections row of any grade but not proved", async
   });
 });
 
+test("row contract refuses a corrections row whose evidence file is absent", async () => {
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
+    put(
+      f,
+      "verification/1/corrections.json",
+      claims({ ...SAMPLE.notProved, evidence: ["verification/none.png"] })
+    );
+    await refused(
+      f,
+      { corrections: "verification/1/corrections.json" },
+      "invalid-record",
+      "verification/1/corrections.json",
+      "row 0",
+      "id C4",
+      "field evidence",
+      "verification/none.png"
+    );
+  });
+});
+
 test("row contract refuses a bad file, key, target or input rows with the field and value", async () => {
   await withFixture(async (f) => {
     put(f, "verification/1/claims.json", { rows: [], extra: [] });

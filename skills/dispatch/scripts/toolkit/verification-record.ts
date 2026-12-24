@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isNonBlank, isRecord } from "../lib/json.ts";
 import { readManifest } from "../lib/session.ts";
 import { readSpec } from "./artifacts.ts";
 import {
@@ -16,7 +15,7 @@ import type { ClaimDocument, ClaimRow, ClaimTable } from "./claim-table.ts";
 import { repositoryReader, sessionRegularFile } from "./contained-path.ts";
 import { resolveIncrement } from "./domain/design.ts";
 import { requirementRefs } from "./domain/ids.ts";
-import { HTTPS_LINK, isEvidencePath } from "./domain/relative-path.ts";
+import { HTTPS_LINK } from "./domain/relative-path.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { noOwnRowWarnings, noReqListWarning } from "./proof-view.ts";
@@ -167,51 +166,7 @@ const checkReference = (session: string, field: string, relative: string) => {
   }
 };
 
-/** Each row's evidence entries that read as session file paths or HTTPS links; the caller parsed `bytes` already, so they are a JSON object with a `rows` array. */
-const rawEvidence = (bytes: Uint8Array) => {
-  // The same fatal decoder as `parseClaimDocument`, which strips a leading BOM.
-  const parsed: unknown = JSON.parse(
-    new TextDecoder("utf-8", { fatal: true }).decode(bytes)
-  );
-
-  const rows: unknown = isRecord(parsed) ? parsed["rows"] : [];
-
-  return (Array.isArray(rows) ? rows : []).flatMap((row: unknown, index) => {
-    const given = isRecord(row) ? row : {};
-    const { id, evidence } = given;
-
-    return Array.isArray(evidence)
-      ? [
-          {
-            index,
-            id: isNonBlank(id) ? id : "(no id)",
-            evidence: evidence.filter(isEvidencePath),
-          },
-        ]
-      : [];
-  });
-};
-
-/** The gaps of one parsed claims file beyond its grammar: the evidence files that are missing or escape the session, each with its row ID. The raw rows name the evidence, not the parsed ones: a row with another gap is dropped, and its evidence files still need naming. */
-export const evidenceGaps = (
-  session: string,
-  relative: string,
-  bytes: Uint8Array
-) =>
-  rawEvidence(bytes).flatMap(({ index, id, evidence }) =>
-    evidence
-      .filter(
-        (item) =>
-          !HTTPS_LINK.test(item) &&
-          sessionRegularFile(session, item) === undefined
-      )
-      .map((item) => ({
-        id,
-        text: `${relative} row ${index} id ${id} field evidence: ${item} is not an existing file in the session`,
-      }))
-  );
-
-/** The parsed claims or corrections file; an unreadable file refuses, and the row and evidence gaps go to `gaps`. A claims row with a missing evidence file is left out of the result. */
+/** The parsed claims or corrections file; an unreadable file refuses, and the row and evidence gaps go to `gaps`. */
 export const claimDocument = (
   session: string,
   kind: "claims" | "corrections",
@@ -232,26 +187,17 @@ export const claimDocument = (
     );
   }
 
-  const document = parseClaimDocument(
+  return parseClaimDocument(
     kind,
     field,
-    relative,
-    bytes,
-    cycle,
+    {
+      file: relative,
+      bytes,
+      cycle,
+      exists: (item) => sessionRegularFile(session, item) !== undefined,
+    },
     gaps
   );
-
-  const missing =
-    kind === "claims" ? evidenceGaps(session, relative, bytes) : [];
-
-  const dropped = new Set(missing.map(({ id }) => id));
-
-  gaps.push(...missing.map(({ text }) => text));
-
-  return {
-    ...document,
-    rows: document.rows.filter(({ id }) => !dropped.has(id)),
-  };
 };
 
 /** Existence of the named paths, then the parsed claims and corrections files. */
