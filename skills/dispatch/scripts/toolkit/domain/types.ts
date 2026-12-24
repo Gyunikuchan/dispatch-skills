@@ -1,20 +1,17 @@
 import type { INTEGRATION_REVIEW, REVIEW_KINDS } from "./ids.ts";
+import type { Impact, Severity, Trigger } from "./severity.ts";
 
 // SECTION: Findings
-
-export type Severity = "MUST" | "SHOULD" | "CONSIDER";
-
-export type Impact = "critical" | "blocks" | "degrades" | "minor";
-
-export type Trigger = "realistic" | "contrived";
 
 export type ReviewKind = (typeof REVIEW_KINDS)[number];
 
 type FindingScope = "in" | "adjacent";
 
-export type FindingOrigin = "original" | "fix-induced" | "unknown";
+export const FINDING_ORIGINS = ["original", "fix-induced", "unknown"] as const;
 
-/** Spec §7.7; `dupOf` names the first finding a duplicate repeats. */
+export type FindingOrigin = (typeof FINDING_ORIGINS)[number];
+
+/** `dupOf` names the first finding a duplicate repeats. */
 export interface Finding {
   id: string;
   severity: Severity;
@@ -85,7 +82,9 @@ export interface StepBack {
 
 // SECTION: Plan
 
-export type EvidenceClass = "check" | "review" | "inspect";
+export const EVIDENCE_CLASSES = ["check", "review", "inspect"] as const;
+
+export type EvidenceClass = (typeof EVIDENCE_CLASSES)[number];
 
 /** The classes whose criteria never run a tool command: a person or the orchestrator completes them from artifacts. */
 export const skipsToolEvidence = (evidence: EvidenceClass | null) =>
@@ -160,9 +159,11 @@ export type GoverningPin =
   | { kind: "spec"; path: string; hash: string }
   | { kind: "design"; path: string; increment: string };
 
+export const RISK_LEVELS = ["low", "med", "high"] as const;
+
 /** The `Risk:` label; any level but `med` or `high` reads as `low`. */
 export interface Risk {
-  level: "low" | "med" | "high";
+  level: (typeof RISK_LEVELS)[number];
   reason: string | null;
 }
 

@@ -15,7 +15,6 @@ export const agentSubsections = (
 
 // SECTION: Verification and seams
 
-/** A command bullet: one inline-code span and nothing else. */
 const CHECK_ENTRY = /^-\s+`(?<cap1>[^`]+)`\s*$/u;
 
 const BULLET = /^\s*(?:[-*+]|\d+[.)])\s/u;
@@ -24,7 +23,6 @@ const NONE_ENTRY = /^-\s+None:\s*\S.*$/u;
 
 const LIST_FIELD = /^[-*+]\s+(?<cap1>Seams|Test paths):\s*(?<cap2>.*?)\s*$/iu;
 
-/** What `### Checks & Seams` lists. */
 interface Checks {
   checks: string[];
   /** The line of its `- None: <reason>` entry, which no `check` criterion may rest on. */
@@ -34,13 +32,11 @@ interface Checks {
   testPaths: string[];
 }
 
-/** The entries of a comma list; a comma inside a code span belongs to its entry. */
 const listEntries = (value: string) =>
   (value.match(/(?:`[^`]*`|[^,])+/gu) ?? [])
     .map((item) => item.replaceAll("`", "").trim())
     .filter(Boolean);
 
-/** The `Test paths:` entries that are safe relative files or directories. */
 const testPathEntries = (value: string, line: number, out: LintDefect[]) =>
   listEntries(value).flatMap((item) => {
     const { path, reason } = normalizePlanPath(item);

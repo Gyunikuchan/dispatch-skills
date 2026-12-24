@@ -12,7 +12,6 @@ import type {
   TaskSection,
 } from "./types.ts";
 
-/** The tasks in Task Map order: each row completes the section that carries its ID. */
 export const joinTaskMap = (
   sections: readonly TaskSection[],
   rows: readonly AuthoredTaskRow[],
@@ -203,7 +202,6 @@ const lintGeneratedInputs = (
   }
 };
 
-/** Write paths shared by tasks with no transitive Task Map prerequisite path warn unless either task justifies them with Overlap:. */
 const lintUnjustifiedOverlaps = (
   tasks: readonly PlanTask[],
   owned: readonly ReadonlyMap<string, string>[],

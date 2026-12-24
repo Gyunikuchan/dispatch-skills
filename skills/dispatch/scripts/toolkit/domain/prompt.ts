@@ -57,7 +57,6 @@ const head = (value: string) => value.split(/\r\n|\n|\r/u)[0] ?? "";
 
 const ROW_CLIP = 120;
 
-/** Whether the accepted row of `entry` prints its defect whole: a MUST row does, and any other row keeps its first line cut at `ROW_CLIP`. */
 export const showsDefectWhole = (entry: Settled) =>
   entry.severity === "MUST" ||
   (head(entry.defect) === entry.defect && entry.defect.length <= ROW_CLIP);
@@ -119,7 +118,6 @@ export const settledSection = (
   return `\n\n### Settled in earlier rounds\n${visible.map(row).join("\n")}\n`;
 };
 
-/** An accepted finding with the fix its ruling chose. */
 export interface AcceptedFix {
   id: string;
   choice: string;
@@ -217,7 +215,6 @@ export const extractTemplate = (
 
 // SECTION: Frame assembly
 
-/** Leading `<Name>` bullets and `## NAME` sections of a kind block; fences never open a section. */
 const parseKindBlock = (markdown: string) => {
   const blocks = splitSections(structuralLines(markdown), 2);
 
@@ -319,12 +316,6 @@ const FOR_TAG_PATTERN = /^\s*<!--\s*for:\s*(?<cap1>[^>]+?)\s*-->\s*$/u;
 
 const SLOT_MARKER = /<!-- \/?slot:[a-z-]+ -->/gu;
 
-const parseAudienceTag = (line: string) =>
-  defined(FOR_TAG_PATTERN.exec(line)?.[1])
-    .split(",")
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
-
 const audienceAllows = (
   tags: readonly string[] | null,
   consumer: QualityConsumer
@@ -343,15 +334,11 @@ const rotate = <T>(items: readonly T[], by: number) => {
   return [...items.slice(shift), ...items.slice(0, shift)];
 };
 
-const rotateLines = (
-  markdown: string,
-  by: number,
-  isRotated: (line: string) => boolean
-) => {
+const rotateFamilies = (markdown: string, by: number) => {
   const lines = markdown.split("\n");
 
   const positions = lines.flatMap((line, index) =>
-    isRotated(line) ? [index] : []
+    FAMILY_LINE.test(line) ? [index] : []
   );
 
   const rotated = rotate(
@@ -405,17 +392,16 @@ export const qualityCriteria = (
         );
       }
 
-      return rotateLines(
-        out.replaceAll(SLOT_MARKER, "").trim(),
-        rotation,
-        (line) => FAMILY_LINE.test(line)
-      );
+      return rotateFamilies(out.replaceAll(SLOT_MARKER, "").trim(), rotation);
     })
     .join("\n\n");
 };
 
-const validateAudienceTags = (line: string) => {
-  const tags = parseAudienceTag(line);
+const parseAudienceTag = (line: string) => {
+  const tags = defined(FOR_TAG_PATTERN.exec(line)?.[1])
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
 
   for (const tag of tags) {
     if (
@@ -448,7 +434,7 @@ const filterSection = (
 
   for (const line of lines) {
     if (FOR_TAG_PATTERN.test(line)) {
-      const tags = validateAudienceTags(line);
+      const tags = parseAudienceTag(line);
 
       if (pending) {
         throw new Error(`Audience tag without target: ${line.trim()}`);
@@ -532,7 +518,6 @@ export const qualityBar = (
 ) =>
   `## quality\n\n${qualityCriteria(markdown, consumer, rotation, specStageMarkdown)}`;
 
-/** Fills every `<<slot:NAME>>` of the frame with the `## NAME` body of the kind block or a shared block; each slot needs exactly one such section. */
 export const assembleTemplate = (
   frameMarkdown: string,
   kindMarkdown: string,
@@ -598,7 +583,6 @@ export const assembleTemplate = (
 
 // SECTION: Substitution
 
-/** Substitutes declared placeholders; a missing declared value or an undeclared value name throws. */
 export const fillTemplate = (
   template: string,
   variables: readonly string[],

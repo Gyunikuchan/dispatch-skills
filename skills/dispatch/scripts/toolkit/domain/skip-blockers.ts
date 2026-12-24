@@ -11,7 +11,6 @@ const SKIPPABLE: Record<"plan" | "design", SkippableText> = {
 
 const PREAMBLE = "(preamble)";
 
-/** The normalized text of `source` by `##` section in document order, without its skippable text. */
 const requiredSections = (kind: "plan" | "design", source: string) => {
   const { sections: dropped, field } = SKIPPABLE[kind];
   const { lead, sections } = splitSections(structuralLines(source), 2);
@@ -43,7 +42,7 @@ const requiredSections = (kind: "plan" | "design", source: string) => {
   });
 };
 
-/** The `##` sections that differ, by position, between the reviewed round input and the current governed text once the skippable text is removed; empty means a skip proof. A moved section names both places. */
+/** The `##` sections that differ outside the skippable text; empty means a skip proof. */
 export const skipBlockers = (
   kind: "plan" | "design",
   input: string,
@@ -57,7 +56,6 @@ export const skipBlockers = (
   for (let index = 0; index < length; index += 1) {
     const [old, now] = [before[index], after[index]];
 
-    // The heading line opens each section text, so the text alone decides.
     if (old?.text !== now?.text) {
       for (const section of [old, now]) {
         if (section !== undefined) {

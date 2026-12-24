@@ -1,7 +1,6 @@
 import { PLAN_HEADINGS } from "./plan-schema.ts";
 import type { ParsedPlan } from "./types.ts";
 
-/** The focused selection a task writer receives; the full plan stays read-only context. */
 export const selectTaskBrief = (plan: ParsedPlan, id: string) => {
   const task = plan.tasks.find((item) => item.id === id);
 
@@ -18,7 +17,6 @@ export const selectTaskBrief = (plan: ParsedPlan, id: string) => {
 
 type SelectedTaskBrief = NonNullable<ReturnType<typeof selectTaskBrief>>;
 
-/** Shared context plus the authored Task Map header and the rows of task `id`, its direct prerequisites and its direct dependents, in authored order. */
 export const writerPlanContext = (plan: ParsedPlan, id: string) => {
   const own = plan.tasks.find((task) => task.id === id);
 
@@ -36,7 +34,6 @@ export const writerPlanContext = (plan: ParsedPlan, id: string) => {
     .join("\n\n");
 };
 
-/** The task section and its criteria, as authored: each criterion line followed by its indented fields. */
 export const taskParts = ({ task, criteria }: SelectedTaskBrief) => ({
   section: task.source,
   criteria: criteria.map(({ source }) => source).join("\n"),

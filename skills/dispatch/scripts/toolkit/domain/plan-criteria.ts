@@ -1,12 +1,10 @@
 import type { LintDefect } from "./document-lint.ts";
 import { criterionHeading, isRequirementId } from "./ids.ts";
-import { sectionsNamed } from "./markdown-structure.ts";
+import { authoredText, sectionsNamed } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import { lint, PLAN_HEADINGS } from "./plan-schema.ts";
-import { skipsToolEvidence } from "./types.ts";
-import type { EvidenceClass, PlanCriterion } from "./types.ts";
-
-const EVIDENCE: readonly EvidenceClass[] = ["check", "review", "inspect"];
+import { EVIDENCE_CLASSES, skipsToolEvidence } from "./types.ts";
+import type { PlanCriterion } from "./types.ts";
 
 const CRITICAL = /\b(?:correctness|safety|recovery|durability|protocol)\b/iu;
 
@@ -18,7 +16,6 @@ const FIELD =
 /** The trailing `(REQ-<n>[, REQ-<n>...] · <class>)` of a criterion line. */
 const NOTE = /\s*\((?<cap1>[^()]*)\)\s*$/u;
 
-/** Splits a criterion's text into its outcome, requirement IDs and evidence class; the tail may be absent or malformed, which the caller reports. */
 const readNote = (text: string) => {
   const note = NOTE.exec(text);
   const inner = note?.[1] ?? "";
@@ -41,7 +38,6 @@ const readNote = (text: string) => {
   };
 };
 
-/** The ID and note of a `[SC#]` line; null without an ID, which leaves nothing to map or prove. */
 const readHead = (text: string, line: number, out: LintDefect[]) => {
   const heading = criterionHeading(text);
 
@@ -71,7 +67,8 @@ const readHead = (text: string, line: number, out: LintDefect[]) => {
     );
   }
 
-  const evidence = EVIDENCE.find((item) => item === evidenceRaw) ?? null;
+  const evidence =
+    EVIDENCE_CLASSES.find((item) => item === evidenceRaw) ?? null;
 
   if (evidence === null) {
     out.push(
@@ -79,8 +76,8 @@ const readHead = (text: string, line: number, out: LintDefect[]) => {
         "criterion-evidence",
         line,
         evidenceRaw !== null && evidenceRaw !== ""
-          ? `Unknown Evidence class "${evidenceRaw}"; accepted classes are ${EVIDENCE.join(", ")}.`
-          : `Criterion ${id} requires an Evidence class in its trailing (REQ-<n> · <class>): ${EVIDENCE.join(", ")}.`
+          ? `Unknown Evidence class "${evidenceRaw}"; accepted classes are ${EVIDENCE_CLASSES.join(", ")}.`
+          : `Criterion ${id} requires an Evidence class in its trailing (REQ-<n> · <class>): ${EVIDENCE_CLASSES.join(", ")}.`
       )
     );
   }
@@ -101,7 +98,6 @@ const unexpectedLine = ({ text, line }: StructuralLine) =>
     `Unexpected line in Success Criteria: "${text.trim()}"; only [SC#] criterion lines and their Review:, Enforcement infeasibility: and Integration: fields belong here; commands go under ### Checks & Seams.`
   );
 
-/** The fields beneath a criterion line; any other line is a defect, so a retired syntax fails at its first line. */
 const readFields = (lines: readonly StructuralLine[], out: LintDefect[]) =>
   lines.flatMap((entry): Field[] => {
     const { text, line } = entry;
@@ -145,12 +141,10 @@ const parseCriterion = (
       )?.value ?? null,
     integration:
       fields.findLast(({ name }) => name === "integration")?.value ?? null,
-    source: [
+    source: authoredText([
       head,
       ...body.filter((entry) => entry.fenced || entry.text.trim() !== ""),
-    ]
-      .map(({ original }) => original)
-      .join("\n"),
+    ]),
   };
 
   reviewDefects(criterion, reviews, CRITICAL.test(text), out);
@@ -196,7 +190,6 @@ export const parseCriteria = (
     return text === undefined ? [] : [{ index, entry, text }];
   });
 
-  // A field above the first criterion belongs to none.
   out.push(
     ...section
       .slice(0, starts[0]?.index)
@@ -290,7 +283,6 @@ const REVIEW_MESSAGES: readonly (readonly [ReviewLabel, string])[] = [
   ],
 ];
 
-/** A person or the host reads an `inspect` or `review` criterion through its `Review:` lines; a `check` criterion has the plan commands and takes no `Review:`. */
 const reviewDefects = (
   {
     id,

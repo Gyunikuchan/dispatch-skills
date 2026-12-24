@@ -51,11 +51,7 @@ interface UnitRound {
 const normalizeHeading = (s: string) =>
   s.toLowerCase().replaceAll(/[–—]/gu, "-").replaceAll(/\s+/gu, " ").trim();
 
-const markdownSections = (text: string | undefined) => {
-  if (text === undefined) {
-    return [];
-  }
-
+const markdownSections = (text: string) => {
   const lines = text.split(/(?<=\n)/u);
 
   return outline(structuralLines(text), [2, 3]).map((section) => {
@@ -81,7 +77,9 @@ export const findingUnits = (input: {
   rounds: readonly UnitRound[];
   ruling: (id: string, seq: number) => string | undefined;
 }) => {
-  const allSections = input.rounds.map((r) => markdownSections(r.text));
+  const allSections = input.rounds.map(({ text }) =>
+    text === undefined ? undefined : markdownSections(text)
+  );
 
   const classify = (finding: UnitFinding, index: number) => {
     if (input.kind === "code") {
@@ -185,18 +183,20 @@ export const findingUnits = (input: {
     );
 
   const size = (unit: string, index: number) => {
-    const text = input.rounds[index]?.text;
+    if (unit === "artifact") {
+      const text = input.rounds[index]?.text;
 
-    if (text === undefined) {
-      // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the missing-text and sized branches.
-      return undefined;
+      return text === undefined ? undefined : Buffer.byteLength(text);
     }
 
-    return unit === "artifact"
-      ? Buffer.byteLength(text)
-      : (allSections[index]?.find(
-          (h) => h.unit.toLowerCase() === unit.toLowerCase()
-        )?.bytes ?? 0);
+    const sections = allSections[index];
+
+    return (
+      sections &&
+      (sections.find((h) => h.unit.toLowerCase() === unit.toLowerCase())
+        ?.bytes ??
+        0)
+    );
   };
 
   const index = input.round - 1;

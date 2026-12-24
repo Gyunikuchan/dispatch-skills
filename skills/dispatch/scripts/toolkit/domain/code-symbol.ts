@@ -1,10 +1,8 @@
 // SECTION: Declaration starts
-// One table per language family; each pattern names the declared symbol in `name` and may add an `owner` that qualifies it.
 // A pattern misses a declaration rather than invents one: a miss keeps the whole-file key, a false hit splits one unit in two.
 
 const MODIFIERS = String.raw`(?:(?:public|private|protected|internal|fileprivate|static|final|abstract|virtual|override|readonly|async|sealed|partial|open|extern|unsafe|inline|default|synchronized|native)\s+)*`;
 
-/** Words that open a block with `(...) {` but declare nothing. */
 const CONTROL_WORDS = new Set([
   "catch",
   "do",
@@ -140,7 +138,6 @@ const declaredName = (patterns: readonly RegExp[], line: string) => {
   return owner === undefined ? name : `${owner}.${name}`;
 };
 
-/** The index of the nearest code line at or above `at`, or -1. */
 const codeLineAtOrAbove = (lines: readonly string[], at: number) => {
   let index = at;
 
@@ -153,10 +150,7 @@ const codeLineAtOrAbove = (lines: readonly string[], at: number) => {
 
 // SECTION: Enclosing symbol
 
-/**
- * The qualified chain of declarations around a 1-based `line` (`Class.method`, `outer.inner`), or `undefined` for top-level code, an unlisted language, a binary source or an out-of-range line.
- * The walk goes upward from the nearest code line at or above `line` and accepts a declaration only when it sits left of every code line passed so far, so a sibling or an earlier top-level block never captures the line.
- */
+/** The qualified chain of declarations around a 1-based `line` (`Class.method`, `outer.inner`); `undefined` for top-level code, an unlisted language, a binary source or an out-of-range line. */
 export const enclosingSymbol = (
   file: string,
   source: string,

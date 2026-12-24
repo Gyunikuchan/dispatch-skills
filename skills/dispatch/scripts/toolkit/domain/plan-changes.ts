@@ -1,5 +1,6 @@
 import type { LintDefect } from "./document-lint.ts";
 import {
+  authoredText,
   isDetailOpen,
   isDetailWrapper,
   sectionsNamed,
@@ -25,21 +26,17 @@ const MARKER_HEADING = /^####\s+\[(?<cap1>[A-Z][A-Z-]*)\]\s+\S/u;
 
 const EXCLUDED_CHANGE_PATH = /^(?:\.git|\.scratch)(?:\/|$)/u;
 
-/** A `Changes:` or `Purpose:` note bullet of a change entry. */
 const CHANGE_NOTE = /^[-*+]\s+(?:Changes|Purpose):[ \t]*(?<cap1>.*)$/u;
 
-/** The fields that a task header owns. */
 const HEADER_FIELD =
   /^[-*+]\s+(?<cap1>Constraints|Overlap|Tier):\s*(?<cap2>.*?)\s*$/iu;
 
-/** The fields that the Task Map owns. */
 const MAP_FIELD = /^[-*+]\s+(?<cap1>Outcome|Prerequisites|Criteria):/iu;
 
 const LISTED_PATH = /^(?<cap1>`[^`]+`|[^\s,`]+)\s*,\s*/u;
 
 // SECTION: Change entries
 
-/** Paths named by a change heading; only [DELETE] and [MODIFY] may group comma-separated paths, each bare or backticked. */
 const headingPaths = (action: ChangeAction, text: string) => {
   const parts: string[] = [];
   let rest = text.trim();
@@ -91,7 +88,6 @@ const lintMarkers = (entry: StructuralLine, out: LintDefect[]) => {
   }
 };
 
-/** The valid paths of one heading; `owned` holds the task's earlier paths by key, because case-insensitive filesystems make case variants one file. */
 const entryPaths = (
   listed: readonly ReturnType<typeof normalizePlanPath>[],
   owned: Map<string, string>,
@@ -175,7 +171,6 @@ const generatedInputs = (
   });
 };
 
-/** The generator and inputs of a [GENERATED] entry. */
 const generator = (
   block: readonly StructuralLine[],
   line: number,
@@ -205,7 +200,7 @@ const generator = (
   };
 };
 
-/** The primary detail of a change and its labelled invariants, with their code fences: a changed one makes the task's launch stale. */
+/** A changed note makes the task's launch stale. */
 const changeNote = (block: readonly StructuralLine[]) => {
   const labelled = block.findIndex(({ text }) => CHANGE_NOTE.test(text));
 
@@ -365,7 +360,6 @@ const readTier = (
   return declared ?? tier;
 };
 
-/** A task header accepts its own fields folded or not; behaviour bullets, tables and text summaries stay before `<details>`, and the Task Map owns the rest. */
 const parseHeader = (
   id: string,
   entries: readonly StructuralLine[],
@@ -477,7 +471,6 @@ const readBehaviour = (
   return [];
 };
 
-/** Lifts the change entries that a task lists as bullets, with their details, to the top level. */
 const unnested = (entries: readonly StructuralLine[]) => {
   let nested = false;
 
@@ -542,16 +535,12 @@ const parseSection = (
     line: heading.line,
     ...header,
     paths: changes.map(({ path }) => path),
-    source: [heading, ...body]
-      .map(({ original }) => original)
-      .join("\n")
-      .trim(),
+    source: authoredText([heading, ...body]).trim(),
   };
 
   return { section, changes };
 };
 
-/** The task sections of `## Proposed Changes` in authored order, and the changes they list. */
 export const parseChanges = (
   lines: readonly StructuralLine[],
   out: LintDefect[]

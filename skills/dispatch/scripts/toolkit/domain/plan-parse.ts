@@ -34,7 +34,6 @@ type PlanResult =
   | { ok: true; plan: ParsedPlan; warnings: LintDefect[] }
   | { ok: false; defects: LintDefect[]; warnings: LintDefect[] };
 
-/** Parses and lints a plan; any defect-severity diagnostic fails the parse. */
 export const parsePlan = (source: string): PlanResult => {
   const lines = structuralLines(source);
   const out: LintDefect[] = [];
@@ -114,7 +113,9 @@ export const parsePlan = (source: string): PlanResult => {
     checks,
     seams: seams ?? [],
     ...(testPaths.length > 0 && { testPaths }),
-    traceability: trace ? labelledValues(trace.body, TRACE_FIELDS) : null,
+    traceability: trace
+      ? labelledValues(trace.body, Object.values(TRACE_FIELDS))
+      : null,
     sharedContext: sharedPlanContext(lines),
     taskMapHead: taskMap.head,
   };
@@ -128,7 +129,7 @@ const SHARED_CONTEXT_HEADINGS = [
   PLAN_HEADINGS.interfaces,
 ];
 
-/** Authored lines without `<details>` wrapper lines and without repeated blank lines outside fences, so a folded body costs a brief no wrapper bytes. */
+/** Fold wrappers and repeated blank lines would only cost a brief bytes. */
 const unfoldedLines = (entries: readonly StructuralLine[]) => {
   const kept: string[] = [];
   let blank = true;
@@ -150,7 +151,6 @@ const unfoldedLines = (entries: readonly StructuralLine[]) => {
   return kept.join("\n").trimEnd();
 };
 
-/** Shared writer context: the sections that bind every task plus `### Constraints` of `## Agent Details`, as authored without fold wrappers. */
 const sharedPlanContext = (lines: readonly StructuralLine[]) => {
   const constraints = agentSubsections(lines, AGENT_CONSTRAINTS_HEADING)
     .slice(0, 1)

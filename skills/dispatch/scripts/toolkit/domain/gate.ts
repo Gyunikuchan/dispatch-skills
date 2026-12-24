@@ -94,12 +94,10 @@ export const oneOf =
   (raw) =>
     values.find((value) => value === raw);
 
-/** A marker that is present only when true. */
 export const flag: Gate<true> = oneOf([true]);
 
 export const boolean: Gate<boolean> = oneOf([true, false]);
 
-/** The accepted items, at most `max`; no list reads as an empty one. */
 export const listOf =
   <T>(item: Gate<T>, max = Infinity) =>
   (raw: unknown): T[] => {
@@ -116,7 +114,6 @@ export const listOf =
     return clean;
   };
 
-/** `listOf`, refused when no item is left. */
 export const someOf = <T>(item: Gate<T>, max?: number): Gate<T[]> => {
   const list = listOf(item, max);
 
@@ -127,7 +124,6 @@ export const someOf = <T>(item: Gate<T>, max?: number): Gate<T[]> => {
   };
 };
 
-/** The accepted values of the named keys; refused when none is left. */
 export const keyed =
   <K extends string, T>(
     keys: readonly K[],

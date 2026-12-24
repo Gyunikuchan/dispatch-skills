@@ -38,7 +38,6 @@ const originRank = (origin: FindingOrigin | undefined) => {
   return 0;
 };
 
-/** `fix-induced` wins and a known value replaces `unknown`. */
 export const mergeOrigin = (
   a: FindingOrigin | undefined,
   b: FindingOrigin | undefined
@@ -212,7 +211,6 @@ const sectionKey = (locus: string) => {
   return first?.index === 0 ? first.key : locus.trim().toLowerCase();
 };
 
-/** Code loci: same path within ±`window` lines; section loci: same heading; unresolved loci: never. */
 const sameLocation = (a: string, b: string, window: number) => {
   if (isUnresolvedLocus(a) || isUnresolvedLocus(b)) {
     return false;
@@ -235,7 +233,7 @@ const sameLocation = (a: string, b: string, window: number) => {
   return sectionKey(a) === sectionKey(b);
 };
 
-/** Recurrence: location + category with loose text similarity; a category merged into either side's `alternateTags` also matches. */
+/** Recurrence across rounds. */
 export const matchFinding = (a: MatchKey, b: MatchKey) =>
   (a.category === b.category ||
     a.alternateTags?.includes(b.category) === true ||
@@ -243,7 +241,6 @@ export const matchFinding = (a: MatchKey, b: MatchKey) =>
   sameLocation(a.locus, b.locus, MATCH_LINE_WINDOW) &&
   similarity(a.text, b.text) >= MATCH_JACCARD;
 
-/** Within one round: neighbouring categories of one group, a wider line window, the same text bar. */
 const matchCrossReviewer = (a: MatchKey, b: MatchKey) =>
   (a.category === b.category ||
     CATEGORY_GROUPS.some(
@@ -266,10 +263,6 @@ const originOf = (round: number, candidate: FindingOrigin | undefined) => {
   return "unknown";
 };
 
-/**
- * Assigns round ids in report order and dedups across sources: a duplicate keeps its own id with `dupOf`
- * naming the first, and the first cites every source, alternate fix and alternate tag that reported it.
- */
 export const collectFindings = (
   round: number,
   drafts: readonly DraftFinding[]
