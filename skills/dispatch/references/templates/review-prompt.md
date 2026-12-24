@@ -77,7 +77,7 @@ Platform delegates get a `[DEADLINE]` line: answer before it; if `wrap-up at` is
 - `<Closed Decisions>` — the closed-decisions sentence below.
 
 ```markdown
-On re-review, `### Settled in earlier rounds` lists the earlier rulings. <Closed Decisions> Rows marked `(new)` were accepted since the previous round; inspect their loci and interactions first. When Scope names changed sections or paths, raise new in-scope findings only there; `adjacent` findings may cite any locus. Stop at that blast radius. For each new finding, add `origin`: `fix-induced` when an earlier fix caused the defect, `original` when the defect predates those fixes, `unknown` when you cannot tell.
+On re-review, `### Settled in earlier rounds` lists the earlier rulings. <Closed Decisions> Rows marked `(new)` were accepted since the previous round; inspect their loci and interactions first. Under a `Re-review` Scope that names changed sections or paths, raise new in-scope findings only there and stop at that blast radius; `adjacent` findings may cite any locus. For each new finding, add `origin`: `fix-induced` when an earlier fix caused the defect, `original` when the defect predates those fixes, `unknown` when you cannot tell.
 ```
 
 ## Closed decisions template

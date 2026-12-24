@@ -226,13 +226,6 @@ export const admit = async (env: ReviewRoundEnv) => {
     );
   }
 
-  if (admitted.state === "requires-continuation") {
-    throw new ToolError(
-      "round-cap",
-      `Review reached round cap ${admitted.cap}`
-    );
-  }
-
   if (admitted.state === "requires-ceiling-resolution") {
     const id = ceilingId(review, admitted.ceiling);
     await withLedger(session, deps, async (tx) => {
@@ -270,7 +263,7 @@ export const admit = async (env: ReviewRoundEnv) => {
         review
       }:<key>, summary "accept: <slot>[, <slot>]")${
         n > admitted.ceiling
-          ? `; no round fits within ceiling ${admitted.ceiling}`
+          ? `; no coverage round runs past ceiling ${admitted.ceiling}`
           : ' or grant one more coverage round (summary "grant: <reason>")'
       }, with their quote`
     );

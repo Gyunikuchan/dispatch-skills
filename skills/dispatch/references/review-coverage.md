@@ -4,7 +4,7 @@ Rules for a failed review slot or a native voice that changes the checkout; load
 
 ### Failed-slot coverage
 
-A failed plan or design slot at the cap gets no extra round; its reduced coverage goes in the approval [Decision Frame](decision-frame.md), where the user decides. The rest of this section applies to `code-integration` only: the toolkit derives coverage from saved rounds and user records; it writes nothing.
+A failed plan or design slot at the cap requires no extra round; its reduced coverage goes in the approval [Decision Frame](decision-frame.md), where the user decides. The rest of this section applies to `code-integration` only: the toolkit derives coverage from saved rounds and user records; it writes nothing.
 
 - **Open:** a logical slot that fails in any round is open, including when every slot of the round failed and no findings file exists. A later failure reopens a closed slot.
 - **Closed:** the slot, or its reserve or native substitute, completes a round at whole-target scope (`Full review` or `(coverage)`). A changed-path completion does not close it; a later round that omits the slot does not close it.
@@ -21,7 +21,7 @@ The `decision` follows from the open slots:
 
 **Rounds.** At `rerun`, run `review run` again: the toolkit admits a coverage round, free or continued, picks its slots and reviews the whole target, and its findings follow the normal ruling, `MUST` and final-round rules. At decision `user`, or on a `coverage-decision` refusal, no coverage round runs until the user decides. Delivery also refuses `coverage-required` when coverage state cannot be read; the message names the file.
 
-**User decisions.** Present both options through the [review escalation Decision Frame](decision-frame.md#review-escalation): accept reduced coverage, or grant one more coverage round. Past the review ceiling no round fits, so a slot at `rerun` or `user` settles only by `accept:`. Record each as a resolved `coverage:<review>:<key>` escalation by the user with a quote; the ledger refuses any other author. `accept: <slot>[, <slot>]*` covers the named open slots for failures recorded before it, at any time; a later failure reopens the slot. `grant: <reason>` stays usable until a coverage round consumes it.
+**User decisions.** Present both options through the [review escalation Decision Frame](decision-frame.md#review-escalation): accept reduced coverage, or grant one more coverage round. Past the review ceiling no coverage round runs, so a slot at `rerun` or `user` settles only by `accept:`. Record each as a resolved `coverage:<review>:<key>` escalation by the user with a quote; the ledger refuses any other author. `accept: <slot>[, <slot>]*` covers the named open slots for failures recorded before it, at any time; a later failure reopens the slot. `grant: <reason>` stays usable until a coverage round consumes it.
 
 ### Repository changes from native voices
 

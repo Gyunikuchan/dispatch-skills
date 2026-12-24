@@ -4,6 +4,8 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { admission } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import { defined } from "../../helpers/guards.ts";
 import { pendingRun, reviewResult } from "../../helpers/session-results.ts";
 import {
@@ -48,6 +50,8 @@ test("open slot rerun selects whole-target scope and leaves narrowing unchanged 
     );
     assert.ok(defined(t.calls[0], "call").prompt.includes(metadata.scope));
 
+    // Narrowing needs a changed target.
+    await t.change();
     const third = await t.review();
 
     assert.equal(third.exit, 0, JSON.stringify(third.output));
@@ -104,6 +108,7 @@ test("a coverage round follows an all-failed narrowed round at whole-target scop
     const platform = narrowed.replace(/\[\d+\]$/u, "");
 
     t.failing.add(platform);
+    await t.change();
 
     const second = await t.review();
 
@@ -175,11 +180,10 @@ test("a coverage round past the cap counts an all-failed open-only round as used
     assert.equal(t.round(3).coverageUse, "grant");
     assert.equal(t.round(3).coverage, "open");
 
-    const capped = await t.review();
-
     assert.equal(
-      capped.output.reason,
-      "round-cap",
+      admission(t.f.session, foldLedger(t.f.session), "code-integration").budget
+        .state,
+      "optional",
       "the grant is consumed and nothing is left open"
     );
   } finally {

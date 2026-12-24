@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { admission } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import {
   defined,
   dictionaryOf,
@@ -127,6 +128,12 @@ const PLAN_CEILING_OPTIONS =
   "re-author|upgrade-review|extend|relax-split|close|defer";
 
 const CODE_CEILING_OPTIONS = "re-author|upgrade-review|extend|relax-split";
+
+const budgetState = (f: ReviewFixture) =>
+  admission(f.session, foldLedger(f.session), PLAN_REVIEW).budget.state;
+
+const optionalMarkOf = (f: ReviewFixture, round: number) =>
+  narrow(f.read(round, "round.json"), withFields({ optional: text })).optional;
 
 const planAccepted = async (f: ReviewFixture, step: number, change = true) => {
   planDelegate(f, report("§ Work", `Defect ${step}`, "MUST"));
@@ -415,7 +422,7 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
       },
     },
     {
-      name: "duplicate ruling past the ceiling stays round-cap",
+      name: "a duplicate ruling leaves an optional round past the ceiling with no escalation",
       seed: async (f) => {
         await seedAcceptedCeiling(f);
         await f.add("ruling", {
@@ -423,12 +430,16 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
           ruling: "duplicate",
           rationale: "Same original claim",
         });
+        planDelegate(f, CLEAN);
       },
-      exit: 4,
-      reason: "round-cap",
-      check: (f) => {
+      exit: 0,
+      check: (f, result) => {
         assert.equal(openCeilingRows(f).length, 0);
-        assert.equal(fs.existsSync(path.join(f.directory, "round-5")), false);
+        assert.equal(optionalMarkOf(f, 5), "past-ceiling");
+        assert.match(
+          result.output.summary,
+          /round 5 is past the round cap 2 and no MUST finding requires it/u
+        );
       },
     },
     {
@@ -482,16 +493,15 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
       },
     },
     {
-      name: "zero round level refuses a saved round cap",
+      name: "zero round level starts no optional round",
       // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
       seed: async (f) => {
         seedCompletedRound(f, 2, [seededFinding("R2-F001", "SHOULD")]);
       },
       invoke: "low",
       exit: 4,
-      reason: "round-cap",
-      check: (f, result) => {
-        assert.match(result.output.summary, /round cap 2/u);
+      reason: "level-unapproved",
+      check: (f) => {
         assert.ok(!fs.existsSync(path.join(f.directory, "round-3")));
       },
     },
@@ -574,39 +584,43 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
       },
     },
     {
-      name: "deferred ceiling grants no rounds",
+      name: "an accepted MUST in an optional round past a deferred ceiling refuses under a new ceiling id",
       seed: async (f) => {
         await seedAcceptedCeiling(f);
         await deferCeiling(f);
       },
+      run: async (f) => {
+        await planAccepted(f, 5);
+        assert.equal(optionalMarkOf(f, 5), "past-ceiling");
+
+        return await f.call();
+      },
       exit: 4,
-      reason: "round-cap",
-      check: async (f) => {
-        assert.equal(fs.existsSync(path.join(f.directory, "round-5")), false);
-        assert.equal(openCeilingRows(f).length, 0);
-        await f.add("ruling", {
-          subject: `review:${PLAN_REVIEW}:R4-F001`,
-          ruling: "deferred",
-          rationale: "Follow-up",
-        });
-        const second = await f.call();
-        assert.equal(second.exit, 4);
-        assert.equal(second.output.reason, "round-cap");
-        assert.equal(openCeilingRows(f).length, 0);
+      reason: "review-ceiling",
+      check: (f, result) => {
+        assertCeilingRefusal(result, PLAN_REVIEW, 5, PLAN_CEILING_OPTIONS);
       },
     },
     {
-      name: "closed ceiling grants no rounds",
+      name: "optional rounds within the ceiling move nothing",
+      // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
       seed: async (f) => {
-        await seedAcceptedCeiling(f);
-        await openCeiling(f, PLAN_REVIEW, 4);
-        await resolveCeiling(f, PLAN_REVIEW, 4, "close: proceed with fixes");
+        seedCompletedRound(f, 2, []);
+      },
+      run: async (f) => {
+        planDelegate(f, CLEAN);
+        const third = await f.call();
+        assert.equal(third.exit, 0, JSON.stringify(third));
+        await planAccepted(f, 4);
+        assert.equal(optionalMarkOf(f, 3), "in-ceiling");
+        assert.equal(optionalMarkOf(f, 4), "in-ceiling");
+
+        return await f.call();
       },
       exit: 4,
-      reason: "round-cap",
-      check: (f) => {
-        assert.equal(fs.existsSync(path.join(f.directory, "round-5")), false);
-        assert.equal(openCeilingRows(f).length, 0);
+      reason: "review-ceiling",
+      check: (f, result) => {
+        assertCeilingRefusal(result, PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS);
       },
     },
     {
@@ -806,19 +820,6 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
       },
     },
     {
-      name: "granted clean round then launch stays round-cap",
-      seed: async (f) => {
-        await seedAcceptedCeiling(f);
-        await grantCeiling(f);
-        seedCompletedRound(f, 5, [], "[]", foldLedger(f.session).lastSeq);
-      },
-      exit: 4,
-      reason: "round-cap",
-      check: (f) => {
-        assert.equal(f.launches.length, 0);
-      },
-    },
-    {
       name: "incomplete round above the ceiling is reused",
       seed: async (f) => {
         await seedAcceptedCeiling(f);
@@ -834,19 +835,17 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
       },
     },
     {
-      name: "incomplete round past the cap without a MUST stays round-cap",
+      name: "an unfinished round past the cap without a MUST completes",
       // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
       seed: async (f) => {
         seedCompletedRound(f, 2, [seededFinding("R2-F001", "SHOULD")]);
         seedRound(f, 3);
+        planDelegate(f, CLEAN);
       },
-      exit: 4,
-      reason: "round-cap",
+      exit: 0,
       check: (f) => {
-        assert.equal(f.launches.length, 0);
-        assert.equal(
-          fs.existsSync(path.join(f.directory, "round-3/findings.json")),
-          false
+        assert.ok(
+          fs.existsSync(path.join(f.directory, "round-3/findings.json"))
         );
       },
     },
@@ -1097,12 +1096,39 @@ test("saved ceiling and round cap ignore subsequent level cap raises", async () 
         narrow(f.read(2, "round.json"), withFields({ cap: numeric })).cap,
         2
       );
-      const third = await callDefaultLevel(f);
-      assert.equal(third.exit, 4);
-      assert.equal(third.output.reason, "round-cap");
+      assert.equal(budgetState(f), "optional");
     } finally {
       f.cleanup();
     }
+  }
+});
+
+test("an unfinished optional round stays admitted, repeats its warning and completes", async () => {
+  const f = await fixture();
+
+  try {
+    seedCompletedRound(f, 2, []);
+    f.deps.delegate = async () =>
+      await Promise.resolve({
+        outcome: { status: "fail", cls: "auth", detail: "No credentials" },
+        invocations: [],
+      });
+    const failed = await f.call();
+
+    assert.equal(failed.output.reason, "review-failed");
+    assert.equal(budgetState(f), "allowed");
+    planDelegate(f, CLEAN);
+    const resumed = await f.call();
+
+    assert.equal(resumed.exit, 0, JSON.stringify(resumed));
+    assert.equal(optionalMarkOf(f, 3), "in-ceiling");
+    assert.match(
+      resumed.output.summary,
+      /round 3 is past the round cap 2 and no MUST finding requires it/u
+    );
+    assert.equal(budgetState(f), "optional");
+  } finally {
+    f.cleanup();
   }
 });
 
@@ -1196,12 +1222,9 @@ test("review budget matches admission after rulings and ceiling resolutions", as
       ceiling: 6,
       nextRound: 6,
       asOfSeq: foldLedger(f.session).lastSeq,
-      state: "requires-continuation",
+      state: "optional",
     });
     assert.deepEqual(await statusBudget(f), fifthBudget);
-    const callResult9 = await f.call();
-
-    assert.equal(callResult9.output.reason, "round-cap");
 
     await f.add("ruling", {
       subject: `review:${PLAN_REVIEW}:R5-F001`,
@@ -1311,9 +1334,7 @@ test("accepted MUST fixes extend the round cap until a round has none", async ()
 
     await round("accepted");
     await round("deferred");
-    const callResult27 = await f.call();
-
-    assert.equal(callResult27.output.reason, "round-cap");
+    assert.equal(budgetState(f), "optional");
     // Round 2 repeats the accepted round-1 MUST on one unit, so accepting its finding needs a step-back outcome.
     await f.add("ruling", {
       subject: "step-back:plan-work.plan:2",
@@ -1328,9 +1349,7 @@ test("accepted MUST fixes extend the round cap until a round has none", async ()
     });
     severity = "SHOULD";
     assert.match(await round("accepted"), /round 3\/2/u);
-    const callResult28 = await f.call();
-
-    assert.equal(callResult28.output.reason, "round-cap");
+    assert.equal(budgetState(f), "optional");
   } finally {
     f.cleanup();
   }

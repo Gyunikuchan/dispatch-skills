@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { admission } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import {
   both,
   defined,
@@ -425,6 +426,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         rationale: "Resolution",
       });
       planDelegate(f, CLEAN);
+      fs.appendFileSync(f.plan, "\n## Later\nChanged.\n");
       const third = await f.call();
       assert.equal(third.exit, 0, JSON.stringify(third));
 
@@ -597,9 +599,10 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
 
       assert.equal(defined(confirmation).sourceSlot, "agy[0]");
       assert.equal(defined(confirmation).responder.slot, "copilot[0]");
-      const callResult10 = await f.call();
-
-      assert.equal(callResult10.output.reason, "round-cap");
+      assert.equal(
+        admission(f.session, foldLedger(f.session), PLAN_REVIEW).budget.state,
+        "optional"
+      );
     } finally {
       f.cleanup();
     }
@@ -684,9 +687,10 @@ test("rejected MUST remains pending beyond cap and requires source-specific expl
       ).confirmations.length,
       2
     );
-    const callResult3 = await f.call();
-
-    assert.equal(callResult3.output.reason, "round-cap");
+    assert.equal(
+      admission(f.session, foldLedger(f.session), PLAN_REVIEW).budget.state,
+      "optional"
+    );
   } finally {
     f.cleanup();
   }
@@ -1013,9 +1017,10 @@ test("rejected MUST disagreement escalates and explicit resolution re-arms retai
     const callResult12 = await f.call();
 
     assert.equal(callResult12.exit, 0);
-    const callResult13 = await f.call();
-
-    assert.equal(callResult13.output.reason, "round-cap");
+    assert.equal(
+      admission(f.session, foldLedger(f.session), PLAN_REVIEW).budget.state,
+      "optional"
+    );
   } finally {
     f.cleanup();
   }

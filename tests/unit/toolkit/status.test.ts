@@ -507,7 +507,7 @@ test("status budget reflects rulings after completion", async () => {
       ceiling: 4,
       nextRound: 3,
       asOfSeq: 0,
-      state: "requires-continuation",
+      state: "optional",
     });
     await appendRecords(
       f.session,
@@ -576,7 +576,7 @@ test("status budget reports coverage admission for unreadable and open slots", a
       ceiling: 3,
       nextRound: 2,
       asOfSeq: 0,
-      state: "requires-continuation",
+      state: "optional",
       coverage: { state: "unreadable" },
     });
     saveAttempts(directory, [failedAttempt("codex[0]", 0)]);
@@ -1065,7 +1065,34 @@ test("compact status points to the active round as history grows and rejects unr
     });
     putState(roundFile, { ...metadata, round: 20 });
 
+    // A clean round at the cap owes no further review.
+    const firstRound = `${series}/round-1/round.json`;
     const findingsFile = `${prefix}/findings.json`;
+    putState(firstRound, { ...metadata, round: 1, cap: 1 });
+    putState(findingsFile, {
+      review: "code-integration",
+      round: 20,
+      failed: [],
+      findings: [],
+    });
+
+    for (const done of [slot, "agy[0]"]) {
+      putState(`${prefix}/gen-1/slots/${done}.json`, {
+        slot: done,
+        state: "done",
+        text: '{"status":"CLEAN","findings":[]}',
+      });
+    }
+
+    const capped = await resume();
+
+    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+    assert.deepEqual(capped.value, {
+      next: "continue",
+      reason: "checks-pending",
+      action: "check run",
+    });
+    putState(firstRound, { ...metadata, round: 1 });
     putState(findingsFile, {
       review: "code-integration",
       round: 20,

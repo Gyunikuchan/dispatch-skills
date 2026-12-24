@@ -17,13 +17,15 @@ import { valueOrRefuse } from "./stored-file.ts";
 // SECTION: Ceiling
 
 /**
- * cap₁ + 2 + 2 × R, where R counts ceiling ids that a tool opened and a later quoted user grant resolved.
+ * cap₁ + 2 + 2 × R + P, where R counts ceiling ids that a tool opened and a later quoted user grant resolved,
+ * and P counts the optional rounds that started past the ceiling, so each raises the ceiling to its own number.
  * Close and defer grant nothing and apply only to the current ceiling id.
  */
 const ceilingState = (
   records: readonly LedgerRecord<"escalation">[],
   review: string,
-  cap1: number
+  cap1: number,
+  pastCeilingRounds: number
 ) => {
   const prefix = ceilingIdPrefix(review);
 
@@ -57,7 +59,7 @@ const ceilingState = (
     }
   }
 
-  const ceiling = cap1 + 2 + 2 * grants.size;
+  const ceiling = cap1 + 2 + 2 * grants.size + pastCeilingRounds;
 
   return {
     ceiling,
@@ -86,7 +88,7 @@ export interface ReviewBudget {
   asOfSeq: number;
   state:
     | "allowed"
-    | "requires-continuation"
+    | "optional"
     | "requires-ceiling-resolution"
     | "escalation-open"
     | "requires-coverage-decision";
@@ -108,17 +110,15 @@ const coverageAdmission = (input: {
   const { coverage, state, saved } = input;
   const { open, decision, freeUsed, unusedGrant } = coverage;
 
-  if (state !== "allowed" && state !== "requires-continuation") {
+  if (state !== "allowed" && state !== "optional") {
     return { state };
   }
 
   if (input.past) {
-    // NOTE: past the ceiling no round can run, so only the user's accept can settle a slot that delivery refuses.
+    // NOTE: past the ceiling no coverage round runs, so only the user's accept can settle a slot that delivery refuses.
     return {
       state:
-        state === "requires-continuation" &&
-        open.length > 0 &&
-        decision !== "majority"
+        state === "optional" && open.length > 0 && decision !== "majority"
           ? "requires-coverage-decision"
           : state,
     };
@@ -233,7 +233,16 @@ export const admission = (
   };
 
   const cap1 = roundFile(1)?.cap ?? cap;
-  const ceiling = ceilingState(rowsOf(fold, "escalation"), review, cap1);
+
+  const ceiling = ceilingState(
+    rowsOf(fold, "escalation"),
+    review,
+    cap1,
+    rounds.filter(
+      ({ round }) => valueOrRefuse(round)?.optional === "past-ceiling"
+    ).length
+  );
+
   const rulings = rowsOf(fold, "ruling");
   const startSeq = roundFile(n - 1)?.startSeq ?? 0;
   const pending = rejections.some((state) => state.state === "pending");
@@ -262,9 +271,11 @@ export const admission = (
     // Close and defer grant no rounds; a pending MUST rejection keeps its confirmation round.
     if (n > cap1 && !pending && (!fixed || (past && ceiling.deferred))) {
       // A user's rerun decision admits the one round after the round it names, up to the ceiling.
-      return n <= ceiling.ceiling && rerunGranted(session, fold, review, n - 1)
-        ? "allowed"
-        : "requires-continuation";
+      const rerun =
+        n <= ceiling.ceiling && rerunGranted(session, fold, review, n - 1);
+
+      // An optional round that started must still reach its end.
+      return rerun || roundFile(n) ? "allowed" : "optional";
     }
 
     return past && !ceiling.deferred

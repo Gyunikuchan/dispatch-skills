@@ -5,7 +5,9 @@ import { test } from "node:test";
 
 import { GUARDRAIL_HEADER } from "../../../skills/dispatch/scripts/platforms/sensitive-paths.ts";
 import { rejectionState } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { LedgerRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { admission } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import {
   completedReviewRounds,
   reviewedRound,
@@ -121,6 +123,7 @@ test("roster: later rounds roster scoping and labeling reflect finding severity"
 
       assert.equal(callResult.exit, 0);
       const [first] = targetSlots(readRound(f, 1));
+      fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
       const callResult2 = await f.call();
 
       assert.equal(callResult2.exit, 0);
@@ -128,6 +131,44 @@ test("roster: later rounds roster scoping and labeling reflect finding severity"
       assert.match(readRound(f, 2).scope, /^Re-review round 2 \(narrowed\)/u);
       assert.equal(readRound(f, 1).mode, "full");
       assert.equal(readRound(f, 2).mode, "narrowed");
+
+      // Past the cap nothing requires a round, so it reads the whole target with every target.
+      const callResult7 = await f.call();
+
+      assert.equal(callResult7.exit, 0);
+      assert.deepEqual(
+        targetSlots(readRound(f, 3)),
+        targetSlots(readRound(f, 1))
+      );
+      assert.match(readRound(f, 3).scope, /^Full review/u);
+      assert.equal(readRound(f, 3).mode, "full");
+    } finally {
+      f.cleanup();
+    }
+  }
+
+  // An unchanged target within the cap has nothing new to narrow to.
+  {
+    const f = await fixture();
+
+    try {
+      // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+      f.deps.delegate = () =>
+        Promise.resolve({
+          outcome: { status: "ok", text: CLEAN, sessionId: null },
+          invocations: [],
+        });
+      const callResult = await f.call();
+
+      assert.equal(callResult.exit, 0);
+      const callResult2 = await f.call();
+
+      assert.equal(callResult2.exit, 0);
+      assert.deepEqual(
+        targetSlots(readRound(f, 2)),
+        targetSlots(readRound(f, 1))
+      );
+      assert.match(readRound(f, 2).scope, /^Full review/u);
     } finally {
       f.cleanup();
     }
@@ -274,10 +315,10 @@ Changed.
         );
       }
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const third = await f.call();
-
       if (cap === 3) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const third = await f.call();
+
         assert.equal(third.exit, 0);
 
         assert.deepEqual(
@@ -287,8 +328,11 @@ Changed.
 
         assert.match(readRound(f, 3).scope, /^Re-review round 3 \(full\)/u);
       } else {
-        assert.equal(third.exit, 4);
-        assert.equal(third.output.reason, "round-cap");
+        assert.equal(
+          admission(f.session, foldLedger(f.session), "plan-work.plan").budget
+            .state,
+          "optional"
+        );
       }
     } finally {
       f.cleanup();

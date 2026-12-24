@@ -7,6 +7,7 @@ import { mock, test } from "node:test";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import { admission } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import {
   defined,
   flag,
@@ -1194,9 +1195,10 @@ test("a pending MUST rejection keeps its prompt ID across a native retry on a mo
       true
     );
 
-    const capped = await run();
-
-    assert.equal(capped.output.reason, "round-cap");
+    assert.equal(
+      admission(f.session, foldLedger(f.session), review).budget.state,
+      "optional"
+    );
   } finally {
     f.cleanup();
   }
@@ -1410,9 +1412,9 @@ test("non-code re-review omits the changed segment without changed headings", as
       /^Re-review round 2 \((?<g4>full|narrowed)\) — changed: Fix; comparison: sha256:[a-f0-9]{64}\.\.sha256:[a-f0-9]{64}$/u,
     ],
     [
-      "omits the changed segment",
+      "reviews an unchanged target whole, with no changed segment",
       false,
-      /^Re-review round 2 \((?<g5>full|narrowed)\) — comparison: sha256:[a-f0-9]{64}\.\.sha256:[a-f0-9]{64}$/u,
+      /^Full review — comparison: sha256:[a-f0-9]{64}$/u,
     ],
   ] as const) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state

@@ -10,6 +10,8 @@ Design and plan reviews assess intent first: missing requirements, contradicted 
 
 In every review, your host agent adjudicates findings, applies accepted safe fixes, and verifies and reviews the changes again under the [review rounds policy](../review-rules.md#rounds-and-convergence). Disputed or intent-dependent findings can still be escalated to you. An accepted fix batch whose next round is admitted owes no lite review, because that round re-reviews it. Fixes that no later round re-reviews, such as those from the final round, get a lite review instead: an explorer checks them against the accepted findings, and the report marks them verified but not re-reviewed. In `implement`, every fix commit after the last full code round owes this review, plain fixes included, until a lite review note names it.
 
+The round cap ends the routine rounds, but it does not block you. After a review ends, even a clean one, you can ask your host for another round. All configured reviewers then review the whole target again, so it costs as much as a first review, and Dispatch warns that no must-fix finding requires it. Its findings follow the same rules as those of any round. An accepted must-fix finding at the review ceiling still comes to you for a decision.
+
 ### Fewer calls and merged findings
 
 When a review mixes native subagent and platform delegate reviewers, the call that runs the platform delegates also settles every native reply that is already complete and valid, so the round ends there instead of costing a third call. A reply that is missing or invalid keeps the round waiting for one more call. Findings that two reviewers raise at the same place, within 15 lines and in related categories (for example `correctness` and `reliability`), merge into one finding. It keeps every reviewer, proposed fix and tag, and `findings.md` lists the extra tags as `alternate tags`. The finished call also names the next step: rule the findings and append the rulings file, record the step-back, or move on when the round is clean.
@@ -33,7 +35,7 @@ From round 2, Dispatch marks a round when a unit has been flagged hot in two rou
 - `re-author`: re-author the plan or design.
 - `user`: bring a requirement or verb change to you.
 
-Your host decides `patch`, `rewrite` and `re-author` of a plan or design without asking you. The round cap and the review ceiling do not change; the ceiling stays the last resort. See [step-back procedure](../review-rules.md#step-back-procedure).
+Your host decides `patch`, `rewrite` and `re-author` of a plan or design without asking you. A step-back outcome moves neither the round cap nor the review ceiling; the ceiling stays the last resort. See [step-back procedure](../review-rules.md#step-back-procedure).
 
 ### Flow at a glance
 
@@ -50,9 +52,10 @@ flowchart TD
     Apply --> Verify["✅ Verify"]
     Verify --> Settled{"🔄 Settled?"}
     Settled -->|Findings remain| Review
-    Settled -->|Done or cap reached| Report
+    Settled -->|Done or routine cap reached| Report
     Settled -->|Disputed or intent call| User
     Report --> User
+    User -->|Asks for another round| Review
 ```
 
 ## How to use it

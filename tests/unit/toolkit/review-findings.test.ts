@@ -642,7 +642,7 @@ test("review summary refreshes budget from current ledger", () => {
     );
     assert.match(
       fs.readFileSync(plan, "utf-8"),
-      /Budget \(plan-work\.plan\): next round 3 requires-continuation \(cap 2, ceiling 4\)/u
+      /Budget \(plan-work\.plan\): next round 3 optional \(cap 2, ceiling 4\)/u
     );
 
     storeRows(f, [

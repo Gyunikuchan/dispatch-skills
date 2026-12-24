@@ -160,7 +160,6 @@ export const ACTION_CONTRACTS = {
       "host-sandboxed",
       "target-moved",
       "escalation-open",
-      "round-cap",
       "review-ceiling",
       "coverage-decision",
       "coverage-required",

@@ -107,6 +107,24 @@ const decisiveRound = (
 const isRerunRound = ({ env: { ctx, review, cache }, n }: RoundView) =>
   n > 1 && rerunGranted(ctx.session, cache.fold(), review, n - 1);
 
+/** A rerun decision repeats every logical slot of the round that it names, once. */
+const rerunSlots = (view: RoundView) => {
+  const logical =
+    latestSubstantive(view)?.metadata.roster.filter((slot) => !slot.reserve) ??
+    [];
+
+  if (logical.length) {
+    return logical;
+  }
+
+  // An all-failed round has no findings, so only its round.json names the roster to rerun.
+  const failedRound = readRound(
+    reviewRoundDirectory(view.env.directory, view.n - 1)
+  );
+
+  return failedRound?.roster.filter((slot) => !slot.reserve) ?? [];
+};
+
 const openCoverage = ({ env: { ctx, review, cache }, n }: RoundView) => {
   if (review !== INTEGRATION_REVIEW) {
     return { live: [], skipped: [] };
@@ -121,36 +139,58 @@ const openCoverage = ({ env: { ctx, review, cache }, n }: RoundView) => {
   return liveCoverageSlots(ctx.session, coverage, review, n);
 };
 
-const staffing = (view: RoundView, round: Round | null): Staffing => {
-  const { pins, roster, directory } = view.env;
+/** A saved round keeps its mark; a new one gets it when nothing requires it. */
+const optionalMark = (
+  { admitted, n }: RoundView,
+  saved: Round | null
+): Round["optional"] => {
+  if (saved) {
+    return saved.optional;
+  }
+
+  if (admitted.state !== "optional") {
+    return undefined;
+  }
+
+  return n > admitted.ceiling ? "past-ceiling" : "in-ceiling";
+};
+
+// A pending rejection sets its own scope, so it never counts as unchanged here.
+const unchangedTarget = (
+  { env: { directory, cache }, n }: RoundView,
+  captured: Capture
+) => {
+  if (n === 1 || cache.rejections().some(({ state }) => state === "pending")) {
+    return false;
+  }
+
+  const previous = readRound(reviewRoundDirectory(directory, n - 1));
+
+  return previous !== null && sameReviewCapture(previous, captured);
+};
+
+const staffing = (
+  view: RoundView,
+  round: Round | null,
+  captured: Capture
+): Staffing => {
+  const { pins, roster } = view.env;
   const { n } = view;
   const rerun = isRerunRound(view);
-  const mode = n === 1 || rerun ? "full" : "rereview";
+  const optional = optionalMark(view, round) !== undefined;
+  const unchanged = unchangedTarget(view, captured);
+  const mode = n === 1 || rerun || optional || unchanged ? "full" : "rereview";
 
-  if (pins) {
+  // The whole-target full roster of an optional round also covers a rerun and every open slot.
+  if (pins || optional) {
     return { targets: roster.targets, mode };
   }
 
   const previous = latestSubstantive(view);
+  const repeated = rerun ? rerunSlots(view) : [];
 
-  // A rerun decision repeats every logical slot of the round that it names, once.
-  if (rerun) {
-    const logical =
-      previous?.metadata.roster.filter((slot) => !slot.reserve) ?? [];
-
-    if (logical.length) {
-      return { targets: logical, mode };
-    }
-
-    // An all-failed round has no findings, so only its round.json names the roster to rerun.
-    const failedRound = readRound(reviewRoundDirectory(directory, n - 1));
-
-    const failedLogical =
-      failedRound?.roster.filter((slot) => !slot.reserve) ?? [];
-
-    if (failedLogical.length) {
-      return { targets: failedLogical, mode };
-    }
+  if (repeated.length) {
+    return { targets: repeated, mode };
   }
 
   // Open coverage replaces the narrowed slot, and a decisive finding keeps the full roster; both run at whole-target scope. A slot that only fails at launch replaces nothing, nor serves as the narrowed target.
@@ -178,7 +218,7 @@ const staffing = (view: RoundView, round: Round | null): Staffing => {
     };
   }
 
-  return narrowed
+  return narrowed && !unchanged
     ? { targets: [narrowed], mode: "narrowed", skipped }
     : { targets: roster.targets, mode, skipped };
 };
@@ -397,7 +437,8 @@ const planGeneration = async (
   const { ctx, level, roster, overrides, modelPlatform, cache } = view.env;
   const { admitted, n, cap1, previous, contextMapFile } = view;
 
-  const staffed = staffing(view, saved);
+  const staffed = staffing(view, saved, captured);
+  const optional = optionalMark(view, saved);
   const { targets, coverage, skipped = [] } = staffed;
 
   const warnings = skipped.map((slot) => `${slot} skipped (dead-cli-breaker)`);
@@ -505,6 +546,7 @@ const planGeneration = async (
     ...(coverage && { coverage }),
     ...(admitted.coverage?.state === "readable" &&
       admitted.coverage.use && { coverageUse: admitted.coverage.use }),
+    ...(optional && { optional }),
   };
 
   return { round, warnings };

@@ -828,11 +828,7 @@ test("coverage admission admits one past-cap round and refuses a second", () => 
     const second = budgetOf(t);
     assert.deepEqual(
       [second.nextRound, second.state, second.coverage],
-      [
-        3,
-        "requires-continuation",
-        { state: "readable", open: [A], decision: "majority" },
-      ]
+      [3, "optional", { state: "readable", open: [A], decision: "majority" }]
     );
   });
 });
@@ -928,6 +924,11 @@ test("coverage admission consumes one grant per granted round", () => {
     };
 
     assert.deepEqual(use(), [3, "requires-coverage-decision", undefined]);
+    assert.deepEqual(use(user(5, `accept: ${A}, ${B}`)), [
+      3,
+      "optional",
+      undefined,
+    ]);
     assert.deepEqual(use(user(5, "grant: restored")), [3, "allowed", "grant"]);
     t.put({
       n: 3,
@@ -1121,7 +1122,7 @@ test("coverage admission reports unreadable state without throwing", () => {
     const budget = budgetOf(t);
     assert.deepEqual(
       [budget.state, budget.coverage],
-      ["requires-continuation", { state: "unreadable" }]
+      ["optional", { state: "unreadable" }]
     );
     assert.match(renderBudget(budget), /coverage unreadable/u);
     assert.match(
@@ -1145,7 +1146,7 @@ test("coverage admission leaves plan and design budgets unchanged", () => {
         ceiling: 3,
         nextRound: 2,
         asOfSeq: 0,
-        state: "requires-continuation",
+        state: "optional",
       });
     }
   });

@@ -851,15 +851,7 @@ const bindNotes = async (stale: boolean) => {
 
     if (stale) {
       assert.equal(open.rerunPending, undefined);
-      assert.equal(budget.state, "requires-continuation");
-
-      const refused = await t.run();
-
-      assert.equal(
-        refused.output.reason,
-        "round-cap",
-        JSON.stringify(refused.output)
-      );
+      assert.equal(budget.state, "optional");
     } else {
       assert.equal(open.rerunPending, true);
       assert.equal(budget.nextRound, 2);

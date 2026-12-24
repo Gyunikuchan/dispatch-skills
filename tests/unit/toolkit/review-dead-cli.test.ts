@@ -9,6 +9,8 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { admission } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import {
   defined,
   jsonObject,
@@ -467,8 +469,11 @@ test("coverage: past the cap a dead slot admits no free or granted coverage roun
     assert.equal(second.result.exit, 0, JSON.stringify(second.result.output));
     assert.deepEqual(second.platforms, ["agy"]);
 
-    const stopped = await d.run();
-    assert.equal(stopped.result.output.reason, "round-cap");
+    const budget = () =>
+      admission(d.f.session, foldLedger(d.f.session), "code-integration")
+        .budget;
+
+    assert.equal(budget().state, "optional");
 
     await appendRecords(
       d.f.session,
@@ -486,9 +491,10 @@ test("coverage: past the cap a dead slot admits no free or granted coverage roun
       d.f.deps
     );
 
-    const granted = await d.run();
-    assert.equal(granted.result.output.reason, "round-cap");
-    assert.deepEqual(granted.platforms, []);
+    const { state, coverage } = budget();
+
+    assert.equal(state, "optional", "a grant admits no dead slot");
+    assert.equal(coverage?.state === "readable" && coverage.use, undefined);
   } finally {
     d.f.cleanup();
   }

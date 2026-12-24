@@ -375,6 +375,11 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
 
   const notice = roundNotice(
     [
+      ...(round.optional
+        ? [
+            `round ${n} is past the round cap ${round.cap} and no MUST finding requires it`,
+          ]
+        : []),
       ...targetWarnings,
       ...plan.warnings,
       ...(design.warning === undefined ? [] : [design.warning]),

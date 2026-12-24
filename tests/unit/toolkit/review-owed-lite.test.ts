@@ -212,12 +212,13 @@ test("review run --note refuses an unfilled skeleton and writes nothing, then ta
     assert.deepEqual(durableState(f), before);
     assert.equal(await resumeReason(f), "fix-review-lite-pending");
 
-    const noted = await runPlan(f, "medium", [
+    // The zero-round level refuses the round, so only the note can clear the review.
+    const noted = await runPlan(f, "low", [
       "--note",
       noteFile(f, `mode=reviewed; hash=${hashOfPlan(f)}; kind plan`),
     ]);
 
-    assert.equal(noted.exit, 4);
+    assert.equal(noted.output.reason, "level-unapproved");
     assert.equal(await resumeReason(f), "approval-pending");
   } finally {
     f.cleanup();

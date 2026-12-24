@@ -8,6 +8,7 @@ import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import { admission } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import { createReviewCache } from "../../../skills/dispatch/scripts/toolkit/review-round-view.ts";
 import { planOf, withHeader } from "../../helpers/artifacts.ts";
 import {
@@ -102,9 +103,11 @@ test("review rounds capture dedupe clusters scope caps and design prompts", asyn
       defined(defined(prompt.split("- Scope: ")[1]).split("\n")[0]),
       /Review Findings & Resolutions/u
     );
-    const callResult2 = await f.call();
-
-    assert.equal(callResult2.output.reason, "round-cap");
+    assert.equal(
+      admission(f.session, foldLedger(f.session), "plan-work.plan").budget
+        .state,
+      "optional"
+    );
 
     const design = f.artifact(
       "strategy.design.md",

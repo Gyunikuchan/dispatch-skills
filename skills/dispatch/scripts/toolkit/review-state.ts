@@ -192,7 +192,7 @@ const ROUND_MODES = [
 ] as const;
 
 /**
- * What a round reviews. `full` and `coverage` review the whole target: the first round or a rerun with every slot, and a later round that closes failed slots.
+ * What a round reviews. `full` and `coverage` review the whole target: `full` with every slot in the first round, a rerun, an optional round or a round on an unchanged target, and `coverage` in a later round that closes failed slots.
  * `rereview` and `narrowed` review the change since the previous round, with the full roster or one slot. `confirmation` re-asks only the source slots of pending MUST rejections and re-uses the previous target.
  */
 export type RoundMode = (typeof ROUND_MODES)[number];
@@ -213,6 +213,8 @@ export type Round = ReviewSnapshot & {
   /** The slots of a coverage round: the open ones, or the full roster. */
   coverage?: "open" | "full";
   coverageUse?: "free" | "grant";
+  /** Set on a round that no finding required; a `past-ceiling` one raises the ceiling. */
+  optional?: "in-ceiling" | "past-ceiling";
   interRound?: InterRound;
   requests?: readonly RejectionRequest[];
   rulingSnapshot: string;

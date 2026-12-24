@@ -2,14 +2,14 @@
 
 - **Status**: Accepted
 - **Date**: 2026-09-29
-- **Updated**: 2026-12-24
+- **Updated**: 2026-12-25
 - **Audience**: Maintainers
 
 ## Context
 
 Read-only reviewers do not share the orchestrator's chat history, and a diff or commit message alone cannot establish requested outcomes or settled user decisions. A reviewer that treats the artifact's own decisions as settled, or starts from a shared map, makes independent models fail in the same way.
 
-A hard round cap bounds cost but cannot guarantee that a blocking defect is resolved. An unconfirmed orchestrator rejection can repeat the orchestrator's own blind spot. Unbounded MUST rounds mostly chase fix-induced regressions.
+A round cap bounds routine cost but cannot guarantee that a blocking defect is resolved. An unconfirmed orchestrator rejection can repeat the orchestrator's own blind spot. Unbounded MUST rounds mostly chase fix-induced regressions.
 
 The [review rules](../../skills/dispatch/references/review-rules.md) own the procedure. This record keeps the decisions and their reasons.
 
@@ -24,7 +24,10 @@ The [review rules](../../skills/dispatch/references/review-rules.md) own the pro
 
 ### Caps and continuation
 
-- **One policy:** Plan, design and code review share the [rounds and convergence](../../skills/dispatch/references/review-rules.md#rounds-and-convergence) rules: routine rounds stop at the round-1 cap, and accepted MUST fixes and pending MUST rejections continue to a ceiling.
+- **One policy:** Plan, design and code review share the [rounds and convergence](../../skills/dispatch/references/review-rules.md#rounds-and-convergence) rules: routine rounds stop at the round-1 cap, accepted MUST fixes and pending MUST rejections require more up to a ceiling, and any other round past the cap is optional.
+- **Advisory cap:** `review run` runs an optional round with a warning, and the orchestrator starts one only when the user asks, because more assurance is the user's choice to pay for. The cap warns instead of refusing because it protects no user gate and no work, and a refusal also stops the runs where another round is right. An optional round is a fresh full review, since a narrowed one has nothing new to read on an unchanged target.
+- **Ceiling past optional rounds:** Each optional round that starts past the ceiling raises the ceiling by one, so an accepted MUST in it goes to the user at once under a new ceiling id, and the ceiling stays a user gate.
+- **Rejected: a flag on `review run` that records the user's quote,** which adds a flag, a record and admission rules to enforce what a warning and the review rules already state.
 - **`extend:` grant:** A converging review needs rounds, not a stronger reviewer, a new authoring or a changed requirement.
 
 ### Adjudication and severity

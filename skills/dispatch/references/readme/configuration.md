@@ -70,7 +70,7 @@ Each entry in a platform's `targets` list is a separate voice. A model array ins
 
 ## Set review breadth
 
-The optional `phases` setting controls how many independent targets review a change and how many review rounds they can take. The `plan-review` policy is used for both design and plan reviews; `code-review` controls code reviews. Without a policy, standalone reviews use one target and one round.
+The optional `phases` setting controls how many independent targets review a change and how many routine review rounds they take. The `plan-review` policy is used for both design and plan reviews; `code-review` controls code reviews. Without a policy, standalone reviews use one target and one round. `rounds` limits the routine rounds, not the ones that a must-fix finding requires or that [you ask for](review.md#what-happens).
 
 The plan approval gate follows the same policy: a level whose `plan-review` targets entry is `0` skips it; every other level, including `low` without an entry, needs it. A zero never cascades to higher levels, so a sparse `{ "low": 0 }` leaves the rest at the default. Code review skips only a level with zero `rounds` or `targets`. The sample skips it at `low` with `"phases": { "plan-review": { "targets": { "low": 0 } } }`.
 

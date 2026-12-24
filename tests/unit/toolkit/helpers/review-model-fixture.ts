@@ -454,6 +454,11 @@ export const coverageReview = async (rounds: number) => {
     replies,
     calls,
     dir,
+    /** Lands new work, so the next round has a changed target. */
+    change: async () =>
+      await integration.land("T1", {
+        "src/work.ts": `change ${calls.length}\n`,
+      }),
     review: async () => await f.call("code", "integration", "low"),
     round: roundFile,
     findings: (n: number) =>
