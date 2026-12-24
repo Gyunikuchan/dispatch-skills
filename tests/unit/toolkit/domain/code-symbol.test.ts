@@ -154,20 +154,16 @@ test("an unlisted extension, a missing line and an empty source have no symbol",
 });
 
 test("inserting lines above a declaration keeps its symbol", () => {
-  const body = ["class Cache {", "  get() {", "    work();<<", "  }", "}"];
-  const before = symbolAt("src/a.ts", body.join("\n"));
+  const source = [
+    ...Array.from({ length: 40 }, (_, i) => `const x${i} = ${i};`),
+    "class Cache {",
+    "  get() {",
+    "    work();<<",
+    "  }",
+    "}",
+  ].join("\n");
 
-  for (const count of [10, 25, 40]) {
-    const padding = Array.from(
-      { length: count },
-      (_, i) => `const x${i} = ${i};`
-    );
-
-    assert.equal(
-      symbolAt("src/a.ts", [...padding, ...body].join("\n")),
-      before
-    );
-  }
+  assert.equal(symbolAt("src/a.ts", source), "Cache.get");
 });
 
 test("CRLF sources scan like LF sources", () => {

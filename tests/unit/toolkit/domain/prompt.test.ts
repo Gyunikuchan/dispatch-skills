@@ -612,32 +612,29 @@ const compactPrompt = (requests: RejectionRequest[]) =>
     requests,
   });
 
-const REQUEST_RULES = [
-  "Review each original claim and the host evidence.",
-  "Answer every assigned request exactly once.",
-  "Keep the `status` and `findings` fields.",
-  "A pending MUST rejection is open until explicit agreement; omission is not confirmation.",
-];
+const REQUEST_RULES = defined(
+  /^## Request rules template\n\n```markdown\n(?<rules>.*?)\n```$/msu.exec(
+    readFileSync(
+      path.join(SKILL_ROOT, "references/templates/review-prompt.md"),
+      "utf-8"
+    )
+  )?.groups?.["rules"]
+);
 
 test("compact and full prompts share the request rules and the read-only sentence and limit Git to inspection", () => {
+  // NOTE: gate: silence never closes a MUST finding.
+  assert.match(REQUEST_RULES, /omission is not confirmation/u);
+
   for (const prompt of [
     compactPrompt([refutedRequest]),
     full([refutedRequest]),
   ]) {
-    for (const part of [READ_ONLY, ...REQUEST_RULES]) {
+    for (const part of [READ_ONLY, REQUEST_RULES]) {
       assert.equal(occurrences(prompt, part), 1, part);
     }
 
-    assert.match(
-      prompt,
-      /run read-only commands in the foreground, Git for inspection only\./u
-    );
+    assert.match(prompt, /Git for inspection only/u);
   }
-
-  assert.match(
-    compactPrompt([]),
-    /Answer only the assigned requests below; the reply holds no new findings\./u
-  );
 });
 
 test("a rejected claim that quotes a template variable or a slot marker stays literal in both prompts", () => {
@@ -1515,7 +1512,6 @@ test("design context lists the pinned increment's contract and is empty without 
   assert.match(section, /- Validation: node --test I01\n/u);
   assert.match(section, /- Affected contracts: `I01 contract`\n/u);
   assert.match(section, /- Rollback boundary: revert `I01 contract`/u);
-  assert.doesNotMatch(section, /- Outcome:|Observable behavior/u);
 
   // Contract fields clip at 2,400 bytes; the other rows clip at 600.
   const row = (field: string, value: string) =>

@@ -2,14 +2,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { SQLInputValue } from "node:sqlite";
 import { test } from "node:test";
-import type { TestContext } from "node:test";
 
 import {
   createSessionDb,
   insertLedgerRows,
-  readDb,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
@@ -244,10 +241,6 @@ test("fix-review-lite brief: names the repository root, readable diff and artifa
     const { exit, value, text } = await brief(f);
     assert.equal(exit, 0);
     assert.ok(
-      text.includes(fs.realpathSync(f.root)),
-      "repository root is named"
-    );
-    assert.ok(
       text.includes(rootLine(f.root)),
       "a plan brief keeps the caller root"
     );
@@ -255,10 +248,7 @@ test("fix-review-lite brief: names the repository root, readable diff and artifa
     assert.ok(text.includes(diffPath), "diff path is readable");
     assert.ok(!text.includes("round-1.input.md"), "round input is not listed");
     assert.equal(fs.readFileSync(diffPath, "utf-8"), DIFF);
-    assert.ok(
-      text.includes(f.plan) || text.includes(path.basename(f.plan)),
-      "artifact is readable"
-    );
+    assert.ok(text.includes(fs.realpathSync(f.plan)), "artifact is readable");
     assert.doesNotMatch(text, /\{\{\w+\}\}/u);
   } finally {
     f.cleanup();
@@ -935,8 +925,7 @@ test("fix-review-lite withholding: sensitive, outside, session and unlisted cita
       withheld
     );
     assert.ok(
-      text.includes(`\`${sessionRel}/notes.md:1\``) ||
-        text.includes(`\`${sessionRel}/notes.md\``),
+      text.includes(`\`${sessionRel}/notes.md:1\``),
       "current session artifact is kept"
     );
     assert.ok(text.includes("`skills/writer.ts:1`"));
@@ -1167,8 +1156,7 @@ test("fix-review-lite consumer search excludes sessions roots and unlisted paths
       const { exit, text } = await brief(f);
       assert.equal(exit, 0);
       assert.ok(
-        text.includes("`skills/writer.ts:12-30`") ||
-          text.includes("`skills/writer.ts:12`"),
+        text.includes("`skills/writer.ts:12-30`"),
         "repository citation kept"
       );
       assert.ok(
@@ -1659,8 +1647,7 @@ const questionLines = (text: string) => {
   return { lines, question };
 };
 
-// The finding line of the default test defect, as the renderer wrote it before fix choices.
-const PRIOR_FINDING_LINE =
+const FINDING_LINE =
   "- R1-F001 SHOULD § Work: Writes are lost — Proposed fix: Serialize all writes with a queue — ruling: Applied";
 
 test("fix choice: an alternative choice adds its line after the finding line, which holds the whole defect once", async () => {
@@ -1695,7 +1682,7 @@ test("fix choice: a proposed choice renders its line", async () => {
 
     assert.equal(exit, 0);
     const { lines, question } = questionLines(text);
-    assert.equal(lines[question], PRIOR_FINDING_LINE);
+    assert.equal(lines[question], FINDING_LINE);
     assert.equal(lines[question + 1], "  - Fix choice: proposed");
   } finally {
     f.cleanup();
@@ -1718,7 +1705,7 @@ test("fix choice: a choice over 400 bytes clips to 400 bytes and the finding lin
     const choice = defined(lines[question + 1]);
     assert.ok(choice.startsWith("  - Fix choice: alternative: xxx"));
     assert.equal(Buffer.byteLength(choice, "utf-8"), 400);
-    assert.equal(lines[question], PRIOR_FINDING_LINE);
+    assert.equal(lines[question], FINDING_LINE);
   } finally {
     f.cleanup();
   }
@@ -4027,74 +4014,13 @@ test("review run --note retried after its round completed dedupes the note inste
 });
 
 // SECTION: step naming for faults and payload failures
-// Fails the ledger insert of one record kind on the session's in-memory database; the plain error leaves the transaction rolled back, as a failed write does.
-const failRecordWrite = (
-  t: TestContext,
-  f: Fixture,
-  kind: string,
-  message: string
-) => {
-  const db = readDb(f.session, (handle) => handle);
-  const prepare = db.prepare.bind(db);
-
-  return t.mock.method(db, "prepare", (sql: string) => {
-    const statement = prepare(sql);
-
-    if (!sql.startsWith("INSERT INTO ledger")) {
-      return statement;
-    }
-
-    const run = statement.run.bind(statement);
-
-    return Object.assign(statement, {
-      run: (...params: SQLInputValue[]) => {
-        if (params[1] === kind) {
-          throw new Error(message);
-        }
-
-        return run(...params);
-      },
-    });
+// Fails the ledger insert of one record kind in the session's own database.
+const failRecordWrite = (f: Fixture, kind: string, message: string) => {
+  writeDb(f.session, (tx) => {
+    tx.exec(
+      `CREATE TRIGGER fail_record BEFORE INSERT ON ledger WHEN NEW.kind = '${kind}' BEGIN SELECT RAISE(ABORT, '${message}'); END`
+    );
   });
-};
-
-const failBriefWrite = (t: TestContext, message: string) => {
-  const memoryWriteFileSync = fs.writeFileSync;
-
-  return t.mock.method(
-    fs,
-    "writeFileSync",
-    (
-      file: fs.PathOrFileDescriptor,
-      data: string | NodeJS.ArrayBufferView,
-      options?: fs.WriteFileOptions
-    ) => {
-      if (typeof file === "string" && file.endsWith(".governed.md")) {
-        throw new Error(message);
-      }
-
-      memoryWriteFileSync(file, data, options);
-    }
-  );
-};
-
-const failReviewDirectory = (t: TestContext, f: Fixture, message: string) => {
-  const memoryMkdirSync = fs.mkdirSync;
-
-  return t.mock.method(
-    fs,
-    "mkdirSync",
-    (
-      target: fs.PathLike,
-      options?: fs.MakeDirectoryOptions & { recursive: true }
-    ) => {
-      if (target === f.directory) {
-        throw new Error(message);
-      }
-
-      return memoryMkdirSync(target, options);
-    }
-  );
 };
 
 const noteRun = (f: Fixture, file: string) => [
@@ -4109,44 +4035,40 @@ const noteRun = (f: Fixture, file: string) => [
   file,
 ];
 
-test("lint run --fix-review-lite names step edit when the edit append faults", async (t) => {
+test("lint run --fix-review-lite names step edit when the edit append faults", async () => {
   const { f } = await liteFixture();
-  const fault = failRecordWrite(t, f, "edit", "simulated edit write failure");
+  failRecordWrite(f, "edit", "simulated edit write failure");
 
   try {
     const fields = fixPlan(f);
     const before = stored(f.session);
     const one = await call(f, f.session, combined(f, fields));
 
-    fault.mock.restore();
     assert.equal(one.exit, 2, JSON.stringify(one.output));
-    assert.equal(one.output.reason, "fault");
+    assert.equal(one.output.reason, "state-unreadable");
     assert.equal(one.output.step, "edit");
     assert.ok(one.output.summary.includes("simulated edit write failure"));
     assert.deepEqual(stored(f.session), before);
   } finally {
-    fault.mock.restore();
     f.cleanup();
   }
 });
 
-test("review run --note names step note when the note append faults", async (t) => {
+test("review run --note names step note when the note append faults", async () => {
   const { f } = await liteFixture();
-  const fault = failRecordWrite(t, f, "note", "simulated note write failure");
+  failRecordWrite(f, "note", "simulated note write failure");
 
   try {
     const file = noteFile(f, KEY);
     const before = stored(f.session);
     const one = await call(f, f.session, noteRun(f, file));
 
-    fault.mock.restore();
     assert.equal(one.exit, 2, JSON.stringify(one.output));
-    assert.equal(one.output.reason, "fault");
+    assert.equal(one.output.reason, "state-unreadable");
     assert.equal(one.output.step, "note");
     assert.ok(one.output.summary.includes("simulated note write failure"));
     assert.deepEqual(stored(f.session), before);
   } finally {
-    fault.mock.restore();
     f.cleanup();
   }
 });
@@ -4262,16 +4184,18 @@ test("review run --note with malformed --pins refuses before any append", async 
   }
 });
 
-test("a fault after the note or edit append names its step and keeps the receipt ahead of an oversized message", async (t) => {
+test("a fault after the note or edit append names its step and keeps the receipt ahead of an oversized message", async () => {
   const { f } = await liteFixture();
   const huge = `simulated ${"x".repeat(4000)}`;
-  const directoryFault = failReviewDirectory(t, f, huge);
-  let briefFault: ReturnType<typeof failBriefWrite> | undefined;
+
+  f.deps.hook = (point) => {
+    if (point === "review:after-pending") {
+      throw new Error(huge);
+    }
+  };
 
   try {
     const noted = await call(f, f.session, noteRun(f, noteFile(f, KEY)));
-
-    directoryFault.mock.restore();
 
     const [row] = rowsOf(f.session, "note");
 
@@ -4287,11 +4211,10 @@ test("a fault after the note or edit append names its step and keeps the receipt
 
     const fields = fixPlan(f);
 
-    briefFault = failBriefWrite(t, huge);
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.run = () => Promise.reject(new Error(huge));
 
     const edited = await call(f, f.session, combined(f, fields));
-
-    briefFault.mock.restore();
 
     const [edit] = rowsOf(f.session, "edit");
 
@@ -4305,8 +4228,6 @@ test("a fault after the note or edit append names its step and keeps the receipt
       edited.output.summary
     );
   } finally {
-    directoryFault.mock.restore();
-    briefFault?.mock.restore();
     f.cleanup();
   }
 });

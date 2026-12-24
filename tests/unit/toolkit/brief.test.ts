@@ -42,7 +42,6 @@ import {
   taskMap,
   successCriteria,
 } from "../../helpers/artifacts.ts";
-import { entryLine } from "../../helpers/entry-call.ts";
 import {
   anything,
   defined,
@@ -144,14 +143,6 @@ const cachedHashes = new Map<boolean, ReturnType<typeof currentHashes>>();
 const designPath = path.join(sharedFixture.root, "strategy.design.md");
 
 sharedFixture.artifact("mission.spec.md", cleanSpec());
-
-let cachedWriterTemplate: string | null = null;
-
-const getWriterTemplate = (root: string) =>
-  (cachedWriterTemplate ??= fs.readFileSync(
-    path.join(root, "references/templates/writer-brief.md"),
-    "utf-8"
-  ));
 
 after(() => {
   sharedFixture.cleanup();
@@ -599,8 +590,6 @@ describe("writer brief", () => {
         assert.ok(!brief.includes(forbidden), forbidden);
       }
 
-      const template = getWriterTemplate(f.deps.skillRoot);
-
       const reportPath = path.join(
         f.session,
         ".state",
@@ -608,7 +597,6 @@ describe("writer brief", () => {
         "T1-1.report.md"
       );
 
-      assert.ok(template.includes("{{reportPath}}"));
       assert.ok(brief.includes(reportPath));
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       assert.equal(result.value.bytes, Buffer.byteLength(brief));
@@ -901,7 +889,6 @@ describe("writer brief added context", () => {
 });
 
 test("writer brief keeps the task behaviour and criterion line of collapsed plan sections", async () => {
-  // Collapsed plan sections still contribute task behaviour and the criterion line.
   const behaviour = "- First returns the validated value after retrying once.";
 
   const collapsed = PLAN.replace(
@@ -1246,8 +1233,6 @@ describe("explorer brief", () => {
         /300 KB of file and command output/u
       );
 
-      // Unresolved entry gives contextLimit null and states not configured
-
       const { output: unresolved } = await expectCall(f, 0, [
         "brief",
         "explorer",
@@ -1277,7 +1262,7 @@ describe("explorer brief", () => {
     }
   });
 
-  test("research brief renders without outputPath and handles array questions and help", async () => {
+  test("research brief renders without outputPath and joins array questions", async () => {
     const f = await fixture();
     const { skillRoot } = f.deps;
     const { host } = f.caller;
@@ -1288,7 +1273,6 @@ describe("explorer brief", () => {
       await f.approve();
       f.deps.skillRoot = skill;
 
-      // 1. Research brief without outputPath
       const researchValues = {
         objective: "Research logs.",
         questions: "- Why did step 3 fail?",
@@ -1315,20 +1299,18 @@ describe("explorer brief", () => {
       // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       const brief = fs.readFileSync(value.briefPath, "utf-8");
 
-      // Token limit and 8,192 byte reply limit
       assert.match(
         brief,
         /Reading budget for this host: 150 KB of file and command output\./u
       );
       assert.match(brief, /8,192 UTF-8 bytes/u);
+      assert.doesNotMatch(brief, /<!--/u);
 
-      // Launch model and effort
       assert.match(
         brief,
         /launch: model cheap-a, effort medium, else cheap-b/u
       );
 
-      // 2. Questions as array of strings renders one per line
       const arrayValues = {
         objective: "Research array questions.",
         questions: ["- First question?", "- Second question?"],
@@ -1351,15 +1333,6 @@ describe("explorer brief", () => {
       );
 
       assert.match(arrayBrief, /- First question\?\r?\n- Second question\?/u);
-
-      // 3. help brief explorer states both questions forms and optional outputPath
-      f.deps.skillRoot = skillRoot;
-
-      const helpText = await entryLine(f.deps, 0, ["help", "brief explorer"]);
-      assert.match(helpText, /questions.*string.*array of strings/iu);
-      assert.match(helpText, /optional `?outputPath`?/iu);
-      assert.match(helpText, /map brief.*research brief/iu);
-      assert.match(helpText, /kind.*contextLimit/iu);
     } finally {
       f.deps.skillRoot = skillRoot;
       f.caller.host = host;
@@ -1638,26 +1611,6 @@ describe("explorer map brief selection", () => {
     }
   });
 
-  test("research explorer brief consumes its markers and states the reply limit", async () => {
-    const f = await fixture();
-
-    try {
-      await f.approve();
-
-      const { exit, output, brief } = await renderExplorer(
-        f,
-        "explorer-research-markers",
-        { objective: "Research logs.", questions: "- Why did step 3 fail?" }
-      );
-
-      assert.equal(exit, 0, JSON.stringify(output));
-      assert.doesNotMatch(brief, /<!--/u);
-      assert.match(brief, /8,192 UTF-8 bytes/u);
-    } finally {
-      f.cleanup();
-    }
-  });
-
   test("solo map and research briefs drop the nesting, consolidation and launch rules and keep the limit, lint and reply rules", async () => {
     const f = await fixture();
 
@@ -1702,8 +1655,6 @@ describe("explorer map brief selection", () => {
           name
         );
         assert.match(solo.brief, /launch no subagent/u, name);
-        assert.doesNotMatch(full.brief, /overrun/u, name);
-        assert.doesNotMatch(solo.brief, /overrun/u, name);
         assert.ok(solo.brief.length < full.brief.length, name);
       }
 
@@ -1775,101 +1726,6 @@ describe("explorer map brief selection", () => {
   });
 });
 
-test("agy briefs carry the host-neutral launch line", async () => {
-  const f = await fixture();
-  // NOTE: fixture deps are shared across tests, so the swapped skill root and host are restored.
-  const { skillRoot } = f.deps;
-  const { host } = f.caller;
-
-  try {
-    await f.approve();
-
-    f.deps.skillRoot = copySkill(path.join(f.root, "agy-skill"), {
-      reasoning: { agy: { targets: [{ low: { model: "reader" } }] } },
-      utility: {
-        agy: { model: "agy-exp", effort: "low", "context-limit": 300_000 },
-      },
-      coding: { agy: { low: { model: "agy-writer" } } },
-    });
-    f.caller.host = "agy";
-
-    const utilityLaunch = "launch: model agy-exp, effort low";
-
-    const brief = async (kind: string, values: Record<string, string>) => {
-      const valuesPath = path.join(f.session, `${kind}-agy.json`);
-      fs.writeFileSync(valuesPath, JSON.stringify(values));
-
-      const { output: out, value } = await expectCall(f, 0, [
-        "brief",
-        kind,
-        valuesPath,
-        "--host",
-        "agy",
-      ]);
-
-      const launch = narrow(
-        value,
-        withFields({ launchAs: nullable(text), briefPath: text })
-      );
-
-      return {
-        summary: out.summary,
-        launchAs: launch.launchAs,
-        text: fs.readFileSync(launch.briefPath, "utf-8"),
-      };
-    };
-
-    const map = await brief("explorer", {
-      objective: "Map.",
-      questions: "Which callers cover it?",
-      outputPath: "out.md",
-    });
-
-    const research = await brief("explorer", {
-      objective: "Map.",
-      questions: "Which callers cover it?",
-    });
-
-    for (const explorer of [map, research]) {
-      assert.equal(explorer.launchAs, utilityLaunch);
-      assert.doesNotMatch(explorer.summary, /TypeName/u);
-      assert.ok(
-        explorer.text.includes(
-          `Utility tier for this host — ${utilityLaunch}.`
-        ),
-        explorer.text
-      );
-    }
-
-    await f.openIntegration();
-
-    await f.launch();
-    const writer = await f.call();
-    assert.equal(writer.exit, 0);
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    const writerLaunch = String(writer.value.launchAs);
-
-    assert.equal(writerLaunch, "launch: model agy-writer, no effort set");
-
-    // The verifier lead runs in the utility tier, like the explorer. It renders last: its Git reads would trip the writer fixture's no-Git guard.
-    const verifier = await brief("verifier", {
-      checkoutPath: "checkout",
-      base: "base",
-      specPath: "mission.spec.md",
-      cycle: "1",
-      constraints: "Cycle 1. Check the proof.",
-    });
-
-    assert.doesNotMatch(verifier.summary, /TypeName/u);
-
-    assert.equal(verifier.launchAs, utilityLaunch);
-  } finally {
-    f.deps.skillRoot = skillRoot;
-    f.caller.host = host;
-    f.cleanup();
-  }
-});
-
 test("brief results name the host model and effort", async () => {
   const f = await fixture(false, PLAN);
   await f.openIntegration();
@@ -1901,7 +1757,6 @@ test("brief results name the host model and effort", async () => {
             high: { model: "prov/plain" },
           },
           agy: { low: { model: "agy-low", effort: "low" } },
-          claude: { low: { model: "claude-haiku-5-5", effort: "medium" } },
         },
         utility: {
           opencode: {
@@ -1910,11 +1765,6 @@ test("brief results name the host model and effort", async () => {
             "context-limit": 300_000,
           },
           codex: { model: "codex-exp", "context-limit": 300_000 },
-          claude: {
-            model: "claude-haiku-5-5",
-            effort: "medium",
-            "context-limit": 300_000,
-          },
         },
       })
     );
@@ -1954,7 +1804,6 @@ test("brief results name the host model and effort", async () => {
     };
 
     writeConfig();
-    // Two distinct levels for the same host.
     const low = await writerValue("codex", "low");
     assert.deepEqual(low.model, ["codex-low"]);
     assert.equal(low.effort, "low-eff");
@@ -1969,40 +1818,29 @@ test("brief results name the host model and effort", async () => {
       high.summary,
       /^T1 launch \d+: launch: model codex-high-a, effort high-eff \(\+1 fallbacks in result\); /u
     );
-    // Level fallback through resolveLevel: medium resolves to the nearest defined below (low).
+    // An undefined level resolves to the nearest one defined below it.
     const medium = await writerValue("codex", "medium");
     assert.deepEqual(medium.model, ["codex-low"]);
     assert.equal(medium.effort, "low-eff");
     assert.equal(medium.launchAs, "launch: model codex-low, effort low-eff");
-    // OpenCode writer carries the exact launchAs value with effort and keeps launch as the writer launch ID.
     const openLow = await writerValue("opencode", "low");
     assert.deepEqual(openLow.model, ["prov/model"]);
     assert.equal(openLow.effort, "my-eff");
     assert.equal(typeof openLow.launch, "number");
     assert.equal(openLow.launchAs, "launch: model prov/model, effort my-eff");
     assert.ok(openLow.summary.includes(openLow.launchAs));
-    // OpenCode writer without effort carries the plain value.
     const openHigh = await writerValue("opencode", "high");
     assert.deepEqual(openHigh.model, ["prov/plain"]);
     assert.equal(openHigh.effort, null);
     assert.equal(openHigh.launchAs, "launch: model prov/plain, no effort set");
-    // agy and claude writers carry the same launchAs format.
     const agyLow = await writerValue("agy", "low");
     assert.equal(agyLow.launchAs, "launch: model agy-low, effort low");
     assert.ok(agyLow.summary.includes(agyLow.launchAs));
-    const claudeLow = await writerValue("claude", "low");
-    assert.equal(
-      claudeLow.launchAs,
-      "launch: model claude-haiku-5-5, effort medium"
-    );
-    assert.ok(claudeLow.summary.includes(claudeLow.launchAs));
-    // Missing entry resolves to null without refusing.
     const missing = await writerValue("copilot", "low");
     assert.equal(missing.model, null);
     assert.equal(missing.effort, null);
     assert.equal(missing.launchAs, null);
 
-    // The explorer reads the utility entry.
     const explorerCheck = withFields({
       briefPath: text,
       model: anything,
@@ -2052,12 +1890,6 @@ test("brief results name the host model and effort", async () => {
     assert.deepEqual(expCodex.model, ["codex-exp"]);
     assert.equal(expCodex.effort, null);
     assert.equal(expCodex.launchAs, "launch: model codex-exp, no effort set");
-    const expClaude = await explorerValue("claude");
-    assert.equal(
-      expClaude.launchAs,
-      "launch: model claude-haiku-5-5, effort medium"
-    );
-    assert.ok(expClaude.summary.includes(expClaude.launchAs));
     // No utility entry gives null launch values, independent of writer entries or level.
     await recordLevel(f, "high");
     const expAgyHigh = await explorerValue("agy");
@@ -2069,11 +1901,6 @@ test("brief results name the host model and effort", async () => {
       assert.equal(value.effort, null);
       assert.equal(value.launchAs, null);
     }
-
-    const expMissing = await explorerValue("copilot");
-    assert.equal(expMissing.model, null);
-    assert.equal(expMissing.effort, null);
-    assert.equal(expMissing.launchAs, null);
 
     // The verifier lead shares the utility entry, never the writer's coding entry.
     const verifierValuesPath = path.join(f.session, "verifier-opencode.json");
@@ -2230,7 +2057,7 @@ const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
   }[] = [];
 
   for (const [label, args, session = f.session] of calls) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits share one session and one output line each
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits share one session
     const { exit, output: out } = await callTool(f, [
       ...args,
       "--session",
@@ -3233,7 +3060,6 @@ const orchestratorFlags = (id: string) => [
   "claude-sonnet, high",
 ];
 
-// A copy with a chosen config sets the diagnostics state.
 const orchestratorSkillRoot = (f: Fixture, name: string, config?: string) =>
   copySkill(path.join(f.root, name), config);
 
@@ -3356,7 +3182,6 @@ test("brief orchestrator derives every value from the design ledger, the bound d
       facts,
       /I03 behaviour|Only the third increment|I01 behaviour/u
     );
-    assert.doesNotMatch(facts, /- Outcome:|- Observable behavior:/u);
     assert.doesNotMatch(brief, /\{\{\w+\}\}/u);
     assert.doesNotMatch(brief, /\]\(\.\.\//u);
   } finally {

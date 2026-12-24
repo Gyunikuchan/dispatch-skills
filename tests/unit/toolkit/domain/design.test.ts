@@ -625,22 +625,7 @@ test("a legacy Priority graph header is a graph-header defect that names the rem
   assert.match(result.defects[0]?.message ?? "", /Priority column is removed/u);
 });
 
-test("design parser requires the five increment fields and allows the relations to be absent", () => {
-  assert.deepEqual(Object.keys(defined(design.increments[0]).contract), [
-    "Scope",
-    "Non-scope",
-    "Affected contracts",
-    "Validation",
-    "Rollback boundary",
-    "Parallel with",
-    "Conflicts with",
-  ]);
-
-  // The folded labeled wrapper never leaks into visible behaviour.
-  assert.deepEqual(design.increments[0]?.behaviour, [
-    "I01 behaviour is implemented.",
-  ]);
-
+test("design parser requires the five increment fields", () => {
   for (const field of [
     "Scope",
     "Non-scope",

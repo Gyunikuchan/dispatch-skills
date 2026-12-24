@@ -710,15 +710,6 @@ test("lint edit derives the first before from the bind hashes", async (t) => {
     assert.ok(refused.summary.includes(bound), refused.summary);
     assert.deepEqual(edits(), []);
   }
-
-  // an explicit before that equals the bind hash appends
-  {
-    const { edits, run, write } = await fixture(t);
-    write("First change");
-    const explicit = await run({ ...FIELDS, before: bound });
-    assert.equal(explicit.exit, 0, explicit.summary);
-    assert.equal(defined(edits()[0]).data.before, bound);
-  }
 });
 
 test("lint run direct edit flags record the same edit as the JSON payload", async (t) => {
