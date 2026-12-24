@@ -561,7 +561,6 @@ test("corrected finding severity governs roster, continuation, snapshot and conf
     }
   }
 
-  // corrected severity governs continuation and roster past the round cap
   // oxlint-disable-next-line eslint/no-lone-blocks -- scoped block keeps fixture bindings isolated
   {
     // MUST downgraded to SHOULD still earns continuation past cap

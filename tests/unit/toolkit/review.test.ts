@@ -1328,7 +1328,6 @@ test("moved incomplete round is refused without replacing pending state", async 
 });
 
 test("non-code rerun scope names changed headings only with a prior snapshot", async () => {
-  // Prior snapshot present: the rerun scope names the changed headings.
   {
     const f = await fixture();
 
@@ -1397,7 +1396,6 @@ test("non-code rerun scope names changed headings only with a prior snapshot", a
     }
   }
 
-  // Prior snapshot removed: the rerun scope omits the changed segment.
   {
     const f = await fixture();
 
@@ -1512,7 +1510,6 @@ test("non-code re-review omits the changed segment without changed headings", as
 });
 
 test("review run refuses with host-sandboxed under sandboxed claude host", async () => {
-  // Sandboxed host refuses before creating review state and proceeds when unsandboxed.
   {
     const f = await fixture();
 

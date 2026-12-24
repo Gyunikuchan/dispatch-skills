@@ -33,7 +33,6 @@ test("lintCitations validates governed line references", () => {
     "docs/Project - Guide.md": "p\nq\n",
   };
 
-  // Valid governed refs, bare to-be-built paths, ignored tokens, and skipped fences/comments/sections
   const validPlan = [
     "# Plan",
     "",
@@ -106,7 +105,6 @@ test("lintCitations validates governed line references", () => {
     [{ line: 14, code: "broken-citation" }]
   );
 
-  // EOF lineCount boundaries
   const boundaryPlan = [
     "Empty file fail: `src/empty.ts:1`.",
     "Single-nl fail: `src/single-nl.ts:2`.",
@@ -128,7 +126,6 @@ test("lintCitations validates governed line references", () => {
     ]
   );
 
-  // Missing, escape, inverted, ambiguous, out-of-range & removed extensionless root files
   const invalidRefsPlan = [
     "Missing: `src/missing.ts:1`.",
     "Escape: `../secret.ts:1` and `/etc/passwd:1`.",

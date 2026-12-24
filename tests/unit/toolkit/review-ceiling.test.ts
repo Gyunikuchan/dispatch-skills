@@ -1031,7 +1031,6 @@ test("ceiling resolution grants once through the matching open key", async () =>
     }
   }
 
-  // A repeated resolution for the same open ceiling grants only once.
   {
     const f = await fixture();
 
@@ -1061,7 +1060,6 @@ test("ceiling resolution grants once through the matching open key", async () =>
 });
 
 test("saved ceiling and round cap ignore subsequent level cap raises", async () => {
-  // Saved ceiling ignores later level cap
   {
     const f = await fixture();
 
@@ -1085,7 +1083,6 @@ test("saved ceiling and round cap ignore subsequent level cap raises", async () 
     }
   }
 
-  // Saved round cap ignores later level cap
   {
     const f = await fixture();
 
