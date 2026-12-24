@@ -21,7 +21,7 @@ import type {
 import { DASH, formatDuration, pct, num } from "./format.ts";
 import { attemptIdOf } from "./invocation-rows.ts";
 import { phaseName, reviewSubjectKey } from "./phase-names.ts";
-import { costValueOf, midOf } from "./report-values.ts";
+import { costValueOf, countCell, midOf } from "./report-values.ts";
 import { plural } from "./sanitize.ts";
 import {
   cacheReadsOf,
@@ -63,8 +63,6 @@ interface DraftSources {
   omitted?: CountValue;
 }
 
-const exactCount = (value: number): CountValue => ({ state: "exact", value });
-
 type FindingDraft = Omit<Finding, "run" | "sources" | "stake"> & {
   stake?: Stake;
   sources: DraftSources;
@@ -90,7 +88,7 @@ const tally = (values: readonly string[]) =>
 /** The `reviews` source of a review key: the review name cites its round rows only when the key is a subject key. */
 const reviewSourcesOf = (run: RunFacts, key: string): DraftSources =>
   reviewSubjectKey(key) === undefined
-    ? { omitted: exactCount(1) }
+    ? { omitted: countCell(1) }
     : { reviews: [phaseName(run, key)] };
 
 const PREFLIGHT = [
@@ -646,7 +644,7 @@ const listedSources = (
     attempts = [],
     agents = [],
     recordKind,
-    omitted = exactCount(0),
+    omitted = countCell(0),
   }: DraftSources,
   run: number
 ): FindingSources => ({
@@ -824,7 +822,7 @@ const h12ReviewChurn = (costs: CostContext, add: AddFinding) => {
       "Follow the step-back procedure at the cap: rewrite the churning units, re-author the artifact, or narrow scope.",
     sources: {
       reviews: named,
-      omitted: exactCount(pastCap.reviews.length - named.length),
+      omitted: countCell(pastCap.reviews.length - named.length),
     },
   });
 };

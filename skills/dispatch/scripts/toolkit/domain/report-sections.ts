@@ -22,7 +22,6 @@ import type {
 } from "./diagnostics-facts.ts";
 import { LIST_CAPS } from "./diagnostics-types.ts";
 import type {
-  CountValue,
   GroundingRowValues,
   PastCapRowValues,
   PhaseRowValues,
@@ -156,8 +155,7 @@ const mergeTable = <R extends Foldable, V>(
   };
 };
 
-export const smaller = (rest: readonly unknown[]) =>
-  `${rest.length} smaller rows`;
+const smaller = (rest: readonly unknown[]) => `${rest.length} smaller rows`;
 
 export type PhaseRow = Foldable & {
   run: number;
@@ -177,20 +175,6 @@ const overviewPhase = (run: RunFacts, p: PhaseFacts) => {
   return p.key === p.name || p.key === p.name.replaceAll(" ", "-")
     ? p.name
     : `${p.name} · ${p.key}`;
-};
-
-const yieldRuntimeOf = (
-  launches: number,
-  untimed: number,
-  ms: number
-): CountValue => {
-  if (untimed === launches) {
-    return UNAVAILABLE_COUNT;
-  }
-
-  return untimed
-    ? { state: "lowerBound", value: ms, unmeasured: untimed }
-    : { state: "exact", value: ms };
 };
 
 const costPerAcceptedValueOf = (
@@ -582,8 +566,7 @@ export const sectionsOf = (
       row: YieldRowFacts;
       units: Unit[];
       held: Set<string>;
-      runtimeMs: number;
-      untimed: number;
+      spans: (number | undefined)[];
       rounds: number;
       raised: SeverityCounts;
       attempts: InvocationFacts[];
@@ -606,8 +589,7 @@ export const sectionsOf = (
         row,
         units: [],
         held: new Set<string>(),
-        runtimeMs: 0,
-        untimed: 0,
+        spans: [],
         rounds: 0,
         raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
         attempts: [],
@@ -625,14 +607,10 @@ export const sectionsOf = (
 
         const span =
           attempt.startMs === undefined || attempt.endMs === undefined
-            ? -1
+            ? undefined
             : attempt.endMs - attempt.startMs;
 
-        if (span < 0) {
-          bucket.untimed += 1;
-        } else {
-          bucket.runtimeMs += span;
-        }
+        bucket.spans.push(span !== undefined && span < 0 ? undefined : span);
       }
 
       return bucket;
@@ -663,7 +641,7 @@ export const sectionsOf = (
 
   const yieldEntries = [...yieldBuckets.values()]
     .map((bucket) => {
-      const { row, units, held, runtimeMs, untimed, attempts } = bucket;
+      const { row, units, held, spans, attempts } = bucket;
       const isToolRow = row.kind === "tool";
       const totalCost = sumCost(units.flatMap((u) => u.cost ?? []));
       const accepted = rulingCount(held, "accepted");
@@ -687,9 +665,7 @@ export const sectionsOf = (
         raised: isToolRow ? { state: "notApplicable" } : bucket.raised,
         accepted,
         rejected: rulingCount(held, "rejected"),
-        runtimeMs: isToolRow
-          ? { state: "notApplicable" }
-          : yieldRuntimeOf(attempts.length, untimed, runtimeMs),
+        runtimeMs: isToolRow ? { state: "notApplicable" } : countOf(spans),
         cost: isToolRow ? { state: "notApplicable" } : costValueOf(totalCost),
         costPartial: totalCost.priced && costPartial,
         costPerAccepted: costPerAcceptedValueOf(accepted, isToolRow, totalCost),
@@ -873,7 +849,7 @@ export const sectionsOf = (
     responses,
     true,
     pricer,
-    runUnits.flat()
+    allUnits
   );
 
   return {

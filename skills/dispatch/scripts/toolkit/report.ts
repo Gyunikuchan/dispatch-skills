@@ -24,7 +24,7 @@ import {
   inspectionSubjects,
   verifiedStage,
 } from "./evidence.ts";
-import type { CriterionStatus, CurrentTree } from "./evidence.ts";
+import type { CriterionStatus } from "./evidence.ts";
 import { commitPaths, git, headCommit, isAncestor } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { diagnosticsOn } from "./host-config.ts";
@@ -63,30 +63,7 @@ import type {
   WalkthroughView,
 } from "./walkthrough.ts";
 
-interface Snapshot {
-  risk: string;
-  fold: Fold;
-  bound: BoundPaths;
-  plan: ParsedPlan;
-  planPath: string;
-  planHash: string;
-  planStem: string;
-  specPath: string;
-  specHash: string;
-  designHash: string | undefined;
-  integration: ReturnType<typeof integrationRecord>;
-  integrationPath: string | null;
-  head: string | null;
-  current: CurrentTree | null;
-  statuses: CriterionStatus[];
-  landed: ReturnType<typeof landedDelivery>;
-  deliveredAtHead: boolean;
-  integrated: number;
-  rejectionConfirmations: RejectionState[];
-  confirmationError: string | undefined;
-  coverage: WalkthroughView["coverage"];
-  reviewFixes: ReviewFixReport[];
-}
+type Snapshot = Awaited<ReturnType<typeof capture>>;
 
 type ReportFacts = Snapshot & { view: WalkthroughView; otherProof?: ProofView };
 

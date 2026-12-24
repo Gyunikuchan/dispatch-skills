@@ -6,7 +6,7 @@ import { CATEGORIES, DIAGNOSTIC_LIMITS } from "./diagnostics-types.ts";
 import type { Category } from "./diagnostics-types.ts";
 import { headingSlug, sectionOf } from "./markdown-structure.ts";
 
-export interface RetroObservation {
+interface RetroObservation {
   id: string;
   component: string;
   /** `none`, or `<file>.md#<heading>` of the Dispatch rule that covers the case. */

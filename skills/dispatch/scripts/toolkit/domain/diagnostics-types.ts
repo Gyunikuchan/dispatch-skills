@@ -373,7 +373,7 @@ export type ReviewChoiceRowValues =
       omittedEntries: number;
     };
 
-export interface ReviewHealthValues {
+interface ReviewHealthValues {
   reviews: number;
   rounds: number;
   hostTurns: CountValue;

@@ -1173,9 +1173,6 @@ const appendix = (runs: readonly RunFacts[]) => {
   return folded("Invocations, provenance, and configuration", lines);
 };
 
-const fitsReport = (text: string, limit: number) =>
-  Buffer.byteLength(text) <= limit;
-
 // NOTE: The byte cut keeps 256 bytes for its closing line, so a smaller limit cannot hold a cut report.
 const MIN_REPORT_BYTES = 4096;
 
@@ -1261,7 +1258,7 @@ export const renderDiagnostics = (
     throw new RangeError(`reportBytes must be at least ${MIN_REPORT_BYTES}`);
   }
 
-  const fits = (text: string) => fitsReport(text, reportBytes);
+  const fits = (text: string) => Buffer.byteLength(text) <= reportBytes;
   const data = reportData(input, pricer);
   const { runs, retro, cover, summaryValues } = data;
   const { total, rateBasis } = cover;
