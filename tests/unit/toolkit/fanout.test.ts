@@ -25,7 +25,7 @@ import type {
 import { resolveRoster } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type { RosterSlot } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type { DiagnosticEvent } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostic-events.ts";
-import { parseReport } from "../../../skills/dispatch/scripts/toolkit/domain/report.ts";
+import { parseReport } from "../../../skills/dispatch/scripts/toolkit/domain/review-reply.ts";
 import {
   fallbackNote,
   resolveLaunch,

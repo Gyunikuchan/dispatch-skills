@@ -6,8 +6,9 @@ import type { StoredCapture } from "./capture-store.ts";
 import { callKeyOf } from "./capture-store.ts";
 import type { SubagentSpan } from "./diagnostics-hosts.ts";
 import type { ReviewedRound, placesOf } from "./diagnostics-rounds.ts";
-import { modelName, slotRunKey } from "./diagnostics-rounds.ts";
+import { recordedModel, slotRunKey } from "./diagnostics-rounds.ts";
 import { opt } from "./domain/defined.ts";
+import { UNRECORDED_NAME } from "./domain/diagnostic-events.ts";
 import type {
   InvocationFacts,
   CapturedInvocation,
@@ -75,14 +76,14 @@ const recordedNative = (
   const actor = descriptor ??
     record.responder ??
     captured ?? {
-      platform: record.target?.platform ?? "unavailable",
+      platform: record.target?.platform ?? UNRECORDED_NAME,
       model: record.target?.model,
       effort: undefined,
     };
 
   const settings = {
     platform: actor.platform,
-    model: modelName(actor.model),
+    model: recordedModel(actor.model),
     ...opt("effort", actor.effort),
   };
 

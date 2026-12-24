@@ -1,6 +1,6 @@
 import { diagnosticSubject } from "./diagnostics-capture.ts";
 import { opt } from "./domain/defined.ts";
-import { reviewKey } from "./domain/diagnostic-events.ts";
+import { reviewKey, UNRECORDED_NAME } from "./domain/diagnostic-events.ts";
 import type {
   InvocationFacts,
   ReviewChoiceFacts,
@@ -144,13 +144,13 @@ export const readReviewedRounds = (
     .toSorted((a, b) => a.review.localeCompare(b.review) || a.round - b.round);
 };
 
-/** The first model of a roster entry, descriptor or responder; a null model means the actor ran unconfigured. */
-export const modelName = (
+/** The first model of a roster entry, descriptor or responder, else `UNRECORDED_NAME`; a null model means the actor ran unconfigured. */
+export const recordedModel = (
   model: string | readonly string[] | null | undefined
 ) => {
   const first = typeof model === "object" ? model?.[0] : model;
 
-  return first !== undefined && first.trim() !== "" ? first : "unavailable";
+  return first !== undefined && first.trim() !== "" ? first : UNRECORDED_NAME;
 };
 
 export const placesOf = (rounds: readonly ReviewedRound[]) =>

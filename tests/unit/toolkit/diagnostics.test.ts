@@ -74,6 +74,7 @@ import {
   slotPath,
   roundDirectory,
 } from "../../helpers/review-round.ts";
+import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { minimalConfig, copySkill } from "../../helpers/skill-copy.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
@@ -1699,6 +1700,7 @@ test("refusal capture keeps refused-request reasons only", () => {
     );
 
     const sanitized = sanitizeFacts({
+      ...EMPTY_RUN,
       rejectedTools: [...kept, ...dropped].map((cls) => ({
         tool: "delegate",
         action: "run",
@@ -3693,9 +3695,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
   // hostUsageOf retains userTurnsByStage, subagentCount, maxSubagentDepth, and row turn counters while rejecting invalid values
   {
     const clean = sanitizeFacts({
-      phases: [],
-      invocations: [],
-      reviews: [],
+      ...EMPTY_RUN,
       hostUsages: [
         {
           platform: "claude",
@@ -3788,9 +3788,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
     );
 
     const invalid = sanitizeFacts({
-      phases: [],
-      invocations: [],
-      reviews: [],
+      ...EMPTY_RUN,
       hostUsages: [
         {
           platform: "claude",
@@ -4428,9 +4426,7 @@ test("reviewer units count each unmeasured launch and native slot beside the mea
 
 const hostWithCacheWrite = (cacheWrite: number) =>
   heuristics({
-    phases: [],
-    reviews: [],
-    invocations: [],
+    ...EMPTY_RUN,
     hostUsages: [
       {
         platform: "claude",
@@ -4452,8 +4448,8 @@ const hostWithCacheWrite = (cacheWrite: number) =>
 
 test("H4 and H10 agree on the shared cache-read share of input and cache tokens with cacheWrite > 0 and respect floors", () => {
   const findings = heuristics({
+    ...EMPTY_RUN,
     phases: [{ key: "delegate", name: "delegate" }],
-    reviews: [],
     invocations: [
       {
         phase: "delegate",
@@ -4535,8 +4531,8 @@ test("H4 skips a platform whose invocations are all priced at zero cost", () => 
     { priced = true, platform = "codex" } = {}
   ) => {
     const run: RunFacts = {
+      ...EMPTY_RUN,
       phases: [{ key: "delegate", name: "delegate" }],
-      reviews: [],
       invocations: [
         {
           phase: "delegate",
@@ -4672,6 +4668,7 @@ test("refusal message is captured when enabled and absent when disabled", () => 
   // A hand-edited capture passes the same allowlist on read.
   assert.deepEqual(
     sanitizeFacts({
+      ...EMPTY_RUN,
       rejectedTools: [
         {
           tool: "delegate",
@@ -4710,9 +4707,7 @@ const refusedCheck = (message?: string, count = 1) =>
 
 test("H8 groups captured refusals by message prefix and quotes it in the class evidence", () => {
   const findings = heuristics({
-    phases: [],
-    reviews: [],
-    invocations: [],
+    ...EMPTY_RUN,
     rejectedTools: [
       ...refusedCheck("accepts only one input form", 2),
       ...refusedCheck("Unknown value incrementFacts in <redacted>", 3),
@@ -5390,6 +5385,7 @@ test("verification stage intervals cover a standalone session and follow-up reco
 test("verification stage sanitizeFacts keeps counts and drops malformed values", () => {
   assert.deepEqual(
     sanitizeFacts({
+      ...EMPTY_RUN,
       verification: {
         cycles: 2,
         durationMs: 840_000,
@@ -5403,6 +5399,7 @@ test("verification stage sanitizeFacts keeps counts and drops malformed values",
 
   assert.equal(
     sanitizeFacts({
+      ...EMPTY_RUN,
       verification: { cycles: -1, durationMs: "x", verifiers: 1.5 },
     }).verification,
     undefined
@@ -5410,15 +5407,20 @@ test("verification stage sanitizeFacts keeps counts and drops malformed values",
 
   assert.deepEqual(
     sanitizeFacts({
+      ...EMPTY_RUN,
       verification: { cycles: 0, durationMs: 0, verifiers: 0 },
     }).verification,
     { cycles: 0, durationMs: 0, verifiers: 0 }
   );
 
-  assert.equal(sanitizeFacts({ verification: "none" }).verification, undefined);
+  assert.equal(
+    sanitizeFacts({ ...EMPTY_RUN, verification: "none" }).verification,
+    undefined
+  );
 
   assert.deepEqual(
     sanitizeFacts({
+      ...EMPTY_RUN,
       phases: [{ key: "brief-verifier", name: "verification" }],
     }).phases.map((phase) => phase.name),
     ["verification"]
@@ -6108,8 +6110,7 @@ const roleResponse = (dispatchRole: string) => ({
 
 test("dispatch role: the allowlist keeps the invocation and delegate response roles and drops a bad response role", () => {
   const facts = sanitizeFacts({
-    phases: [],
-    reviews: [],
+    ...EMPTY_RUN,
     invocations: [
       {
         phase: "delegate-run",
@@ -6142,9 +6143,7 @@ const usageRow = (role: string, dispatchRole: string) => ({
 
 test("dispatch role: the allowlist keeps the role of a subagent usage row and drops a bad role and a host row's role", () => {
   const facts = sanitizeFacts({
-    phases: [],
-    reviews: [],
-    invocations: [],
+    ...EMPTY_RUN,
     hostUsages: [
       {
         platform: "claude",
@@ -6209,9 +6208,7 @@ test("verifier-lead usage across implementation and code review rolls up to veri
 
   const { model } = renderDiagnostics([
     {
-      phases: [],
-      reviews: [],
-      invocations: [],
+      ...EMPTY_RUN,
       hostUsages: [hostUsage],
     },
   ]);
@@ -6262,8 +6259,7 @@ const agentInvocation = (responses: unknown[], agentsDropped?: boolean) => ({
 
 test("agents dropped: the allowlist keeps a false invocation flag and sets it when delegate responses exceed the cap", () => {
   const facts = sanitizeFacts({
-    phases: [],
-    reviews: [],
+    ...EMPTY_RUN,
     invocations: [
       agentInvocation([delegateResponse(1)], false),
       agentInvocation(
@@ -6279,9 +6275,7 @@ test("agents dropped: the allowlist keeps a false invocation flag and sets it wh
 
 test("agents dropped: the allowlist keeps the host usage flag", () => {
   const facts = sanitizeFacts({
-    phases: [],
-    invocations: [],
-    reviews: [],
+    ...EMPTY_RUN,
     hostUsages: [{ platform: "claude", rows: [], agentsDropped: true }],
   });
 
@@ -6290,9 +6284,7 @@ test("agents dropped: the allowlist keeps the host usage flag", () => {
 
 test("model counters: the allowlist keeps per-model counters on host response records", () => {
   const facts = sanitizeFacts({
-    phases: [],
-    invocations: [],
-    reviews: [],
+    ...EMPTY_RUN,
     hostUsages: [
       {
         platform: "claude",
@@ -6319,9 +6311,7 @@ test("model counters: the allowlist keeps per-model counters on host response re
 
 const responseModels = (models: unknown) =>
   sanitizeFacts({
-    phases: [],
-    invocations: [],
-    reviews: [],
+    ...EMPTY_RUN,
     hostUsages: [
       {
         platform: "claude",
@@ -7008,7 +6998,7 @@ test("the start instant is the full UTC time beside the date-only pricing day", 
       5,
     ]) {
       assert.equal(
-        sanitizeFacts({ startedAtInstant }).startedAtInstant,
+        sanitizeFacts({ ...EMPTY_RUN, startedAtInstant }).startedAtInstant,
         undefined
       );
     }
@@ -7019,6 +7009,7 @@ test("the start instant is the full UTC time beside the date-only pricing day", 
 
 test("the allowlist keeps the new counters and verbs and drops invalid ones", () => {
   const clean = sanitizeFacts({
+    ...EMPTY_RUN,
     verb: "verify",
     reviews: [
       { round: 1, fixInduced: 2 },
@@ -7075,7 +7066,6 @@ test("the allowlist keeps the new counters and verbs and drops invalid ones", ()
         hostPlatform: 1,
       },
     ],
-    phases: [],
   });
 
   assert.equal(clean.verb, "verify");
@@ -7102,8 +7092,7 @@ test("the allowlist keeps the new counters and verbs and drops invalid ones", ()
   assert.equal(clean.roundWorkload?.[1]?.hostModels, undefined);
   assert.equal(clean.roundWorkload?.[1]?.hostPlatform, undefined);
   assert.equal(
-    sanitizeFacts({ verb: "ship", phases: [], invocations: [], reviews: [] })
-      .verb,
+    sanitizeFacts({ ...EMPTY_RUN, verb: "ship", reviews: [] }).verb,
     undefined
   );
 });

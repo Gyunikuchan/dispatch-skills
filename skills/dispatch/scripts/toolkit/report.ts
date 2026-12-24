@@ -7,11 +7,8 @@ import type { RejectionState } from "./confirmations.ts";
 import { readRepositoryFile } from "./contained-path.ts";
 import { coverageState } from "./coverage.ts";
 import { focusRefusal } from "./delivery-gates.ts";
-import {
-  joinWarnings,
-  optionalDiagnostics,
-  retroWarning,
-} from "./diagnostics.ts";
+import { optionalDiagnostics } from "./diagnostics.ts";
+import { joinWarnings } from "./domain/format.ts";
 import { parseGlance } from "./domain/glance.ts";
 import {
   CEILING_ID,
@@ -33,6 +30,7 @@ import type { HandlerContext } from "./handler.ts";
 import { diagnosticsOn } from "./host-config.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import {
+  completionNote,
   currentBase,
   integratedTasks,
   integrationCheckout,
@@ -53,8 +51,9 @@ import {
   latestEscalations,
   rowsOf,
 } from "./records.ts";
-import type { BoundPaths, Fold, LedgerRecord } from "./records.ts";
+import type { BoundPaths, Fold } from "./records.ts";
 import { deliveredSourceRef } from "./refs.ts";
+import { retroWarning } from "./retro.ts";
 import { reviewRows } from "./review-findings.ts";
 import { completedReviewRounds } from "./review-state.ts";
 import { renderVerificationSummary, renderWalkthrough } from "./walkthrough.ts";
@@ -90,18 +89,6 @@ interface Snapshot {
 }
 
 type ReportFacts = Snapshot & { view: WalkthroughView; otherProof?: ProofView };
-
-/** The note that marks `report complete` done, keyed by the latest non-note record so any later record reopens the completion. */
-export const completionNote = (fold: Fold) => {
-  const seq = fold.records.findLast((row) => row.kind !== "note")?.seq ?? 0;
-
-  return {
-    kind: "note",
-    by: "tool",
-    key: `report-complete:${seq}`,
-    data: { text: `report complete ${seq}` },
-  } as const;
-};
 
 const SUMMARY_FILE = "verification-summary.md";
 
@@ -293,37 +280,19 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
   };
 };
 
+/** The entries of `git diff --name-status -z` without renames: a status, then its path. */
 const parseNameStatus = (bytes: string) => {
   const parts = bytes.split("\0").filter(Boolean);
   const changes: { status: string; path: string }[] = [];
 
-  for (let index = 0; index < parts.length;) {
-    const token = present(parts[index], "a name-status token");
-
-    index += 1;
-    const tab = token.indexOf("\t");
-
-    if (tab !== -1) {
-      changes.push({ status: token.slice(0, tab), path: token.slice(tab + 1) });
-    } else if (index < parts.length) {
-      changes.push({
-        status: token,
-        path: present(parts[index], "a name-status path"),
-      });
-
-      index += 1;
-    }
+  for (let index = 0; index < parts.length; index += 2) {
+    changes.push({
+      status: present(parts[index], "a name-status token"),
+      path: present(parts[index + 1], "a name-status path"),
+    });
   }
 
   return changes;
-};
-
-const userDataSummary = (data: LedgerRecord["data"]) => {
-  try {
-    return JSON.stringify(data);
-  } catch {
-    return "[unavailable]";
-  }
 };
 
 /** Names each plan command as executed, waived by the user or unrun, from the `contract` row; only a passed command counts as executed, and the rest never read as run. An `inspect` or `review` criterion reads as inspected or declared but unrun. */
@@ -489,7 +458,7 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     .map((record) => ({
       seq: record.seq,
       kind: record.kind,
-      summary: userDataSummary(record.data),
+      summary: JSON.stringify(record.data),
       quote: record.quote ?? "",
     }));
 
@@ -647,7 +616,7 @@ const publishReport = (
   const complete = outcome === "complete";
 
   const warning = joinWarnings(
-    written?.jsonWarning,
+    written?.warning,
     complete && diagnostics
       ? retroWarning(ctx.session, ctx.deps.skillRoot)
       : undefined

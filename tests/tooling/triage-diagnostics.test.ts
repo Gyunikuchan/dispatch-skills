@@ -17,6 +17,7 @@ import {
 import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
 import { serializeDiagnostics } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import { renderDiagnostics } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import { EMPTY_RUN } from "../helpers/run-facts.ts";
 
 const SKILL_DIR = new URL(
   "../../.agents/skills/triage-diagnostics/",
@@ -663,9 +664,7 @@ test("triage --view runs prints one row per session, newest first, and names ano
 });
 
 test("triage --view runs reads the coverage gap of a rendered report", () => {
-  const { model } = renderDiagnostics([
-    { phases: [], invocations: [], reviews: [], rejectedTools: [] },
-  ]);
+  const { model } = renderDiagnostics([{ ...EMPTY_RUN, rejectedTools: [] }]);
 
   const { ports, out } = fakePorts({
     files: {

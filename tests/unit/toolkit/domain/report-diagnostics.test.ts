@@ -19,10 +19,6 @@ import type {
   RunFacts,
   YieldRowFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
-import {
-  retroObservations,
-  ruleOfForm,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import { heuristics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import { serializeDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import { reconcileChecks } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
@@ -51,9 +47,14 @@ import type {
 import { formatDuration } from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
 import { FOLD_ORDER } from "../../../../skills/dispatch/scripts/toolkit/domain/report-sections.ts";
 import { responseEvidence } from "../../../../skills/dispatch/scripts/toolkit/domain/response-rows.ts";
+import {
+  retroObservations,
+  ruleOfForm,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/retro-notes.ts";
 import { defined, jsonObject, narrow } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
 import { readHostUsage } from "../../../helpers/host-usage.ts";
+import { EMPTY_RUN } from "../../../helpers/run-facts.ts";
 import { missingDb } from "../../../helpers/usage-fs.ts";
 
 // SECTION: Diagnostics reports
@@ -141,9 +142,11 @@ const yieldFacts = (
 // SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
 const facts = (overrides: Partial<RunFacts> = {}) =>
   ({
+    ...EMPTY_RUN,
     provenance: [{ version: "0.7.1", build: "ab".repeat(32) }],
     os: "windows",
-    host: "claude",
+    hosts: ["claude"],
+    retroState: overrides.observations === undefined ? "missing" : "collected",
     verb: "review",
     level: "medium",
     outcome: "complete",
@@ -156,7 +159,6 @@ const facts = (overrides: Partial<RunFacts> = {}) =>
       },
     ],
     invocations: [invocation()],
-    reviews: [],
     ...overrides,
   }) as RunFacts;
 
@@ -354,25 +356,25 @@ test("diagnostics render one subject per phase cell and bound observed collectio
   );
   assert.match(text, /storage loss are unobservable/u);
   assert.equal(
-    sanitizeFacts(facts({ collection: { completed: 9_000_000 } })).collection
-      ?.completed,
+    sanitizeFacts(
+      facts({ collection: { ...EMPTY_RUN.collection, completed: 9_000_000 } })
+    ).collection?.completed,
     1_000_000
   );
 });
 
 test("diagnostics distinguish invalid retro native completion and unavailable coverage", () => {
   for (const observations of [{}, null, "bad"]) {
-    assert.equal(
-      // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-      (retroObservations(observations) as { state?: string }).state,
-      "invalid"
-    );
-    assert.match(render([facts({ observations })]), /Host retro: invalid/u);
+    assert.deepEqual(retroObservations(observations).values, []);
   }
 
-  assert.match(render([facts({ observations: [] })]), /Host retro: empty/u);
-
-  for (const retroState of ["missing", "malformed", "unreadable"] as const) {
+  for (const retroState of [
+    "missing",
+    "malformed",
+    "unreadable",
+    "invalid",
+    "empty",
+  ] as const) {
     assert.match(
       render([facts({ retroState })]),
       new RegExp(`Host retro: ${retroState}`, "u")
@@ -429,7 +431,12 @@ test("diagnostics distinguish invalid retro native completion and unavailable co
 test("diagnostics render collection health and provenance within privacy limits", () => {
   const text = render([
     facts({
-      collection: { corrupt: 2, incomplete: 1, storageFailed: 1 },
+      collection: {
+        ...EMPTY_RUN.collection,
+        corrupt: 2,
+        incomplete: 1,
+        storageFailed: 1,
+      },
       provenance: [
         {
           version: "1.2.3",
@@ -551,7 +558,7 @@ test("elapsed waits and partial usage remain explicit", () => {
     invocations: [
       invocation({ usage }),
       bare({ platform: "claude", outcome: "timeout" }),
-      bare({ surface: "native", mode: "native" }),
+      bare({ surface: "native", mode: "native", nativeState: "completed" }),
     ],
   });
 
@@ -1070,7 +1077,6 @@ test("retro observations: validates ids, components, categories, content, and si
   );
   assert.equal(result.rejected, 1);
   assert.deepEqual(retroObservations([]), {
-    state: "empty",
     values: [],
     rejected: 0,
     rejectedBy: {},
@@ -1087,7 +1093,6 @@ test("retro observations: validates ids, components, categories, content, and si
     assert.deepEqual(
       retroObservations([observation({ component })]),
       {
-        state: "collected",
         values: [],
         rejected: 1,
         rejectedBy: { "unknown component": 1 },
@@ -1365,6 +1370,7 @@ test("diagnostics report: never renders resume objective or absolute paths", () 
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const run = sanitizeFacts({
     ...facts(),
+    retroState: "collected",
     objective: "objective-canary",
     argument: "argument-canary",
     sessionPath: "C:/sessions/canary",
@@ -1435,6 +1441,7 @@ test("the gate drops a malformed rebuild tally and keeps its row", () => {
   };
 
   const rows = sanitizeFacts({
+    ...EMPTY_RUN,
     hostUsages: [
       {
         platform: "claude",
@@ -1557,7 +1564,6 @@ test("host rows preserve totals and notes, scrub labels, and surface unavailabil
 test("Codex delegates keep their own platform under a Claude host and timing scope reports native timing", () => {
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const run = facts({
-    timingScope: "tool-calls",
     hostUsages: [
       {
         platform: "claude",
@@ -2074,7 +2080,7 @@ test("round workload notes storage failures once and is omitted without review r
           calls: { total: 1, phases: [{ key: "lint-run", count: 1 }] },
         },
       ],
-      collection: { storageFailed: 2 },
+      collection: { ...EMPTY_RUN.collection, storageFailed: 2 },
     }),
   ]);
 
@@ -2473,7 +2479,6 @@ const multiRoundFixture = () => {
 
   return facts({
     startedAt: "2026-11-23T12:00:00Z",
-    host: "claude",
     hosts: ["claude"],
     relaunches: 1,
     phases: [
@@ -3423,6 +3428,7 @@ test("Summary qualifies missing host turns without degrading Platform delegates 
     [
       facts({
         collection: {
+          ...EMPTY_RUN.collection,
           completed: 5,
           incomplete: 1,
           corrupt: 0,
@@ -3830,11 +3836,10 @@ test("Review health shows per-round rows, a measured native-then-CLI span, unmea
   assert.match(text, /\| review \| 1 \| [^|]* \| 100 \| 4 \| 2 \|/u);
   assert.match(text, /\| plan, delegate \| ok \| <1s \|/u);
 
-  // Legacy partial-only collection without completed/incomplete does not emit Toolkit calls 0,
-  // and multi-run identical review/round IDs retain separate round rows.
+  // Identical review and round ids of several runs keep separate round rows.
   const reviewRun = (n: number) =>
     facts({
-      collection: { storageFailed: 1 },
+      collection: { ...EMPTY_RUN.collection, completed: 1, incomplete: 1 },
       reviews: [
         { phase: review, round: 1, accepted: n, rejected: 0 },
         { phase: review, round: 3, accepted: 0, rejected: 1 },
@@ -3864,7 +3869,7 @@ test("Review health shows per-round rows, a measured native-then-CLI span, unmea
 
   assert.match(
     multiRun,
-    /Review-window toolkit calls 4 \(excl\. report\/diagnostics\)/u
+    /Captured toolkit calls 4 \(partial\) \(excl\. report\/diagnostics\)/u
   );
   assert.match(
     multiRun,
@@ -3936,7 +3941,7 @@ test("count value: exact totals print the plain sum when every unit is measured"
 
   assert.match(
     text,
-    /^- Turns: User 5 · LLM 7 · Tool calls 3 \(2\) · Captured toolkit calls —$/mu
+    /^- Turns: User 5 · LLM 7 · Tool calls 3 \(2\) · Captured toolkit calls 0 \(excl\. report\/diagnostics\)$/mu
   );
 
   const host = cellsOf(lineOf(roleSection(text), "| Host |"));
@@ -3981,7 +3986,7 @@ test("count value: a unit without the value gives a lower bound with its unmeasu
 
   assert.match(
     text,
-    /^- Turns: User 5 · LLM ≥3 \(1 unmeasured\) · Tool calls ≥2 \(≥1\) \(1 unmeasured\) · Captured toolkit calls —$/mu
+    /^- Turns: User 5 · LLM ≥3 \(1 unmeasured\) · Tool calls ≥2 \(≥1\) \(1 unmeasured\) · Captured toolkit calls 0 \(excl\. report\/diagnostics\)$/mu
   );
 });
 
@@ -5427,7 +5432,6 @@ test("list cap: one step-back line keeps sixteen entries and prints the omitted 
 test("list cap: hosts and operating systems stop at sixteen and eight values and print the omitted counts", () => {
   const runs = Array.from({ length: 17 }, (_, index) =>
     listCapFacts({
-      host: `host-${String(index).padStart(2, "0")}`,
       hosts: [`host-${String(index).padStart(2, "0")}`],
       os: `os-${String(index).padStart(2, "0")}`,
     })
@@ -5453,7 +5457,6 @@ const boundToken = (prefix: string, index: number) =>
 
 const boundRun = (index: number) =>
   listCapFacts({
-    host: boundToken("host", index),
     hosts: [boundToken("host", index)],
     os: boundToken("os", index),
     observations: Array.from({ length: 20 }, (_, n) =>
@@ -6097,7 +6100,6 @@ test("diagnostics json: review health numbers and rows equal the Review health c
 // A small fixture with one row per state the yield and role JSON holds; the multi-round fixture keeps its defaults.
 const stateFixture = () =>
   facts({
-    host: "claude",
     hosts: ["claude"],
     hostUsages: [
       {
@@ -6374,6 +6376,38 @@ test("diagnostics json: each yield and role state holds the value its report cel
     defined(delegate.cells[8]).startsWith("2 session, 1 stdout"),
     delegate.cells[8]
   );
+});
+
+test("a launch that used two models counts once in the usage sources of every spend table", () => {
+  const { model } = renderDiagnostics([
+    facts({
+      invocations: [
+        invocation({
+          dispatchRole: "writer",
+          usageSource: "session",
+          usage: {
+            input: 30,
+            output: 3,
+            models: {
+              alpha: { input: 10, output: 1 },
+              beta: { input: 20, output: 2 },
+            },
+          },
+        }),
+      ],
+    }),
+  ]);
+
+  const { roles, stages, tiers } = serializeJson(model);
+
+  for (const rows of [roles, stages, tiers]) {
+    assert.deepEqual(
+      defined(rows).flatMap(({ coverage: { sources } }) =>
+        "session" in sources ? [sources["session"]] : []
+      ),
+      [1]
+    );
+  }
 });
 
 test("diagnostics json: 30 cost-driver groups list all 30 ranked, with the remainder's cost per tier", () => {
@@ -7311,11 +7345,12 @@ const provenanceOf = (collection?: RunFacts["collection"]) =>
 test("provenance: collection and retro state hold explicit states", () => {
   assert.equal(provenanceOf().collection.state, "unknown");
   assert.equal(
-    provenanceOf({ completed: 2 }).collection.state,
+    provenanceOf({ ...EMPTY_RUN.collection, completed: 2 }).collection.state,
     "complete for observed captures"
   );
   assert.equal(
-    provenanceOf({ completed: 2, partial: 1 }).collection.state,
+    provenanceOf({ ...EMPTY_RUN.collection, completed: 2, partial: 1 })
+      .collection.state,
     "partial"
   );
   assert.equal(provenanceOf().retroState.state, "value");

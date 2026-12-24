@@ -519,14 +519,13 @@ const enableDiagnostics = (f: { skillRoot: string }) => {
   );
 };
 
-// The seam fails only the JSON rename, so the report write and the gate run as in production.
-const failJsonRename = (t: TestContext, session: string) => {
+// The seam fails only the rename to one file, so the other writes and the gate run as in production.
+const failRename = (t: TestContext, target: string) => {
   const rename = fs.renameSync;
-  const json = path.join(session, "diagnostics.json");
 
   // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
   t.mock.method(fs, "renameSync", ((from: fs.PathLike, to: fs.PathLike) => {
-    if (String(to) === json) {
+    if (String(to) === target) {
       throw Object.assign(new Error("rename failure"), { code: "EACCES" });
     }
 
@@ -543,7 +542,7 @@ test("json write: report complete keeps its gate result and puts the JSON warnin
     enableDiagnostics(f);
     writeJson(diagnosticsJsonPath(f), { schemaVersion: 2, stale: true });
     await completeFixture(f);
-    failJsonRename(t, f.session);
+    failRename(t, diagnosticsJsonPath(f));
     const completed = await invoke(f, "report", "complete");
 
     assert.equal(completed.exit, 0, completed.output.summary);
@@ -556,6 +555,26 @@ test("json write: report complete keeps its gate result and puts the JSON warnin
     assert.match(
       defined(warningOf(completed.output)),
       /^diagnostics\.json not written \(EACCES\); Host retro missing: /u
+    );
+  } finally {
+    t.mock.restoreAll();
+    f.cleanup();
+  }
+});
+
+test("report complete names the error code of a failed diagnostics render", async (t) => {
+  const f = await fixture(1);
+
+  try {
+    enableDiagnostics(f);
+    await completeFixture(f);
+    failRename(t, path.join(f.session, "diagnostics.md"));
+    const completed = await invoke(f, "report", "complete");
+
+    assert.equal(completed.exit, 0, completed.output.summary);
+    assert.match(
+      defined(warningOf(completed.output)),
+      /^diagnostics render failed \(EACCES\); Host retro missing: /u
     );
   } finally {
     t.mock.restoreAll();

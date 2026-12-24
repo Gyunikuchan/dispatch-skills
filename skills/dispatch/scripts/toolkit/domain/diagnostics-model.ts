@@ -5,6 +5,7 @@ import type { Pricer } from "../../lib/pricing.ts";
 import { MAX_RESPONSE_AGENTS, STAGE_ORDER } from "../../lib/usage/rows.ts";
 import {
   costCoverage,
+  coverageCountsOf,
   gapRolesOf,
   hostRecordsOf,
   hostCoverageOf,
@@ -19,43 +20,41 @@ import {
 import { defined, opt } from "./defined.ts";
 import { sanitizeFacts } from "./diagnostics-facts.ts";
 import type { RunFacts } from "./diagnostics-facts.ts";
-import { retroObservations } from "./diagnostics-gates.ts";
 import { heuristics } from "./diagnostics-heuristics.ts";
 import type { CostContext } from "./diagnostics-heuristics.ts";
-import { partialCoverageWarning } from "./diagnostics-json.ts";
 import { LIST_CAPS } from "./diagnostics-types.ts";
 import type {
   CollectionHealthValues,
   CountValue,
+  Finding,
   GroundingRowValues,
   ProvenanceValues,
   ReconcileId,
   ReconcileValues,
   ReportModel,
-  RoleCoverageValues,
   SummaryValues,
   TurnRowValues,
 } from "./diagnostics-types.ts";
-import { DASH, num } from "./format.ts";
+import { DASH } from "./format.ts";
 import { invocationRowsOf } from "./invocation-rows.ts";
 import { recoveryOf } from "./recovery.ts";
 import {
   findingValuesOf,
-  groundingPhaseOf,
   printedFindingsOf,
   printedSourcesOf,
 } from "./report-findings.ts";
+import type { PrintedFinding } from "./report-findings.ts";
 import {
   FOLD_ORDER,
   accountingRowsOf,
+  cutTable,
   sectionsOf,
   phaseValuesOf,
 } from "./report-sections.ts";
-import type { Fold, FoldTable } from "./report-sections.ts";
+import type { Fold, FoldableTable, FoldTable } from "./report-sections.ts";
 import {
   NOT_APPLICABLE_COUNT,
   UNAVAILABLE_COUNT,
-  UNAVAILABLE_TEXT,
   capList,
   cappedText,
   costShareOf,
@@ -78,13 +77,15 @@ import {
   TIER_LABELS,
   tierOf,
 } from "./report-vocabulary.ts";
+import { warningLines } from "./report-warnings.ts";
 import {
   agentResponseValuesOf,
   agentRowsOf,
   agentValuesOf,
   responseEvidence,
 } from "./response-rows.ts";
-import { plural } from "./sanitize.ts";
+import type { ResponseEvidence } from "./response-rows.ts";
+import { groundingPhaseOf, retroObservations } from "./retro-notes.ts";
 import { sum } from "./usage-math.ts";
 import {
   cacheHitOf,
@@ -94,7 +95,6 @@ import {
   groupDispatchRole,
   roleLabelOf,
   runPrefixOf,
-  sourcesOf,
   turnRowsOf,
   unitGroupsOf,
   usageCountsOf,
@@ -138,12 +138,6 @@ const spendRowsOf = <V extends object>(
     reasons: g.reasons,
   }));
 };
-
-/** The hosts a run names: its `hosts` list, else its single non-empty `host`. */
-const hostsOf = (run: RunFacts) =>
-  run.hosts && run.hosts.length > 0
-    ? run.hosts
-    : [run.host ?? ""].filter(Boolean);
 
 /** Earliest span start to latest span end, never summed; a lower bound when a span is one or a run has none beside a span. */
 const captureSpanOf = (runs: readonly RunFacts[]): CountValue => {
@@ -338,7 +332,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     ).length;
 
   const { total, coverage: scope } = cover;
-  const hosts = [...new Set(runs.flatMap(hostsOf))];
+  const hosts = [...new Set(runs.flatMap((run) => run.hosts ?? []))];
   const hostTurnsComplete = gapUnits.length === 0;
   const roleGap = (role: string) => roleGapUnits(role) > 0;
 
@@ -348,29 +342,9 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     hostRecords.map((h) => hostCoverageOf(h).userTurns)
   );
 
-  const allHaveCollection = runs.every(
-    (r) =>
-      r.collection?.completed !== undefined &&
-      r.collection?.incomplete !== undefined
-  );
-
-  const workloadCalls = runs
-    .flatMap((r) => r.roundWorkload ?? [])
-    .flatMap((w) => (w.calls ? [w.calls.total] : []));
-
-  // The collection record counts the toolkit calls when every run has one; otherwise the review window does.
-  const toolkitCalls = countOf(
-    allHaveCollection
-      ? [
-          sum(
-            runs.map(
-              (r) =>
-                (r.collection?.completed ?? 0) + (r.collection?.incomplete ?? 0)
-            )
-          ),
-        ]
-      : [workloadCalls.length > 0 ? sum(workloadCalls) : undefined]
-  );
+  const toolkitCalls = countOf([
+    sum(runs.map((r) => r.collection.completed + r.collection.incomplete)),
+  ]);
 
   const maxSubagentDepthVals = hostRecords.map((h) => h?.maxSubagentDepth);
 
@@ -404,26 +378,15 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     units: readonly Unit[],
     gapRoles: readonly string[]
   ) => {
-    const observed = units.filter((u) => u.usage);
     const delegates = units.filter((u) => u.role === "delegate");
+    const launches = new Set(delegates.flatMap((u) => u.launch ?? []));
 
     return {
-      coverage: {
-        usageGroups:
-          delegates.length === units.length && units.length > 0
-            ? NOT_APPLICABLE_COUNT
-            : {
-                state: "exact" as const,
-                value: observed.filter((u) => u.role !== "delegate").length,
-              },
-        unpricedUnits: observed.filter(
-          (u) => u.cost !== undefined && !u.cost.priced
-        ).length,
-        sources:
-          delegates.length > 0
-            ? sourcesOf(delegates)
-            : { state: "notApplicable" as const },
-      } satisfies RoleCoverageValues,
+      coverage: coverageCountsOf(
+        units,
+        units.length > 0 && delegates.length === units.length,
+        launches.size > 0 ? [...launches] : undefined
+      ),
       gaps: new Set(
         cover.roles.flatMap((r) =>
           gapRoles.includes(r.role) ? [...r.gaps] : []
@@ -618,7 +581,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   const { rateBasis } = cover;
 
   const collectionPartial = runs.some((r) =>
-    Object.entries(r.collection ?? {}).some(
+    Object.entries(r.collection).some(
       ([key, n]) => key !== "completed" && n > 0
     )
   );
@@ -627,18 +590,14 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
 
   if (collectionPartial) {
     collectionState = "partial";
-  } else if (runs.some((r) => (r.collection?.completed ?? 0) > 0)) {
+  } else if (runs.some((r) => r.collection.completed > 0)) {
     collectionState = "complete for observed captures";
   }
 
-  const collected = (key: keyof NonNullable<RunFacts["collection"]>) =>
-    sum(runs.map((r) => r.collection?.[key]));
+  const collected = (key: keyof RunFacts["collection"]) =>
+    sum(runs.map((r) => r.collection[key]));
 
-  const collectionCounts = `corrupt ${num(collected("corrupt"))} · unreadable ${num(collected("unreadable"))} · incomplete ${num(collected("incomplete"))} · storage-failed ${num(collected("storageFailed"))}`;
-
-  const retroStates = unique(
-    runs.map((run, index) => run.retroState ?? retro[index]?.state ?? "missing")
-  );
+  const retroStates = unique(runs.map((run) => run.retroState));
 
   const reconcile = reconcileChecks({
     usageCountedOnce: sum(runs.map((run) => run.usageCountedOnce)) ?? 0,
@@ -659,42 +618,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     ).length,
   });
 
-  const warnings = [
-    ...(pricer ? [] : ["- Rate warning: rate table unavailable"]),
-    ...(rateBasis.originCounts.override > 0
-      ? [
-          `- Rate warning: ${plural(rateBasis.originCounts.override, "override rate")} applied`,
-        ]
-      : []),
-    ...(scope.partial ? [partialCoverageWarning(scope.reasons)] : []),
-    ...reconcile.flatMap((r) =>
-      r.passed
-        ? []
-        : [
-            `- Coverage warning: reconcile ${r.check}: ${r.values[0]} != ${r.values[1]}`,
-          ]
-    ),
-    ...(runs.some((r) =>
-      (r.hostUsages ?? []).some((host) => host.unavailable !== undefined)
-    )
-      ? [`- Host warning: ${hostsText}`]
-      : []),
-    ...(collectionPartial
-      ? [`- Collection warning: partial · ${collectionCounts}`]
-      : []),
-    ...(runs.some((r, i) =>
-      ["invalid", "malformed", "unreadable"].includes(
-        r.retroState ?? retro[i]?.state ?? ""
-      )
-    )
-      ? [`- Retro warning: ${retroStates}`]
-      : []),
-  ];
-
-  const builds = runs.flatMap(
-    (run): { version?: string | undefined; build?: string | undefined }[] =>
-      run.provenance ?? [{}]
-  );
+  const builds = runs.flatMap((run) => run.provenance);
 
   const [startedAt] = runs
     .flatMap((run) =>
@@ -736,7 +660,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       incomplete: collected("incomplete") ?? 0,
       storageFailed: collected("storageFailed") ?? 0,
     },
-    retroState: retroStates === DASH ? UNAVAILABLE_TEXT : textOf(retroStates),
+    retroState: textOf(retroStates),
   };
 
   return {
@@ -751,11 +675,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     hostsText,
     osText: cappedText(osCut),
     dayText,
-    collectionPartial,
-    collectionState,
-    collectionCounts,
     retroStates,
-    warnings,
     reconcile,
     provenance,
     responses,
@@ -763,23 +683,23 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     noLabel,
     recovery,
     hostTurnsComplete,
-    allHaveCollection,
-    workloadCalls,
     roleRows: spendRowsOf(roleGroups),
-    tierRows: spendRowsOf(tiersShown),
     stageRows: spendRowsOf(stageGroups),
     summaryValues,
     drivers,
     sections,
     accountingRows,
     pricer,
-    counts: {
-      ...sections.counts,
-      accounting: Math.min(accountingRows.length, MAX_RESPONSE_AGENTS),
-      tiers: tiersShown.length,
-    } satisfies Record<FoldTable, number>,
+    tables: {
+      ...sections.tables,
+      accounting: cutTable(accountingRows, MAX_RESPONSE_AGENTS),
+      tiers: cutTable(spendRowsOf(tiersShown)),
+    } satisfies Record<FoldTable, FoldableTable<unknown>>,
   };
 };
+
+const agentKeyOf = ({ run, id }: Pick<ResponseEvidence, "run" | "id">) =>
+  `${run}\0${id}`;
 
 /** What a compacted report prints: the appendix or not, the best `keep` findings, and the rows that each folded table keeps. */
 export interface Shown {
@@ -788,84 +708,122 @@ export interface Shown {
   fold: Fold;
 }
 
-/** The JSON model of a compacted report: the rows the text keeps, with each fold's omitted rows counted. */
-export const reportModel = (
+/** The compacted report that the text and the JSON both format: the rows each table keeps, and the kept findings with the sources that still print. */
+export const compactedView = (
   data: ReturnType<typeof reportData>,
   { appendixPrinted, keep, fold }: Shown
-): ReportModel => {
-  const { runs, findings, sections, drivers, counts } = data;
+) => {
+  const { tables, findings } = data;
 
-  // Each folded table holds the rows it kept; the rest print as one merged row, so its omitted count is the rest.
-  const tableRows = Object.fromEntries(
+  const omittedRows: Fold = Object.fromEntries(
     FOLD_ORDER.flatMap((table) =>
       fold[table] === undefined
         ? []
-        : [[table, counts[table] - fold[table]] as const]
+        : [[table, tables[table].count - fold[table]] as const]
     )
   );
 
-  const keptCauses = findings.slice(0, keep).flatMap((f) => f.causes);
+  const rows = {
+    responses: tables.responses.at(fold.responses),
+    timing: tables.timing.at(fold.timing),
+    workload: tables.workload.at(fold.workload),
+    accounting: tables.accounting.at(fold.accounting),
+    phase: tables.phase.at(fold.phase),
+    stage: tables.stage.at(fold.stage),
+    platform: tables.platform.at(fold.platform),
+    health: tables.health.at(fold.health),
+    yield: tables.yield.at(fold.yield),
+    tiers: tables.tiers.at(fold.tiers),
+  } satisfies Record<FoldTable, readonly object[]>;
 
-  const keptAgents = new Set(
-    sections.responseAgentRows
-      .slice(0, fold.responses)
-      .flatMap((group) => group.entries.map((e) => `${e.run}\0${e.id}`))
+  const printedAgents = new Set(
+    rows.responses.flatMap(({ entries }) => entries.map(agentKeyOf))
   );
+
+  const printedCause = (cause: Finding): Finding => ({
+    ...cause,
+    sources: printedSourcesOf(cause.sources, appendixPrinted),
+  });
+
+  return {
+    data,
+    appendixPrinted,
+    rows,
+    omittedRows,
+    findings: findings
+      .slice(0, keep)
+      .map(({ causes: [first, ...more], ...finding }): PrintedFinding => ({
+        ...finding,
+        causes: [printedCause(first), ...more.map(printedCause)],
+      })),
+    omittedFindings: findings
+      .slice(keep)
+      .reduce((n, f) => n + f.causes.length, 0),
+    agentRows: data.agentRows.filter((a) => printedAgents.has(agentKeyOf(a))),
+  };
+};
+
+export type CompactedView = ReturnType<typeof compactedView>;
+
+/** The JSON model of a compacted report. */
+export const reportModel = ({
+  data,
+  appendixPrinted,
+  rows,
+  omittedRows,
+  findings,
+  omittedFindings,
+  agentRows,
+}: CompactedView): ReportModel => {
+  const { sections, drivers } = data;
 
   // NOTE: the key order is the diagnostics JSON key order; serializeDiagnostics spreads this object.
   return {
     truncated: false,
     provenance: data.provenance,
-    warnings: data.warnings,
+    warnings: warningLines(data),
     reconcile: data.reconcile,
     summary: data.summaryValues,
-    reviewHealth: sections.reviewHealthValues(fold),
+    reviewHealth: {
+      ...sections.reviewHeader,
+      roundRows: rows.health,
+      yields: rows.yield.map((y) => y.value),
+      yieldTotal: sections.yieldTotal,
+      pastCap: sections.pastCap,
+      choices: sections.choices,
+    },
     roles: data.roleRows.map((r) => r.value),
-    tiers: data.tierRows.slice(0, fold.tiers).map((r) => r.value),
+    tiers: rows.tiers.map((r) => r.value),
     stages: data.stageRows.map((r) => r.value),
     costDrivers: drivers?.drivers ?? [],
     grounding: sections.groundingValues,
-    tokensByPlatform: sections.platformValues(fold),
-    tokensByStage: sections.stageValues(fold),
-    phases: sections.phaseRows(fold).map(phaseValuesOf),
+    tokensByPlatform: rows.platform,
+    tokensByStage: rows.stage,
+    phases: rows.phase.map(phaseValuesOf),
     recovery: data.recovery.values,
-    roundTiming: sections.timing.slice(0, fold.timing).flat(),
-    roundWorkload: sections.workload
-      .slice(0, fold.workload)
-      .map((round) => round.value),
+    roundTiming: rows.timing.flat(),
+    roundWorkload: rows.workload.map((round) => round.value),
     agents: {
-      rows: data.agentRows
-        .filter((a) => keptAgents.has(`${a.run}\0${a.id}`))
-        .map(agentValuesOf),
+      rows: agentRows.map(agentValuesOf),
       noLabel: data.noLabel,
-      responseRows: sections.responseAgentRows
-        .slice(0, fold.responses)
-        .map(agentResponseValuesOf),
+      responseRows: rows.responses.map(agentResponseValuesOf),
     },
-    findings: keptCauses.map((f) =>
-      findingValuesOf({
-        ...f,
-        sources: printedSourcesOf(
-          f.sources,
-          appendixPrinted,
-          fold.responses !== 0
-        ),
-      })
-    ),
-    invocations: appendixPrinted ? invocationRowsOf(runs) : [],
+    findings: findings.flatMap((f) => f.causes.map(findingValuesOf)),
+    invocations: appendixPrinted
+      ? invocationRowsOf(data.runs).map(({ value }) => value)
+      : [],
     omitted: {
       ...sections.omitted,
       hosts: data.hostCut.omitted,
       osValues: data.osCut.omitted,
-      findings:
-        findings.reduce((n, f) => n + f.causes.length, 0) - keptCauses.length,
+      findings: omittedFindings,
       costDrivers: drivers?.more?.count ?? 0,
       costDriversUnpriced: drivers?.more?.unpriced ?? 0,
       remainderByTier: (drivers?.more?.byTier ?? []).map(({ tier, cost }) => ({
         tier,
         cost: costValueOf(cost),
       })),
-      tableRows,
+      tableRows: omittedRows,
     },
   };
 };

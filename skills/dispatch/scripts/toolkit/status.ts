@@ -26,6 +26,7 @@ import { designGates, incrementBoard } from "./increments.ts";
 import type { IncrementState } from "./increments.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import {
+  completionNote,
   currentBase,
   integrationCheckout,
   integrationClosed,
@@ -53,7 +54,6 @@ import {
   rowsOf,
 } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
-import { completionNote } from "./report.ts";
 import { openRepositoryReports } from "./repository-reports.ts";
 import { admission } from "./review-admission.ts";
 import type { ReviewBudget } from "./review-admission.ts";

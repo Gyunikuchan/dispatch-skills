@@ -9,8 +9,11 @@ import {
   writeJsonAtomic,
 } from "../lib/node-fs-ext.ts";
 import { enclosingSymbol } from "./domain/code-symbol.ts";
+import {
+  isUnresolvedLocus,
+  parseCodeLocus,
+} from "./domain/finding-identity.ts";
 import { isArtifactReviewKind, INTEGRATION_REVIEW } from "./domain/ids.ts";
-import { isUnresolvedLocus, parseCodeLocus } from "./domain/report.ts";
 import { SEVERITIES } from "./domain/severity.ts";
 import { fallbackNote, underfillNote } from "./fanout/launch.ts";
 import { fallbacksOf, wrapUpsOf } from "./fanout/store.ts";

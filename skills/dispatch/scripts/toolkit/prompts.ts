@@ -23,7 +23,7 @@ import {
   requestAliases,
   REVIEW_TAGS_BY_KIND,
   TAGS_WITHOUT_FAMILY,
-} from "./domain/report.ts";
+} from "./domain/review-reply.ts";
 import type { ReviewKind } from "./domain/types.ts";
 import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";

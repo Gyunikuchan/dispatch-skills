@@ -1,16 +1,18 @@
 import { rejectionState } from "./confirmations.ts";
 import type { ConfirmationRound } from "./confirmations.ts";
-import { findingUnits } from "./domain/finding-units.ts";
-import { rejectionId } from "./domain/ids.ts";
 import {
   collectFindings,
   identityKey,
   matchFinding,
   parseCodeLocus,
+} from "./domain/finding-identity.ts";
+import { findingUnits } from "./domain/finding-units.ts";
+import { rejectionId } from "./domain/ids.ts";
+import {
   parseReport,
   requestAliases,
   slotRequests,
-} from "./domain/report.ts";
+} from "./domain/review-reply.ts";
 import {
   findingRulings,
   gatingSeverity,

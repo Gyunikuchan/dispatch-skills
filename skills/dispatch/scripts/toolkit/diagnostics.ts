@@ -1,12 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { nodeErrorCode, stripBom } from "../lib/fs-ext.ts";
-import { isRecord, sortedJson } from "../lib/json.ts";
+import { nodeErrorCode } from "../lib/fs-ext.ts";
+import { sortedJson } from "../lib/json.ts";
 import { writeAtomic, writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import { loadPricing } from "../lib/pricing.ts";
 import type { Pricer } from "../lib/pricing.ts";
-import { statePath, stateRel } from "../lib/session-paths.ts";
+import { statePath } from "../lib/session-paths.ts";
 import { readManifest } from "../lib/session.ts";
 import type { LaunchScope } from "../lib/usage/dispatch-role.ts";
 import type { HostWindow, PhaseMilestone } from "../lib/usage/rows.ts";
@@ -34,35 +34,18 @@ import { reviewYieldFacts } from "./diagnostics-yield.ts";
 import { opt } from "./domain/defined.ts";
 import { REFUSED_REQUESTS } from "./domain/diagnostic-events.ts";
 import type { RunFacts } from "./domain/diagnostics-facts.ts";
-import {
-  retroObservations,
-  ruleOfForm,
-  shippedRule,
-} from "./domain/diagnostics-gates.ts";
 import { serializeDiagnostics } from "./domain/diagnostics-json.ts";
 import { renderDiagnostics } from "./domain/diagnostics-render.ts";
-import {
-  CATEGORIES,
-  DIAGNOSTIC_LIMITS,
-  RETRO_REJECTIONS,
-} from "./domain/diagnostics-types.ts";
-import type { RetroRejection } from "./domain/diagnostics-types.ts";
+import { joinWarnings } from "./domain/format.ts";
 import { reviewStageOf } from "./domain/ids.ts";
-import { groundingPhaseOf } from "./domain/report-findings.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { diagnosticsOn } from "./host-config.ts";
 import { foldLedger } from "./ledger.ts";
-import { resultFilePattern } from "./output.ts";
 import { binding, latest, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
-import { entriesOrEmpty, readStored } from "./stored-file.ts";
+import { readRetro, retroWarning } from "./retro.ts";
 import { verificationCycles } from "./verification-state.ts";
 import { launches } from "./writer-state.ts";
-
-interface RetroRead {
-  retroState: NonNullable<RunFacts["retroState"]>;
-  observations?: unknown;
-}
 
 /** A verb from the artifacts alone: writer tasks, then the latest bind's plan or design, then review rounds, verification cycles, a confirmed or bound spec. */
 const verbOf = (
@@ -98,62 +81,6 @@ const verbOf = (
     fold.records.some((r) => r.kind === "confirm")
     ? "spec"
     : undefined;
-};
-
-/** The note without its `rule` when its form is wrong or the shipped file lacks its heading; without a skill root only `none` stays. */
-const checkedNote = (note: unknown, skillRoot: string | undefined) => {
-  if (!isRecord(note) || !("rule" in note)) {
-    return note;
-  }
-
-  const rule = ruleOfForm(note["rule"]);
-
-  const readShipped = (component: string) => {
-    if (skillRoot === undefined) {
-      return null;
-    }
-
-    try {
-      return fs.readFileSync(path.join(skillRoot, component), "utf-8");
-    } catch {
-      return null;
-    }
-  };
-
-  if (rule !== undefined && shippedRule(rule, readShipped) !== undefined) {
-    return note;
-  }
-
-  const { rule: _dropped, ...rest } = note;
-
-  return rest;
-};
-
-const readRetro = (file: string, skillRoot?: string): RetroRead => {
-  try {
-    let observations: unknown = JSON.parse(
-      stripBom(fs.readFileSync(file, "utf-8"))
-    );
-
-    let retroState: RetroRead["retroState"] = "invalid";
-
-    if (Array.isArray(observations)) {
-      retroState = observations.length ? "collected" : "empty";
-      observations = observations.map((note: unknown) =>
-        checkedNote(note, skillRoot)
-      );
-    }
-
-    return { retroState, observations };
-  } catch (error) {
-    if (nodeErrorCode(error) === "ENOENT") {
-      return { retroState: "missing" };
-    }
-
-    return {
-      retroState: error instanceof SyntaxError ? "malformed" : "unreadable",
-    };
-  }
 };
 
 const aggregateOutcome = (values: (string | undefined)[]) => {
@@ -486,10 +413,8 @@ const readRun = (
       verbOf(fold, tasks.size > 0, rounds.length > 0, verifications.length > 0)
     ),
     outcome,
-    timingScope: "tool-calls",
     ...opt("captureSpan", captureSpanOf(captures)),
     os: process.platform,
-    ...opt("host", hostNames[0]),
     ...(hostNames.length && { hosts: hostNames }),
     ...startOf(session, captures, hostContext),
     phases,
@@ -539,21 +464,21 @@ export const sessionFacts = (...run: Parameters<typeof readRun>) =>
 const windowsOf = (runs: readonly RunRead[]) =>
   runs.flatMap(({ hostLog }) => hostLog.map(({ window }) => window));
 
-/** A written report: its path, and the JSON warning when the report was written but its JSON was not. */
+/** A written report: its path, and the warning when the report was written but its JSON was not. */
 interface DiagnosticsWritten {
   path: string;
-  jsonWarning?: string;
+  warning?: string;
 }
 
-// NOTE: The warning names only the error code, never the path, and the 64-byte cap keeps it short in the result summary.
-const jsonWarningOf = (error: unknown) => {
+// NOTE: The warning names only the error code, never the message or path, and the 32-character cap keeps it short in the result summary.
+const failureText = (what: string, error: unknown) => {
   const code = nodeErrorCode(error);
   const named = code !== undefined && /^[A-Z0-9_]{1,32}$/u.test(code);
 
-  return `diagnostics.json not written (${named ? code : "error"})`;
+  return `${what} (${named ? code : "error"})`;
 };
 
-/** Writes the report and its JSON from one render: removes the earlier JSON, writes the report, then writes the JSON. */
+/** Writes the report and its JSON from one render, which comes first so that a failed one loses nothing; the earlier JSON goes before the report changes, so it never describes another report. */
 export const writeDiagnosticsPair = (
   session: string,
   runs: readonly RunFacts[],
@@ -562,10 +487,9 @@ export const writeDiagnosticsPair = (
   const output = path.join(session, "diagnostics.md");
   const json = path.join(session, "diagnostics.json");
 
-  fs.rmSync(json, { force: true });
-
   const rendered = renderDiagnostics(runs, pricer);
 
+  fs.rmSync(json, { force: true });
   writeAtomic(output, rendered.text);
 
   try {
@@ -573,17 +497,21 @@ export const writeDiagnosticsPair = (
 
     return { path: output };
   } catch (error) {
-    return { path: output, jsonWarning: jsonWarningOf(error) };
+    return {
+      path: output,
+      warning: failureText("diagnostics.json not written", error),
+    };
   }
 };
 
+/** Renders the report as an extra of another command: a failure gives no path and a warning, never an error. */
 export const optionalDiagnostics = (
   session: string,
   fold: Fold,
   outcome: string,
   host?: HostRenderContext & { deps: Pick<CliDeps, "skillRoot"> },
   siblings: readonly RunRead[] = []
-): DiagnosticsWritten | undefined => {
+): Partial<DiagnosticsWritten> => {
   try {
     const own = readRun(
       session,
@@ -609,131 +537,9 @@ export const optionalDiagnostics = (
       }),
       host && loadPricing(host.deps.skillRoot)
     );
-  } catch {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the written and failed branches.
-    return undefined;
+  } catch (error) {
+    return { warning: failureText("diagnostics render failed", error) };
   }
-};
-
-export const joinWarnings = (...parts: readonly (string | undefined)[]) => {
-  const kept = parts.filter((part) => part !== undefined && part !== "");
-
-  return kept.length ? kept.join("; ") : undefined;
-};
-
-const EXPLORER_RESULT = resultFilePattern("brief", "explorer");
-
-const RETRO_FORMS: Record<RetroRejection, string> = {
-  "over cap": `at most ${DIAGNOSTIC_LIMITS.observations} notes`,
-  "invalid id": "1-48 letters, digits, _ or -, no UUID or long hex string",
-  "duplicate id": "each id used once",
-  "unknown component":
-    "a shipped Dispatch file, relative to the skill root, such as SKILL.md",
-  "unknown category": Object.keys(CATEGORIES).join(", "),
-  "invalid text": `evidence, impact and proposedFix each non-empty, at most ${DIAGNOSTIC_LIMITS.fieldBytes} bytes, with no absolute path, URL, email, UUID or secret`,
-};
-
-const RETRO_NAMED_MAX = 8;
-
-const namedNotes = (notes: readonly string[]) => {
-  const left = notes.length - RETRO_NAMED_MAX;
-
-  return [
-    ...notes.slice(0, RETRO_NAMED_MAX),
-    ...(left > 0 ? [`+${left} more`] : []),
-  ].join(", ");
-};
-
-// NOTE: Only a gated id is repeated, because a refused field can hold private text.
-const refusedNotes = (
-  rejections: ReturnType<typeof retroObservations>["rejections"]
-) => {
-  const named = namedNotes(
-    rejections.map(
-      ({ position, id, reason }) => `${id ?? `note ${position}`} (${reason})`
-    )
-  );
-
-  const forms = RETRO_REJECTIONS.filter((reason) =>
-    rejections.some((rejection) => rejection.reason === reason)
-  ).map((reason) => `${reason}: ${RETRO_FORMS[reason]}`);
-
-  return `Retro notes refused: ${named}. Accepted forms: ${forms.join("; ")}. Fix ${stateRel("retro.json")}, then run diagnostics render.`;
-};
-
-const missingGrounding = (
-  session: string,
-  values: ReturnType<typeof retroObservations>["values"]
-) => {
-  if (values.some((item) => groundingPhaseOf(item) !== undefined)) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the ungrounded and warning branches.
-    return undefined;
-  }
-
-  const results = statePath(session, "results");
-  let entries: fs.Dirent[];
-
-  try {
-    entries = entriesOrEmpty(results);
-  } catch {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the unreadable and warning branches.
-    return undefined;
-  }
-
-  for (const entry of entries) {
-    if (!entry.isFile() || !EXPLORER_RESULT.test(entry.name)) {
-      continue;
-    }
-
-    const result = readStored(path.join(results, entry.name));
-
-    if (
-      result.state === "ok" &&
-      isRecord(result.value) &&
-      result.value["kind"] === "map"
-    ) {
-      return `Map explorer brief recorded. Add a valid grounding-<phase> item to ${stateRel("retro.json")}, then run diagnostics render.`;
-    }
-  }
-
-  // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the warning and ungrounded branches.
-  return undefined;
-};
-
-/** The friction notes that name no rule; a grounding note needs none. */
-const unruledNotes = (
-  values: ReturnType<typeof retroObservations>["values"]
-) => {
-  const ids = values.flatMap((note) =>
-    note.rule === undefined && groundingPhaseOf(note) === undefined
-      ? [note.id]
-      : []
-  );
-
-  return ids.length
-    ? `Retro notes without a valid rule: ${namedNotes(ids)}. Accepted forms: none, or <file>.md#<heading> for a heading of a shipped Dispatch file, such as references/review-rules.md#adjudicate. Fix ${stateRel("retro.json")}, then run diagnostics render.`
-    : undefined;
-};
-
-export const retroWarning = (session: string, skillRoot: string) => {
-  const file = statePath(session, "retro.json");
-  const { retroState, observations } = readRetro(file, skillRoot);
-
-  if (retroState === "missing") {
-    return `Host retro missing: merge retro notes into ${file} (write [] when none), then run diagnostics render.`;
-  }
-
-  if (!Array.isArray(observations)) {
-    return `Host retro uncollected. Write a JSON array [{id,component,rule,category,evidence,impact,proposedFix}] to ${stateRel("retro.json")}, then run diagnostics render.`;
-  }
-
-  const { values, rejections } = retroObservations(observations);
-
-  return joinWarnings(
-    rejections.length ? refusedNotes(rejections) : undefined,
-    unruledNotes(values),
-    missingGrounding(session, values)
-  );
 };
 
 /** The run of each completed increment of a design session, in ledger order; a session that cannot be read adds one warning naming its increment. */
@@ -809,18 +615,18 @@ export const diagnosticsRender = async ({
     increments.runs
   );
 
-  if (written === undefined) {
+  if (written.path === undefined) {
     return {
       ok: false,
       exit: 4,
       reason: "diagnostics-failed",
-      summary: "diagnostics render failed; existing diagnostics.md unchanged",
+      summary: `${written.warning}; existing diagnostics.md unchanged`,
       value: { path: null },
     };
   }
 
   const warning = joinWarnings(
-    written.jsonWarning,
+    written.warning,
     retroWarning(session, deps.skillRoot),
     ...increments.warnings
   );

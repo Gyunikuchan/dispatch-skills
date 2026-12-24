@@ -15,28 +15,14 @@ export const CATEGORIES = {
 
 export type Category = keyof typeof CATEGORIES;
 
-export interface RetroObservation {
-  id: string;
-  component: string;
-  /** `none`, or `<file>.md#<heading>` of the Dispatch rule that covers the case. */
-  rule?: string;
-  category: Category;
-  evidence: string;
-  impact: string;
-  proposedFix: string;
-}
+const RANK = Object.keys(CATEGORIES);
 
-/** Retro gate rejection reasons, in the order the Summary lists them. */
-export const RETRO_REJECTIONS = [
-  "over cap",
-  "invalid id",
-  "duplicate id",
-  "unknown component",
-  "unknown category",
-  "invalid text",
-] as const;
-
-export type RetroRejection = (typeof RETRO_REJECTIONS)[number];
+export const bySeverity = <T extends { category: Category }>(
+  items: readonly T[]
+) =>
+  [...items].toSorted(
+    (a, b) => RANK.indexOf(a.category) - RANK.indexOf(b.category)
+  );
 
 /** The record a heuristic reads with no report row: toolkit refusals (H8) and writer launches (H9). */
 export type RecordKind = "toolkit refusals" | "writer launches" | "host usage";

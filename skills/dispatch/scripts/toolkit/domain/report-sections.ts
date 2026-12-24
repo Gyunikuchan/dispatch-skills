@@ -20,7 +20,6 @@ import type {
   YieldIssueFacts,
   YieldRowFacts,
 } from "./diagnostics-facts.ts";
-import { phaseName, reviewSubjectKey } from "./diagnostics-heuristics.ts";
 import { LIST_CAPS } from "./diagnostics-types.ts";
 import type {
   CountValue,
@@ -28,7 +27,6 @@ import type {
   PastCapRowValues,
   PhaseRowValues,
   ReviewChoiceRowValues,
-  ReviewHealthValues,
   ReviewRoundRowValues,
   ReviewYieldRowValues,
   ReviewYieldTotalValues,
@@ -39,6 +37,7 @@ import type {
 } from "./diagnostics-types.ts";
 import { DASH, NA } from "./format.ts";
 import { isArtifactReviewKind } from "./ids.ts";
+import { phaseName, reviewSubjectKey } from "./phase-names.ts";
 import { reviewRoundsOf } from "./recovery.ts";
 import {
   NOT_APPLICABLE_COUNT,
@@ -67,6 +66,7 @@ import {
 import type { UsageSample } from "./usage-math.ts";
 import {
   costsOf,
+  hasPartialCost,
   invocationUnits,
   unitGroupsOf,
   unitSamples,
@@ -100,37 +100,60 @@ export const FOLD_ORDER = [
 
 export type FoldTable = (typeof FOLD_ORDER)[number];
 
+/** The rows that each folded table keeps, or the rows it omits. */
 export type Fold = Partial<Record<FoldTable, number>>;
 
-/** Keeps the `keep` best-ranked rows (high cost, low cost, tokens, key; unpriced counts 0) in normal order and merges the rest into one trailing row. */
-const foldTable = <R extends Foldable>(
+/** A table that compaction can shorten: `at` gives its rows when `keep` of its `count` rows stay, and all of them without `keep`. */
+export interface FoldableTable<R> {
+  count: number;
+  at: (keep: number | undefined) => R[];
+}
+
+/** A table that drops the rows past the fold, and past `cap`. */
+export const cutTable = <R>(
   rows: readonly R[],
-  keep: number | undefined,
+  cap = rows.length
+): FoldableTable<R> => {
+  const count = Math.min(rows.length, cap);
+
+  return { count, at: (keep = count) => rows.slice(0, keep) };
+};
+
+/** Keeps the `keep` best-ranked rows (high cost, low cost, tokens, key; unpriced counts 0) in normal order and merges the rest into one trailing row. */
+const mergeTable = <R extends Foldable, V>(
+  rows: readonly R[],
   merge: (rest: R[]) => R,
+  valueOf: (row: R) => V,
   pinned: (row: R) => boolean = () => false
-) => {
+): FoldableTable<V> => {
   const free = rows.filter((r) => !pinned(r));
 
-  if (keep === undefined || keep >= free.length) {
-    return [...rows];
-  }
+  const foldedTo = (keep: number) => {
+    const best = free
+      .map((r) => ({ r, c: costRangeOf(sumCost(costsOf(r.units))) }))
+      .toSorted(
+        (a, b) =>
+          b.c.high - a.c.high ||
+          b.c.low - a.c.low ||
+          b.r.tokens - a.r.tokens ||
+          (a.r.key < b.r.key ? -1 : 1)
+      );
 
-  const best = free
-    .map((r) => ({ r, c: costRangeOf(sumCost(costsOf(r.units))) }))
-    .toSorted(
-      (a, b) =>
-        b.c.high - a.c.high ||
-        b.c.low - a.c.low ||
-        b.r.tokens - a.r.tokens ||
-        (a.r.key < b.r.key ? -1 : 1)
-    );
+    const kept = new Set(best.slice(0, keep).map(({ r }) => r));
 
-  const kept = new Set(best.slice(0, keep).map(({ r }) => r));
+    return [
+      ...rows.filter((r) => pinned(r) || kept.has(r)),
+      merge(free.filter((r) => !kept.has(r))),
+    ];
+  };
 
-  return [
-    ...rows.filter((r) => pinned(r) || kept.has(r)),
-    merge(free.filter((r) => !kept.has(r))),
-  ];
+  return {
+    count: free.length,
+    at: (keep) =>
+      (keep === undefined || keep >= free.length ? rows : foldedTo(keep)).map(
+        (r) => valueOf(r)
+      ),
+  };
 };
 
 export const smaller = (rest: readonly unknown[]) =>
@@ -648,8 +671,7 @@ export const sectionsOf = (
 
       const costPartial =
         attempts.some((a) => a.usage === undefined) ||
-        units.some((u) => (u.coverage?.length ?? 0) > 0) ||
-        units.some((u) => u.cost !== undefined && !u.cost.priced);
+        units.some(hasPartialCost);
 
       const value: ReviewYieldRowValues = {
         platform:
@@ -860,26 +882,41 @@ export const sectionsOf = (
     timing,
     workload,
     hasReviewHealth,
-    reviewHealthValues: (fold: Fold): ReviewHealthValues => ({
-      ...reviewHeader,
-      roundRows: roundRows.slice(0, fold.health),
-      yields: yieldEntries.slice(0, fold.yield).map((y) => y.value),
-      yieldTotal,
-      pastCap: pastCapCut.kept,
-      choices: choiceLines.filter((line) => keptChoices.has(line)),
-    }),
+    reviewHeader,
+    pastCap: pastCapCut.kept,
+    choices: choiceLines.filter((line) => keptChoices.has(line)),
     groundingValues: groundingCut.kept,
-    platformValues: (fold: Fold): TokenPlatformRowValues[] =>
-      foldTable(platformRows, fold.platform, mergePlatforms).map((r) => ({
-        platform: r.platform,
-        ...tokenClassesOf(r.samples),
-        coverage:
-          [...r.segments, ...knownSourceNotes(r.units)].join(" · ") || DASH,
-        costNotes: [...r.costNotes, ...rateNotes(r.units)],
-        cost: costValueOf(sumCost(costsOf(r.units))),
-      })),
-    stageValues: (fold: Fold): TokenStageRowValues[] =>
-      foldTable(tokenRows, fold.stage, mergeStages).map((r) => ({
+    omitted: {
+      groundingRows: groundingCut.omitted,
+      roundsPastCapLines: pastCapCut.omitted,
+      fixChoiceLines: fixCut.omitted,
+      stepBackLines: stepBackCut.omitted,
+    },
+    tables: {
+      responses: cutTable(responseAgentRows),
+      timing: cutTable(timing),
+      workload: cutTable(workload),
+      health: cutTable(roundRows),
+      yield: cutTable(yieldEntries),
+      phase: mergeTable(
+        phaseRows,
+        mergePhases,
+        (r) => r,
+        (r) => r.pinned
+      ),
+      platform: mergeTable(
+        platformRows,
+        mergePlatforms,
+        (r): TokenPlatformRowValues => ({
+          platform: r.platform,
+          ...tokenClassesOf(r.samples),
+          coverage:
+            [...r.segments, ...knownSourceNotes(r.units)].join(" · ") || DASH,
+          costNotes: [...r.costNotes, ...rateNotes(r.units)],
+          cost: costValueOf(sumCost(costsOf(r.units))),
+        })
+      ),
+      stage: mergeTable(tokenRows, mergeStages, (r): TokenStageRowValues => ({
         stage: r.stage,
         platform: r.platform,
         role: r.role,
@@ -893,24 +930,6 @@ export const sectionsOf = (
         costNotes: costNotesOf(r),
         cost: costValueOf(sumCost(costsOf(r.units))),
       })),
-    phaseRows: (fold: Fold) =>
-      foldTable(phaseRows, fold.phase, mergePhases, (r) => r.pinned),
-    responseAgentRows,
-    omitted: {
-      groundingRows: groundingCut.omitted,
-      roundsPastCapLines: pastCapCut.omitted,
-      fixChoiceLines: fixCut.omitted,
-      stepBackLines: stepBackCut.omitted,
-    },
-    counts: {
-      responses: responseAgentRows.length,
-      timing: timing.length,
-      workload: workload.length,
-      health: roundRows.length,
-      yield: yieldEntries.length,
-      stage: tokenRows.length,
-      phase: phaseRows.filter((r) => !r.pinned).length,
-      platform: platformRows.length,
     },
   };
 };

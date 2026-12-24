@@ -1,22 +1,14 @@
-import { isCount, isNonBlank, isIsoDate, isRecord } from "../../lib/json.ts";
+import { isCount, isNonBlank, isIsoDate } from "../../lib/json.ts";
 import { validSessionId } from "../../lib/session-id.ts";
 import { HOST_ROLES, MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
-import { COMPONENTS } from "./components.ts";
-import { opt } from "./defined.ts";
 import {
   DELEGATE_AGENT,
   isActorAgent,
   REVIEW_KEY,
   SUBJECT_ID,
 } from "./diagnostic-events.ts";
-import { CATEGORIES, DIAGNOSTIC_LIMITS } from "./diagnostics-types.ts";
-import type {
-  Category,
-  RetroObservation,
-  RetroRejection,
-} from "./diagnostics-types.ts";
+import { DIAGNOSTIC_LIMITS } from "./diagnostics-types.ts";
 import type { Gate } from "./gate.ts";
-import { headingSlug, sectionOf } from "./markdown-structure.ts";
 
 // SECTION: Field gates
 
@@ -40,7 +32,7 @@ const locatorFree = (v: string) => !PROHIBITED.some((re) => re.test(v));
 const REFUSAL_WORD =
   /^[`'"(]?(?:-{0,2}[A-Za-z][A-Za-z-]{0,23}|(?:data|record)\.[A-Za-z][A-Za-z-]{0,23})[`'")]?[.,;:]?$/u;
 
-const REFUSAL_REDACTED = "<redacted>";
+export const REFUSAL_REDACTED = "<redacted>";
 const REFUSAL_MESSAGE_BYTES = 160;
 
 /**
@@ -113,6 +105,11 @@ export const delegateAgent = match(DELEGATE_AGENT);
 export const subjectId = match(SUBJECT_ID);
 export const reviewId = match(REVIEW_KEY);
 export const itemId = match(/^[A-Za-z0-9_-]{1,48}$/u);
+
+/** What `itemId` accepts, for a repair message. */
+export const ITEM_ID_FORM =
+  "1-48 letters, digits, _ or -, no UUID or long hex string";
+
 export const targetSlot = match(/^[A-Za-z0-9_-]{1,40}\[\d{1,3}\]$/u);
 export const configKey = match(/^[A-Za-z0-9_-]{1,40}$/u);
 export const version = match(/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]{1,32})?$/u);
@@ -194,136 +191,9 @@ export const isoInstant: Gate<string> = (v) => {
 };
 
 /** One-line host or validator text, or undefined when empty, oversized, or carrying a prohibited locator. */
-const safeText = (v: unknown) =>
+export const safeText = (v: unknown) =>
   isNonBlank(v) &&
   Buffer.byteLength(v) <= DIAGNOSTIC_LIMITS.fieldBytes &&
   locatorFree(v)
     ? v.replaceAll(/\s+/gu, " ").trim()
     : undefined;
-
-const componentOf = (v: unknown) =>
-  (typeof v === "string" ? [v.replace(/^skills\/dispatch\//u, "")] : []).find(
-    (relative) => COMPONENTS.has(relative)
-  );
-
-/** The normalized rule of a note by its form alone: `none`, or a shipped `.md` component and a heading anchor; `undefined` for any other value. */
-export const ruleOfForm = (v: unknown) => {
-  const text = safeText(v);
-
-  if (text === undefined || text === "none") {
-    return text;
-  }
-
-  const at = text.indexOf("#");
-  const file = componentOf(text.slice(0, at));
-  const anchor = text.slice(at + 1);
-
-  return at > 0 &&
-    file?.endsWith(".md") === true &&
-    anchor !== "" &&
-    headingSlug(anchor) === anchor
-    ? `${file}#${anchor}`
-    : undefined;
-};
-
-/** A rule of the right form when it is `none` or its shipped file, as `readShipped` gives it, has its heading. */
-export const shippedRule = (
-  rule: string,
-  readShipped: (component: string) => string | null
-) => {
-  if (rule === "none") {
-    return rule;
-  }
-
-  const [file = "", anchor = ""] = rule.split("#");
-  const text = readShipped(file);
-
-  return text !== null && sectionOf(text, anchor) !== null ? rule : undefined;
-};
-
-const isCategory = (key: string): key is Category =>
-  Object.hasOwn(CATEGORIES, key);
-
-const categoryOf = (v: unknown) =>
-  Object.keys(CATEGORIES)
-    .filter(isCategory)
-    .find((key) => v === key || v === CATEGORIES[key]);
-
-// SECTION: Retro gate
-
-/** Gates host retro items: at most `DIAGNOSTIC_LIMITS.observations`, valid id, dispatch-owned component, known category, bounded locator-free text. Each rejection counts once under the first rule it breaks. */
-export const retroObservations = (value: unknown) => {
-  const rejectedBy: Partial<Record<RetroRejection, number>> = {};
-
-  /** One entry per refused note, in input order; `position` counts from 1. */
-  const rejections: {
-    position: number;
-    id?: string;
-    reason: RetroRejection;
-  }[] = [];
-
-  if (!Array.isArray(value)) {
-    return {
-      state: "invalid",
-      values: [],
-      rejected: 0,
-      rejectedBy,
-      rejections,
-    };
-  }
-
-  const items: unknown[] = value;
-  const values: RetroObservation[] = [];
-
-  for (const [index, item] of items.entries()) {
-    const row = isRecord(item) ? item : {};
-    const id = itemId(row["id"]);
-
-    const reject = (reason: RetroRejection) => {
-      rejections.push({ position: index + 1, ...opt("id", id), reason });
-      rejectedBy[reason] = (rejectedBy[reason] ?? 0) + 1;
-    };
-
-    const component = componentOf(row["component"]);
-    const category = categoryOf(row["category"]);
-    const evidence = safeText(row["evidence"]);
-    const impact = safeText(row["impact"]);
-    const proposedFix = safeText(row["proposedFix"]);
-
-    if (index >= DIAGNOSTIC_LIMITS.observations) {
-      reject("over cap");
-    } else if (id === undefined) {
-      reject("invalid id");
-    } else if (values.some((v) => v.id === id)) {
-      reject("duplicate id");
-    } else if (component === undefined) {
-      reject("unknown component");
-    } else if (category === undefined) {
-      reject("unknown category");
-    } else if (
-      evidence === undefined ||
-      impact === undefined ||
-      proposedFix === undefined
-    ) {
-      reject("invalid text");
-    } else {
-      values.push({
-        id,
-        component,
-        ...opt("rule", ruleOfForm(row["rule"])),
-        category,
-        evidence,
-        impact,
-        proposedFix,
-      });
-    }
-  }
-
-  return {
-    state: items.length ? "collected" : "empty",
-    values,
-    rejected: rejections.length,
-    rejectedBy,
-    rejections,
-  };
-};

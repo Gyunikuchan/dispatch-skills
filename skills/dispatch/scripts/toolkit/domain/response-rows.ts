@@ -168,7 +168,7 @@ export const responseEvidence = (runs: readonly RunFacts[]) => {
       }
     }
 
-    if ((run.collection?.partial ?? 0) > 0) {
+    if (run.collection.partial > 0) {
       unknown("delegate");
     }
 

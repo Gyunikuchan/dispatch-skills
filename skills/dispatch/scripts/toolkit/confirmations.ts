@@ -9,7 +9,11 @@ import {
   reviewKindOf,
   reviewSubjectPrefix,
 } from "./domain/ids.ts";
-import { parseReport, requestAliases, slotRequests } from "./domain/report.ts";
+import {
+  parseReport,
+  requestAliases,
+  slotRequests,
+} from "./domain/review-reply.ts";
 import {
   effectiveSeverity,
   findingRulings,

@@ -26,6 +26,7 @@ import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/doma
 import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
 import { defined } from "../../helpers/guards.ts";
+import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 import { agyDb, opencodeDb } from "../../helpers/usage-db.ts";
 import type { OpencodeStore } from "../../helpers/usage-db.ts";
 import {
@@ -234,9 +235,7 @@ test("resumed launch subtracts usage already recorded for its session", async ()
     usage: defined(normalizeUsage(value)),
   }));
 
-  const report = renderDiagnostics([
-    { phases: [], reviews: [], invocations: rows },
-  ]).text;
+  const report = renderDiagnostics([{ ...EMPTY_RUN, invocations: rows }]).text;
 
   assert.match(
     report,

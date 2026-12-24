@@ -16,7 +16,7 @@ import {
   reviewId,
 } from "./domain/ids.ts";
 import type { InterRound } from "./domain/prompt.ts";
-import type { ConfirmationDecision } from "./domain/report.ts";
+import type { ConfirmationDecision } from "./domain/review-reply.ts";
 import {
   findingRulings,
   gatingSeverity,

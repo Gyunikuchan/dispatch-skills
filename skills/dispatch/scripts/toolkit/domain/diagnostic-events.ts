@@ -7,7 +7,15 @@ export const REVIEW_KEY = /^review-[a-f0-9]{16}$/u;
 export const DELEGATE_AGENT = /^delegate-(?:child-)?[a-f0-9]{16}$/u;
 export const DELEGATE_CHILD_PREFIX = "delegate-child-";
 
-export const reviewKey = (subject: string) => `review-${subject}`;
+const REVIEW_PREFIX = "review-";
+
+export const reviewKey = (subject: string) => `${REVIEW_PREFIX}${subject}`;
+
+/** The subject that `reviewKey` made a key of. */
+export const reviewSubjectOf = (key: string) => key.slice(REVIEW_PREFIX.length);
+
+/** The platform or model name of a launch whose record names none. */
+export const UNRECORDED_NAME = "unavailable";
 
 export const delegateAgentId = (child: boolean, hash: string) =>
   `${child ? DELEGATE_CHILD_PREFIX : "delegate-"}${hash}`;

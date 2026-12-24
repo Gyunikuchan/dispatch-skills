@@ -29,6 +29,7 @@ import {
   slotPath,
   roundDirectory,
 } from "../../helpers/review-round.ts";
+import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";
@@ -1231,7 +1232,7 @@ const handBuilt = (
   rows: RowSeed[],
   issues: [number[], "accepted" | "rejected" | undefined][]
 ): RunFacts => ({
-  phases: [],
+  ...EMPTY_RUN,
   invocations: rows.flatMap(({ platform, model, effort, attempts = [] }) =>
     attempts.map((launch) => ({
       phase: "review",
@@ -1245,7 +1246,6 @@ const handBuilt = (
       ...launch,
     }))
   ),
-  reviews: [],
   reviewYield: {
     rows: rows.map(({ attempts: _launches, ...row }) => ({
       rounds: 0,

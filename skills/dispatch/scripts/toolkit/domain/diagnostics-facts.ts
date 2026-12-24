@@ -55,7 +55,6 @@ import { DASH } from "./format.ts";
 import {
   boolean,
   flag,
-  keyed,
   listOf,
   object,
   oneOf,
@@ -80,6 +79,8 @@ const clamped: Gate<number> = (raw) => {
 
   return n === undefined ? undefined : Math.min(COUNTER_MAX, n);
 };
+
+const tally = orElse(clamped, 0);
 
 // SECTION: Provenance
 
@@ -615,16 +616,14 @@ const runFacts = object({
       (span) => (span.end < span.start ? undefined : span)
     )
   ),
-  retroState: optional(
-    oneOf([
-      "missing",
-      "unreadable",
-      "malformed",
-      "invalid",
-      "empty",
-      "collected",
-    ] as const)
-  ),
+  retroState: oneOf([
+    "missing",
+    "unreadable",
+    "malformed",
+    "invalid",
+    "empty",
+    "collected",
+  ] as const),
   /** Verification cycles with a record; `untimed` counts cycles whose start no brief record marks. */
   verification: optional(
     object({
@@ -634,20 +633,15 @@ const runFacts = object({
       untimed: optional(positive),
     })
   ),
-  collection: optional(
-    keyed(
-      [
-        "completed",
-        "partial",
-        "corrupt",
-        "unreadable",
-        "incomplete",
-        "storageFailed",
-      ],
-      clamped
-    )
-  ),
-  provenance: optional(listOf(object(BUILD_SNAPSHOT), 100)),
+  collection: object({
+    completed: tally,
+    partial: tally,
+    corrupt: tally,
+    unreadable: tally,
+    incomplete: tally,
+    storageFailed: tally,
+  }),
+  provenance: listOf(object(BUILD_SNAPSHOT), 100),
   rejectedTools: optional(
     listOf(
       object({
@@ -667,13 +661,11 @@ const runFacts = object({
   ),
   relaunches: optional(clamped),
   os: optional(token),
-  host: optional(token),
   verb: optional(
     oneOf(["spec", "design", "plan", "review", "verify", "implement"] as const)
   ),
   level: optional(oneOf(LEVELS)),
   outcome: optional(token),
-  timingScope: optional(oneOf(["tool-calls"] as const)),
   phases: listOf(phaseFacts),
   invocations: listOf(invocationFacts),
   reviews: listOf(reviewFacts),

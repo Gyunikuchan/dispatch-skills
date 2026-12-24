@@ -25,6 +25,7 @@ import type {
 import { formatDuration } from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
 import { costValueOf } from "../../../../skills/dispatch/scripts/toolkit/domain/report-values.ts";
 import { defined } from "../../../helpers/guards.ts";
+import { EMPTY_RUN } from "../../../helpers/run-facts.ts";
 
 // SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
 const invocation = (overrides: Partial<InvocationFacts> = {}) =>
@@ -51,9 +52,11 @@ const bare = (overrides: Partial<InvocationFacts> = {}) => {
 // SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
 const facts = (overrides: Partial<RunFacts> = {}) =>
   ({
+    ...EMPTY_RUN,
     provenance: [{ version: "0.7.1", build: "ab".repeat(32) }],
     os: "windows",
-    host: "claude",
+    hosts: ["claude"],
+    retroState: overrides.observations === undefined ? "missing" : "collected",
     verb: "review",
     level: "medium",
     outcome: "complete",
@@ -66,7 +69,6 @@ const facts = (overrides: Partial<RunFacts> = {}) =>
       },
     ],
     invocations: [invocation()],
-    reviews: [],
     ...overrides,
   }) as RunFacts;
 

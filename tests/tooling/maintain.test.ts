@@ -17,6 +17,7 @@ import {
 import { COMPONENTS } from "../../skills/dispatch/scripts/toolkit/domain/components.ts";
 import { heuristics } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import { defined } from "../helpers/guards.ts";
+import { EMPTY_RUN } from "../helpers/run-facts.ts";
 import { copySkill } from "../helpers/skill-copy.ts";
 import { OVERLAY_ROOT, readOverlay } from "../integration/scan.ts";
 
@@ -142,9 +143,7 @@ test("H8 cites the toolkit module that exports each action's handler", async () 
       const rejected = { tool, action, cls: "invalid-input", message: "bad" };
 
       const finding = heuristics({
-        phases: [],
-        invocations: [],
-        reviews: [],
+        ...EMPTY_RUN,
         rejectedTools: [rejected, rejected],
       }).find((f) => f.source === "H8");
 

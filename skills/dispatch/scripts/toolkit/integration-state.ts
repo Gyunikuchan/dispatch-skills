@@ -215,3 +215,15 @@ export const pendingIntegration = (fold: Fold) =>
   rowsOf(fold, "integrate", "started").findLast(
     (row) => !integrationEnded(fold, row.data.task, row.seq)
   );
+
+/** The note that marks `report complete` done, keyed by the latest non-note record so any later record reopens the completion. */
+export const completionNote = (fold: Fold) => {
+  const seq = fold.records.findLast((row) => row.kind !== "note")?.seq ?? 0;
+
+  return {
+    kind: "note",
+    by: "tool",
+    key: `report-complete:${seq}`,
+    data: { text: `report complete ${seq}` },
+  } as const;
+};

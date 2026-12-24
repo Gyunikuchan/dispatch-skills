@@ -4,21 +4,21 @@ import type {
   SlotRunOf,
   RoundGeneration,
 } from "./diagnostics-rounds.ts";
-import { modelName } from "./diagnostics-rounds.ts";
+import { recordedModel } from "./diagnostics-rounds.ts";
 import type {
   InvocationFacts,
   RunFacts,
   YieldRowFacts,
 } from "./domain/diagnostics-facts.ts";
 import { yieldRowKey, yieldRowOf } from "./domain/diagnostics-facts.ts";
-import type { reviewKindOf } from "./domain/ids.ts";
-import { FINDING_ID_SOURCE, reviewSubject } from "./domain/ids.ts";
 import {
   matchFinding,
-  parseReport,
   collectFindings,
   identityKey,
-} from "./domain/report.ts";
+} from "./domain/finding-identity.ts";
+import type { reviewKindOf } from "./domain/ids.ts";
+import { FINDING_ID_SOURCE, reviewSubject } from "./domain/ids.ts";
+import { parseReport } from "./domain/review-reply.ts";
 import {
   isOmittedRating,
   latestRuling,
@@ -142,7 +142,7 @@ export const reviewYieldFacts = (
             rowOf({
               kind: native ? "native" : "platform",
               platform: actor.platform,
-              model: modelName(actor.model ?? served?.model),
+              model: recordedModel(actor.model ?? served?.model),
               effort: served?.effort ?? responder?.effort ?? null,
             })
           ),

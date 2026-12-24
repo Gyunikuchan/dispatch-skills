@@ -77,6 +77,26 @@ export const gapRolesOf = (run: RunFacts) =>
     ];
   });
 
+/** The Coverage counts of one spend row: a launch counts once in `sources`, though it has one unit per model. `delegatesOnly` marks a row that holds no host or subagent unit; `launches` is absent on a row that holds no delegate. */
+export const coverageCountsOf = (
+  units: readonly Unit[],
+  delegatesOnly: boolean,
+  launches: readonly InvocationFacts[] | undefined
+): RoleCoverageValues => {
+  const observed = units.filter((u) => u.usage);
+
+  return {
+    usageGroups: delegatesOnly
+      ? NOT_APPLICABLE_COUNT
+      : {
+          state: "exact",
+          value: observed.filter((u) => u.role !== "delegate").length,
+        },
+    unpricedUnits: observed.filter((u) => u.cost?.priced === false).length,
+    sources: launches ? sourcesOf(launches) : { state: "notApplicable" },
+  };
+};
+
 // Inputs are sanitized by the report or by sessionFacts before comparison.
 export const costCoverage = (
   priced: readonly PricedRun[],
@@ -115,7 +135,7 @@ export const costCoverage = (
     reasons.add("bounded cost range");
   }
 
-  if (runs.some((run) => (run.collection?.partial ?? 0) > 0)) {
+  if (runs.some((run) => run.collection.partial > 0)) {
     partial = true;
     reasons.add("captures partial");
   }
@@ -167,7 +187,6 @@ export const costCoverage = (
 
   const roles = ROLE_KEYS.map((role) => {
     const own = units.filter((u) => u.role === role);
-    const observed = own.filter((u) => u.usage);
     const gaps = roleGapsOf(role);
 
     if (gaps.size > 0) {
@@ -178,18 +197,11 @@ export const costCoverage = (
       reasons.add(gap);
     }
 
-    const unpriced = own.filter(
-      (u) => u.usage !== undefined && u.cost !== undefined && !u.cost.priced
-    ).length;
-
-    const counts: RoleCoverageValues = {
-      usageGroups:
-        role === "delegate"
-          ? NOT_APPLICABLE_COUNT
-          : { state: "exact", value: observed.length },
-      unpricedUnits: unpriced,
-      sources: role === "delegate" ? sources : { state: "notApplicable" },
-    };
+    const counts = coverageCountsOf(
+      own,
+      role === "delegate",
+      role === "delegate" ? delegates : undefined
+    );
 
     return { role, basis: costBasisOf(own), gaps, counts };
   });
@@ -209,7 +221,6 @@ export const costCoverage = (
 
   const rateBasis = {
     tableAsOf: pricer?.meta.asOf ?? null,
-    effectiveDay: days.length === 1 ? (days[0] ?? null) : null,
     effectiveDays: days,
     origins,
     matches,
