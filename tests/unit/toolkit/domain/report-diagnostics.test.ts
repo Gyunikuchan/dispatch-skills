@@ -21,10 +21,6 @@ import type {
   RunFacts,
   YieldRowFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
-import {
-  retroObservations,
-  ruleOfForm,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import { heuristics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import { serializeDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import { reconcileChecks } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
@@ -53,6 +49,10 @@ import type {
 import { formatDuration } from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
 import { FOLD_ORDER } from "../../../../skills/dispatch/scripts/toolkit/domain/report-sections.ts";
 import { responseEvidence } from "../../../../skills/dispatch/scripts/toolkit/domain/response-rows.ts";
+import {
+  retroObservations,
+  ruleOfForm,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/retro-notes.ts";
 import { defined, jsonObject, narrow } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
 import { readHostUsage } from "../../../helpers/host-usage.ts";

@@ -16,14 +16,9 @@ import { isEntry } from "../../../../skills/dispatch/scripts/lib/node-fs-ext.ts"
 import { formatCost } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/components.ts";
 import {
-  retroObservations,
-  shippedRule,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
-import {
   hasPartialCoverage,
   parseDiagnostics,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
-import type { RetroRejection } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import {
   DASH,
   formatDuration,
@@ -33,6 +28,13 @@ import {
   TIERS,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/report-vocabulary.ts";
 import type { DispatchTier } from "../../../../skills/dispatch/scripts/toolkit/domain/report-vocabulary.ts";
+import {
+  groundingPhaseOf,
+  retroObservations,
+  shippedPathOf,
+  shippedRule,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/retro-notes.ts";
+import type { RetroRejection } from "../../../../skills/dispatch/scripts/toolkit/domain/retro-notes.ts";
 
 interface TriageFinding {
   code: string;
@@ -816,8 +818,6 @@ export interface Retro {
   skipped: { folder: string; reason: string }[];
 }
 
-const GROUNDING_PREFIX = "grounding-";
-
 const GROUNDING_RE =
   /^changed (?<changed>\d+), missed (?<missed>\d+), host (?<host>[^\s;]+), explorer (?<explorer>[^\s;]+);/u;
 
@@ -899,7 +899,7 @@ const notesOf = (
       {
         session,
         id: refusal.id ?? `note ${refusal.position}`,
-        component: rawText(row["component"]).replace(`${COMPONENT_ROOT}/`, ""),
+        component: shippedPathOf(rawText(row["component"])),
         category: rawText(row["category"]),
         rule: null,
         evidence: rawText(row["evidence"]),
@@ -911,18 +911,14 @@ const notesOf = (
   });
 };
 
-const roundOf = ({
-  id,
-  session,
-  evidence,
-  impact,
-  proposedFix,
-  refused,
-}: RetroNote): GroundingRound => {
+const roundOf = (
+  phase: string,
+  { session, evidence, impact, proposedFix, refused }: RetroNote
+): GroundingRound => {
   const parts = GROUNDING_RE.exec(evidence)?.groups;
 
   return {
-    phase: id.slice(GROUNDING_PREFIX.length),
+    phase,
     session,
     changed: parts === undefined ? null : Number(parts["changed"]),
     missed: parts === undefined ? null : Number(parts["missed"]),
@@ -977,8 +973,10 @@ const loadRetro = (
       notes += 1;
       refused += note.refused === null ? 0 : 1;
 
-      if (note.id.startsWith(GROUNDING_PREFIX)) {
-        rounds.push(roundOf(note));
+      const phase = groundingPhaseOf(note);
+
+      if (phase !== undefined) {
+        rounds.push(roundOf(phase, note));
         continue;
       }
 

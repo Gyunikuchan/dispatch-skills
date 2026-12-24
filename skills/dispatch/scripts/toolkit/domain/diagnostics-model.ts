@@ -18,7 +18,6 @@ import {
 import { defined, opt } from "./defined.ts";
 import { sanitizeFacts } from "./diagnostics-facts.ts";
 import type { RunFacts } from "./diagnostics-facts.ts";
-import { retroObservations } from "./diagnostics-gates.ts";
 import { heuristics } from "./diagnostics-heuristics.ts";
 import type { CostContext } from "./diagnostics-heuristics.ts";
 import { partialCoverageWarning } from "./diagnostics-json.ts";
@@ -40,7 +39,6 @@ import { invocationRowsOf } from "./invocation-rows.ts";
 import { recoveryOf } from "./recovery.ts";
 import {
   findingValuesOf,
-  groundingPhaseOf,
   printedFindingsOf,
   printedSourcesOf,
 } from "./report-findings.ts";
@@ -83,6 +81,7 @@ import {
   agentValuesOf,
   responseEvidence,
 } from "./response-rows.ts";
+import { groundingPhaseOf, retroObservations } from "./retro-notes.ts";
 import { plural } from "./sanitize.ts";
 import { sum } from "./usage-math.ts";
 import {

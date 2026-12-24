@@ -7,11 +7,7 @@ import type { costDriversOf } from "./cost-drivers.ts";
 import type { RunFacts } from "./diagnostics-facts.ts";
 import { reportData, reportModel } from "./diagnostics-model.ts";
 import type { Shown } from "./diagnostics-model.ts";
-import {
-  CATEGORIES,
-  DIAGNOSTIC_LIMITS,
-  RETRO_REJECTIONS,
-} from "./diagnostics-types.ts";
+import { CATEGORIES, DIAGNOSTIC_LIMITS } from "./diagnostics-types.ts";
 import type {
   PastCapRowValues,
   ReviewChoiceRowValues,
@@ -60,6 +56,7 @@ import {
   shareValueOf,
 } from "./report-values.ts";
 import { responseTableGroups } from "./response-rows.ts";
+import { RETRO_REJECTIONS } from "./retro-notes.ts";
 import { plural } from "./sanitize.ts";
 import type { SeverityCounts } from "./severity.ts";
 import { measured, sum, totals } from "./usage-math.ts";

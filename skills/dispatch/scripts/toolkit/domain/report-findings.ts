@@ -4,7 +4,6 @@ import type {
   Finding,
   FindingSources,
   FindingValues,
-  RetroObservation,
   Stake,
 } from "./diagnostics-types.ts";
 import { addOmitted, midOf, sumCostValues } from "./report-values.ts";
@@ -41,9 +40,6 @@ export const findingValuesOf = (f: Finding): FindingValues => ({
   ...f,
   code: f.source === "retro" ? (f.id ?? f.source) : f.source,
 });
-
-export const groundingPhaseOf = (o: RetroObservation) =>
-  o.id.startsWith("grounding-") ? o.id.slice("grounding-".length) : undefined;
 
 /** One printed finding: the causes that share a heuristic and component, and their summed stake. */
 export interface PrintedFinding {

@@ -38,6 +38,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/domain/usage-units.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import { retroWarning } from "../../../skills/dispatch/scripts/toolkit/retro.ts";
 import {
   defined,
   nullable,
@@ -2344,10 +2345,7 @@ test("json write: the JSON warning comes first and the retro warning follows it 
       0
     );
 
-    const retro = toolkitDiagnostics.retroWarning(
-      f.session,
-      defined(f.deps.skillRoot)
-    );
+    const retro = retroWarning(f.session, defined(f.deps.skillRoot));
 
     assert.ok(retro !== undefined && retro !== "");
     assert.equal(

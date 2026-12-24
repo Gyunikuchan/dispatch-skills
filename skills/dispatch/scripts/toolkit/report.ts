@@ -8,11 +8,8 @@ import { readRepositoryFile } from "./contained-path.ts";
 import { coverageState } from "./coverage.ts";
 import { focusRefusal, riskOf } from "./delivery-gates.ts";
 import { diagnosticsEnabled } from "./diagnostics-capture.ts";
-import {
-  joinWarnings,
-  optionalDiagnostics,
-  retroWarning,
-} from "./diagnostics.ts";
+import { optionalDiagnostics } from "./diagnostics.ts";
+import { joinWarnings } from "./domain/format.ts";
 import {
   CEILING_ID,
   INTEGRATION_REVIEW,
@@ -55,6 +52,7 @@ import {
 } from "./records.ts";
 import type { BoundPaths, Fold, LedgerRecord } from "./records.ts";
 import { deliveredSourceRef } from "./refs.ts";
+import { retroWarning } from "./retro.ts";
 import { reviewRows } from "./review-findings.ts";
 import { completedReviewRounds } from "./review-state.ts";
 import { renderVerificationSummary, renderWalkthrough } from "./walkthrough.ts";
