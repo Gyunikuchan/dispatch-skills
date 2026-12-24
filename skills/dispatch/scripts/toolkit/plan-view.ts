@@ -80,19 +80,27 @@ export const boundPlan = (fold: Fold, repositoryRoot: string): BoundPlan => {
       };
 };
 
-export const loadPlan = (fold: Fold, manifest: Manifest) => {
-  const read = boundPlan(fold, manifest.repositoryRoot);
+/** The plan that `source` holds; refuses its defects. */
+export const requirePlan = (source: string) => {
+  const parsed = parsePlan(source);
 
-  if (read.state === "ok") {
-    return read.plan;
+  if (!parsed.ok) {
+    throw new ToolError("lint-errors", JSON.stringify(parsed.defects));
   }
 
-  throw read.state === "unreadable"
-    ? read.error
-    : new ToolError("lint-errors", read.reason);
+  return parsed.plan;
 };
 
-const selection = (plan: ParsedPlan, id: string) => {
+export const loadPlan = (fold: Fold, manifest: Manifest) =>
+  requirePlan(
+    fs.readFileSync(
+      path.resolve(manifest.repositoryRoot, requireBoundPlan(fold)),
+      "utf-8"
+    )
+  );
+
+/** The parsed content of one task; refuses an unknown ID and names the valid ones. */
+export const plannedBrief = (plan: ParsedPlan, id: string) => {
   const brief = selectTaskBrief(plan, id);
 
   if (!brief) {
@@ -107,12 +115,14 @@ const selection = (plan: ParsedPlan, id: string) => {
 };
 
 export const ownedPaths = (plan: ParsedPlan, id: string) =>
-  selection(plan, id).task.paths;
+  plannedBrief(plan, id).task.paths;
 
 /** The task's identity: its parsed content without the authored text and its place, so moved or reformatted lines keep it. */
 export const taskSection = (plan: ParsedPlan, id: string) => {
-  const content = JSON.stringify(selection(plan, id), (key, value: unknown) =>
-    key === "line" || key === "source" ? undefined : value
+  const content = JSON.stringify(
+    plannedBrief(plan, id),
+    (key, value: unknown) =>
+      key === "line" || key === "source" ? undefined : value
   );
 
   return `sha256:${sha256(content)}`;
