@@ -5,8 +5,8 @@ import { test } from "node:test";
 import type {
   ChangedSince,
   Ports,
-  Session,
-} from "../../.agents/skills/triage-diagnostics/scripts/triage.ts";
+} from "../../.agents/skills/triage-diagnostics/scripts/session-files.ts";
+import type { Session } from "../../.agents/skills/triage-diagnostics/scripts/triage.ts";
 // NOTE: literal dynamic imports keep each leaf test independently failing before implementation lands.
 import {
   aggregate,
@@ -37,7 +37,7 @@ const ok = (
   folder: string,
   findings: ReturnType<typeof finding>[],
   spanMs: number | null = null
-): Session => ({ folder, findings, spanMs });
+): Session => ({ folder, findings, spanMs, startMs: null });
 
 const diagnosticsJson = (findings: ReturnType<typeof finding>[]) =>
   JSON.stringify({
