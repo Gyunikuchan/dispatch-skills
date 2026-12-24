@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -34,82 +33,13 @@ import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";
+import { attempt, finding, roundSubject } from "./helpers/diagnosed-session.ts";
 import {
   captureRuns,
   writeCapture,
   writeJson,
   captureBody,
 } from "./helpers/session.ts";
-
-const finding = (
-  id: string,
-  marker: {
-    recurrence?: { of: string };
-    unresolved?: { of: string };
-    severity?: string;
-    sources?: string[];
-  } = {}
-) => ({
-  id,
-  severity: marker.severity ?? "SHOULD",
-  category: "correctness",
-  locus: "scripts/dispatch.ts:L1",
-  defect: `Finding ${id} describes a repeat`,
-  proposedFix: `Resolve ${id}`,
-  sources: marker.sources ?? ["claude[0]"],
-  scope: "in",
-  ...(marker.recurrence && { recurrence: marker.recurrence }),
-  ...(marker.unresolved && { unresolved: marker.unresolved }),
-});
-
-const roundSubject = (
-  session: string,
-  review: string,
-  round: number,
-  generation = 1
-) =>
-  crypto
-    .createHash("sha256")
-    .update(
-      path.join(
-        session,
-        ".state",
-        "reviews",
-        review,
-        `round-${round}`,
-        `gen-${generation}`
-      )
-    )
-    .digest("hex")
-    .slice(0, 16);
-
-const attempt = (
-  subject: string,
-  input: {
-    slot: string;
-    platform: string;
-    model: string;
-    attempt?: number;
-    targetSlot?: string;
-    outcome?: string;
-    launched?: boolean;
-    tokens?: number;
-  }
-) => ({
-  subject,
-  attempt: input.attempt ?? 1,
-  platform: input.platform,
-  model: input.model,
-  mode: "cli",
-  surface: "cli",
-  launched: input.launched ?? true,
-  outcome: input.outcome ?? "ok",
-  slot: input.slot,
-  ...((input.targetSlot ?? "").length > 0 && { targetSlot: input.targetSlot }),
-  ...(!(input.tokens === undefined) && {
-    usage: { input: input.tokens, output: 0 },
-  }),
-});
 
 const ruling = (
   seq: number,

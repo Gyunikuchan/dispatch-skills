@@ -38,6 +38,7 @@ import { agyDb } from "../../helpers/usage-db.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
 import { sessionReadOf } from "../platforms/helpers/runner-harness.ts";
 import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";
+import { attempt, roundSubject } from "./helpers/diagnosed-session.ts";
 import {
   captureRuns,
   failCaptureWrites,
@@ -45,55 +46,6 @@ import {
   writeCapture,
   writeJson,
 } from "./helpers/session.ts";
-
-const roundSubject = (
-  session: string,
-  review: string,
-  round: number,
-  generation = 1
-) =>
-  crypto
-    .createHash("sha256")
-    .update(
-      path.join(
-        session,
-        ".state",
-        "reviews",
-        review,
-        `round-${round}`,
-        `gen-${generation}`
-      )
-    )
-    .digest("hex")
-    .slice(0, 16);
-
-const attempt = (
-  subject: string,
-  input: {
-    slot: string;
-    platform: string;
-    model: string;
-    attempt?: number;
-    targetSlot?: string;
-    outcome?: string;
-    launched?: boolean;
-    tokens?: number;
-  }
-) => ({
-  subject,
-  attempt: input.attempt ?? 1,
-  platform: input.platform,
-  model: input.model,
-  mode: "cli",
-  surface: "cli",
-  launched: input.launched ?? true,
-  outcome: input.outcome ?? "ok",
-  slot: input.slot,
-  ...((input.targetSlot ?? "").length > 0 && { targetSlot: input.targetSlot }),
-  ...(!(input.tokens === undefined) && {
-    usage: { input: input.tokens, output: 0 },
-  }),
-});
 
 const step = (
   name: string,
