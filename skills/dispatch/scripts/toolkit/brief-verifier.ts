@@ -110,7 +110,6 @@ const requireCycle = (value: string) => {
 
   if (cycle === undefined) {
     throw new ToolError(
-      1,
       "invalid-input",
       "cycle must be a positive decimal integer without a leading zero"
     );
@@ -228,7 +227,6 @@ const verifierValues = (
 
     if (value === undefined) {
       throw new ToolError(
-        1,
         "invalid-input",
         `Missing value ${key}; ${accepts}, and ${DEFAULT_SOURCE[key]} supplies no default`
       );
@@ -253,7 +251,6 @@ const assertCycleContained = (session: string, cycleRel: string) => {
         containedSessionPath(session, directory);
       } catch {
         throw new ToolError(
-          1,
           "invalid-input",
           `${directory} resolves outside the session; no brief written`
         );

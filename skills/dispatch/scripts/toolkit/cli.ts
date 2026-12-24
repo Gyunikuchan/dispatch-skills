@@ -175,7 +175,6 @@ export const runAction = async (
         throw contract.hostWith === undefined
           ? new TypeError("Missing --host")
           : new ToolError(
-              1,
               "invalid-input",
               `--${contract.hostWith} needs --host <platform>`
             );
@@ -188,7 +187,7 @@ export const runAction = async (
       throw new Error(HOST_SCOPE);
     }
   } catch (error) {
-    const failure = toolFailure(error, 1, "usage");
+    const failure = toolFailure(error, "usage");
     // A usage refusal names the action grammar so one retry can fix the flag.
     const synopsis = contractOf(argvAction)?.arguments;
 
@@ -236,7 +235,7 @@ export const runAction = async (
       phases,
     });
   } catch (error) {
-    const fault = toolFailure(error, 2, "fault");
+    const fault = toolFailure(error, "fault");
 
     // A stepped refusal keeps its reason ahead of the detail so the prefixed summary reads `<step>: <reason>`.
     const head =

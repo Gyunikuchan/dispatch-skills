@@ -25,11 +25,7 @@ const flagText = (ctx: HandlerContext, flag: string) => {
   const value = ctx.values[flag];
 
   if (typeof value !== "string" || !value.trim()) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      `--${flag} needs a non-blank value`
-    );
+    throw new ToolError("invalid-input", `--${flag} needs a non-blank value`);
   }
 
   return value;
@@ -64,7 +60,6 @@ const incrementBriefSource = (ctx: HandlerContext, id: string) => {
     !parsed.ok
   ) {
     throw new ToolError(
-      1,
       "invalid-input",
       "The design session needs a readable bound spec and a design without blocking defects"
     );
@@ -74,7 +69,6 @@ const incrementBriefSource = (ctx: HandlerContext, id: string) => {
 
   if (!approved) {
     throw new ToolError(
-      1,
       "design-approval-pending",
       "The design session holds no current design approval"
     );
@@ -84,7 +78,6 @@ const incrementBriefSource = (ctx: HandlerContext, id: string) => {
 
   if (row === undefined) {
     throw new ToolError(
-      1,
       "invalid-input",
       `${id} is not an increment of the bound design`
     );
@@ -96,7 +89,6 @@ const incrementBriefSource = (ctx: HandlerContext, id: string) => {
 
   if (seeded === undefined) {
     throw new ToolError(
-      1,
       "increment-not-seeded",
       `${id} has no seeded session; run session seed-increment first`
     );
@@ -156,7 +148,6 @@ const priorWalkthroughs = (
 
       if (!isReadableFile(file)) {
         throw new ToolError(
-          1,
           "invalid-input",
           `The walkthrough ${file} of ${other} is unreadable`
         );

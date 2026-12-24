@@ -228,7 +228,7 @@ export const integrate = async (ctx: HandlerContext, id: string) =>
         return await conflicts(tx, id, unmerged);
       }
 
-      throw new ToolError(2, "fault", picked.stderr || picked.stdout);
+      throw new ToolError("fault", picked.stderr || picked.stdout);
     }
 
     await ctx.deps.hook?.("integrate:after-pick");

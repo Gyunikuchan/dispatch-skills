@@ -127,7 +127,6 @@ const taskList = (ctx: HandlerContext) => {
 
   if (ids.length === 0 || new Set(ids).size !== ids.length) {
     throw new ToolError(
-      1,
       "invalid-input",
       "worktree land takes distinct comma-separated task IDs"
     );
@@ -142,7 +141,6 @@ export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
 
   if (skipChecks && ctx.values["no-reuse"] === true) {
     throw new ToolError(
-      1,
       "invalid-input",
       "worktree land accepts --no-check or --no-reuse, not both"
     );

@@ -48,23 +48,19 @@ export const briefSources = (
   const specHash = round.spec?.hash;
 
   if (typeof specPath !== "string" || typeof specHash !== "string") {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "Round records no spec path and hash"
-    );
+    throw new ToolError("invalid-input", "Round records no spec path and hash");
   }
 
   const specText = readTextIfPresent(specPath);
 
   if (specText === null) {
-    throw new ToolError(1, "invalid-input", `Cannot read spec ${specPath}`);
+    throw new ToolError("invalid-input", `Cannot read spec ${specPath}`);
   }
 
   const source = readTextIfPresent(artifact);
 
   if (source === null) {
-    throw new ToolError(1, "invalid-input", `Cannot read artifact ${artifact}`);
+    throw new ToolError("invalid-input", `Cannot read artifact ${artifact}`);
   }
 
   return { specPath, specHash, specText, source };
@@ -155,7 +151,7 @@ const owedArtifactRound = (
     const input = readTextIfPresent(reviewerInputPath(reviewDir, round.number));
 
     if (input === governedText(source)) {
-      throw new ToolError(4, "nothing-to-review", NO_CHANGE);
+      throw new ToolError("nothing-to-review", NO_CHANGE);
     }
   } catch (error) {
     if (error instanceof ToolError) {

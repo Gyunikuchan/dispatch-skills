@@ -22,7 +22,7 @@ export const readRequiredReason = (ctx: Pick<PayloadInput, "values">) => {
   const value = ctx.values["reason"];
 
   if (typeof value !== "string" || !value.trim()) {
-    throw new ToolError(1, "invalid-input", "A non-blank --reason is required");
+    throw new ToolError("invalid-input", "A non-blank --reason is required");
   }
 
   return value;
@@ -34,7 +34,6 @@ export const readNativeFailures = (
 ): NativeFailure[] =>
   [ctx.values["native-failed"] ?? []].flat().map((entry) => {
     const usage = new ToolError(
-      1,
       "invalid-input",
       "--native-failed must be <attempt>=<reason>"
     );
@@ -105,7 +104,6 @@ const readFileOrStdin = (
 ) => {
   if (typeof source !== "string" || !source.trim()) {
     throw new ToolError(
-      1,
       "invalid-input",
       `${label} requires a readable file path or -`
     );
@@ -113,21 +111,13 @@ const readFileOrStdin = (
 
   if (source === "-") {
     if (!ctx.deps.readStdin) {
-      throw new ToolError(
-        1,
-        "invalid-input",
-        `Cannot read ${label} from stdin`
-      );
+      throw new ToolError("invalid-input", `Cannot read ${label} from stdin`);
     }
 
     try {
       return { text: stripBom(ctx.deps.readStdin()), origin: "stdin" };
     } catch {
-      throw new ToolError(
-        1,
-        "invalid-input",
-        `Cannot read ${label} from stdin`
-      );
+      throw new ToolError("invalid-input", `Cannot read ${label} from stdin`);
     }
   }
 
@@ -138,7 +128,6 @@ const readFileOrStdin = (
     };
   } catch {
     throw new ToolError(
-      1,
       "invalid-input",
       `Cannot read ${label} file ${source}${unreadableHint === undefined ? "" : `; ${unreadableHint}`}`
     );
@@ -149,7 +138,6 @@ const readFileOrStdin = (
 const resolveSource = (ctx: PayloadInput, spec: JsonPayloadSpec): RawSource => {
   if (spec.positional !== undefined && ctx.args.length > 1) {
     throw new ToolError(
-      1,
       "invalid-input",
       `${spec.label} accepts at most one ${spec.positional} input`
     );
@@ -204,7 +192,6 @@ const resolveSource = (ctx: PayloadInput, spec: JsonPayloadSpec): RawSource => {
     ];
 
     throw new ToolError(
-      1,
       "invalid-input",
       `${spec.label} accepts only one input form; given: ${given.join(", ")}; accepted: ${accepted.join(", ")}`
     );
@@ -215,7 +202,7 @@ const resolveSource = (ctx: PayloadInput, spec: JsonPayloadSpec): RawSource => {
       return { kind: "none" };
     }
 
-    throw new ToolError(1, "invalid-input", `${spec.label} requires input`);
+    throw new ToolError("invalid-input", `${spec.label} requires input`);
   }
 
   if (hasDirect) {
@@ -228,7 +215,6 @@ const resolveSource = (ctx: PayloadInput, spec: JsonPayloadSpec): RawSource => {
         .join(", ");
 
       throw new ToolError(
-        1,
         "invalid-input",
         `${spec.label} requires all direct flags together; missing ${missing}`
       );
@@ -241,7 +227,6 @@ const resolveSource = (ctx: PayloadInput, spec: JsonPayloadSpec): RawSource => {
 
       if (typeof value !== "string" || !value.trim()) {
         throw new ToolError(
-          1,
           "invalid-input",
           `--${entry.flag} requires a non-blank string`
         );
@@ -259,7 +244,6 @@ const resolveSource = (ctx: PayloadInput, spec: JsonPayloadSpec): RawSource => {
   if (inlineVal !== undefined) {
     if (typeof inlineVal !== "string") {
       throw new ToolError(
-        1,
         "invalid-input",
         `--${spec.inlineFlag} requires a string value`
       );
@@ -287,15 +271,11 @@ export const readTextPayload = (ctx: PayloadInput, spec: TextPayloadSpec) => {
   const resolved = resolveSource(ctx, spec);
 
   if (resolved.kind === "none" || resolved.kind === "direct") {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      `${spec.label} requires text input`
-    );
+    throw new ToolError("invalid-input", `${spec.label} requires text input`);
   }
 
   if (!resolved.text.trim()) {
-    throw new ToolError(1, "invalid-input", `${spec.label} must not be blank`);
+    throw new ToolError("invalid-input", `${spec.label} must not be blank`);
   }
 
   return resolved.text;
@@ -323,7 +303,6 @@ export const readJsonPayload = (ctx: PayloadInput, spec: JsonPayloadSpec) => {
     return parseJson(resolved.text);
   } catch (error) {
     throw new ToolError(
-      1,
       "invalid-input",
       `${spec.label} from ${resolved.origin} is not valid JSON: ${errorMessage(error)}`
     );

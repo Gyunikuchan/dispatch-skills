@@ -202,7 +202,6 @@ export const moveTree = async (
       }
 
       throw new ToolError(
-        2,
         "fault",
         merged.stderr || merged.stdout || "Git read-tree failed"
       );

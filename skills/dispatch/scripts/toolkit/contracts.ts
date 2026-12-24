@@ -386,7 +386,6 @@ export const checkFlagScope = (
       !actions.includes(action)
     ) {
       throw new ToolError(
-        1,
         "invalid-input",
         `--${flag} is only for ${alternatives(actions, "and")}`
       );
@@ -405,7 +404,6 @@ export const checkPositionals = (
 
   if (refused) {
     throw new ToolError(
-      1,
       "invalid-input",
       positionals?.refusal ??
         `The action takes no positional argument. Usage: ${grammar}`
@@ -441,11 +439,7 @@ export const parseHost = (raw: string) => {
   const host = normalizePlatform(raw);
 
   if (!isPlatformId(host)) {
-    throw new ToolError(
-      1,
-      "usage",
-      `Unknown --host; use ${PLATFORMS.join(", ")}`
-    );
+    throw new ToolError("usage", `Unknown --host; use ${PLATFORMS.join(", ")}`);
   }
 
   return host;
@@ -504,7 +498,7 @@ const ALL_SESSION_FLAGS = new Set(
   )
 );
 
-const usage = (message: string) => new ToolError(1, "usage", message);
+const usage = (message: string) => new ToolError("usage", message);
 
 // Value rules per session flag, run in this order after the grammar check; each throws the flag's usage refusal.
 const SESSION_FLAG_RULES = {

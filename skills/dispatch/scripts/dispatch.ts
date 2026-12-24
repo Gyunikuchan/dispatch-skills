@@ -100,7 +100,7 @@ const sessionFailure = (error: unknown, argv: readonly string[]) => {
     };
   }
 
-  const failure = toolFailure(error, 2, "fault");
+  const failure = toolFailure(error, "fault");
 
   return {
     reply: {
@@ -141,7 +141,7 @@ export const main = async (
     const repo = findRepoRoot(deps.cwd ? deps.cwd() : process.cwd());
 
     if (repo === null) {
-      throw new ToolError(1, "usage", "session requires a Git repository");
+      throw new ToolError("usage", "session requires a Git repository");
     }
 
     printReply(

@@ -67,7 +67,6 @@ const appendNote = async (
     note["by"] !== "orchestrator"
   ) {
     throw new ToolError(
-      1,
       "invalid-input",
       "--note takes one note record by orchestrator (a JSON object or a one-item array)"
     );
@@ -78,7 +77,6 @@ const appendNote = async (
 
   if (parsed?.review !== review) {
     throw new ToolError(
-      1,
       "invalid-input",
       `--note key must be ${liteNoteKeyPrefix(review)}<round>:<n> with a positive <n>`
     );
@@ -100,7 +98,6 @@ const appendNote = async (
   if (foldLedger(ctx.session).records.some((row) => row.key === key)) {
     if (!roundRecordsArtifact(reviewDir, parsed.round, artifact)) {
       throw new ToolError(
-        1,
         "invalid-input",
         `--note round ${parsed.round} of ${review} does not record this artifact path`
       );
@@ -113,7 +110,6 @@ const appendNote = async (
 
   if (round === undefined || parsed.round !== round) {
     throw new ToolError(
-      1,
       "invalid-input",
       `--note round must be the latest completed round of ${review} for this artifact (${round ?? "none"})`
     );
@@ -199,7 +195,6 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
 
   if (!knownKind) {
     throw new ToolError(
-      1,
       "invalid-input",
       "Review kind must be code, plan or design"
     );
@@ -211,7 +206,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
   const requestedLevel = selectedLevel(fold, ctx.values["level"]);
 
   if (!isLevel(requestedLevel)) {
-    throw new ToolError(1, "invalid-input", "Unknown level");
+    throw new ToolError("invalid-input", "Unknown level");
   }
 
   const level = requestedLevel;
@@ -274,7 +269,6 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
     try {
       if (kind === "code") {
         throw new ToolError(
-          1,
           "invalid-input",
           "--note applies to plan and design review"
         );
@@ -291,7 +285,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
   const gate = levelGate(fold, level);
 
   if (!gate.allowed) {
-    throw new ToolError(4, gate.reason, gate.reason);
+    throw new ToolError(gate.reason, gate.reason);
   }
 
   if (kind !== "code") {
@@ -302,7 +296,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
     );
 
     if (!confirmation.allowed) {
-      throw new ToolError(4, confirmation.reason, confirmation.reason);
+      throw new ToolError(confirmation.reason, confirmation.reason);
     }
   }
 
@@ -319,7 +313,6 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
 
   if (cache.rejections().some((state) => state.state === "escalated")) {
     throw new ToolError(
-      4,
       "escalation-open",
       "Resolve the disputed MUST rejection before another confirmation round"
     );

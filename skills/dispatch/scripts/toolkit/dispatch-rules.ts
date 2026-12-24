@@ -47,7 +47,6 @@ const readSource = (file: string) => {
     return fs.readFileSync(file, "utf-8").replaceAll("\r\n", "\n");
   } catch (error) {
     throw new ToolError(
-      2,
       "fault",
       `Dispatch rules source ${file} cannot be read: ${errorMessage(error)}`
     );

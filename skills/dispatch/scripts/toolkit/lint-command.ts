@@ -111,7 +111,6 @@ const appendLintEdit = async (
 
     if (bound === undefined) {
       throw new ToolError(
-        1,
         "invalid-record",
         `Artifact kind is not bound: ${artifact}`
       );
@@ -121,7 +120,6 @@ const appendLintEdit = async (
 
     if (!sameFile(boundPath, artifactPath)) {
       throw new ToolError(
-        1,
         "invalid-record",
         `Linted path must match the bound ${artifact} path: ${bound}`
       );
@@ -207,7 +205,6 @@ const appendLintEdit = async (
       explicitBefore !== source.hash
     ) {
       throw new ToolError(
-        1,
         "invalid-input",
         `before ${explicitBefore} differs from ${source.label}; omit before to derive it`
       );
@@ -217,7 +214,6 @@ const appendLintEdit = async (
 
     if (before === undefined) {
       throw new ToolError(
-        1,
         "invalid-input",
         `--edit requires before for the first ${
           artifact
@@ -227,7 +223,6 @@ const appendLintEdit = async (
 
     if (before === after) {
       throw new ToolError(
-        1,
         "no-change",
         `Lint hash equals before for ${artifact}`
       );
@@ -283,7 +278,6 @@ const checkLintFlags = (
 
   if (clash !== undefined) {
     throw new ToolError(
-      1,
       "invalid-input",
       mode === "artifact"
         ? `--${clash} is only for a claims or corrections file`
@@ -323,7 +317,7 @@ const lintFixed = async (ctx: HandlerContext, artifactPath: string) =>
   );
 
 const refuse = (message: string) =>
-  new ToolError(1, "invalid-input", `--confirm ${message}`);
+  new ToolError("invalid-input", `--confirm ${message}`);
 
 /** A user gate covers only recorded text: the newest bind hash, edit `after` or approval since the bind. A confirm repeats one of them, so it is no source; a bind with none refuses. */
 const recordedSpecHash = (fold: Fold) =>
@@ -416,11 +410,7 @@ const readLintEditFields = (ctx: HandlerContext) => {
   }
 
   if (!isRecord(input)) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "--edit fields must be a JSON object"
-    );
+    throw new ToolError("invalid-input", "--edit fields must be a JSON object");
   }
 
   const unknownKey = Object.keys(input).find(
@@ -429,7 +419,6 @@ const readLintEditFields = (ctx: HandlerContext) => {
 
   if (unknownKey !== undefined) {
     throw new ToolError(
-      1,
       "invalid-input",
       `Unknown --edit field: ${unknownKey}. Allowed fields: ${EDIT_INPUT_FIELDS.join(", ")}.`
     );
@@ -439,7 +428,7 @@ const readLintEditFields = (ctx: HandlerContext) => {
     return validateEditInput(input);
   } catch (error) {
     throw error instanceof ToolError
-      ? new ToolError(1, "invalid-input", error.message)
+      ? new ToolError("invalid-input", error.message)
       : error;
   }
 };
@@ -497,7 +486,6 @@ export const lintRun = async (ctx: HandlerContext) => {
 
   if (withBrief && !editFields) {
     throw new ToolError(
-      1,
       "invalid-input",
       "--fix-review-lite needs --edit, --json or --class with --rationale, --affects and --diff-ref"
     );
@@ -512,7 +500,6 @@ export const lintRun = async (ctx: HandlerContext) => {
     if (editFields) {
       if (isContext) {
         throw new ToolError(
-          1,
           "invalid-input",
           "--edit cannot record a context map"
         );

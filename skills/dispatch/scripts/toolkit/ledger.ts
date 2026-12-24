@@ -30,7 +30,6 @@ export const foldLedger = (session: string): Fold => {
       records.push(stored);
     } catch (error) {
       throw new ToolError(
-        2,
         "ledger-corrupt",
         `invalid record at seq ${seq}${kind}: ${errorMessage(error)}`
       );
@@ -66,7 +65,6 @@ export const queryLedger = (
     !KINDS.some((kind) => kind === filter.kind)
   ) {
     throw new ToolError(
-      1,
       "invalid-input",
       `filter.kind must be one of: ${KINDS.join(", ")}.`
     );
@@ -84,7 +82,6 @@ export const queryLedger = (
 
     if (text === "" || !Number.isSafeInteger(since) || since < 0) {
       throw new ToolError(
-        1,
         "invalid-input",
         "filter.since must be a nonnegative safe integer."
       );

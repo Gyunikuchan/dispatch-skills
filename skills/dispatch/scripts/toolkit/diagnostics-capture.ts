@@ -73,7 +73,7 @@ const readDiagnosticsConfig = (skillRoot: string) => {
   }
 
   if (file.state === "unreadable") {
-    throw new ToolError(2, "config-invalid", file.message);
+    throw new ToolError("config-invalid", file.message);
   }
 
   return { enabled: file.config.diagnostics, source: file.source };

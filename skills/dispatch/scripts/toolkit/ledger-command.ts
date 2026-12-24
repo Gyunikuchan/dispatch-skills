@@ -55,7 +55,6 @@ export const ledgerAppend = async ({
 
   if (items.length === 0) {
     throw new ToolError(
-      1,
       "invalid-record",
       "record batch must be a non-empty array"
     );

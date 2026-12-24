@@ -77,7 +77,7 @@ export const ensureIntegration = async (
   const caller = await headBranch(deps, root);
 
   if (caller === null) {
-    throw new ToolError(4, "caller-detached", "Caller HEAD is detached");
+    throw new ToolError("caller-detached", "Caller HEAD is detached");
   }
 
   const worktrees = await listWorktrees(deps, root);
@@ -88,7 +88,6 @@ export const ensureIntegration = async (
 
   if (adopted && !samePath(adopted.path, cwd)) {
     throw new ToolError(
-      2,
       "fault",
       "Integration branch is registered at another path"
     );
@@ -174,7 +173,7 @@ export const refreshIntegration = async (
   }
 
   if (lag.branch === null) {
-    throw new ToolError(4, "caller-detached", "Caller HEAD is detached");
+    throw new ToolError("caller-detached", "Caller HEAD is detached");
   }
 
   if (!isCleanTree(await currentTree(deps, session, cwd))) {

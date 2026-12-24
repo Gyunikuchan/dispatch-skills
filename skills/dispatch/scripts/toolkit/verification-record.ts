@@ -31,7 +31,7 @@ type VerificationInput = Extract<
 >;
 
 const refuseRecord = (message: string): never => {
-  throw new ToolError(1, "invalid-record", message);
+  throw new ToolError("invalid-record", message);
 };
 
 /** The real path of a session-contained regular file; the refusal names the field and the path. */
@@ -227,7 +227,6 @@ export const claimDocument = (
     bytes = fs.readFileSync(file);
   } catch {
     throw new ToolError(
-      1,
       "invalid-input",
       `${field} ${relative}: cannot be read`
     );

@@ -122,7 +122,6 @@ export const rejectionState = (
 
       if (!sourceSlots.length) {
         throw new ToolError(
-          4,
           "review-confirmation-required",
           `No saved reviewer can confirm tool finding ${finding.id}`
         );
@@ -403,7 +402,6 @@ export const loadRejections = (
 
       const unproven = (): never => {
         throw new ToolError(
-          4,
           "review-confirmation-required",
           `Cannot establish rejection confirmation for ${review}/${path.basename(saved.dir)}`
         );

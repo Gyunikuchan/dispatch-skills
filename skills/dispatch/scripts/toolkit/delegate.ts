@@ -68,13 +68,12 @@ export const delegateRun = async (ctx: HandlerContext) => {
   const selected = selectedLevel(fold, explicitLevel);
 
   if (!isLevel(selected)) {
-    throw new ToolError(1, "invalid-input", "invalid delegate level");
+    throw new ToolError("invalid-input", "invalid delegate level");
   }
 
   // An explicit --level is the user's request; only a folded level needs its record.
   if (explicitLevel === undefined && !levelGate(fold).allowed) {
     throw new ToolError(
-      4,
       "level-unapproved",
       "delegate level requires user selection"
     );
@@ -90,7 +89,6 @@ export const delegateRun = async (ctx: HandlerContext) => {
 
   if (!slots.targets.length) {
     throw new ToolError(
-      1,
       "invalid-input",
       `delegate run requires a reasoning delegate${underfillNote(slots)}`
     );

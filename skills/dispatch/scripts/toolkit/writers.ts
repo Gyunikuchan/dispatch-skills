@@ -464,7 +464,7 @@ export const create = async (
   const flag = ctx.values["tier"];
 
   if (flag !== undefined && flag !== "coding") {
-    throw new ToolError(1, "invalid-input", "--tier takes only coding");
+    throw new ToolError("invalid-input", "--tier takes only coding");
   }
 
   const { value, postFold } = await withPostFold(

@@ -54,7 +54,6 @@ export const assertHandWritten = (record: LedgerRecord) => {
 
   if (isExternalSkippedNote(record.key, record.data.text)) {
     throw new ToolError(
-      1,
       "invalid-input",
       "Only brief fix-review-lite --skip records a skipped lite note"
     );
@@ -62,7 +61,6 @@ export const assertHandWritten = (record: LedgerRecord) => {
 
   if (record.by === "tool" && isLiteNoteKey(record.key)) {
     throw new ToolError(
-      1,
       "invalid-input",
       "A lite note is by orchestrator; only the toolkit records one by tool"
     );
@@ -119,11 +117,7 @@ const prepareRecord = (
       });
 
     if (content(existing) !== content(record)) {
-      throw new ToolError(
-        2,
-        "key-conflict",
-        `key ${key} has different content`
-      );
+      throw new ToolError("key-conflict", `key ${key} has different content`);
     }
 
     return { seq: existing.seq };

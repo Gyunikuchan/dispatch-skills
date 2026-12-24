@@ -78,7 +78,6 @@ export const coverageState = (session: string, fold: Fold, review: string) => {
 
   const unreadable = (file: string): never => {
     throw new ToolError(
-      4,
       "coverage-required",
       `Cannot establish coverage for ${review}: ${path.relative(root, file)}`
     );

@@ -28,7 +28,7 @@ type BriefValues<Field extends BriefField> = {
   ]?: string;
 };
 
-const refusal = (message: string) => new ToolError(1, "invalid-input", message);
+const refusal = (message: string) => new ToolError("invalid-input", message);
 
 /** Validates parsed brief values; an unknown, missing or malformed value refuses before anything is written. */
 const checkValues = <const Field extends BriefField>(

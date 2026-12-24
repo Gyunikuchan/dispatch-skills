@@ -71,11 +71,7 @@ const storedFindings = (session: string, review: string, round: number) => {
 };
 
 const refuseCorrection: (why: string) => never = (why) => {
-  throw new ToolError(
-    1,
-    "invalid-record",
-    `severity correction refused: ${why}`
-  );
+  throw new ToolError("invalid-record", `severity correction refused: ${why}`);
 };
 
 /** Refuses a severity correction the stored finding or earlier rulings cannot support; fails closed when the finding is unreadable. */
@@ -169,7 +165,6 @@ export const checkStepBack = (
 
   if (missing.size) {
     throw new ToolError(
-      1,
       "invalid-record",
       `step-back outcome missing: add a ruling with subject ${[...missing].join(", ")} (data.ruling: ${STEP_BACK_OUTCOMES.slice(0, -1).join(", ")} or ${STEP_BACK_OUTCOMES.at(-1)}; data.rationale: one line) to this batch or the ledger before accepted rulings of that round`
     );
@@ -183,7 +178,7 @@ const concernWarnings = (fold: Fold, subject: string) =>
     : [];
 
 const inspectionRefusal = (why: string) =>
-  new ToolError(1, "invalid-record", `inspection ruling refused: ${why}`);
+  new ToolError("invalid-record", `inspection ruling refused: ${why}`);
 
 /** Refuses an `inspection:` ruling unless the bound plan reads, parses and holds the criterion as `inspect`; only that class lets the orchestrator complete a criterion. */
 const checkInspection = (session: string, fold: Fold, subject: string) => {
@@ -218,7 +213,7 @@ const checkInspection = (session: string, fold: Fold, subject: string) => {
 };
 
 const waiverRefusal = (why: string) =>
-  new ToolError(1, "invalid-record", `waiver refused: ${why}`);
+  new ToolError("invalid-record", `waiver refused: ${why}`);
 
 /** Refuses a waiver whose subject the bound plan does not hold: a command must be one the plan lists, and a criterion must be an `inspect` or `review` one. A plan that cannot be read stores the waiver with a warning, because a user decision must not vanish with an unreadable file. */
 const checkWaiver = (
@@ -352,7 +347,6 @@ const normalizedBind = (
 
     if ("reason" in normalized) {
       throw new ToolError(
-        1,
         "invalid-record",
         `${bindPathMessage(kind, root)}: ${normalized.reason}`
       );
@@ -449,7 +443,6 @@ const checkApproval = (
 
   if (!bound) {
     throw new ToolError(
-      1,
       "invalid-record",
       "approval needs bound artifacts; append a bind record (data: an object with spec, plan?, design?) first. Currently bound artifact kinds: none."
     );
@@ -476,7 +469,6 @@ const checkApproval = (
       .join("; ");
 
     throw new ToolError(
-      1,
       "approval-stale",
       `approval hashes differ from current bound artifacts${
         current ? `; ${current}` : ""
@@ -494,7 +486,6 @@ const checkEditedArtifact = (artifact: ArtifactKind, fold: Fold) => {
     const kinds = artifactKinds(bound).toSorted();
 
     throw new ToolError(
-      1,
       "invalid-record",
       `data.artifact "${artifact}" is not bound; append a bind record that includes it first. Currently bound artifact kinds: ${kinds.length ? kinds.join(", ") : "none"}.`
     );
@@ -516,7 +507,7 @@ const APPEND_RULES: AppendRules = {
           artifactKind(relative) !== kind ||
           repositoryFile(root, relative) === undefined
         ) {
-          throw new ToolError(1, "invalid-record", bindPathMessage(kind, root));
+          throw new ToolError("invalid-record", bindPathMessage(kind, root));
         }
       }
 

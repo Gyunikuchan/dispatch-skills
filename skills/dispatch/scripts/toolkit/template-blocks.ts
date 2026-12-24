@@ -27,7 +27,6 @@ const assertFilled = (label: string, text: string) => {
     )
   ) {
     throw new ToolError(
-      2,
       "fault",
       `Rendered ${label} brief contains a relative link`
     );

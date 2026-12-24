@@ -69,7 +69,6 @@ export const memorySessionDbFactory = () => {
 
       if (mode === "existing") {
         throw new ToolError(
-          2,
           "state-unreadable",
           `Session database for ${session} is missing; start a new session.`
         );

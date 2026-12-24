@@ -356,7 +356,6 @@ const admit = async (env: ReviewRoundEnv) => {
 
   if (admitted.state === "requires-continuation") {
     throw new ToolError(
-      4,
       "round-cap",
       `Review reached round cap ${admitted.cap}`
     );
@@ -385,7 +384,6 @@ const admit = async (env: ReviewRoundEnv) => {
 
   if (admitted.coverage?.state === "unreadable") {
     throw new ToolError(
-      4,
       "coverage-required",
       `Cannot establish coverage for ${review}`
     );
@@ -394,7 +392,6 @@ const admit = async (env: ReviewRoundEnv) => {
   // NOTE: a started all-failed round has no findings.json and counts as neither complete nor incomplete, so its reuse skips the new-round decision.
   if (admitted.state === "requires-coverage-decision") {
     throw new ToolError(
-      4,
       "coverage-decision",
       `Coverage stays open for ${
         admitted.coverage?.state === "readable"
@@ -419,7 +416,6 @@ const admit = async (env: ReviewRoundEnv) => {
     !rejectionStates(env).some((state) => state.state === "pending")
   ) {
     throw new ToolError(
-      4,
       "level-unapproved",
       `Review at ${level} has no reviewers; raise the level to continue`
     );
@@ -878,7 +874,6 @@ const planGeneration = async (
 
     if (!saved) {
       throw new ToolError(
-        4,
         "review-confirmation-required",
         `Missing original reviewer slot ${source}`
       );
@@ -924,7 +919,7 @@ const planGeneration = async (
   });
 
   if (!slots.some((entry) => !entry.reserve)) {
-    throw new ToolError(4, "level-unapproved", noReviewer(view.env));
+    throw new ToolError("level-unapproved", noReviewer(view.env));
   }
 
   const contextMapPath =
@@ -1069,7 +1064,6 @@ const refuseIfMoved = async (
   if (roundMoved(round, current, rulingSnapshot(view))) {
     await supersede(view, roundState, current);
     throw new ToolError(
-      4,
       "target-moved",
       `Review target or ruling moved during ${phase}`
     );
@@ -1103,7 +1097,6 @@ const chooseRound = async (
 
     if (hadPending) {
       throw new ToolError(
-        4,
         "target-moved",
         "Review target moved during finalization"
       );
@@ -1137,7 +1130,6 @@ const reviewerArtifactFor = (
   if (!fs.existsSync(inputPath)) {
     if (current.source === undefined) {
       throw new ToolError(
-        2,
         "review-failed",
         `Cannot write reviewer input ${inputPath}: missing source`
       );
@@ -1562,13 +1554,12 @@ const settleRound = async (
       writeRepositoryReport(dir, round.generation, checkout);
     } catch (error) {
       throw new ToolError(
-        2,
         "review-failed",
         `${failedSummary}; checkout report unavailable: ${errorMessage(error)}`
       );
     }
 
-    throw new ToolError(2, "review-failed", failedSummary);
+    throw new ToolError("review-failed", failedSummary);
   }
 
   let moves: IntegrationMoves | undefined;
@@ -1836,11 +1827,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
   };
 
   if (series && worktreeSeries(String(baseOf(current.target))) !== series) {
-    throw new ToolError(
-      4,
-      "target-moved",
-      "HEAD moved before worktree capture"
-    );
+    throw new ToolError("target-moved", "HEAD moved before worktree capture");
   }
 
   const targetWarning =

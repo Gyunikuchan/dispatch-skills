@@ -38,7 +38,7 @@ export const requireBoundPlan = (fold: Fold, reason = UNBOUND) => {
   const plan = binding(fold)?.plan;
 
   if (plan === undefined) {
-    throw new ToolError(4, "lint-errors", reason);
+    throw new ToolError("lint-errors", reason);
   }
 
   return plan;
@@ -89,7 +89,7 @@ export const loadPlan = (fold: Fold, manifest: Manifest) => {
 
   throw read.state === "unreadable"
     ? read.error
-    : new ToolError(4, "lint-errors", read.reason);
+    : new ToolError("lint-errors", read.reason);
 };
 
 const selection = (plan: ParsedPlan, id: string) => {
@@ -98,7 +98,6 @@ const selection = (plan: ParsedPlan, id: string) => {
   if (!brief) {
     const valid = plan.tasks.map((t) => t.id).join(", ");
     throw new ToolError(
-      1,
       "invalid-input",
       `Unknown task ${id}${valid ? `; valid: ${valid}` : ""}`
     );

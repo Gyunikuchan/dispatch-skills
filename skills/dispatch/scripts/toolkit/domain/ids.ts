@@ -131,7 +131,7 @@ export const reviewId = (
   }
 
   if (!slug || slug === "." || slug === "..") {
-    throw new ToolError(1, "invalid-input", "Invalid review target");
+    throw new ToolError("invalid-input", "Invalid review target");
   }
 
   return `${kind}-${slug}`;

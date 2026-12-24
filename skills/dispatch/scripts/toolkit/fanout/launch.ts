@@ -20,13 +20,13 @@ export const parsePinsFlag = (raw: unknown): Pins | null => {
   }
 
   if (typeof raw !== "string") {
-    throw new ToolError(1, "invalid-input", "--pins must be a string");
+    throw new ToolError("invalid-input", "--pins must be a string");
   }
 
   try {
     return parsePins(raw);
   } catch (error) {
-    throw new ToolError(1, "invalid-input", errorMessage(error));
+    throw new ToolError("invalid-input", errorMessage(error));
   }
 };
 
@@ -47,7 +47,6 @@ const readOverrides = (values: HandlerContext["values"]) => {
 
     if (!goodName(raw) || raw.trim().startsWith("-")) {
       throw new ToolError(
-        1,
         "invalid-input",
         `--${flag} must be a nonblank name without a trailing ':' or a leading '-'`
       );
@@ -85,7 +84,7 @@ const assertModelPinnable = (
   const [only, ...rest] = Object.keys(reasoning);
 
   if (only === undefined || rest.length > 0) {
-    throw new ToolError(1, "invalid-input", SINGLE_PLATFORM_MODEL);
+    throw new ToolError("invalid-input", SINGLE_PLATFORM_MODEL);
   }
 
   return only;
@@ -124,7 +123,7 @@ export const resolveLaunch = (
       ...(overridesShapeRoster && { overrides }),
     });
   } catch (error) {
-    throw new ToolError(1, "invalid-input", errorMessage(error));
+    throw new ToolError("invalid-input", errorMessage(error));
   }
 
   // An unstaffed roster is the caller's own refusal.
@@ -136,7 +135,7 @@ export const resolveLaunch = (
       [...roster.targets, ...roster.reserves].map((slot) => slot.platform)
     ).size > 1
   ) {
-    throw new ToolError(1, "invalid-input", SINGLE_PLATFORM_MODEL);
+    throw new ToolError("invalid-input", SINGLE_PLATFORM_MODEL);
   }
 
   return { pins, overrides, modelPlatform, roster };
@@ -161,7 +160,7 @@ export const assertHostNotSandboxed = (
       : null;
 
   if (help !== null) {
-    throw new ToolError(4, "host-sandboxed", help);
+    throw new ToolError("host-sandboxed", help);
   }
 };
 

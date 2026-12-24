@@ -24,7 +24,7 @@ import type { BoundPaths, Fold, Hashes, RecordInput } from "./records.ts";
 import { finishedPlanRound } from "./review-state.ts";
 
 const delegationRefusal = (why: string) =>
-  new ToolError(1, "invalid-record", `delegated approval refused: ${why}`);
+  new ToolError("invalid-record", `delegated approval refused: ${why}`);
 
 /** The canonical real directory of the session at a repository-relative path; undefined without a session database file inside the repository. The native form fixes the letter case that Windows leaves free, so two paths to one directory compare equal. */
 const sessionAt = (root: string, relative: string) => {

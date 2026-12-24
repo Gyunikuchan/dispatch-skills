@@ -66,7 +66,7 @@ const applySettings = (db: DatabaseSync) => {
 const dbFile = (session: string) => path.join(session, SESSION_DB);
 
 const unreadable = (message: string) =>
-  new ToolError(2, "state-unreadable", message);
+  new ToolError("state-unreadable", message);
 
 // SECTION: factories
 
@@ -131,7 +131,6 @@ export const schemaRefusal = (
 
   if (found >= 1 && found < current) {
     return new ToolError(
-      4,
       "legacy-session",
       `Session database version ${found} is older than version ${current}; start a new session.`
     );
@@ -152,7 +151,6 @@ const mapSqliteError = (error: unknown) => {
 
   if (isBusy(error)) {
     return new ToolError(
-      3,
       "lock-held",
       `Session database stayed busy past ${BUSY_TIMEOUT_MS} ms; another Dispatch process holds it. Retry the action.`
     );

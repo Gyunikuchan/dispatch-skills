@@ -418,7 +418,6 @@ export const focusRefusal = (fold: Fold, plan: ParsedPlan) => {
 
   return riskOf(plan) !== "low" && bullets.length < 3
     ? new ToolError(
-        4,
         "focus-required",
         "At least three review focus bullets are required for med- or high-risk plans"
       )

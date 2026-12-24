@@ -199,7 +199,6 @@ export const isManifestError = (error: unknown): error is Error =>
 
 const legacyError = (dir: string) =>
   new ToolError(
-    4,
     "legacy-session",
     `Session ${dir} predates ${SESSION_DB}; start a new session.`
   );

@@ -64,7 +64,7 @@ interface SeedOptions {
 }
 
 const mismatch = (detail: string) =>
-  new ToolError(2, "fault", `session-mismatch: ${detail}`);
+  new ToolError("fault", `session-mismatch: ${detail}`);
 
 /** The first record of each seed kind must equal the design ledger's value; later child records never count. */
 const verifySeededSession = (
@@ -131,7 +131,6 @@ const readSeedSource = (
     !levelGate(fold).allowed
   ) {
     throw new ToolError(
-      1,
       "usage",
       "session seed-increment needs a design session with a spec and design bind and a valid level"
     );
@@ -145,7 +144,6 @@ const readSeedSource = (
 
   if (confirm?.by !== "user" || !confirmed) {
     throw new ToolError(
-      1,
       "usage",
       "session seed-increment needs a user confirmation of the current spec"
     );
@@ -153,7 +151,6 @@ const readSeedSource = (
 
   if (!approved) {
     throw new ToolError(
-      1,
       "design-approval-pending",
       "the design session holds no current design approval"
     );
@@ -167,7 +164,6 @@ const readSeedSource = (
 
     if (parsed === null || !parsed.ok || row === undefined) {
       throw new ToolError(
-        1,
         "usage",
         `${increment} is not an increment of ${designPath}`
       );
@@ -185,7 +181,6 @@ const readSeedSource = (
 
     if (notCompleted.length > 0) {
       throw new ToolError(
-        1,
         "increment-not-ready",
         `${increment} waits for ${notCompleted.join(", ")}`
       );
@@ -522,7 +517,6 @@ const writeHostBrief = (session: string, rules: string) => {
     writeAtomic(file, hostBriefText(rules));
   } catch (error) {
     throw new ToolError(
-      2,
       "fault",
       `Host brief ${file} cannot be written: ${errorMessage(error)}`
     );
@@ -588,7 +582,7 @@ export interface SessionInput {
 // Only these store and manifest refusals name a caller mistake; any other reprobe error is a fault.
 const reprobeUsage = (error: unknown) =>
   isQuotaScopeError(error) || isManifestError(error)
-    ? new ToolError(1, "usage", error.message)
+    ? new ToolError("usage", error.message)
     : error;
 
 export const quotaReprobe = ({ command, repo }: SessionInput): SessionReply => {
@@ -650,7 +644,7 @@ export const seedCommand = async ({
   const parentModelEffort = command.flags["parent-model-effort"];
 
   if (parentModelEffort !== undefined && !withBrief) {
-    throw new ToolError(1, "usage", "--parent-model-effort needs --brief");
+    throw new ToolError("usage", "--parent-model-effort needs --brief");
   }
 
   const host = sessionPlatform(command, "host");
@@ -723,7 +717,7 @@ export const seedCommand = async ({
       ...(value.warnings && { warnings: value.warnings }),
     };
   } catch (error) {
-    const { exit, reason, message } = toolFailure(error, 2, "fault");
+    const { exit, reason, message } = toolFailure(error, "fault");
     observation?.finish({
       ok: false,
       exit,

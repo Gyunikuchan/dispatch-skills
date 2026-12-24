@@ -213,7 +213,7 @@ const readCallerFile = (file: string) => {
 };
 
 const refuse = (message: string): never => {
-  throw new ToolError(1, "invalid-input", message);
+  throw new ToolError("invalid-input", message);
 };
 
 const readArtifact = (file: string) =>
@@ -294,7 +294,7 @@ export const assertLintClean = (file: string, options: LintArtifactOptions) => {
   const { errors, warnings } = lintArtifact(file, options);
 
   if (errors.length > 0) {
-    throw new ToolError(4, "lint-errors", JSON.stringify(errors));
+    throw new ToolError("lint-errors", JSON.stringify(errors));
   }
 
   return warnings.map(lintLine);

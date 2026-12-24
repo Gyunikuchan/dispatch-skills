@@ -37,7 +37,7 @@ const loadValidated = (configRoot: string): HostConfig => {
     return { config: null, warnings: [file.message] };
   }
 
-  throw new ToolError(2, "config-invalid", configProblems(file).join(" "));
+  throw new ToolError("config-invalid", configProblems(file).join(" "));
 };
 
 /** The validated config for a worker render, read once before the render's first side effect; no detected host gives a null config. */

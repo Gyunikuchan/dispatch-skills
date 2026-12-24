@@ -392,7 +392,6 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
 
     if (result.exit !== 0) {
       throw new ToolError(
-        2,
         "fault",
         result.stderr || result.stdout || "Git diff failed"
       );
@@ -701,7 +700,6 @@ const unboundSummary = (ctx: HandlerContext, fold: Fold) => {
 
   if (!proof) {
     throw new ToolError(
-      4,
       "lint-errors",
       "No bound plan and no verification record of another tree"
     );
@@ -760,7 +758,6 @@ const nextActions = (plan: ParsedPlan, missing: readonly string[]) => {
 const refusal = (snapshot: Snapshot) => {
   if (snapshot.confirmationError !== undefined) {
     return new ToolError(
-      4,
       "review-confirmation-required",
       snapshot.confirmationError
     );
@@ -770,7 +767,6 @@ const refusal = (snapshot: Snapshot) => {
     snapshot.rejectionConfirmations.some((state) => state.state !== "confirmed")
   ) {
     return new ToolError(
-      4,
       "review-confirmation-required",
       "Rejected MUST findings need explicit reviewer confirmation"
     );
@@ -778,7 +774,6 @@ const refusal = (snapshot: Snapshot) => {
 
   if (snapshot.integrationPath === null) {
     return new ToolError(
-      4,
       "no-integration",
       "No integration worktree is available"
     );
@@ -794,7 +789,6 @@ const refusal = (snapshot: Snapshot) => {
 
   if (missing.length) {
     return new ToolError(
-      4,
       "criteria-unmet",
       `Missing criteria: ${missing.join(", ")}${dirty ? "; dirty checkout (integration tree differs from HEAD tree)" : ""}; next: ${nextActions(snapshot.plan, missing)}`
     );
@@ -802,7 +796,6 @@ const refusal = (snapshot: Snapshot) => {
 
   if (!snapshot.deliveredAtHead) {
     return new ToolError(
-      4,
       "undelivered",
       `No landed delivery matches integration HEAD ${snapshot.head ?? "unknown"}; run worktree deliver`
     );

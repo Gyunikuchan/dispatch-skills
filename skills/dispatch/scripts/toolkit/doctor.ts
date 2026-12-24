@@ -131,7 +131,6 @@ const readDoctor = ({
 }: DoctorOptions) => {
   if (requested !== undefined && !isLevel(requested)) {
     throw new ToolError(
-      1,
       "invalid-input",
       `level must be ${LEVELS.slice(0, -1).join(", ")} or ${LEVELS.at(-1)}`
     );

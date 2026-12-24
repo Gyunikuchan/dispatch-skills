@@ -196,7 +196,7 @@ const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
   const decision = gate(fold, snapshot.hashes, ctx.phases["plan-review"]);
 
   if (!decision.allowed) {
-    throw new ToolError(4, decision.reason, decision.reason);
+    throw new ToolError(decision.reason, decision.reason);
   }
 
   const source = snapshot.bytes.plan;
@@ -208,17 +208,13 @@ const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
     source === undefined ||
     (snapshot.bytes.spec ?? null) === null
   ) {
-    throw new ToolError(
-      4,
-      "lint-errors",
-      "Bound spec and plan must be readable"
-    );
+    throw new ToolError("lint-errors", "Bound spec and plan must be readable");
   }
 
   const parsed = parsePlan(source);
 
   if (!parsed.ok) {
-    throw new ToolError(4, "lint-errors", JSON.stringify(parsed.defects));
+    throw new ToolError("lint-errors", JSON.stringify(parsed.defects));
   }
 
   const { repositoryRoot } = ctx.manifest;
@@ -232,7 +228,7 @@ const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
   const selected = selectTaskBrief(parsed.plan, task);
 
   if (!selected) {
-    throw new ToolError(1, "invalid-input", `Unknown task ${task}`);
+    throw new ToolError("invalid-input", `Unknown task ${task}`);
   }
 
   return {
@@ -251,7 +247,6 @@ const resolveWriterHost = (ctx: HandlerContext, task: string, tier: string) => {
 
   if (tier === "utility" && resolved.utility === undefined) {
     throw new ToolError(
-      2,
       "config-invalid",
       `${task} declares Tier: utility, but the host config has no utility entry for this platform`
     );
@@ -270,7 +265,7 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
     const launch = launches(tx.fold, task).at(-1);
 
     if (launch?.state !== "open") {
-      throw new ToolError(4, "no-open-launch", `No open launch for ${task}`);
+      throw new ToolError("no-open-launch", `No open launch for ${task}`);
     }
 
     await ctx.deps.hook?.("brief:after-gate");

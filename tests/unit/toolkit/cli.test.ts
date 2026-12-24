@@ -485,7 +485,7 @@ describe("toolkit CLI contract", () => {
           await mainWith(["lint", "run", "spec.md", "--session", f.session], {
             ...f.deps,
             handler: () => {
-              throw new ToolError(exit, reason, "input field rejected");
+              throw new ToolError(reason, "input field rejected");
             },
           }),
           exit
@@ -1688,7 +1688,7 @@ describe("stepped outcomes", () => {
 
     try {
       const plain = await run(f, ["worktree", "land", "T1"], () => {
-        throw new ToolError(4, "no-open-launch", "no-open-launch", "submit");
+        throw new ToolError("no-open-launch", "no-open-launch", "submit");
       });
 
       assert.equal(plain.exit, 4);
@@ -1697,14 +1697,14 @@ describe("stepped outcomes", () => {
       assert.equal(plain.out.help, "worktree land");
 
       const detailed = await run(f, ["worktree", "land", "T1"], () => {
-        throw new ToolError(4, "integration-pending", "T2", "integrate");
+        throw new ToolError("integration-pending", "T2", "integrate");
       });
 
       assert.equal(detailed.out.summary, "integrate: integration-pending: T2");
       assert.equal(detailed.out.help, "worktree land");
 
       const bare = await run(f, ["worktree", "land", "T1"], () => {
-        throw new ToolError(4, "no-open-launch", "no-open-launch");
+        throw new ToolError("no-open-launch", "no-open-launch");
       });
 
       assert.equal(bare.out.summary, "no-open-launch");
@@ -1797,13 +1797,7 @@ describe("stepped outcomes", () => {
       ] as const) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
         const { exit, out } = await run(f, ["worktree", "land", "T1"], () => {
-          throw new ToolError(
-            4,
-            "sync-review-required",
-            message,
-            step,
-            skeleton
-          );
+          throw new ToolError("sync-review-required", message, step, skeleton);
         });
 
         assert.equal(exit, 4, label);
@@ -1839,7 +1833,7 @@ describe("stepped outcomes", () => {
 
       // Without a skeleton the value holds only reason and message.
       await run(f, ["worktree", "land", "T1"], () => {
-        throw new ToolError(4, "checks-required", "run check run");
+        throw new ToolError("checks-required", "run check run");
       });
 
       assert.deepEqual(readJson(defined(f.output().path), jsonObject), {

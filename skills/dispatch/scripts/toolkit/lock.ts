@@ -202,7 +202,6 @@ export const withLockFile = async <T>(
       const holder = owner(held ?? "");
       const file = current.bytes === null ? lock : current.file;
       throw new ToolError(
-        3,
         "lock-held",
         holder
           ? `lock held by pid ${holder.pid} on ${holder.host}`
@@ -301,7 +300,6 @@ export const withLease = async <T>(
     // oxlint-disable-next-line eslint/no-await-in-loop -- each try follows the wait before it.
     if (!(await wait())) {
       throw new ToolError(
-        3,
         "lock-held",
         holder
           ? `lease ${name} held by pid ${holder.pid} on ${holder.host}`

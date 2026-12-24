@@ -350,7 +350,7 @@ export const parseClaimDocument = (
   gaps: string[]
 ): ClaimDocument => {
   const refuse: (problem: string) => never = (problem) => {
-    throw new ToolError(1, "invalid-input", `${field} ${file}: ${problem}`);
+    throw new ToolError("invalid-input", `${field} ${file}: ${problem}`);
   };
 
   let parsed: unknown;

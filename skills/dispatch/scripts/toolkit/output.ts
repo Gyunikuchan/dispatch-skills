@@ -22,10 +22,10 @@ export interface ToolResult {
 }
 
 /** The refusal a caught value maps to: a `ToolError` keeps its fields; any other error takes the caller's phase class (`usage` while parsing, `fault` after). */
-export const toolFailure = (error: unknown, exit: number, reason: string) =>
+export const toolFailure = (error: unknown, reason: "fault" | "usage") =>
   error instanceof ToolError
     ? error
-    : new ToolError(exit, reason, errorMessage(error));
+    : new ToolError(reason, errorMessage(error));
 
 export const printReply = (
   stdout: (line: string) => void,
@@ -61,14 +61,13 @@ export const inStep = (error: unknown, step: string, detail?: string) => {
     return error;
   }
 
-  const { exit, reason, message } = toolFailure(error, 2, "fault");
+  const { reason, message } = toolFailure(error, "fault");
 
   // The receipt leads so the summary cap clips only the underlying message.
   const rest =
     error instanceof ToolError && message === reason ? "" : `; ${message}`;
 
   return new ToolError(
-    exit,
     reason,
     detail === undefined ? message : detail + rest,
     step,
@@ -81,7 +80,7 @@ export function refuse(
   message = reason,
   skeleton?: JsonObject
 ): never {
-  throw new ToolError(4, reason, message, undefined, skeleton);
+  throw new ToolError(reason, message, undefined, skeleton);
 }
 
 // Counts stay in `head` so a truncated list never hides totals; the omission notice is budgeted before any item.

@@ -59,7 +59,6 @@ const parseReviewFix = (
 ) => {
   if (digests.length !== 1 || chunks.length === 0) {
     throw new ToolError(
-      1,
       "invalid-review-fix",
       "Expected one correction digest and its metadata trailers"
     );
@@ -75,7 +74,6 @@ const parseReviewFix = (
     return parsed;
   } catch {
     throw new ToolError(
-      1,
       "invalid-review-fix",
       "Correction metadata is malformed or differs from its digest"
     );

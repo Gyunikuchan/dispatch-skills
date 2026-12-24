@@ -149,7 +149,6 @@ const planDesignCollector = async (
 
   if (!isArtifactReviewKind(kind)) {
     throw new ToolError(
-      1,
       "invalid-input",
       "fix-review-lite reviews a plan or design artifact only"
     );
@@ -162,7 +161,6 @@ const planDesignCollector = async (
 
   if (!round) {
     throw new ToolError(
-      4,
       "nothing-to-review",
       `No completed review round reviewed ${artifact}`
     );
@@ -173,7 +171,6 @@ const planDesignCollector = async (
 
   if (!questions.length) {
     throw new ToolError(
-      4,
       "nothing-to-review",
       "No accepted finding in the reviewed round"
     );
@@ -221,11 +218,11 @@ const planDesignCollector = async (
       const diff = await inputDiff(ctx.deps, root, inputFile, governedFile);
 
       if (!diff.ok) {
-        throw new ToolError(2, "fault", diff.reason);
+        throw new ToolError("fault", diff.reason);
       }
 
       if (!diff.changed) {
-        throw new ToolError(4, "nothing-to-review", NO_CHANGE);
+        throw new ToolError("nothing-to-review", NO_CHANGE);
       }
 
       fs.writeFileSync(diffFile, diff.stdout);
@@ -527,7 +524,6 @@ const syncCollector = (
       const ranges = await readSyncRanges(ctx, fold, owed).catch(
         (error: unknown) => {
           throw new ToolError(
-            1,
             "invalid-input",
             `Cannot read sync merge ${owed.merge}: ${errorMessage(error)}`
           );
@@ -760,14 +756,13 @@ const codeCollector = (
       const { edits, diff, specPath, changed, withheld, excludes } =
         await readCodeEdits(ctx, fold, selection).catch((error: unknown) => {
           throw new ToolError(
-            1,
             "invalid-input",
             `Cannot read code review ${review} round ${round}: ${errorMessage(error)}`
           );
         });
 
       if (changed === 0) {
-        throw new ToolError(4, "nothing-to-review", edits.unchanged);
+        throw new ToolError("nothing-to-review", edits.unchanged);
       }
 
       fs.writeFileSync(diffFile, diff);
@@ -805,7 +800,7 @@ const barSlots = (ctx: HandlerContext, kind: LiteReviewKind) => {
   ).get("grounding");
 
   if (grounding === undefined) {
-    throw new ToolError(2, "fault", "Review severity has no grounding section");
+    throw new ToolError("fault", "Review severity has no grounding section");
   }
 
   return {
@@ -920,14 +915,13 @@ const owedReview = (ctx: HandlerContext, fold: Fold) => {
 
     if (read.state === "unreadable") {
       throw new ToolError(
-        1,
         "invalid-input",
         `Cannot read bound plan ${read.path}: ${errorMessage(read.error)}`
       );
     }
 
     if (read.state !== "ok") {
-      throw new ToolError(4, "lint-errors", read.reason);
+      throw new ToolError("lint-errors", read.reason);
     }
 
     const owed = owedSyncReview(fold, generatedPaths(read.plan), reviewedSeq);
@@ -941,7 +935,6 @@ const owedReview = (ctx: HandlerContext, fold: Fold) => {
 
   if (!owed) {
     throw new ToolError(
-      4,
       "nothing-to-review",
       warning ?? "No lite review is owed"
     );
@@ -987,7 +980,6 @@ const selectCodeReview = (
     base = target === undefined || target === null ? undefined : baseOf(target);
   } catch (error) {
     throw new ToolError(
-      1,
       "invalid-input",
       `Cannot read code review ${review}: ${errorMessage(error)}`
     );
@@ -995,7 +987,6 @@ const selectCodeReview = (
 
   if (!reviewed) {
     throw new ToolError(
-      4,
       "nothing-to-review",
       `No round of ${review} has finished`
     );
@@ -1008,7 +999,6 @@ const selectCodeReview = (
       reviewId("code", "worktree", worktreeSeries(base)) !== review)
   ) {
     throw new ToolError(
-      1,
       "invalid-input",
       `Review ${review} is no integration or worktree review: its round head is a history commit, so a diff against it cannot hold only the fixes`
     );
@@ -1027,7 +1017,6 @@ const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
     /[\r\n\u2028\u2029]/u.test(reason)
   ) {
     throw new ToolError(
-      1,
       "invalid-input",
       "--skip needs --reason with a non-blank one-line text"
     );
@@ -1042,7 +1031,6 @@ const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
         (bound && canonical(bound.artifact))
     ) {
       throw new ToolError(
-        1,
         "invalid-input",
         "--skip applies to the bound plan or design only, not a code review or another artifact"
       );
@@ -1052,7 +1040,6 @@ const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
 
     if (!owed || bound === undefined) {
       throw new ToolError(
-        4,
         "nothing-to-review",
         warning ?? "No plan or design lite review is owed"
       );
@@ -1066,7 +1053,6 @@ const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
 
     if (input === null || source === null) {
       throw new ToolError(
-        1,
         "invalid-input",
         `Cannot read the round input or artifact of ${owed.review}`
       );
@@ -1076,7 +1062,6 @@ const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
 
     if (changed.length > 0) {
       throw new ToolError(
-        4,
         "review-required",
         `Changes outside the skippable text need a lite review: ${changed.join(", ")}`
       );
@@ -1115,7 +1100,7 @@ export const renderLiteReview = async (ctx: HandlerContext) => {
   }
 
   if (ctx.values["reason"] !== undefined) {
-    throw new ToolError(1, "invalid-input", "--reason is only for --skip");
+    throw new ToolError("invalid-input", "--reason is only for --skip");
   }
 
   if (target === undefined) {

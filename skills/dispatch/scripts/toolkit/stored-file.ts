@@ -51,7 +51,7 @@ export const readStoredAs = <T>(
 };
 
 export const corruptReview = (file: string): never => {
-  throw new ToolError(2, "review-corrupt", `Malformed review JSON at ${file}`);
+  throw new ToolError("review-corrupt", `Malformed review JSON at ${file}`);
 };
 
 /** The value, or null for a missing file; a malformed file refuses as `review-corrupt`, and any other read error is rethrown. */

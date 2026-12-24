@@ -125,7 +125,6 @@ export const incrementBoard = (
 
       if (beside.length > 0) {
         throw new ToolError(
-          1,
           "increment-unsafe",
           `${id} is unsafe beside ${beside.join(", ")}; rerun status show --resume after they complete or block`
         );

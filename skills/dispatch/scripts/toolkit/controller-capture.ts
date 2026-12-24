@@ -22,12 +22,11 @@ const SKILL_TREE = "skills/dispatch";
 // Git modes of a regular file; a link, submodule or other entry cannot be a faithful copy.
 const REGULAR_MODES = new Set(["100644", "100755"]);
 
-const refusal = (message: string) => new ToolError(2, "fault", message);
+const refusal = (message: string) => new ToolError("fault", message);
 
 const resolveCommit = async (deps: GitDeps, root: string, ref: string) => {
   // NOTE: a leading `-` would read as a Git option.
   const unresolved = new ToolError(
-    1,
     "invalid-input",
     `--ref ${ref} does not resolve to a commit`
   );

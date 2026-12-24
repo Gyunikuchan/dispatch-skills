@@ -115,7 +115,7 @@ class InvalidFieldError extends ToolError {
   readonly fault: string;
 
   constructor(field: string, fault: string) {
-    super(1, "invalid-record", `${field} is ${fault}`);
+    super("invalid-record", `${field} is ${fault}`);
     this.name = "InvalidFieldError";
     this.field = field;
     this.fault = fault;
@@ -676,7 +676,7 @@ const checkIncrementKey = ({ by, key, data }: Authored) => {
   }
 
   if (key === undefined) {
-    throw new ToolError(1, "missing-key", "record.key is required");
+    throw new ToolError("missing-key", "record.key is required");
   }
 
   const { id, phase } = INCREMENT_KEY.parse(key) ?? {};
@@ -701,7 +701,6 @@ const checkLiteNotePlaceholder = ({ by, key, data }: Authored) => {
 
   if (found !== null) {
     throw new ToolError(
-      1,
       "invalid-record",
       `data.text holds the unfilled placeholder ${found}; fill it or put literal text in backticks`
     );
@@ -1274,7 +1273,7 @@ export function validateRecord(
       const suffix = `; allowed for ${value.kind}: ${shape}`;
       const maxHead = SUMMARY_MAX_BYTES - Buffer.byteLength(suffix, "utf-8");
       const head = maxHead > 0 ? clipBytes(error.message, maxHead) : "";
-      throw new ToolError(1, "invalid-record", head + suffix);
+      throw new ToolError("invalid-record", head + suffix);
     }
 
     throw error;
@@ -1305,7 +1304,6 @@ const authorize = (contract: Authorship, value: Authored) => {
 
   if (userOnly !== undefined && !isQuotedByUser(value)) {
     throw new ToolError(
-      1,
       "user-only",
       `${userOnly} requires by user and non-blank quote`
     );
@@ -1319,7 +1317,7 @@ const checkKey = ({ key }: Authorship, value: Authored) => {
   if (typeof key === "function") {
     key(value);
   } else if (key === "required" && value.key === undefined) {
-    throw new ToolError(1, "missing-key", "record.key is required");
+    throw new ToolError("missing-key", "record.key is required");
   }
 };
 

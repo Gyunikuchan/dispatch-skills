@@ -11,7 +11,7 @@ import { cycleOfPath, parseCycle, reportRel } from "./verification-layout.ts";
 import { evidenceGaps } from "./verification-record.ts";
 
 const refuse = (message: string): never => {
-  throw new ToolError(1, "invalid-input", message);
+  throw new ToolError("invalid-input", message);
 };
 
 type DocumentKind = "claims" | "corrections";

@@ -150,7 +150,6 @@ export const gitFault = (args: string[], cwd: string, result: GitResult) => {
 
   return Object.assign(
     new ToolError(
-      2,
       "fault",
       detail
         ? `${detail}

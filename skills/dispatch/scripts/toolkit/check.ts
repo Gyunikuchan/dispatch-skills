@@ -378,7 +378,7 @@ export const checkAction = async (ctx: HandlerContext) => {
   }
 
   if (ctx.values["no-reuse"] === true) {
-    throw new ToolError(1, "invalid-input", "--open takes no --no-reuse");
+    throw new ToolError("invalid-input", "--open takes no --no-reuse");
   }
 
   loadPlan(foldLedger(ctx.session), ctx.manifest);

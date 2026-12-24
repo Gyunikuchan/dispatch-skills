@@ -94,7 +94,6 @@ export const writeReviewerInput = (
     fs.writeFileSync(file, governedText(source));
   } catch (error) {
     throw new ToolError(
-      2,
       "review-failed",
       `Cannot write reviewer input ${file}: ${errorMessage(error)}`
     );
@@ -120,11 +119,7 @@ export const resolveSpec = (named: unknown, fold: Fold, root: string) => {
   const input = named ?? binding(fold)?.spec;
 
   if (typeof input !== "string") {
-    throw new ToolError(
-      4,
-      "lint-errors",
-      "Review needs --spec or a bound spec"
-    );
+    throw new ToolError("lint-errors", "Review needs --spec or a bound spec");
   }
 
   let specPath = path.resolve(root, input);
@@ -134,7 +129,7 @@ export const resolveSpec = (named: unknown, fold: Fold, root: string) => {
     specPath = fs.realpathSync.native(specPath);
     text = fs.readFileSync(specPath, "utf-8");
   } catch {
-    throw new ToolError(1, "invalid-input", `Cannot read spec ${specPath}`);
+    throw new ToolError("invalid-input", `Cannot read spec ${specPath}`);
   }
 
   return { path: specPath, text, hash: artifactHash("spec", text) };
@@ -155,7 +150,6 @@ export const resolveRevision = async (
 
   if (result.exit) {
     throw new ToolError(
-      1,
       "invalid-input",
       `Cannot resolve revision ${ref}; ${CODE_TARGETS}`
     );
@@ -277,11 +271,7 @@ export const captureReviewTarget = async (
     const tasks = integratedTasks(current);
 
     if (!integration || tasks.length === 0) {
-      throw new ToolError(
-        4,
-        "nothing-to-review",
-        "No task has been integrated"
-      );
+      throw new ToolError("nothing-to-review", "No task has been integrated");
     }
 
     cwd = path.resolve(session, integration.data.path);
@@ -295,7 +285,6 @@ export const captureReviewTarget = async (
 
     if (!launch) {
       throw new ToolError(
-        1,
         "invalid-input",
         `No finished launch for ${requested}`
       );
@@ -307,7 +296,7 @@ export const captureReviewTarget = async (
     const brief = selectTaskBrief(loadPlan(current, manifest), requested);
 
     if (!brief) {
-      throw new ToolError(1, "invalid-input", `Unknown task ${requested}`);
+      throw new ToolError("invalid-input", `Unknown task ${requested}`);
     }
 
     summary = taskMarkdown(brief);
@@ -317,7 +306,6 @@ export const captureReviewTarget = async (
     } else if (target === "range") {
       if (requested.includes("...")) {
         throw new ToolError(
-          1,
           "invalid-input",
           "Three-dot revision ranges are not supported; use a..b"
         );
@@ -332,7 +320,7 @@ export const captureReviewTarget = async (
         parts[1] === undefined ||
         parts[1] === ""
       ) {
-        throw new ToolError(1, "invalid-input", "Expected a..b revision range");
+        throw new ToolError("invalid-input", "Expected a..b revision range");
       }
 
       base = await revision(parts[0]);
@@ -344,7 +332,6 @@ export const captureReviewTarget = async (
 
       if (result.exit) {
         throw new ToolError(
-          1,
           "invalid-input",
           `Revision ${requested} has no common ancestor with HEAD`
         );
@@ -363,7 +350,6 @@ export const captureReviewTarget = async (
 
   if (!changed.length) {
     throw new ToolError(
-      4,
       "nothing-to-review",
       `No changes between ${base.slice(0, 12)}..${head.slice(0, 12)}`
     );
