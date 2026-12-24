@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- Reviews spend fewer fixes and rounds on rare or minor findings: reviewers rate a defect by how often expected use meets it, and your agent weighs the harm first, may turn down a finding that costs more to fix than it returns, and may fix only the part of a finding that is worth it. Delivery gates are unchanged.
+
 ## [0.9.3] - 2026-12-24
 
 Finish any open session on the version that started it: this version refuses a review round that an earlier version left open, cannot read a session that recorded a test cleanup, and reads earlier diagnostics captures as corrupt.

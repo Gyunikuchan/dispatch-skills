@@ -85,7 +85,7 @@ export const settledSection = (
     return "";
   }
 
-  // Reviewers must re-read rejected and deferred text in full; accepted rows include the ruling rationale; duplicate rows need only identity.
+  // Each row prints what a reviewer needs to contest its ruling, so only a MUST duplicate shows its defect.
   const row = (entry: SettledEntry) => {
     if (isDecision(entry)) {
       return `- ${entry.id} — user decision: ${clip(head(entry.summary), ROW_CLIP)} — quote: "${clip(head(entry.quote), ROW_CLIP)}"`;
@@ -108,9 +108,14 @@ export const settledSection = (
       const target =
         labeled !== undefined && labeled !== entry.id ? labeled : cited[0];
 
+      const subject =
+        entry.severity === "MUST"
+          ? `${entry.locus}: ${entry.defect}`
+          : entry.locus;
+
       return target !== undefined && target !== ""
-        ? `- ${entry.id} ${entry.locus} — duplicate of ${target}`
-        : `- ${entry.id} ${entry.locus} — duplicate: ${clip(reason, ROW_CLIP)}`;
+        ? `- ${entry.id} ${subject} — duplicate of ${target}`
+        : `- ${entry.id} ${subject} — duplicate: ${clip(reason, ROW_CLIP)}`;
     }
 
     return `- ${entry.id} ${entry.locus}: ${entry.defect} — ${entry.ruling}: ${entry.reason || "no reason recorded"}${ratingTag(entry.rating)}`;

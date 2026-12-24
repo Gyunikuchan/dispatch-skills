@@ -74,4 +74,4 @@ Agent guides state principles with their reasons in place of repeated method rul
 
 - Authors, writers and reviewers share one standard while host repositories keep their conventions. Applicable criteria add reading cost; fewer fix rounds are an intended benefit, not a measured result.
 - `maintain --check`, which `npm test` runs, fails while the generated copy is stale or missing, so a source edit cannot ship without it.
-- Packs render deterministically from one rule source under byte budgets that fail closed, and reviewers never re-read duplicate findings history.
+- Packs render deterministically from one rule source under byte budgets that fail closed, and reviewers re-read a duplicate finding only as one row, which carries the defect only for a `MUST`.

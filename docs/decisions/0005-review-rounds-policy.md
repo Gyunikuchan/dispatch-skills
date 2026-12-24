@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-09-29
-- **Updated**: 2026-12-23
+- **Updated**: 2026-12-24
 - **Audience**: Maintainers
 
 ## Context
@@ -29,15 +29,29 @@ The [review rules](../../skills/dispatch/references/review-rules.md) own the pro
 
 ### Adjudication and severity
 
-- **Adjudication test:** The orchestrator accepts a finding only when it is real, reachable and worth its fix ([Adjudicate](../../skills/dispatch/references/review-rules.md#adjudicate), [Proportionality](0009-quality-bar-and-context-packs.md#proportionality)). Why: without a proportionality standard the orchestrator accepted 25 of about 35 `contrived` findings in four sessions, and each accepted fix gave the next round a new mechanism to probe.
+- **Adjudication test:** The orchestrator accepts a finding only when it is real and its harm exceeds the cost of its fix ([Adjudicate](../../skills/dispatch/references/review-rules.md#adjudicate), [Proportionality](0009-quality-bar-and-context-packs.md#proportionality)). Why: without a proportionality standard the orchestrator accepted 25 of about 35 `contrived` findings in four sessions, and each accepted fix gave the next round a new mechanism to probe.
+- **Harm first:** The `rationale` of an accepted, rejected or deferred finding starts with the harm, and the head of `findings.md` asks for it where rulings are filled in. Why: the rationale already reaches later reviewers and the walkthrough, while nearly every finding was accepted under prose that asked for harm against cost elsewhere.
+- **Rejected: a separate harm field with a warning,** which changes the ledger record, help and tests for a warning that the orchestrator can ignore.
+- **Rejected: a required harm field,** because stored rulings are validated on every read, so old sessions would stop opening.
+- **`maintainability` may be rejected on cost.** A standing defect costs each later reader or change, so it is never rejected as unlikely or only because its fix adds code; `standards` findings and fixes that delete or narrow are never rejected on cost.
+- **Partial acceptance:** A finding that is fixed only in part stays `accepted`, and its `fix` states what is left out and why, then what is fixed. The later round that a `MUST` needs shows that text beside the defect, so a reviewer can report the left-out part again, which blocks delivery.
+- **Rejected: ruling a partial fix `rejected`,** which the toolkit reads as not fixed.
+- **Every accepted finding is fixed in its round's batch,** `CONSIDER` included.
+- **Rejected: deferring a lone `CONSIDER`,** because accepted findings are fixed at once.
+- **Review rules as one procedure:** An ordinary round reads in order (rule, fix, check the fix, another round), with rare cases after them.
+- **Rejected: patching the old rules now and streamlining them later,** which adds more edits to text that was already convoluted.
 - **Rejected: a change to the severity matrix or `severity.ts`,** because the inflation enters through the `trigger` input, not the derivation.
-- **Proportional openers:** The review openers ask for a rigorous review in proportion, which verifies intent first and names speculative guards, over-specification and bloat as defects. Host-rule, maintainability and simplicity defects stay `realistic` ([rubric](../../skills/dispatch/references/templates/review-severity.md#rubric)), so the findings that counter over-engineering keep their rating. A clean review of sound work is the expected result.
+- **Rating by frequency:** `trigger` rates how often expected use meets a defect. Two uncommon conditions at once, a failure at the exact instant of an act or an unsupported environment is `contrived`. A defect that stands in the artifact needs no event, so it is always `realistic`, whatever its tag, and its `impact` alone carries its weight. A defect that a type check, test or planned command shows before delivery rates `degrades` at most.
+- **Rejected: a tool that lowers ratings,** because no script can judge how often normal use meets a defect.
+- **Baseline:** Six sessions of this repository retained 81 findings, 70 unique. Explorers judged the 70 without ratings or rulings. Rulings found 4 untrue; reviewers rated all 70 `realistic`, while the explorers judged 23 rare, 6 of the 9 `MUST` among them; an existing test or type check would have shown 12. The omission filter removed nothing. Orchestrators chose their own fix for 22 of 64 accepted findings. Reviewers tagged 3 of 17 later findings `fix-induced`; another 11 concerned requirements that the user added during one review.
+- **Baseline limits:** One repository that builds Dispatch itself; the frequency verdicts come from a small model that was wrong in 2 checked cases, so the counts show a direction and not a rate. Findings that reviewers withheld are not measurable.
+- **Proportional openers:** The review openers ask for a rigorous review in proportion, which verifies intent first and names speculative guards, over-specification and bloat as defects. Standing defects, host-rule, maintainability and simplicity ones among them, stay `realistic` ([rubric](../../skills/dispatch/references/templates/review-severity.md#rubric)), so the findings that counter over-engineering keep their rating. A clean review of sound work is the expected result.
 - **Rejected: adversarial openers,** which asked every voice to hunt for faults.
 - **Limit:** The effect of the proportional opener on accepted `contrived` findings is not measured.
 - **Omission in two places:** Reviewers omit a `contrived` `degrades` or `minor` finding, and [`review run`](../../skills/dispatch/references/toolkit.md#review-run) removes any that still reach it. The prompt rule saves reviewer tokens; the filter saves orchestrator tokens and catches non-compliant reviewers (about 24 such findings leaked in four sessions).
 - **`standards` and `maintainability` are exempt from omission:** Reviewers had rated such findings `minor/contrived`, although a finding that needs no fault is `realistic`. A rating-only filter could silently drop the findings that counter over-engineering.
 - **Shared grounding block:** The reviewers and `fix-review-lite` judge a claim by the same [grounding](../../skills/dispatch/references/templates/review-severity.md#grounding) text, because two copies would drift. `fix-review-lite` claims stay unrated. Why the reachability and harm-versus-cost gate: 15 of 16 unhandled-mechanism claims were confirmed under a bar that asked for handling of every state.
-- **Proposed fix, recorded choice:** The reviewer's remedy is `proposedFix`, a proposal that the author may replace; `defect` states what must stop being true. Each `accepted` review ruling records `data.fix` as `proposed` or `alternative: <reason>` ([Fix](../../skills/dispatch/references/review-rules.md#fix)). `ledger append` checks presence only, never the reason text.
+- **Proposed fix, recorded choice:** The reviewer's remedy is `proposedFix`, a proposal that the author may replace, also by a remedy that adds no mechanism ([Fix](../../skills/dispatch/references/review-rules.md#fix)); `defect` states what must stop being true. Each `accepted` review ruling records `data.fix` as `proposed` or `alternative: <reason>` ([Fix](../../skills/dispatch/references/review-rules.md#fix)). `ledger append` checks presence only, never the reason text.
 - **Rejected: a required-change label,** which presented the remedy as an obligation and left no record that the orchestrator chose another fix.
 
 ### Confirmation and refutation
@@ -50,7 +64,7 @@ The [review rules](../../skills/dispatch/references/review-rules.md) own the pro
 
 ### Lite review
 
-- **Unread fixes get a lite review:** Every applied fix that no later round reads gets `fix-review-lite` ([Fix](../../skills/dispatch/references/review-rules.md#fix) step 8, [rounds](../../skills/dispatch/references/review-rules.md#rounds-and-convergence)). Why: 12 final-round SHOULD fixes in four sessions landed without a further review round.
+- **Unread fixes get a lite review:** Every applied fix that no later full round reads gets `fix-review-lite` ([Check the fix](../../skills/dispatch/references/review-rules.md#check-the-fix), [rounds](../../skills/dispatch/references/review-rules.md#rounds-and-convergence)). Why: 12 final-round SHOULD fixes in four sessions landed without a further review round.
 - **Rejected: deferring additive fixes,** which needs a separate rule.
 - **Code notes name commits:** A code or sync note clears only the commits it names, and code debt holds delivery before the proof gates, because a lite review can move the tree.
 - **Rejected: clearing debt by note key,** which let a later fix reach delivery unread.
@@ -70,18 +84,18 @@ The [review rules](../../skills/dispatch/references/review-rules.md) own the pro
 - **Rejected: re-authoring offered only at the ceiling,** which leaves a churning review to spend all its rounds first.
 - **Evidence:** Two plan reviews with the churn controls still had 13 of 19 and 17 of 27 findings after round 1 tagged fix-induced.
 - **Limits:** The trigger was tuned on the saved rounds of one diagnostics-fixes run. The reviewer `origin` tag under-counts fix-induced findings; the hot-unit condition covers the gap. No design review was measured, so a design review is assumed to behave like a plan review. Code-review fix diffs were not retained, so code lineage is unverified.
-- **Churn controls before the next round:** [Fix](../../skills/dispatch/references/review-rules.md#fix) step 4 and the `fix-review-lite` explorer check the consumers and tests of each changed contract. They target fix-induced regressions only; the step-back acts on a round that churns for another cause. The quality bar holds no rule about size ceilings, because few host repos have them; [`AGENTS.md`](../../AGENTS.md) owns this repo's rule.
+- **Churn controls before the next round:** The [edit checks](../../skills/dispatch/references/review-rules.md#fix) and the `fix-review-lite` explorer check the consumers and tests of each changed contract. The edit checks cover every revision of a reviewed plan or design, a user-requested one included, and every other statement of a changed rule or fact. They target fix-induced regressions only; the step-back acts on a round that churns for another cause. The quality bar holds no rule about size ceilings, because few host repos have them; [`AGENTS.md`](../../AGENTS.md) owns this repo's rule.
 
 ### Delivery predicate and coverage
 
-- **One delivery predicate:** `worktree deliver` and `status show` share one read-only predicate, so status routes to delivery exactly when deliver would pass, and otherwise names the blocking gate. The [review gate](../../skills/dispatch/references/review-rules.md#rounds-and-convergence) is part of it. Why: two implementations diverged, and status refused a run that deliver would have passed, which cost a further round and a coverage grant that changed nothing.
+- **One delivery predicate:** `worktree deliver` and `status show` share one read-only predicate, so status routes to delivery exactly when deliver would pass, and otherwise names the blocking gate. The `worktree deliver` refusals and step 8 of [implement](../../skills/dispatch/references/verbs/implement.md) state its review gate. Why: two implementations diverged, and status refused a run that deliver would have passed, which cost a further round and a coverage grant that changed nothing.
 - **Rejected: a status-only patch,** which keeps two predicates that can drift again.
 - **Rejected: a waiver record with identity checks in deliver,** which adds a delivery gate and a user stop for each generated commit. Generated post-review commits pass on the late-fix rule.
 - **Dead slots leave coverage selection:** [Coverage rounds](../../skills/dispatch/references/review-coverage.md#failed-slot-coverage) skip a dead slot that already had its rerun and has no reserve. Why: the breaker is read at launch, so coverage selected dead slots again each round; in one session three coverage rounds ran only a dead slot and left a fix unreviewed.
 
 ### Settlement and dedup
 
-- **Inter-round context:** A re-review shows the changes since the previous round and the settled rulings, so the reviewer can tag `origin`.
+- **Inter-round context:** A re-review shows the changes since the previous round and the settled rulings, so the reviewer can tag `origin`. A `MUST` ruled `duplicate` also shows its whole defect, so a reviewer can see a wrong match.
 - **Same-call settlement:** The CLI-wave call of `review run` settles each valid native reply already on disk, so a native-plus-CLI round needs no third call ([native slots](../../skills/dispatch/references/platforms.md#native-slots)). A native-only failure that a call reports stays final for that call; the next call retries it with a fresh attempt that keeps its `BLOCKED` evidence.
 - **Target capture reuse:** A call reuses its pre-fan-out capture only when the fan-out directory is unchanged, so a mid-round target move still refuses `target-moved`.
 - **Rejected: the two-wave flow for every round with a native slot,** which adds wave state to rounds without CLI work.

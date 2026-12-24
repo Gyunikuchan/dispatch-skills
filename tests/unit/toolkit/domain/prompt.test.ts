@@ -339,6 +339,15 @@ test("settled rows render accepted, duplicate, rejected and unconfirmed rulings"
     ["- R4-F010 § Tasks — duplicate: Duplicate of R4-F010."]
   );
 
+  // A duplicate MUST shows its whole defect, so a reviewer can see a wrong match.
+  const defect = `${"d".repeat(130)}\nSecond line of the defect.`;
+
+  assert.ok(
+    settledSection([{ ...duplicate, severity: "MUST", defect }]).includes(
+      `- R4-F002 § Tasks: ${defect} — duplicate of R1-F004\n`
+    )
+  );
+
   // Rejected and deferred rows keep the full rationale text.
   const rejected = {
     id: "R1-F003",

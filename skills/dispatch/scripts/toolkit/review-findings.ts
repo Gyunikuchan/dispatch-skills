@@ -320,7 +320,9 @@ const field = (value: unknown) => line(value) || "—";
 
 const FIX_RULE =
   "Ruling `fix`: an accepted finding takes `proposed` or `alternative: <reason>`; other rulings leave it empty." +
-  " You may refute any finding detail: upgrade or downgrade `impact` or `trigger` (likelihood) individually or together, or dispute defect, locus, category, origin, or proposed fix with source evidence in `rationale`.";
+  " You may refute any finding detail: upgrade or downgrade `impact` or `trigger` (likelihood) individually or together, or dispute defect, locus, category, origin, or proposed fix with source evidence in `rationale`." +
+  " Start the `rationale` of an accepted, rejected or deferred finding with the harm: what goes wrong, for whom and how often; for a defect that needs no event, what each later reader or change pays. Start that of a duplicate with the original finding id." +
+  " A finding that you fix only in part is `accepted`: its `alternative:` reason names what you leave out and why, then what you fix, within 350 bytes, because later reviewers see only its start.";
 
 export const renderFindingsFile = (findings: readonly Finding[]) => {
   if (!findings.length) {

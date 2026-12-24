@@ -6,8 +6,8 @@ Shared by `review-prompt.md` (slots `rubric`, `grounding`) and orchestrator ruli
 
 Rate each finding on `impact` and `trigger`; never report `severity`, which the toolkit derives.
 
-- `impact`: `critical` — security breach or irreversible data loss (`defect` names the boundary crossed or data lost); `blocks` — the promised outcome or a binding constraint fails; `degrades` — lowers the outcome without blocking; `minor` — negligible effect or optional improvement.
-- `trigger`: `realistic` — normal use, one plausible fault or attacker-controlled input at a trust boundary produces it, or a host-rule, convention, maintainability or simplicity defect exists in the artifact; `contrived` — needs several independent faults, contrived input, a breached internal contract or a speculative hypothetical.
+- `impact`: `critical` — security breach or irreversible data loss (`defect` names the boundary crossed or data lost); `blocks` — the promised outcome or a binding constraint fails; `degrades` — lowers the outcome without blocking; the most for a defect that a type check, test or planned command shows before delivery; `minor` — negligible effect or optional improvement.
+- `trigger`: how often expected use meets the defect. `realistic` — normal use, one plausible fault or attacker-controlled input at a trust boundary produces it, or it stands in the artifact (broken host rule, unclear code, needless coupling, missing test, ambiguous criterion); `contrived` — needs two uncommon conditions at once, a failure at the exact instant of an act, an unsupported environment, contrived input, a breached internal contract or a speculative hypothetical, unless normal use makes it common.
 
 | `impact` | `trigger: realistic` | `trigger: contrived` |
 |---|---|---|
@@ -16,7 +16,7 @@ Rate each finding on `impact` and `trigger`; never report `severity`, which the 
 | `degrades` | `SHOULD` | `CONSIDER` |
 | `minor` | `CONSIDER` | `CONSIDER` |
 
-Resolve `MUST` first, then `SHOULD`; `CONSIDER` is optional. Omit a `contrived` `degrades` or `minor` finding (it costs more to fix than it returns) unless it is `standards` or `maintainability`. A contrived `blocks` finding and any `critical` finding stay.
+Omit a `contrived` `degrades` or `minor` finding (it costs more to fix than it returns) unless it is `standards` or `maintainability`. A contrived `blocks` finding and any `critical` finding stay.
 
 ## grounding
 

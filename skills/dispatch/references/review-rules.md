@@ -1,89 +1,93 @@
 # Review rules
 
-Keep findings, fixes, rulings and their evidence in linked artifacts; the toolkit owns generated sections. Retain a full standalone report; inspect raw platform output when evidence is disputed. The [shared review prompt](templates/review-prompt.md) owns what reviewers read and adjacent discovery.
+One round runs in order: rule every finding ([Adjudicate](#adjudicate)), [fix](#fix) what you accept, [check the fix](#check-the-fix), then decide on [another round](#rounds-and-convergence). Read the later sections only when the toolkit or a condition stated here names them.
+
+Retain a full standalone report; inspect raw platform output when evidence is disputed.
 
 ## Adjudicate
 
-Read `findings.md` before ruling. Check `intent` and `spec` findings first against REQs and DECs; `spec` covers governing-text defects and `testing` missing verification. A finding marked `unresolved-locus:` never matches by location; find its locus from its defect text. On a large round, a Utility research explorer (`brief explorer`, no output path) may read the cited loci in one batch; verify each load-bearing claim at source and keep every ruling yours.
+Read `findings.md` and rule the whole round before the first edit, so that causes shared across findings show. Rule `intent` and `spec` findings first, against REQs and DECs, because they can change what the others are judged against.
 
-**Accept a finding when it is real, reachable and worth its fix.** Verify the claim against current source and governing outcomes, and its reachability yourself: re-rate a `realistic` trigger that needs an internal-contract breach or an improbable hypothetical to `contrived`. Apply [Proportionality](quality-bar.md#shared) and the [grounding rules](templates/review-severity.md#grounding); the rationale names the trigger and weighs the harm against what the fix adds. Why: each accepted fix is a new mechanism for the next round to probe, so accepting improbable findings grows the surface.
+1. **Verify.** Check the claim and its reachability yourself, at current source and against governing outcomes. Rule on the defect, not on the reviewer's diagnosis: reviewers misread code and propose local patches, while you hold the governing context. A defect stays real when its cause, locus, category, origin, rating or fix is wrong; correct that detail in `rationale` with source evidence.
+2. **Rate.** Reviewers seldom invent a defect but often overrate one, so test each rating against the [rubric](templates/review-severity.md#rubric) and correct `impact`, `trigger` or both, up or down, `critical` included. A lowered rating sets priority only: the gates read the higher of the original and corrected severity, so it saves no round.
+3. **Weigh.** Start the `rationale` of an accepted, rejected or deferred finding with the harm: what goes wrong, for whom and how often. Accept a finding when that harm exceeds what the fix adds in code, reading, AX (agent experience) and DX (developer experience), under [Proportionality](quality-bar.md#shared) and the [grounding rules](templates/review-severity.md#grounding). Why: each accepted fix is new surface for the next round to probe, so a fix for an improbable case grows the problem.
+4. **Rule.** Fill `rulings.json` and append it in one `ledger append` (`help ruling`):
+   - `accepted`: fix it in this round's batch, a `CONSIDER` finding included. When only part of a finding holds or is worth its fix, it is still `accepted` and still fixed: fix that part, and state in `fix` what you leave out and why, then what you fix.
+   - `rejected`: the defect is not real, or its harm does not exceed the cost of its fix. A rejected `MUST` needs [confirmation](#rejections-and-confirmation).
+   - `duplicate`: put the id of the original finding first in `rationale`.
+   - `deferred`: a follow-up outside approved scope, or one that the user chose to defer. A deferred `MUST` of a code review blocks delivery.
 
-Reject a valid finding whose fix costs more in code, reading, AX (agent experience) or DX (developer experience) than its expected harm, a `MUST` included (confirmation settles it; never accept just to skip a round), unless it is `standards` or `maintainability` or its fix deletes or narrows code, states or text. Reject a maintainability or performance finding against a writer-reported `Shortcut:` after verifying its limit and citing the report, unless the expected load crosses it. Never reject a real intent, correctness or simplicity-floor defect as bloat: attacker-controlled input at a trust boundary is reachable, so missing validation there, or a shortcut that removes it, is a defect.
+Limits on a rejection:
 
-**Rule on the defect, not the reviewer's diagnosis.** Reviewers misread code and propose local patches; the orchestrator holds the governing context. Accept a real defect whose cause, locus, category, origin, rating or fix is wrong, correcting it with source evidence in `rationale`. Correct a rating only through `impact`, `trigger` or both, raised or lowered, `critical` included; severity follows the [rubric](templates/review-severity.md#rubric) matrix. Concurrence guards the orchestrator's own errors: a rejected MUST needs [reviewer confirmation](#rejections-and-confirmation), an accepted MUST fix a later reviewed round before delivery; both read the higher of the original and corrected severity, and a lowered rating sets priority and display only.
+- A defect that stands in the artifact, such as unclear code or a missing test, needs no event to do harm: each later reader or change pays for it. Never reject one as unlikely or only because its fix adds code; name the cost that exceeds that harm.
+- Never reject on cost a `standards` finding, or one whose fix deletes or narrows code, states or text.
+- Never reject a real intent, correctness or simplicity-floor defect as bloat. Attacker-controlled input at a trust boundary is reachable, so missing validation there, or a shortcut that removes it, is a defect.
+- Never accept a finding only to avoid the confirmation of a rejection.
+- Reject a maintainability or performance finding against a writer-reported `Shortcut:` once you verified its limit and cite the report, unless the expected load crosses that limit.
 
-A settled DEC may resolve an intent claim without the user: cite it in the rationale. Cases that the [user gate](decision-frame.md#user-gate-boundaries) lists go to the user; record changed intent through the [revision protocol](spec-stage.md#revision-protocol). The orchestrator removes an accepted unrequested-behaviour `intent` finding; keeping the behaviour is changed intent.
+A settled DEC may answer an intent claim without the user: cite it in the rationale. Cases that the [user gate](decision-frame.md#user-gate-boundaries) lists go to the user; record changed intent through the [revision protocol](spec-stage.md#revision-protocol). Remove the behaviour that an accepted unrequested-behaviour `intent` finding names, because keeping it is changed intent.
 
-Fill `rulings.json` with `accepted`, `rejected`, `duplicate` (original finding id first in its rationale) or `deferred` and an evidence-backed rationale ([Fix](#fix) step 2 sets `fix`). Append the array in one `ledger append` (`help ruling`). Cite the prior ruling to reject a repeated settled claim without new evidence. A finding that reverses an earlier accepted ruling or an approved plan criterion needs the governing spec or plan cited in its ruling, where the conflict resolves. Malformed, empty, truncated or refused platform reports use [platform fallback](platforms.md); rule an `uncategorized` claim like any other.
+To reject a repeated settled claim without new evidence, cite the prior ruling. A ruling that reverses an earlier accepted ruling or an approved plan criterion cites the governing spec or plan, where the conflict resolves.
 
-## Rejections and confirmation
-
-A rejected MUST stays pending until each original logical source slot, or its configured reserve or native substitute, explicitly agrees with an evidence-backed rationale. For a tool-only finding, use the first non-reserve reviewer in its original saved roster; with none, stop with `review-confirmation-required`. Only an explicit, attributed agreement closes it: a missing, malformed, failed or unattributed reply, or silence in ordinary findings, leaves it pending. SHOULD and CONSIDER rejections need no confirmation.
-
-A second consecutive explicit disagreement, or a second consecutive completed round past the cap without a valid attributed reply from an assigned source, opens `rejection:<review>:<finding>` and blocks review launches in that series; target or rationale edits do not resolve it. Escalate through the [Decision Frame](decision-frame.md#review-escalation) and keep the user decision in a resolved escalation record before retrying; resolution re-arms confirmation. Accepting the finding for repair removes the obligation.
-
-Delivery and report completion require every applicable MUST rejection confirmed. Bound plan/design and current integration-base reviews keep their obligations across content edits and disabled phases. A duplicate ruling cannot close a pending original; a later target edit does not reopen a confirmed unchanged ruling; a new ruling that rejects the same finding needs fresh confirmation.
+On a large round, a Utility research explorer (`brief explorer`, no output path) may read the cited loci in one batch; verify each load-bearing claim at source and keep every ruling yours. Malformed, empty, truncated or refused platform reports use [platform fallback](platforms.md).
 
 ## Fix
 
-Route each accepted in-scope fix to the cheapest actor that can do it. Plan and design fixes, and standalone review fixes, go to the orchestrator. In implementation integration, the orchestrator keeps only a fix that costs less inline than a launch. Every other one gets a fresh compact brief: `utility` for a small, mechanical or prose fix, `coding` for coupled logic (production statements, callers, settings or test assertions that must change together). A fix to a task that landed on the `utility` tier goes to `coding` at any size. Before editing, verify and record every source, test, fixture, helper and generated path the fix needs.
+Route each accepted in-scope fix to the cheapest actor that can do it. Plan and design fixes, and standalone review fixes, go to the orchestrator. In implementation integration, the orchestrator keeps only a fix that costs less inline than a launch; every other one gets a fresh compact brief under [writer and utility fixes](#writer-and-utility-fixes): `utility` for a small, mechanical or prose fix, `coding` for coupled logic (production statements, callers, settings or test assertions that must change together). A fix to a task that landed on the `utility` tier, or a `utility` fix that failed, goes to `coding` at any size.
 
-The orchestrator runs steps 1–3, 7 and 8; each fixer runs steps 4–6.
+The orchestrator settles for each fix:
 
-1. Rule every finding in the round before the first edit, so step 3 sees causes shared across findings.
-2. An accepted ruling accepts the defect, cites its governing REQ, DEC, AD or code contract, checks a fix that adds or changes behaviour against the governing AD, and judges the proposed fix against the [fix bar](quality-bar.md#shared): `fix: proposed` when it meets it, else `fix: alternative: <reason>`.
-3. Find a cause shared across finding groups; state one root cause per group. Resolve each group as one change, ordered by interfaces. Fix a defective predicate so every reachable failing state passes, not only the listed case, and update every print site of the changed fact.
-4. Before changing text or code, check why it exists and who uses it. Narrow or remove before growing; a fix that grows its unit states why neither meets the requirement. Name the tests that pin the change and keep every rule they pin. For each field, function, rule or interface the fix changes, list its callers and test readers before the edit, and confirm they still hold before the next round.
-5. Fix at the artifact's [document layer](spec-stage.md#readers-and-document-layers). Answer a request for design mechanism with a contract and route the tactics to the plan.
-6. Before writing a claim about existing code or docs, confirm at source ([map checks](grounding.md#check-and-recover)); for a data claim, find which code writes or reads it. Write each verified fact the fix depends on into the artifact.
-7. Rewrite a hot unit in `findings.json` `units`, or step back when the summary states `step-back due`, under the [step-back procedure](#step-back-procedure).
-8. After each accepted plan or design fix batch, run a lightweight fix review before the next round or report; a batch that round `n+1` re-reviews needs none.
-   - Record the edit and render the brief via `lint run --edit --fix-review-lite`; launch it on its `launchAs`. An edit inside the skip allowlist of `help brief fix-review-lite` needs no launch: after `lint run --edit`, `brief fix-review-lite --skip --reason <text>` records the skip. A code or sync review has no skip: it renders through `brief fix-review-lite` and launches.
-   - Rule each claim as a finding ([Adjudicate](#adjudicate)), rate each confirmed claim with the [severity rubric](templates/review-severity.md) and name the requirement or contract that a refusal protects.
-   - Repeat at most once per batch, only after an accepted MUST fix or a contract fix (a claim fix that changes a REQ, interface, ownership or task boundary), through the same call.
-   - After claims settle, record one `note` per batch, repeat included: append the skeleton that call renders as rendered, and add each rejected claim with its source evidence as free text after `; `. To a code or sync note's `commits=` add only the commits that fix this pass's accepted claims. A fix other than a contract fix sets `hash` to the fixed artifact's `lint run` hash, because only the current hash clears the debt. Send the note with the next `review run --note`, or `ledger append` it before the report.
+- **Cause:** state one root cause for each group of findings that share it, and resolve the group as one change, ordered by interfaces. Fix a defective predicate so that every reachable failing state passes, not only the listed case.
+- **Remedy:** the reviewer's fix is one candidate. Judge it against the [fix bar](quality-bar.md#shared) and the governing REQ, DEC, AD or code contract, which the ruling cites, beside remedies that add no mechanism: delete or narrow the unit, refuse the case with a clear message, correct the criterion within settled intent, or state the limit. State a limit only when the case fails visibly and gives no wrong result.
+- **Hot unit:** rewrite a hot unit in `findings.json` `units`, or [step back](#step-back-procedure) when the `review run` summary states `step-back due` or a finding recurs after an accepted fix.
 
-Whoever applied a code or integration fix re-reads the changed paths with the other consumers of each touched contract before the next round and resolves conflicts.
+Whoever makes the edit does the **edit checks**. They also cover each revision of a reviewed plan or design that no finding caused, a user-requested one included, because such an edit breaks consumers in the same way:
 
-Adjacent work and optional findings outside approved scope need user opt-in, which in-scope acceptance supplies only for the selected bounded work; keep unselected findings as follow-ups. A failed fix or check stays open with logs and options.
+- **Purpose:** find out why the text or code exists before you change it. Narrow or remove before growing; a change that grows its unit states why neither meets the requirement.
+- **Consumers:** before the edit, list the callers and test readers of each field, function, rule or interface that changes, every other statement of a changed rule or fact, found by meaning and not only by the same words, and every path that the edit needs. Keep each rule that a listed test pins. After the edit, reread the changed paths with those consumers, confirm that they hold and resolve conflicts before the next round.
+- **Layer:** fix at the artifact's [document layer](spec-stage.md#readers-and-document-layers). Answer a request for design mechanism with a contract and route the tactics to the plan.
+- **Claims:** confirm a claim about existing code or docs at source before you write it ([map checks](grounding.md#check-and-recover)); for a data claim, find which code writes or reads it. Write each verified fact that the fix depends on into the artifact.
+
+Work outside approved scope needs user opt-in, which in-scope acceptance gives only for the selected bounded work; keep the rest as follow-ups. A failed fix or check stays open with its logs and options.
+
+### Check the fix
+
+Every fix that no later full round reads gets one lite review and a recorded verification before delivery or the report. A plan or design batch that the next round re-reviews needs none.
+
+- **Launch:** for a plan or design, `lint run --edit --fix-review-lite` records the edit and renders the brief; for code or a sync, use `brief fix-review-lite`. Launch it on its `launchAs`. A plan or design edit inside the skip allowlist (`help brief fix-review-lite`) records a skip instead.
+- **Claims:** rule each claim as a finding ([Adjudicate](#adjudicate)), rate each confirmed one and name the requirement or contract that a refusal protects.
+- **Repeat:** at most once per batch, only after an accepted `MUST` fix or a contract fix (a claim fix that changes a REQ, interface, ownership or task boundary).
+- **Note:** once claims settle, append the returned skeleton, or send it with the next `review run --note`; after `; `, add each rejected claim with its source evidence. After a claim fix that needs no repeat, set `hash` to the fixed artifact's `lint run` hash, or add to `commits=` only the commits that fix this pass's claims, because the note clears only what it names.
 
 ### Writer and utility fixes
 
-- **Assign:** in integration, start each fix set in a clean worktree at a recorded HEAD, one assignment at a time with no other agent there, each delta checked before the next, so it stays attributable. The brief names the accepted findings, step 3 root causes, outcome, absolute worktree, write paths, affected checks and [Git boundary](quality-bar.md#shared), and requires steps 4–6 and the re-read above; the assignee runs no toolkit action and makes no task worktree. Scope a cross-ownership fix whole from the task that owns the defective behaviour; settle unclear ownership from the plan and integration evidence before writes.
+- **Assign:** start each fix set in a clean integration worktree at a recorded HEAD, one assignment at a time with no other agent there, and check each delta before the next, so that it stays attributable. The brief names the accepted findings, root causes, outcome, absolute worktree, write paths, affected checks and [Git boundary](quality-bar.md#shared), and copies the [edit checks](#fix). The assignee runs no toolkit action and makes no task worktree. Scope a cross-ownership fix whole from the task that owns the defective behaviour; settle unclear ownership from the plan and integration evidence before writes.
 - **Recover:** for a lost handle, recover its launch from the retained reference or `.state/results/`; reuse its models, effort and options only when that route is established, else leave it open. Before relaunch, check HEAD and compare the retained delta with the assignment; the replacement gets in-scope partial edits. If inspection fails, keep the work and pause commit and relaunch.
-- **Commit:** on the inline reply (`DONE`, `BLOCKED` or `NEEDS_CONTEXT`, changed paths, check results), check HEAD and the nonempty delta (staged, unstaged, untracked) against the assignment and evidence. Return an in-scope correction to a `coding` writer under the same brief; a failed `utility` correction goes to a fresh `coding` writer. Keep a failed delta for correction or decision. Commit with `worktree commit --review-fix` and its metadata (an `implement` batch commits once), then run the affected tests; a standalone code review reruns the checks instead, because no full run follows it.
+- **Commit:** on the inline reply (`DONE`, `BLOCKED` or `NEEDS_CONTEXT`, changed paths, check results), check HEAD and the nonempty delta (staged, unstaged, untracked) against the assignment and evidence. Return an in-scope correction to a `coding` writer under the same brief, and keep a failed delta for correction or decision. Commit with `worktree commit --review-fix` and its metadata (an `implement` batch commits once), then run the affected tests; a standalone code review reruns the checks instead, because no full run follows it.
 
 ## Rounds and convergence
 
-After edits, choose continued coverage from changed paths, accepted fixes and disputed claims; never attribute newer bytes to an earlier review.
+Choose continued coverage from changed paths, accepted fixes and disputed claims; never attribute newer bytes to an earlier review.
 
-An accepted SHOULD or CONSIDER fix from any round needs no further full round once a fix-review-lite pass covers it; an accepted MUST fix needs a later reviewed round.
+- **Another round:** an accepted `MUST` fix needs a later reviewed round on the changed target that does not report the defect again. Commit every `MUST` fix before that round starts, because a later fix for the finding needs one more round. An accepted `SHOULD` or `CONSIDER` fix needs only its [lite review](#check-the-fix), in the final round too.
+- **Past the cap:** round 1 fixes the roster, cap and ceiling; a later level change moves neither limit. Only an accepted `MUST` fix or a pending `MUST` rejection earns a round past the cap, up to the ceiling; an unruled `MUST` earns none. A `round-cap` refusal means that neither exists: rule what is open, and with neither then present, the review ends. On `review-ceiling`, the user decides through [review escalation](decision-frame.md#review-escalation); only a plan or design review may skip the later round of an accepted `MUST` fix, by the user's `close:`.
+- **Generated files:** run generators (codegen, lockfiles) inside the review-fix commits before the last round, so that no generated commit follows it.
+- **Failed slot or changed checkout:** on a slot failure load [failed-slot coverage](review-coverage.md#failed-slot-coverage); when a round reports `repositoryChanges`, load [repository changes](review-coverage.md#repository-changes-from-native-voices).
 
-Every applied fix that no later round re-reviews gets a lite review and a recorded verification: plan and design fixes under [Fix](#fix) step 8; code fixes before `worktree deliver` in implementation, or before the report in a standalone code review, through `brief fix-review-lite <review-id>`, ruling its claims as in step 8. In implementation, each fix commit after the reviewed round, plain ones included, owes this until a lite note names it or a later full round reads it. Commit accepted review fixes with `worktree commit --review-fix` and that round's metadata, test them as **Commit** above states, then `ledger append` the skeleton `note`.
+## Rejections and confirmation
 
-A sync merge (record `synced`) or sync repair needs no review round; the lite review (`help worktree deliver`) covers it.
+A rejected `MUST` stays pending until each reviewer slot that reported it, or its fallback, explicitly agrees in a later round; the toolkit assigns the slots, counts the replies and blocks delivery and report completion meanwhile. `SHOULD` and `CONSIDER` rejections need no confirmation.
 
-The delivery review gate holds when the reviewed round (the latest finalized round with a `done` slot; confirmation-only rounds excluded, `help review run`) reviewed HEAD or every later first-parent commit is a recorded fix or sync commit that the `worktree deliver` late-fix rule covers, every MUST finding is settled, and no escalation is open. A confirmed rejection settles a finding; an accepted ruling settles it once a reviewed round on a changed head, begun after the ruling, did not re-report it and no fix for it followed that round's start.
+A second consecutive disagreement, or a second consecutive round past the cap without a valid reply, opens `rejection:<review>:<finding>` and blocks further rounds. Escalate through the [Decision Frame](decision-frame.md#review-escalation) and record the user's decision in a resolved escalation before you retry. Accepting the finding for repair also ends the obligation.
 
-Level policy selects roster and round caps at round 1; a later level change moves neither cap nor ceiling. An accepted MUST fix or a pending MUST rejection earns continuation past the saved cap up to the ceiling; an unruled MUST earns none; the `review run` `budget` reports the count. A `review-ceiling` refusal opens `ceiling:<review>:<ceiling>` and blocks new rounds until a user-quoted resolution records `re-author:`, `upgrade-review:`, `extend:`, `relax-split:`, `close:` or `defer:`; route it to [review escalation](decision-frame.md#review-escalation).
+## Step-back procedure
 
-**Final round.** At the final completed round at or past the saved round-1 cap:
+The orchestrator decides from round 2 without the user, except for `user`.
 
-- Rule each SHOULD and CONSIDER finding by the same test and apply the accepted ones.
-- Only a plan or design review may skip the later round of an accepted MUST fix, when the user resolves the ceiling with `close:` (un-re-reviewed).
-
-Run generators (codegen, lockfiles) inside the review-fix commits before the last review round, so no generated commit follows it.
-
-On a slot failure load [failed-slot coverage](review-coverage.md#failed-slot-coverage); when a round reports `repositoryChanges`, [repository changes](review-coverage.md#repository-changes-from-native-voices).
-
-### Step-back procedure
-
-Run this when the `review run` summary states `step-back due` or a finding recurs after an accepted fix. The orchestrator decides from round 2 without the user, except for `user`.
-
-1. Find what this round's fix-induced findings, hot units and recurring MUST units have in common; repeated patches mean the defect sits above them, such as one fact stated in several places, an ungrounded mechanism, an unsatisfiable requirement or content at the wrong document layer.
+1. Find what this round's fix-induced findings, hot units and recurring `MUST` units have in common; repeated patches mean that the defect sits above them, such as one fact stated in several places, an ungrounded mechanism, an unsatisfiable requirement or content at the wrong document layer.
 2. Record one outcome as a `ruling` with subject `step-back:<review>:<round>` and a one-line `rationale`:
    - `patch`: continue patching; state the evidence that the cause is local or the review is converging. A repeated `patch` states what changed since the previous step-back. A unit rewritten in the previous round reads as hot again; a `patch` that names the rewrite is valid.
-   - `rewrite`: rewrite the units the rationale names, whole. Derive each from its governing requirements and the accepted defects, not the patch history; cite its task, criterion, REQ, DEC, AD or interface IDs and search the artifact for them.
-   - `re-author`: re-author the plan or design the same way.
+   - `rewrite`: rewrite the units that the rationale names, whole. Derive each from its governing requirements and the accepted defects, not from the patch history; cite its task, criterion, REQ, DEC, AD or interface IDs and search the artifact for them.
+   - `re-author`: re-author the plan or design in the same way.
    - `user`: decide through the [Decision Frame](decision-frame.md#review-escalation): relaxing or splitting a requirement, moving a plan up to a design, re-authoring code. Discarding integrated code stays a [user gate](decision-frame.md#user-gate-boundaries).
-3. The next round reviews a rewritten unit or re-authored artifact under the existing admission rules. At a final round with no accepted MUST, no round follows: choose `patch` or `user`.
+3. The next round reviews a rewritten unit or re-authored artifact under the existing admission rules. At a final round with no accepted `MUST`, no round follows: choose `patch` or `user`.
