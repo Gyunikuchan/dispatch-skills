@@ -293,7 +293,6 @@ const fixState = (fix: ProofView["fixes"][number]) => {
     : `unaffected: ${plain(fix.rationale)}`;
 };
 
-// Record text often ends in a sentence mark; one is added only when missing.
 const sentence = (value: unknown) => plain(value).replace(/(?<![.!?])$/u, ".");
 
 const concernText = (concern: ProofView["concerns"][number]) =>
@@ -306,11 +305,9 @@ const concernText = (concern: ProofView["concerns"][number]) =>
 const claimIssue = (row: ClaimRow) =>
   `${plain(row.id)} (${plain(row.req)}): ${plain(row.claim)} — ${plain(claimDetail(row))}`;
 
-// A fold with its leading blank line, or nothing when there is no body to fold.
 const fold = (summary: string, body: readonly string[]) =>
   body.length ? ["", ...foldDetails(summary, body)] : [];
 
-/** What a proof leaves open: each failed or unproved claim, unresolved concern, open re-check and unaddressed fix. */
 const openProofItems = ({ rows, concerns, rechecks, fixes }: ProofView) => [
   ...rows.flatMap(({ id, grade }) =>
     grade === "failed" || grade === "not proved"
@@ -330,7 +327,6 @@ const openProofItems = ({ rows, concerns, rechecks, fixes }: ProofView) => [
 
 const codeList = (items: readonly string[]) => items.map(proofCode).join(" · ");
 
-// A plain-language account of the checks and claims behind the verdict, for a reader who ran none of them.
 const testedLines = (
   proof: ProofView | undefined,
   context: VerificationContext | undefined
@@ -378,11 +374,7 @@ const testedLines = (
 };
 
 // SECTION: shared proof body
-/**
- * The section body of one proof view; the walkthrough and the summary file share it.
- * Only exceptions stay visible; passing detail folds. `foldMetadata` folds the raw record fields (HEAD, Spec, reports, Cycles); the summary file keeps them inline.
- * `verificationContext` adds the plan checks; without it the body claims no automated check.
- */
+/** The summary file keeps the raw record fields inline; without `verificationContext` the body claims no automated check. */
 // oxlint-disable-next-line eslint/complexity -- one branch per proof field that is visible or folded.
 const proofSection = (
   proof: ProofView,
@@ -985,7 +977,6 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
     out.push("None.", "");
   }
 
-  // The findings renderer owns the count line and per-round folds; coverage lines need a round to attach to.
   const coverage = coverageLines(view.coverage);
 
   out.push(

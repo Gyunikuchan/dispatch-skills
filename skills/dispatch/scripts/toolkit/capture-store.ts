@@ -31,7 +31,6 @@ import { listOf, object, oneOf, optional } from "./domain/gate.ts";
 import type { Gate, Infer } from "./domain/gate.ts";
 import { REVIEW_KINDS, reviewStageOf } from "./domain/ids.ts";
 
-/** The last millisecond a `Date` can hold. */
 const MAX_DATE_MS = 8_640_000_000_000_000;
 
 const instant: Gate<number> = (raw) => {
@@ -40,20 +39,17 @@ const instant: Gate<number> = (raw) => {
   return ms !== undefined && ms <= MAX_DATE_MS ? ms : undefined;
 };
 
-/** One toolkit call as its own process saw it. */
 const captureRecord = object({
   tool: token,
   action: token,
-  /** The review kind that the caller named. */
   kind: optional(token),
   start: instant,
-  /** What the end of the call adds; a killed call has none. */
+  /** Absent for a killed call. */
   result: optional(
     object({
       end: instant,
       /** `ok`, or the reason of the failure. */
       outcome: optional(token),
-      /** The summary of a refusal that the report lists. */
       message: optional(refusalText),
       recoverySelection: optional(recoverySelection),
       recoveryExecution: optional(recoveryExecution),
@@ -77,7 +73,6 @@ const failureMarker = object({
   count: positive,
 } satisfies Record<string, Gate<unknown>>);
 
-/** The call's name in phase and workload tables: `tool-action`, with the kind for a review. */
 export const callKeyOf = ({
   tool,
   action,
@@ -85,7 +80,7 @@ export const callKeyOf = ({
 }: Pick<CaptureRecord, "tool" | "action" | "kind">) =>
   `${tool}-${action}${tool === "review" ? `-${kind ?? "code"}` : ""}`;
 
-/** The host stage of every toolkit action: `review` takes the stage of the call's review kind, and null marks an action that is not captured, because it reads what the captures hold. */
+/** The host stage of each action: `review` takes the stage of its review kind, and null marks an action that is not captured, because it reads what the captures hold. */
 export const CALL_STAGES = {
   "delegate run": "delegate",
   "review run": "review",
@@ -114,13 +109,11 @@ export const CALL_STAGES = {
   "diagnostics render": null,
 } as const satisfies Readonly<Record<string, HostStage | "review" | null>>;
 
-/** `<tool> <action>` of every call that the toolkit answers. */
 export type ToolAction = keyof typeof CALL_STAGES;
 
 export const isToolAction = (name: string): name is ToolAction =>
   Object.hasOwn(CALL_STAGES, name);
 
-/** The host stage a call belongs to. */
 export const callStageOf = ({
   tool,
   action,
@@ -146,10 +139,9 @@ const PREFIX = `${STATE_DIR}/diagnostics/`;
 const CAPTURE = ".json";
 const FAILURE = ".json.failure.json";
 
-/** Largest stored body, in UTF-8 bytes, that `readCapture` accepts. */
 const MAX_CAPTURE_BYTES = 128 * 1024;
 
-/** Saves one capture as its call proceeds. A failed save keeps the stored row and leaves a marker that counts the losses. */
+/** A failed save keeps the stored row and leaves a marker that counts the losses. */
 export const captureWriter = (session: string) => {
   const ref = crypto.randomUUID();
   let storageFailed = 0;
@@ -203,7 +195,7 @@ export const readCapture = (session: string, ref: string) => {
 const contentOf = (capture: StoredCapture) =>
   sortedJson({ ...capture, ref: "" });
 
-/** Every capture of the session by start; a tie goes by content, because refs are random. Throws when the store cannot be read. */
+/** In start order; a tie goes by content, because refs are random. Throws when the store cannot be read. */
 export const readCaptures = (session: string) => {
   const captures: StoredCapture[] = [];
   const failures = new Map<string, number>();

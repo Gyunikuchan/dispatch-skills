@@ -6,7 +6,7 @@ import { CATEGORIES, DIAGNOSTIC_LIMITS } from "./diagnostics-types.ts";
 import type { Category } from "./diagnostics-types.ts";
 import { headingSlug, sectionOf } from "./markdown-structure.ts";
 
-export interface RetroObservation {
+interface RetroObservation {
   id: string;
   component: string;
   /** `none`, or `<file>.md#<heading>` of the Dispatch rule that covers the case. */
@@ -69,7 +69,6 @@ export const ruleOfForm = (v: unknown) => {
     : undefined;
 };
 
-/** A rule of the right form when it is `none` or its shipped file, as `readShipped` gives it, has its heading. */
 export const shippedRule = (
   rule: string,
   readShipped: (component: string) => string | null
@@ -94,11 +93,11 @@ const categoryOf = (v: unknown) =>
 
 // SECTION: Retro gate
 
-/** Gates host retro items: at most `DIAGNOSTIC_LIMITS.observations`, valid id, dispatch-owned component, known category, bounded locator-free text. Each rejection counts once under the first rule it breaks. */
+/** Each rejection counts once under the first rule it breaks. */
 export const retroObservations = (value: unknown) => {
   const rejectedBy: Partial<Record<RetroRejection, number>> = {};
 
-  /** One entry per refused note, in input order; `position` counts from 1. */
+  /** `position` counts from 1. */
   const rejections: {
     position: number;
     id?: string;
@@ -164,7 +163,7 @@ export const retroObservations = (value: unknown) => {
   };
 };
 
-/** The phase a grounding note reports on; `undefined` for a friction note. */
+/** `undefined` for a friction note. */
 export const groundingPhaseOf = ({ id }: { id: string }) =>
   id.startsWith("grounding-") ? id.slice("grounding-".length) : undefined;
 

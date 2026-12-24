@@ -4,7 +4,7 @@ import type {
   SlotRunOf,
   RoundGeneration,
 } from "./diagnostics-rounds.ts";
-import { recordedModel } from "./diagnostics-rounds.ts";
+import { recordedAsNative, recordedModel } from "./diagnostics-rounds.ts";
 import type {
   InvocationFacts,
   RunFacts,
@@ -15,6 +15,7 @@ import {
   matchFinding,
   collectFindings,
   identityKey,
+  splitOmitted,
 } from "./domain/finding-identity.ts";
 import type { reviewKindOf } from "./domain/ids.ts";
 import { FINDING_ID_SOURCE, reviewSubject } from "./domain/ids.ts";
@@ -32,10 +33,8 @@ import type { Fold } from "./records.ts";
 import { rowsOf } from "./records.ts";
 import type { slotRecord } from "./review-state.ts";
 
-/** The first finding id a `duplicate` ruling's rationale names. */
 const RATIONALE_FINDING = new RegExp(FINDING_ID_SOURCE, "u");
 
-/** A finding of one round generation, before its duplicate ruling or a later generation settles the issue it counts under. */
 interface IssueDraft {
   key: string;
   severity: Severity;
@@ -46,7 +45,6 @@ interface IssueDraft {
   next?: IssueDraft;
 }
 
-/** A completed slot's parsed reply; `null` when the slot has none. */
 const replyOf = (
   kind: ReturnType<typeof reviewKindOf>,
   outcome: SlotOutcome
@@ -69,7 +67,6 @@ const replyOf = (
   return parsed.ok ? parsed : null;
 };
 
-/** The CLI launch that answered for a slot: the last one of the responder's platform and model, or the last one when no responder is stored. */
 const servedBy = (
   launches: readonly InvocationFacts[],
   responder: ReturnType<typeof slotRecord>["responder"]
@@ -122,15 +119,9 @@ export const reviewYieldFacts = (
     generation: RoundGeneration,
     slot: string
   ) => {
-    const { target, outcome, responder, launches } = runOf(
-      round,
-      generation,
-      slot
-    );
-
-    const native =
-      responder?.native ??
-      (outcome?.state === "native" || target?.native === true);
+    const run = runOf(round, generation, slot);
+    const { target, responder, launches } = run;
+    const native = recordedAsNative(run);
 
     const served = native ? undefined : servedBy(launches, responder);
     const actor = responder ?? served ?? target;
@@ -265,39 +256,33 @@ export const reviewYieldFacts = (
         continue;
       }
 
-      // An earlier generation's findings exist only in its slot texts; the same filters as `finalizeRound` keep them.
-      const collected = collectFindings(
-        round.round,
-        generation.slots.flatMap(
-          (outcome) => replyOf(round.kind, outcome)?.findings ?? []
+      // An earlier generation's findings exist only in its slot texts.
+      const { findings } = splitOmitted(
+        collectFindings(
+          round.round,
+          generation.slots.flatMap(
+            (outcome) => replyOf(round.kind, outcome)?.findings ?? []
+          )
         )
       );
 
-      const kept = new Set(
-        collected
-          .filter((f) => !isOmittedRating(f.impact, f.trigger, f.category))
-          .map((f) => f.dupOf ?? f.id)
-      );
+      const earlier = findings.map((f): IssueDraft => {
+        const identity = identityKey(f);
 
-      const earlier = collected
-        .filter((f) => f.dupOf === undefined && kept.has(f.id))
-        .map((f): IssueDraft => {
-          const identity = identityKey(f);
+        const next = newer.find(
+          (candidate) =>
+            candidate.identity !== undefined &&
+            matchFinding(identity, candidate.identity)
+        );
 
-          const next = newer.find(
-            (candidate) =>
-              candidate.identity !== undefined &&
-              matchFinding(identity, candidate.identity)
-          );
-
-          return {
-            key: keyOf(f.id),
-            severity: f.severity,
-            identity,
-            rows: voiceRows(generation, f.sources),
-            ...(next && { next }),
-          };
-        });
+        return {
+          key: keyOf(f.id),
+          severity: f.severity,
+          identity,
+          rows: voiceRows(generation, f.sources),
+          ...(next && { next }),
+        };
+      });
 
       issues.push(...earlier);
       newer.push(...earlier);

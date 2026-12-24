@@ -64,7 +64,7 @@ const attemptCauseOf = (
   return { cause: undefined, rework: 0, extra: 0 };
 };
 
-/** The review keys of a run with their round numbers, records and cap; the last recorded cap wins, as in H2, and round.json supplies it even when no findings.json exists. */
+/** The last recorded cap wins, as in H2, and round.json supplies it even when no findings.json exists. */
 export const reviewRoundsOf = (run: RunFacts) => {
   const timing = run.roundTiming ?? [];
   const workload = run.roundWorkload ?? [];
@@ -99,7 +99,6 @@ export const reviewRoundsOf = (run: RunFacts) => {
     });
 };
 
-/** One run's review churn: the rounds past the cap or with a fix-induced finding, priced from the round's host counters and its delegate launches. */
 const churnOfRun = (
   priced: PricedRun,
   runNumber: number,
@@ -257,7 +256,7 @@ interface CauseGroup {
   driverMs: (number | undefined)[];
 }
 
-/** The launches that repeat, replace or follow up another one, by cause, and what they cost; `wasteCostPartial` marks a waste cost that lacks a part. */
+/** `wasteCostPartial` marks a waste cost that lacks a part. */
 export const recoveryOf = (
   priced: readonly PricedRun[],
   pricer: Pricer | undefined,

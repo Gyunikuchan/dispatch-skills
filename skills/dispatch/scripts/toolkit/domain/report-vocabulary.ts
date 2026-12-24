@@ -28,7 +28,6 @@ export type DispatchTier = keyof typeof TIER_LABELS;
 
 export const TIERS = keysOf(TIER_LABELS);
 
-// A delegate outside these stages has no tier.
 const TIER_REASONING_STAGES: ReadonlySet<string> = new Set(
   REVIEW_KINDS.map(reviewStageOf)
 );
@@ -42,13 +41,11 @@ const TIER_BY_DISPATCH_ROLE: Partial<Record<DispatchRole, DispatchTier>> = {
   "verifier-lead": "utility",
 };
 
-// The role whose usage gap lands in a tier's counts.
 export const TIER_GAP_ROLES: Partial<Record<DispatchTier, string>> = {
   host: "host",
   unknown: "subagent",
 };
 
-/** The routing tier of a row: the host row, then its Dispatch role, then a delegate's review stage; the rest are unknown. */
 export const tierOf = (row: {
   role: string;
   dispatchRole?: DispatchRole | undefined;
@@ -74,7 +71,6 @@ export const tierOf = (row: {
 
 export const STAGE_NAMES: readonly string[] = STAGE_ORDER;
 
-/** A stage row that no stage holds; it stays last in every stage table. */
 export const isUnattributed = (stage: string) =>
   stage === DASH || stage === "unattributed";
 

@@ -5,7 +5,7 @@ import type { ReportModel } from "./diagnostics-types.ts";
 
 const SCHEMA_VERSION = 5;
 
-/** Builds the schema version 5 object from the compacted model: every model key, in the model's order; a cut render keeps only its two keys. */
+/** A cut render keeps only its two keys. */
 export const serializeDiagnostics = (model: ReportModel) => ({
   schemaVersion: SCHEMA_VERSION,
   ...model,
@@ -26,7 +26,6 @@ const isStoredReport = (
 ): report is JsonObject & StoredReport =>
   report["schemaVersion"] === SCHEMA_VERSION;
 
-/** A stored `diagnostics.json` that this version reads, or the reason that it is skipped. */
 export const parseDiagnostics = (
   text: string
 ): { report: JsonObject & StoredReport } | { skipped: string } => {

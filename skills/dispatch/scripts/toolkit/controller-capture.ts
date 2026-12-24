@@ -81,7 +81,6 @@ const assertNoLinks = (dir: string) => {
   }
 };
 
-/** An absent or empty directory takes the capture; anything else stays untouched. */
 const assertDestinationFree = (destination: string) => {
   if (
     fs.existsSync(destination) &&
@@ -135,7 +134,7 @@ interface CaptureOptions {
   deps: GitDeps;
 }
 
-/** Writes `<session>/controller/<commit>/` and its inventory; any refusal removes every partial write. */
+/** Any refusal removes every partial write. */
 export const captureController = async ({
   sessionDir,
   repositoryRoot,

@@ -21,7 +21,7 @@ import type {
 import { DASH, formatDuration, pct, num } from "./format.ts";
 import { attemptIdOf } from "./invocation-rows.ts";
 import { phaseName, reviewSubjectKey } from "./phase-names.ts";
-import { costValueOf, midOf } from "./report-values.ts";
+import { costValueOf, countCell, midOf } from "./report-values.ts";
 import { plural } from "./sanitize.ts";
 import {
   cacheReadsOf,
@@ -54,7 +54,6 @@ type MeteredInvocation = InvocationFacts & {
 const isMetered = (i: InvocationFacts): i is MeteredInvocation =>
   measured(i) !== undefined;
 
-/** Row ids a finding cites; `heuristics` adds the run to each. */
 interface DraftSources {
   reviews?: readonly string[];
   attempts?: readonly string[];
@@ -62,8 +61,6 @@ interface DraftSources {
   recordKind?: RecordKind;
   omitted?: CountValue;
 }
-
-const exactCount = (value: number): CountValue => ({ state: "exact", value });
 
 type FindingDraft = Omit<Finding, "run" | "sources" | "stake"> & {
   stake?: Stake;
@@ -76,7 +73,7 @@ type InvocationCost = (i: InvocationFacts) => Cost | undefined;
 
 const NO_STAKE: Stake = { state: "unavailable" };
 
-/** The summed cost of the cited invocations; `undefined` unless each is priced. */
+/** `undefined` unless each is priced. */
 const citedCostOf = (
   items: readonly InvocationFacts[],
   costOf: InvocationCost | undefined
@@ -90,7 +87,7 @@ const tally = (values: readonly string[]) =>
 /** The `reviews` source of a review key: the review name cites its round rows only when the key is a subject key. */
 const reviewSourcesOf = (run: RunFacts, key: string): DraftSources =>
   reviewSubjectKey(key) === undefined
-    ? { omitted: exactCount(1) }
+    ? { omitted: countCell(1) }
     : { reviews: [phaseName(run, key)] };
 
 const PREFLIGHT = [
@@ -323,7 +320,6 @@ const h1Failures = (
   }
 };
 
-/** The longest streak of consecutive rounds whose latest step-back outcome is `patch`. */
 const patchStreak = (
   stepBacks: NonNullable<RunFacts["reviewChoices"]>[number]["stepBacks"]
 ) => {
@@ -581,7 +577,6 @@ const h5DominantInvocation = (
 
 const NO_MESSAGE = "no message";
 
-/** The stable message prefix: the stored words before the redaction mark, or the `no message` marker when none survives sanitizing. */
 const messagePrefix = (message = "") => {
   const [prefix = ""] = message.split(REFUSAL_REDACTED);
 
@@ -646,7 +641,7 @@ const listedSources = (
     attempts = [],
     agents = [],
     recordKind,
-    omitted = exactCount(0),
+    omitted = countCell(0),
   }: DraftSources,
   run: number
 ): FindingSources => ({
@@ -659,7 +654,6 @@ const listedSources = (
   omitted,
 });
 
-/** One host or subagent `(stage, platform, role, model, effort)` group of a run, with its dispatch role and priced cost. */
 interface CostGroup {
   stage: string;
   platform: string;
@@ -667,17 +661,14 @@ interface CostGroup {
   model: string;
   effort: string;
   dispatchRole: RoleLabel;
-  /** The id of the agent row that every unit of the group belongs to. */
   agent: string | undefined;
   cost: Cost;
 }
 
-/** The spend a run's cost-weighted findings compare against: its priced total, its host and subagent groups, its agents, and its past-cap review churn. */
 export interface CostContext {
   total: Cost | undefined;
   groups: readonly CostGroup[];
   agents: readonly AgentRow[];
-  /** The priced cache rebuilds of the run, and the host or subagent that paid most of them. */
   rebuild?: {
     cost: PricedCost;
     agent: {
@@ -698,7 +689,6 @@ const COST_COMPONENTS: Partial<Record<RoleLabel, string>> = {
   reviewer: "references/review-rules.md",
 };
 
-/** The Dispatch file that routes a role's work; utility and unmatched roles route through the skill itself. */
 const costComponentOf = (role: RoleLabel) =>
   COST_COMPONENTS[role] ?? "SKILL.md";
 
@@ -824,7 +814,7 @@ const h12ReviewChurn = (costs: CostContext, add: AddFinding) => {
       "Follow the step-back procedure at the cap: rewrite the churning units, re-author the artifact, or narrow scope.",
     sources: {
       reviews: named,
-      omitted: exactCount(pastCap.reviews.length - named.length),
+      omitted: countCell(pastCap.reviews.length - named.length),
     },
   });
 };
@@ -858,7 +848,7 @@ const h13CacheRebuilds = ({ total, rebuild }: CostContext, add: AddFinding) => {
   });
 };
 
-/** Deterministic findings (H1–H5, H8–H13) for one run, in severity order; `runNumber` qualifies each cited row. `costOf` gives an invocation's cost when every unit of it is priced; `costs` is the run's own spend. */
+/** `costOf` gives an invocation's cost when every unit of it is priced. */
 export const heuristics = (
   run: RunFacts,
   runNumber = 1,

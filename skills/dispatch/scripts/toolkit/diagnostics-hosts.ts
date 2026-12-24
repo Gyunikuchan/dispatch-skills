@@ -37,7 +37,6 @@ import { billedTokens } from "./domain/usage-math.ts";
 import type { CliDeps } from "./handler.ts";
 import { present } from "./narrow.ts";
 
-/** What a report reads of the process that renders it. */
 export type HostPorts = Pick<CliDeps, "env" | "clock" | "hostUsageFs">;
 
 type HostInput = Parameters<typeof readHostRaw>[1];
@@ -60,7 +59,6 @@ const hostUsageInput = (
 
 // SECTION: host sessions
 
-/** One host session of the rendered Dispatch session; its captures bound the usage window. */
 interface HostSession {
   kind: "env" | "known" | "unread";
   platform: PlatformId | null;
@@ -77,7 +75,7 @@ export type HostReadLog = readonly {
   rows: readonly UsageRow[];
 }[];
 
-/** One raw row's identity across runs: its platform, its actor (a transcript or thread; the session when the platform names none), time, model, effort and counters. */
+/** The session stands for the actor when the platform names none. */
 const fingerprintOf = ({ platform, hostId }: HostWindow, row: UsageRow) =>
   JSON.stringify([
     platform,
@@ -88,7 +86,6 @@ const fingerprintOf = ({ platform, hostId }: HostWindow, row: UsageRow) =>
     ...COUNTER_KEYS.map((key) => row[key]),
   ]);
 
-/** Per run, how many of its rows another run also holds. */
 export const rowsInSeveralRuns = (logs: readonly HostReadLog[]) => {
   const held = logs.map(
     (log) =>
@@ -255,7 +252,6 @@ const NOTHING_LOST: ReadonlySet<HostUnavailable> = new Set([
   "no usage records",
 ]);
 
-/** One host session's read: its window end, its raw result, and the facts of a session that cannot be read at all. */
 interface HostSlot {
   session: HostSession;
   endMs: number;
@@ -263,7 +259,7 @@ interface HostSlot {
   unreadable?: SessionUsage;
 }
 
-/** What the slots read, for a report of several runs; a slot that a parent absorbed owns no rows. A session whose read failed leaves no entry, so a later run keeps its spend. */
+/** A session whose read failed leaves no entry, so a later run keeps its spend. */
 const readLogOf = (
   slots: readonly HostSlot[],
   startMs: number,
@@ -284,7 +280,6 @@ const readLogOf = (
   );
 
 interface HostRun {
-  /** The platform that renders the report. */
   host: PlatformId | null;
   deps: HostPorts;
   startMs: number;
@@ -522,7 +517,7 @@ const unreadHostSessionCount = (reads: readonly SessionUsage[]) =>
         !facts.rows.some((row) => row.role === "host"))
   ).length;
 
-/** The rows' counters per `model#effort`; a row without bands drops the bands of its key, since a partial band split would misprice. */
+/** A row without bands drops the bands of its key, since a partial band split would misprice. */
 const hostModelsOf = (rows: readonly HostUsageRow[]) => {
   const models = new Map<string, ModelUsage>();
 
@@ -545,7 +540,6 @@ const hostModelsOf = (rows: readonly HostUsageRow[]) => {
 
 export interface HostReads {
   usages: HostUsageFacts[];
-  /** Host sessions that recorded work but yielded no host usage. */
   unread: number;
   spans: readonly SubagentSpan[];
   log: HostReadLog;
@@ -559,7 +553,7 @@ export interface HostReads {
   >;
 }
 
-/** Reads the host sessions of the captures; `envOnly` reads only the rendering host's session and counts no unread ones. */
+/** `envOnly` reads only the rendering host's session and counts no unread ones. */
 export const readHosts = (
   session: string,
   captures: readonly StoredCapture[],

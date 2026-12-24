@@ -83,7 +83,6 @@ export const LIST_CAPS = {
   driversMax: 12,
 } as const;
 
-/** A turn or tool-call total: a sum over units, a lower bound over units with no value, or no value. */
 export type CountValue =
   | { state: "exact"; value: number }
   | { state: "lowerBound"; value: number; unmeasured: number }
@@ -93,7 +92,6 @@ export type CountValue =
 /** The Dispatch role cell of a group: a host group reads `host`, which no launch record names. */
 export type RoleLabel = DispatchRole | "host";
 
-/** A labelled agent of a run: its Dispatch role, and its cost where every counted record is priced. */
 export interface AgentRow {
   run: number;
   id: string;
@@ -170,7 +168,7 @@ export interface InvocationRowValues {
   outcome: string;
 }
 
-/** One agent, stage, platform, role, model and effort group of a cost driver; `share` and `cumulativeShare` rank it among the groups of all drivers. `agent` is the run-qualified agent label, `—` for an unlabelled group. */
+/** `share` and `cumulativeShare` rank the group among the groups of all drivers; `agent` is `—` for an unlabelled group. */
 export interface CostDriverGroupValues {
   stage: string;
   platform: string;
@@ -197,7 +195,7 @@ export interface RebuildValues {
   longestWaitMs: CountValue;
 }
 
-/** One cost driver: a host or subagent across its stages, or the delegates of one platform, model and effort. `share` and `cumulativeShare` are the printed integer percentages in rank order, as are the shares of `models` and `stages` within the driver. */
+/** `share` and `cumulativeShare` are the printed integer percentages in rank order, as are the shares of `models` and `stages` within the driver. */
 export interface CostDriverValues {
   agent: string;
   role: string;
@@ -224,7 +222,7 @@ export interface CostDriverValues {
   groups: CostDriverGroupValues[];
 }
 
-/** An agent row with its values; `cost` is present only where every counted record is priced. */
+/** `cost` is present only where every counted record is priced. */
 export interface AgentRowValues {
   run: number;
   id: string;
@@ -233,7 +231,7 @@ export interface AgentRowValues {
   costPartial: boolean;
 }
 
-/** One row of the agent table: the group's counts and response totals, as its cells print them. `agent` is `notApplicable` for an unlabelled group; `cost` and `model` come from the row's own group entries. */
+/** `agent` is `notApplicable` for an unlabelled group. */
 export interface AgentResponseRowValues {
   stage: string;
   role: string;
@@ -255,12 +253,12 @@ export interface AgentResponseRowValues {
   toolTurns: CountValue;
 }
 
-/** A finding with its values; `code` is the heuristic id, or the retro observation id. */
+/** `code` is the heuristic id, or the retro observation id. */
 export interface FindingValues extends Finding {
   code: string;
 }
 
-/** The Summary section: the value of each number its bullets print. `limited` marks the turn and tool cells that print `(limited)`. */
+/** `limited` marks the turn and tool cells that print `(limited)`. */
 export interface SummaryValues {
   runs: number;
   /** Milliseconds; a lower bound counts the runs with no closed span as `unmeasured`. */
@@ -313,7 +311,6 @@ export interface ReviewRoundRowValues {
   rejected: CountValue;
   duplicate: CountValue;
   deferred: CountValue;
-  /** Findings without a ruling. */
   open: CountValue;
 }
 
@@ -347,7 +344,7 @@ export interface ReviewYieldTotalValues {
   unresolvedDuplicates: number;
 }
 
-/** One `Rounds past cap` line; `omittedEntries` is the entry cap's count for that line. */
+/** `omittedEntries` is the entry cap's count for that line. */
 export interface PastCapRowValues {
   run: number;
   review: string;
@@ -356,7 +353,7 @@ export interface PastCapRowValues {
   omittedEntries: number;
 }
 
-/** One `Fix choices` or `Step-backs` line; `omittedEntries` is the entry cap's count of a Step-backs line. */
+/** `omittedEntries` is the entry cap's count of a Step-backs line. */
 export type ReviewChoiceRowValues =
   | {
       kind: "fix";
@@ -373,7 +370,7 @@ export type ReviewChoiceRowValues =
       omittedEntries: number;
     };
 
-export interface ReviewHealthValues {
+interface ReviewHealthValues {
   reviews: number;
   rounds: number;
   hostTurns: CountValue;
@@ -429,7 +426,6 @@ export interface GroundingRowValues {
   proposedChange: string;
 }
 
-/** The token classes of one platform or stage row; `costNotes` are the Cost cell's notes. */
 interface TokenClassValues {
   input: CountValue;
   cacheRead: CountValue;
@@ -570,7 +566,6 @@ export type ReportModel =
   | {
       truncated: false;
       provenance: ProvenanceValues;
-      /** The report's warning lines, shared by the Markdown and the JSON. */
       warnings: string[];
       reconcile: ReconcileValues[];
       summary: SummaryValues;
@@ -595,7 +590,6 @@ export type ReportModel =
       invocations: InvocationRowValues[];
       omitted: ListOmitted & {
         findings: number;
-        // The `N more` row of the cost-driver table: its drivers, how many of them are unpriced, and its cost per tier.
         costDrivers: number;
         costDriversUnpriced: number;
         remainderByTier: { tier: DispatchTier; cost: CostValue }[];

@@ -5,6 +5,7 @@ import {
   identityKey,
   matchFinding,
   parseCodeLocus,
+  splitOmitted,
 } from "./domain/finding-identity.ts";
 import { findingUnits } from "./domain/finding-units.ts";
 import { rejectionId } from "./domain/ids.ts";
@@ -16,15 +17,9 @@ import {
 import {
   findingRulings,
   gatingSeverity,
-  isOmittedRating,
   latestRuling,
 } from "./domain/severity.ts";
-import type {
-  Finding,
-  ReviewKind,
-  RoundCause,
-  StepBack,
-} from "./domain/types.ts";
+import type { ReviewKind, RoundCause, StepBack } from "./domain/types.ts";
 import type { SlotOutcome } from "./fanout/store.ts";
 import { present } from "./narrow.ts";
 import type { LedgerRecord, RecordInput } from "./records.ts";
@@ -41,8 +36,6 @@ import type {
 export type Finalized = FindingsValue & {
   escalations: RecordInput<"escalation">[];
 };
-
-const isDuplicate = ({ dupOf }: Finding) => dupOf !== undefined && dupOf !== "";
 
 // SECTION: Replies
 
@@ -97,23 +90,8 @@ export const collectReplies = (
     return parsed.findings;
   });
 
-  const collected = collectFindings(round.round, drafts);
-
-  // A merged group is omitted only when every report of it is, so a kept duplicate keeps its primary.
-  const keptGroups = new Set(
-    collected
-      .filter(
-        ({ impact, trigger, category }) =>
-          !isOmittedRating(impact, trigger, category)
-      )
-      .map((finding) => (isDuplicate(finding) ? finding.dupOf : finding.id))
-  );
-
-  const primaries = collected.filter((finding) => !isDuplicate(finding));
-
   return {
-    findings: primaries.filter(({ id }) => keptGroups.has(id)),
-    omitted: primaries.filter(({ id }) => !keptGroups.has(id)),
+    ...splitOmitted(collectFindings(round.round, drafts)),
     confirmations,
     warnings,
   };

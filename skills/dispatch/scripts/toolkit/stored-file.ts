@@ -34,7 +34,7 @@ export const readStored = (file: string): Stored<unknown> => {
   }
 };
 
-/** A stored file whose value `guard` proves; a value of another shape reads as malformed. */
+/** A value of another shape reads as malformed. */
 export const readStoredAs = <T>(
   file: string,
   guard: (value: unknown) => value is T
@@ -54,7 +54,7 @@ export const corruptReview = (file: string): never => {
   throw new ToolError("review-corrupt", `Malformed review JSON at ${file}`);
 };
 
-/** The value, or null for a missing file; a malformed file refuses as `review-corrupt`, and any other read error is rethrown. */
+/** A malformed file refuses as `review-corrupt`, and any other read error is rethrown. */
 export const valueOrRefuse = <T>(read: Stored<T>) => {
   if (read.state === "ok") {
     return read.value;

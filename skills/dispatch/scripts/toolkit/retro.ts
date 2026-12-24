@@ -23,7 +23,7 @@ interface RetroRead {
   observations?: unknown;
 }
 
-/** The note without its `rule` when its form is wrong or the shipped file lacks its heading; without a skill root only `none` stays. */
+/** Without a skill root only the rule `none` stays. */
 const checkedNote = (note: unknown, skillRoot: string | undefined) => {
   if (!isRecord(note) || !("rule" in note)) {
     return note;
@@ -148,7 +148,6 @@ const missingGrounding = (
   return undefined;
 };
 
-/** The friction notes that name no rule; a grounding note needs none. */
 const unruledNotes = (
   values: ReturnType<typeof retroObservations>["values"]
 ) => {

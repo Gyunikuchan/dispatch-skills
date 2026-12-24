@@ -33,7 +33,6 @@ export const num = (n: number | undefined) =>
     ? DASH
     : String(Math.round(n)).replaceAll(/\B(?=(?<cap1>\d{3})+(?!\d))/gu, ",");
 
-/** Joins the present warnings into one line; `undefined` when there is none. */
 export const joinWarnings = (...parts: readonly (string | undefined)[]) => {
   const kept = parts.filter((part) => part !== undefined && part !== "");
 

@@ -35,13 +35,13 @@ export const basesOf = (units: readonly Unit[]) =>
 /** A host usage record, or `undefined` for the record a run lacks. */
 export type HostRecord = HostUsageFacts | undefined;
 
-/** The records of a run; a run with none counts as one absent record, so it shows the same gap as an unread one. */
+/** A run with none counts as one absent record, so it shows the same gap as an unread one. */
 export const hostRecordsOf = (run: RunFacts): readonly HostRecord[] =>
   run.hostUsages !== undefined && run.hostUsages.length > 0
     ? run.hostUsages
     : [undefined];
 
-/** What a host usage record proves of each role. A `gap` is one unmeasured unit of the role: for the host, a read that failed, holds a note or found no host row; for subagents, a note, or a failed read without a subagent row. */
+/** A `gap` is one unmeasured unit of the role. */
 export const hostCoverageOf = (record: HostRecord) => {
   const unread = record === undefined || record.unavailable !== undefined;
 
@@ -61,12 +61,10 @@ export const hostCoverageOf = (record: HostRecord) => {
       ...subagent,
       gap: subagent.notes.length > 0 || (unread && !subagent.measured),
     },
-    // User turns count only from a complete host read.
     userTurns: complete ? record.userTurns : undefined,
   };
 };
 
-/** Roles whose usage of the run has a gap; each gap record is one extra unmeasured unit of its role. */
 export const gapRolesOf = (run: RunFacts) =>
   hostRecordsOf(run).flatMap((record) => {
     const { host, subagent } = hostCoverageOf(record);
@@ -77,7 +75,7 @@ export const gapRolesOf = (run: RunFacts) =>
     ];
   });
 
-/** The Coverage counts of one spend row: a launch counts once in `sources`, though it has one unit per model. `delegatesOnly` marks a row that holds no host or subagent unit; `launches` is absent on a row that holds no delegate. */
+/** A launch counts once in `sources`, though it has one unit per model. */
 export const coverageCountsOf = (
   units: readonly Unit[],
   delegatesOnly: boolean,

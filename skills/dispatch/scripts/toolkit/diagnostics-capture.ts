@@ -75,15 +75,12 @@ export const hostThreadOf = (
   sessionPath: string
 ) => hiddenId(sessionPath, [platform, id]);
 
-// `generateSkillHashes` already returns its entries sorted by path.
 const computeBuild = (skillRoot: string) =>
   sha256(JSON.stringify(Object.entries(generateSkillHashes(skillRoot))));
 
-// The build hash reads every skill file; reuse it while the stat fingerprint of the hashed set is unchanged.
 const cachedBuild = (session: string, skillRoot: string) => {
   const fingerprint = contained(() => skillFingerprint(skillRoot));
 
-  // A missing, corrupt, or unreadable cache falls through to a fresh hash.
   const cached = contained(() => {
     const value = readDb(session, (db) =>
       getDoc(db, "build_cache", BUILD_CACHE_KEY)
@@ -131,7 +128,6 @@ const buildSnapshot = (session: string, skillRoot: string) =>
 
 // SECTION: Launches
 
-/** The slot that a launch serves, in the call that launched it. */
 interface Launch extends Pick<
   SlotRequest,
   "directory" | "slot" | "targetSlot"
@@ -141,7 +137,6 @@ interface Launch extends Pick<
   stage: HostStage;
 }
 
-/** Every CLI launch answers a slot of a review or delegate call. */
 const LAUNCH_ROLE = "reviewer" satisfies DispatchRole;
 
 const named = (value: string | null | undefined) =>
@@ -374,7 +369,6 @@ const hostIdentity = ({ session, host, deps }: ObservedScope) => {
   };
 };
 
-/** The action that a call names, and the review kind that it asks for. */
 export interface ToolCall {
   name: ToolAction;
   kind?: string | undefined;
@@ -544,7 +538,6 @@ export const observeCall = (
         },
       },
       finish(reply) {
-        // A capture that cannot be finished offers no resume reference.
         return contained(() => {
           const outcome = reply.ok ? "ok" : (reply.reason ?? "fault");
 

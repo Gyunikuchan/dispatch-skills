@@ -6,7 +6,11 @@ import type { StoredCapture } from "./capture-store.ts";
 import { callKeyOf } from "./capture-store.ts";
 import type { SubagentSpan } from "./diagnostics-hosts.ts";
 import type { ReviewedRound, placesOf } from "./diagnostics-rounds.ts";
-import { recordedModel, slotRunKey } from "./diagnostics-rounds.ts";
+import {
+  recordedAsNative,
+  recordedModel,
+  slotRunKey,
+} from "./diagnostics-rounds.ts";
 import { opt } from "./domain/defined.ts";
 import { UNRECORDED_NAME } from "./domain/diagnostic-events.ts";
 import type {
@@ -48,17 +52,15 @@ const outlives = (
     ? saved === "pending" || saved === "invalid"
     : saved === "pending" && captured !== undefined && captured !== "pending";
 
-/** Whether the slot had a native reviewer: its stored outcome says so, or a capture or the roster does and no CLI responder answered. */
+/** Whether the slot had a native reviewer: its round files or, when no CLI responder answered, a capture says so. */
 const wasNative = (
-  { target, outcome, responder }: ReturnType<typeof slotRecord>,
+  record: ReturnType<typeof slotRecord>,
   captured: InvocationFacts | undefined
 ) =>
-  responder?.native ??
-  (outcome?.state === "native" ||
-    target?.native === true ||
-    captured !== undefined);
+  recordedAsNative(record) ||
+  (captured !== undefined && record.responder?.native !== false);
 
-/** The native launch a slot outcome records, over the native row its captures left; `undefined` for a slot that only the CLI ran. */
+/** `undefined` for a slot that only the CLI ran. */
 const recordedNative = (
   { current, roster }: ReviewedRound,
   outcome: SlotOutcome,
@@ -72,7 +74,6 @@ const recordedNative = (
 
   const descriptor = outcome.state === "native" ? outcome : undefined;
 
-  // The descriptor or the responder names the actor; without one, the latest captured actor stays, then the roster entry.
   const actor = descriptor ??
     record.responder ??
     captured ?? {
@@ -115,7 +116,6 @@ const recordedNative = (
   };
 };
 
-// Rows lacking any of subject, slot or start have no identity, so they are never treated as repeats.
 const launchIdentityOf = (row: CapturedInvocation) =>
   row.subject === undefined ||
   row.slot === undefined ||
@@ -126,7 +126,6 @@ const launchIdentityOf = (row: CapturedInvocation) =>
 const nativeKey = (subject: string, slot: string | undefined) =>
   JSON.stringify([subject, slot]);
 
-/** Every launch once: the CLI launches of the captures, then one native row per slot from its captures and its stored outcome. */
 export const launchesOf = (
   captures: readonly StoredCapture[],
   rounds: readonly ReviewedRound[],
@@ -152,7 +151,7 @@ export const launchesOf = (
     if (row.surface !== "native") {
       const identity = launchIdentityOf(row);
 
-      // A recovered launch row repeats the row of the process that ended; the first captured copy wins.
+      // A recovered launch row repeats the row of the process that ended.
       if (identity === undefined || !identities.has(identity)) {
         cli.push(row);
       }
@@ -200,7 +199,7 @@ export const launchesOf = (
   return [...cli, ...[...native.values()].map(({ row }) => row)];
 };
 
-/** The launches, each native one with the span of the one host subagent whose first prompt names the slot's prompt file; zero or several matches leave it untimed. */
+/** Zero or several matching subagents leave a native launch untimed. */
 export const withNativeSpans = (
   session: string,
   rounds: readonly ReviewedRound[],
