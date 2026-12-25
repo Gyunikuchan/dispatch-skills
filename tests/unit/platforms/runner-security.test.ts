@@ -93,19 +93,7 @@ test("delegates-config-home: each platform's config home passes; a host-only usa
   assert.deepEqual(sanitizeEnv({ ANTIGRAVITY_APP_DATA_DIR: "/x" }), {});
 });
 
-test("delegates-sensitive-file-guardrail: launched prompts prepend the guardrail to the request", async () => {
-  const h = harness(posix);
-  const run = launchDelegate(claude, req, "cli", h.ports);
-  await flush();
-  h.finish(ok());
-  await run;
-  const prompt = h.launches[0]?.argv[2] ?? "";
-  assert.ok(prompt.startsWith(GUARDRAIL_HEADER));
-  assert.match(prompt, /\[DENIED FILE PATTERNS\]: \//u);
-  assert.match(prompt, /Review it\n\n\[DEADLINE\]: [^\n]+$/u);
-});
-
-test("guarded order: guard, body, then the deadline", async () => {
+test("delegates-sensitive-file-guardrail: guard, body, then the deadline", async () => {
   const session = "/sessions/s1";
 
   const guarded = formatSafetyPrompt("BODY", memFs({}), {
@@ -142,9 +130,11 @@ test("guarded order: guard, body, then the deadline", async () => {
   h.finish(ok());
   await run;
 
+  const prompt = h.launches[0]?.argv[2] ?? "";
+  assert.ok(prompt.startsWith(GUARDRAIL_HEADER));
   assert.match(
-    h.launches[0]?.argv[2] ?? "",
-    /\[SESSION ARTIFACTS\][\s\S]+\n\nBODY\n\n\[DEADLINE\]: [^\n]+$/u
+    prompt,
+    /\[DENIED FILE PATTERNS\]: \/[\s\S]+\[SESSION ARTIFACTS\][\s\S]+\n\nBODY\n\n\[DEADLINE\]: [^\n]+$/u
   );
 });
 

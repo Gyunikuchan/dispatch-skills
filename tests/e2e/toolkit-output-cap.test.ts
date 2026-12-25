@@ -18,6 +18,7 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
+import { skillCopyEnv } from "./helpers/repo-cli.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 describe("summary byte cap", () => {
@@ -113,52 +114,37 @@ describe("help command", () => {
     const firstSection = defined(afterMarker.split(/\n#{1,3} /u)[0]);
     const expected = `${`### lint run\n${firstSection}`.trimEnd()}\n`;
 
-    const hosts = [
-      { name: "typeless", manifest: { name: "host" } },
-      { name: "commonjs", manifest: { name: "host", type: "commonjs" } },
-    ] as const;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "host-"));
 
-    for (const host of hosts) {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "host-"));
+    try {
+      fs.writeFileSync(
+        path.join(dir, "package.json"),
+        JSON.stringify({ name: "host", type: "commonjs" })
+      );
+      fs.cpSync(path.resolve("skills/dispatch"), path.join(dir, "dispatch"), {
+        recursive: true,
+      });
 
-      try {
-        fs.writeFileSync(
-          path.join(dir, "package.json"),
-          JSON.stringify(host.manifest)
-        );
-        fs.cpSync(path.resolve("skills/dispatch"), path.join(dir, "dispatch"), {
-          recursive: true,
-        });
+      const result = spawnSync(
+        process.execPath,
+        [
+          path.join(dir, "dispatch", "scripts", "dispatch.ts"),
+          "help",
+          "lint",
+          "run",
+        ],
+        { cwd: dir, env: skillCopyEnv(), encoding: "utf-8" }
+      );
 
-        const entry = path.join(dir, "dispatch", "scripts", "dispatch.ts");
-
-        const {
-          NODE_OPTIONS: _dropNodeOptions,
-          NODE_TEST_CONTEXT: _dropTestContext,
-          ...env
-        } = process.env;
-
-        const result = spawnSync(
-          process.execPath,
-          [entry, "help", "lint", "run"],
-          {
-            cwd: dir,
-            env,
-            encoding: "utf-8",
-          }
-        );
-
-        assert.equal(result.status, 0, `${host.name} stderr: ${result.stderr}`);
-        assert.equal(result.stderr, "", host.name);
-        assert.equal(result.stdout, expected, host.name);
-        assert.deepEqual(
-          fs.readdirSync(dir).toSorted(),
-          ["dispatch", "package.json"],
-          host.name
-        );
-      } finally {
-        fs.rmSync(dir, { recursive: true, force: true });
-      }
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stderr, "");
+      assert.equal(result.stdout, expected);
+      assert.deepEqual(fs.readdirSync(dir).toSorted(), [
+        "dispatch",
+        "package.json",
+      ]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

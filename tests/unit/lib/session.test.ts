@@ -153,12 +153,10 @@ test("session matching skips corrupt unrelated directories and matches by manife
     }
   );
 
-  // Corrupt or unreadable unrelated directory does not block session matching or initialization.
   const damaged = path.join(path.dirname(dir), "20260929T1754Z-damaged");
   fs.mkdirSync(damaged);
   fs.writeFileSync(path.join(damaged, "corrupt.txt"), "data");
 
-  // Existing session matching still succeeds despite damaged sibling.
   assert.equal(
     initSession({
       repositoryRoot: root,
@@ -170,7 +168,6 @@ test("session matching skips corrupt unrelated directories and matches by manife
     dir
   );
 
-  // Initializing an unrelated session still succeeds.
   const session = initSession({
     repositoryRoot: root,
     sessionId: "s3",
@@ -182,7 +179,6 @@ test("session matching skips corrupt unrelated directories and matches by manife
   assert.equal(path.basename(session), "20260929T1754Z-healthy");
   assert.equal(readManifest(session).sessionId, "s3");
 
-  // Initializing with same title as damaged folder avoids conflict by appending suffix.
   const salvaged = initSession({
     repositoryRoot: root,
     sessionId: "s4",
@@ -276,7 +272,6 @@ test("session reactivate validates repository and rejects external locations", (
       )
   );
 
-  // External location with valid repo in manifest is rejected.
   const external = path.join(temp, path.basename(dir));
   fs.mkdirSync(external, { recursive: true });
   createSessionDb(external, { manifest: { ...readManifest(dir) } });

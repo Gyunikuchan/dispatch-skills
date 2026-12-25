@@ -244,10 +244,6 @@ if (args.includes('debug') && ${JSON.stringify(scenario)} === 'hang') {
   fs.appendFileSync(${JSON.stringify(childPidPath)}, child.pid + '\\n');
   process.stdout.write(reply('private CLI exits while its server child stays open\\n'));
   process.exit(0);
-} else if (args.includes('debug')) {
-  process.stdout.write(JSON.stringify(args));
-} else {
-  process.stdout.write(reply('private run complete'));
 }
 `;
 
@@ -328,7 +324,6 @@ if (args.includes('debug') && ${JSON.stringify(scenario)} === 'hang') {
     childPidPath,
     binary,
     request,
-    stopDescendant,
     cleanup,
   };
 };
@@ -586,7 +581,6 @@ test("OpenCode private runs settle a timeout, an output cap and an exit that lea
             } else {
               await assertOwnedProcessExited(childPid);
             }
-            // Fixture teardown happens only after lifecycle evidence has been checked.
           }
 
           if (scenario === "timeout" || scenario === "cap") {

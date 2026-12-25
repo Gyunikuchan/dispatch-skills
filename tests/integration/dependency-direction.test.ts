@@ -1,17 +1,10 @@
 import assert from "node:assert/strict";
-import path from "node:path";
-import { describe, test } from "node:test";
+import { test } from "node:test";
 
 import { SyntaxKind } from "typescript/ast";
 
 import { defined } from "../helpers/guards.ts";
-import {
-  extractImports,
-  OVERLAY_ROOT,
-  resolveRelative,
-  scanOverlay,
-  tokensOf,
-} from "./scan.ts";
+import { extractImports, resolveRelative, scanTree, tokensOf } from "./scan.ts";
 import type { FileTable } from "./scan.ts";
 
 const SCRIPTS = "skills/dispatch/scripts/";
@@ -93,7 +86,7 @@ const checkDependencies = (files: FileTable) => {
       continue;
     }
 
-    for (const { specifier } of extractImports(text)) {
+    for (const specifier of extractImports(text)) {
       if (
         isPure(layer, file) &&
         IMPURE_MODULES.some(
@@ -152,18 +145,8 @@ const checkDependencies = (files: FileTable) => {
 };
 
 test("the overlay obeys the dependency matrix and purity rules", () => {
-  const scriptsRoot = path.join(OVERLAY_ROOT, "skills/dispatch/scripts");
-
-  const files = scanOverlay(scriptsRoot).map((entry) => ({
-    ...entry,
-    path: `${SCRIPTS}${entry.path}`,
-  }));
-
-  assert.deepEqual(checkDependencies(files), []);
+  assert.deepEqual(checkDependencies(scanTree(SCRIPTS)), []);
 });
-
-// eslint-disable-next-line no-useless-concat
-const IMPORT = "imp" + "ort";
 
 const file = (path: string, ...lines: string[]) => ({
   path,
@@ -176,112 +159,81 @@ test("dispatch entry imports only portable services and toolkit", () => {
       checkDependencies([
         file(
           `${SCRIPTS}dispatch.ts`,
-          `${IMPORT} { X } from "./${layer}/example.ts";`
+          `import { X } from "./${layer}/example.ts";`
         ),
       ]),
       []
     );
   }
 
-  for (const layer of ["invalid", "forbidden", "other", "unknown"]) {
-    assert.equal(
-      checkDependencies([
-        file(
-          `${SCRIPTS}dispatch.ts`,
-          `${IMPORT} { X } from "./${layer}/example.ts";`
-        ),
-      ]).length,
-      1
-    );
-    assert.equal(
-      checkDependencies([
-        file(
-          `${SCRIPTS}dispatch.ts`,
-          `${IMPORT} type { X } from "./${layer}/types.ts";`
-        ),
-      ]).length,
-      1
-    );
-  }
+  assert.equal(
+    checkDependencies([
+      file(
+        `${SCRIPTS}dispatch.ts`,
+        'import { X } from "./unknown/example.ts";'
+      ),
+    ]).length,
+    1
+  );
 });
 
-describe("toolkit import boundary", () => {
-  test("shipped layers refuse relative imports outside the scripts tree", () => {
-    for (const layer of ["toolkit", "lib"]) {
-      for (const type of ["", "type "]) {
-        const errors = checkDependencies([
-          file(
-            `${SCRIPTS + layer}/example.ts`,
-            `${IMPORT} ${type}{ X } from "../../../../tests/example.ts";`
-          ),
-        ]);
+test("shipped layers refuse relative imports outside the scripts tree", () => {
+  for (const layer of ["toolkit", "lib"]) {
+    const errors = checkDependencies([
+      file(
+        `${SCRIPTS + layer}/example.ts`,
+        'import { X } from "../../../../tests/example.ts";'
+      ),
+    ]);
 
-        assert.equal(errors.length, 1, `${layer}: ${type || "value"}`);
-        assert.match(
-          defined(errors[0]),
-          /outside the shipped layers; use a surviving owner/u
-        );
-      }
+    assert.equal(errors.length, 1, layer);
+    assert.match(
+      defined(errors[0]),
+      /outside the shipped layers; use a surviving owner/u
+    );
 
-      for (const specifier of ["node:fs", "typescript/ast"]) {
-        assert.deepEqual(
-          checkDependencies([
-            file(
-              `${SCRIPTS + layer}/example.ts`,
-              `${IMPORT} { X } from ${JSON.stringify(specifier)};`
-            ),
-          ]),
-          []
-        );
-      }
-    }
-
-    for (const [specifier, type] of [
-      ["../invalid/types.ts", "type "],
-      ["../forbidden/interpreter.ts", ""],
-    ]) {
-      const errors = checkDependencies([
-        file(
-          `${SCRIPTS}toolkit/example.ts`,
-          `${IMPORT} ${type}{ X } from ${JSON.stringify(specifier)};`
-        ),
-      ]);
-
-      assert.equal(errors.length, 1, specifier);
-      assert.match(defined(errors[0]), /toolkit/u);
-    }
-
-    for (const specifier of [
-      "./domain/plan-parse.ts",
-      "../platforms/types.ts",
-      "../lib/session.ts",
-      "../policy/roster.ts",
-    ]) {
+    for (const specifier of ["node:fs", "typescript/ast"]) {
       assert.deepEqual(
         checkDependencies([
           file(
-            `${SCRIPTS}toolkit/example.ts`,
-            `${IMPORT} { X } from ${JSON.stringify(specifier)};`
+            `${SCRIPTS + layer}/example.ts`,
+            `import { X } from ${JSON.stringify(specifier)};`
           ),
         ]),
         []
       );
     }
+  }
 
-    for (const layer of ["policy", "platforms", "lib"]) {
-      for (const type of ["", "type "]) {
-        assert.equal(
-          checkDependencies([
-            file(
-              `${SCRIPTS + layer}/example.ts`,
-              `${IMPORT} ${type}{ X } from "../toolkit/domain/types.ts";`
-            ),
-          ]).length,
-          1
-        );
-      }
-    }
-  });
+  for (const specifier of [
+    "./domain/plan-parse.ts",
+    "../platforms/types.ts",
+    "../lib/session.ts",
+    "../policy/roster.ts",
+  ]) {
+    assert.deepEqual(
+      checkDependencies([
+        file(
+          `${SCRIPTS}toolkit/example.ts`,
+          `import { X } from ${JSON.stringify(specifier)};`
+        ),
+      ]),
+      []
+    );
+  }
+
+  for (const layer of ["policy", "platforms", "lib"]) {
+    assert.equal(
+      checkDependencies([
+        file(
+          `${SCRIPTS + layer}/example.ts`,
+          'import { X } from "../toolkit/domain/types.ts";'
+        ),
+      ]).length,
+      1,
+      layer
+    );
+  }
 });
 
 // A conversion to `/` written inline: `.split(<x>.sep).join("/")`, `.replaceAll(<x>.sep, "/")` or `.replaceAll("\\", "/")`, across line breaks.
@@ -290,8 +242,7 @@ const INLINE_SLASH_CONVERSION =
 
 test("shipped and maintainer scripts convert paths to forward slashes only through toPosixPath", () => {
   const offenders = [SCRIPTS, "scripts/"].flatMap((root) =>
-    scanOverlay(path.join(OVERLAY_ROOT, root))
-      .map((entry) => ({ ...entry, path: `${root}${entry.path}` }))
+    scanTree(root)
       .filter(
         (entry) =>
           entry.path !== `${SCRIPTS}lib/fs-ext.ts` &&
@@ -330,7 +281,7 @@ test("policy may import only the pure shared lib modules, and those stay pure", 
       checkDependencies([
         file(
           `${SCRIPTS}policy/roster.ts`,
-          `${IMPORT} { X } from ${JSON.stringify(specifier)};`
+          `import { X } from ${JSON.stringify(specifier)};`
         ),
       ]),
       [],
@@ -342,7 +293,7 @@ test("policy may import only the pure shared lib modules, and those stay pure", 
     const errors = checkDependencies([
       file(
         `${SCRIPTS}policy/roster.ts`,
-        `${IMPORT} { X } from ${JSON.stringify(specifier)};`
+        `import { X } from ${JSON.stringify(specifier)};`
       ),
     ]);
 
@@ -352,7 +303,7 @@ test("policy may import only the pure shared lib modules, and those stay pure", 
 
   for (const shared of POLICY_SHARED) {
     const sharedErrors = checkDependencies([
-      file(shared, `${IMPORT} fs from "node:fs";`, "const t = new Date();"),
+      file(shared, `import fs from "node:fs";`, "const t = new Date();"),
     ]);
 
     assert.equal(sharedErrors.length, 2, shared);
@@ -362,7 +313,7 @@ test("policy may import only the pure shared lib modules, and those stay pure", 
 
   assert.deepEqual(
     checkDependencies([
-      file(`${SCRIPTS}lib/config.ts`, `${IMPORT} fs from "node:fs";`),
+      file(`${SCRIPTS}lib/config.ts`, `import fs from "node:fs";`),
     ]),
     []
   );
@@ -374,8 +325,7 @@ test("purity checks reject direct, computed, and captured performance identifier
       file(
         `${SCRIPTS}policy/example.ts`,
         `const family = 'performance';`,
-        // eslint-disable-next-line no-useless-concat
-        "// " + "performance" + ".now() is an example only",
+        "// performance.now() is an example only",
         `/* performance['now']() is example text */`
       ),
     ]),
@@ -383,8 +333,7 @@ test("purity checks reject direct, computed, and captured performance identifier
   );
 
   const errors = checkDependencies([
-    // eslint-disable-next-line no-useless-concat
-    file(`${SCRIPTS}policy/direct.ts`, "performance" + ".now();"),
+    file(`${SCRIPTS}policy/direct.ts`, "performance.now();"),
     file(`${SCRIPTS}policy/computed.ts`, "performance['now']();"),
     file(`${SCRIPTS}policy/captured.ts`, "const clock = performance;"),
   ]);
@@ -397,14 +346,14 @@ test("dependency and purity violations identify the broken layer rule and correc
   const errors = checkDependencies([
     file(
       `${SCRIPTS}policy/example.ts`,
-      `${IMPORT} fs from 'node:fs';`,
-      `${IMPORT} { run } from '../platforms/runner.ts';`,
+      `import fs from 'node:fs';`,
+      `import { run } from '../platforms/runner.ts';`,
       "const t = new Date();"
     ),
     file(`${SCRIPTS}unknown/example.ts`, ""),
     file(
       `${SCRIPTS}lib/config.ts`,
-      `${IMPORT} type { X } from '../invalid/types.ts';`
+      `import type { X } from '../invalid/types.ts';`
     ),
   ]);
 

@@ -51,7 +51,7 @@ const candidate = async (
   return narrow(submitted.value, withFields({ candidate: text })).candidate;
 };
 
-// Runs only the integrate step of `worktree land`, the same function the retired integrate action ran, so a conflict it leaves is the state an older version left for continue and abort.
+// Runs only the integrate step of `worktree land` so a conflict it leaves is the state an older version left for continue and abort.
 const integrateStep = async (
   r: Repo,
   task: string,

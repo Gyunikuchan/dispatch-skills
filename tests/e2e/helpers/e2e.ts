@@ -6,6 +6,7 @@ import path from "node:path";
 import { hashes } from "../../../scripts/generate-hashes.ts";
 import { hostRequired } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { onRelease } from "../../helpers/release.ts";
+import { skillCopyEnv } from "./repo-cli.ts";
 import { SPEC_SOURCE } from "./spec-fixture.ts";
 import { completedLaunch, recordedLaunches } from "./stub-provider.ts";
 import type { Scenario } from "./stub-provider.ts";
@@ -181,21 +182,9 @@ export const fixture = (scenario: Scenario = EMPTY_SCENARIO) => {
     });
 
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...skillCopyEnv(),
     PATH: `${bin}${path.delimiter}${process.env["PATH"] ?? ""}`,
-    NODE_OPTIONS: "",
-    NODE_TEST_CONTEXT: "",
   };
-
-  for (const key of Object.keys(env)) {
-    if (
-      /^DISPATCH_|^CLAUDE|^CODEX_THREAD|^ANTIGRAVITY|^COPILOT|^OPENCODE/u.test(
-        key
-      )
-    ) {
-      Reflect.deleteProperty(env, key);
-    }
-  }
 
   const entry = path.join(skill, "scripts/dispatch.ts");
   const running = new Set<ReturnType<typeof spawn>>();

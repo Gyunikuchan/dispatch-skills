@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 
+import {
+  decodeAgyGenMetadata,
+  normalizeAgyModelEffort,
+} from "../../../../skills/dispatch/scripts/lib/usage/agy.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { billedTokens } from "../../../../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
@@ -29,6 +33,123 @@ const createAgyFs = (
     }),
   };
 };
+
+test("agy model and effort normalization and gen_metadata attribution", () => {
+  // display-name effort precedence over rawEffort and rawModel suffix
+  assert.deepEqual(
+    normalizeAgyModelEffort(
+      "gemini-3.8-flash-low",
+      "high",
+      "Gemini 3.8 Flash (Medium)"
+    ),
+    {
+      model: "gemini-3.8-flash",
+      effort: "medium",
+    }
+  );
+  assert.deepEqual(
+    normalizeAgyModelEffort("gemini-3.8-flash-low", "high", "Gemini 3.8 Flash"),
+    {
+      model: "gemini-3.8-flash",
+      effort: "high",
+    }
+  );
+  assert.deepEqual(
+    normalizeAgyModelEffort("gemini-3.8-flash-low", null, "Gemini 3.8 Flash"),
+    {
+      model: "gemini-3.8-flash",
+      effort: "low",
+    }
+  );
+  assert.deepEqual(normalizeAgyModelEffort("gemini-3.8-flash", null, null), {
+    model: "gemini-3.8-flash",
+    effort: null,
+  });
+
+  // backend suffixes -trial, -tiered, -control, -n
+  assert.deepEqual(normalizeAgyModelEffort("gemini-4-argon-trial"), {
+    model: "gemini-4-argon",
+    effort: null,
+  });
+  assert.deepEqual(normalizeAgyModelEffort("gemini-3.8-flash-tiered"), {
+    model: "gemini-3.8-flash",
+    effort: null,
+  });
+  assert.deepEqual(normalizeAgyModelEffort("gemini-3.8-flash-control"), {
+    model: "gemini-3.8-flash",
+    effort: null,
+  });
+  assert.deepEqual(normalizeAgyModelEffort("gemini-3.8-flash-n"), {
+    model: "gemini-3.8-flash",
+    effort: null,
+  });
+
+  // Claude / Gemini / GPT-OSS naming
+  assert.deepEqual(
+    normalizeAgyModelEffort("c0", "low", "Claude Opus 5.5 (Low)"),
+    {
+      model: "claude-opus-5-5",
+      effort: "low",
+    }
+  );
+  assert.deepEqual(
+    normalizeAgyModelEffort(null, null, "Gemini 4 Argon (Medium)"),
+    {
+      model: "gemini-4-argon",
+      effort: "medium",
+    }
+  );
+  assert.deepEqual(normalizeAgyModelEffort(null, null, "GPT-OSS 120B (High)"), {
+    model: "gpt-oss-120b",
+    effort: "high",
+  });
+  // rawModel containing display name with parenthesized effort
+  assert.deepEqual(normalizeAgyModelEffort("Gemini 4 Argon (Medium)"), {
+    model: "gemini-4-argon",
+    effort: "medium",
+  });
+
+  const blob = buildGenMetadataBlob({
+    input: 1200,
+    output: 80,
+    cacheRead: 300,
+    reasoning: 50,
+    modelSlug: "gemini-4-argon-trial",
+    displayName: "Gemini 4 Argon (Medium)",
+    lastStepIndex: 42,
+    unknownField: true,
+  });
+
+  const decoded = decodeAgyGenMetadata(blob);
+  assert.deepEqual(decoded, {
+    model: "gemini-4-argon",
+    effort: "medium",
+    hasDisplayName: true,
+    lastStepIndex: 42,
+    input: 1200,
+    output: 80,
+    cacheRead: 300,
+    reasoning: 50,
+  });
+
+  // non-throwing on truncated or malformed buffers
+  assert.doesNotThrow(() => decodeAgyGenMetadata(blob.subarray(0, 15)));
+  assert.doesNotThrow(() =>
+    decodeAgyGenMetadata(new Uint8Array([0xff, 0xff, 0xff]))
+  );
+  assert.deepEqual(decodeAgyGenMetadata(new Uint8Array(0)), {
+    model: null,
+    effort: null,
+  });
+  // varint negative/overflow does not hang
+  assert.deepEqual(
+    decodeAgyGenMetadata(new Uint8Array([0x0a, 0xfa, 0xff, 0xff, 0xff, 0x0f])),
+    {
+      model: null,
+      effort: null,
+    }
+  );
+});
 
 test("turns: agy collects host and recursive subagent usage row fields with gen_metadata model effort and reasoning", () => {
   const hostId = "host-session";
@@ -368,57 +489,75 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
   ]);
 });
 
-// eslint-disable-next-line eslint/complexity -- scenario matrix test keeps all cases in one place.
-test("agy degrades without db and enforces budget size candidate caps and allowlisted errors", () => {
-  const root = "/home/.gemini/antigravity";
-  const hostId = "host-session";
+// SECTION: Reads that lose a store, a file or a budget
 
-  const hostTranscript = path.join(
-    root,
-    "brain",
-    hostId,
-    ".system_generated",
-    "logs",
-    "transcript.jsonl"
-  );
+const root = "/home/.gemini/antigravity";
+const hostId = "host-session";
 
-  const child1Id = "child-1";
+const hostTranscript = path.join(
+  root,
+  "brain",
+  hostId,
+  ".system_generated",
+  "logs",
+  "transcript.jsonl"
+);
 
-  const child1Transcript = path.join(
-    root,
-    "brain",
-    child1Id,
-    ".system_generated",
-    "logs",
-    "transcript.jsonl"
-  );
+const child1Id = "child-1";
 
-  const child1Descriptor = path.join(
-    root,
-    "brain",
-    hostId,
-    ".system_generated",
-    "subagents",
-    `${child1Id}.json`
-  );
+const child1Transcript = path.join(
+  root,
+  "brain",
+  child1Id,
+  ".system_generated",
+  "logs",
+  "transcript.jsonl"
+);
 
-  // 1. Missing db falls back to transcript counters with fallback model attribution
-  const hostStep = {
-    step_index: 1,
-    type: "PLANNER_RESPONSE",
-    created_at: new Date(1500).toISOString(),
-    input_tokens: 150,
-    output_tokens: 20,
-    tool_calls: [{ name: "invoke_subagent", args: { Model: "pro" } }],
-  };
+const child1Descriptor = path.join(
+  root,
+  "brain",
+  hostId,
+  ".system_generated",
+  "subagents",
+  `${child1Id}.json`
+);
 
-  const hostGeneric = {
-    step_index: 2,
-    type: "GENERIC",
-    created_at: new Date(1600).toISOString(),
-    content: `Created the following subagent:\n{\n  "conversationId": "${child1Id}"\n}`,
-  };
+const hostStep = {
+  step_index: 1,
+  type: "PLANNER_RESPONSE",
+  created_at: new Date(1500).toISOString(),
+  input_tokens: 150,
+  output_tokens: 20,
+  tool_calls: [{ name: "invoke_subagent", args: { Model: "pro" } }],
+};
 
+const hostGeneric = {
+  step_index: 2,
+  type: "GENERIC",
+  created_at: new Date(1600).toISOString(),
+  content: `Created the following subagent:\n{\n  "conversationId": "${child1Id}"\n}`,
+};
+
+const hostDb = path.join(root, "conversations", `${hostId}.db`);
+
+const singleStep = {
+  step_index: 2,
+  type: "PLANNER_RESPONSE",
+  created_at: new Date(1500).toISOString(),
+  input_tokens: 50,
+  output_tokens: 5,
+};
+
+const subagentsDir = path.join(
+  root,
+  "brain",
+  hostId,
+  ".system_generated",
+  "subagents"
+);
+
+test("a missing agy database keeps the transcript counters under the fallback model", () => {
   const childStep = {
     step_index: 1,
     type: "PLANNER_RESPONSE",
@@ -477,10 +616,9 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
       dispatchRole: "unknown",
     },
   ]);
+});
 
-  // 2. Database read errors (SQLITE_BUSY / EACCES) note unreadable files and keep transcript rows
-  const hostDb = path.join(root, "conversations", `${hostId}.db`);
-
+test("a busy agy database notes an unreadable file and keeps the transcript rows", () => {
   const fsDbError = createAgyFs(
     { [hostTranscript]: lines(hostStep), [hostDb]: Buffer.alloc(10) },
     {},
@@ -503,16 +641,9 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
   assert.equal(resDbError.rows.length, 1);
   assert.equal(resDbError.rows[0]?.model, "unknown");
   assert.ok(!JSON.stringify(resDbError).includes("busy sentinel"));
+});
 
-  // 3. Extra trailing row in db notes unparsed lines once and keeps steps enriched
-  const singleStep = {
-    step_index: 2,
-    type: "PLANNER_RESPONSE",
-    created_at: new Date(1500).toISOString(),
-    input_tokens: 50,
-    output_tokens: 5,
-  };
-
+test("an extra trailing agy generation notes one unparsed line and keeps the steps enriched", () => {
   const blob0 = buildGenMetadataBlob({
     input: 50,
     output: 5,
@@ -543,8 +674,9 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
   assert.equal(resExtraDb.rows.length, 1);
   assert.equal(resExtraDb.rows[0]?.model, "gemini-4-argon");
   assert.equal(resExtraDb.notes?.host?.["unparsed lines"], 1);
+});
 
-  // 4. Mismatched counter / out-of-interval step degrades from mismatch onward
+test("an agy step whose generation disagrees falls back to the host model", () => {
   const stepA = {
     step_index: 2,
     type: "PLANNER_RESPONSE",
@@ -596,16 +728,9 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
   assert.equal(resMismatch.rows[1]?.model, "fallback-model");
   assert.equal(resMismatch.rows[1]?.effort, null);
   assert.equal(resMismatch.notes?.host?.["unparsed lines"], 1);
+});
 
-  // 5. Live-first 256 candidate cap with stale child filtering
-  const subagentsDir = path.join(
-    root,
-    "brain",
-    hostId,
-    ".system_generated",
-    "subagents"
-  );
-
+test("agy reads at most 256 live subagents and leaves out stale ones", () => {
   const capFiles = {
     [hostTranscript]: lines(hostStep),
   };
@@ -648,8 +773,9 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
   // Total children = 262. Stale = 4. Live = 258.
   // 256 live selected, 2 excess live.
   assert.equal(resCap.notes?.subagent?.["too many candidates"], 2);
+});
 
-  // 6. Oversized files and budget cap
+test("agy reads no transcript or database over the size cap", () => {
   const oversizedFs = createAgyFs({
     [hostTranscript]: lines(hostStep),
   });
@@ -688,7 +814,6 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
 
   assert.equal(resOversizedSub.notes?.subagent?.["subagents over size cap"], 1);
 
-  // Oversized DB records 'unreadable files' note
   const dbBlob = buildGenMetadataBlob({ input: 150, output: 20 });
 
   const fsOversizedDb = createAgyFs(
@@ -716,8 +841,9 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
   assert.equal(resOversizedDb.notes?.host?.["unreadable files"], 1);
   assert.equal(resOversizedDb.rows.length, 1);
   assert.equal(resOversizedDb.rows[0]?.model, "unknown");
+});
 
-  // Subagent descriptor discovery stops and records 'read budget reached' when budget exhausted
+test("agy subagent discovery stops at the read budget", () => {
   const hostTranscriptContent = lines(hostStep, hostGeneric);
   const descContent = JSON.stringify({ conversationId: child1Id });
 
@@ -742,8 +868,9 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
   );
 
   assert.equal(resDescBudget.notes?.subagent?.["read budget reached"], 1);
+});
 
-  // Large descriptor (>64KiB) capped at 64KiB without exhausting budget when budget has room
+test("a large agy subagent descriptor does not spend the read budget", () => {
   const largeDescContent = JSON.stringify({
     conversationId: child1Id,
     pad: "x".repeat(70_000),
@@ -764,8 +891,9 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
     resLargeDesc.notes?.subagent?.["read budget reached"],
     undefined
   );
+});
 
-  // 7. ANTIGRAVITY_APP_DATA_DIR override
+test("ANTIGRAVITY_APP_DATA_DIR moves the agy store root", () => {
   const customRoot = "/custom/data";
 
   const customTranscript = path.join(
@@ -793,8 +921,9 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
 
   assert.equal(resCustom.rows.length, 1);
   assert.equal(resCustom.unavailable, undefined);
+});
 
-  // 8. Invalid childId rejection
+test("an agy subagent descriptor cannot name a path outside the store", () => {
   const invalidDesc = path.join(subagentsDir, "invalid.json");
 
   const fsInvalid = createAgyFs({
@@ -809,6 +938,76 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
   );
 
   assert.equal(resInvalid.rows.length, 1);
+});
+
+const resyncStep = (index: number, input: number, output: number) => ({
+  step_index: index,
+  type: "PLANNER_RESPONSE",
+  created_at: new Date(1000 + index).toISOString(),
+  input_tokens: input,
+  output_tokens: output,
+});
+
+const genBlob = (
+  lastStepIndex: number,
+  input: number,
+  output: number,
+  model: string,
+  effort: string,
+  reasoning: number
+) =>
+  buildGenMetadataBlob({
+    input,
+    output,
+    reasoning,
+    lastStepIndex,
+    modelSlug: model,
+    displayName: `${model} (${effort})`,
+  });
+
+test("agy gen_metadata resync keeps later steps attributed past one mismatched step", () => {
+  const id = "resync-host";
+
+  const transcript = `/home/.gemini/antigravity/brain/${id}/.system_generated/logs/transcript.jsonl`;
+
+  // The third blob disagrees with its step; the fourth step repeats the second step's counters.
+  const blobs = [
+    genBlob(0, 10, 1, "gemini-4-argon", "High", 1),
+    genBlob(2, 20, 2, "gemini-3.8-flash", "Low", 2),
+    genBlob(4, 31, 3, "gemini-4-argon", "High", 3),
+    genBlob(6, 20, 2, "gemini-3.8-pro", "Medium", 4),
+    genBlob(8, 50, 5, "gemini-4-argon", "Low", 5),
+  ];
+
+  const result = readStore(
+    "agy",
+    { ...query, sessionId: id, startMs: 0, endMs: 10_000 },
+    {
+      ...usageFs({
+        [transcript]: lines(
+          resyncStep(1, 10, 1),
+          resyncStep(3, 20, 2),
+          resyncStep(5, 30, 3),
+          resyncStep(7, 20, 2),
+          resyncStep(9, 50, 5)
+        ),
+        [`/home/.gemini/antigravity/conversations/${id}.db`]: Buffer.alloc(10),
+      }),
+      readDb: agyDb(() => blobs),
+    }
+  );
+
+  assert.deepEqual(
+    result.rows.map((r) => [r.model, r.effort, r.reasoning]),
+    [
+      ["gemini-4-argon", "high", 1],
+      ["gemini-3.8-flash", "low", 2],
+      ["unknown", null, undefined],
+      ["gemini-3.8-pro", "medium", 4],
+      ["gemini-4-argon", "low", 5],
+    ]
+  );
+  assert.ok(result.notes?.host?.["unparsed lines"] !== undefined);
 });
 
 test("agy leaves the conversation store of a host without a transcript closed", () => {

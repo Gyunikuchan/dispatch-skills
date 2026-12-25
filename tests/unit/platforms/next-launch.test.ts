@@ -89,15 +89,16 @@ test("a stall resumes its session until the resumes are spent", () => {
   assert.equal(decide(empty, { run: { resumed: timeout } }).kind, "resume");
 });
 
-test("a capacity wait takes the hint up to its cap and never passes the deadline", () => {
-  const waitOf = (retryAfterMs: number) => {
-    const next = decide({ ...capacity, retryAfterMs });
+test("a capacity wait is 30 s or the hint up to its cap, and never passes the deadline", () => {
+  const waitOf = (outcome: Ended["outcome"]) => {
+    const next = decide(outcome);
 
     return next.kind === "resume" ? next.waitMs : null;
   };
 
-  assert.equal(waitOf(1000), 1000);
-  assert.equal(waitOf(HOUR), 120_000);
+  assert.equal(waitOf(capacity), 30_000);
+  assert.equal(waitOf({ ...capacity, retryAfterMs: 1000 }), 1000);
+  assert.equal(waitOf({ ...capacity, retryAfterMs: HOUR }), 120_000);
 
   const hinted = { ...capacity, retryAfterMs: 1000 };
 

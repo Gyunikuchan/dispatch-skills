@@ -1,74 +1,63 @@
 import assert from "node:assert/strict";
-import path from "node:path";
 import { test } from "node:test";
 
+import { SyntaxKind } from "typescript/ast";
+
 import { isE2eFile } from "../../scripts/test-tiers.ts";
-import { isTestSource, OVERLAY_ROOT, scanOverlay } from "./scan.ts";
+import { isTestSource, scanTree, tokensOf } from "./scan.ts";
 import type { FileTable } from "./scan.ts";
 
-/** Justified exceptions as `<overlay path>: <reason>`; raising it is an explicit, reviewed edit. */
-const ALLOW_TIMING: readonly string[] = [];
-
-// NOTE: tokens are assembled so this guard's own source never matches them.
-/* eslint-disable no-useless-concat -- tokens are split deliberately so literal scans cannot find timer API names. */
-const TOKENS = [
-  "set" + "Timeout",
-  "set" + "Interval",
-  "sle" + "ep(",
-  "Date" + ".now",
-  "performance" + ".now",
+/** Each banned clock API as the text of its tokens, so a string or a comment may name it. */
+const CLOCK_APIS = [
+  ["setTimeout"],
+  ["setInterval"],
+  ["sleep", "("],
+  ["Date", ".", "now"],
+  ["performance", ".", "now"],
 ];
-/* eslint-enable no-useless-concat */
 
-const checkTiming = (
-  files: FileTable,
-  allow: readonly string[] = ALLOW_TIMING
-) => {
-  const allowed = new Set(allow.map((entry) => entry.split(":")[0]));
-  const errors: string[] = [];
+const checkTiming = (files: FileTable) =>
+  files
+    .filter(({ path }) => isTestSource(path) && !isE2eFile(path))
+    .flatMap(({ path, text }) => {
+      const tokens = tokensOf(text);
 
-  for (const { path: file, text } of files) {
-    if (!isTestSource(file) || isE2eFile(file) || allowed.has(file)) {
-      continue;
-    }
-
-    for (const token of TOKENS) {
-      if (text.includes(token)) {
-        errors.push(
-          `timing rule: ${file} uses ${token}; non-e2e tests never sleep or time, so inject Ports.clock (or list a justified exception in ALLOW_TIMING)`
-        );
-      }
-    }
-  }
-
-  return errors;
-};
+      return CLOCK_APIS.flatMap((api) =>
+        tokens.some(
+          ({ kind }, at) =>
+            kind === SyntaxKind.Identifier &&
+            api.every((part, offset) => tokens[at + offset]?.text === part)
+        )
+          ? [
+              `timing rule: ${path} uses ${api.join("")}; non-e2e tests never sleep or time, so inject Ports.clock`,
+            ]
+          : []
+      );
+    });
 
 test("non-e2e tests contain no sleeps or timing and violations fail with the rule and the fix", () => {
+  assert.deepEqual(checkTiming(scanTree("tests")), []);
+
+  const path = "tests/unit/core/a.test.ts";
+
+  for (const [text, api] of [
+    ["await new Promise((r) => setTimeout(r, 10));", "setTimeout"],
+    ["const t = Date.now();", "Date.now"],
+    ["await sleep(5);", "sleep("],
+  ] as const) {
+    assert.deepEqual(
+      checkTiming([
+        { path, text },
+        { path: "tests/e2e/b.test.ts", text },
+      ]),
+      [
+        `timing rule: ${path} uses ${api}; non-e2e tests never sleep or time, so inject Ports.clock`,
+      ]
+    );
+  }
+
   assert.deepEqual(
-    checkTiming(
-      scanOverlay(path.join(OVERLAY_ROOT, "tests")).map((file) => ({
-        ...file,
-        path: `tests/${file.path}`,
-      }))
-    ),
-    []
-  );
-  const text = `await new Promise((r) => ${TOKENS[0]}(r, 10));`;
-  assert.deepEqual(
-    checkTiming([
-      { path: "tests/unit/core/a.test.ts", text },
-      { path: "tests/e2e/b.test.ts", text },
-    ]),
-    [
-      `timing rule: tests/unit/core/a.test.ts uses ${TOKENS[0]}; non-e2e tests never sleep or time, so inject Ports.clock (or list a justified exception in ALLOW_TIMING)`,
-    ]
-  );
-  assert.deepEqual(
-    checkTiming(
-      [{ path: "tests/unit/core/a.test.ts", text }],
-      ["tests/unit/core/a.test.ts: reason"]
-    ),
+    checkTiming([{ path, text: '// Date.now()\nconst name = "setTimeout";' }]),
     []
   );
 });

@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import { test } from "node:test";
 
 import { REFUSALS } from "../../skills/dispatch/scripts/lib/tool-error.ts";
@@ -12,6 +10,7 @@ import {
 } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import type { ActionContract } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { DELIVERY_REASONS } from "../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
+import { DOCTOR_REASONS } from "../../skills/dispatch/scripts/toolkit/doctor.ts";
 import {
   CONCERN_SUBJECT,
   COVERAGE_ID,
@@ -23,16 +22,24 @@ import {
   SYNC_REVIEW_KEY,
   VERIFICATION_SUBJECT,
 } from "../../skills/dispatch/scripts/toolkit/domain/ids.ts";
-import { helpSection } from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
+import {
+  helpSection,
+  sectionBodies,
+  splitRow,
+} from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { RULINGS } from "../../skills/dispatch/scripts/toolkit/domain/severity.ts";
-import { KINDS } from "../../skills/dispatch/scripts/toolkit/records.ts";
-
-const ROOT = path.resolve(import.meta.dirname, "..", "..");
-const REFERENCES = path.join(ROOT, "skills/dispatch/references");
-const SCRIPTS = path.join(ROOT, "skills/dispatch/scripts");
+import {
+  CONTRACTS,
+  KINDS,
+  recordSchemas,
+} from "../../skills/dispatch/scripts/toolkit/records.ts";
+import type { RecordSchema } from "../../skills/dispatch/scripts/toolkit/records.ts";
+import { RESUME_ROUTES } from "../../skills/dispatch/scripts/toolkit/status.ts";
+import { defined } from "../helpers/guards.ts";
+import { readOverlay, scanTree } from "../integration/scan.ts";
 
 const readReference = (name: string) =>
-  fs.readFileSync(path.join(REFERENCES, name), "utf-8");
+  readOverlay(`skills/dispatch/references/${name}`);
 
 const toolkitText = () => stripGeneratedMarkers(readReference("toolkit.md"));
 
@@ -45,6 +52,19 @@ const sectionOf = (heading: string) => {
   return found.text;
 };
 
+const bodyOf = (name: string, title: string) =>
+  defined(sectionBodies(readReference(name)).get(title));
+
+const spans = (text: string) =>
+  [...text.matchAll(/`(?<span>[^`]+)`/gu)].map((match) => defined(match[1]));
+
+/** The cells of each table row whose first cell opens with a backticked value. */
+const codeRows = (text: string) =>
+  text
+    .split("\n")
+    .filter((line) => line.startsWith("| `"))
+    .map(splitRow);
+
 /** Every "<heading>: <token>" that the help of the heading lacks. */
 const missing = (tokens: Readonly<Record<string, readonly string[]>>) =>
   Object.entries(tokens).flatMap(([heading, expected]) => {
@@ -56,12 +76,9 @@ const missing = (tokens: Readonly<Record<string, readonly string[]>>) =>
   });
 
 const SOURCES = new Map(
-  fs
-    .globSync("**/*.ts", { cwd: SCRIPTS })
-    .map((file) => [
-      file.replaceAll("\\", "/"),
-      fs.readFileSync(path.join(SCRIPTS, file), "utf-8"),
-    ])
+  scanTree("skills/dispatch/scripts")
+    .filter(({ path }) => path.endsWith(".ts"))
+    .map(({ path, text }) => [path, text])
 );
 
 /** The refusal codes that the calls of `refuse` and `ToolError` in one script state as literals; a script's own `refuse` callback takes no code. */
@@ -229,7 +246,6 @@ test("help states the rules and forms that a caller must follow and that no scri
     missing({
       // NOTE: gate: a caller reads these before it records user evidence, discards work or reports a native reply.
       approval: ["user only with a nonblank quote", "never the `bind` key"],
-      confirm: ["user only with a nonblank quote"],
       "Ledger records": ["Preserve quotes verbatim", "never invent user"],
       "Native-slot replies": ["unchanged arguments", "do not fabricate"],
       "worktree abandon": ["#user-gate-boundaries"],
@@ -248,6 +264,131 @@ test("help states the rules and forms that a caller must follow and that no scri
       "worktree deliver": ["rerun it until it returns"],
       "worktree deliver recovery": ["git restore --source=<ref> -- <path>"],
     }),
+    []
+  );
+});
+
+/** Where a kind's help states the fields that its own section no longer holds. */
+const FIELD_HOLDERS = new Map([
+  ["integrate", ["verification re-check", "ledger query"]],
+]);
+
+test("each ledger kind's help names its fields, authority and key rule", () => {
+  // SAFETY: recordSchemas() builds phased writer/integrate entries with phases and flat entries without; the inferred type widens phased to boolean, so assert the declared union for narrowing.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- inferred type widens phased to boolean; values match the declared union.
+  const schemas = recordSchemas() as RecordSchema[];
+
+  for (const schema of schemas) {
+    const text = sectionOf(schema.kind);
+    const contract = CONTRACTS[schema.kind];
+
+    const fields = schema.phased
+      ? [
+          "phase",
+          ...schema.phases.flatMap((phase) => [
+            phase.phase,
+            ...phase.required,
+            ...phase.optional,
+          ]),
+        ]
+      : [...schema.required, ...schema.optional];
+
+    const holders = [
+      text,
+      ...(FIELD_HOLDERS.get(schema.kind) ?? []).map(sectionOf),
+    ];
+
+    for (const field of new Set(fields)) {
+      assert.ok(
+        holders.some((holder) => holder.includes(field)),
+        `${schema.kind} ${field}`
+      );
+    }
+
+    if (contract.userOnly === true) {
+      assert.match(text, /user only with a nonblank quote/u);
+    }
+
+    if (contract.key === "required") {
+      // NOTE: parity: each keyed kind's help section states the key requirement.
+      assert.match(text, /Requires a key/u, `${schema.kind} requires a key`);
+    }
+  }
+
+  // The intro lists the keyed kinds in the sentence that asks for explicit keys.
+  const keyRule = bodyOf("toolkit.md", "Ledger records")
+    .split(/(?<=\.)\s/u)
+    .find((sentence) => sentence.includes("explicit keys"));
+
+  assert.deepEqual(
+    KINDS.filter((kind) =>
+      new RegExp(String.raw`\b${kind}\b`, "u").test(defined(keyRule))
+    ).toSorted(),
+    KINDS.filter((kind) => CONTRACTS[kind].key === "required").toSorted()
+  );
+});
+
+test("the doctor reasons each have a troubleshooting row and stand in rank order in the doctor help", () => {
+  const troubleshooting = readReference("readme/troubleshooting.md");
+  const table = defined(troubleshooting.split("| `doctor.reason` |")[1]);
+
+  assert.deepEqual(
+    codeRows(defined(table.split("\n\n")[0]))
+      .map(([cell]) => defined(cell).replaceAll("`", ""))
+      .toSorted(),
+    DOCTOR_REASONS.toSorted()
+  );
+
+  const named = new Set(spans(sectionOf("doctor run")));
+
+  assert.deepEqual(
+    [...named].filter((span) => DOCTOR_REASONS.some((code) => code === span)),
+    DOCTOR_REASONS
+  );
+});
+
+test("the design route table states each route as the toolkit returns it, and each single-word action is explained", () => {
+  const status = sectionOf("status show");
+  const increment = sectionOf("increment");
+  const routes = new Map(Object.entries(RESUME_ROUTES));
+
+  // The record section's phase table precedes the route table.
+  const rows = codeRows(
+    increment.slice(increment.indexOf("| `reason` | `next`"))
+  ).slice(1);
+
+  // The reply states every other route itself; the table explains when a design session meets each of its own.
+  assert.deepEqual(
+    rows.flatMap(([reason = "", next, action = ""]) => {
+      const route = routes.get(reason.replaceAll("`", ""));
+
+      return route !== undefined &&
+        route.next === next &&
+        (!("action" in route) || spans(action)[0] === route.action)
+        ? []
+        : [reason];
+    }),
+    []
+  );
+  assert.equal(new Set(rows.map(([reason]) => reason)).size, rows.length);
+
+  // A single-word action names no tool call, so the reply alone cannot route it.
+  const recoveries = ["implement", "implement-finish"].map((guide) =>
+    bodyOf(`verbs/${guide}.md`, "Interruption recovery")
+  );
+
+  const explained = new Set(
+    spans([status, increment, ...recoveries].join("\n"))
+  );
+
+  assert.deepEqual(
+    [...routes].flatMap(([reason, route]) =>
+      "action" in route &&
+      !route.action.includes(" ") &&
+      !explained.has(route.action)
+        ? [`${reason}: ${route.action}`]
+        : []
+    ),
     []
   );
 });

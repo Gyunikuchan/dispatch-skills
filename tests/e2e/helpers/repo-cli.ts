@@ -18,6 +18,15 @@ export const REPO_CLI_ENV: NodeJS.ProcessEnv = {
   NODE_OPTIONS: `--import=${HIDDEN_CONFIG}`,
 };
 
+const HOST_KEY =
+  /^(?:NODE_OPTIONS|NODE_TEST_CONTEXT)$|^DISPATCH_|^CLAUDE|^CODEX_THREAD|^ANTIGRAVITY|^COPILOT|^OPENCODE/u;
+
+/** The environment of a skill-copy process: without this test run's Node options and without the marks of the host that runs it. */
+export const skillCopyEnv = (): NodeJS.ProcessEnv =>
+  Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !HOST_KEY.test(key))
+  );
+
 /** The one reply that a toolkit process printed for `args`. */
 export const processReply = (
   args: readonly string[],

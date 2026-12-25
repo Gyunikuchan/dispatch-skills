@@ -3,7 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { linkErrors, pointerErrors } from "../../scripts/doc-links.ts";
+import {
+  fileOf,
+  linkErrors,
+  linkTargets,
+  pointerErrors,
+} from "../../scripts/doc-links.ts";
 import type { PlatformId } from "../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { SPECS } from "../../skills/dispatch/scripts/platforms/index.ts";
 import {
@@ -16,24 +21,11 @@ import {
   ACTION_CONTRACTS,
   SESSION_CONTRACTS,
 } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
-import { DOCTOR_REASONS } from "../../skills/dispatch/scripts/toolkit/doctor.ts";
-import {
-  helpSection,
-  sectionBodies,
-  splitRow,
-} from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
+import { sectionBodies } from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { PLAN_SEVERITIES } from "../../skills/dispatch/scripts/toolkit/domain/plan-schema.ts";
 import { qualitySections } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
-import {
-  CONTRACTS,
-  KINDS,
-  recordSchemas,
-} from "../../skills/dispatch/scripts/toolkit/records.ts";
-import type { RecordSchema } from "../../skills/dispatch/scripts/toolkit/records.ts";
-import {
-  RESUME_GUIDES,
-  RESUME_ROUTES,
-} from "../../skills/dispatch/scripts/toolkit/status.ts";
+import { KINDS } from "../../skills/dispatch/scripts/toolkit/records.ts";
+import { RESUME_GUIDES } from "../../skills/dispatch/scripts/toolkit/status.ts";
 import { defined } from "../helpers/guards.ts";
 import {
   markdownFiles as markdown,
@@ -55,31 +47,10 @@ const byDefaultOrder = (a: unknown, b: unknown) => {
   return left < right ? -1 : 1;
 };
 
-const links = (text: string) =>
-  [...text.matchAll(/\[[^\]]+\]\((?<g1>[^)]+)\)/gu)].map((m) => defined(m[1]));
-
 const referenceDoc = (name: string) => read(`${root}references/${name}.md`);
 
 const body = (text: string, title: string) =>
   defined(sectionBodies(text).get(title));
-
-/** The section of toolkit.md that `help <heading>` serves. */
-const help = (heading: string) => {
-  const found = helpSection(referenceDoc("toolkit"), heading);
-  assert.ok(found !== null, `no help section for ${heading}`);
-
-  return found.text;
-};
-
-const spans = (text: string) =>
-  [...text.matchAll(/`(?<span>[^`]+)`/gu)].map((match) => defined(match[1]));
-
-/** The cells of each table row whose first cell opens with a backticked value. */
-const codeRows = (text: string) =>
-  text
-    .split("\n")
-    .filter((line) => line.startsWith("| `"))
-    .map(splitRow);
 
 test("markdown links resolve to files and headings and carry no machine-local paths", () => {
   for (const file of [
@@ -103,11 +74,8 @@ test("links from SKILL.md reach every reference and verb guide", () => {
 
   // A set yields the entries that the loop adds.
   for (const file of reached) {
-    for (const target of links(read(file))) {
-      const linked = path.posix.join(
-        path.posix.dirname(file),
-        defined(target.split("#")[0])
-      );
+    for (const target of linkTargets(file, read(file))) {
+      const linked = fileOf(target);
 
       if (
         linked.endsWith(".md") &&
@@ -126,63 +94,6 @@ test("links from SKILL.md reach every reference and verb guide", () => {
         !reached.has(file)
     ),
     []
-  );
-});
-
-/** Where a kind's help states the fields that its own section no longer holds. */
-const FIELD_HOLDERS = new Map([
-  ["integrate", ["verification re-check", "ledger query"]],
-]);
-
-test("each ledger kind's help names its fields, authority and key rule", () => {
-  // SAFETY: recordSchemas() builds phased writer/integrate entries with phases and flat entries without; the inferred type widens phased to boolean, so assert the declared union for narrowing.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- inferred type widens phased to boolean; values match the declared union.
-  const schemas = recordSchemas() as RecordSchema[];
-
-  for (const schema of schemas) {
-    const text = help(schema.kind);
-    const contract = CONTRACTS[schema.kind];
-
-    const fields = schema.phased
-      ? [
-          "phase",
-          ...schema.phases.flatMap((phase) => [
-            phase.phase,
-            ...phase.required,
-            ...phase.optional,
-          ]),
-        ]
-      : [...schema.required, ...schema.optional];
-
-    const holders = [text, ...(FIELD_HOLDERS.get(schema.kind) ?? []).map(help)];
-
-    for (const field of new Set(fields)) {
-      assert.ok(
-        holders.some((holder) => holder.includes(field)),
-        `${schema.kind} ${field}`
-      );
-    }
-
-    if (contract.userOnly === true) {
-      assert.match(text, /user only with a nonblank quote/u);
-    }
-
-    if (contract.key === "required") {
-      // NOTE: parity: each keyed kind's help section states the key requirement.
-      assert.match(text, /Requires a key/u, `${schema.kind} requires a key`);
-    }
-  }
-
-  // The intro lists the keyed kinds in the sentence that asks for explicit keys.
-  const keyRule = body(referenceDoc("toolkit"), "Ledger records")
-    .split(/(?<=\.)\s/u)
-    .find((sentence) => sentence.includes("explicit keys"));
-
-  assert.deepEqual(
-    KINDS.filter((kind) =>
-      new RegExp(String.raw`\b${kind}\b`, "u").test(defined(keyRule))
-    ).toSorted(),
-    KINDS.filter((kind) => CONTRACTS[kind].key === "required").toSorted()
   );
 });
 
@@ -207,25 +118,6 @@ test("alias skills keep their name, stay explicit-invocation only and link into 
 
   // NOTE: keep dispatch model-invocable; Copilot had trouble resolving aliases without it.
   assert.doesNotMatch(read(`${root}SKILL.md`), /disable-model-invocation/u);
-});
-
-test("the doctor reasons each have a troubleshooting row and stand in rank order in the doctor help", () => {
-  const troubleshooting = referenceDoc("readme/troubleshooting");
-  const table = defined(troubleshooting.split("| `doctor.reason` |")[1]);
-
-  assert.deepEqual(
-    codeRows(defined(table.split("\n\n")[0]))
-      .map(([cell]) => defined(cell).replaceAll("`", ""))
-      .toSorted(),
-    DOCTOR_REASONS.toSorted()
-  );
-
-  const named = new Set(spans(help("doctor run")));
-
-  assert.deepEqual(
-    [...named].filter((span) => DOCTOR_REASONS.some((code) => code === span)),
-    DOCTOR_REASONS
-  );
 });
 
 test("plan field notes name only codes that the plan lint emits and call exactly the blocking ones defects", () => {
@@ -289,12 +181,13 @@ test("each verb guide links the quality-bar sections of the work it covers", () 
     "implement-finish": ["code"],
     review: ["plan", "design", "code"],
   } satisfies Record<string, (keyof typeof qualitySections)[]>)) {
-    const linked = links(referenceDoc(`verbs/${guide}`));
+    const file = `${root}references/verbs/${guide}.md`;
+    const linked = linkTargets(file, read(file));
 
     for (const kind of kinds) {
       for (const section of qualitySections[kind]) {
         assert.ok(
-          linked.includes(`../quality-bar.md#${section}`),
+          linked.includes(`${root}references/quality-bar.md#${section}`),
           `${guide}: ${kind} work needs #${section}`
         );
       }
@@ -338,7 +231,7 @@ test("guides name toolkit sections through resolving help pointers, never throug
       continue;
     }
 
-    const anchors = links(read(file)).filter((target) =>
+    const anchors = linkTargets(file, read(file)).filter((target) =>
       target.includes("toolkit.md#")
     );
 
@@ -377,51 +270,5 @@ test("SKILL.md action list names every contract action and session action", () =
       ...Object.keys(ACTION_CONTRACTS),
       ...Object.keys(SESSION_CONTRACTS).map((action) => `session ${action}`),
     ].toSorted(byDefaultOrder)
-  );
-});
-
-test("the design route table states each route as the toolkit returns it, and each single-word action is explained", () => {
-  const status = help("status show");
-  const increment = help("increment");
-  const routes = new Map(Object.entries(RESUME_ROUTES));
-
-  // The record section's phase table precedes the route table.
-  const rows = codeRows(
-    increment.slice(increment.indexOf("| `reason` | `next`"))
-  ).slice(1);
-
-  // The reply states every other route itself; the table explains when a design session meets each of its own.
-  assert.deepEqual(
-    rows.flatMap(([reason = "", next, action = ""]) => {
-      const route = routes.get(reason.replaceAll("`", ""));
-
-      return route !== undefined &&
-        route.next === next &&
-        (!("action" in route) || spans(action)[0] === route.action)
-        ? []
-        : [reason];
-    }),
-    []
-  );
-  assert.equal(new Set(rows.map(([reason]) => reason)).size, rows.length);
-
-  // A single-word action names no tool call, so the reply alone cannot route it.
-  const recoveries = ["implement", "implement-finish"].map((guide) =>
-    body(referenceDoc(`verbs/${guide}`), "Interruption recovery")
-  );
-
-  const explained = new Set(
-    spans([status, increment, ...recoveries].join("\n"))
-  );
-
-  assert.deepEqual(
-    [...routes].flatMap(([reason, route]) =>
-      "action" in route &&
-      !route.action.includes(" ") &&
-      !explained.has(route.action)
-        ? [`${reason}: ${route.action}`]
-        : []
-    ),
-    []
   );
 });

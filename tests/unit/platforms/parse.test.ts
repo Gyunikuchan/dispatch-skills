@@ -5,14 +5,12 @@ import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-r
 import { validSessionId } from "../../../skills/dispatch/scripts/lib/session-id.ts";
 import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
 import { launchDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
-import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
-  Launch,
   LaunchRequest,
   ProcessResult,
   RunOutcome,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { tickingElapsed } from "./helpers/runner-harness.ts";
+import { immediatePorts, posix } from "./helpers/runner-harness.ts";
 
 const req: LaunchRequest = {
   promptPath: "/p",
@@ -91,45 +89,6 @@ const COPILOT_UNSUPPORTED_HOST_WARNING =
 // GitHub/Copilot CLI issue #4652 reports this v1.0.81 warning; both streams are covered because its stream is unspecified.
 const COPILOT_INVALID_EFFORT =
   "error: invalid value 'invalid' for '--reasoning-effort <level>'\n  [possible values: none, minimal, low, medium, high, xhigh, max]\n\n  tip: a similar value exists: 'minimal'\n\nFor more information, try '--help'.\n";
-
-function runnerPorts(
-  ...results: ProcessResult[]
-): RunnerPorts & { launches: Launch[] } {
-  const launches: Launch[] = [];
-  const pending = [...results];
-
-  const ports: RunnerPorts = {
-    process: {
-      start(launch) {
-        launches.push(launch);
-
-        return { pid: 7, done: Promise.resolve(pending.shift() ?? out("", 1)) };
-      },
-      signal: () => {},
-      settleGroup: async () => await Promise.resolve(true),
-    },
-    clock: {
-      now: () => 0,
-      elapsed: tickingElapsed(),
-      every: () => () => {},
-      after: () => () => {},
-    },
-    fs: {
-      readText: () => "P",
-      writeText: () => {},
-      realpath: () => null,
-      readdir: () => [],
-      unlink: () => {},
-    },
-    env: {},
-    osEnv: req.osEnv,
-    binary: "copilot",
-    nonce: () => "n",
-    readSession: () => ({ complete: false }),
-  };
-
-  return Object.assign(ports, { launches });
-}
 
 test("recorded successes yield text and session id per platform", () => {
   assert.deepEqual(
@@ -250,7 +209,7 @@ test("coverage list: copilot usage unavailable coverage", async () => {
     SPECS.copilot,
     { ...req, collectDiagnostics: true },
     "cli",
-    runnerPorts(out("A response"))
+    immediatePorts(posix, out("A response"))
   );
 
   assert.equal(run.outcome.status, "ok");
@@ -272,7 +231,7 @@ test("copilot unsupported sandbox host startup warning fails closed in the runne
       SPECS.copilot,
       { ...req, sandbox: true, effort: null },
       "cli",
-      runnerPorts(result)
+      immediatePorts(posix, result)
     );
 
     assert.equal(cls(run.outcome), "sandbox-unsupported");
@@ -318,7 +277,7 @@ test("copilot retries an effort rejection once without the effort flag", async (
     COPILOT_INVALID_EFFORT.replaceAll("\n", "\r\n"),
     'Error: Model "auto" does not support reasoning effort configuration (requested: "low").\r\n',
   ]) {
-    const ports = runnerPorts(out("", 1, diagnostic), out("ok"));
+    const ports = immediatePorts(posix, out("", 1, diagnostic), out("ok"));
 
     const run = await launchDelegate(
       SPECS.copilot,
@@ -385,8 +344,7 @@ const opencodeEvent = (sessionID: string, text: string): string =>
     part: { id: "text-0", sessionID, messageID: "msg", type: "text", text },
   });
 
-test("attempt session: codex returns thread id", () => {
-  assert.equal(attempt("codex", out(codexStream("t-9"))), "t-9");
+test("attempt session: codex names none without a safe thread id", () => {
   assert.equal(attempt("codex", out("")), null);
   assert.equal(attempt("codex", out(codexStream("../evil"))), null);
 });
@@ -546,14 +504,7 @@ test("wrap-up: copilot names the preset on a wrap-up stop after streamed output"
   );
 });
 
-test("attempt session: claude returns envelope session id", () => {
-  assert.equal(
-    attempt(
-      "claude",
-      out('{"type":"result","result":"R","session_id":"abc123"}')
-    ),
-    "abc123"
-  );
+test("attempt session: claude names none without a safe envelope id", () => {
   assert.equal(attempt("claude", out("")), null);
   assert.equal(attempt("claude", out("", 1)), null);
   assert.equal(
@@ -565,11 +516,7 @@ test("attempt session: claude returns envelope session id", () => {
   );
 });
 
-test("attempt session: agy returns conversation id and classes empty envelope", () => {
-  assert.equal(
-    attempt("agy", out('{"conversationId":"c-1","response":"R"}')),
-    "c-1"
-  );
+test("attempt session: agy names none without a safe conversation id and classes empty envelope", () => {
   assert.equal(attempt("agy", out("")), null);
   assert.equal(
     attempt("agy", out('{"conversationId":"../evil","response":"R"}')),

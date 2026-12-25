@@ -81,6 +81,36 @@ const requestUrl = (input: Parameters<typeof globalThis.fetch>[0]) => {
   return "href" in input ? input.href : input.url;
 };
 
+interface CaptionTrack {
+  baseUrl: string;
+  languageCode: string;
+  kind?: string;
+}
+
+const ENGLISH_TRACK: CaptionTrack = {
+  baseUrl: "https://captions.example/en",
+  languageCode: "en",
+};
+
+const captioned = (captionTracks: CaptionTrack[]) => ({
+  captions: { playerCaptionsTracklistRenderer: { captionTracks } },
+});
+
+/** YouTube as a fetch port: the player response with `overrides`, and `other` for every other URL. */
+const youtubeFetch =
+  (
+    overrides: Parameters<typeof playerResponse>[0],
+    other: (url: string) => Response
+  ): typeof globalThis.fetch =>
+  async (input) => {
+    await Promise.resolve();
+    const url = requestUrl(input);
+
+    return url.includes("youtubei/v1/player")
+      ? Response.json(playerResponse(overrides))
+      : other(url);
+  };
+
 // SECTION: X posts
 
 test("X post renders author, text, counts, media URLs, quoted post, and same-author thread in order", async () => {
@@ -256,17 +286,7 @@ test("YouTube URL parsing normalizes all accepted forms and rejects unsupported 
 
 test("YouTube metadata renders title, channel, duration, view count, publish date, and description", async () => {
   const { deps, out, err } = makeDeps({
-    fetch: async (input) => {
-      await Promise.resolve();
-      const url = requestUrl(input);
-
-      if (url.includes("youtubei/v1/player")) {
-        // eslint-disable-next-line unicorn/prefer-response-static-json -- intentional test pattern.
-        return new Response(JSON.stringify(playerResponse()), { status: 200 });
-      }
-
-      return new Response("", { status: 404 });
-    },
+    fetch: youtubeFetch({}, () => new Response("", { status: 404 })),
   });
 
   const code = await main(
@@ -289,42 +309,21 @@ test("YouTube metadata renders title, channel, duration, view count, publish dat
   assert.match(markdown, /A short video description\./u);
 });
 
-const runWithTracks = async (
-  captionTracks: { baseUrl: string; languageCode: string; kind?: string }[]
-) => {
+const runWithTracks = async (captionTracks: CaptionTrack[]) => {
   let fetchedCaptionUrl = "";
 
   const { deps, out, tempCalls } = makeDeps({
-    fetch: async (input) => {
-      await Promise.resolve();
-      const url = requestUrl(input);
-
-      if (url.includes("youtubei/v1/player")) {
-        return new Response(
-          // eslint-disable-next-line unicorn/prefer-response-static-json -- intentional test pattern.
-          JSON.stringify(
-            playerResponse({
-              captions: { playerCaptionsTracklistRenderer: { captionTracks } },
-            })
-          ),
-          { status: 200 }
-        );
-      }
-
+    fetch: youtubeFetch(captioned(captionTracks), (url) => {
       fetchedCaptionUrl = url;
 
-      return new Response(
-        // eslint-disable-next-line unicorn/prefer-response-static-json -- intentional test pattern.
-        JSON.stringify({
-          events: [
-            { tStartMs: 0, segs: [{ utf8: "Hello   world." }] },
-            { tStartMs: 5000, segs: [{ utf8: "Second\nline." }] },
-            { tStartMs: 35_000, segs: [{ utf8: "Later paragraph." }] },
-          ],
-        }),
-        { status: 200 }
-      );
-    },
+      return Response.json({
+        events: [
+          { tStartMs: 0, segs: [{ utf8: "Hello   world." }] },
+          { tStartMs: 5000, segs: [{ utf8: "Second\nline." }] },
+          { tStartMs: 35_000, segs: [{ utf8: "Later paragraph." }] },
+        ],
+      });
+    }),
   });
 
   const code = await main(
@@ -403,35 +402,16 @@ test("long transcript over 60,000 bytes writes full Markdown via writeTemp and b
   }));
 
   const { deps, out, tempCalls } = makeDeps({
-    fetch: async (input) => {
-      await Promise.resolve();
-      const url = requestUrl(input);
-
-      if (url.includes("youtubei/v1/player")) {
-        return new Response(
-          // eslint-disable-next-line unicorn/prefer-response-static-json -- intentional test pattern.
-          JSON.stringify(
-            playerResponse({
-              captions: {
-                playerCaptionsTracklistRenderer: {
-                  captionTracks: [
-                    {
-                      baseUrl: "https://captions.example/en",
-                      languageCode: "en",
-                      kind: "asr",
-                    },
-                  ],
-                },
-              },
-            })
-          ),
-          { status: 200 }
-        );
-      }
-
-      // eslint-disable-next-line unicorn/prefer-response-static-json -- intentional test pattern.
-      return new Response(JSON.stringify({ events }), { status: 200 });
-    },
+    fetch: youtubeFetch(
+      captioned([
+        {
+          baseUrl: "https://captions.example/en",
+          languageCode: "en",
+          kind: "asr",
+        },
+      ]),
+      () => Response.json({ events })
+    ),
   });
 
   const code = await main(["https://youtu.be/jP9yjEDlc4k"], deps);
@@ -453,33 +433,7 @@ test("failure: empty caption body with unavailable yt-dlp prints metadata and un
   let ytDlpCalled = false;
 
   const { deps, out } = makeDeps({
-    fetch: async (input) => {
-      await Promise.resolve();
-      const url = requestUrl(input);
-
-      if (url.includes("youtubei/v1/player")) {
-        return new Response(
-          // eslint-disable-next-line unicorn/prefer-response-static-json -- intentional test pattern.
-          JSON.stringify(
-            playerResponse({
-              captions: {
-                playerCaptionsTracklistRenderer: {
-                  captionTracks: [
-                    {
-                      baseUrl: "https://captions.example/en",
-                      languageCode: "en",
-                    },
-                  ],
-                },
-              },
-            })
-          ),
-          { status: 200 }
-        );
-      }
-
-      return new Response("", { status: 200 });
-    },
+    fetch: youtubeFetch(captioned([ENGLISH_TRACK]), () => new Response("")),
     runYtDlp: async () => {
       await Promise.resolve();
       ytDlpCalled = true;
@@ -511,34 +465,16 @@ test("failure fallback: when yt-dlp returns a json3 file, its transcript is rend
   );
 
   const { deps, out } = makeDeps({
-    fetch: async (input) => {
-      await Promise.resolve();
-      const url = requestUrl(input);
-
-      if (url.includes("youtubei/v1/player")) {
-        return new Response(
-          // eslint-disable-next-line unicorn/prefer-response-static-json -- intentional test pattern.
-          JSON.stringify(
-            playerResponse({
-              captions: {
-                playerCaptionsTracklistRenderer: {
-                  captionTracks: [
-                    {
-                      baseUrl: "https://captions.example/ja",
-                      languageCode: "ja",
-                      kind: "asr",
-                    },
-                  ],
-                },
-              },
-            })
-          ),
-          { status: 200 }
-        );
-      }
-
-      return new Response("", { status: 200 });
-    },
+    fetch: youtubeFetch(
+      captioned([
+        {
+          baseUrl: "https://captions.example/ja",
+          languageCode: "ja",
+          kind: "asr",
+        },
+      ]),
+      () => new Response("")
+    ),
     runYtDlp: async () => {
       await Promise.resolve();
 
@@ -571,17 +507,7 @@ test("failure fallback: when yt-dlp returns an .asr.json3 file, its transcript i
   );
 
   const { deps, out } = makeDeps({
-    fetch: async (input) => {
-      await Promise.resolve();
-      const url = requestUrl(input);
-
-      if (url.includes("youtubei/v1/player")) {
-        // eslint-disable-next-line unicorn/prefer-response-static-json -- intentional test pattern.
-        return new Response(JSON.stringify(playerResponse()), { status: 200 });
-      }
-
-      return new Response("", { status: 200 });
-    },
+    fetch: youtubeFetch({}, () => new Response("")),
     runYtDlp: async () => {
       await Promise.resolve();
 
@@ -600,38 +526,14 @@ test("failure: caption body read rejection falls back cleanly and exits 0", asyn
   let ytDlpCalled = false;
 
   const { deps, out } = makeDeps({
-    fetch: async (input) => {
-      await Promise.resolve();
-      const url = requestUrl(input);
-
-      if (url.includes("youtubei/v1/player")) {
-        return new Response(
-          // eslint-disable-next-line unicorn/prefer-response-static-json -- intentional test pattern.
-          JSON.stringify(
-            playerResponse({
-              captions: {
-                playerCaptionsTracklistRenderer: {
-                  captionTracks: [
-                    {
-                      baseUrl: "https://captions.example/en",
-                      languageCode: "en",
-                    },
-                  ],
-                },
-              },
-            })
-          ),
-          { status: 200 }
-        );
-      }
-
-      return Object.assign(new Response("", { status: 200 }), {
+    fetch: youtubeFetch(captioned([ENGLISH_TRACK]), () =>
+      Object.assign(new Response(""), {
         text: async () => {
           await Promise.resolve();
           throw new Error("stream reset");
         },
-      });
-    },
+      })
+    ),
     runYtDlp: async () => {
       await Promise.resolve();
       ytDlpCalled = true;

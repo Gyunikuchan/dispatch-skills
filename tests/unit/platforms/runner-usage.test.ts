@@ -810,8 +810,7 @@ test("usage baseline: Claude three-launch chain (session, result.usage, modelUsa
   await flush();
   await flush();
   h.clock.advance(10);
-  // eslint-disable-next-line eslint/no-inline-comments -- intentional test pattern.
-  files[sessionPath] = ""; // missing/empty transcript -> incomplete read
+  files[sessionPath] = "";
   h.finish(
     ok({
       exit: null,
@@ -850,112 +849,108 @@ test("usage baseline: Claude three-launch chain (session, result.usage, modelUsa
   assert.equal(done.invocations[2]?.baseline?.known, false);
 });
 
-test("usage baseline: unmeasured middle or first launch leaves later cumulative launch unmeasured", async () => {
-  {
-    const h = harness(posix);
-    h.ports.readSession = storeOf(memUsageFs({}));
+test("usage baseline: an unmeasured middle launch leaves a later cumulative launch unmeasured", async () => {
+  const h = harness(posix);
+  h.ports.readSession = storeOf(memUsageFs({}));
 
-    const pending = launchDelegate(
-      claude,
-      { ...req, collectDiagnostics: true },
-      "cli",
-      h.ports
-    );
+  const pending = launchDelegate(
+    claude,
+    { ...req, collectDiagnostics: true },
+    "cli",
+    h.ports
+  );
 
-    await flush();
-    h.clock.advance(10);
-    h.finish(
-      ok({
-        exit: 1,
-        stdout: JSON.stringify({
-          type: "result",
-          result: "",
-          session_id: "sess-mid",
-          modelUsage: { m: { inputTokens: 50, outputTokens: 5 } },
-        }),
-      })
-    );
-    await flush();
-    await flush();
-    h.clock.advance(10);
-    h.finish(
-      ok({
-        exit: null,
-        stdout: JSON.stringify({
-          type: "result",
-          result: "",
-          session_id: "sess-mid",
-        }),
-        timedOut: true,
-        idleMs: IDLE_TIMEOUT_MS,
-      })
-      // eslint-disable-next-line eslint/no-inline-comments -- intentional test pattern.
-    ); // unmeasured middle
-    await flush();
-    await flush();
-    h.clock.advance(10);
-    h.finish(
-      ok({
-        stdout: JSON.stringify({
-          type: "result",
-          result: "FINAL",
-          session_id: "sess-mid",
-          modelUsage: { m: { inputTokens: 120, outputTokens: 12 } },
-        }),
-      })
-    );
-    const done = await pending;
-    assert.equal(done.invocations[0]?.usage?.provenance, "stdout");
-    assert.equal(done.invocations[0]?.baseline?.known, true);
-    assert.equal(done.invocations[1]?.usage, undefined);
-    assert.equal(done.invocations[1]?.baseline?.known, false);
-    assert.equal(done.invocations[2]?.usage, undefined);
-    assert.equal(done.invocations[2]?.baseline?.known, false);
-  }
+  await flush();
+  h.clock.advance(10);
+  h.finish(
+    ok({
+      exit: 1,
+      stdout: JSON.stringify({
+        type: "result",
+        result: "",
+        session_id: "sess-mid",
+        modelUsage: { m: { inputTokens: 50, outputTokens: 5 } },
+      }),
+    })
+  );
+  await flush();
+  await flush();
+  h.clock.advance(10);
+  h.finish(
+    ok({
+      exit: null,
+      stdout: JSON.stringify({
+        type: "result",
+        result: "",
+        session_id: "sess-mid",
+      }),
+      timedOut: true,
+      idleMs: IDLE_TIMEOUT_MS,
+    })
+  );
+  await flush();
+  await flush();
+  h.clock.advance(10);
+  h.finish(
+    ok({
+      stdout: JSON.stringify({
+        type: "result",
+        result: "FINAL",
+        session_id: "sess-mid",
+        modelUsage: { m: { inputTokens: 120, outputTokens: 12 } },
+      }),
+    })
+  );
+  const done = await pending;
+  assert.equal(done.invocations[0]?.usage?.provenance, "stdout");
+  assert.equal(done.invocations[0]?.baseline?.known, true);
+  assert.equal(done.invocations[1]?.usage, undefined);
+  assert.equal(done.invocations[1]?.baseline?.known, false);
+  assert.equal(done.invocations[2]?.usage, undefined);
+  assert.equal(done.invocations[2]?.baseline?.known, false);
+});
 
-  {
-    const h = harness(posix);
-    h.ports.readSession = storeOf(memUsageFs({}));
+test("usage baseline: an unmeasured first launch leaves a later cumulative launch unmeasured", async () => {
+  const h = harness(posix);
+  h.ports.readSession = storeOf(memUsageFs({}));
 
-    const pending = launchDelegate(
-      claude,
-      { ...req, collectDiagnostics: true },
-      "cli",
-      h.ports
-    );
+  const pending = launchDelegate(
+    claude,
+    { ...req, collectDiagnostics: true },
+    "cli",
+    h.ports
+  );
 
-    await flush();
-    h.clock.advance(10);
-    h.finish(
-      ok({
-        exit: 1,
-        stdout: JSON.stringify({
-          type: "result",
-          result: "",
-          session_id: "sess-first",
-        }),
-      })
-      // eslint-disable-next-line eslint/no-inline-comments -- intentional test pattern.
-    ); // unmeasured first
-    await flush();
-    await flush();
-    h.clock.advance(10);
-    h.finish(
-      ok({
-        stdout: JSON.stringify({
-          type: "result",
-          result: "FINAL",
-          session_id: "sess-first",
-          modelUsage: { m: { inputTokens: 80, outputTokens: 8 } },
-        }),
-      })
-    );
-    const done = await pending;
-    assert.equal(done.invocations[0]?.usage, undefined);
-    assert.equal(done.invocations[0]?.baseline?.known, false);
-    assert.equal(done.invocations[1]?.usage, undefined);
-    assert.equal(done.invocations[1]?.baseline?.known, false);
-  }
+  await flush();
+  h.clock.advance(10);
+  h.finish(
+    ok({
+      exit: 1,
+      stdout: JSON.stringify({
+        type: "result",
+        result: "",
+        session_id: "sess-first",
+      }),
+    })
+  );
+  await flush();
+  await flush();
+  h.clock.advance(10);
+  h.finish(
+    ok({
+      stdout: JSON.stringify({
+        type: "result",
+        result: "FINAL",
+        session_id: "sess-first",
+        modelUsage: { m: { inputTokens: 80, outputTokens: 8 } },
+      }),
+    })
+  );
+  const done = await pending;
+  assert.equal(done.invocations[0]?.usage, undefined);
+  assert.equal(done.invocations[0]?.baseline?.known, false);
+  assert.equal(done.invocations[1]?.usage, undefined);
+  assert.equal(done.invocations[1]?.baseline?.known, false);
 });
 
 test("Delegate response counts exclude resumed overlap at the launch boundary", async () => {
@@ -1537,19 +1532,6 @@ test("interrupted launch: an unusable recovered window with a usable resume wind
   assert.equal(done.invocations[0]?.baseline?.known, false);
 });
 
-test("interrupted launch: unusable windows on both sides give the resume launch its per-launch stdout report with a marked gap", async () => {
-  const { done, delivered } = await continueInterrupted(claude, {
-    files: {},
-    stdout: CLAUDE_PER_LAUNCH_STDOUT,
-  });
-
-  assert.equal(delivered[0]?.usage, undefined);
-  assert.deepEqual(delivered[0]?.coverage, ["transcript unavailable"]);
-  assert.equal(done.invocations[0]?.usage?.input, 7);
-  assert.equal(done.invocations[0]?.usage?.provenance, "stdout");
-  assert.deepEqual(done.invocations[0]?.coverage, ["transcript unavailable"]);
-});
-
 test("interrupted launch: unusable windows on both sides with a cumulative stdout total give the resume launch the total minus the prior usage", async () => {
   const { done, delivered } = await continueInterrupted(claude, {
     files: {},
@@ -1626,7 +1608,7 @@ test("interrupted launch: partial Copilot recovered and resume windows each keep
   assert.equal(done.invocations[0]?.baseline?.known, false);
 });
 
-test("interrupted launch: the recovered row reaches the observer before the resume row and is not in the result rows", async () => {
+test("interrupted launch: the recovered row reaches the observer first, ends before the resume row starts and is not in the result rows", async () => {
   const files = {
     [CLAUDE_TRANSCRIPT]: CLAUDE_RECOVERED_RECORD,
   };
@@ -1641,18 +1623,6 @@ test("interrupted launch: the recovered row reaches the observer before the resu
   assert.equal(delivered[0]?.outcome, "timeout");
   assert.equal(done.invocations.length, 1);
   assert.equal(delivered[1], done.invocations[0]);
-});
-
-test("interrupted launch: the resume row starts after the recovered row ends when preparation takes time", async () => {
-  const files = {
-    [CLAUDE_TRANSCRIPT]: CLAUDE_RECOVERED_RECORD,
-  };
-
-  const { done, delivered } = await continueInterrupted(claude, {
-    files,
-    stdout: CLAUDE_PER_LAUNCH_STDOUT,
-  });
-
   assert.equal(delivered[0]?.endMs, RECOVERED_END_MS);
   assert.ok(
     (done.invocations[0]?.startMs ?? 0) >

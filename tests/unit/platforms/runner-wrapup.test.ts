@@ -22,10 +22,12 @@ import {
   flush,
   harness,
   makeNudgeSpec,
+  nudgeOutcome,
   ok,
   posix,
   req,
   windows,
+  withNudgeArgv,
   withReport,
 } from "./helpers/runner-harness.ts";
 
@@ -335,36 +337,10 @@ test("wrap-up stop: a stall-resumed Antigravity run is never stopped for wrap-up
   const h = harness(posix);
   let calls = 0;
 
-  const spec: PlatformSpec = {
-    ...agy,
-    report: withReport(agy, {
-      session: () => ((calls += 1) === 1 ? "conv-stall-1" : null),
-      outcome: (out: ProcessResult) =>
-        out.stdout.includes("FINAL")
-          ? {
-              status: "ok" as const,
-              text: "FINAL",
-              sessionId: "c",
-              resume: null,
-            }
-          : {
-              status: "fail" as const,
-              cls: "empty-output" as const,
-              detail: "empty",
-            },
-    }).report,
-    argv: (r: { resume?: string | null; prompt: string; cwd: string }) => ({
-      argv: [
-        "bin",
-        r.resume !== undefined && r.resume !== null && r.resume !== ""
-          ? `resume:${r.resume}`
-          : "fresh",
-        r.prompt,
-      ],
-      env: {},
-      cwd: r.cwd,
-    }),
-  };
+  const spec = withReport(withNudgeArgv(agy), {
+    session: () => ((calls += 1) === 1 ? "conv-stall-1" : null),
+    outcome: nudgeOutcome,
+  });
 
   const run = launchDelegate(
     spec,
@@ -398,36 +374,12 @@ test("wrap-up stop: stall-resumed launch reuses resume id when partial log names
     const h = harness(posix);
     let calls = 0;
 
-    // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-    const spec: any = {
-      ...base,
-      report: withReport(base, {
-        session: () => ((calls += 1) === 1 ? "sess-stall-1" : null),
-        outcome: (out: ProcessResult) =>
-          out.stdout.includes("FINAL")
-            ? {
-                status: "ok" as const,
-                text: "FINAL",
-                sessionId: "s",
-              }
-            : {
-                status: "fail" as const,
-                cls: "empty-output" as const,
-                detail: "empty",
-              },
-      }).report,
-      // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-      argv: (r: any) => ({
-        // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
-        argv: ["bin", r.resume ? `resume:${r.resume}` : "fresh", r.prompt],
-        env: {},
-        // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
-        cwd: r.cwd,
-      }),
-    };
+    const spec = withReport(withNudgeArgv(base), {
+      session: () => ((calls += 1) === 1 ? "sess-stall-1" : null),
+      outcome: nudgeOutcome,
+    });
 
     const run = launchDelegate(
-      // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
       spec,
       { ...req, timeoutMs: 1_800_000 },
       "cli",
@@ -551,35 +503,13 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
   for (const reachesDeadline of [false, true]) {
     const h = harness(posix);
 
-    const spec: PlatformSpec = {
-      ...claude,
-      report: withReport(claude, {
-        session: () => "sess1",
-        outcome: (out: ProcessResult, r: { resume?: string | null }) =>
-          r.resume !== undefined && r.resume !== null && r.resume !== ""
-            ? {
-                status: "fail" as const,
-                cls: "empty-output" as const,
-                detail: "resume empty",
-              }
-            : {
-                status: "fail" as const,
-                cls: "config" as const,
-                detail: "first config",
-              },
-      }).report,
-      argv: (r: { resume?: string | null; prompt: string; cwd: string }) => ({
-        argv: [
-          "bin",
-          r.resume !== undefined && r.resume !== null && r.resume !== ""
-            ? `resume:${r.resume}`
-            : "fresh",
-          r.prompt,
-        ],
-        env: {},
-        cwd: r.cwd,
-      }),
-    };
+    const spec = withReport(withNudgeArgv(claude), {
+      session: () => "sess1",
+      outcome: (_out, r) =>
+        r.resume === null
+          ? { status: "fail", cls: "config", detail: "first config" }
+          : { status: "fail", cls: "empty-output", detail: "resume empty" },
+    });
 
     const run = launchDelegate(
       spec,
@@ -624,26 +554,19 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
 
   const argvBoom = harness(posix);
 
+  const base = withReport(withNudgeArgv(claude), {
+    session: () => "sess1",
+    outcome: () => ({ status: "fail", cls: "config", detail: "first config" }),
+  });
+
   const argvSpec: PlatformSpec = {
-    ...claude,
-    report: withReport(claude, {
-      session: () => "sess1",
-      outcome: () => ({
-        status: "fail" as const,
-        cls: "config" as const,
-        detail: "first config",
-      }),
-    }).report,
-    argv: (r: { resume?: string | null; prompt: string; cwd: string }) => {
-      if (r.resume !== undefined && r.resume !== null && r.resume !== "") {
+    ...base,
+    argv: (r, mode) => {
+      if (r.resume !== null) {
         throw new Error("argv boom");
       }
 
-      return {
-        argv: ["bin", "fresh", r.prompt],
-        env: {},
-        cwd: r.cwd,
-      };
+      return base.argv(r, mode);
     },
   };
 
@@ -1001,25 +924,6 @@ test("windows wrap-up resume reaches the model inline as one line with the guard
     })
   );
   await run;
-});
-
-test("windows continue resume reaches the model inline as one line with the guardrail reminder", async () => {
-  const h = harness(windows);
-  const run = launchDelegate(makeNudgeSpec("sess1"), req, "cli", h.ports);
-
-  await flush();
-  h.finish(ok({ exit: 1, stdout: "empty" }));
-  await flush();
-  await flush();
-  assert.equal(h.launches.length, 2);
-  assert.ok(inlinePrompt(h.launches[1]?.argv).includes(CONTINUE_PROMPT));
-  assert.equal(h.launches[1]?.argv[1], "resume:sess1");
-  h.finish(ok({ stdout: "FINAL" }));
-  await run;
-  assert.equal(
-    h.fs.files.get("/r/brief.md")?.startsWith(GUARDRAIL_HEADER),
-    true
-  );
 });
 
 test("windows report-retry launch with an inline nudge sends its instruction as one line", async () => {

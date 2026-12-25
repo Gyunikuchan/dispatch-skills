@@ -24,6 +24,7 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
+import { skillCopyEnv } from "./helpers/repo-cli.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const isRow = withFields({ seq: numeric, key: text });
@@ -103,14 +104,7 @@ describe("session store across processes", () => {
       })
     );
 
-    const {
-      OPENCODE_CONFIG: _dropConfig,
-      OPENCODE_CONFIG_DIR: _dropConfigDir,
-      NODE_OPTIONS: _dropNodeOptions,
-      NODE_TEST_CONTEXT: _dropTestContext,
-      ...env
-    } = process.env;
-
+    const env = skillCopyEnv();
     const entry = path.join(skill, "scripts/dispatch.ts");
     const diagnosticsCalls = { count: 0 };
 
