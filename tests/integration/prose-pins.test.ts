@@ -3,8 +3,6 @@
 // Goldens own rendered-clause coverage and the duplicate check below owns one-home rules, so neither is a pin reason.
 
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import { test } from "node:test";
 
 import { SyntaxKind } from "typescript/ast";
@@ -14,7 +12,7 @@ import {
   openingFence,
 } from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { defined } from "../helpers/guards.ts";
-import { lineAt, OVERLAY_ROOT, tokensOf } from "./scan.ts";
+import { lineAt, scanTree, tokensOf } from "./scan.ts";
 
 /** Words in a doc sentence that make it a pin; shorter sentences are too generic to attribute to a doc. */
 const SENTENCE_FLOOR = 3;
@@ -373,28 +371,8 @@ const duplicateGrowth = (
 
 // SECTION: Tests
 
-const walk = (dir: string, extension: string) => {
-  const files: string[] = [];
-
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-
-    if (entry.isDirectory()) {
-      files.push(...walk(full, extension));
-    } else if (entry.name.endsWith(extension)) {
-      files.push(full);
-    }
-  }
-
-  return files;
-};
-
-// A file that cannot be read throws, which fails the test.
-const readTree = (relativeDir: string, extension: string) =>
-  walk(path.join(OVERLAY_ROOT, relativeDir), extension).map((file) => ({
-    path: path.relative(OVERLAY_ROOT, file).replaceAll("\\", "/"),
-    text: fs.readFileSync(file, "utf-8"),
-  }));
+const readTree = (dir: string, extension: string) =>
+  scanTree(dir).filter(({ path }) => path.endsWith(extension));
 
 test("no test literal repeats a sentence of a shipped doc without a reason note", () => {
   const docs = readTree("skills/dispatch", ".md");

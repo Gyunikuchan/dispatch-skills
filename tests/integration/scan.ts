@@ -82,48 +82,23 @@ export const scanOverlay = (root = OVERLAY_ROOT, withText = true) => {
   return out.toSorted((a, b) => a.path.localeCompare(b.path));
 };
 
-interface ImportRef {
-  specifier: string;
-  typeOnly: boolean;
-}
+/** The files under a repository directory, as repository paths. */
+export const scanTree = (dir: string) =>
+  scanOverlay(path.join(OVERLAY_ROOT, dir)).map((file) => ({
+    ...file,
+    path: path.posix.join(dir, file.path),
+  }));
 
 const STATIC_IMPORT =
-  /(?:^|[\n;])\s*(?<g1>import|export)\s+(?<g2>type\s+)?(?<g3>(?:\{[^}]*\}|\*\s+as\s+\w+|\*|\w+(?:\s*,\s*(?:\{[^}]*\}|\*\s+as\s+\w+))?)\s+from\s+)?['"](?<g4>[^'"]+)['"]/gu;
+  /(?:^|[\n;])\s*(?:import|export)\s+(?:type\s+)?(?:(?:\{[^}]*\}|\*\s+as\s+\w+|\*|\w+(?:\s*,\s*(?:\{[^}]*\}|\*\s+as\s+\w+))?)\s+from\s+)?['"](?<specifier>[^'"]+)['"]/gu;
 
-const DYNAMIC_IMPORT = /\bimport\(\s*['"](?<g1>[^'"]+)['"]\s*\)/gu;
+const DYNAMIC_IMPORT = /\bimport\(\s*['"](?<specifier>[^'"]+)['"]\s*\)/gu;
 
-/** Static, re-export, side-effect, and literal dynamic imports; `typeOnly` when erased at runtime. */
-export const extractImports = (text: string) => {
-  const refs: ImportRef[] = [];
-
-  for (const match of text.matchAll(STATIC_IMPORT)) {
-    const clause = match[3] ?? "";
-    const specifier = match[4] ?? "";
-
-    if (match[1] === "export" && !clause) {
-      continue;
-    }
-
-    const braces = /^\{(?<g1>[^}]*)\}\s+from\s+$/u.exec(`${clause.trim()} `);
-
-    const names =
-      braces?.[1]
-        ?.split(",")
-        .map((name) => name.trim())
-        .filter(Boolean) ?? [];
-
-    const allTypes =
-      names.length > 0 && names.every((name) => name.startsWith("type "));
-
-    refs.push({ specifier, typeOnly: Boolean(match[2]) || allTypes });
-  }
-
-  for (const match of text.matchAll(DYNAMIC_IMPORT)) {
-    refs.push({ specifier: match[1] ?? "", typeOnly: false });
-  }
-
-  return refs;
-};
+/** The specifiers of static, type-only, re-export, side-effect and literal dynamic imports. */
+export const extractImports = (text: string) =>
+  [STATIC_IMPORT, DYNAMIC_IMPORT].flatMap((pattern) =>
+    [...text.matchAll(pattern)].map(({ groups }) => groups?.["specifier"] ?? "")
+  );
 
 /** Resolves a relative specifier against an overlay-relative importer; null for bare/builtin specifiers. */
 export const resolveRelative = (importer: string, specifier: string) => {

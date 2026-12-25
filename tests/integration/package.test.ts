@@ -5,8 +5,6 @@ import { test } from "node:test";
 
 import { OVERLAY_ROOT } from "./scan.ts";
 
-// The cutover adds no dependency; native stripping defines the approved engine range.
-// Escalation approved: commitlint tooling for conventional commits.
 // Approved Oxc rollout adds formatting, type-aware linting and Ultracite presets.
 // Escalation approved: local CodeGraph CLI so MCP and index sync need no global install.
 // User-requested Vite+ migration: vite-plus bundles Oxlint, Oxfmt, tsrs type-checking and Git hooks.
