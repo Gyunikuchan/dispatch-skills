@@ -9,8 +9,6 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
-import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { admission } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import {
   defined,
   jsonObject,
@@ -30,7 +28,12 @@ import {
   report,
 } from "../../helpers/review-fixture.ts";
 import { callTool, expectCall } from "../../helpers/session-call.ts";
-import { roundCheck, script, roomy } from "./helpers/review-rounds.ts";
+import {
+  roundCheck,
+  script,
+  roomy,
+  roundBudget,
+} from "./helpers/review-rounds.ts";
 import type { RoundFixture } from "./helpers/review-rounds.ts";
 import { patchManifest } from "./helpers/session.ts";
 
@@ -433,8 +436,7 @@ test("coverage: past the cap a dead slot admits no free or granted coverage roun
   assert.equal(second.result.exit, 0, JSON.stringify(second.result.output));
   assert.deepEqual(second.platforms, ["agy"]);
 
-  const budget = () =>
-    admission(d.f.session, foldLedger(d.f.session), "code-integration").budget;
+  const budget = () => roundBudget(d.f, "code-integration");
 
   assert.equal(budget().state, "optional");
 

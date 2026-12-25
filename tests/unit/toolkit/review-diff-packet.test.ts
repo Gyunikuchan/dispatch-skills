@@ -10,6 +10,7 @@ import {
   DIFF_PACKET_BYTES,
   diffPacket,
 } from "../../../skills/dispatch/scripts/toolkit/review-packet.ts";
+import { onRelease } from "../../helpers/release.ts";
 
 // Nothing here exists on disk, so sensitivity is judged on the names alone.
 const ROOT = path.resolve("packet-fixture-repo");
@@ -274,6 +275,11 @@ test("diff packet of a document renders the governed-text diff under the artifac
 
 test("diff packet shows a session artifact whose name holds a token word when the session folder is a link", async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "packet-link-"));
+
+  onRelease(() => {
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
   const real = path.join(home, "real");
   const session = path.join(home, "linked");
   fs.mkdirSync(real);

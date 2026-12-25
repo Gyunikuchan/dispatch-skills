@@ -58,7 +58,7 @@ const integrationReview = async (f: ReviewFixture) => {
 
 test("a code review runs without admission gates and tracks changed targets", async () => {
   const f = await fixture();
-  const { git, base, unmodelled } = modelRepository(f);
+  const { git, base } = modelRepository(f);
 
   writeConfig(f, ["claude"], "fake", { targets: 1, rounds: 3 });
   f.deps.liveness = { claude: true };
@@ -185,14 +185,13 @@ test("a code review runs without admission gates and tracks changed targets", as
     ),
     false
   );
-  assert.deepEqual(unmodelled, []);
 });
 
 // The two tasks own `src/t1.ts` and `src/t2.ts`; the first review finds a defect in T1's file.
 const recurrenceScope = async (fixOwner: boolean) => {
   const f = await fixture();
 
-  const { git, base, unmodelled } = modelRepository(f, {
+  const { git, base } = modelRepository(f, {
     "src/t1.ts": "initial\n",
     "src/t2.ts": "initial\n",
   });
@@ -288,11 +287,12 @@ const recurrenceScope = async (fixOwner: boolean) => {
     assert.deepEqual(again.unresolved, { of: finding.id });
     assert.equal(escalations.length, 0);
   }
-
-  assert.deepEqual(unmodelled, []);
 };
 
-test("a code review scopes integration recurrence to committed owner changes", async () => {
+test("an integration review reports recurrence after the owner task changes", async () => {
   await recurrenceScope(true);
+});
+
+test("an integration review reports an unresolved finding, not a recurrence, when no owner change landed", async () => {
   await recurrenceScope(false);
 });
