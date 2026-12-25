@@ -7,6 +7,7 @@ import {
   gate,
   levelGate,
 } from "../../../skills/dispatch/scripts/toolkit/gates.ts";
+import type { LedgerRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { verificationCarrySource } from "../../../skills/dispatch/scripts/toolkit/verification-record.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
@@ -63,17 +64,9 @@ const record = (
   kind: string,
   data: JsonObject,
   by = "orchestrator"
-) => ({
-  seq,
-  kind,
-  data,
-  by,
-  key: String(seq),
-  at: "now",
-});
+) => ledgerRow({ seq, kind, data, by, key: String(seq), at: "now" });
 
-// eslint-disable-next-line typescript/no-explicit-any -- test JsonObject and LedgerRecord JsonObject are distinct types; the fold only forwards records
-const recordsFold = (records: any[]) => ({
+const recordsFold = (records: LedgerRecord[]) => ({
   records,
   lastSeq: records.length,
 });
@@ -182,7 +175,7 @@ test("approval gate follows edit chains and refuses broken authority", () => {
   assert.equal(
     gate(
       recordsFold([
-        { ...bind, data: { ...bind.data, design: "d" } },
+        record(1, "bind", { spec: "s", plan: "p", design: "d" }),
         confirm,
         approval,
       ]),

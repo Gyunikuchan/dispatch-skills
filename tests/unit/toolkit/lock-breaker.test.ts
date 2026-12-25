@@ -4,7 +4,11 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { withLockFile } from "../../../skills/dispatch/scripts/toolkit/lock.ts";
+import { numeric, readJson, withFields } from "../../helpers/guards.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+
+const pidIn = (lock: string) =>
+  readJson(lock, withFields({ pid: numeric })).pid;
 
 test("file lock skips dead breaker slots without displacing a live breaker", async () => {
   const f = sessionFixture({ memory: true });
@@ -30,8 +34,7 @@ test("file lock skips dead breaker slots without displacing a live breaker", asy
   );
   assert.equal(fs.readFileSync(`${lock}.break`, "utf-8"), dead);
   assert.equal(fs.readFileSync(`${lock}.break.1`, "utf-8"), live);
-  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-  assert.equal(JSON.parse(fs.readFileSync(lock, "utf-8")).pid, 998);
+  assert.equal(pidIn(lock), 998);
   assert.equal(fs.existsSync(`${lock}.break.2`), false);
   fs.unlinkSync(`${lock}.break.1`);
   assert.equal(await withLockFile(lock, f.deps, 0, async () => "ran"), "ran");
@@ -72,8 +75,7 @@ test("file lock stale contenders preserve the replacement owner", async () => {
       return pid === 42;
     },
     sleep: async () => {
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.equal(JSON.parse(fs.readFileSync(file, "utf-8")).pid, 42);
+      assert.equal(pidIn(file), 42);
       await first;
     },
   };

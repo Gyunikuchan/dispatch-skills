@@ -31,6 +31,7 @@ import {
   text,
   withFields,
   narrow,
+  numeric,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { recordBound, launchedWriter } from "../../helpers/ledger-setup.ts";
@@ -41,8 +42,6 @@ import { copySkill } from "../../helpers/skill-copy.ts";
 import { seedRows } from "./helpers/ledger-row.ts";
 
 test("summary byte cap preserves large delegate answers review findings and native slots", async () => {
-  const missingReasons: string[] = [];
-
   for (const scenario of ["delegate", "findings", "native"] as const) {
     const f = sessionFixture({ memory: true });
 
@@ -139,9 +138,7 @@ test("summary byte cap preserves large delegate answers review findings and nati
     assert.ok(Buffer.byteLength(output.summary, "utf-8") <= SUMMARY_MAX_BYTES);
     assert.equal(output.ok, !native);
 
-    if (!Object.hasOwn(output, "reason")) {
-      missingReasons.push(scenario);
-    }
+    assert.ok(Object.hasOwn(output, "reason"), scenario);
 
     assert.ok((output.path ?? "") !== "");
 
@@ -194,8 +191,6 @@ test("summary byte cap preserves large delegate answers review findings and nati
       assert.ok(result.pending.every((slot) => fs.existsSync(slot.promptPath)));
     }
   }
-
-  assert.deepEqual(missingReasons, []);
 });
 
 test("summary byte cap includes marker and preserves multibyte code points", () => {
@@ -299,7 +294,7 @@ test("summary byte cap keeps the full gated multibyte brief for two hundred crit
   });
   await add("writer", launchedWriter("T1"));
 
-  const { output } = await expectCall(
+  const { value, output } = await expectCall(
     f,
     0,
     ["brief", "render", "T1", "--host", "codex"],
@@ -314,15 +309,14 @@ test("summary byte cap keeps the full gated multibyte brief for two hundred crit
   );
 
   assert.ok(Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES);
-  // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-  const result = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
-  // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+  const result = narrow(value, withFields({ briefPath: text, bytes: numeric }));
   const brief = fs.readFileSync(result.briefPath, "utf-8");
-  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
   assert.equal(result.bytes, Buffer.byteLength(brief));
   assert.match(brief, /\[SC200\] 日本語 works/u);
   assert.ok(!brief.includes("UNGATED"));
 });
+
+const rows = listOf(anything);
 
 test("summary byte cap applies to every tool with full result files including refusals", async () => {
   const f = sessionFixture({ memory: true });
@@ -391,7 +385,7 @@ test("summary byte cap applies to every tool with full result files including re
     [["ledger", "query", "--kind", "unknown"], 1],
     [["lint", "run", "missing.plan.md"], 1],
   ] as const) {
-    const { output } = await expectCall(
+    const { value, output } = await expectCall(
       f,
       exit,
       args,
@@ -407,27 +401,31 @@ test("summary byte cap applies to every tool with full result files including re
           : SUMMARY_MAX_BYTES)
     );
     assert.ok(fs.existsSync(defined(output.path)));
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const result = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
 
     if (args[0] === "lint" && exit === 4) {
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.ok(result.warnings.length >= 200);
+      assert.ok(
+        narrow(value, withFields({ warnings: rows })).warnings.length >= 200
+      );
     }
 
     if (args[0] === "doctor") {
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.ok(result.config.problems.length >= 200);
+      const { config } = narrow(
+        value,
+        withFields({ config: withFields({ problems: rows }) })
+      );
+
+      assert.ok(config.problems.length >= 200);
     }
 
     if (args[0] === "status") {
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.equal(result.escalations.length, 100);
+      assert.equal(
+        narrow(value, withFields({ escalations: rows })).escalations.length,
+        100
+      );
     }
 
     if (args[0] === "ledger" && args[1] === "query" && exit === 0) {
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.equal(result.length, 601);
+      assert.equal(narrow(value, rows).length, 601);
     }
   }
 });

@@ -16,7 +16,6 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/fix-commit.ts";
 import type {
   Handler,
-  CliDeps,
   HandlerContext,
 } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -32,8 +31,10 @@ import {
   defined,
   flag,
   jsonObject,
+  listOf,
   narrow,
   optional,
+  parseJson,
   readJson,
   text,
   withFields,
@@ -1195,7 +1196,8 @@ test("doctor run --probe reports probe-failed without the subprocess text", asyn
       discovery: {
         resolve: () => "codex",
       },
-      spawn: (binary: string) => {
+      spawn: async (binary: string) => {
+        await Promise.resolve();
         calls.push(binary);
 
         return { exit: 1, stdout: "untrusted subprocess text", stderr: "" };
@@ -1207,9 +1209,7 @@ test("doctor run --probe reports probe-failed without the subprocess text", asyn
     f,
     0,
     ["doctor", "run", "--host", "codex", "--level", "low", "--probe"],
-    // SAFETY: deps spreads the live CliDeps fixture, so the unknown step preserves the CliDeps shape.
-    //oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- CliDeps is reachable only through unknown; the direct assertion lacks overlap; test restores the static fixture type the double was built with; the runtime shape is asserted below
-    deps as unknown as CliDeps
+    deps
   );
 
   assert.deepEqual(
@@ -1217,11 +1217,18 @@ test("doctor run --probe reports probe-failed without the subprocess text", asyn
     [false, "probe-failed", ["codex"]]
   );
   const reportText = fs.readFileSync(defined(output.path), "utf-8");
-  // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-  const report = JSON.parse(reportText);
+
+  const report = parseJson(
+    reportText,
+    withFields({
+      level: text,
+      reason: text,
+      probes: listOf(withFields({ failureCategory: text })),
+    })
+  );
+
   assert.deepEqual(
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    [report.level, report.reason, report.probes[0].failureCategory],
+    [report.level, report.reason, report.probes[0]?.failureCategory],
     ["low", "probe-failed", "probe-error"]
   );
   assert.equal(reportText.includes("untrusted subprocess text"), false);
