@@ -778,7 +778,7 @@ test("doctor run --probe preserves static doctor output and wires sandboxRequire
       },
       exists: () => true,
       cwd: "/work",
-      now: Date.now,
+      now: () => 0,
       // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
       spawn: async (name) => {
         calls.push(name);
@@ -1196,7 +1196,7 @@ test("a failing probe keeps an earlier doctor reason", async () => {
       spawn: () => assert.fail("a missing binary must not spawn"),
       exists: () => true,
       cwd: f.root,
-      now: Date.now,
+      now: () => 0,
     };
 
     const probed = async () => {

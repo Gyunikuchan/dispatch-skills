@@ -47,7 +47,7 @@ const deps = (
   cwd: "/work",
   exists: () => true,
   discovery: { resolve: (platform) => platform },
-  now: Date.now,
+  now: () => 0,
 });
 
 const rows = async (
