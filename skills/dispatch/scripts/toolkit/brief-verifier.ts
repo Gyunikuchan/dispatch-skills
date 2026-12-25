@@ -427,6 +427,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       ["credited", credit.credited.length > 0],
       ["no-credited", credit.credited.length === 0],
       ["carried", carried.rows.length > 0],
+      ["limits", carried.limits.length > 0],
       ["retired", carried.retired.length > 0],
       ["recheckIncluded", included.length > 0],
       ["recheckTests", recheck.files.length > 0],
@@ -447,6 +448,9 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       carried: carried.rows
         .map(({ id, req, claim, grade }) => `- ${id} ${req} ${grade}: ${claim}`)
         .join("\n"),
+      limits: [
+        ...new Set(carried.limits.map((limit) => `- ${limit.text}`)),
+      ].join("\n"),
       retired: carried.retired.map((id) => `\`${id}\``).join(", "),
       concurrency: String(writeConcurrency(ctx.config)),
       evidenceDir: toPosixPath(evidenceDir),

@@ -25,16 +25,21 @@ Each run writes one HTML file, `<plan>.walkthrough.html`, in the session folder,
 | Question | Where on the page |
 | --- | --- |
 | What can I now do, and is it delivered? | Title and outcome, then commit, branch and size |
-| Is something waiting for my decision? | Status: `No open blockers`, or `Needs your decision` with each item; the risk level and its reason; how much is tested, only read or not proved |
+| Is something waiting for my decision? | Status: `No open blockers`, or `Needs your decision` with the number of items; the risk level and its reason; the count of things to know, which links to `What could still go wrong` |
 | Why was it made? | `Why this change` |
-| What changed? | `What changed`: before and after, the lines of code that matter, and their proof |
-| What are the risks? | Risks, unproved claims, problems put off, waived checks, limits, unreviewed fixes, and how to undo |
+| What changed? | `What changed`: before and after, then each idea with its evidence beside it and the code lines that matter, folded. The first three ideas show; the rest fold |
+| How was it checked? | `How it was checked`: the count of each proof label, whether anything was tried live, how the reviews ended, and that AI agents did the work |
+| What could still go wrong? | `What could still go wrong`: the story's risks, then each unsettled item once, then how to undo |
 | How do I try it? | `Check it yourself` |
-| Where is everything else? | `Full detail`, folded or listed: each changed file and its diff, all claims and checks, screenshots, review findings, departures from the plan |
+| Where is everything else? | `Full detail`, folded: every changed file with its diff, all claims and checks, review findings, departures from the plan |
 
-- **Proof labels:** `Tested` (run or covered by a check), `Confirmed by the user`, `Read only` (inspected, not run), `Waived by the user`, `Not proved` and `Failed`. A line with several proofs shows the weakest. Neither a label nor the status says that the change is safe to merge.
+- **Proof labels:** each claim shows one of `Tried live` (run against the real behaviour), `Automated test` (a check that ran), `Read, not run` (read in the source), `Confirmed by the user`, `Waived by the user`, `Not proved` and `Failed`. A line with several proofs shows the weakest. Neither a label nor the status says that the change is safe to merge.
+- **Evidence beside each idea:** the page prints the recorded action and result of each claim that the story cites, with its screenshot when it has one. The story may replace the recorded words with its own `text`, only where a record is unclear. A change that alters something people see should carry a screenshot; otherwise its verification record gives a limit that says why not.
+- **Only what is still true:** an item that a fix, a review or a later check settled drops out of the risks. Every failed or unproved claim, waived check, missing review and open question still shows, once.
+- **Limits:** each verification pass that states its limits replaces the earlier list, so a limit that no longer holds drops off. A re-check without a verifier only adds to the list.
+- **Code and files:** key code lines fold behind their caption, and long lines wrap. When the plan has several tasks, changed files are grouped by the task that delivers them, with line counts.
 - **Cold read:** before delivery of a medium- or high-risk plan, a `utility` agent with no project context reads the page once. It sees the visible text and the labels of the expandable parts. Your host agent rules on its answers and corrects the story where it agrees. A failed launch is reported and does not block delivery. A low-risk change has no cold read.
-- **Left out:** chat quotes, artifact hashes, raw records and local paths stay in the session folder. Commit IDs and the text inside diffs stay as they are. A diff or screenshot too large for the page is named, and a diff gets the Git command that prints it.
+- **Left out:** chat quotes, artifact hashes, raw records, local paths, internal IDs and the names of session files stay in the session folder; a mark such as `[id]` or `[hash]` shows where one stood. Delivered commit IDs, commands and the text inside diffs stay as they are. A diff that is too large for the page gets the Git command that prints it, and a screenshot that is too large gives the reason.
 - **Passing it on:** GitHub and Gmail show an HTML file as raw code, so the recipient downloads it and opens it in a browser. It runs no script and needs no network. It holds source code from the change, so send it only to people who may see that code.
 
 ## How to use it

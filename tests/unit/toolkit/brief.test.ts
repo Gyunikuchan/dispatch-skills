@@ -2390,7 +2390,7 @@ test("brief record: the cycle value renders the cycle directory, the claims path
   assert.ok(brief.includes('"id":"A3.1"'));
   assert.ok(brief.includes("`A3.<k>`"));
   assert.ok(brief.includes("`3:V<k>`"));
-  assert.ok(brief.includes('"evidence":["verification/3/a.json"]'));
+  assert.ok(brief.includes('"evidence":["verification/3/a.png"]'));
   assert.match(brief, /`tested`: .*Requires `evidence`/u);
 });
 

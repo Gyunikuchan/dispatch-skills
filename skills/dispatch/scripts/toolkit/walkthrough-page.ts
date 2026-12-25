@@ -10,7 +10,14 @@ import { el, styleElement } from "./domain/html.ts";
 import type { HtmlElement, HtmlNode } from "./domain/html.ts";
 import { HTTPS_LINK } from "./domain/relative-path.ts";
 import { plural, stripControls } from "./domain/sanitize.ts";
-import { excerptRows, MAIN_IDEAS } from "./domain/story.ts";
+import {
+  criterionName,
+  excerptRows,
+  internalIdPattern,
+  MAIN_IDEAS,
+  PATH_SOURCE,
+  recordedWords,
+} from "./domain/story.ts";
 import type { Story, StoryProblem } from "./domain/story.ts";
 import type { CriterionStatus } from "./evidence.ts";
 import type { LateFixScope } from "./late-fix-paths.ts";
@@ -59,7 +66,17 @@ export interface WalkthroughView {
   /** The bytes behind each session evidence entry that `isScreenshot` accepts; null when unreadable. */
   screenshots: ReadonlyMap<string, Uint8Array | null>;
   openEscalations: readonly { summary: string }[];
+  /** The task, claim, issue and concern IDs of the run, which the page never shows. */
+  ids: readonly string[];
+  /** With several plan tasks, each task's title and files, then the files of no task; else empty. */
+  taskGroups: readonly { title: string; files: readonly string[] }[];
+  /** The completed rounds of the integration code review. */
+  reviewRounds: number;
   findings: readonly {
+    /** A finding of the integration code review. */
+    integration: boolean;
+    /** An open escalation already names this finding. */
+    escalated?: boolean;
     summary: string;
     severity: string;
     ruling: string | null;
@@ -189,25 +206,77 @@ const textCleaner = ({
       .replaceAll(HASH, "[hash]");
 };
 
-/** Cleans the finished tree, so no part can forget it; diff text, the style and image data stay as they are. */
+// A short hash holds a letter and a digit, so words and numbers stay.
+const COMMIT_OR_TREE = new RegExp(
+  String.raw`(?<path>${PATH_SOURCE})|(?<![\w-])(?:(?=[\da-f]*[a-f])(?=[\da-f]*\d)[\da-f]{7,}|[\da-f]{40,})(?![\w-])`,
+  "gu"
+);
+
+/** Matches the names of the session files that the proof cites, unless a delivered file has the same name. */
+const sessionNames = ({ proof, files }: WalkthroughView) => {
+  const delivered = new Set(files.map((file) => baseName(file.path)));
+
+  const names = [
+    proof?.report,
+    ...(proof?.reports ?? []),
+    ...(proof?.artifacts ?? []),
+    ...(proof?.rows.flatMap((row) => row.evidence) ?? []),
+  ].flatMap((entry) =>
+    entry === undefined || HTTPS_LINK.test(entry)
+      ? []
+      : [entry, baseName(entry)].flatMap((name) =>
+          name.includes(".") && !delivered.has(name) ? [escapeRegExp(name)] : []
+        )
+  );
+
+  return names.length > 0
+    ? new RegExp(
+        String.raw`(?<![\w./\\-])(?:${names.join("|")})(?![\w-])`,
+        "gu"
+      )
+    : undefined;
+};
+
+/** Cleans recorded text of what only the records use: session files, hashes other than the delivered commits, and internal IDs. */
+const recordCleaner = (view: WalkthroughView) => {
+  const clean = textCleaner(view);
+  const files = sessionNames(view);
+  const ids = internalIdPattern(view.ids);
+  const delivered = [...view.commits, ...view.updates.flat()];
+
+  return (text: string) =>
+    (files ? clean(text).replaceAll(files, "[session file]") : clean(text))
+      .replaceAll(COMMIT_OR_TREE, (found: string, path?: string) =>
+        path !== undefined ||
+        delivered.some((commit) => commit.startsWith(found))
+          ? found
+          : "[hash]"
+      )
+      .replaceAll(ids, (found: string, path?: string) => path ?? "[id]");
+};
+
+/** Cleans the finished tree, so no part can forget it; diff text, the style and image data stay as they are, and a command keeps its hashes and IDs. */
 const cleanTree = (
   node: HtmlElement,
-  clean: (text: string) => string
+  clean: (text: string) => string,
+  asCommand: (text: string) => string
 ): HtmlElement => {
   if (node.raw === true || node.attributes["class"] === "diff") {
     return node;
   }
+
+  const own = node.attributes["class"] === "cmd" ? asCommand : clean;
 
   return {
     ...node,
     attributes: Object.fromEntries(
       Object.entries(node.attributes).map(([name, value]) => [
         name,
-        value === true || name === "src" ? value : clean(value),
+        value === true || name === "src" ? value : own(value),
       ])
     ),
     children: node.children.map((child) =>
-      typeof child === "string" ? clean(child) : cleanTree(child, clean)
+      typeof child === "string" ? own(child) : cleanTree(child, own, asCommand)
     ),
   };
 };
@@ -244,58 +313,60 @@ const commitNames = (commits: readonly string[]) =>
   `${commits.length === 1 ? "Commit" : "Commits"} ${commits.map(shortCommit).join(", ")}`;
 
 const command = (text: string) =>
-  el("pre", { class: "cmd", tabindex: "0" }, el("code", {}, text));
+  el("pre", { class: "cmd" }, el("code", {}, text));
+
+const baseName = (file: string) => file.slice(file.lastIndexOf("/") + 1);
 
 type Label =
   | "Failed"
   | "Not proved"
   | "Waived by the user"
-  | "Read only"
+  | "Read, not run"
+  | "Automated test"
   | "Confirmed by the user"
-  | "Tested";
+  | "Tried live";
 
 /** Weakest first: a line with several proofs shows the weakest one. */
 const LABELS: readonly Label[] = [
   "Failed",
   "Not proved",
   "Waived by the user",
-  "Read only",
+  "Read, not run",
+  "Automated test",
   "Confirmed by the user",
-  "Tested",
+  "Tried live",
 ];
 
 const CHIP_CLASS: Readonly<Record<Label, string>> = {
   Failed: "n",
   "Not proved": "n",
   "Waived by the user": "w",
-  "Read only": "r",
+  "Read, not run": "r",
+  "Automated test": "t",
   "Confirmed by the user": "t",
-  Tested: "t",
+  "Tried live": "t",
 };
 
 const chip = (label: Label) =>
   el("span", { class: `chip ${CHIP_CLASS[label]}` }, label);
 
 const CLAIM_LABELS: Readonly<Record<ClaimRow["grade"], Label>> = {
-  observed: "Tested",
-  tested: "Tested",
-  inspected: "Read only",
+  observed: "Tried live",
+  tested: "Automated test",
+  inspected: "Read, not run",
   "not proved": "Not proved",
   failed: "Failed",
 };
 
 const CRITERION_LABELS: Readonly<Record<CriterionStatus["state"], Label>> = {
-  verified: "Tested",
-  inspected: "Read only",
+  verified: "Automated test",
+  inspected: "Read, not run",
   manual: "Confirmed by the user",
   waived: "Waived by the user",
   missing: "Not proved",
 };
 
 type Criterion = WalkthroughView["criteria"][number];
-
-const criterionName = (row: Criterion) =>
-  row.criterion === "contract" ? "The project checks" : row.title;
 
 const waiverReasons = (row: Criterion) => [
   ...new Set(
@@ -310,55 +381,149 @@ const refProof = (view: WalkthroughView, ref: string) => {
   const claim = view.proof?.rows.find((row) => row.id === ref);
 
   if (claim) {
-    return { label: CLAIM_LABELS[claim.grade], reasons: [] };
+    return { ref, label: CLAIM_LABELS[claim.grade], reasons: [] };
   }
 
   const row = view.criteria.find((entry) => entry.criterion === ref);
 
-  if (row?.state === "waived") {
-    return { label: CRITERION_LABELS.waived, reasons: waiverReasons(row) };
-  }
-
   return {
+    ref,
     label: row ? CRITERION_LABELS[row.state] : "Not proved",
-    reasons: [],
+    reasons: row?.state === "waived" ? waiverReasons(row) : [],
   };
 };
 
-const proofLines = (view: WalkthroughView, idea: Story["ideas"][number]) =>
-  el(
-    "ul",
-    { class: "proof" },
-    ...idea.proof.map(({ refs, text }) => {
-      const proofs = refs.map((ref) => refProof(view, ref));
+// SECTION: screenshots
 
-      const weakest =
-        LABELS.find((label) => proofs.some((item) => item.label === label)) ??
-        "Not proved";
+/** The figures of each claim's images, handed out once; the claims that an idea cites spend the page's image budget first. */
+const claimFigures = (view: WalkthroughView) => {
+  const rows = view.proof?.rows ?? [];
 
-      const reasons = proofs.flatMap((item) => item.reasons);
+  const cited =
+    view.story?.ideas.flatMap((idea) =>
+      idea.proof.flatMap(({ refs }) => refs)
+    ) ?? [];
+
+  const figures = new Map<string, HtmlElement[]>();
+  const placed = new Set<string>();
+  let spent = 0;
+
+  const figure = (entry: string, claim: string) => {
+    const bytes = view.screenshots.get(entry);
+    let left: string;
+
+    if (!bytes) {
+      left = "the file could not be read";
+    } else if (bytes.length > IMAGE_BYTES) {
+      left = "it is too large to include";
+    } else if (spent + bytes.length > PAGE_IMAGE_BYTES) {
+      left = "the screenshots before it use all the room for images";
+    } else {
+      spent += bytes.length;
 
       return el(
-        "li",
+        "figure",
         {},
-        chip(weakest),
-        el(
-          "span",
-          {},
-          reasons.length > 0
-            ? `${text} (Reason for the waiver: ${reasons.join("; ")})`
-            : text
-        )
+        el("img", {
+          alt: claim,
+          src: `data:image/${imageType(entry)};base64,${Buffer.from(bytes).toString("base64")}`,
+        }),
+        el("figcaption", {}, claim)
       );
+    }
+
+    return p(`Screenshot left out: ${left}.`);
+  };
+
+  for (const row of [
+    ...cited.flatMap((ref) => rows.filter(({ id }) => id === ref)),
+    ...rows,
+  ]) {
+    for (const entry of row.evidence.filter(isScreenshot)) {
+      if (!placed.has(entry)) {
+        placed.add(entry);
+
+        figures.set(row.id, [
+          ...(figures.get(row.id) ?? []),
+          figure(entry, row.claim),
+        ]);
+      }
+    }
+  }
+
+  return (ref: string) => {
+    const own = figures.get(ref) ?? [];
+    figures.delete(ref);
+
+    return own;
+  };
+};
+
+type Figures = ReturnType<typeof claimFigures>;
+
+const proofLines = (
+  view: WalkthroughView,
+  idea: Story["ideas"][number],
+  figuresOf: Figures
+) => {
+  const records = {
+    claims: view.proof?.rows ?? [],
+    criteria: view.criteria,
+  };
+
+  const line = (
+    proofs: readonly ReturnType<typeof refProof>[],
+    words: readonly HtmlNode[]
+  ) => {
+    const reasons = proofs.flatMap((item) => item.reasons);
+
+    return el(
+      "li",
+      {},
+      chip(
+        LABELS.find((label) => proofs.some((item) => item.label === label)) ??
+          "Not proved"
+      ),
+      el(
+        "div",
+        {},
+        ...words,
+        ...(reasons.length > 0
+          ? [p(`Reason for the waiver: ${reasons.join("; ")}`)]
+          : []),
+        ...proofs.flatMap((item) => figuresOf(item.ref))
+      )
+    );
+  };
+
+  return el(
+    "ul",
+    { class: "proof" },
+    ...idea.proof.flatMap(({ refs, text }) => {
+      const proofs = refs.map((ref) => refProof(view, ref));
+
+      return text === undefined
+        ? proofs.map((item) =>
+            line(
+              [item],
+              recordedWords(records, item.ref).map(({ lead, words }) =>
+                lead === undefined
+                  ? p(words)
+                  : p(el("b", {}, lead), ` ${words}`)
+              )
+            )
+          )
+        : [line(proofs, [p(text)])];
     })
   );
+};
 
 // SECTION: code
 
 const diffBlock = (rows: readonly string[], attributes = {}) =>
   el(
     "pre",
-    { ...attributes, class: "diff", tabindex: "0" },
+    { ...attributes, class: "diff" },
     el(
       "code",
       {},
@@ -378,8 +543,6 @@ const diffBlock = (rows: readonly string[], attributes = {}) =>
     )
   );
 
-const baseName = (file: string) => file.slice(file.lastIndexOf("/") + 1);
-
 const excerpt = (
   view: WalkthroughView,
   anchors: ReadonlyMap<string, string>,
@@ -391,11 +554,9 @@ const excerpt = (
       : excerptRows(view.files, citation);
 
   const anchor = anchors.get(citation.path);
+  const caption = citation.note ?? citation.path;
 
-  return el(
-    "figure",
-    {},
-    el("figcaption", {}, citation.note ?? citation.path),
+  const content = [
     ...(rows ? [diffBlock(rows.map((row) => `${row.mark}${row.text}`))] : []),
     ...(anchor === undefined
       ? []
@@ -405,11 +566,18 @@ const excerpt = (
             { class: "src", href: `#${anchor}` },
             `${baseName(citation.path)}: see the whole diff`
           ),
-        ])
-  );
+        ]),
+  ];
+
+  return rows
+    ? el("details", { class: "code" }, el("summary", {}, caption), ...content)
+    : el("figure", {}, el("figcaption", {}, caption), ...content);
 };
 
-const lineCounts = ({ added, removed }: DeliveredFile) =>
+const lineCounts = ({
+  added,
+  removed,
+}: Pick<DeliveredFile, "added" | "removed">) =>
   added === null || removed === null
     ? []
     : [
@@ -522,7 +690,17 @@ const GROUP_TITLES = {
   generated: "Generated",
 } as const;
 
-/** The changed files in reading order, and the anchor of each. */
+const lineTotal = (
+  files: readonly DeliveredFile[],
+  side: "added" | "removed"
+) => files.reduce((sum, file) => sum + (file[side] ?? 0), 0);
+
+const groupHeading = (title: string, files: readonly DeliveredFile[]) => [
+  `${title} `,
+  el("small", {}, plural(files.length, "file")),
+];
+
+/** The changed files in reading order, by plan task when there are several, and the anchor of each. */
 const changedFiles = (view: WalkthroughView) => {
   const cited =
     view.story?.ideas.flatMap((idea) => idea.code.map((item) => item.path)) ??
@@ -531,22 +709,51 @@ const changedFiles = (view: WalkthroughView) => {
   const anchors = new Map<string, string>();
   const spent = { bytes: 0 };
 
-  const groups = readingOrder(view.files, cited, view.scope).flatMap(
-    ({ group, files }) => [
-      el(
-        "h3",
-        {},
-        `${GROUP_TITLES[group]} `,
-        el("small", {}, plural(files.length, "file"))
-      ),
-      ...files.map((file) => {
-        const anchor = `f-${anchors.size}`;
-        anchors.set(file.path, anchor);
+  const entry = (file: DeliveredFile) => {
+    const anchor = `f-${anchors.size}`;
+    anchors.set(file.path, anchor);
 
-        return fileEntry(view, file, anchor, spent);
-      }),
-    ]
-  );
+    return fileEntry(view, file, anchor, spent);
+  };
+
+  const taskGroup = ({
+    title,
+    files: names,
+  }: WalkthroughView["taskGroups"][number]) => {
+    const files = view.files.filter((file) => names.includes(file.path));
+
+    return files.length > 0
+      ? [
+          el(
+            "details",
+            { class: "fold" },
+            el(
+              "summary",
+              {},
+              ...groupHeading(title, files),
+              " ",
+              ...lineCounts({
+                added: lineTotal(files, "added"),
+                removed: lineTotal(files, "removed"),
+              })
+            ),
+            ...readingOrder(files, cited, view.scope)
+              .flatMap((group) => group.files)
+              .map(entry)
+          ),
+        ]
+      : [];
+  };
+
+  const groups =
+    view.taskGroups.length > 0
+      ? view.taskGroups.flatMap(taskGroup)
+      : readingOrder(view.files, cited, view.scope).flatMap(
+          ({ group, files }) => [
+            el("h3", {}, ...groupHeading(GROUP_TITLES[group], files)),
+            ...files.map(entry),
+          ]
+        );
 
   const count = view.files.length;
 
@@ -565,13 +772,21 @@ const changedFiles = (view: WalkthroughView) => {
   };
 };
 
-// SECTION: status
+// SECTION: unsettled
 
-const failedClaims = (view: WalkthroughView) =>
-  view.proof?.rows.filter((row) => row.grade === "failed") ?? [];
+const risk = (...children: HtmlNode[]) =>
+  el("div", { class: "risk" }, ...children);
 
-const missingCriteria = (view: WalkthroughView) =>
-  view.criteria.filter((row) => row.state === "missing");
+/** A problem line; a plain wording from the story keeps the recorded one behind a fold. */
+const problem = (kind: string, recorded: string, plain?: string) =>
+  risk(
+    p(el("b", {}, `${kind}: `), plain ?? recorded),
+    ...detailFold(
+      plain === undefined
+        ? undefined
+        : { label: "The recorded claim", text: recorded }
+    )
+  );
 
 const missingName = (row: Criterion) =>
   row.commands
@@ -584,97 +799,250 @@ const isOpenFinding = (finding: WalkthroughView["findings"][number]) =>
     finding.severity === "MUST" &&
     finding.confirmed !== true);
 
-const openItems = (view: WalkthroughView) => [
-  ...view.openEscalations.map((item) => `Open decision: ${item.summary}`),
-  ...view.findings
-    .filter(isOpenFinding)
-    .map(
-      (finding) =>
-        `${finding.ruling === null ? "Open review finding" : "Rejected serious finding that its reviewer has not confirmed"}: ${finding.summary}`
+const reviewsUnreadable = (view: WalkthroughView) =>
+  view.reviewsUnreadable || view.coverage?.state === "unreadable";
+
+const plainGaps = ({ story }: WalkthroughView) =>
+  new Map(story?.gaps?.map(({ ref, text }) => [ref, text]));
+
+const claimProblems = (view: WalkthroughView, grade: ClaimRow["grade"]) => {
+  const gaps = plainGaps(view);
+
+  return (view.proof?.rows ?? [])
+    .filter((row) => row.grade === grade)
+    .map((row) => problem(CLAIM_LABELS[grade], row.claim, gaps.get(row.id)));
+};
+
+/** What waits for a decision or lacks a result. */
+const blockers = (view: WalkthroughView) => {
+  const gaps = plainGaps(view);
+
+  return [
+    ...view.openEscalations.map((item) =>
+      problem("Open decision", item.summary)
     ),
-  ...failedClaims(view).map((row) => `Failed: ${row.claim}`),
-  ...missingCriteria(view).map((row) => `Missing proof: ${missingName(row)}`),
-  ...(view.reviewsUnreadable || view.coverage?.state === "unreadable"
-    ? ["The review records cannot be read, so their result is unknown."]
-    : []),
-];
+    ...view.findings
+      .filter((finding) => isOpenFinding(finding) && finding.escalated !== true)
+      .map((finding) =>
+        problem(
+          finding.ruling === null
+            ? "Open review finding"
+            : "Rejected serious finding that its reviewer has not confirmed",
+          finding.summary
+        )
+      ),
+    ...claimProblems(view, "failed"),
+    ...view.criteria
+      .filter((row) => row.state === "missing")
+      .map((row) =>
+        problem("Missing proof", missingName(row), gaps.get(row.criterion))
+      ),
+    ...(reviewsUnreadable(view)
+      ? [
+          risk(
+            p("The review records cannot be read, so their result is unknown.")
+          ),
+        ]
+      : []),
+  ];
+};
 
-/** Counts the claims, or the criteria when the verification holds no claim. */
-const proofCounts = (view: WalkthroughView) => {
-  const claims = view.proof?.rows ?? [];
+/** What no claim and no review has shown. */
+const unprovedLines = (view: WalkthroughView) => {
+  const unclaimed = view.proof?.gaps?.length ?? 0;
 
-  const labels =
-    claims.length > 0
-      ? claims.map((row) => CLAIM_LABELS[row.grade])
-      : view.criteria
-          .filter((row) => row.criterion !== "contract")
-          .map((row) => CRITERION_LABELS[row.state]);
+  return [
+    ...claimProblems(view, "not proved"),
+    ...(unclaimed > 0
+      ? [problem("Not proved", `requirements without any claim: ${unclaimed}`)]
+      : []),
+    ...(view.reviewRounds === 0 && !reviewsUnreadable(view)
+      ? [risk(p("No independent review ran on this change."))]
+      : []),
+  ];
+};
 
-  const count = (label: Label) =>
-    labels.filter((entry) => entry === label).length;
+const uncoveredFixes = ({ proof }: WalkthroughView) =>
+  proof?.fixes.filter((fix) => fix.state === "unaddressed") ?? [];
 
-  const extra = (label: Label, text: string) =>
-    count(label) > 0 ? [`${count(label)} ${text}`] : [];
+const verificationLines = (view: WalkthroughView) => {
+  const { proof, proofFinal } = view;
+
+  if (!proof) {
+    return [];
+  }
+
+  const uncovered = uncoveredFixes(view);
+
+  // Each of these already says why the proof is not final.
+  const explained =
+    proof.rows.some((row) => row.grade === "failed") ||
+    proof.rechecks.length > 0 ||
+    uncovered.length > 0;
+
+  return [
+    ...proof.concerns
+      .filter((concern) => !concern.disposition)
+      .map((concern) =>
+        risk(
+          p(
+            el("b", {}, "Open question from verification: "),
+            concern.questions
+          ),
+          ...detailFold({
+            label: "Evidence and alternative",
+            text: `${concern.evidence} Alternative: ${concern.alternative}`,
+          })
+        )
+      ),
+    ...proof.rechecks.map((recheck) =>
+      problem("A repeat verification is still owed", recheck.reason)
+    ),
+    ...uncovered.map((fix) =>
+      problem("A later fix is not covered by any verification", fix.reason)
+    ),
+    ...(proofFinal || explained
+      ? []
+      : [
+          problem(
+            "The recorded proof is not final",
+            "issues are open, or a later change needs new proof"
+          ),
+        ]),
+  ];
+};
+
+const waivedItems = ({ criteria }: WalkthroughView) => {
+  const items = new Map<string, string>();
+
+  for (const row of criteria) {
+    for (const item of row.waived ?? []) {
+      items.set(
+        item.command,
+        `${item.command}: waived by the user. Reason: ${item.reason ?? "none recorded"}`
+      );
+    }
+
+    if (row.state === "waived" && !row.waived) {
+      items.set(
+        row.criterion,
+        `${criterionName(row)}: waived by the user. Reason: ${row.reason ?? "none recorded"}`
+      );
+    }
+  }
+
+  return [...items.values()];
+};
+
+const coverageItems = (coverage: Coverage | undefined) =>
+  coverage?.state === "readable"
+    ? [
+        ...coverage.open.map(
+          (slot) =>
+            `Reviewer ${slot} did not complete a review of the whole change.`
+        ),
+        ...coverage.overridden.map(
+          ({ slot }) =>
+            `Reviewer ${slot} did not complete; the user accepted the review without it.`
+        ),
+      ]
+    : [];
+
+/** Every unsettled item once, as the lines and folds under the risks, so that the status count cannot differ from them. */
+const unsettled = (view: WalkthroughView) => {
+  const uncovered = new Set(uncoveredFixes(view).map((fix) => fix.commit));
+
+  const lines = [
+    ...blockers(view),
+    ...unprovedLines(view),
+    ...verificationLines(view),
+  ];
+
+  const putOff = [
+    ...view.deferred,
+    ...view.findings
+      .filter((finding) => finding.ruling === "deferred")
+      .map((finding) => finding.summary),
+  ];
+
+  const unreviewed = view.reviewFixes
+    .filter((fix) => fix.status !== "re-reviewed" && !uncovered.has(fix.commit))
+    .map((fix) => `${fix.reason} (${fix.status})`);
+
+  const groups = (
+    [
+      [putOff, (count) => `${plural(count, "problem")} put off`],
+      [waivedItems(view), (count) => plural(count, "waived check")],
+      [
+        view.proof?.limits.map((limit) => limit.text) ?? [],
+        (count) => plural(count, "recorded limit"),
+      ],
+      [
+        coverageItems(view.coverage),
+        (count) => `${plural(count, "gap")} in review coverage`,
+      ],
+      [unreviewed, (count) => plural(count, "unreviewed fix")],
+    ] satisfies [string[], (count: number) => string][]
+  ).map(([items, title]) => ({ items: [...new Set(items)], title }));
 
   return {
-    title: [
-      `${count("Tested")} tested`,
-      `${count("Read only")} only read`,
-      `${count("Not proved")} not proved`,
-      ...extra("Failed", "failed"),
-      ...extra("Waived by the user", "waived by the user"),
-      ...extra("Confirmed by the user", "confirmed by the user"),
-    ].join(", "),
-    total: plural(
-      labels.length,
-      claims.length > 0 ? "claim" : "acceptance check"
-    ),
+    count: groups.reduce((sum, { items }) => sum + items.length, lines.length),
+    nodes: [
+      ...lines,
+      ...groups.flatMap(({ items, title }) =>
+        countedFold(title(items.length), items)
+      ),
+    ],
   };
 };
 
+// SECTION: status
+
 const TIERS = { low: "Low risk", med: "Medium risk", high: "High risk" };
 
-const status = (view: WalkthroughView) => {
-  const open = openItems(view);
-  const { title, total } = proofCounts(view);
+const status = (view: WalkthroughView, count: number) => {
+  const open = blockers(view).length;
 
-  return [
+  return el(
+    "div",
+    { class: "status" },
     el(
       "div",
-      { class: "status" },
+      {},
       el(
-        "div",
+        "b",
         {},
-        el(
-          "b",
-          {},
-          open.length > 0
-            ? `Needs your decision (${open.length})`
-            : "No open blockers"
-        ),
-        el(
-          "span",
-          {},
-          open.length > 0
-            ? "Each item is listed below."
-            : "No open decision or review finding, no failed claim and no acceptance check without a result."
-        )
+        open > 0 ? `Needs your decision (${open})` : "No open blockers"
       ),
       el(
-        "div",
+        "span",
         {},
-        el("b", {}, TIERS[view.risk.tier]),
-        el("span", {}, view.risk.reason ?? "No reason recorded.")
-      ),
-      el(
-        "div",
-        {},
-        el("b", {}, title),
-        el("span", {}, `of ${total}. `, el("a", { href: "#wrong" }, "See gaps"))
+        open > 0
+          ? "Each item is listed under the risks."
+          : "No open decision or review finding, no failed claim and no acceptance check without a result."
       )
     ),
-    ...(open.length > 0 ? [list(open, { class: "open" })] : []),
-  ];
+    el(
+      "div",
+      {},
+      el("b", {}, TIERS[view.risk.tier]),
+      el("span", {}, view.risk.reason ?? "No reason recorded.")
+    ),
+    el(
+      "div",
+      {},
+      el(
+        "b",
+        {},
+        count > 0 ? `${plural(count, "thing")} to know` : "Nothing unsettled"
+      ),
+      el(
+        "span",
+        {},
+        el("a", { href: "#wrong" }, "See what could still go wrong")
+      )
+    )
+  );
 };
 
 // SECTION: story parts
@@ -694,7 +1062,8 @@ const flowRow = (name: string, side: string, steps: readonly string[]) =>
 const ideas = (
   view: WalkthroughView,
   story: Story,
-  anchors: ReadonlyMap<string, string>
+  anchors: ReadonlyMap<string, string>,
+  figuresOf: Figures
 ) =>
   story.ideas.map((idea, index) => {
     const title = `${index + 1}. ${idea.title}`;
@@ -709,7 +1078,7 @@ const ideas = (
         el("dd", {}, idea.after)
       ),
       ...idea.code.map((citation) => excerpt(view, anchors, citation)),
-      proofLines(view, idea),
+      proofLines(view, idea, figuresOf),
       ...detailFold(idea.detail),
     ];
 
@@ -754,7 +1123,8 @@ const why = ({ story }: WalkthroughView) => [
 
 const whatChanged = (
   view: WalkthroughView,
-  anchors: ReadonlyMap<string, string>
+  anchors: ReadonlyMap<string, string>,
+  figuresOf: Figures
 ) => {
   const { story } = view;
 
@@ -768,155 +1138,85 @@ const whatChanged = (
                 flowRow("After", "after", story.flow.after),
               ]
             : []),
-          ...ideas(view, story, anchors),
+          ...ideas(view, story, anchors, figuresOf),
         ]
       : [p("Not written. The changed files are listed under Full detail.")]),
   ];
 };
 
-// SECTION: what could still go wrong
+// SECTION: how it was checked
 
-const risk = (...children: HtmlNode[]) =>
-  el("div", { class: "risk" }, ...children);
-
-/** A problem line; a plain wording from the story keeps the recorded one behind a fold. */
-const problem = (kind: string, recorded: string, plain?: string) =>
-  risk(
-    p(el("b", {}, `${kind}: `), plain ?? recorded),
-    ...detailFold(
-      plain === undefined
-        ? undefined
-        : { label: "The recorded claim", text: recorded }
-    )
-  );
-
-const unprovedLines = (view: WalkthroughView) => {
-  const gaps = new Map(view.story?.gaps?.map(({ ref, text }) => [ref, text]));
-
-  return [
-    ...(view.proof?.rows ?? []).flatMap((row) =>
-      row.grade === "failed" || row.grade === "not proved"
-        ? [problem(CLAIM_LABELS[row.grade], row.claim, gaps.get(row.id))]
-        : []
-    ),
-    ...missingCriteria(view).map((row) =>
-      problem("Not proved", missingName(row), gaps.get(row.criterion))
-    ),
-  ];
+const COUNT_WORDS: Readonly<Record<Label, string>> = {
+  "Tried live": "tried live",
+  "Confirmed by the user": "confirmed by the user",
+  "Automated test": "shown by an automated test",
+  "Read, not run": "read but not run",
+  "Waived by the user": "waived by the user",
+  "Not proved": "not proved",
+  Failed: "failed",
 };
 
-const verificationLines = ({ proof, proofFinal }: WalkthroughView) =>
-  proof
-    ? [
-        ...proof.concerns
-          .filter((concern) => !concern.disposition)
-          .map((concern) =>
-            risk(
-              p(
-                el("b", {}, "Open question from verification: "),
-                concern.questions
-              ),
-              ...detailFold({
-                label: "Evidence and alternative",
-                text: `${concern.evidence} Alternative: ${concern.alternative}`,
-              })
-            )
-          ),
-        ...proof.rechecks.map((recheck) =>
-          problem("A repeat verification is still owed", recheck.reason)
-        ),
-        ...proof.fixes
-          .filter((fix) => fix.state === "unaddressed")
-          .map((fix) =>
-            problem(
-              "A later fix is not covered by any verification",
-              `${fix.reason} (commit ${fix.commit.slice(0, 12)})`
-            )
-          ),
-        ...(proofFinal
-          ? []
-          : [
-              problem(
-                "The recorded proof is not final",
-                "issues are open, or a later change needs new proof"
-              ),
-            ]),
-      ]
-    : [];
+/** The count of each label among the claims, or the criteria when the verification holds no claim. */
+const proofCounts = (view: WalkthroughView) => {
+  const claims = view.proof?.rows ?? [];
 
-const waivedItems = ({ criteria }: WalkthroughView) => {
-  const items = new Map<string, string>();
+  const labels =
+    claims.length > 0
+      ? claims.map((row) => CLAIM_LABELS[row.grade])
+      : view.criteria
+          .filter((row) => row.criterion !== "contract")
+          .map((row) => CRITERION_LABELS[row.state]);
 
-  for (const row of criteria) {
-    for (const item of row.waived ?? []) {
-      items.set(
-        item.command,
-        `${item.command}: waived by the user. Reason: ${item.reason ?? "none recorded"}`
-      );
-    }
+  const counts = LABELS.toReversed().flatMap((label) => {
+    const count = labels.filter((entry) => entry === label).length;
 
-    if (row.state === "waived" && !row.waived) {
-      items.set(
-        row.criterion,
-        `${criterionName(row)}: waived by the user. Reason: ${row.reason ?? "none recorded"}`
-      );
-    }
+    return count > 0 ? [`${count} ${COUNT_WORDS[label]}`] : [];
+  });
+
+  const unit = claims.length > 0 ? "claim" : "acceptance check";
+
+  return counts.length > 0
+    ? `${plural(labels.length, unit)} for this change: ${counts.join(", ")}.`
+    : "No claim and no acceptance check is recorded.";
+};
+
+const reviewResult = (view: WalkthroughView) => {
+  if (reviewsUnreadable(view)) {
+    return "The review records cannot be read.";
   }
 
-  return [...items.values()];
+  if (view.reviewRounds === 0) {
+    return "No independent review ran.";
+  }
+
+  const findings = view.findings.filter((finding) => finding.integration);
+  const open = findings.filter(isOpenFinding).length;
+
+  return `${plural(view.reviewRounds, "round")} of code review, ${plural(findings.length, "finding")}, ${open > 0 ? `${open} open` : "none open"}.`;
 };
 
-const coverageItems = (coverage: Coverage | undefined) =>
-  coverage?.state === "readable"
-    ? [
-        ...coverage.open.map(
-          (slot) =>
-            `Reviewer ${slot} did not complete a review of the whole change.`
-        ),
-        ...coverage.overridden.map(
-          ({ slot }) =>
-            `Reviewer ${slot} did not complete; the user accepted the review without it.`
-        ),
-      ]
-    : [];
-
-const countedProblems = (view: WalkthroughView) => {
-  const waived = waivedItems(view);
-
-  const limits = view.proof?.limits.map((limit) => limit.text) ?? [];
-  const warnings = view.proof?.warnings ?? [];
-  const reduced = coverageItems(view.coverage);
-
-  const unreviewed = view.reviewFixes
-    .filter((fix) => fix.status !== "re-reviewed")
-    .map(
-      (fix) =>
-        `${fix.reason} (commit ${fix.commit.slice(0, 12)}, ${fix.status})`
-    );
-
-  const putOff = [
-    ...view.deferred,
-    ...view.findings
-      .filter((finding) => finding.ruling === "deferred")
-      .map((finding) => finding.summary),
-  ];
+const howChecked = (view: WalkthroughView) => {
+  const live =
+    view.proof?.rows.some((row) => row.grade === "observed") === true;
 
   return [
-    ...countedFold(`${plural(putOff.length, "problem")} put off`, putOff),
-    ...countedFold(plural(waived.length, "waived check"), waived),
-    ...countedFold(plural(limits.length, "recorded limit"), limits),
-    ...countedFold(plural(warnings.length, "proof warning"), warnings),
-    ...countedFold(
-      `${plural(reduced.length, "gap")} in review coverage`,
-      reduced
+    el("h2", {}, "How it was checked"),
+    el(
+      "div",
+      { class: "checked" },
+      p(proofCounts(view)),
+      ...(live ? [] : [p("Nothing was tried live.")]),
+      p(reviewResult(view)),
+      p(
+        view.reviewRounds > 0
+          ? "AI agents did the work, the tests and the reviews."
+          : "AI agents did the work and the tests."
+      )
     ),
-    ...countedFold(
-      plural(view.unplanned.length, "unplanned file"),
-      view.unplanned
-    ),
-    ...countedFold(plural(unreviewed.length, "unreviewed fix"), unreviewed),
   ];
 };
+
+// SECTION: what could still go wrong
 
 /** Names each commit, because a range would also take back other people's commits. */
 const revertAll = ({ commits }: WalkthroughView) =>
@@ -944,20 +1244,14 @@ const undo = (view: WalkthroughView) => {
     : [];
 };
 
-const couldGoWrong = (view: WalkthroughView) => {
-  const { story } = view;
-
-  return [
-    el("h2", { id: "wrong" }, "What could still go wrong"),
-    ...(story?.risks.map((item) =>
-      risk(p(item.text), p(item.effect), ...detailFold(item.detail))
-    ) ?? []),
-    ...unprovedLines(view),
-    ...verificationLines(view),
-    ...countedProblems(view),
-    ...undo(view),
-  ];
-};
+const couldGoWrong = (view: WalkthroughView, open: readonly HtmlNode[]) => [
+  el("h2", { id: "wrong" }, "What could still go wrong"),
+  ...(view.story?.risks.map((item) =>
+    risk(p(item.text), p(item.effect), ...detailFold(item.detail))
+  ) ?? []),
+  ...open,
+  ...undo(view),
+];
 
 const checkYourself = (
   view: WalkthroughView,
@@ -997,7 +1291,7 @@ const checkYourself = (
 
 // SECTION: full detail
 
-const claimEntry = (row: ClaimRow) => {
+const claimEntry = (row: ClaimRow, figures: readonly HtmlNode[]) => {
   const observed = [row.action, row.observed].filter(Boolean).join(" → ");
   const addresses = row.evidence.filter((entry) => HTTPS_LINK.test(entry));
 
@@ -1008,7 +1302,8 @@ const claimEntry = (row: ClaimRow) => {
     ...(row.reason === undefined ? [] : [p(row.reason)]),
     ...(observed ? [p(observed)] : []),
     ...(row.source.length > 0 ? [p(`Read: ${row.source.join(", ")}`)] : []),
-    ...(addresses.length > 0 ? [p(`Evidence: ${addresses.join(" ")}`)] : [])
+    ...(addresses.length > 0 ? [p(`Evidence: ${addresses.join(" ")}`)] : []),
+    ...figures
   );
 };
 
@@ -1027,50 +1322,6 @@ const criterionEntry = (row: Criterion) => {
     p(chip(CRITERION_LABELS[row.state]), ` ${criterionName(row)}`),
     ...(note ? [p(note)] : [])
   );
-};
-
-const screenshotFold = (view: WalkthroughView) => {
-  const entries = new Map<string, string>();
-
-  for (const row of view.proof?.rows ?? []) {
-    for (const entry of row.evidence.filter(isScreenshot)) {
-      entries.set(entry, entries.get(entry) ?? row.claim);
-    }
-  }
-
-  let spent = 0;
-
-  const figures = [...entries].map(([entry, claim]) => {
-    const name = baseName(entry);
-    const bytes = view.screenshots.get(entry);
-    let left: string | undefined;
-
-    if (!bytes) {
-      left = "the file could not be read";
-    } else if (bytes.length > IMAGE_BYTES) {
-      left = "it is too large to include";
-    } else if (spent + bytes.length > PAGE_IMAGE_BYTES) {
-      left = "the screenshots before it use all the room for images";
-    } else {
-      spent += bytes.length;
-
-      return el(
-        "figure",
-        {},
-        el("img", {
-          alt: name,
-          src: `data:image/${imageType(entry)};base64,${Buffer.from(bytes).toString("base64")}`,
-        }),
-        el("figcaption", {}, `${name}: ${claim}`)
-      );
-    }
-
-    return p(`Screenshot ${name} left out: ${left}.`);
-  });
-
-  return figures.length > 0
-    ? [fold(plural(figures.length, "screenshot"), ...figures)]
-    : [];
 };
 
 const SEVERITY_WORDS = new Map([
@@ -1106,7 +1357,7 @@ const reviewFold = (view: WalkthroughView) => {
     view.proof?.concerns.filter((concern) => concern.disposition) ?? [];
 
   return fold(
-    `${plural(view.findings.length, "review finding")} and ${plural(ruled.length, "answered verification question")}`,
+    `${plural(view.findings.length, "finding")} from all reviews and ${plural(ruled.length, "answered verification question")}`,
     ...view.findings.map(findingEntry),
     ...ruled.map((concern) =>
       el(
@@ -1138,7 +1389,11 @@ const departureFold = (view: WalkthroughView) => {
   );
 };
 
-const fullDetail = (view: WalkthroughView, files: HtmlElement) => {
+const fullDetail = (
+  view: WalkthroughView,
+  files: HtmlElement,
+  figuresOf: Figures
+) => {
   const claims = view.proof?.rows ?? [];
 
   return [
@@ -1147,11 +1402,12 @@ const fullDetail = (view: WalkthroughView, files: HtmlElement) => {
     fold(
       `All ${plural(claims.length, "claim")} and ${plural(view.criteria.length, "check")}`,
       el("h3", {}, "Claims"),
-      ...(claims.length > 0 ? claims.map(claimEntry) : [p("None recorded.")]),
+      ...(claims.length > 0
+        ? claims.map((row) => claimEntry(row, figuresOf(row.id)))
+        : [p("None recorded.")]),
       el("h3", {}, "Checks"),
       ...view.criteria.map(criterionEntry)
     ),
-    ...screenshotFold(view),
     reviewFold(view),
     departureFold(view),
   ];
@@ -1196,10 +1452,7 @@ const updateList = ({ story, updates, followUpOpen }: WalkthroughView) => {
 const header = (view: WalkthroughView) => {
   const { branch, commits, noop, updates, followUpOpen } = view;
 
-  const total = (side: "added" | "removed") =>
-    view.files.reduce((sum, file) => sum + (file[side] ?? 0), 0);
-
-  const size = `${plural(view.files.length, "file")} changed, ${plural(total("added"), "line")} added, ${total("removed")} removed`;
+  const size = `${plural(view.files.length, "file")} changed, ${plural(lineTotal(view.files, "added"), "line")} added, ${lineTotal(view.files, "removed")} removed`;
   const on = branch === null ? "" : ` on ${branch}`;
   const delivered = commits.length > 0;
   const held = noop && updates.length === 0 ? " already held this change" : "";
@@ -1245,6 +1498,8 @@ const head = (title: string) =>
 /** The `html` element of the page; the writer of the file adds the doctype. */
 export const walkthroughPage = (view: WalkthroughView): HtmlElement => {
   const files = changedFiles(view);
+  const figuresOf = claimFigures(view);
+  const open = unsettled(view);
 
   return cleanTree(
     el(
@@ -1258,15 +1513,17 @@ export const walkthroughPage = (view: WalkthroughView): HtmlElement => {
           "main",
           {},
           ...header(view),
-          ...status(view),
+          status(view, open.count),
           ...why(view),
-          ...whatChanged(view, files.anchors),
-          ...couldGoWrong(view),
+          ...whatChanged(view, files.anchors, figuresOf),
+          ...howChecked(view),
+          ...couldGoWrong(view, open.nodes),
           ...checkYourself(view, files.anchors),
-          ...fullDetail(view, files.node)
+          ...fullDetail(view, files.node, figuresOf)
         )
       )
     ),
+    recordCleaner(view),
     textCleaner(view)
   );
 };

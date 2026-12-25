@@ -753,7 +753,8 @@ test("carried table keeps earlier rows with their cycle and replaces by id", asy
       ],
       limits: ["no browser available", "no database"],
     });
-    await append(f, {
+
+    const result = await append(f, {
       cycle: 2,
       claims: ["verification/2/claims.json"],
     });
@@ -766,10 +767,62 @@ test("carried table keeps earlier rows with their cycle and replaces by id", asy
       ["C1:tested:2", "C4:not proved:1", "C9:inspected:2"]
     );
     assert.deepEqual(data.limits, [
-      { cycle: 1, text: "no browser available" },
       { cycle: 2, text: "no browser available" },
       { cycle: 2, text: "no database" },
     ]);
+    assert.doesNotMatch(result.warnings?.join("\n") ?? "", /limit dropped/u);
+  });
+});
+
+test("the last claims file with a limits key replaces the recorded list, an absent key keeps it and an empty one clears it", async () => {
+  await withFixture(async (f) => {
+    const record = async (cycle: number, ...files: JsonObject[]) => {
+      const paths = files.map((body, index) => {
+        const relative = `verification/${cycle}/claims-${index + 2}.json`;
+
+        put(f, relative, { ...claims(SAMPLE.observed), ...body });
+
+        return relative;
+      });
+
+      const { warnings = [] } = await append(f, {
+        cycle,
+        claims: paths,
+        outcome: undefined,
+      });
+
+      return {
+        limits: lastRecord(f).data.limits,
+        dropped: warnings.filter((warning) => warning.includes("limit")),
+      };
+    };
+
+    await record(1, { limits: ["no browser", "no database"] });
+
+    const kept = await record(2, {});
+
+    assert.deepEqual(kept.limits, [
+      { cycle: 1, text: "no browser" },
+      { cycle: 1, text: "no database" },
+    ]);
+
+    assert.deepEqual(
+      await record(
+        3,
+        { limits: ["no network", "no database"] },
+        { limits: ["no database"] },
+        {}
+      ),
+      {
+        limits: [{ cycle: 3, text: "no database" }],
+        dropped: ["limit dropped by a later claims file: no network"],
+      }
+    );
+
+    assert.deepEqual(await record(4, { limits: [] }), {
+      limits: [],
+      dropped: [],
+    });
   });
 });
 
@@ -777,6 +830,7 @@ test("carried table applies a corrections file and warns on an unmatched retire"
   await withFixture(async (f) => {
     put(f, "verification/1/claims.json", {
       rows: [SAMPLE.observed, SAMPLE.tested, SAMPLE.notProved],
+      limits: ["no browser available"],
     });
     await append(f);
 
@@ -816,7 +870,10 @@ test("carried table applies a corrections file and warns on an unmatched retire"
       ),
       ["C1:not proved:2", "C4:not proved:1", "C10:not proved:2"]
     );
-    assert.deepEqual(data.limits, [{ cycle: 2, text: "declined re-check" }]);
+    assert.deepEqual(data.limits, [
+      { cycle: 1, text: "no browser available" },
+      { cycle: 2, text: "declined re-check" },
+    ]);
   });
 });
 

@@ -265,7 +265,7 @@ test("a first run renders one brief that names the spec, base, revision, report 
     assert.doesNotMatch(brief, /report-\d|claims-\d|## Re-check/u);
     assert.ok(brief.includes('"id":"A1.1"'), brief);
     assert.ok(brief.includes("`1:V<k>`"), brief);
-    assert.doesNotMatch(brief, /Carried rows|Retired claims/u);
+    assert.doesNotMatch(brief, /Carried rows|Retired claims|Limits so far/u);
   }
 
   // The call scaffolds no claim file or assignment: only the brief and its directory exist.
@@ -621,7 +621,11 @@ test("a failing tree read credits nothing and warns without refusing", async () 
 // SECTION: Carried and retired claims
 
 /** Records cycle 1 with a failed first row that holds `first` and a second row that a correction retires. */
-const recordFirstCycle = async (f: Fixture, first: string) => {
+const recordFirstCycle = async (
+  f: Fixture,
+  first: string,
+  limits: string[] = []
+) => {
   await bindPlan(f, PLAN);
   put(f, "verification/1/report.txt", "# Report");
   put(
@@ -644,7 +648,7 @@ const recordFirstCycle = async (f: Fixture, first: string) => {
           source: ["src/work.ts:1"],
         },
       ],
-      limits: [],
+      limits,
     })
   );
   put(
@@ -683,6 +687,37 @@ test("carried rows keep their IDs, claims and grades in the brief, and retired c
   assert.ok(brief.includes("- A1.1 REQ-1 failed: carried first"), brief);
   assert.match(brief, /Retired claims `A1\.2` stay closed/u);
   assert.equal(brief.includes("- A1.2 "), false);
+});
+
+test("a brief lists the recorded limits, also when no row is carried", async () => {
+  const f = sessionFixture({ memory: true });
+
+  await recordFirstCycle(f, "carried first", ["no browser"]);
+  put(
+    f,
+    "verification/1/corrections.json",
+    JSON.stringify({ retire: ["A1.1", "A1.2"] })
+  );
+  await add(f, "integrate", "orchestrator", {
+    phase: "verification",
+    cycle: 2,
+    head: HEAD,
+    reason: "retired",
+    open: [],
+    report: "verification/1/report.txt",
+    corrections: "verification/1/corrections.json",
+    spec: "work.spec.md",
+    target: "other",
+  });
+
+  const { exit, brief, out } = await render(
+    f,
+    values(f, { cycle: "3", specPath: "work.spec.md" })
+  );
+
+  assert.equal(exit, 0, out.summary);
+  assert.match(brief, /Limits so far:\n- no browser\n/u);
+  assert.doesNotMatch(brief, /Carried rows/u);
 });
 
 test("a carried claim with link syntax renders as recorded, never a refusal", async () => {

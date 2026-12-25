@@ -20,6 +20,7 @@ import {
   DEVIATION_SUBJECT,
   INTEGRATION_REVIEW,
   parseReviewSubject,
+  rejectionId,
 } from "./domain/ids.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import {
@@ -38,6 +39,7 @@ import {
   integrationCheckout,
   integrationRecord,
   landedDelivery,
+  liteCoveredCommits,
   openFollowUp,
   workHistory,
 } from "./integration-state.ts";
@@ -85,14 +87,9 @@ type StoryState = Awaited<ReturnType<typeof storyState>>;
 
 const SUMMARY_FILE = "verification-summary.md";
 
-/** Heads of completed integration review rounds that reviewed their own target and kept a done slot; a missing or malformed file drops its round. */
-const completedReviewHeads = (session: string) => [
-  ...new Set(
-    completedReviewRounds(session)
-      .filter((round) => round.done)
-      .map((round) => round.head)
-  ),
-];
+/** The completed integration review rounds that reviewed their own target and kept a done slot; a missing or malformed file drops its round. */
+const doneReviewRounds = (session: string) =>
+  completedReviewRounds(session).filter((round) => round.done);
 
 const walkthroughPaths = (session: string, snapshot: Snapshot) => {
   const file = path.join(session, `${snapshot.planStem}.walkthrough.html`);
@@ -126,7 +123,9 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
       reviewFix ? [{ commit, reason, metadata: reviewFix }] : []
   );
 
-  const reviewHeads = fixes.length ? completedReviewHeads(ctx.session) : [];
+  const rounds = doneReviewRounds(ctx.session);
+  const reviewHeads = [...new Set(rounds.map((round) => round.head))];
+  const lightReviewed = liteCoveredCommits(fold);
 
   const hasCurrentVerification = Boolean(
     fixes.length &&
@@ -139,9 +138,9 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
   const repository = ctx.manifest.repositoryRoot;
 
   for (const { commit, reason, metadata } of fixes) {
-    let reviewed = false;
+    let reviewed = lightReviewed.has(commit);
 
-    for (const target of reviewHeads) {
+    for (const target of reviewed ? [] : reviewHeads) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
       if (await isAncestor(ctx.deps, repository, commit, target)) {
         reviewed = true;
@@ -232,6 +231,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
     confirmationError,
     coverage,
     reviewFixes,
+    reviewRounds: rounds.length,
   };
 };
 
@@ -281,6 +281,20 @@ const materialize = (
   const unplanned = changes
     .filter((change) => change.owners.length === 0)
     .map((change) => change.path);
+
+  // A file goes to its first owner in plan order.
+  const taskGroups =
+    plan.tasks.length > 1
+      ? [
+          ...plan.tasks.map((task) => ({
+            title: task.title,
+            files: changes
+              .filter((change) => change.owners[0]?.id === task.id)
+              .map((change) => change.path),
+          })),
+          { title: "Other changes", files: unplanned },
+        ]
+      : [];
 
   const root = ctx.manifest.repositoryRoot;
   let bindingAtEdit: BoundPaths = {};
@@ -425,7 +439,15 @@ const materialize = (
       !proof || currentRuntimeVerification(snapshot.fold) !== undefined,
     screenshots: screenshotsOf(ctx.session, proof),
     openEscalations,
+    ids: story.ids,
+    taskGroups,
+    reviewRounds: snapshot.reviewRounds,
     findings: review.rows.map((row) => ({
+      integration: row.review === INTEGRATION_REVIEW,
+      // The open escalation of a disputed rejection already names this finding.
+      escalated: openEscalations.some(
+        ({ id }) => id === rejectionId(row.review, row.id)
+      ),
       summary: row.summary,
       severity: row.severity,
       ruling: row.ruling,

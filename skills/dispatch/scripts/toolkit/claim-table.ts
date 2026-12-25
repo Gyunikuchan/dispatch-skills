@@ -62,7 +62,8 @@ export interface ClaimTable {
 
 export interface ClaimDocument {
   rows: ClaimRow[];
-  limits: string[];
+  /** Absent keeps the carried list. */
+  limits?: string[];
   retire: string[];
   concerns: ReportedConcern[];
 }
@@ -418,7 +419,7 @@ export const parseClaimDocument = (
 
   const document = {
     rows: rows.flatMap((row, index) => parseRow(row, index, context) ?? []),
-    limits: textList("limits"),
+    ...(Object.hasOwn(parsed, "limits") && { limits: textList("limits") }),
     retire: textList("retire"),
     concerns: parseConcerns(
       Object.hasOwn(parsed, "concerns") ? parsed["concerns"] : [],
@@ -478,6 +479,36 @@ const storeConcern = (
   });
 };
 
+/** The last claims file with the key replaces the carried list, or no pass could remove a limit; corrections only add, because their author has not seen it. */
+const mergeLimits = (
+  carried: ClaimTable,
+  documents: readonly ClaimDocument[],
+  corrections: ClaimDocument | undefined,
+  cycle: number,
+  warnings: string[]
+) => {
+  const lists = documents.flatMap((document) =>
+    document.limits ? [document.limits] : []
+  );
+
+  const last = lists.at(-1);
+  const limits = last ? [] : [...carried.limits];
+
+  for (const text of [...(last ?? []), ...(corrections?.limits ?? [])]) {
+    if (!limits.some((entry) => entry.cycle === cycle && entry.text === text)) {
+      limits.push({ cycle, text });
+    }
+  }
+
+  for (const text of new Set(lists.flat())) {
+    if (last?.includes(text) === false) {
+      warnings.push(`limit dropped by a later claims file: ${text}`);
+    }
+  }
+
+  return limits;
+};
+
 /** A retired ID keeps no row; the caller refuses on `reused`, the IDs that now hold another REQ or claim. */
 export const assembleTable = (
   carried: ClaimTable,
@@ -487,7 +518,6 @@ export const assembleTable = (
 ) => {
   const rows = new Map(carried.rows.map((row) => [row.id, row]));
   const carriedRows = new Map(rows);
-  const limits = [...carried.limits];
   const concerns = [...carried.concerns];
   const retired = new Set(carried.retired);
   const warnings: string[] = [];
@@ -541,15 +571,9 @@ export const assembleTable = (
 
       retired.add(id);
     }
-
-    for (const limit of document.limits) {
-      if (
-        !limits.some((entry) => entry.cycle === cycle && entry.text === limit)
-      ) {
-        limits.push({ cycle, text: limit });
-      }
-    }
   }
+
+  const limits = mergeLimits(carried, documents, corrections, cycle, warnings);
 
   return {
     table: {

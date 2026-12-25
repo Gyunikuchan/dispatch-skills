@@ -45,6 +45,8 @@ interface StoryState {
   shared: string[];
   /** Every commit of the work, oldest first. */
   commits: string[];
+  /** The task, claim, issue and concern IDs of the run, which the page never shows. */
+  ids: string[];
 }
 
 type Context = Pick<HandlerContext, "session" | "manifest" | "deps">;
@@ -269,8 +271,18 @@ export const storyState = async (
     `${planStem(planPath, plan.title)}.story.json`
   );
 
-  const claims = proofView(fold, "integration")?.rows ?? [];
-  const rows = [...claims, ...(proofView(fold, "other")?.rows ?? [])];
+  const integration = proofView(fold, "integration");
+  const proofs = [integration, proofView(fold, "other")];
+
+  const ids = [
+    ...plan.tasks.map((task) => task.id),
+    ...proofs.flatMap((proof) => [
+      ...(proof?.rows ?? []).flatMap(({ id, issue }) =>
+        issue === undefined ? [id] : [id, issue]
+      ),
+      ...(proof?.concerns ?? []).map((concern) => concern.id),
+    ]),
+  ];
 
   const { content, criteria } = await workState(
     ctx,
@@ -298,14 +310,21 @@ export const storyState = async (
   const source = readSource(file);
 
   if (source === null) {
-    return { path: file, state: "missing", problems: [], ...work };
+    return { path: file, state: "missing", problems: [], ids, ...work };
   }
 
   const checked = checkStory(source, {
     files: content ? work.files : null,
-    claims,
-    criteria: content ? criteria : [],
-    ids: [...plan.tasks.map((task) => task.id), ...rows.map((row) => row.id)],
+    claims: integration?.rows ?? [],
+    criteria: content
+      ? criteria.map((row) => ({
+          ...row,
+          title:
+            plan.criteria.find((criterion) => criterion.id === row.criterion)
+              ?.title ?? row.criterion,
+        }))
+      : [],
+    ids,
     followUps: history?.followUps ?? 0,
   });
 
@@ -315,12 +334,14 @@ export const storyState = async (
         state: "valid",
         story: checked.story,
         problems: [],
+        ids,
         ...work,
       }
     : {
         path: file,
         state: "invalid",
         problems: checked.problems,
+        ids,
         ...work,
       };
 };

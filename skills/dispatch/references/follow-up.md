@@ -19,10 +19,10 @@ When `worktree reopen` refuses, its message gives the next step. A session of a 
 
 ## Steps
 
-Run `status show --resume` and take the step of its `reason`; an interrupted follow-up continues the same way. Start no first verification and no full review round: the first delivery had both, and a light review covers a late fix. Only a round that the user asks for is an exception. Edits to the spec or plan start no plan review.
+Run `status show --resume` and take the step of its `reason`; an interrupted follow-up continues the same way. Start no first verification and, unless the user asks, no full review round: the first delivery had both, and a light review covers a late fix. Edits to the spec or plan start no plan review.
 
 1. **`move-pending`**: rerun the action that the result names, before anything else.
-2. **`follow-up-empty`**: make the change in the integration checkout, yourself or through a writer under [fix routing](review-rules.md#fix), with the tests that it needs. Run the affected tests, then `worktree commit` with a reason that names the request. Rerun the setup command first when the checkout is new or its dependencies changed.
+2. **`follow-up-empty`**: make the change in the integration checkout, yourself or through a writer under [fix routing](review-rules.md#fix), with the tests that it needs. Run the affected tests, then `worktree commit` with a reason that names the request. If it repairs a finding that a review put off, append a new `accepted` ruling, or the page still lists it as put off. Rerun the setup command first when the checkout is new or its dependencies changed.
 3. **`checks-pending`**: `check run`, which runs every plan command on the new tree. Repair a failure and rerun.
 4. **`fix-review-lite-pending`**: `brief fix-review-lite`, then its light review and note, as `help brief fix-review-lite` states. It covers the commits that the user named too. A level that staffs no code review owes none. A repair is a new fix: check and review it as well.
 5. **`review-settled`, `verification-pending`** (action `re-check` or `brief verifier`): decide for each late fix, a named commit included, whether it changes proved behaviour. If it does, open a re-check and continue or launch the verifier on a new brief; else append an `unaffected` ruling with the reason that the proof still holds. `help verification re-check` holds the records.
@@ -36,9 +36,9 @@ For any other reason, first clear what its `evidence` names.
 
 ## Drop a follow-up
 
-A follow-up that already landed cannot be dropped. When the user wants it gone, [reopen](#take-the-request) and take the change back as a new follow-up, which lands as its own commit.
+A landed follow-up cannot be dropped: to undo it, [reopen](#take-the-request) and take the change back as a new follow-up.
 
-Only when the user gives up an open follow-up, run `worktree drop --reason "<reason>"`, because dropping discards work. The delivered work then counts as it did before the reopening: the spec, plan, story and page are back as they were, and `ref` keeps the dropped commits. Run `status show --resume` for the step that is left.
+Only when the user gives up an open follow-up, run `worktree drop --reason "<reason>"`, because dropping discards work. The delivered work then counts as before: spec, plan, story and page are restored, and `ref` keeps the dropped commits. Run `status show --resume` for the step that is left.
 
 ## Squash the commits
 

@@ -12,7 +12,6 @@ import {
   DESIGN_DECISION_ID_SOURCE,
   FINDING_ID_SOURCE,
   REQ_ID_SOURCE,
-  wholeWords,
 } from "./ids.ts";
 import { numberedRows } from "./patch.ts";
 import { plural } from "./sanitize.ts";
@@ -41,7 +40,8 @@ interface Idea {
   before: string;
   after: string;
   code: Citation[];
-  proof: { refs: string[]; text: string }[];
+  /** Without `text` the page prints each cited record itself. */
+  proof: { refs: string[]; text?: string }[];
   detail?: Detail;
 }
 
@@ -71,12 +71,18 @@ export interface StoryProblem {
   message: string;
 }
 
-export interface StoryFacts {
+/** The records that a story reference can name. */
+export interface ProofRecords {
+  claims: readonly Pick<ClaimRow, "id" | "claim" | "action" | "observed">[];
+  criteria: readonly (Pick<CriterionStatus, "criterion" | "state"> & {
+    title?: string;
+  })[];
+}
+
+export interface StoryFacts extends ProofRecords {
   /** The delivered diff; null when no checkout can show it, so only the story's form is judged. */
   files: readonly DeliveredFile[] | null;
-  claims: readonly Pick<ClaimRow, "id">[];
-  criteria: readonly Pick<CriterionStatus, "criterion" | "state">[];
-  /** The exact task and claim IDs of this run, which no story text may name. */
+  /** The exact task, claim, issue and concern IDs of this run, which no story text may name. */
   ids: readonly string[];
   /** The follow-ups of the work, the open one included; each needs its line. */
   followUps: number;
@@ -103,32 +109,78 @@ export const excerptRows = (
     .at(0);
 };
 
-const ID_FORMS = wholeWords(
-  [
+export const criterionName = (row: ProofRecords["criteria"][number]) =>
+  row.criterion === "contract"
+    ? "The project checks"
+    : (row.title ?? row.criterion);
+
+/** The words of the record that a reference names, each with its lead word, as the page prints them; a claim ID wins over a criterion ID. */
+export const recordedWords = (
+  { claims, criteria }: ProofRecords,
+  ref: string
+): { lead?: string; words: string }[] => {
+  const claim = claims.find((row) => row.id === ref);
+
+  if (claim) {
+    const { action, observed } = claim;
+
+    return action !== undefined && observed !== undefined
+      ? [
+          { lead: "We did", words: action },
+          { lead: "We saw", words: observed },
+        ]
+      : [{ words: claim.claim }];
+  }
+
+  const row = criteria.find((entry) => entry.criterion === ref);
+
+  return row ? [{ words: criterionName(row) }] : [];
+};
+
+/** A file name or path, which is a fact and keeps its letters. */
+export const PATH_SOURCE = String.raw`(?<![\w.-])(?:[\w.@()\[\]$-]+[/\\])*[\w.@()\[\]$-]*\.[A-Za-z]\w*`;
+
+/** Matches an internal ID, or else the path around one as the group `path`. */
+export const internalIdPattern = (runIds: readonly string[]) => {
+  const forms = [
     REQ_ID_SOURCE,
     DEC_ID_SOURCE,
     DESIGN_DECISION_ID_SOURCE,
     CRITERION_ID_SOURCE,
     FINDING_ID_SOURCE,
-  ].join("|")
-);
+    // An issue or concern under its cycle.
+    "[1-9][0-9]*:[CV][1-9][0-9]*",
+    // The longer of two IDs with one start must be tried first.
+    ...runIds.toSorted((a, b) => b.length - a.length).map(escapeRegExp),
+  ].join("|");
+
+  return new RegExp(
+    String.raw`(?<path>${PATH_SOURCE})|(?<![\w-])(?:${forms})\b`,
+    "gu"
+  );
+};
 
 /** Collects every problem in one pass, with the count of the words that show before the reader expands anything. */
 const storyReader = (facts: StoryFacts) => {
   const problems: StoryProblem[] = [];
   let words = 0;
 
-  const runIds =
-    facts.ids.length > 0
-      ? wholeWords(facts.ids.map(escapeRegExp).join("|"))
-      : undefined;
+  const idPattern = internalIdPattern(facts.ids);
 
   const report = (part: string, message: string) => {
     problems.push({ part, message });
   };
 
+  const namedIds = (text: string): string[] => [
+    ...new Set(
+      [...text.matchAll(idPattern)].flatMap((match) =>
+        match.groups?.["path"] === undefined ? [match[0]] : []
+      )
+    ),
+  ];
+
   const refuseIds = (text: string, part: string) => {
-    const found = [...new Set([...ID_FORMS(text), ...(runIds?.(text) ?? [])])];
+    const found = namedIds(text);
 
     if (found.length > 0) {
       report(
@@ -243,6 +295,7 @@ const storyReader = (facts: StoryFacts) => {
     list,
     detail,
     locator,
+    namedIds,
     words: () => words,
   };
 };
@@ -404,13 +457,26 @@ const checkIdea = (
   );
 
   reader.list(idea["proof"], `${part}.proof`, (item, at) => {
-    const proof = reader.object(item, at, ["refs", "text"]);
+    const proof = reader.object(item, at, ["refs"], ["text"]);
+    const printed: string[] = [];
 
     reader.list(proof?.["refs"], `${at}.refs`, (ref, refAt) => {
       checkRef(reader, ref, facts, refAt, true);
+
+      if (typeof ref === "string") {
+        printed.push(...recordedWords(facts, ref).map(({ words }) => words));
+      }
     });
 
     reader.prose(proof?.["text"], `${at}.text`, main);
+    const found = reader.namedIds(printed.join("\n"));
+
+    if (proof?.["text"] === undefined && found.length > 0) {
+      reader.report(
+        at,
+        `cites a record whose words name the internal ID ${found.join(", ")}; add text in plain words`
+      );
+    }
   });
 };
 

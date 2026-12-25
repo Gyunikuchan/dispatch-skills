@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { liteNoteKey } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import { formatFixCommit } from "../../../skills/dispatch/scripts/toolkit/fix-commit.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
@@ -118,7 +119,7 @@ test("report render writes every missing criterion without Git and rewrites the 
   assert.match(initial, /This change is not delivered yet\./u);
   assert.match(initial, /The written explanation of this change is missing\./u);
   assert.match(initial, /Needs your decision \(5\)/u);
-  assert.match(initial, /of 4 acceptance checks\./u);
+  assert.match(initial, /4 acceptance checks for this change: /u);
 
   fs.writeFileSync(path.join(f.session, "report.walkthrough.html"), "stale");
   const second = await invoke(f, "report", "render");
@@ -480,12 +481,83 @@ test("report render lists the open findings of every completed review round", as
 
   const page = pageOf(f);
 
-  assert.deepEqual(page.match(/Open review finding: [^<]*/gu), [
-    "Open review finding: Fault F001",
-    "Open review finding: Fault F002",
+  assert.deepEqual(page.match(/Open review finding: <\/b>[^<]*/gu), [
+    "Open review finding: </b>Fault F001",
+    "Open review finding: </b>Fault F002",
   ]);
-  assert.match(page, /2 review findings and/u);
+  assert.match(page, /2 findings from all reviews and/u);
   assert.doesNotMatch(page, /\.state/u);
+});
+
+test("report render groups the files by plan task, only when there are several", async () => {
+  for (const [count, grouped] of [
+    [1, false],
+    [2, true],
+  ] as const) {
+    const f = await fixture(count);
+    await completeFixture(f);
+
+    const result = await invoke(f, "report", "render");
+    assert.equal(result.exit, 0, result.output.summary);
+
+    assert.equal(
+      /<summary>Task 1 <small>1 file<\/small>/u.test(pageOf(f)),
+      grouped
+    );
+    assert.equal(/<h3>Read first /u.test(pageOf(f)), !grouped);
+  }
+});
+
+test("report render counts a fix that got a light review as reviewed, and a later ruling settles a put-off finding", async () => {
+  const f = await fixture(1);
+  const repo = await completeFixture(f);
+  const { head } = await commitReviewFix(f, repo, 1, "repair");
+
+  saveRound(f.session, "code-integration", 1, {
+    metadata: {
+      cap: 3,
+      startSeq: 0,
+      scope: "Full review",
+      target: { base: repo.base, head: repo.head },
+      spec: { path: "/work.spec.md", hash: `sha256:${"a".repeat(64)}` },
+      roster: [{ slot: "reviewer", reserve: false }],
+    },
+    slots: [doneSlot("reviewer")],
+    findings: [{ id: "R1-F001", severity: "SHOULD", defect: "Slow path" }],
+  });
+
+  const rule = async (ruling: string) => {
+    await append(f, {
+      kind: "ruling",
+      by: "orchestrator",
+      data: {
+        subject: "review:code-integration:R1-F001",
+        ruling,
+        ...(ruling === "accepted" && { fix: "proposed" }),
+        rationale: "because",
+      },
+    });
+
+    const result = await invoke(f, "report", "render");
+    assert.equal(result.exit, 0, result.output.summary);
+
+    return pageOf(f);
+  };
+
+  const before = await rule("deferred");
+  assert.match(before, /1 problem put off/u);
+  assert.match(before, /1 unreviewed fix/u);
+
+  await append(f, {
+    kind: "note",
+    by: "orchestrator",
+    key: liteNoteKey("code-integration", 1, 1),
+    data: { text: `kind code; commits=${head}` },
+  });
+
+  const after = await rule("accepted");
+  assert.doesNotMatch(after, /put off|unreviewed fix/u);
+  assert.match(after, /1 round of code review, 1 finding, none open\./u);
 });
 
 test("report render rejects early complete, unbound and positional input cases", async () => {
@@ -1429,7 +1501,7 @@ test("report render counts an inspection that a clean sync preserved and asks ag
   );
 
   // The preserved inspection reads as inspected, never as a run command.
-  assert.match(preserved.page, /<span class="chip r">Read only<\/span>/u);
+  assert.match(preserved.page, /<span class="chip r">Read, not run<\/span>/u);
 
   const changed = await summaryAfterCleanSync(true);
 
@@ -1437,7 +1509,10 @@ test("report render counts an inspection that a clean sync preserved and asks ag
     changed.summary,
     /SC verified 0, manual 0, waived 0, missing 2;/u
   );
-  assert.doesNotMatch(changed.page, /<span class="chip r">Read only<\/span>/u);
+  assert.doesNotMatch(
+    changed.page,
+    /<span class="chip r">Read, not run<\/span>/u
+  );
 });
 
 // SECTION: proof section
@@ -1732,6 +1807,35 @@ test("report render proof section keeps the HEAD, the report link and fix lines 
     assert.ok(
       proof.includes(`- **HEAD:** \`${HEAD}\` plus uncommitted changes`),
       proof
+    );
+  });
+});
+
+test("report render shows a claim's recorded image beside the claim in the idea that cites it", async () => {
+  await withProof(async (f) => {
+    await addVerification(
+      f,
+      1,
+      { rows: [observedRow("A1", "REQ-1")] },
+      { outcome: "proved" }
+    );
+    await writeStory(f, {
+      ideas: [
+        {
+          title: "New content",
+          before: "Old",
+          after: "New",
+          code: [{ path: "src/task-1.ts", lines: "1" }],
+          proof: [{ refs: ["A1"] }],
+        },
+      ],
+    });
+
+    const { page } = await renderReport(f);
+
+    assert.match(
+      defined(page),
+      /We did<\/b> ran the flow<\/p><p><b>We saw<\/b> it worked<\/p><figure><img alt="claim \[id\]" src="data:image\/png;base64,cG5n">/u
     );
   });
 });
@@ -2379,8 +2483,8 @@ test("report render standalone summary writes both outputs in a bound session an
     await addOther(f, 2, [inspectedRow("B1", "REQ-2")], { reason: "named" });
 
     const { result, page, summary } = await renderReport(f);
-    assert.ok(defined(page).includes("claim A1"));
-    assert.ok(!defined(page).includes("claim B1"));
+    assert.ok(defined(page).includes("All 1 claim and"));
+    assert.ok(defined(page).includes("ran the flow \u2192 it worked"));
     assert.ok(defined(summary).includes("| B1 | REQ-2 |"));
     assert.ok(!defined(summary).includes("| A1 |"));
     // The plan's checks never leak into another tree's summary.

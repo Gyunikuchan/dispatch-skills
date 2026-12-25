@@ -48,6 +48,8 @@ export interface ProofView {
   rows: ClaimRow[];
   limits: LimitEntry[];
   concerns: ProofConcern[];
+  /** The requirements of the spec that no claim names. */
+  gaps?: string[];
   warnings: string[];
   cycles: {
     cycle: number;
@@ -187,7 +189,7 @@ export const proofView = (
 
   const viewSeqs = new Set(records.map((record) => record.seq));
 
-  const { spec, specHash, report, dirty, artifacts } = proof.data;
+  const { spec, specHash, report, dirty, artifacts, gaps } = proof.data;
 
   const table = storedTable(proof.data);
 
@@ -240,6 +242,7 @@ export const proofView = (
         }),
       };
     }),
+    ...(gaps !== undefined && { gaps }),
     warnings: proofWarnings(fold, target),
     cycles: verificationCycles(fold)
       .filter((entry) => viewSeqs.has(entry.record?.seq ?? 0))

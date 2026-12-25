@@ -108,6 +108,9 @@ const view = (overrides: Partial<WalkthroughView> = {}): WalkthroughView => ({
   edits: [],
   deviations: [],
   deferred: [],
+  ids: [],
+  taskGroups: [],
+  reviewRounds: 1,
   ...overrides,
 });
 
@@ -135,9 +138,15 @@ test("the page shows its parts in the reader's order", () => {
     "Commit 1234567890ab on main",
     "No open blockers",
     "Medium risk",
-    "1 tested, 0 only read, 0 not proved",
+    "Nothing unsettled",
     "Why this change",
     "What changed",
+    "How it was checked",
+    "1 claim for this change: 1 shown by an automated test.",
+    "Nothing was tried live.",
+    "1 round of code review, 0 findings, none open.",
+    "AI agents did the work, the tests and the reviews.",
+    // NOTE: parity: the user guide names the heading that the page prints.
     "What could still go wrong",
     "A repeat run costs money.",
     "To undo it",
@@ -168,7 +177,13 @@ const openCases: [string, Partial<WalkthroughView>, string][] = [
     "an open finding",
     {
       findings: [
-        { summary: "Lost data", severity: "MUST", ruling: null, rationale: "" },
+        {
+          integration: true,
+          summary: "Lost data",
+          severity: "MUST",
+          ruling: null,
+          rationale: "",
+        },
       ],
     },
     "Open review finding: Lost data",
@@ -178,6 +193,7 @@ const openCases: [string, Partial<WalkthroughView>, string][] = [
     {
       findings: [
         {
+          integration: true,
           summary: "Race",
           severity: "MUST",
           ruling: "rejected",
@@ -204,12 +220,12 @@ const openCases: [string, Partial<WalkthroughView>, string][] = [
   [
     "unreadable review records",
     { reviewsUnreadable: true },
-    "review records cannot be read",
+    "so their result is unknown",
   ],
   [
     "unreadable review coverage",
     { coverage: { state: "unreadable", message: "bad" } },
-    "review records cannot be read",
+    "so their result is unknown",
   ],
 ];
 
@@ -218,22 +234,36 @@ for (const [name, overrides, line] of openCases) {
     const text = seen(overrides);
 
     assert.match(text, /Needs your decision \(1\)/u);
-    assert.ok(text.includes(line), text);
+    assert.match(text, /1 thing to know/u);
+    assert.equal(text.split(line).length, 2, text);
   });
 }
 
 test("a settled or confirmed finding blocks nothing", () => {
   const text = seen({
     findings: [
-      { summary: "a", severity: "MUST", ruling: "accepted", rationale: "" },
       {
+        integration: true,
+        summary: "a",
+        severity: "MUST",
+        ruling: "accepted",
+        rationale: "",
+      },
+      {
+        integration: true,
         summary: "b",
         severity: "MUST",
         ruling: "rejected",
         rationale: "",
         confirmed: true,
       },
-      { summary: "c", severity: "SHOULD", ruling: "rejected", rationale: "" },
+      {
+        integration: true,
+        summary: "c",
+        severity: "SHOULD",
+        ruling: "rejected",
+        rationale: "",
+      },
     ],
   });
 
@@ -259,15 +289,6 @@ const badNews: [string, Partial<WalkthroughView>, string][] = [
     "an unproved claim",
     { proof: proof({ rows: [claim("A1", "not proved")] }) },
     "Not proved: claim A1",
-  ],
-  [
-    "an authored risk",
-    {
-      story: story({
-        risks: [{ text: "Slow on big repos.", effect: "Waits." }],
-      }),
-    },
-    "Slow on big repos.",
   ],
   [
     "an unanswered concern",
@@ -317,6 +338,7 @@ const badNews: [string, Partial<WalkthroughView>, string][] = [
     {
       findings: [
         {
+          integration: true,
           summary: "a",
           severity: "SHOULD",
           ruling: "deferred",
@@ -345,13 +367,7 @@ const badNews: [string, Partial<WalkthroughView>, string][] = [
     { proof: proof({ limits: [{ cycle: 1, text: "no Mac" }] }) },
     "[+] 1 recorded limit",
   ],
-  [
-    "a proof warning",
-    { proof: proof({ warnings: ["gap"] }) },
-    "[+] 1 proof warning",
-  ],
   ["reduced review coverage", { coverage }, "[+] 1 gap in review coverage"],
-  ["an unplanned file", { unplanned: ["x.ts"] }, "[+] 1 unplanned file"],
   [
     "an unreviewed fix",
     {
@@ -363,12 +379,22 @@ const badNews: [string, Partial<WalkthroughView>, string][] = [
   ],
 ];
 
+test("an authored risk is visible and is no unsettled item", () => {
+  const text = seen({
+    story: story({ risks: [{ text: "Slow on big repos.", effect: "Waits." }] }),
+  });
+
+  assert.ok(text.includes("Slow on big repos."), text);
+  assert.match(text, /Nothing unsettled/u);
+});
+
 for (const [name, overrides, line] of badNews) {
   test(`${name} is visible without a click`, () => {
     const text = seen(overrides);
 
     assert.ok(text.includes(line), text);
     assert.match(text, /No open blockers/u);
+    assert.match(text, /\b1 thing to know/u);
   });
 }
 
@@ -400,10 +426,11 @@ test("a proof line takes its label from the records, the weakest one first", () 
   ];
 
   const cases: [string[], string][] = [
-    [["T"], "Tested"],
-    [["SC3"], "Tested"],
+    [["T"], "Tried live"],
+    [["SC3"], "Automated test"],
     [["SC1", "T"], "Confirmed by the user"],
-    [["I", "SC1"], "Read only"],
+    [["SC1", "SC3"], "Automated test"],
+    [["I", "SC1"], "Read, not run"],
     [["SC2", "I"], "Waived by the user"],
     [["N", "SC2"], "Not proved"],
     [["F", "N"], "Failed"],
@@ -419,7 +446,10 @@ test("a proof line takes its label from the records, the weakest one first", () 
       }),
     });
 
-    assert.ok(text.includes(`${label}the line`), `${refs.join(",")}: ${text}`);
+    assert.ok(
+      text.includes(`${label}\nthe line`),
+      `${refs.join(",")}: ${text}`
+    );
   }
 
   assert.ok(
@@ -429,7 +459,7 @@ test("a proof line takes its label from the records, the weakest one first", () 
       story: story({
         ideas: [{ ...idea("x"), proof: [{ refs: ["SC2"], text: "the line" }] }],
       }),
-    }).includes("the line (Reason for the waiver: no device)")
+    }).includes("the line\nReason for the waiver: no device")
   );
 });
 
@@ -443,8 +473,10 @@ test("counts use criteria when the verification holds no claim", () => {
     ],
   });
 
-  assert.match(text, /1 tested, 1 only read, 0 not proved/u);
-  assert.match(text, /of 2 acceptance checks/u);
+  assert.match(
+    text,
+    /2 acceptance checks for this change: 1 shown by an automated test, 1 read but not run\./u
+  );
 });
 
 test("further ideas show their title and hold their content in a fold", () => {
@@ -613,7 +645,7 @@ test("files that hold no diff to show list what they are", () => {
   assert.ok(page.includes("Generated file: line counts only"));
 });
 
-test("screenshots embed within the limits and are named when left out", () => {
+test("screenshots embed within the limits, and a line says why one is left out", () => {
   const entries = ["ok", "big", "gone", "a", "b", "c", "d"].map(
     (name) => `shots/${name}.png`
   );
@@ -638,12 +670,19 @@ test("screenshots embed within the limits and are named when left out", () => {
   });
 
   assert.ok(page.includes('src="data:image/png;base64,AQID"'));
-  assert.ok(page.includes("Screenshot big.png left out"));
-  assert.ok(page.includes("Screenshot gone.png left out"));
   // Three full-size images fit beside the small one; the fourth does not.
   assert.equal(PAGE_IMAGE_BYTES / IMAGE_BYTES, 4);
-  assert.ok(page.includes("Screenshot d.png left out"));
-  assert.ok(!page.includes("Screenshot c.png left out"));
+
+  const left = (reason: string) =>
+    page.split(`Screenshot left out: ${reason}.`).length - 1;
+
+  assert.equal(left("it is too large to include"), 1);
+  assert.equal(left("the file could not be read"), 1);
+  assert.equal(
+    left("the screenshots before it use all the room for images"),
+    1
+  );
+  assert.ok(!page.includes(".png"));
   assert.ok(page.includes("https://ci.example/run"));
   assert.ok(!page.includes("log.txt"));
 });
@@ -726,16 +765,26 @@ test("the page holds no script, no outside link and no session data", () => {
       },
     ],
     openEscalations: [{ summary: s }],
-    findings: [{ summary: s, severity: "MUST", ruling: null, rationale: s }],
+    findings: [
+      {
+        integration: true,
+        summary: s,
+        severity: "MUST",
+        ruling: null,
+        rationale: s,
+      },
+    ],
     coverage: {
       ...coverage,
       overridden: [{ slot: s, quote, seq: 1 }],
     },
     reviewFixes: [{ commit: "e".repeat(40), reason: s, status: s }],
+    reviewRounds: 0,
     unplanned: [s],
     edits: [{ artifact: s, class: s, rationale: s }],
     deviations: [s],
     deferred: [s],
+    ids: ["A1", "A2"],
   };
 
   const page = html(overrides);
@@ -783,7 +832,7 @@ test("a repository path keeps its folders, whatever the repository root and its 
   });
 
   for (const file of [...files, "src/y.ts"]) {
-    assert.ok(page.includes(`<li>${file}</li>`), file);
+    assert.ok(page.includes(`<li>File outside the plan: ${file}</li>`), file);
   }
 });
 
@@ -816,6 +865,7 @@ test("a finding that was rated down says so, and an inspected check keeps its ev
   const page = html({
     findings: [
       {
+        integration: true,
         summary: "a",
         severity: "SHOULD",
         ruling: "rejected",
@@ -835,4 +885,230 @@ test("a finding that was rated down says so, and an inspected check keeps its ev
 
   assert.match(page, /Moderate, rated down from serious, rejected/u);
   assert.match(page, /read the parser/u);
+});
+
+test("each record that an idea cites prints what was tried and seen, else its claim", () => {
+  const rows = [
+    claim("A1", "observed", { action: "ran undo", observed: "files back" }),
+    claim("A2", "tested"),
+  ];
+
+  const text = seen({
+    proof: proof({ rows }),
+    criteria: [{ criterion: "SC1", state: "manual", title: "Totals add up" }],
+    story: story({
+      ideas: [{ ...idea("x"), proof: [{ refs: ["A1", "A2", "SC1"] }] }],
+    }),
+  });
+
+  assertOrder(text, [
+    "Tried live\nWe did ran undo\nWe saw files back",
+    "Automated test\nclaim A2",
+    "Confirmed by the user\nTotals add up",
+  ]);
+  assert.ok(!text.includes("claim A1"), text);
+  assert.ok(!text.includes("Nothing was tried live."), text);
+});
+
+test("an image shows once, beside its claim in the citing idea, and cited images take the budget first", () => {
+  const rows = [
+    claim("A2", "observed", {
+      evidence: ["shots/u1.png", "shots/u2.png", "shots/u3.png"],
+    }),
+    claim("A1", "observed", {
+      evidence: ["shots/cited.png", "shots/more.png"],
+    }),
+    claim("A3", "observed", { evidence: ["shots/cited.png"] }),
+  ];
+
+  const screenshots = new Map(
+    rows
+      .flatMap((row) => row.evidence)
+      .map((entry) => [entry, new Uint8Array(IMAGE_BYTES)])
+  );
+
+  const page = html({
+    proof: proof({ rows }),
+    screenshots,
+    story: story({
+      ideas: [idea("first"), idea("second")],
+    }),
+  });
+
+  assert.equal(page.split("<img").length - 1, PAGE_IMAGE_BYTES / IMAGE_BYTES);
+  assertOrder(page, [
+    "Proof of first",
+    '<img alt="claim A1"',
+    "<figcaption>claim A1</figcaption>",
+    '<img alt="claim A1"',
+    "Proof of second",
+    "How it was checked",
+    '<img alt="claim A2"',
+    '<img alt="claim A2"',
+    "Screenshot left out",
+  ]);
+});
+
+test("a page without images says nothing about screenshots", () => {
+  assert.ok(!html().toLowerCase().includes("screenshot"));
+});
+
+test("a settled fix or finding, a warning and an unplanned file leave the risks", () => {
+  const text = seen({
+    proof: proof({
+      warnings: ["odd record"],
+      fixes: [{ commit: C, reason: "typo", state: "re-checked" }],
+    }),
+    reviewFixes: [{ commit: C, reason: "typo", status: "re-reviewed" }],
+    findings: [
+      {
+        integration: true,
+        summary: "Old fault",
+        severity: "SHOULD",
+        ruling: "accepted",
+        rationale: "",
+      },
+    ],
+    unplanned: ["x.ts"],
+  });
+
+  assert.match(text, /Nothing unsettled/u);
+
+  const risks = text.slice(
+    // NOTE: parity: the user guide names the heading that the page prints.
+    text.indexOf("What could still go wrong"),
+    text.indexOf("Check it yourself")
+  );
+
+  for (const settled of ["typo", "Old fault", "odd record", "x.ts"]) {
+    assert.ok(!risks.includes(settled), risks);
+  }
+});
+
+test("each unsettled item counts once, also when two sources name it", () => {
+  const cases: Partial<WalkthroughView>[] = [
+    {
+      proof: proof({
+        fixes: [{ commit: C, reason: "typo", state: "unaddressed" }],
+      }),
+      reviewFixes: [{ commit: C, reason: "typo", status: "not verified" }],
+      proofFinal: false,
+    },
+    {
+      openEscalations: [{ summary: "Settle the race" }],
+      findings: [
+        {
+          integration: true,
+          escalated: true,
+          summary: "Race",
+          severity: "MUST",
+          ruling: "rejected",
+          rationale: "no",
+        },
+      ],
+    },
+    {
+      deferred: ["Raise the limit"],
+      findings: [
+        {
+          integration: false,
+          summary: "Raise the limit",
+          severity: "SHOULD",
+          ruling: "deferred",
+          rationale: "",
+        },
+      ],
+    },
+    { proof: proof({ gaps: ["REQ-2", "REQ-3"] }) },
+    { reviewRounds: 0 },
+  ];
+
+  for (const overrides of cases) {
+    assert.match(seen(overrides), /\b1 thing to know/u);
+  }
+});
+
+test("the review result counts the integration code review only, and says when none ran", () => {
+  const finding = {
+    summary: "a",
+    severity: "SHOULD",
+    ruling: null,
+    rationale: "",
+  };
+
+  assert.match(
+    seen({
+      reviewRounds: 3,
+      findings: [
+        { ...finding, integration: true },
+        { ...finding, integration: false, summary: "b" },
+      ],
+    }),
+    /3 rounds of code review, 1 finding, 1 open\./u
+  );
+
+  const none = seen({ reviewRounds: 0 });
+
+  assertOrder(none, [
+    "How it was checked",
+    "No independent review ran.",
+    "AI agents did the work and the tests.",
+    "No independent review ran on this change.",
+  ]);
+});
+
+test("recorded text shows no internal ID, hash or session file name, while paths, commands and delivered commits stay", () => {
+  const recorded =
+    "REQ-1 DEC-2 SC3 R1-F001 T4 A2.1 1:V1 1:C2 C3 broke 9f8e7d6 and 1234567890ab per check.json in docs/T4.md and src/cafe1234.ts after 3000000 runs";
+
+  const text = seen({
+    ids: ["T4", "A2", "A2.1", "C3"],
+    openEscalations: [{ summary: recorded }],
+    proof: proof({ artifacts: ["verification/1/check.json"] }),
+    story: story({
+      checks: [{ title: "Run", why: "See.", run: "git show 9f8e7d6 # SC3" }],
+    }),
+  });
+
+  assert.ok(
+    text.includes(
+      "[id] [id] [id] [id] [id] [id] [id] [id] [id] broke [hash] and 1234567890ab per [session file] in docs/T4.md and src/cafe1234.ts after 3000000 runs"
+    ),
+    text
+  );
+  assert.ok(text.includes("git show 9f8e7d6 # SC3"), text);
+  assert.ok(text.includes("Commit 1234567890ab on main"), text);
+});
+
+test("several plan tasks group the files in closed folds with their counts, and code starts folded", () => {
+  const files = ["src/b.ts", "src/a.ts", "src/c.ts"].map((file) =>
+    textFile(file)
+  );
+
+  const overrides = {
+    files,
+    taskGroups: [
+      { title: "Add totals", files: ["src/b.ts", "src/a.ts"] },
+      { title: "Nothing delivered", files: [] },
+      { title: "Other changes", files: ["src/c.ts"] },
+    ],
+  };
+
+  const text = seen(overrides);
+
+  assertOrder(text, [
+    "[+] Add totals 2 files +2 −2",
+    "[+] Other changes 1 file +1 −1",
+  ]);
+  assert.ok(!text.includes("Nothing delivered"), text);
+  assert.ok(!text.includes("src/b.ts"), text);
+  assert.ok(text.includes("[+] The new line"), text);
+  assert.ok(!text.includes("+new"), text);
+  // The cited file leads its group, and its diff keeps the anchor that the idea links to.
+  assertOrder(html(overrides), [
+    "Add totals",
+    'id="f-0"',
+    'id="f-1"',
+    "Other changes",
+  ]);
 });

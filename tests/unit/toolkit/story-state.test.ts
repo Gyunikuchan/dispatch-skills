@@ -143,6 +143,16 @@ test("a follow-up's story reads the whole work, open and landed, and marks the f
   assert.deepEqual(landed.files, open.files);
   assert.deepEqual(landed.shared, open.shared);
 
+  // A proof without text prints the plan's wording of the criterion, not its ID.
+  const written = fs.readFileSync(landed.path, "utf-8");
+  fs.writeFileSync(
+    landed.path,
+    written.replace(/"proof":\[[^\]]*\][^\]]*\]/u, '"proof":[{"refs":["SC1"]}]')
+  );
+  const printed = await state(null);
+  assert.deepEqual(printed.problems, []);
+  fs.writeFileSync(landed.path, written);
+
   // Later work in the checkout is not delivered, so it does not show.
   await repo.commit({ "src/late.ts": "late\n" });
   assert.deepEqual(await state(repo.checkout), landed);

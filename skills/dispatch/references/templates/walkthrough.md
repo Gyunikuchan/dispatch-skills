@@ -26,9 +26,7 @@ The reader has not seen the task, the repository or this session, and decides fr
       "code": [
         { "path": "src/rounds.ts", "lines": "12-20", "note": "The new rule" }
       ],
-      "proof": [
-        { "refs": ["A1.1"], "text": "A request after a pass starts a round." }
-      ]
+      "proof": [{ "refs": ["A1.1"] }]
     }
   ],
   "risks": [
@@ -63,9 +61,9 @@ The reader has not seen the task, the repository or this session, and decides fr
 - Word limit: 500 visible words, split on whitespace; `detail.text`, `updates` and the folded part of an idea do not count.
 - Detail: `why`, an idea, a risk, `undo` and a check take `detail: {label, text}`. Use it to explain a visible point, never as the only sign of a problem.
 - Undo: point at no list, command or number of commits: a squash changes them, and the page adds its own revert command.
-- IDs: name no requirement, decision, criterion, task, finding or claim ID outside `refs`, `ref` and the path of a delivered file. Say what the thing is instead.
+- IDs: name no requirement, decision, criterion, task, finding, claim, issue or concern ID outside `refs`, `ref` and delivered file paths. Say what the thing is instead.
 - Citations: every idea cites at least one file of the delivered diff. `lines` is `"n"` or `"n-m"` on the new side: at most 25 diff lines inside one hunk, removed lines included, with at least one changed line. `note` says what to look for.
-- Proof: each `refs` entry is a claim ID of the verification record, else a criterion ID. A `missing` criterion proves nothing. The toolkit labels the line by its weakest ref, so write what the proof shows, not its grade.
+- Proof: `refs` are claim IDs of the verification, else criterion IDs; a `missing` criterion proves nothing. The page prints each cited record and its screenshot, so cite the claims that show the idea best. Add `text`, which replaces the recorded words, only where a record is unclear.
 
 ## After a follow-up
 
@@ -74,6 +72,6 @@ First make every part describe the work as it now stands, because a new reader n
 ## Field notes
 
 - `code[].side`: `"old"` reads `lines` on the removed side; the default is `"new"`.
-- `gaps`: `[{ "ref": "SC3", "text": "…" }]` rewords an unproved claim or missing criterion in plain words. The page lists it either way.
+- `gaps`: `[{ "ref": "SC3", "text": "…" }]` rewords an unproved claim or missing criterion. The page lists it either way.
 - A delivered diff with no file (no-op): an idea needs no citation, so give `code` as `[]`.
 - A binary, generated, withheld or empty file has no shown diff: cite its `path` without `lines`.

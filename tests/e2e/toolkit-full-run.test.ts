@@ -250,7 +250,7 @@ test("one caller commit through public entry preserves standalone review", async
   // The page holds the story, the delivered code and the proof of each criterion.
   assert.match(page, /The file now holds the new work/u);
   assert.match(page, /export const value = 2;/u);
-  assert.match(page, /<span class="chip t">Tested<\/span>/u);
+  assert.match(page, /<span class="chip t">Automated test<\/span>/u);
   assert.match(page, /<span class="chip t">Confirmed by the user<\/span>/u);
 
   await tool(["worktree", "cleanup"]);

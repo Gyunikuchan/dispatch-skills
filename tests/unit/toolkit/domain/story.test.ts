@@ -44,7 +44,16 @@ const binary: DeliveredFile = {
 
 const facts: StoryFacts = {
   files: [textFile, binary],
-  claims: [{ id: "A1.1" }],
+  claims: [
+    { id: "A1.1", claim: "Totals add up" },
+    {
+      id: "A1.2",
+      claim: "See REQ-1",
+      action: "ran undo",
+      observed: "files back",
+    },
+    { id: "A1.3", claim: "Meets 1:V1 of T7" },
+  ],
   criteria: [
     { criterion: "SC1", state: "verified" },
     { criterion: "SC2", state: "missing" },
@@ -274,4 +283,47 @@ test("without a diff only the form of the story is judged", () => {
   });
 
   assert.deepEqual(problemsOf(unknown, { ...facts, files: null }), ["title"]);
+});
+
+test("a proof line may leave its text to the records, unless their words name an internal ID", () => {
+  const cited = (ref: string, text?: string) =>
+    edited((draft) => {
+      draft.ideas = [
+        {
+          ...idea(),
+          proof: [{ refs: [ref], ...(text !== undefined && { text }) }],
+        },
+      ];
+    });
+
+  // The page prints what was tried and seen, so the ID in this claim never shows.
+  for (const value of [
+    cited("A1.1"),
+    cited("A1.2"),
+    cited("A1.3", "It works"),
+  ]) {
+    assert.deepEqual(problemsOf(value), []);
+  }
+
+  assert.deepEqual(problemsOf(cited("A1.3")), ["ideas[0].proof[0]"]);
+
+  // Recorded words stay out of the word limit.
+  const long = edited((draft) => {
+    Object.assign(draft, sized(STORY_WORD_LIMIT - 18));
+    draft.ideas = draft.ideas.map((item) => ({
+      ...item,
+      proof: [{ refs: ["A1.1"] }],
+    }));
+  });
+
+  assert.deepEqual(problemsOf(long), []);
+
+  // An issue or concern ID of the run is internal too.
+  assert.deepEqual(
+    problemsOf(cited("A1.1", "Fixed 2:V1 and C4"), {
+      ...facts,
+      ids: ["C4"],
+    }),
+    ["ideas[0].proof[0].text"]
+  );
 });

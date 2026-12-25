@@ -2838,7 +2838,7 @@ const syncFixture = async (plan = PLAN) => {
       {
         subject: `review:code-integration:${id}`,
         ruling: kind,
-        fix: "proposed",
+        ...(kind === "accepted" && { fix: "proposed" }),
         rationale: "Judged against the spec",
       },
       "orchestrator"
@@ -3085,6 +3085,72 @@ test("an open follow-up names the step and the follow-up guide at each point, an
   await shows("move-pending", "worktree drop");
   await s.append("integrate", "closed", { phase: "closed", reason: "stop" });
   await shows("closed", "worktree cleanup");
+});
+
+test("an accepted ruling below MUST on a put-off finding opens no review step once a commit moved the reviewed target", async () => {
+  const s = await syncFixture();
+
+  s.completeRound([SHOULD_FINDING]);
+  await s.ruling("R1-F001", "deferred");
+  await s.verification();
+  await s.evidence();
+
+  // Before any commit the same ruling owes the fix.
+  const unmoved = await syncFixture();
+
+  unmoved.completeRound([SHOULD_FINDING]);
+  await unmoved.ruling("R1-F001");
+  const owed = await unmoved.resume();
+
+  assert.equal(owed.reason, "findings-pending");
+
+  const delivered = async (key: string, from: string, source: string) => {
+    await s.append("integrate", key, {
+      phase: "delivered",
+      dest: { path: s.f.root, branch: "main" },
+      from,
+      source,
+      noop: true,
+    });
+  };
+
+  await delivered("delivered", SYNC.reviewed, SYNC.reviewed);
+  await s.append("integrate", "reopened", {
+    ...reopenedFollowUp,
+    included: [],
+  });
+  s.script.chain.push([SYNC.merge, SYNC.reviewed, SYNC.caller]);
+  s.script.head = SYNC.merge;
+  await s.repair(SYNC.repair);
+  await s.evidence();
+  await s.append(
+    "note",
+    "fix-review-lite:code-integration:1:1",
+    { text: `kind code; commits=${SYNC.repair}` },
+    "orchestrator"
+  );
+  await s.append(
+    "ruling",
+    "late-fix",
+    {
+      subject: `late-fix:${SYNC.repair}`,
+      ruling: "unaffected",
+      rationale: "The proof still holds",
+    },
+    "orchestrator"
+  );
+  await writeStory(s.f);
+
+  const settled = await s.resume();
+
+  await s.ruling("R1-F001");
+  assert.deepEqual(await s.resume(), settled);
+  assert.equal(settled.reason, "delivery-pending");
+
+  await delivered("delivered-again", SYNC.merge, SYNC.repair);
+  const landed = await s.resume();
+
+  assert.equal(landed.reason, "delivered");
 });
 
 test("a design session and its increments take no follow-up", async () => {
