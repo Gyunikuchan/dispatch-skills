@@ -10,7 +10,6 @@ import { launchDigest } from "../../../skills/dispatch/scripts/lib/usage/dispatc
 import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { FILE_PLAN } from "../../helpers/artifacts.ts";
-import { writeJson } from "../../helpers/files.ts";
 import {
   defined,
   listOf,
@@ -21,9 +20,11 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { expectCall } from "../../helpers/session-call.ts";
-import { sessionFixture, createSession } from "../../helpers/session-world.ts";
+import { createSession } from "../../helpers/session-world.ts";
 import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
+import { diagnosedSession } from "./helpers/diagnosed-session.ts";
+import { reportRow } from "./helpers/report-table.ts";
 import { resumeSession } from "./helpers/resume-session.ts";
 import { patchManifest, writeCapture, captureBody } from "./helpers/session.ts";
 
@@ -216,14 +217,7 @@ const posix = (file: string) => file.split(path.sep).join("/");
 
 /** A design session and one completed increment session per window, all captured on one Claude host session. */
 const designWithIncrements = async (windows: [number, number][]) => {
-  const f = sessionFixture({ memory: true });
-  const skill = path.join(f.root, "skill");
-
-  fs.mkdirSync(skill);
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
+  const f = diagnosedSession();
 
   const design = f.session;
   const designName = path.basename(design);
@@ -300,7 +294,6 @@ const designWithIncrements = async (windows: [number, number][]) => {
     env: Record<string, string>
   ) => {
     Object.assign(f.deps, {
-      skillRoot: skill,
       clock: () => 9000,
       env: { HOME, USERPROFILE: HOME, ...env },
       hostUsageFs: usageFs(files),
@@ -316,8 +309,8 @@ const designWithIncrements = async (windows: [number, number][]) => {
 
 const stageTokens = (report: string) =>
   Number(
-    /^\| spec \| [^|]+\| [^|]+\| (?<tokens>\d+) \|/mu.exec(report)?.groups?.[
-      "tokens"
+    reportRow(report, "### Spend & Turns by Stage", { Stage: "spec" })[
+      "Tokens (all classes)"
     ]
   );
 

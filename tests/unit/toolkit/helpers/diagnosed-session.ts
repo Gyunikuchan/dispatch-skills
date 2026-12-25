@@ -6,6 +6,7 @@ import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts
 import { isRecord } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { readCaptures } from "../../../../skills/dispatch/scripts/toolkit/capture-store.ts";
 import type { Fold } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
+import { writeJson } from "../../../helpers/files.ts";
 import {
   defined,
   listOf,
@@ -14,7 +15,8 @@ import {
   text,
   withFields,
 } from "../../../helpers/guards.ts";
-import type { sessionFixture } from "../../../helpers/session-world.ts";
+import { sessionFixture } from "../../../helpers/session-world.ts";
+import { minimalConfig } from "../../../helpers/skill-copy.ts";
 import { missingDb } from "../../../helpers/usage-fs.ts";
 import { ledgerRow } from "./ledger-row.ts";
 import {
@@ -23,6 +25,19 @@ import {
   writeCapture,
   captureBody,
 } from "./session.ts";
+
+/** A session in memory whose skill config turns diagnostics on, or off. */
+export const diagnosedSession = ({ enabled = true } = {}) => {
+  const f = sessionFixture({ memory: true });
+  const skill = path.join(f.root, "skill");
+  writeJson(
+    path.join(skill, "config.jsonc"),
+    minimalConfig({ diagnostics: enabled })
+  );
+  f.deps.skillRoot = skill;
+
+  return f;
+};
 
 /** The capture bodies of `session` in name order. */
 export const captureBodies = (session: string) =>
@@ -195,12 +210,9 @@ export const choiceRuling = (
   data: { subject, ruling, rationale: "Checked against the source.", ...extra },
 });
 
-export const choiceFold = (...records: ReturnType<typeof choiceRuling>[]) => {
-  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  const fold = { records, lastSeq: records.length } as Fold;
-
-  return fold;
-};
+export const choiceFold = (
+  ...records: ReturnType<typeof choiceRuling>[]
+): Fold => ({ records, lastSeq: records.length });
 
 const STAGE_T0 = Date.parse("2026-11-01T10:00:00.000Z");
 

@@ -31,7 +31,13 @@ import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";
-import { attempt, finding, roundSubject } from "./helpers/diagnosed-session.ts";
+import {
+  attempt,
+  finding,
+  roundSubject,
+  diagnosedSession,
+} from "./helpers/diagnosed-session.ts";
+import { assertRow } from "./helpers/report-table.ts";
 import {
   captureRuns,
   writeCapture,
@@ -172,8 +178,7 @@ test("review yield credits every source of an issue and counts each issue once",
     attempt(subject, { slot: "agy[0]", platform: "agy", model: "model-c" }),
   ]);
 
-  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  const fold = {
+  const fold: Fold = {
     records: [
       ruling(1, review, "R1-F001", "accepted"),
       ruling(2, review, "R1-F002", "rejected"),
@@ -190,7 +195,7 @@ test("review yield credits every source of an issue and counts each issue once",
       ruling(7, review, "R1-F007", "accepted"),
     ],
     lastSeq: 7,
-  } as Fold;
+  };
 
   const facts = sessionFacts(f.session, fold, "complete");
 
@@ -317,8 +322,7 @@ test("unconfigured native responder renders unavailable instead of the roster mo
       },
     ],
   });
-  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  const fold = { records: [], lastSeq: 0 } as Fold;
+  const fold: Fold = { records: [], lastSeq: 0 };
   const facts = sessionFacts(f.session, fold, "complete");
   const row = facts.invocations.find((i) => i.slot === "codex[0]");
   assert.ok(row, "the native invocation is reported");
@@ -392,14 +396,13 @@ test("review yield credits the model of the answering attempt when a reserve ser
     }),
   ]);
 
-  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  const fold = {
+  const fold: Fold = {
     records: [
       ruling(1, review, "R1-F001", "accepted"),
       ruling(2, review, "R1-F002", "accepted"),
     ],
     lastSeq: 2,
-  } as Fold;
+  };
 
   const facts = sessionFacts(f.session, fold, "complete");
 
@@ -567,11 +570,10 @@ test("review yield reads earlier generations from slot texts and folds a repeat 
     }),
   ]);
 
-  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  const fold = {
+  const fold: Fold = {
     records: [ruling(1, review, "R2-F001", "accepted")],
     lastSeq: 1,
-  } as Fold;
+  };
 
   const facts = sessionFacts(f.session, fold, "complete");
 
@@ -663,11 +665,10 @@ test("review yield folds an earlier-generation repeat into the current issue thr
     }),
   ]);
 
-  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  const fold = {
+  const fold: Fold = {
     records: [ruling(1, review, "R2-F001", "accepted")],
     lastSeq: 1,
-  } as Fold;
+  };
 
   const facts = sessionFacts(f.session, fold, "complete");
 
@@ -710,8 +711,7 @@ test("review yield counts one issue for a defect two sources raised in an earlie
     );
   }
 
-  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  const fold = { records: [], lastSeq: 0 } as Fold;
+  const fold: Fold = { records: [], lastSeq: 0 };
   const facts = sessionFacts(f.session, fold, "complete");
 
   assert.deepEqual(issueView(facts), [
@@ -751,8 +751,7 @@ test("a duplicate without a resolvable original counts as unresolved and keeps i
     ],
   });
 
-  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  const fold = {
+  const fold: Fold = {
     records: [
       ruling(1, review, "R1-F001", "accepted"),
       ruling(2, review, "R1-F002", "duplicate", "Duplicate of R1-F001."),
@@ -760,7 +759,7 @@ test("a duplicate without a resolvable original counts as unresolved and keeps i
       ruling(4, review, "R1-F004", "duplicate", "Duplicate of R1-F099."),
     ],
     lastSeq: 4,
-  } as Fold;
+  };
 
   const facts = sessionFacts(f.session, fold, "complete");
 
@@ -936,12 +935,7 @@ test("token table groups by effort and persists reasoning tokens", () => {
 });
 
 test("Claude per model reasoning survives the observer capture", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
-  f.deps.skillRoot = skill;
+  const f = diagnosedSession();
 
   const stdout = JSON.stringify({
     type: "result",
@@ -1054,11 +1048,10 @@ test("review yield prices an observed route and keeps redacted mixed usage in th
     },
   ]);
 
-  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  const fold = {
+  const fold: Fold = {
     records: [ruling(1, review, "R1-F001", "accepted")],
     lastSeq: 1,
-  } as Fold;
+  };
 
   const facts = sessionFacts(f.session, fold, "complete");
   assert.equal(facts.invocations[1]?.reportedModelAmbiguous, true);
@@ -1198,13 +1191,39 @@ test("review yield renders Cost, Cost / accepted, Notes and 0 accepted cells per
     pricer
   );
 
-  assert.match(
+  assertRow(
     rendered,
-    /^\| claude \| alpha \| high \| 0 \| 0 \(0\/0\/0\) \| 2 \| 2 \| 0 \| 2 \| 0 \| [^|]+ \| ~\$2\.00 partial \| ~\$1\.00 partial \| no usage \|$/mu
+    "### Responder yield",
+    { Platform: "claude", Model: "alpha", Effort: "high" },
+    {
+      Rounds: "0",
+      "Raised (M/S/C)": "0 (0/0/0)",
+      Unique: "2",
+      Exclusive: "2",
+      Shared: "0",
+      Accepted: "2",
+      Rejected: "0",
+      Cost: "~$2.00 partial",
+      "Cost / accepted": "~$1.00 partial",
+      Notes: "no usage",
+    }
   );
-  assert.match(
+  assertRow(
     rendered,
-    /^\| claude \| alpha \| low \| 0 \| 0 \(0\/0\/0\) \| 1 \| 1 \| 0 \| 0 \| 1 \| [^|]+ \| ~\$2\.00 \| 0 accepted \| none \|$/mu
+    "### Responder yield",
+    { Platform: "claude", Model: "alpha", Effort: "low" },
+    {
+      Rounds: "0",
+      "Raised (M/S/C)": "0 (0/0/0)",
+      Unique: "1",
+      Exclusive: "1",
+      Shared: "0",
+      Accepted: "0",
+      Rejected: "1",
+      Cost: "~$2.00",
+      "Cost / accepted": "0 accepted",
+      Notes: "none",
+    }
   );
 });
 
@@ -1384,14 +1403,13 @@ test("review yield counts everything each reviewer raised, across rounds, review
     }),
   ]);
 
-  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  const fold = {
+  const fold: Fold = {
     records: [
       ruling(1, "plan-raised", "R2-F001", "rejected"),
       ruling(2, "plan-raised", "R2-F002", "duplicate", "Duplicate of R2-F001."),
     ],
     lastSeq: 2,
-  } as Fold;
+  };
 
   const report = reportOf(f.session, sessionFacts(f.session, fold, "complete"));
 

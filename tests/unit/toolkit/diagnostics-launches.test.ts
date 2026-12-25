@@ -21,13 +21,12 @@ import { currentHashes } from "../../../skills/dispatch/scripts/toolkit/ledger.t
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { cleanSpec } from "../../helpers/artifacts.ts";
 import { observe } from "../../helpers/call-context.ts";
-import { writeJson } from "../../helpers/files.ts";
 import { defined } from "../../helpers/guards.ts";
 import { reportingDelegate } from "../../helpers/reporting-delegate.ts";
 import { expectCall, callTool } from "../../helpers/session-call.ts";
 import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
-import { minimalConfig, copySkill } from "../../helpers/skill-copy.ts";
+import { copySkill } from "../../helpers/skill-copy.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
 import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";
@@ -39,6 +38,7 @@ import {
   usageLine,
   launchDigest,
   HOSTED_CONFIG,
+  diagnosedSession,
 } from "./helpers/diagnosed-session.ts";
 import { seedRows } from "./helpers/ledger-row.ts";
 import { writeCapture, captureBody } from "./helpers/session.ts";
@@ -221,15 +221,7 @@ test("repeated launch row followed by a nudge row gives the recovery figures of 
 });
 
 test("launch record: a capture stores the role and a digest of each launched file", () => {
-  const f = sessionFixture({ memory: true });
-
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
+  const f = diagnosedSession();
 
   const observer = defined(observe(f, "brief explorer"));
 
@@ -368,15 +360,8 @@ test("launch record: review run and delegate run invocations hold the reviewer d
     ["review", "code"],
     ["delegate", undefined],
   ] as const) {
-    const f = sessionFixture({ memory: true });
+    const f = diagnosedSession();
 
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-    writeJson(
-      path.join(skill, "config.jsonc"),
-      minimalConfig({ diagnostics: true })
-    );
-    f.deps.skillRoot = skill;
     f.deps.hostUsageFs = usageFs({});
     f.deps.delegate = reportingDelegate(() =>
       Promise.resolve({

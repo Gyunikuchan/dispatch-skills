@@ -10,7 +10,10 @@ import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
 import { measureLaunch } from "../../../skills/dispatch/scripts/platforms/measure.ts";
 import { nodeProcess } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
 import { NEW_SESSION } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import type { LifecycleStep } from "../../../skills/dispatch/scripts/platforms/types.ts";
+import type {
+  Invocation,
+  LifecycleStep,
+} from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { writeDiagnosticsPair } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { heuristics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
@@ -36,7 +39,11 @@ import { agyDb } from "../../helpers/usage-db.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
 import { sessionReadOf } from "../platforms/helpers/runner-harness.ts";
 import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";
-import { attempt, roundSubject } from "./helpers/diagnosed-session.ts";
+import {
+  attempt,
+  roundSubject,
+  diagnosedSession,
+} from "./helpers/diagnosed-session.ts";
 import {
   captureRuns,
   failCaptureWrites,
@@ -58,15 +65,7 @@ const step = (
 });
 
 test("OpenCode lifecycle steps survive failure without private data", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  fs.writeFileSync(
-    path.join(skill, "config.jsonc"),
-    JSON.stringify(minimalConfig({ diagnostics: true }))
-  );
-  f.deps.skillRoot = skill;
+  const f = diagnosedSession();
 
   const kept = [
     step("debug-config", 12, 5000, "ok"),
@@ -142,16 +141,9 @@ test("OpenCode lifecycle steps survive failure without private data", async () =
   );
 });
 
-test("nudge marker persists only for boolean resume launches", async () => {
-  const f = sessionFixture({ memory: true });
+test("a resume launch keeps its nudge marker in the facts and the report", async () => {
+  const f = diagnosedSession();
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
   f.deps.delegate = reportingDelegate(() => ({
     outcome: {
       status: "ok",
@@ -206,397 +198,166 @@ test("nudge marker persists only for boolean resume launches", async () => {
   );
 
   assert.match(report, /ok · nudge/u);
-
-  const g = sessionFixture({ memory: true });
-
-  {
-    captureRuns(g.session, [
-      {
-        phase: "plan-review",
-        attempt: 1,
-        platform: "codex",
-        model: "m",
-        mode: "cli",
-        surface: "cli",
-        launched: true,
-        outcome: "ok",
-        slot: "codex[0]",
-        subject: "aaaaaaaaaaaaaaaa",
-        nudge: "yes",
-      },
-      {
-        phase: "plan-review",
-        attempt: 2,
-        platform: "codex",
-        model: "m",
-        mode: "cli",
-        surface: "cli",
-        launched: true,
-        outcome: "ok",
-        slot: "codex[0]",
-        subject: "aaaaaaaaaaaaaaaa",
-        nudge: 1,
-      },
-    ]);
-
-    const facts = sessionFacts(
-      g.session,
-      { records: [], lastSeq: 0 },
-      "complete"
-    );
-
-    assert.ok(facts.invocations.every((i) => !("nudge" in i)));
-
-    const report = fs.readFileSync(
-      writeDiagnosticsPair(g.session, [facts]).path,
-      "utf-8"
-    );
-
-    assert.doesNotMatch(report, /ok · nudge/u);
-  }
 });
 
-test("nudge and resume chains account recovered-stall waste exactly", () => {
-  // nudge: recovered stalls yield no waste finding
+test("a stored nudge marker that is not boolean is dropped", () => {
+  const f = sessionFixture({ memory: true });
+
+  captureRuns(f.session, [
+    {
+      phase: "plan-review",
+      attempt: 1,
+      platform: "codex",
+      model: "m",
+      mode: "cli",
+      surface: "cli",
+      launched: true,
+      outcome: "ok",
+      slot: "codex[0]",
+      subject: "aaaaaaaaaaaaaaaa",
+      nudge: "yes",
+    },
+    {
+      phase: "plan-review",
+      attempt: 2,
+      platform: "codex",
+      model: "m",
+      mode: "cli",
+      surface: "cli",
+      launched: true,
+      outcome: "ok",
+      slot: "codex[0]",
+      subject: "aaaaaaaaaaaaaaaa",
+      nudge: 1,
+    },
+  ]);
+
+  const facts = sessionFacts(
+    f.session,
+    { records: [], lastSeq: 0 },
+    "complete"
+  );
+
+  assert.ok(facts.invocations.every((i) => !("nudge" in i)));
+
+  const report = fs.readFileSync(
+    writeDiagnosticsPair(f.session, [facts]).path,
+    "utf-8"
+  );
+
+  assert.doesNotMatch(report, /ok · nudge/u);
+});
+
+/** The facts of one review slot chain per listed slot, in launch order. */
+const chainFacts = (
+  launches: readonly {
+    slot?: string;
+    model?: string;
+    outcome: "ok" | "timeout";
+    nudge?: true;
+    validationOutcome?: string;
+  }[]
+) => {
+  const f = sessionFixture({ memory: true });
+  const attempts = new Map<string, number>();
+
+  captureRuns(
+    f.session,
+    launches.map(({ slot = "codex[0]", model = "m", outcome, ...marks }) => {
+      attempts.set(slot, (attempts.get(slot) ?? 0) + 1);
+
+      return {
+        ...attempt("aaaaaaaaaaaaaaaa", {
+          slot,
+          platform: "codex",
+          model,
+          attempt: defined(attempts.get(slot)),
+          outcome,
+        }),
+        ...marks,
+      };
+    })
+  );
+
+  return {
+    session: f.session,
+    facts: sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete"),
+  };
+};
+
+const stalled = { outcome: "timeout" } as const;
+const recovered = { outcome: "ok", nudge: true } as const;
+const stalledResume = { outcome: "timeout", nudge: true } as const;
+
+for (const { title, launches, waste } of [
   {
-    const f = sessionFixture({ memory: true });
-
-    const subject = "aaaaaaaaaaaaaaaa";
-    captureRuns(f.session, [
-      {
-        ...attempt(subject, {
-          slot: "codex[0]",
-          platform: "codex",
-          model: "m",
-          attempt: 1,
-          outcome: "timeout",
-        }),
-      },
-      {
-        ...attempt(subject, {
-          slot: "codex[0]",
-          platform: "codex",
-          model: "m",
-          attempt: 2,
-          outcome: "ok",
-        }),
-        nudge: true,
-      },
-      {
-        ...attempt(subject, {
-          slot: "codex[1]",
-          platform: "codex",
-          model: "m",
-          attempt: 1,
-          outcome: "timeout",
-        }),
-      },
-      {
-        ...attempt(subject, {
-          slot: "codex[1]",
-          platform: "codex",
-          model: "m",
-          attempt: 2,
-          outcome: "ok",
-        }),
-        nudge: true,
-      },
-    ]);
-
-    const facts = sessionFacts(
-      f.session,
-      { records: [], lastSeq: 0 },
-      "complete"
-    );
-
+    title: "two recovered stalls are no waste",
+    launches: [
+      stalled,
+      recovered,
+      { ...stalled, slot: "codex[1]" },
+      { ...recovered, slot: "codex[1]" },
+    ],
+    waste: [],
+  },
+  {
+    title: "a recovered stall does not count beside one unrelated failure",
+    launches: [stalled, recovered, { ...stalled, slot: "codex[1]" }],
+    waste: [],
+  },
+  {
+    title: "a resume whose answer fails validation is waste",
+    launches: [stalled, { ...recovered, validationOutcome: "timeout" }],
+    waste: ["`timeout`: 2 of 2 CLI attempts failed"],
+  },
+  {
+    title: "a recovered stall leaves the failures of another model as waste",
+    launches: [
+      { ...stalled, model: "model-a" },
+      { ...stalled, model: "model-a" },
+      { ...stalled, model: "model-b" },
+      { ...recovered, model: "model-b" },
+    ],
+    waste: ["`timeout`: 2 of 4 CLI attempts failed"],
+  },
+  {
+    title: "a third resume that succeeds absorbs two failed ones",
+    launches: [stalled, stalledResume, stalledResume, recovered],
+    waste: [],
+  },
+  {
+    title: "a resume chain without a successful end is waste",
+    launches: [stalled, stalledResume, stalledResume],
+    waste: ["`timeout`: 3 of 3 CLI attempts failed"],
+  },
+]) {
+  test(`H1: ${title}`, () => {
     assert.deepEqual(
-      heuristics(facts).filter((finding) => finding.source === "H1"),
-      [],
-      "two recovered stalls"
+      heuristics(chainFacts(launches).facts)
+        .filter(({ source }) => source === "H1")
+        .map(
+          ({ evidence }) =>
+            /`timeout`: \d+ of \d+ CLI attempts failed/u.exec(evidence)?.[0]
+        ),
+      waste
     );
+  });
+}
 
-    const g = sessionFixture({ memory: true });
+test("the report marks every resume launch of a chain as a nudge", () => {
+  const { session, facts } = chainFacts([
+    stalled,
+    stalledResume,
+    stalledResume,
+    recovered,
+  ]);
 
-    {
-      const subject = "bbbbbbbbbbbbbbbb";
-      captureRuns(g.session, [
-        {
-          ...attempt(subject, {
-            slot: "codex[0]",
-            platform: "codex",
-            model: "m",
-            attempt: 1,
-            outcome: "timeout",
-          }),
-        },
-        {
-          ...attempt(subject, {
-            slot: "codex[0]",
-            platform: "codex",
-            model: "m",
-            attempt: 2,
-            outcome: "ok",
-          }),
-          nudge: true,
-        },
-        {
-          ...attempt(subject, {
-            slot: "codex[1]",
-            platform: "codex",
-            model: "m",
-            attempt: 1,
-            outcome: "timeout",
-          }),
-        },
-      ]);
+  const report = fs.readFileSync(
+    writeDiagnosticsPair(session, [facts]).path,
+    "utf-8"
+  );
 
-      const facts = sessionFacts(
-        g.session,
-        { records: [], lastSeq: 0 },
-        "complete"
-      );
-
-      assert.deepEqual(
-        heuristics(facts).filter((finding) => finding.source === "H1"),
-        [],
-        "one recovered stall plus one unrelated failure"
-      );
-    }
-  }
-
-  // nudge: waste counts a recovered stall exactly
-  {
-    const f = sessionFixture({ memory: true });
-
-    const subject = "cccccccccccccccc";
-    captureRuns(f.session, [
-      {
-        ...attempt(subject, {
-          slot: "codex[0]",
-          platform: "codex",
-          model: "m",
-          attempt: 1,
-          outcome: "timeout",
-        }),
-      },
-      {
-        ...attempt(subject, {
-          slot: "codex[0]",
-          platform: "codex",
-          model: "m",
-          attempt: 2,
-          outcome: "ok",
-        }),
-        nudge: true,
-        validationOutcome: "timeout",
-      },
-    ]);
-
-    const facts = sessionFacts(
-      f.session,
-      { records: [], lastSeq: 0 },
-      "complete"
-    );
-
-    const findings = heuristics(facts).filter(
-      (finding) => finding.source === "H1"
-    );
-
-    assert.equal(
-      findings.length,
-      1,
-      "failed validation on ok resume still yields waste"
-    );
-    assert.match(
-      defined(findings[0]).evidence,
-      /`timeout`: 2 of 2 CLI attempts failed/u
-    );
-
-    const g = sessionFixture({ memory: true });
-
-    {
-      const subject = "dddddddddddddddd";
-      captureRuns(g.session, [
-        {
-          ...attempt(subject, {
-            slot: "codex[0]",
-            platform: "codex",
-            model: "model-a",
-            attempt: 1,
-            outcome: "timeout",
-          }),
-        },
-        {
-          ...attempt(subject, {
-            slot: "codex[0]",
-            platform: "codex",
-            model: "model-a",
-            attempt: 2,
-            outcome: "timeout",
-          }),
-        },
-        {
-          ...attempt(subject, {
-            slot: "codex[0]",
-            platform: "codex",
-            model: "model-b",
-            attempt: 3,
-            outcome: "timeout",
-          }),
-        },
-        {
-          ...attempt(subject, {
-            slot: "codex[0]",
-            platform: "codex",
-            model: "model-b",
-            attempt: 4,
-            outcome: "ok",
-          }),
-          nudge: true,
-        },
-      ]);
-
-      const facts = sessionFacts(
-        g.session,
-        { records: [], lastSeq: 0 },
-        "complete"
-      );
-
-      const findings = heuristics(facts).filter(
-        (finding) => finding.source === "H1"
-      );
-
-      assert.equal(findings.length, 1, "unrelated failures of another model");
-      assert.match(
-        defined(findings[0]).evidence,
-        /`timeout`: 2 of 4 CLI attempts failed/u
-      );
-    }
-  }
-
-  // diagnostics resume chain leaves waste only without a successful end
-  {
-    const f = sessionFixture({ memory: true });
-
-    const subject = "eeeeeeeeeeeeeeee";
-    captureRuns(f.session, [
-      {
-        ...attempt(subject, {
-          slot: "codex[0]",
-          platform: "codex",
-          model: "m",
-          attempt: 1,
-          outcome: "timeout",
-        }),
-      },
-      {
-        ...attempt(subject, {
-          slot: "codex[0]",
-          platform: "codex",
-          model: "m",
-          attempt: 2,
-          outcome: "timeout",
-        }),
-        nudge: true,
-      },
-      {
-        ...attempt(subject, {
-          slot: "codex[0]",
-          platform: "codex",
-          model: "m",
-          attempt: 3,
-          outcome: "timeout",
-        }),
-        nudge: true,
-      },
-      {
-        ...attempt(subject, {
-          slot: "codex[0]",
-          platform: "codex",
-          model: "m",
-          attempt: 4,
-          outcome: "ok",
-        }),
-        nudge: true,
-      },
-    ]);
-
-    const facts = sessionFacts(
-      f.session,
-      { records: [], lastSeq: 0 },
-      "complete"
-    );
-
-    assert.deepEqual(
-      heuristics(facts).filter((finding) => finding.source === "H1"),
-      [],
-      "two failed resumes absorbed by a third"
-    );
-
-    const report = fs.readFileSync(
-      writeDiagnosticsPair(f.session, [facts]).path,
-      "utf-8"
-    );
-
-    assert.equal(
-      (report.match(/(?:timeout|ok) · nudge/gu) ?? []).length,
-      3,
-      "every resume launch is marked"
-    );
-
-    const g = sessionFixture({ memory: true });
-
-    {
-      const subject = "ffffffffffffffff";
-      captureRuns(g.session, [
-        {
-          ...attempt(subject, {
-            slot: "codex[0]",
-            platform: "codex",
-            model: "m",
-            attempt: 1,
-            outcome: "timeout",
-          }),
-        },
-        {
-          ...attempt(subject, {
-            slot: "codex[0]",
-            platform: "codex",
-            model: "m",
-            attempt: 2,
-            outcome: "timeout",
-          }),
-          nudge: true,
-        },
-        {
-          ...attempt(subject, {
-            slot: "codex[0]",
-            platform: "codex",
-            model: "m",
-            attempt: 3,
-            outcome: "timeout",
-          }),
-          nudge: true,
-        },
-      ]);
-
-      const facts = sessionFacts(
-        g.session,
-        { records: [], lastSeq: 0 },
-        "complete"
-      );
-
-      const findings = heuristics(facts).filter(
-        (finding) => finding.source === "H1"
-      );
-
-      assert.equal(findings.length, 1);
-      assert.match(
-        defined(findings[0]).evidence,
-        /`timeout`: 3 of 3 CLI attempts failed/u
-      );
-    }
-  }
+  assert.equal((report.match(/(?:timeout|ok) · nudge/gu) ?? []).length, 3);
 });
 
 test("H1 lists two models of one platform separately with their counts", () => {
@@ -631,16 +392,9 @@ test("H1 lists two models of one platform separately with their counts", () => {
   );
 });
 
-test("attempt rows persist once across callback and launch failure", async () => {
-  const f = sessionFixture({ memory: true });
+test("an attempt row that the callback and the reply both report persists once", async () => {
+  const f = diagnosedSession();
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
   f.deps.delegate = async (_platform, request) => {
     await Promise.resolve();
 
@@ -685,62 +439,46 @@ test("attempt rows persist once across callback and launch failure", async () =>
       .length,
     1
   );
+});
 
-  const g = sessionFixture({ memory: true });
+test("an attempt row persists when its launch throws", async () => {
+  const f = diagnosedSession();
 
-  {
-    const skill = path.join(g.root, "skill");
-    fs.mkdirSync(skill);
-    writeJson(
-      path.join(skill, "config.jsonc"),
-      minimalConfig({ diagnostics: true })
-    );
-    g.deps.skillRoot = skill;
+  const row = {
+    platform: "claude" as const,
+    model: "m",
+    effort: null,
+    mode: "cli" as const,
+    launched: false,
+    outcome: "launch-failed",
+  };
 
-    const row = {
-      platform: "claude" as const,
-      model: "m",
-      effort: null,
-      mode: "cli" as const,
-      launched: false,
-      outcome: "launch-failed",
-    };
+  f.deps.delegate = (_platform, request) => {
+    request.onInvocation?.(row);
+    throw new Error("launch");
+  };
 
-    g.deps.delegate = (_platform, request) => {
-      request.onInvocation?.(row);
-      throw new Error("launch");
-    };
+  const observer = defined(observe(f, "delegate run"));
 
-    const observer = defined(observe(g, "delegate run"));
-
-    await assert.rejects(
-      observer.deps.delegate(
-        "claude",
-        slotRequest(g.session, "claude[0]"),
-        "cli"
-      ),
-      /launch/u
-    );
-    assert.equal(
-      sessionFacts(g.session, { records: [], lastSeq: 0 }, "complete")
-        .invocations.length,
-      1
-    );
-  }
+  await assert.rejects(
+    observer.deps.delegate(
+      "claude",
+      slotRequest(f.session, "claude[0]"),
+      "cli"
+    ),
+    /launch/u
+  );
+  assert.equal(
+    sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete").invocations
+      .length,
+    1
+  );
 });
 
 test("the first persisted row keeps its preflight lifecycle steps", async (t) => {
-  const f = sessionFixture({ memory: true });
+  const f = diagnosedSession();
 
   try {
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-    writeJson(
-      path.join(skill, "config.jsonc"),
-      minimalConfig({ diagnostics: true })
-    );
-    f.deps.skillRoot = skill;
-
     const { nodeDeps } =
       await import("../../../skills/dispatch/scripts/toolkit/node-deps.ts");
 
@@ -796,15 +534,7 @@ test("the first persisted row keeps its preflight lifecycle steps", async (t) =>
 });
 
 test("attempt persistence retries a failed write without repeating successful writes", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
+  const f = diagnosedSession();
 
   const observer = defined(observe(f, "delegate run"));
 
@@ -906,14 +636,7 @@ test("attempt persistence retries a failed write without repeating successful wr
 });
 
 test("capture reread retains selected usage sources", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const skill = path.join(f.root, "skill");
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
+  const f = diagnosedSession();
 
   const invocation = {
     platform: "claude",
@@ -1003,14 +726,7 @@ const event = (id: string, at: number) =>
   });
 
 test("response evidence retains verified aliases across captures and distinguishes zero from unknown", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const skill = path.join(f.root, "skill");
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
+  const f = diagnosedSession();
 
   const first = "private-session-one";
   const second = "private-session-two";
@@ -1161,15 +877,7 @@ test("response evidence retains verified aliases across captures and distinguish
 });
 
 test("agy delegate invocations render resolved model and effort in diagnostics report", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
+  const f = diagnosedSession();
 
   const turnInit = buildGenMetadataBlob({
     input: 100,
@@ -1280,8 +988,7 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
   );
   observer.finish({ ok: true, exit: 0, summary: "done", value: null });
 
-  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  const fold = { records: [], lastSeq: 0 } as Fold;
+  const fold: Fold = { records: [], lastSeq: 0 };
   const facts = sessionFacts(f.session, fold, "complete");
   assert.equal(facts.invocations.length, 2);
 
@@ -1303,16 +1010,28 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
   assert.doesNotMatch(report, /gemini-4-argon \(reported: gemini-4-argon\)/u);
 });
 
-test("review timing joins current generation and reserve attempts", async () => {
-  const f = sessionFixture({ memory: true });
+const TIMED_LAUNCH = {
+  platform: "claude",
+  model: "m",
+  mode: "cli",
+  effort: null,
+  launched: true,
+  outcome: "ok",
+  startMs: 0,
+  endMs: 30,
+} as const;
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
+const TIMED_SPAN = { surface: "cli", startMs: 0, endMs: 30, outcome: "ok" };
+
+/** An observed plan review: codex[0] with the reserve claude[0], in generation 2 of round 1. */
+const timedRound = ({
+  outcomes = [],
+  launches = [TIMED_LAUNCH],
+}: {
+  outcomes?: Parameters<typeof saveReviewedRound>[0]["outcomes"];
+  launches?: readonly Invocation[];
+} = {}) => {
+  const f = diagnosedSession();
   saveReviewedRound({
     session: f.session,
     review: "plan-a",
@@ -1322,10 +1041,62 @@ test("review timing joins current generation and reserve attempts", async () => 
       rosterSlot("codex[0]", "codex"),
       rosterSlot("claude[0]", "claude", { reserve: true }),
     ],
-    outcomes: [],
+    outcomes,
   });
-  saveReviewedRound({
+  f.deps.delegate = reportingDelegate(async () => ({
+    outcome: { status: "ok", text: "ok", sessionId: null },
+    invocations: [...launches],
+  }));
+
+  const observer = defined(observe(f, "review run", "plan"));
+  const review = path.join(f.session, ".state", "reviews", "plan-a");
+  const generation = path.join(review, "round-1", "gen-2");
+
+  return {
     session: f.session,
+    observer,
+    review,
+    generation,
+    launchReserve: async () => {
+      await observer.deps.delegate(
+        "claude",
+        slotRequest(generation, "claude[0]", { targetSlot: "codex[0]" }),
+        "cli"
+      );
+      observer.observer.event({
+        kind: "routing",
+        subject: generation,
+        slot: "claude[0]",
+        targetSlot: "codex[0]",
+        attempt: 1,
+        state: "reserve",
+      });
+    },
+    timing: () => {
+      observer.finish({ ok: true, exit: 0, summary: "done", value: null });
+
+      return sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete")
+        .roundTiming;
+    },
+  };
+};
+
+test("review timing joins current generation and reserve attempts", async () => {
+  const { session, observer, review, launchReserve, timing } = timedRound({
+    launches: [
+      TIMED_LAUNCH,
+      {
+        ...TIMED_LAUNCH,
+        launched: false,
+        outcome: "launch-failed",
+        startMs: 1,
+        endMs: 99,
+      },
+    ],
+  });
+
+  saveReviewedRound({
+    session,
     review: "plan-a",
     round: 2,
     roster: [
@@ -1334,58 +1105,17 @@ test("review timing joins current generation and reserve attempts", async () => 
     ],
     outcomes: [],
   });
-  f.deps.delegate = reportingDelegate(async () => ({
-    outcome: { status: "ok", text: "ok", sessionId: null },
-    invocations: [
-      {
-        platform: "claude",
-        model: "m",
-        mode: "cli",
-        effort: null,
-        launched: true,
-        outcome: "ok",
-        startMs: 0,
-        endMs: 30,
-      },
-      {
-        platform: "claude",
-        model: "m",
-        mode: "cli",
-        effort: null,
-        launched: false,
-        outcome: "launch-failed",
-        startMs: 1,
-        endMs: 99,
-      },
-    ],
-  }));
 
-  const observer = defined(observe(f, "review run", "plan"));
-
-  const review = path.join(f.session, ".state", "reviews", "plan-a");
-  const generation = path.join(review, "round-1", "gen-2");
   const earlierGeneration = path.join(review, "round-1", "gen-1");
   const nextRound = path.join(review, "round-2", "gen-1");
 
-  await observer.deps.delegate(
-    "claude",
-    slotRequest(generation, "claude[0]", { targetSlot: "codex[0]" }),
-    "cli"
-  );
-  defined(observer).observer.event({
-    kind: "routing",
-    subject: generation,
-    slot: "claude[0]",
-    targetSlot: "codex[0]",
-    attempt: 1,
-    state: "reserve",
-  });
+  await launchReserve();
   await observer.deps.delegate(
     "claude",
     slotRequest(earlierGeneration, "codex[0]"),
     "cli"
   );
-  defined(observer).observer.event({
+  observer.observer.event({
     kind: "native",
     subject: earlierGeneration,
     slot: "codex[0]",
@@ -1403,7 +1133,7 @@ test("review timing joins current generation and reserve attempts", async () => 
     slotRequest(nextRound, "claude[0]", { targetSlot: "native[0]" }),
     "cli"
   );
-  defined(observer).observer.event({
+  observer.observer.event({
     kind: "native",
     subject: nextRound,
     slot: "native[0]",
@@ -1411,142 +1141,49 @@ test("review timing joins current generation and reserve attempts", async () => 
     attempt: 1,
     state: "failed",
   });
-  observer.finish({ ok: true, exit: 0, summary: "done", value: null });
+  const rounds = timing();
 
-  const facts = sessionFacts(
-    f.session,
-    { records: [], lastSeq: 0 },
-    "complete"
-  );
-
-  assert.deepEqual(facts.roundTiming?.[1]?.slots, [
+  assert.deepEqual(rounds?.[1]?.slots, [
     {
       slot: "codex[0]",
-      attempts: [{ surface: "cli", startMs: 0, endMs: 30, outcome: "ok" }],
+      attempts: [TIMED_SPAN],
     },
     {
       slot: "native[0]",
       responder: "claude[0]",
-      attempts: [
-        { surface: "cli", startMs: 0, endMs: 30, outcome: "ok" },
-        { surface: "native" },
-      ],
+      attempts: [TIMED_SPAN, { surface: "native" }],
     },
   ]);
-  assert.deepEqual(facts.roundTiming?.[0]?.slots, [
+  assert.deepEqual(rounds?.[0]?.slots, [
     {
       slot: "codex[0]",
       responder: "claude[0]",
-      attempts: [{ surface: "cli", startMs: 0, endMs: 30, outcome: "ok" }],
+      attempts: [TIMED_SPAN],
     },
   ]);
 });
 
 test("review timing drops a reserve responder once the target retries", async () => {
-  const f = sessionFixture({ memory: true });
+  const { observer, generation, launchReserve, timing } = timedRound();
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
-  saveReviewedRound({
-    session: f.session,
-    review: "plan-a",
-    round: 1,
-    generation: 2,
-    roster: [
-      rosterSlot("codex[0]", "codex"),
-      rosterSlot("claude[0]", "claude", { reserve: true }),
-    ],
-    outcomes: [],
-  });
-  f.deps.delegate = reportingDelegate(async () => ({
-    outcome: { status: "ok", text: "ok", sessionId: null },
-    invocations: [
-      {
-        platform: "claude",
-        model: "m",
-        mode: "cli",
-        effort: null,
-        launched: true,
-        outcome: "ok",
-        startMs: 0,
-        endMs: 30,
-      },
-    ],
-  }));
-
-  const observer = defined(observe(f, "review run", "plan"));
-
-  const generation = path.join(
-    f.session,
-    ".state",
-    "reviews",
-    "plan-a",
-    "round-1",
-    "gen-2"
-  );
-
-  await observer.deps.delegate(
-    "claude",
-    slotRequest(generation, "claude[0]", { targetSlot: "codex[0]" }),
-    "cli"
-  );
-  defined(observer).observer.event({
-    kind: "routing",
-    subject: generation,
-    slot: "claude[0]",
-    targetSlot: "codex[0]",
-    attempt: 1,
-    state: "reserve",
-  });
+  await launchReserve();
   await observer.deps.delegate(
     "codex",
     slotRequest(generation, "codex[0]"),
     "cli"
   );
-  observer.finish({ ok: true, exit: 0, summary: "done", value: null });
-
-  const facts = sessionFacts(
-    f.session,
-    { records: [], lastSeq: 0 },
-    "complete"
-  );
 
   // The target retry was the last launch serving codex[0], so the reserve is not its responder.
-  assert.deepEqual(facts.roundTiming?.[0]?.slots, [
+  assert.deepEqual(timing()?.[0]?.slots, [
     {
       slot: "codex[0]",
-      attempts: [
-        { surface: "cli", startMs: 0, endMs: 30, outcome: "ok" },
-        { surface: "cli", startMs: 0, endMs: 30, outcome: "ok" },
-      ],
+      attempts: [TIMED_SPAN, TIMED_SPAN],
     },
   ]);
 });
 
 test("review timing trusts a saved done outcome over a stale reserve launch", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
-  saveReviewedRound({
-    session: f.session,
-    review: "plan-a",
-    round: 1,
-    generation: 2,
-    roster: [
-      rosterSlot("codex[0]", "codex"),
-      rosterSlot("claude[0]", "claude", { reserve: true }),
-    ],
+  const { launchReserve, timing } = timedRound({
     outcomes: [
       {
         slot: "codex[0]",
@@ -1560,82 +1197,20 @@ test("review timing trusts a saved done outcome over a stale reserve launch", as
       },
     ],
   });
-  f.deps.delegate = reportingDelegate(async () => ({
-    outcome: { status: "ok", text: "ok", sessionId: null },
-    invocations: [
-      {
-        platform: "claude",
-        model: "m",
-        mode: "cli",
-        effort: null,
-        launched: true,
-        outcome: "ok",
-        startMs: 0,
-        endMs: 30,
-      },
-    ],
-  }));
 
-  const observer = defined(observe(f, "review run", "plan"));
-
-  const generation = path.join(
-    f.session,
-    ".state",
-    "reviews",
-    "plan-a",
-    "round-1",
-    "gen-2"
-  );
-
-  await observer.deps.delegate(
-    "claude",
-    slotRequest(generation, "claude[0]", { targetSlot: "codex[0]" }),
-    "cli"
-  );
-  defined(observer).observer.event({
-    kind: "routing",
-    subject: generation,
-    slot: "claude[0]",
-    targetSlot: "codex[0]",
-    attempt: 1,
-    state: "reserve",
-  });
-  observer.finish({ ok: true, exit: 0, summary: "done", value: null });
-
-  const facts = sessionFacts(
-    f.session,
-    { records: [], lastSeq: 0 },
-    "complete"
-  );
+  await launchReserve();
 
   // The saved outcome says codex[0] answered itself; the reserve launch is only an attempt.
-  assert.deepEqual(facts.roundTiming?.[0]?.slots, [
+  assert.deepEqual(timing()?.[0]?.slots, [
     {
       slot: "codex[0]",
-      attempts: [{ surface: "cli", startMs: 0, endMs: 30, outcome: "ok" }],
+      attempts: [TIMED_SPAN],
     },
   ]);
 });
 
 test("review timing takes the responder from a saved done outcome without a reserve launch", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
-  saveReviewedRound({
-    session: f.session,
-    review: "plan-a",
-    round: 1,
-    generation: 2,
-    roster: [
-      rosterSlot("codex[0]", "codex"),
-      rosterSlot("claude[0]", "claude", { reserve: true }),
-    ],
+  const { observer, generation, timing } = timedRound({
     outcomes: [
       {
         slot: "codex[0]",
@@ -1649,51 +1224,18 @@ test("review timing takes the responder from a saved done outcome without a rese
       },
     ],
   });
-  f.deps.delegate = reportingDelegate(async () => ({
-    outcome: { status: "ok", text: "ok", sessionId: null },
-    invocations: [
-      {
-        platform: "codex",
-        model: "m",
-        mode: "cli",
-        effort: null,
-        launched: true,
-        outcome: "ok",
-        startMs: 0,
-        endMs: 30,
-      },
-    ],
-  }));
-
-  const observer = defined(observe(f, "review run", "plan"));
-
-  const generation = path.join(
-    f.session,
-    ".state",
-    "reviews",
-    "plan-a",
-    "round-1",
-    "gen-2"
-  );
 
   await observer.deps.delegate(
     "codex",
     slotRequest(generation, "codex[0]"),
     "cli"
   );
-  observer.finish({ ok: true, exit: 0, summary: "done", value: null });
 
-  const facts = sessionFacts(
-    f.session,
-    { records: [], lastSeq: 0 },
-    "complete"
-  );
-
-  assert.deepEqual(facts.roundTiming?.[0]?.slots, [
+  assert.deepEqual(timing()?.[0]?.slots, [
     {
       slot: "codex[0]",
       responder: "claude[0]",
-      attempts: [{ surface: "cli", startMs: 0, endMs: 30, outcome: "ok" }],
+      attempts: [TIMED_SPAN],
     },
   ]);
 });
@@ -1772,15 +1314,7 @@ test("native substitution keeps the measured CLI span", () => {
 });
 
 test("failed native reserve keeps the measured CLI spans", () => {
-  const f = sessionFixture({ memory: true });
-
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
+  const f = diagnosedSession();
 
   const roster = [
     rosterSlot("codex[0]", "codex"),
@@ -1858,15 +1392,8 @@ test("failed native reserve keeps the measured CLI spans", () => {
 });
 
 test("links a completed explicit selection to observed logical slot work", async () => {
-  const f = sessionFixture({ memory: true });
+  const f = diagnosedSession();
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
   const target = { base: "a".repeat(40), head: "b".repeat(40) };
 
   const actual = {

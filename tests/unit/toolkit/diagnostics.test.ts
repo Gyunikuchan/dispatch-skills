@@ -16,7 +16,6 @@ import { saveRound } from "../../helpers/review-round.ts";
 import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
-import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";
 import {
   captureBodies,
@@ -24,6 +23,7 @@ import {
   workloadCapture,
   stageRecord,
   cycleRecord,
+  diagnosedSession,
 } from "./helpers/diagnosed-session.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
 import {
@@ -34,7 +34,7 @@ import {
 } from "./helpers/session.ts";
 
 test("diagnostics distinguish healthy observed captures from absent and damaged collection", () => {
-  const f = sessionFixture({ memory: true });
+  const f = diagnosedSession();
 
   const fold = { records: [], lastSeq: 0 };
 
@@ -47,13 +47,6 @@ test("diagnostics distinguish healthy observed captures from absent and damaged 
     );
 
   assert.match(render(), /Collection health: unknown/u);
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
 
   const observer = defined(observe(f, "delegate run"));
 
@@ -323,15 +316,7 @@ test("diagnostics aggregate subjects provenance and partial collection determini
 });
 
 test("diagnostics detect toolkit rejection and writer relaunch evidence", () => {
-  const f = sessionFixture({ memory: true });
-
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
+  const f = diagnosedSession();
 
   for (const reason of [
     "native-pending",
@@ -527,8 +512,7 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
 
   writeJson(path.join(fixture.session, ".state", "retro.json"), observations);
 
-  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  const fold = {
+  const fold: Fold = {
     records: [
       {
         seq: 1,
@@ -556,7 +540,7 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
       },
     ],
     lastSeq: 2,
-  } as Fold;
+  };
 
   const rounds = readReviews(fixture.session);
   assert.deepEqual(

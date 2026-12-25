@@ -26,6 +26,7 @@ import { formatDuration } from "../../../../skills/dispatch/scripts/toolkit/doma
 import { costValueOf } from "../../../../skills/dispatch/scripts/toolkit/domain/report-values.ts";
 import { defined } from "../../../helpers/guards.ts";
 import { bare, facts, invocation } from "../../../helpers/run-facts.ts";
+import { reportTable, reportRow } from "../helpers/report-table.ts";
 
 const PRICES = {
   asOf: "2026-11-14",
@@ -49,26 +50,16 @@ const pricer = defined(resolvePricing(PRICES, undefined));
 const costRender = (runs: RunFacts[], priced: Pricer | null = pricer) =>
   renderDiagnostics(runs, priced ?? undefined).text;
 
-const tableLines = (text: string, heading: string) =>
-  defined(defined(text.split(heading)[1]).split(/\n###|\n<\/details>/u)[0])
-    .split("\n")
-    .filter((line) => line.startsWith("|"));
-
-const overviewRows = (text: string) => tableLines(text, "### Phases").slice(2);
-
-const lastCells = (line: string, n: number) =>
-  line.replace(/ \|$/u, "").split(" | ").slice(-n);
-
 const phaseCost = (text: string, phase: string) =>
-  lastCells(
-    defined(
-      overviewRows(text).find(
-        (line) =>
-          line.includes(`| ${phase} |`) || line.includes(`| ${phase} · `)
-      )
-    ),
-    1
-  );
+  defined(
+    reportTable(text, "### Phases").find(
+      (row) =>
+        row["Phase"] === phase ||
+        defined(row["Phase"]).startsWith(`${phase} · `)
+    )
+  )["Cost"];
+
+const driverRows = (text: string) => reportTable(text, "## Cost drivers");
 
 const M = 1_000_000;
 
@@ -107,16 +98,6 @@ const FOLD_PRICES = {
 };
 
 const foldPricer = defined(resolvePricing(FOLD_PRICES, undefined));
-
-const tableCells = (text: string, heading: string) =>
-  tableLines(text, heading)
-    .slice(2)
-    .map((line) => line.slice(2, -2).split(" | "));
-
-const overviewCells = (text: string) =>
-  tableLines(text, "### Phases")
-    .slice(2)
-    .map((line) => line.slice(2, -2).split(" | "));
 
 const byKey = (a: string, b: string) => {
   if (a < b) {
@@ -218,14 +199,15 @@ const totalOf = (rows: readonly Source[]) =>
 const reasonsOf = (rows: readonly Source[]) =>
   [...new Set(rows.flatMap((r) => [...r.cost.reasons]))].toSorted();
 
+type Row = Record<string, string>;
+
 /** Asserts the kept rows are the best-ranked ones and the folded row sums, dimension-marks and unions the rest; returns the folded oracle rows. */
 const assertFolded = (
-  kept: readonly string[][],
-  folded: readonly string[],
-  keyOf: (cells: string[]) => string,
-  all: readonly Source[],
-  tokensColumn: number | undefined,
-  costColumn: number
+  kept: readonly Row[],
+  folded: Row,
+  labelColumn: string,
+  keyOf: (row: Row) => string,
+  all: readonly Source[]
 ) => {
   const keptKeys = kept.map(keyOf);
   assert.equal(new Set(keptKeys).size, kept.length, "kept rows are distinct");
@@ -238,16 +220,16 @@ const assertFolded = (
     "kept rows follow the rank"
   );
   const rest = all.filter((r) => !keptKeys.includes(r.key));
-  assert.equal(folded[0], `${rest.length} smaller rows`);
+  assert.equal(folded[labelColumn], `${rest.length} smaller rows`);
 
-  if (tokensColumn !== undefined) {
+  if ("Uncached input" in folded) {
     assert.equal(
-      folded[tokensColumn],
+      folded["Uncached input"],
       rest.reduce((n, r) => n + r.tokens, 0).toLocaleString("en-US")
     );
   }
 
-  assert.equal(folded[costColumn], totalOf(rest));
+  assert.equal(folded["Cost"], totalOf(rest));
 
   return rest;
 };
@@ -274,362 +256,321 @@ const host = (
   return row;
 };
 
-test("cost cells price units, sum phases and attribute coverage across tables", () => {
-  // cost cells show estimated cost in the Summary, Phases, Tokens by platform and Tokens by stage
-  {
-    const run = facts({ invocations: [mega("alpha", "high", M)] });
-    const text = costRender([run]);
-    assert.match(
-      text,
-      /^- Estimated cost ~\$10\.00 \(partial\) · priced 1 · unpriced 0/mu
-    );
-    assert.deepEqual(phaseCost(text, "code review"), ["~$10.00"]);
-    assert.ok(
-      tableLines(text, "### Tokens by platform").some((line) =>
-        line.endsWith("| delegates 1/1 measured | — | ~$10.00 |")
-      ),
-      text
-    );
-    assert.ok(
-      tableLines(text, "### Tokens by stage").some((line) =>
-        line.endsWith(
-          "| alpha (configured) | high | 1,000,000 | — | — | 0 | — | 1/1 measured | — | ~$10.00 |"
-        )
-      ),
-      text
-    );
-    assert.match(text, /\| Phase \| .* \| Coverage \| Cost \|$/mu);
-    assert.match(
-      text,
-      /\| Stage \| Platform \| Role \| Model \| Effort \| .* \| Coverage \| Cost notes \| Cost \|$/mu
-    );
-    assert.match(
-      text,
-      /^\| Platform \| .* \| Coverage \| Cost notes \| Cost \|$/mu
-    );
+test("cost cells show the estimated cost in the Summary, Phases, Tokens by platform and Tokens by stage", () => {
+  const run = facts({ invocations: [mega("alpha", "high", M)] });
+  const text = costRender([run]);
+  assert.match(
+    text,
+    /^- Estimated cost ~\$10\.00 \(partial\) · priced 1 · unpriced 0/mu
+  );
+  assert.equal(phaseCost(text, "code review"), "~$10.00");
+  assert.deepEqual(reportTable(text, "### Tokens by platform"), [
+    {
+      Platform: "codex",
+      "Uncached input": "1,000,000",
+      "Cache read": "—",
+      "Cache write": "—",
+      Output: "0",
+      Reasoning: "—",
+      Coverage: "delegates 1/1 measured",
+      "Cost notes": "—",
+      Cost: "~$10.00",
+    },
+  ]);
+  assert.deepEqual(reportTable(text, "### Tokens by stage"), [
+    {
+      Stage: "code review",
+      Platform: "codex",
+      Role: "delegate",
+      Model: "alpha (configured)",
+      Effort: "high",
+      "Uncached input": "1,000,000",
+      "Cache read": "—",
+      "Cache write": "—",
+      Output: "0",
+      Reasoning: "—",
+      Coverage: "1/1 measured",
+      "Cost notes": "—",
+      Cost: "~$10.00",
+    },
+  ]);
 
-    const plain = costRender([run], null);
-    assert.match(
-      plain,
-      /^- Estimated cost not estimated \(rate table unavailable\)/mu
-    );
-    assert.deepEqual(phaseCost(plain, "code review"), ["—"]);
-    assert.ok(
-      tableLines(plain, "### Tokens by platform").some((line) =>
-        line.endsWith("| delegates 1/1 measured | — | — |")
-      ),
-      plain
-    );
-    assert.ok(
-      tableLines(plain, "### Tokens by stage").some((line) =>
-        line.endsWith("| 1/1 measured | — | — |")
-      ),
-      plain
+  const plain = costRender([run], null);
+  assert.match(
+    plain,
+    /^- Estimated cost not estimated \(rate table unavailable\)/mu
+  );
+  assert.equal(phaseCost(plain, "code review"), "—");
+
+  for (const heading of ["### Tokens by platform", "### Tokens by stage"]) {
+    assert.deepEqual(
+      reportTable(plain, heading).map((row) => [
+        row["Cost notes"],
+        row["Cost"],
+      ]),
+      [["—", "—"]],
+      heading
     );
   }
+});
 
-  // cost cells keep unpriced units out of the sum
-  {
-    const cost = (invocations: InvocationFacts[]) =>
-      phaseCost(costRender([facts({ invocations })]), "code review")[0];
+test("cost cells keep unpriced units out of the sum", () => {
+  const cost = (invocations: InvocationFacts[]) =>
+    phaseCost(costRender([facts({ invocations })]), "code review");
 
-    assert.equal(
-      cost([mega("beta", "low", M), mega("mystery", "low", M)]),
-      "~$2.00"
-    );
-    assert.equal(cost([mega("mystery", "low", M)]), "—");
+  assert.equal(
+    cost([mega("beta", "low", M), mega("mystery", "low", M)]),
+    "~$2.00"
+  );
+  assert.equal(cost([mega("mystery", "low", M)]), "—");
 
-    const text = costRender([
-      facts({
-        invocations: [
-          mega("beta", "low", M),
-          mega("mystery", "low", M),
-          bare({ platform: "codex" }),
-        ],
-      }),
-    ]);
-
-    assert.match(text, /priced 1 · unpriced 2/mu);
-  }
-
-  // phase cost sums Platform delegates by phase, with orphan delegates in unattributed phase; host and subagent cost stays out of Phases
-  {
-    const run = facts({
-      phases: [
-        { key: "p1", name: "plan", outcome: "complete" },
-        { key: "p2", name: "implementation", outcome: "complete" },
+  const text = costRender([
+    facts({
+      invocations: [
+        mega("beta", "low", M),
+        mega("mystery", "low", M),
+        bare({ platform: "codex" }),
       ],
+    }),
+  ]);
+
+  assert.match(text, /priced 1 · unpriced 2/mu);
+});
+
+test("phase cost sums Platform delegates by phase and leaves host and subagent cost out", () => {
+  const run = facts({
+    phases: [
+      { key: "p1", name: "plan", outcome: "complete" },
+      { key: "p2", name: "implementation", outcome: "complete" },
+    ],
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [
+          host("p1", "host", "alpha", M),
+          host("p2", "subagent", "beta", M),
+          host(undefined, "host", "alpha", M / 2),
+          host("ghost", "host", "beta", M / 2),
+        ],
+      },
+    ],
+    invocations: [
+      mega("alpha", "low", M / 10, { phase: "p2" }),
+      mega("beta", "low", M, { phase: "orphan" }),
+    ],
+  });
+
+  const text = costRender([run]);
+
+  assert.equal(phaseCost(text, "plan · p1"), "—");
+  assert.equal(phaseCost(text, "implementation · p2"), "~$1.00");
+  assert.equal(phaseCost(text, "unattributed phase"), "~$2.00");
+  assert.equal(phaseCost(text, "all phases"), "~$3.00");
+  assert.match(
+    text,
+    /^- Estimated cost ~\$21\.00 \(partial\) · priced 6 · unpriced 0/mu
+  );
+  assert.equal(
+    reportRow(text, "### Phases", { Phase: "unattributed phase" })["Launches"],
+    "1",
+    "only the orphan CLI invocation fills the unattributed row"
+  );
+
+  const none = costRender([
+    facts({
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [host("review", "host", "alpha", M)],
+        },
+      ],
+      invocations: [],
+    }),
+  ]);
+
+  assert.ok(
+    !none.includes("unattributed phase"),
+    "a phased host row leaves no unattributed phase row"
+  );
+});
+
+test("phase cost adds reasoning at the output rate only when the platform counts it apart from output", () => {
+  const usage = { input: 0, output: M, reasoning: M };
+
+  const run = (platform: string) =>
+    facts({ invocations: [mega("alpha", "low", 0, { platform, usage })] });
+
+  const cost = (platform: string) =>
+    phaseCost(costRender([run(platform)]), "code review");
+
+  assert.equal(cost("opencode"), "~$40.00");
+  assert.equal(cost("agy"), "~$20.00");
+  assert.equal(cost("claude"), "~$20.00");
+  assert.equal(cost("codex"), "~$20.00");
+  assert.equal(cost("unlisted"), "~$20.00");
+
+  const reasoningHost = (platform: string | null) =>
+    facts({
+      invocations: [],
+      hostUsages: [
+        {
+          platform,
+          rows: [
+            {
+              stage: "code review",
+              role: "host",
+              model: "alpha",
+              effort: null,
+              input: 0,
+              output: M,
+              reasoning: M,
+            },
+          ],
+        },
+      ],
+    });
+
+  assert.match(
+    costRender([reasoningHost("opencode")]),
+    /^- Estimated cost ~\$40\.00 /mu
+  );
+  assert.match(
+    costRender([reasoningHost(null)]),
+    /^- Estimated cost ~\$20\.00 /mu
+  );
+  assert.match(
+    costRender([reasoningHost("claude")]),
+    /^- Estimated cost ~\$20\.00 /mu
+  );
+});
+
+const sharesOf = (invocations: InvocationFacts[]) =>
+  driverRows(costRender([facts({ invocations })])).map(
+    (row) =>
+      `${row["Model and effort"]?.replace(" (configured)", "")} ${row["Share"]?.split(" ").at(-1)}`
+  );
+
+test("cost driver shares split the cost midpoint, with exact strings for each edge", () => {
+  // range-priced key: tiered spans $1-$5 (midpoint 3) against alpha $10
+  assert.deepEqual(
+    sharesOf([mega("alpha", "low", M), mega("tiered", "high", M)]),
+    ["alpha low 77%", "tiered high 23%"]
+  );
+  // an unpriced key takes no share and renders —
+  assert.deepEqual(
+    sharesOf([
+      mega("alpha", "low", M),
+      mega("tiered", "high", M),
+      mega("mystery", "low", 5),
+    ]),
+    ["alpha low 77%", "tiered high 23%", "mystery low —"]
+  );
+  // shares total 100% by largest remainder
+  assert.deepEqual(
+    sharesOf([
+      mega("alpha", "low", 0.605 * M),
+      mega("alpha", "high", 0.395 * M),
+    ]),
+    ["alpha low 61%", "alpha high 39%"]
+  );
+  // no priced key: token shares
+  assert.deepEqual(
+    sharesOf([mega("mystery", "medium", 30), mega("lost", "medium", 10)]),
+    ["mystery medium 75%", "lost medium 25%"]
+  );
+  // zero priced total: shares not applicable (both groups are priced)
+  assert.deepEqual(
+    sharesOf([mega("zero", "high", 300), mega("zero", "low", 100)]),
+    ["zero high n/a", "zero low n/a"]
+  );
+});
+
+test("cost coverage names each reason in Tokens by platform and in host and subagent stage rows", () => {
+  const run = facts({
+    invocations: [
+      mega("mystery", "low", 10, { platform: "unpriced" }),
+      mega("tiered", "low", 150_000, { platform: "tier" }),
+      invocation({
+        platform: "ttl",
+        model: "ttl",
+        usage: { input: 0, output: 0, cacheWrite: 1000 },
+      }),
+      bare({ platform: "copilot", coverage: ["no usage"] }),
+      mega("beta", "low", 10, {
+        platform: "transcript",
+        coverage: ["transcript unavailable"],
+      }),
+    ],
+  });
+
+  const text = costRender([run]);
+  assert.deepEqual(
+    Object.fromEntries(
+      reportTable(text, "### Tokens by platform").map((row) => [
+        row["Platform"],
+        [row["Coverage"], row["Cost notes"]],
+      ])
+    ),
+    {
+      unpriced: ["delegates 1/1 measured", "unpriced model"],
+      tier: ["delegates 1/1 measured", "tier unknown"],
+      ttl: ["delegates 1/1 measured", "cache TTL unknown"],
+      copilot: ["delegates 0/1 measured (no usage)", "no usage"],
+      transcript: ["delegates 1/1 measured (transcript unavailable)", "—"],
+    }
+  );
+  assert.match(text, /priced 3 · unpriced 2/mu);
+
+  const hosted = costRender([
+    facts({
+      invocations: [],
       hostUsages: [
         {
           platform: "claude",
           rows: [
-            host("p1", "host", "alpha", M),
-            host("p2", "subagent", "beta", M),
-            host(undefined, "host", "alpha", M / 2),
-            host("ghost", "host", "beta", M / 2),
+            {
+              stage: "plan",
+              role: "host",
+              model: "tiered",
+              effort: null,
+              input: 150_000,
+              output: 0,
+            },
+            {
+              stage: "plan",
+              role: "subagent",
+              model: "mystery",
+              effort: null,
+              input: 5,
+              output: 0,
+            },
+            {
+              stage: "plan",
+              role: "subagent",
+              model: "beta",
+              effort: null,
+              input: 5,
+              output: 0,
+            },
           ],
         },
       ],
-      invocations: [
-        mega("alpha", "low", M / 10, { phase: "p2" }),
-        mega("beta", "low", M, { phase: "orphan" }),
-      ],
+    }),
+  ]);
+
+  for (const [role, model, notes, cost] of [
+    ["host", "tiered", "tier unknown", "~$0.15–$0.75"],
+    ["subagent", "mystery", "unpriced model", "—"],
+    ["subagent", "beta", "—", "~$<0.01"],
+  ] as const) {
+    const row = reportRow(hosted, "### Tokens by stage", {
+      Stage: "plan",
+      Platform: "claude",
+      Role: role,
+      Model: model,
     });
 
-    const text = costRender([run]);
-    const rows = overviewRows(text);
-
-    const costOf = (phase: string) =>
-      lastCells(
-        defined(rows.find((line) => line.includes(`| ${phase} |`))),
-        1
-      )[0];
-
-    assert.equal(costOf("plan · p1"), "—");
-    assert.equal(costOf("implementation · p2"), "~$1.00");
-    assert.equal(costOf("unattributed phase"), "~$2.00");
-    assert.equal(costOf("all phases"), "~$3.00");
-    assert.match(
-      text,
-      /^- Estimated cost ~\$21\.00 \(partial\) · priced 6 · unpriced 0/mu
-    );
-    assert.ok(
-      defined(
-        rows.find((line) => line.includes("| unattributed phase |"))
-      ).includes("| — | 1 | 1/1 measured | ~$2.00 |"),
-      "only the orphan CLI invocation fills the unattributed row"
-    );
-
-    const none = costRender([
-      facts({
-        hostUsages: [
-          {
-            platform: "claude",
-            rows: [host("review", "host", "alpha", M)],
-          },
-        ],
-        invocations: [],
-      }),
-    ]);
-
-    assert.ok(
-      !none.includes("unattributed phase"),
-      "a phased host row leaves no unattributed phase row"
-    );
-  }
-
-  // phase cost adds reasoning at the output rate only when the platform counts it apart from output
-  {
-    const usage = { input: 0, output: M, reasoning: M };
-
-    const run = (platform: string) =>
-      facts({ invocations: [mega("alpha", "low", 0, { platform, usage })] });
-
-    const cost = (platform: string) =>
-      phaseCost(costRender([run(platform)]), "code review")[0];
-
-    assert.equal(cost("opencode"), "~$40.00");
-    assert.equal(cost("agy"), "~$20.00");
-    assert.equal(cost("claude"), "~$20.00");
-    assert.equal(cost("codex"), "~$20.00");
-    assert.equal(cost("unlisted"), "~$20.00");
-
-    const reasoningHost = (platform: string | null) =>
-      facts({
-        invocations: [],
-        hostUsages: [
-          {
-            platform,
-            rows: [
-              {
-                stage: "code review",
-                role: "host",
-                model: "alpha",
-                effort: null,
-                input: 0,
-                output: M,
-                reasoning: M,
-              },
-            ],
-          },
-        ],
-      });
-
-    assert.match(
-      costRender([reasoningHost("opencode")]),
-      /^- Estimated cost ~\$40\.00 /mu
-    );
-    assert.match(
-      costRender([reasoningHost(null)]),
-      /^- Estimated cost ~\$20\.00 /mu
-    );
-    assert.match(
-      costRender([reasoningHost("claude")]),
-      /^- Estimated cost ~\$20\.00 /mu
-    );
-  }
-
-  // cost drivers share bars rank keys by cost midpoint share, with exact strings for each edge
-  {
-    const sharesOf = (invocations: InvocationFacts[]) => {
-      const text = costRender([facts({ invocations })]);
-
-      return tableLines(text, "## Cost drivers")
-        .slice(2)
-        .map((l) => {
-          const c = l.slice(2, -2).split(" | ");
-
-          return `${c[4]?.replace(" (configured)", "")} ${defined(c[7]).split(" ").at(-1)}`;
-        });
-    };
-
-    // range-priced key: tiered spans $1-$5 (midpoint 3) against alpha $10
-    assert.deepEqual(
-      sharesOf([mega("alpha", "low", M), mega("tiered", "high", M)]),
-      ["alpha low 77%", "tiered high 23%"]
-    );
-    // an unpriced key takes no share and renders —
-    assert.deepEqual(
-      sharesOf([
-        mega("alpha", "low", M),
-        mega("tiered", "high", M),
-        mega("mystery", "low", 5),
-      ]),
-      ["alpha low 77%", "tiered high 23%", "mystery low —"]
-    );
-    // shares total 100% by largest remainder
-    assert.deepEqual(
-      sharesOf([
-        mega("alpha", "low", 0.605 * M),
-        mega("alpha", "high", 0.395 * M),
-      ]),
-      ["alpha low 61%", "alpha high 39%"]
-    );
-    // no priced key: token shares
-    assert.deepEqual(
-      sharesOf([mega("mystery", "medium", 30), mega("lost", "medium", 10)]),
-      ["mystery medium 75%", "lost medium 25%"]
-    );
-    // zero priced total: shares not applicable (both groups are priced)
-    assert.deepEqual(
-      sharesOf([mega("zero", "high", 300), mega("zero", "low", 100)]),
-      ["zero high n/a", "zero low n/a"]
-    );
-  }
-
-  // cost coverage names each reason in Tokens by platform and in host and subagent stage rows
-  {
-    const platform = (text: string, name: string) =>
-      defined(
-        tableLines(text, "### Tokens by platform").find((line) =>
-          line.startsWith(`| ${name} |`)
-        )
-      );
-
-    const covAndNotes = (line: string) => lastCells(line, 3).slice(0, 2);
-
-    const run = facts({
-      invocations: [
-        mega("mystery", "low", 10, { platform: "unpriced" }),
-        mega("tiered", "low", 150_000, { platform: "tier" }),
-        invocation({
-          platform: "ttl",
-          model: "ttl",
-          usage: { input: 0, output: 0, cacheWrite: 1000 },
-        }),
-        bare({ platform: "copilot", coverage: ["no usage"] }),
-        mega("beta", "low", 10, {
-          platform: "transcript",
-          coverage: ["transcript unavailable"],
-        }),
-      ],
-    });
-
-    const text = costRender([run]);
-    assert.deepEqual(covAndNotes(platform(text, "unpriced")), [
-      "delegates 1/1 measured",
-      "unpriced model",
-    ]);
-    assert.deepEqual(covAndNotes(platform(text, "tier")), [
-      "delegates 1/1 measured",
-      "tier unknown",
-    ]);
-    assert.deepEqual(covAndNotes(platform(text, "ttl")), [
-      "delegates 1/1 measured",
-      "cache TTL unknown",
-    ]);
-    assert.deepEqual(covAndNotes(platform(text, "copilot")), [
-      "delegates 0/1 measured (no usage)",
-      "no usage",
-    ]);
-    assert.deepEqual(covAndNotes(platform(text, "transcript")), [
-      "delegates 1/1 measured (transcript unavailable)",
-      "—",
-    ]);
-    assert.match(text, /priced 3 · unpriced 2/mu);
-
-    const hosted = costRender([
-      facts({
-        invocations: [],
-        hostUsages: [
-          {
-            platform: "claude",
-            rows: [
-              {
-                stage: "plan",
-                role: "host",
-                model: "tiered",
-                effort: null,
-                input: 150_000,
-                output: 0,
-              },
-              {
-                stage: "plan",
-                role: "subagent",
-                model: "mystery",
-                effort: null,
-                input: 5,
-                output: 0,
-              },
-              {
-                stage: "plan",
-                role: "subagent",
-                model: "beta",
-                effort: null,
-                input: 5,
-                output: 0,
-              },
-            ],
-          },
-        ],
-      }),
-    ]);
-
-    const stages = tableLines(hosted, "### Tokens by stage");
-    assert.ok(
-      stages.some(
-        (line) =>
-          line.startsWith("| plan | claude | host | tiered |") &&
-          line.endsWith("| — | tier unknown | ~$0.15–$0.75 |")
-      ),
-      hosted
-    );
-    assert.ok(
-      stages.some(
-        (line) =>
-          line.startsWith("| plan | claude | subagent | mystery |") &&
-          line.endsWith("| — | unpriced model | — |")
-      ),
-      hosted
-    );
-    assert.ok(
-      stages.some(
-        (line) =>
-          line.startsWith("| plan | claude | subagent | beta |") &&
-          line.endsWith("| — | — | ~$<0.01 |")
-      ),
-      hosted
-    );
+    assert.deepEqual([row["Cost notes"], row["Cost"]], [notes, cost], model);
   }
 });
 
@@ -653,19 +594,20 @@ test("the cost tables rank a costlier later row first and an unpriced row last",
     }),
   ]);
 
-  const firstCells = (heading: string) =>
-    tableCells(text, heading).map((cells) => cells[0]);
+  assert.deepEqual(
+    reportTable(text, "### Tokens by platform").map((row) => row["Platform"]),
+    ["codex", "claude", "agy"]
+  );
 
-  assert.deepEqual(firstCells("### Tokens by platform"), [
-    "codex",
-    "claude",
-    "agy",
-  ]);
+  const stages = reportTable(text, "### Tokens by stage").map(
+    (row) => row["Stage"]
+  );
 
-  const stages = firstCells("### Tokens by stage");
   assert.ok(stages.indexOf("implementation") < stages.indexOf("design"), text);
   assert.ok(stages.indexOf("design") < stages.lastIndexOf("plan"), text);
 });
+
+const modelAndEffort = (row: Row) => `${row["Model"]}/${row["Effort"]}`;
 
 test("cost folding folds the lowest-ranked Tokens by stage rows into one trailing row", () => {
   const rows = Array.from({ length: 300 }, (_, index) => ({
@@ -702,33 +644,26 @@ test("cost folding folds the lowest-ranked Tokens by stage rows into one trailin
     Buffer.byteLength(text) > FOLD_CAP - 400,
     "the largest row count that fits stays"
   );
-  const stage = tableCells(text, "### Tokens by stage");
+  const stage = reportTable(text, "### Tokens by stage");
 
   const folded = defined(stage.at(-1));
   const kept = stage.slice(0, -1);
 
   assert.deepEqual(
-    folded.slice(1, 5),
+    ["Platform", "Role", "Model", "Effort"].map((column) => folded[column]),
     ["—", "—", "—", "—"],
     "dimension cells other than the count"
   );
 
-  const rest = assertFolded(
-    kept,
-    folded,
-    (cells) => `${cells[3]}/${cells[4]}`,
-    all,
-    5,
-    12
-  );
+  const rest = assertFolded(kept, folded, "Stage", modelAndEffort, all);
 
   assert.deepEqual(
-    defined(folded[11]).split(", ").toSorted(),
+    defined(folded["Cost notes"]).split(", ").toSorted(),
     reasonsOf(rest),
     "Cost notes unions the folded reasons"
   );
   assert.deepEqual(
-    kept.map((cells) => `${cells[3]}/${cells[4]}`),
+    kept.map(modelAndEffort),
     printOrder(all, kept.length),
     "kept rows print the costliest first"
   );
@@ -749,18 +684,18 @@ test("cost folding folds the lowest-ranked Tokens by stage rows into one trailin
     "the Summary total predates folding"
   );
   assert.equal(
-    defined(overviewCells(text)[0]).at(-1),
+    defined(reportTable(text, "### Phases")[0])["Cost"],
     "—",
     "host rows price in the Role and Stage tables, not the Phases table"
   );
   assert.equal(
-    defined(tableCells(text, "### Tokens by platform")[0])[8],
+    defined(reportTable(text, "### Tokens by platform")[0])["Cost"],
     expected
   );
   assert.ok(
-    !tableCells(text, "### Tokens by platform")
-      .flat()
-      .some((cell) => cell.includes("smaller rows")),
+    !reportTable(text, "### Tokens by platform").some((row) =>
+      defined(row["Platform"]).includes("smaller rows")
+    ),
     "later tables stay whole"
   );
 });
@@ -795,52 +730,52 @@ test("cost folding folds Phases rows for many review subjects and keeps the run 
   assert.ok(Buffer.byteLength(text) <= FOLD_CAP);
   assert.match(text, /Omitted at the report size limit\./u);
 
-  const overview = overviewCells(text);
+  const overview = reportTable(text, "### Phases");
 
   // Reviews of one kind are numbered in start order, so a printed name gives the row's subject.
-  const keyOf = (cells: string[]) =>
+  const keyOf = (row: Row) =>
     defined(
-      rows[Number(defined(cells[0]).slice("code review ".length) || 1) - 1]
+      rows[Number(defined(row["Phase"]).slice("code review ".length) || 1) - 1]
     ).key;
 
   const everything = defined(
-    overview.find((cells) => cells[0] === "all phases")
+    overview.find((row) => row["Phase"] === "all phases")
   );
 
   const folded = defined(overview.at(-1));
 
-  const kept = overview.filter((cells) =>
-    defined(cells[0]).startsWith("code review")
+  const kept = overview.filter((row) =>
+    defined(row["Phase"]).startsWith("code review")
   );
 
-  assert.equal(folded[1], "—", "dimension cells other than the count");
+  assert.equal(folded["Outcome"], "—", "dimension cells other than the count");
 
-  const rest = assertFolded(kept, folded, keyOf, all, undefined, 5);
+  const rest = assertFolded(kept, folded, "Phase", keyOf, all);
 
   assert.equal(
-    folded[2],
+    folded["Wall"],
     formatDuration(
       rows
         .filter((r) => rest.some((x) => x.key === r.key))
         .reduce((n, r) => n + r.wallMs, 0)
     )
   );
-  assert.equal(folded[3], String(rest.length), "Invocations sum");
+  assert.equal(folded["Launches"], String(rest.length), "Invocations sum");
   assert.equal(
-    overview.filter((cells) => defined(cells[0]).endsWith("smaller rows"))
+    overview.filter((row) => defined(row["Phase"]).endsWith("smaller rows"))
       .length,
     1
   );
 
   const expected = totalOf(all);
   assert.equal(
-    everything[5],
+    everything["Cost"],
     expected,
     "the all phases row never folds and holds the run total"
   );
   assert.equal(summaryCost(text), expected);
   assert.equal(
-    defined(tableCells(text, "### Tokens by platform")[0])[8],
+    defined(reportTable(text, "### Tokens by platform")[0])["Cost"],
     expected
   );
 });
@@ -870,7 +805,7 @@ test("cost folding folds Tokens by platform rows last, after earlier tables fold
   );
 
   assert.ok(Buffer.byteLength(text) <= FOLD_CAP);
-  const platform = tableCells(text, "### Tokens by platform");
+  const platform = reportTable(text, "### Tokens by platform");
 
   const folded = defined(platform.at(-1));
   const kept = platform.slice(0, -1);
@@ -878,24 +813,23 @@ test("cost folding folds Tokens by platform rows last, after earlier tables fold
   const rest = assertFolded(
     kept,
     folded,
-    (cells) => defined(cells[0]),
-    all,
-    1,
-    8
+    "Platform",
+    (row) => defined(row["Platform"]),
+    all
   );
 
   assert.equal(
-    folded[6],
+    folded["Coverage"],
     "delegates 1/1 measured",
     "Coverage unions the folded segments"
   );
   assert.deepEqual(
-    defined(folded[7]).split(", ").toSorted(),
+    defined(folded["Cost notes"]).split(", ").toSorted(),
     reasonsOf(rest),
     "Cost notes unions the folded reasons"
   );
   assert.deepEqual(
-    kept.map((cells) => cells[0]),
+    kept.map((row) => row["Platform"]),
     printOrder(all, kept.length),
     "kept rows print the costliest first"
   );
@@ -903,16 +837,16 @@ test("cost folding folds Tokens by platform rows last, after earlier tables fold
   const expected = totalOf(all);
   assert.equal(summaryCost(text), expected);
 
-  const stage = tableCells(text, "### Tokens by stage");
-  const overview = overviewCells(text);
+  const stage = reportTable(text, "### Tokens by stage");
+  const overview = reportTable(text, "### Phases");
 
   assert.deepEqual(
-    [stage.length, defined(stage[0])[0], defined(stage[0])[12]],
-    [1, "300 smaller rows", expected]
+    stage.map((row) => [row["Stage"], row["Cost"]]),
+    [["300 smaller rows", expected]]
   );
   assert.deepEqual(
-    [overview.length, defined(overview[0])[0], defined(overview[0]).at(-1)],
-    [1, "1 smaller rows", expected]
+    overview.map((row) => [row["Phase"], row["Cost"]]),
+    [["1 smaller rows", expected]]
   );
 
   // Boundary: a small table never folds.
@@ -922,9 +856,9 @@ test("cost folding folds Tokens by platform rows last, after earlier tables fold
   ).text;
 
   assert.ok(
-    !tableCells(small, "### Tokens by platform")
-      .flat()
-      .some((cell) => cell.includes("smaller rows")),
+    !reportTable(small, "### Tokens by platform").some((row) =>
+      defined(row["Platform"]).includes("smaller rows")
+    ),
     "small tables stay whole"
   );
 });
@@ -934,6 +868,127 @@ const phase = (key: string, name: string) => ({
   name,
   outcome: "complete",
 });
+
+const LMSTUDIO = "lmstudio/qwen3.8-27b-ridge";
+
+const assertEndToEndCosts = (text: string) => {
+  assert.equal(summaryCost(text), "~$6.26");
+  assert.deepEqual(
+    reportTable(text, "### Phases").map((row) => [row["Phase"], row["Cost"]]),
+    [
+      ["plan", "—"],
+      ["code review · review", "~$3.20"],
+      ["all phases", "~$3.20"],
+    ]
+  );
+  assert.deepEqual(
+    reportTable(text, "### Tokens by platform").map((row) => [
+      row["Platform"],
+      row["Cost"],
+    ]),
+    [
+      ["claude", "~$3.06"],
+      ["codex", "~$1.70"],
+      ["opencode", "~$1.50"],
+    ]
+  );
+  assert.deepEqual(
+    reportTable(text, "### Tokens by stage").map((row) =>
+      ["Stage", "Platform", "Role", "Model", "Effort", "Cost"].map(
+        (column) => row[column]
+      )
+    ),
+    [
+      ["plan", "claude", "subagent", "claude-sonnet-5-5", "—", "~$3.00"],
+      ["code review", "codex", "delegate", "gpt-6.1-terra", "high", "~$1.50"],
+      [
+        "code review",
+        "opencode",
+        "delegate",
+        "gemini-4-hydrogen (configured)",
+        "low",
+        "~$1.50",
+      ],
+      ["code review", "codex", "delegate", "gpt-6-luna", "low", "~$0.20"],
+      ["plan", "claude", "host", "claude-haiku-5-5", "low", "~$0.06"],
+      ["code review", "opencode", "delegate", LMSTUDIO, "low", "~$0"],
+    ]
+  );
+};
+
+const endToEndRun = (extra: InvocationFacts[] = []) =>
+  facts({
+    phases: [phase("plan", "plan"), phase("review", "code review")],
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [
+          // two haiku requests of 90,000 and 110,000 prompt tokens, one on each side of the tier threshold
+          {
+            stage: "plan",
+            phase: "plan",
+            role: "host",
+            model: "claude-haiku-5-5",
+            effort: "low",
+            input: 200_000,
+            output: 0,
+            bands: {
+              le100k: { input: 90_000, output: 0 },
+              le200k: { input: 110_000, output: 0 },
+            },
+          },
+          {
+            stage: "plan",
+            phase: "plan",
+            role: "subagent",
+            model: "claude-sonnet-5-5",
+            effort: null,
+            input: 1_000_000,
+            output: 100_000,
+          },
+        ],
+      },
+    ],
+    invocations: [
+      // the grandchild subagent counts under the Codex delegate invocation as its own model key; bands keep both below the 272K tier
+      mega("gpt-6.1-terra", "high", 0, {
+        phase: "review",
+        usage: {
+          input: 3_000_000,
+          output: 100_000,
+          models: {
+            "gpt-6.1-terra#high": {
+              input: 1_000_000,
+              output: 100_000,
+              bands: { le100k: { input: 1_000_000, output: 100_000 } },
+            },
+            "gpt-6-luna#low": {
+              input: 2_000_000,
+              output: 0,
+              bands: { le100k: { input: 2_000_000, output: 0 } },
+            },
+          },
+        },
+      }),
+      // OpenCode reports reasoning apart from output, so it adds at the output rate
+      mega("gemini-4-hydrogen", "low", 0, {
+        platform: "opencode",
+        phase: "review",
+        usage: {
+          input: 0,
+          output: 100_000,
+          reasoning: 100_000,
+        },
+      }),
+      mega(LMSTUDIO, "low", 1_000_000, {
+        platform: "opencode",
+        phase: "review",
+        usageSource: "session",
+        reportedModels: [LMSTUDIO],
+      }),
+      ...extra,
+    ],
+  });
 
 test("cost end to end: mixed-platform facts price in all four locations and survive an oversized report", () => {
   const table = {
@@ -969,149 +1024,37 @@ test("cost end to end: mixed-platform facts price in all four locations and surv
     })
   );
 
-  const lmstudio = "lmstudio/qwen3.8-27b-ridge";
-
-  const run = (extra: InvocationFacts[] = []) =>
-    facts({
-      phases: [phase("plan", "plan"), phase("review", "code review")],
-      hostUsages: [
-        {
-          platform: "claude",
-          rows: [
-            // two haiku requests of 90,000 and 110,000 prompt tokens, one on each side of the tier threshold
-            {
-              stage: "plan",
-              phase: "plan",
-              role: "host",
-              model: "claude-haiku-5-5",
-              effort: "low",
-              input: 200_000,
-              output: 0,
-              bands: {
-                le100k: { input: 90_000, output: 0 },
-                le200k: { input: 110_000, output: 0 },
-              },
-            },
-            {
-              stage: "plan",
-              phase: "plan",
-              role: "subagent",
-              model: "claude-sonnet-5-5",
-              effort: null,
-              input: 1_000_000,
-              output: 100_000,
-            },
-          ],
-        },
-      ],
-      invocations: [
-        // the grandchild subagent counts under the Codex delegate invocation as its own model key; bands keep both below the 272K tier
-        mega("gpt-6.1-terra", "high", 0, {
-          phase: "review",
-          usage: {
-            input: 3_000_000,
-            output: 100_000,
-            models: {
-              "gpt-6.1-terra#high": {
-                input: 1_000_000,
-                output: 100_000,
-                bands: { le100k: { input: 1_000_000, output: 100_000 } },
-              },
-              "gpt-6-luna#low": {
-                input: 2_000_000,
-                output: 0,
-                bands: { le100k: { input: 2_000_000, output: 0 } },
-              },
-            },
-          },
-        }),
-        // OpenCode reports reasoning apart from output, so it adds at the output rate
-        mega("gemini-4-hydrogen", "low", 0, {
-          platform: "opencode",
-          phase: "review",
-          usage: {
-            input: 0,
-            output: 100_000,
-            reasoning: 100_000,
-          },
-        }),
-        mega(lmstudio, "low", 1_000_000, {
-          platform: "opencode",
-          phase: "review",
-          usageSource: "session",
-          reportedModels: [lmstudio],
-        }),
-        ...extra,
-      ],
-    });
-
-  const assertCosts = (text: string) => {
-    assert.equal(summaryCost(text), "~$6.26");
-    assert.deepEqual(
-      overviewCells(text).map((cells) => [cells[0], cells.at(-1)]),
-      [
-        ["plan", "—"],
-        ["code review · review", "~$3.20"],
-        ["all phases", "~$3.20"],
-      ]
-    );
-    assert.deepEqual(
-      tableCells(text, "### Tokens by platform").map((cells) => [
-        cells[0],
-        cells[8],
-      ]),
-      [
-        ["claude", "~$3.06"],
-        ["codex", "~$1.70"],
-        ["opencode", "~$1.50"],
-      ]
-    );
-    const stages = tableLines(text, "### Tokens by stage");
-
-    const cost = (prefix: string, expected: string) => {
-      assert.ok(
-        stages.some(
-          (line) => line.startsWith(prefix) && line.endsWith(` | ${expected} |`)
-        ),
-        `${prefix} ${expected}\n${stages.join("\n")}`
-      );
-    };
-
-    cost("| plan | claude | host | claude-haiku-5-5 | low |", "~$0.06");
-    cost("| plan | claude | subagent | claude-sonnet-5-5 |", "~$3.00");
-    cost("| code review | codex | delegate | gpt-6.1-terra | high |", "~$1.50");
-    cost("| code review | codex | delegate | gpt-6-luna | low |", "~$0.20");
-    cost(
-      "| code review | opencode | delegate | gemini-4-hydrogen (configured) |",
-      "~$1.50"
-    );
-    cost(`| code review | opencode | delegate | ${lmstudio} |`, "~$0");
-  };
-
-  const { text } = renderDiagnostics([run()], endPricer);
+  const { text } = renderDiagnostics([endToEndRun()], endPricer);
   assert.ok(!text.includes("Omitted at the report size limit"));
-  assertCosts(text);
+  assertEndToEndCosts(text);
 
   const filler = Array.from({ length: 1500 }, () =>
-    mega(lmstudio, "low", 1000, {
+    mega(LMSTUDIO, "low", 1000, {
       platform: "opencode",
       phase: "review",
       usageSource: "session",
-      reportedModels: [lmstudio],
+      reportedModels: [LMSTUDIO],
     })
   );
 
-  const large = renderDiagnostics([run(filler)], endPricer).text;
+  const large = renderDiagnostics([endToEndRun(filler)], endPricer).text;
   assert.ok(Buffer.byteLength(large) <= CAP);
   assert.match(large, /Omitted at the report size limit\./u);
   assert.ok(!large.includes("smaller rows"));
-  assert.match(large, /^\| Host \|[^|]+\| ~\$0\.06 \| 200,000 \|/mu);
-  assert.match(large, /^\| Subagents \|[^|]+\| ~\$3\.00 \| 1,100,000 \|/mu);
-  assert.match(
-    large,
-    /^\| Platform delegates \|[^|]+\| ~\$3\.20 \| 5,800,000 \|/mu
+  assert.deepEqual(
+    Object.fromEntries(
+      reportTable(large, "### Spend & Turns by Role").map((row) => [
+        row["Role"],
+        [row["Cost"], row["Tokens (all classes)"]],
+      ])
+    ),
+    {
+      Host: ["~$0.06", "200,000"],
+      Subagents: ["~$3.00", "1,100,000"],
+      "Platform delegates": ["~$3.20", "5,800,000"],
+    }
   );
-  assertCosts(large);
+  assertEndToEndCosts(large);
 });
 
 test("usage-less launched unit shows no usage instead of unpriced model", () => {
@@ -1122,9 +1065,13 @@ test("usage-less launched unit shows no usage instead of unpriced model", () => 
   });
 
   const text = costRender([facts({ invocations: [lost] })]);
-  const phaseRow = defined(tableLines(text, "### Phases").at(-1));
 
-  assert.ok(phaseRow.includes("| 0/1 measured (no usage) |"), phaseRow);
+  assert.equal(
+    reportRow(text, "### Phases", { Phase: "code review · review" })[
+      "Coverage"
+    ],
+    "0/1 measured (no usage)"
+  );
 
   // A stage table cut by the byte cap keeps the same cell on its remainder row.
   const cut = renderDiagnostics(
@@ -1140,33 +1087,25 @@ test("usage-less launched unit shows no usage instead of unpriced model", () => 
     FOLD_CAP
   ).text;
 
-  const remainder = defined(tableCells(cut, "### Tokens by stage").at(-1));
+  const remainder = defined(reportTable(cut, "### Tokens by stage").at(-1));
 
-  assert.match(defined(remainder[10]), /^0\/\d{2,} measured \(no usage\)$/u);
-
-  const stage = defined(
-    tableLines(text, "### Tokens by stage").find((line) =>
-      line.includes("| codex | delegate | alpha")
-    )
+  assert.match(
+    defined(remainder["Coverage"]),
+    /^0\/\d{2,} measured \(no usage\)$/u
   );
 
-  assert.ok(
-    stage.endsWith("| 0/1 measured (no usage) | no usage | — |"),
-    stage
-  );
-  assert.ok(!stage.includes("unpriced model"), stage);
+  for (const [heading, coverage] of [
+    ["### Tokens by stage", "0/1 measured (no usage)"],
+    ["### Tokens by platform", "delegates 0/1 measured (no usage)"],
+  ] as const) {
+    const row = reportRow(text, heading, { Platform: "codex" });
 
-  const plat = defined(
-    tableLines(text, "### Tokens by platform").find((line) =>
-      line.startsWith("| codex |")
-    )
-  );
-
-  assert.ok(
-    plat.includes("| delegates 0/1 measured (no usage) | no usage | — |") &&
-      !plat.includes("unpriced model"),
-    plat
-  );
+    assert.deepEqual(
+      [row["Coverage"], row["Cost notes"], row["Cost"]],
+      [coverage, "no usage", "—"],
+      heading
+    );
+  }
 });
 
 test("apart reasoning counts once in every token total and token share", () => {
@@ -1258,39 +1197,8 @@ test("multi-host Summary lists every host", () => {
   assert.match(known, /^- Host: claude, agy · OS: windows$/mu);
 });
 
-const drivers = (text: string) =>
-  defined(
-    defined(text.split("## Cost drivers")[1]).split(/\n## |\n<details>/u)[0]
-  );
-
 const shareNum = (cell: string) =>
   Number(defined(cell.split(" ").at(-1)).replace("%", ""));
-
-// The Cost drivers columns: Agent, Dispatch role, Tier, Platform, Model and effort, Stages, Cost, Share, Cumulative, the four cost parts, Cache rebuilds, notes.
-const DRIVER = {
-  agent: 0,
-  dispatchRole: 1,
-  tier: 2,
-  platform: 3,
-  model: 4,
-  stages: 5,
-  cost: 6,
-  share: 7,
-  cumulative: 8,
-  input: 9,
-  cacheWrite: 10,
-  cacheRead: 11,
-  output: 12,
-  rebuilds: 13,
-  notes: 14,
-} as const;
-
-const driverRows = (text: string) =>
-  drivers(text)
-    .split("\n")
-    .filter((l) => l.startsWith("|"))
-    .slice(2)
-    .map((l) => l.slice(2, -2).split(" | "));
 
 /** A priced group per index; group `i` costs `$(count - i)`, written in whole dollars by the 100k-token step of the 10-per-million input rate. */
 const rankedGroups = (count: number, role: DispatchRole = "writer") =>
@@ -1323,12 +1231,12 @@ test("Cost drivers lists every group with priced shares totalling 100%, unpriced
     priced.model.costDrivers.slice(0, 2).map((d) => d.cacheHit),
     [{ state: "exact", value: 0.5, partial: false }, { state: "unavailable" }]
   );
-  assert.ok(pricedRows.every((r) => !/ more/u.test(defined(r[0]))));
+  assert.ok(pricedRows.every((r) => !/ more/u.test(defined(r["Agent"]))));
   assert.equal(
-    pricedRows.reduce((n, r) => n + shareNum(defined(r[DRIVER.share])), 0),
+    pricedRows.reduce((n, r) => n + shareNum(defined(r["Share"])), 0),
     100
   );
-  assert.equal(defined(pricedRows.at(-1))[DRIVER.cumulative], "100%");
+  assert.equal(defined(pricedRows.at(-1))["Cumulative"], "100%");
 
   // 2 priced and 5 unpriced groups all print: the unpriced follow, ranked by tokens, with no share
   const mixedRun = facts({
@@ -1344,11 +1252,11 @@ test("Cost drivers lists every group with priced shares totalling 100%, unpriced
   const mixedRows = driverRows(costRender([mixedRun]));
   assert.equal(mixedRows.length, 7);
   assert.deepEqual(
-    mixedRows.slice(2).map((r) => [r[DRIVER.share], r[DRIVER.cumulative]]),
+    mixedRows.slice(2).map((r) => [r["Share"], r["Cumulative"]]),
     Array.from({ length: 5 }, () => ["—", "—"])
   );
   assert.deepEqual(
-    mixedRows.slice(2).map((r) => r[DRIVER.platform]),
+    mixedRows.slice(2).map((r) => r["Platform"]),
     ["p0", "p1", "p2", "p3", "p4"]
   );
 
@@ -1365,12 +1273,12 @@ test("Cost drivers lists every group with priced shares totalling 100%, unpriced
   );
 
   assert.deepEqual(
-    unpricedRows.map((r) => defined(r[DRIVER.share]).split(" ").at(-1)),
+    unpricedRows.map((r) => defined(r["Share"]).split(" ").at(-1)),
     ["75%", "25%"]
   );
 
   assert.deepEqual(
-    unpricedRows.map((r) => r[DRIVER.cumulative]),
+    unpricedRows.map((r) => r["Cumulative"]),
     ["75%", "100%"]
   );
 
@@ -1386,11 +1294,7 @@ test("Cost drivers lists every group with priced shares totalling 100%, unpriced
   );
 
   assert.deepEqual(
-    zeroPricedRows.map((r) => [
-      r[DRIVER.model],
-      r[DRIVER.cost],
-      r[DRIVER.share],
-    ]),
+    zeroPricedRows.map((r) => [r["Model and effort"], r["Cost"], r["Share"]]),
     [
       ["zero (configured) low", "~$0", "n/a"],
       ["mystery (configured) low", "—", "—"],
@@ -1402,8 +1306,7 @@ test("Cost drivers lists every group with priced shares totalling 100%, unpriced
     facts({ invocations: [bare({ platform: "codex" })] }),
   ]);
 
-  assert.match(drivers(bareText), /No priced cost or tokens\./u);
-  assert.equal(driverRows(bareText).length, 0);
+  assert.match(bareText, /^## Cost drivers\n+No priced cost or tokens\./mu);
 
   const outputOnly = renderDiagnostics(
     [
@@ -1431,17 +1334,20 @@ test("Cost drivers of 30 groups print rows to 80% cumulative share within 5 to 1
 
   // Group costs descend from $30, so 80% would need 17 rows and the 12-row bound holds.
   assert.equal(rows.length, 12);
-  assert.equal(remainder[DRIVER.agent], "18 more");
+  assert.equal(remainder["Agent"], "18 more");
 
   assert.equal(
-    rows.reduce((n, r) => n + dollars(defined(r[DRIVER.cost])), 0) +
-      dollars(defined(remainder[DRIVER.cost])),
+    rows.reduce((n, r) => n + dollars(defined(r["Cost"])), 0) +
+      dollars(defined(remainder["Cost"])),
     total
   );
 
   // Even-indexed groups are writers (coding), odd ones explorers (utility); the remainder holds groups 12 to 29: writers $18 down to $2, explorers $17 down to $1.
-  assert.equal(remainder[DRIVER.notes], "utility ~$81.00, coding ~$90.00");
-  assert.deepEqual(rows.map((r) => r[DRIVER.tier]).slice(0, 2), [
+  assert.equal(
+    remainder["Source and rate notes"],
+    "utility ~$81.00, coding ~$90.00"
+  );
+  assert.deepEqual(rows.map((r) => r["Tier"]).slice(0, 2), [
     "coding",
     "utility",
   ]);
@@ -1452,8 +1358,8 @@ test("Cost drivers of 30 groups print rows to 80% cumulative share within 5 to 1
 
   const heavyRows = driverRows(costRender([facts({ invocations: heavy })]));
   assert.equal(heavyRows.length, 6);
-  assert.equal(defined(heavyRows.at(-1))[DRIVER.agent], "25 more");
-  assert.ok(shareNum(defined(defined(heavyRows[0])[DRIVER.cumulative])) >= 80);
+  assert.equal(defined(heavyRows.at(-1))["Agent"], "25 more");
+  assert.ok(shareNum(defined(defined(heavyRows[0])["Cumulative"])) >= 80);
 });
 
 test("Cost drivers cut an 11-group run at the head that holds 80%, and rank an all-unpriced run by tokens", () => {
@@ -1464,7 +1370,7 @@ test("Cost drivers cut an 11-group run at the head that holds 80%, and rank an a
 
   const rows = driverRows(costRender([facts({ invocations: head })]));
   assert.equal(rows.length, 6);
-  assert.equal(defined(rows.at(-1))[DRIVER.agent], "6 more");
+  assert.equal(defined(rows.at(-1))["Agent"], "6 more");
 
   // No priced group: groups rank by tokens, the cumulative share is a token share, and the remainder counts its unpriced groups.
   const unpriced = driverRows(
@@ -1478,9 +1384,9 @@ test("Cost drivers cut an 11-group run at the head that holds 80%, and rank an a
   );
 
   assert.equal(unpriced.length, 13);
-  assert.equal(defined(unpriced.at(-1))[DRIVER.agent], "18 more (18 unpriced)");
+  assert.equal(defined(unpriced.at(-1))["Agent"], "18 more (18 unpriced)");
   assert.deepEqual(
-    unpriced.slice(0, 3).map((r) => r[DRIVER.cumulative]),
+    unpriced.slice(0, 3).map((r) => r["Cumulative"]),
     ["6%", "12%", "18%"]
   );
 });
@@ -1508,7 +1414,7 @@ const agentRun = (...rows: HostRow[]) =>
   facts({ invocations: [], hostUsages: [{ platform: "claude", rows }] });
 
 const stageRowCount = (text: string) =>
-  tableLines(text, "### Tokens by stage").length - 2;
+  reportTable(text, "### Tokens by stage").length;
 
 test("Cost drivers keep same-ordinal agents of two runs in separate rows", () => {
   const { text, model } = renderDiagnostics(
@@ -1522,7 +1428,7 @@ test("Cost drivers keep same-ordinal agents of two runs in separate rows", () =>
     ["run 1 subagent-1", "run 2 subagent-1"]
   );
   assert.deepEqual(
-    driverRows(text).map((r) => r[DRIVER.agent]),
+    driverRows(text).map((r) => r["Agent"]),
     ["run 1 subagent-1", "run 2 subagent-1"]
   );
 });
@@ -1548,10 +1454,10 @@ test("Cost drivers keep an advisor call in its agent's row, while Tokens by stag
   assert.equal(stageRowCount(withAdvisor.text), 2);
   assert.deepEqual(
     driverRows(withAdvisor.text).map((r) => [
-      r[DRIVER.agent],
-      r[DRIVER.dispatchRole],
-      r[DRIVER.tier],
-      r[DRIVER.model],
+      r["Agent"],
+      r["Dispatch role"],
+      r["Tier"],
+      r["Model and effort"],
     ]),
     [["host-1", "host", "host", "alpha — 50%, alpha (advisor) — 50%"]]
   );
@@ -1567,7 +1473,7 @@ test("Cost drivers keep an advisor call in its agent's row, while Tokens by stag
 
   assert.equal(stageRowCount(agents), 1);
   assert.deepEqual(
-    driverRows(agents).map((r) => r[DRIVER.agent]),
+    driverRows(agents).map((r) => r["Agent"]),
     ["subagent-1", "subagent-2"]
   );
 });
@@ -1630,7 +1536,7 @@ test("Cost drivers print one delegate row per model for the actors of a Copilot 
   );
 
   assert.deepEqual(
-    driverRows(text).map((r) => [r[DRIVER.agent], r[DRIVER.model]]),
+    driverRows(text).map((r) => [r["Agent"], r["Model and effort"]]),
     [
       ["delegate ×1", "alpha —"],
       ["delegate ×1", "beta —"],
@@ -1659,7 +1565,7 @@ test("Cost drivers print two reviewer launches on one model and effort as one ro
   );
 
   assert.deepEqual(
-    rows.map((r) => [r[DRIVER.agent], r[DRIVER.dispatchRole]]),
+    rows.map((r) => [r["Agent"], r["Dispatch role"]]),
     [["delegate ×2", "reviewer"]]
   );
 });
@@ -1731,15 +1637,11 @@ test("phases: a toolkit-only phase shows no cost, and all phases equals the dele
   });
 
   const text = costRender([scenario]);
-  const rows = overviewCells(text);
 
-  const rowOf = (name: string) =>
-    defined(rows.find((cells) => defined(cells[0]).startsWith(name)));
-
-  assert.equal(defined(rowOf("— · worktree").at(-1)), "—");
-  assert.equal(defined(rowOf("code review").at(-1)), "~$2.00");
+  assert.equal(phaseCost(text, "—"), "—");
+  assert.equal(phaseCost(text, "code review"), "~$2.00");
   assert.equal(
-    defined(rowOf("all phases").at(-1)),
+    phaseCost(text, "all phases"),
     "~$2.00",
     "the host row of the toolkit phase stays out of the Phases total"
   );
@@ -1799,7 +1701,6 @@ test("phases: a Copilot launch with delegate and subagent actors shows delegate 
   });
 
   const { text, model } = renderDiagnostics([scenario], pricer);
-  const cells = overviewCells(text);
 
   assert.equal(model.truncated, false);
 
@@ -1809,11 +1710,10 @@ test("phases: a Copilot launch with delegate and subagent actors shows delegate 
     ["code review", 1_000_000, 10, "~$10.00"],
     ["all phases", 1_500_000, 11, "~$11.00"],
   ] as const) {
-    const row = defined(cells.find((c) => defined(c[0]).startsWith(name)));
     const json = defined(phases.find((r) => r.phase.startsWith(name)));
 
     assert.deepEqual(json.input, { state: "exact", value: input }, name);
-    assert.equal(row.at(-1), cost, name);
+    assert.equal(phaseCost(text, name), cost, name);
     assert.deepEqual(json.cost, { low: usd, high: usd }, name);
   }
 });
@@ -2014,9 +1914,9 @@ test("Cost drivers hold one row per agent across stages, and rows plus remainder
   assert.ok(!model.truncated);
 
   const [row] = driverRows(text);
-  assert.equal(defined(row)[DRIVER.stages], "plan 75%, code review 25%");
-  assert.equal(defined(row)[DRIVER.input], "~$40.00");
-  assert.equal(defined(row)[DRIVER.output], "~$0");
+  assert.equal(defined(row)["Stages"], "plan 75%, code review 25%");
+  assert.equal(defined(row)["Uncached input"], "~$40.00");
+  assert.equal(defined(row)["Output"], "~$0");
   assert.equal(driverRows(text).length, 1);
 
   const [driver] = model.costDrivers;
@@ -2034,8 +1934,8 @@ test("Cost drivers hold one row per agent across stages, and rows plus remainder
   );
 
   assert.deepEqual(
-    [DRIVER.cost, DRIVER.input, DRIVER.cacheWrite, DRIVER.output].map(
-      (i) => defined(unpriced)[i]
+    ["Cost", "Uncached input", "Cache write", "Output"].map(
+      (column) => defined(unpriced)[column]
     ),
     ["—", "—", "—", "—"]
   );
@@ -2064,9 +1964,7 @@ const cachedPricer = defined(
 );
 
 const rebuildCellOf = (text: string, agent: string) =>
-  defined(driverRows(text).find((r) => r[DRIVER.agent] === agent))[
-    DRIVER.rebuilds
-  ];
+  defined(driverRows(text).find((r) => r["Agent"] === agent))["Cache rebuilds"];
 
 test("cache rebuilds print their cost, count and longest wait, and an agent that is not measurable prints a dash", () => {
   const rebuilding = agentHost("subagent-1", {

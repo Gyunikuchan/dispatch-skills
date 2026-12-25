@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import type { TestContext } from "node:test";
 
 import {
   insertLedgerRows,
@@ -59,7 +58,7 @@ import {
   invoke,
   recordDelivered,
 } from "./helpers/report-fixture.ts";
-import { writeCapture } from "./helpers/session.ts";
+import { writeCapture, failRename } from "./helpers/session.ts";
 
 // Record data only: no test reads these two from Git.
 const HEAD = "a".repeat(40);
@@ -160,75 +159,70 @@ test("report render writes every missing criterion without Git and rewrites the 
 });
 
 test("report deferral renders only the latest ceiling deferrals as follow-ups", async () => {
-  {
-    const f = await fixture();
+  const f = await fixture();
 
-    const deferId = "ceiling:plan-report.plan:1";
-    const settledId = "ceiling:plan-report.plan:2";
+  const deferId = "ceiling:plan-report.plan:1";
+  const settledId = "ceiling:plan-report.plan:2";
 
-    for (const [id, step, summary] of [
-      [deferId, "initial", "re-author: separate the change"],
-      [deferId, "final", "defer: revisit next release"],
-      [settledId, "initial", "defer: revisit the split"],
-      [settledId, "final", "re-author: split the change"],
-      ["ceiling:plan-report.plan:3", "final", "close: proceed with fixes"],
-    ]) {
-      await appendRecords(
-        f.session,
-        {
-          kind: "escalation",
-          by: "user",
-          quote: summary,
-          key: `${id}:${step}`,
-          data: { id, state: "resolved", summary },
-        },
-        f.deps
-      );
-    }
-
-    const result = await invoke(f, "report", "render");
-    assert.equal(result.exit, 0, result.output.summary);
-
-    const walkthrough = fs.readFileSync(
-      path.join(f.session, "report.walkthrough.md"),
-      "utf-8"
-    );
-
-    assert.match(walkthrough, /; 1 deferred escalation;/u);
-    assert.deepEqual(
-      walkthrough.match(/^- Follow-up: deferred escalation .*$/gmu),
-      [
-        `- Follow-up: deferred escalation ${deferId}: defer: revisit next release`,
-      ]
-    );
-  }
-
-  // report deferral: excludes non-ceiling defer escalations
-  {
-    const f = await fixture();
-
-    const id = "review-readiness";
+  for (const [id, step, summary] of [
+    [deferId, "initial", "re-author: separate the change"],
+    [deferId, "final", "defer: revisit next release"],
+    [settledId, "initial", "defer: revisit the split"],
+    [settledId, "final", "re-author: split the change"],
+    ["ceiling:plan-report.plan:3", "final", "close: proceed with fixes"],
+  ]) {
     await appendRecords(
       f.session,
       {
         kind: "escalation",
         by: "user",
-        quote: "Revisit later",
-        key: `${id}:resolved`,
-        data: { id, state: "resolved", summary: "defer: revisit later" },
+        quote: summary,
+        key: `${id}:${step}`,
+        data: { id, state: "resolved", summary },
       },
       f.deps
     );
-    const result = await invoke(f, "report", "render");
-    assert.equal(result.exit, 0, result.output.summary);
-
-    const walkthrough = fs.readFileSync(
-      path.join(f.session, "report.walkthrough.md"),
-      "utf-8"
-    );
-
-    assert.doesNotMatch(walkthrough, /^- Follow-up: deferred escalation /mu);
   }
+
+  const result = await invoke(f, "report", "render");
+  assert.equal(result.exit, 0, result.output.summary);
+
+  const walkthrough = fs.readFileSync(
+    path.join(f.session, "report.walkthrough.md"),
+    "utf-8"
+  );
+
+  assert.match(walkthrough, /; 1 deferred escalation;/u);
+  assert.deepEqual(
+    walkthrough.match(/^- Follow-up: deferred escalation .*$/gmu),
+    [`- Follow-up: deferred escalation ${deferId}: defer: revisit next release`]
+  );
+});
+
+test("report deferral renders no follow-up for a deferred escalation outside the ceilings", async () => {
+  const f = await fixture();
+
+  const id = "review-readiness";
+  await appendRecords(
+    f.session,
+    {
+      kind: "escalation",
+      by: "user",
+      quote: "Revisit later",
+      key: `${id}:resolved`,
+      data: { id, state: "resolved", summary: "defer: revisit later" },
+    },
+    f.deps
+  );
+  const result = await invoke(f, "report", "render");
+  assert.equal(result.exit, 0, result.output.summary);
+
+  const walkthrough = fs.readFileSync(
+    path.join(f.session, "report.walkthrough.md"),
+    "utf-8"
+  );
+
+  assert.doesNotMatch(walkthrough, /^- Follow-up: deferred escalation /mu);
 });
 
 test("report edit scope: reports the bound plan and spec edits when plans share a hash", async () => {
@@ -402,13 +396,17 @@ const warningOf = (output: { path: string | null }) =>
 const diagnosticsJsonPath = (f: { session: string }) =>
   path.join(f.session, "diagnostics.json");
 
+const enableDiagnostics = (f: { skillRoot: string }) => {
+  fs.writeFileSync(
+    path.join(f.skillRoot, "config.local.jsonc"),
+    JSON.stringify(minimalConfig({ diagnostics: true }))
+  );
+};
+
 test("report render diagnostics toggle honors config setting for render and complete", async () => {
   const fEnabled = await fixture(1);
 
-  fs.writeFileSync(
-    path.join(fEnabled.skillRoot, "config.local.jsonc"),
-    JSON.stringify(minimalConfig({ diagnostics: true }))
-  );
+  enableDiagnostics(fEnabled);
   const rendered = await invoke(fEnabled, "report", "render");
   assert.equal(rendered.exit, 0);
   assert.equal(
@@ -452,29 +450,7 @@ test("report render diagnostics toggle honors config setting for render and comp
   );
 });
 
-const enableDiagnostics = (f: { skillRoot: string }) => {
-  fs.writeFileSync(
-    path.join(f.skillRoot, "config.local.jsonc"),
-    JSON.stringify(minimalConfig({ diagnostics: true }))
-  );
-};
-
 // The seam fails only the rename to one file, so the other writes and the gate run as in production.
-const failRename = (t: TestContext, target: string) => {
-  const rename = fs.renameSync;
-
-  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  t.mock.method(fs, "renameSync", ((from: fs.PathLike, to: fs.PathLike) => {
-    if (String(to) === target) {
-      throw Object.assign(new Error("rename failure"), { code: "EACCES" });
-    }
-
-    rename(from, to);
-  }) as typeof fs.renameSync);
-  // NOTE: Windows retries EACCES renames with real ~5 s of waits; skip the waits, keep the retries.
-  t.mock.method(Atomics, "wait", () => "timed-out");
-};
-
 test("json write: report complete keeps its gate result and puts the JSON warning before the retro warning", async (t) => {
   const f = await fixture(1);
 
@@ -482,7 +458,7 @@ test("json write: report complete keeps its gate result and puts the JSON warnin
     enableDiagnostics(f);
     writeJson(diagnosticsJsonPath(f), { schemaVersion: 2, stale: true });
     await completeFixture(f);
-    failRename(t, diagnosticsJsonPath(f));
+    failRename(t, diagnosticsJsonPath(f), "EACCES");
     const completed = await invoke(f, "report", "complete");
 
     assert.equal(completed.exit, 0, completed.output.summary);
@@ -507,7 +483,7 @@ test("report complete names the error code of a failed diagnostics render", asyn
   try {
     enableDiagnostics(f);
     await completeFixture(f);
-    failRename(t, path.join(f.session, "diagnostics.md"));
+    failRename(t, path.join(f.session, "diagnostics.md"), "EACCES");
     const completed = await invoke(f, "report", "complete");
 
     assert.equal(completed.exit, 0, completed.output.summary);
@@ -627,10 +603,7 @@ test("report render maps invalid or unreadable config to config-invalid", async 
 test("diagnostics damage cannot suppress successful report completion", async () => {
   const f = await fixture(1);
 
-  fs.writeFileSync(
-    path.join(f.skillRoot, "config.local.jsonc"),
-    JSON.stringify(minimalConfig({ diagnostics: true }))
-  );
+  enableDiagnostics(f);
   await completeFixture(f);
   fs.writeFileSync(path.join(f.session, ".state", "retro.json"), "{bad");
   writeCapture(f.session, "broken.json", { notACapture: true });

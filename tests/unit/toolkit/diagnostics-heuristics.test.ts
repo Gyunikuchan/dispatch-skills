@@ -6,7 +6,6 @@ import type { RunFacts } from "../../../skills/dispatch/scripts/toolkit/domain/d
 import { heuristics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type { Usage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
-import { defined } from "../../helpers/guards.ts";
 import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 
 const hostWithCacheWrite = (cacheWrite: number) =>
@@ -198,45 +197,5 @@ test("H4 skips a platform whose invocations are all priced at zero cost", () => 
     h4Of(actorsUsage("paid"), "free", { platform: "copilot" }),
     true,
     "split across actors with one non-zero model"
-  );
-});
-
-const refusedCheck = (message?: string, count = 1) =>
-  Array.from({ length: count }, () => {
-    const row = { tool: "check", action: "run", cls: "invalid-input" };
-
-    return message === undefined ? row : { ...row, message };
-  });
-
-test("H8 groups captured refusals by message prefix and quotes it in the class evidence", () => {
-  const findings = heuristics({
-    ...EMPTY_RUN,
-    rejectedTools: [
-      ...refusedCheck("accepts only one input form", 2),
-      ...refusedCheck("Unknown value incrementFacts in <redacted>", 3),
-      ...refusedCheck(undefined, 2),
-      ...refusedCheck("Missing required key", 2),
-      ...refusedCheck("Empty segment"),
-    ],
-  }).filter((f) => f.source === "H8");
-
-  assert.deepEqual(findings.map((f) => f.evidence).toSorted(), [
-    '2 toolkit operations rejected (check run: invalid-input, "Missing required key").',
-    '2 toolkit operations rejected (check run: invalid-input, "accepts only one input form").',
-    "2 toolkit operations rejected (check run: invalid-input, message not stored).",
-    '3 toolkit operations rejected (check run: invalid-input, "Unknown value incrementFacts in").',
-  ]);
-
-  const fixOf = (evidence: string) =>
-    defined(findings.find((item) => item.evidence.includes(evidence)))
-      .proposedFix;
-
-  const unstored = fixOf("message not stored");
-
-  assert.match(unstored, /host transcript/u);
-  assert.doesNotMatch(unstored, /State the allowed input/u);
-  assert.match(
-    fixOf('"Missing required key"'),
-    /State the allowed input and next action/u
   );
 });
