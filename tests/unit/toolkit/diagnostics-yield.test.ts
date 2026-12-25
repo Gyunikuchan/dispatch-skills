@@ -37,6 +37,7 @@ import {
   roundSubject,
   diagnosedSession,
 } from "./helpers/diagnosed-session.ts";
+import { assertRow } from "./helpers/report-table.ts";
 import {
   captureRuns,
   writeCapture,
@@ -1190,13 +1191,39 @@ test("review yield renders Cost, Cost / accepted, Notes and 0 accepted cells per
     pricer
   );
 
-  assert.match(
+  assertRow(
     rendered,
-    /^\| claude \| alpha \| high \| 0 \| 0 \(0\/0\/0\) \| 2 \| 2 \| 0 \| 2 \| 0 \| [^|]+ \| ~\$2\.00 partial \| ~\$1\.00 partial \| no usage \|$/mu
+    "### Responder yield",
+    { Platform: "claude", Model: "alpha", Effort: "high" },
+    {
+      Rounds: "0",
+      "Raised (M/S/C)": "0 (0/0/0)",
+      Unique: "2",
+      Exclusive: "2",
+      Shared: "0",
+      Accepted: "2",
+      Rejected: "0",
+      Cost: "~$2.00 partial",
+      "Cost / accepted": "~$1.00 partial",
+      Notes: "no usage",
+    }
   );
-  assert.match(
+  assertRow(
     rendered,
-    /^\| claude \| alpha \| low \| 0 \| 0 \(0\/0\/0\) \| 1 \| 1 \| 0 \| 0 \| 1 \| [^|]+ \| ~\$2\.00 \| 0 accepted \| none \|$/mu
+    "### Responder yield",
+    { Platform: "claude", Model: "alpha", Effort: "low" },
+    {
+      Rounds: "0",
+      "Raised (M/S/C)": "0 (0/0/0)",
+      Unique: "1",
+      Exclusive: "1",
+      Shared: "0",
+      Accepted: "0",
+      Rejected: "1",
+      Cost: "~$2.00",
+      "Cost / accepted": "0 accepted",
+      Notes: "none",
+    }
   );
 });
 

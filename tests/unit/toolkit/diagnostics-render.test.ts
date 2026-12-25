@@ -67,7 +67,7 @@ import {
   invoke,
   recordDelivered,
 } from "./helpers/report-fixture.ts";
-import { reportRow } from "./helpers/report-table.ts";
+import { reportRow, assertRow, reportTable } from "./helpers/report-table.ts";
 import {
   captureRuns,
   dropDocs,
@@ -1089,9 +1089,15 @@ test("subagent-1 alias numbers the first subagent independently of the host alia
     "utf-8"
   );
 
-  assert.match(
+  assertRow(
     markdown,
-    /\| plan \| subagent \| subagent-1 \| unknown \| [^|]* \| [^|]* \| claude-assistant-message \|/u
+    "### Turns & context efficiency by agent",
+    { Stage: "plan", Agent: "subagent-1" },
+    {
+      Role: "subagent",
+      "Dispatch role": "unknown",
+      "Event basis": "claude-assistant-message",
+    }
   );
   assert.doesNotMatch(markdown, /subagent-2/u);
 });
@@ -2535,7 +2541,10 @@ test("diagnostics render reads every host session and marks a missing transcript
       const written = writeDiagnosticsPair(session, [facts]);
       const report = fs.readFileSync(written.path, "utf-8");
       assert.match(report, /host sessions unread 1/u);
-      assert.match(report, /\| [a-z ]*review(?: \d+)? \| 1 \| [^|]+ \| — \|/u);
+      assert.equal(
+        reportTable(report, "### Review round workload")[0]?.["Host tokens"],
+        "—"
+      );
     }
   );
 });

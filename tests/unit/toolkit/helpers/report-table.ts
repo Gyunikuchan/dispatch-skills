@@ -43,3 +43,13 @@ export const reportRow = (
 
   return defined(rows[0]);
 };
+
+/** Asserts the `expected` cells of that one row. */
+export const assertRow = (
+  text: string,
+  heading: string,
+  match: Record<string, string>,
+  expected: Record<string, string>
+) => {
+  assert.partialDeepStrictEqual(reportRow(text, heading, match), expected);
+};
