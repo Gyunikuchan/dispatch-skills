@@ -57,287 +57,276 @@ const repeated = (row: Partial<InvocationFacts>) => [
   invocation({ ...row, slot: "codex[0]" }),
 ];
 
-test("heuristic H1 reports repeated failures with model attribution and fallback recovery", () => {
-  // H1 quota names model and fallback recoveries
-  {
-    const repeatedAttempts = quotaFinding([
-      quotaFailure("aaaaaaaaaaaaaaaa", "agy[0]", {
-        routingOutcome: "next-model",
-      }),
-      invocation({
-        platform: "agy",
-        model: "gemini-3.8-flash",
-        subject: "aaaaaaaaaaaaaaaa",
-        slot: "agy[0]",
-        attempt: 2,
-      }),
-      quotaFailure("bbbbbbbbbbbbbbbb", "agy[1]", {
-        routingOutcome: "next-model",
-      }),
-      invocation({
-        platform: "agy",
-        model: "gemini-3.8-flash",
-        subject: "bbbbbbbbbbbbbbbb",
-        slot: "agy[1]",
-        attempt: 2,
-      }),
-    ]);
+test("H1 names the model of a quota failure and counts the recoveries by fallback", () => {
+  const repeatedAttempts = quotaFinding([
+    quotaFailure("aaaaaaaaaaaaaaaa", "agy[0]", {
+      routingOutcome: "next-model",
+    }),
+    invocation({
+      platform: "agy",
+      model: "gemini-3.8-flash",
+      subject: "aaaaaaaaaaaaaaaa",
+      slot: "agy[0]",
+      attempt: 2,
+    }),
+    quotaFailure("bbbbbbbbbbbbbbbb", "agy[1]", {
+      routingOutcome: "next-model",
+    }),
+    invocation({
+      platform: "agy",
+      model: "gemini-3.8-flash",
+      subject: "bbbbbbbbbbbbbbbb",
+      slot: "agy[1]",
+      attempt: 2,
+    }),
+  ]);
 
-    assert.match(repeatedAttempts.evidence, /agy\/gemini-4-argon ×2/u);
-    assert.match(repeatedAttempts.evidence, /2 recovered by fallback/u);
+  assert.match(repeatedAttempts.evidence, /agy\/gemini-4-argon ×2/u);
+  assert.match(repeatedAttempts.evidence, /2 recovered by fallback/u);
 
-    const reserveFallback = quotaFinding([
-      quotaFailure("cccccccccccccccc", "agy[2]", {
-        routingOutcome: "next-model",
-      }),
-      quotaFailure("cccccccccccccccc", "agy[2]", {
-        attempt: 2,
-        routingOutcome: "reserve",
-      }),
-      invocation({
-        platform: "claude",
-        model: "sonnet",
-        subject: "cccccccccccccccc",
-        slot: "claude[0]",
-        targetSlot: "agy[2]",
-      }),
-    ]);
+  const reserveFallback = quotaFinding([
+    quotaFailure("cccccccccccccccc", "agy[2]", {
+      routingOutcome: "next-model",
+    }),
+    quotaFailure("cccccccccccccccc", "agy[2]", {
+      attempt: 2,
+      routingOutcome: "reserve",
+    }),
+    invocation({
+      platform: "claude",
+      model: "sonnet",
+      subject: "cccccccccccccccc",
+      slot: "claude[0]",
+      targetSlot: "agy[2]",
+    }),
+  ]);
 
-    assert.match(reserveFallback.evidence, /agy\/gemini-4-argon ×2/u);
-    assert.match(reserveFallback.evidence, /2 recovered by fallback/u);
+  assert.match(reserveFallback.evidence, /agy\/gemini-4-argon ×2/u);
+  assert.match(reserveFallback.evidence, /2 recovered by fallback/u);
 
-    const unrecovered = quotaFinding([
-      quotaFailure("dddddddddddddddd", "agy[3]"),
-      invocation({
-        platform: "agy",
-        model: "gemini-3.8-flash",
-        subject: "dddddddddddddddd",
-        slot: "agy[3]",
-        attempt: 2,
-      }),
-      quotaFailure("eeeeeeeeeeeeeeee", "agy[4]", { routingOutcome: "stop" }),
-      invocation({
-        platform: "agy",
-        model: "gemini-3.8-flash",
-        subject: "eeeeeeeeeeeeeeee",
-        slot: "agy[4]",
-        attempt: 2,
-      }),
-      quotaFailure("ffffffffffffffff", "agy[5]", { routingOutcome: "stop" }),
-      quotaFailure("gggggggggggggggg", "agy[6]", {
-        routingOutcome: "next-model",
-      }),
-      invocation({
-        platform: "claude",
-        model: "sonnet",
-        outcome: "timeout",
-        subject: "gggggggggggggggg",
-        slot: "agy[6]",
-        attempt: 2,
-      }),
-      quotaFailure("hhhhhhhhhhhhhhhh", "agy[7]", {
-        routingOutcome: "next-model",
-      }),
-      invocation({
-        platform: "claude",
-        model: "sonnet",
-        surface: "native",
-        mode: "native",
-        outcome: "native-pending",
-        nativeState: "pending",
-        subject: "hhhhhhhhhhhhhhhh",
-        slot: "claude[1]",
-        targetSlot: "agy[7]",
-      }),
-      quotaFailure("iiiiiiiiiiiiiiii", "agy[8]", {
-        routingOutcome: "next-mode",
-      }),
-      invocation({
-        platform: "claude",
-        model: "sonnet",
-        outcome: "ok",
-        validationOutcome: "invalid",
-        subject: "iiiiiiiiiiiiiiii",
-        slot: "agy[8]",
-        attempt: 2,
-      }),
-      quotaFailure("jjjjjjjjjjjjjjjj", "agy[9]", {
-        routingOutcome: "next-model",
-      }),
-      invocation({
-        platform: "claude",
-        model: "sonnet",
-        surface: "native",
-        launched: false,
-        outcome: "ok",
-        nativeState: "completed",
-        subject: "jjjjjjjjjjjjjjjj",
-        slot: "claude[2]",
-        targetSlot: "agy[9]",
-      }),
-    ]);
+  const unrecovered = quotaFinding([
+    quotaFailure("dddddddddddddddd", "agy[3]"),
+    invocation({
+      platform: "agy",
+      model: "gemini-3.8-flash",
+      subject: "dddddddddddddddd",
+      slot: "agy[3]",
+      attempt: 2,
+    }),
+    quotaFailure("eeeeeeeeeeeeeeee", "agy[4]", { routingOutcome: "stop" }),
+    invocation({
+      platform: "agy",
+      model: "gemini-3.8-flash",
+      subject: "eeeeeeeeeeeeeeee",
+      slot: "agy[4]",
+      attempt: 2,
+    }),
+    quotaFailure("ffffffffffffffff", "agy[5]", { routingOutcome: "stop" }),
+    quotaFailure("gggggggggggggggg", "agy[6]", {
+      routingOutcome: "next-model",
+    }),
+    invocation({
+      platform: "claude",
+      model: "sonnet",
+      outcome: "timeout",
+      subject: "gggggggggggggggg",
+      slot: "agy[6]",
+      attempt: 2,
+    }),
+    quotaFailure("hhhhhhhhhhhhhhhh", "agy[7]", {
+      routingOutcome: "next-model",
+    }),
+    invocation({
+      platform: "claude",
+      model: "sonnet",
+      surface: "native",
+      mode: "native",
+      outcome: "native-pending",
+      nativeState: "pending",
+      subject: "hhhhhhhhhhhhhhhh",
+      slot: "claude[1]",
+      targetSlot: "agy[7]",
+    }),
+    quotaFailure("iiiiiiiiiiiiiiii", "agy[8]", {
+      routingOutcome: "next-mode",
+    }),
+    invocation({
+      platform: "claude",
+      model: "sonnet",
+      outcome: "ok",
+      validationOutcome: "invalid",
+      subject: "iiiiiiiiiiiiiiii",
+      slot: "agy[8]",
+      attempt: 2,
+    }),
+    quotaFailure("jjjjjjjjjjjjjjjj", "agy[9]", {
+      routingOutcome: "next-model",
+    }),
+    invocation({
+      platform: "claude",
+      model: "sonnet",
+      surface: "native",
+      launched: false,
+      outcome: "ok",
+      nativeState: "completed",
+      subject: "jjjjjjjjjjjjjjjj",
+      slot: "claude[2]",
+      targetSlot: "agy[9]",
+    }),
+  ]);
 
-    assert.match(unrecovered.evidence, /agy\/gemini-4-argon ×7/u);
-    assert.match(unrecovered.evidence, /0 recovered by fallback/u);
-  }
+  assert.match(unrecovered.evidence, /agy\/gemini-4-argon ×7/u);
+  assert.match(unrecovered.evidence, /0 recovered by fallback/u);
+});
 
-  // heuristic H1 fires on repeated failures and suppresses isolated failures
-  {
-    const cliFinding = assertStructure(
-      only(
-        heuristics(
-          facts({
-            invocations: [
-              invocation({
-                outcome: "timeout",
-                durationMs: 60_000,
-                slot: "codex",
-              }),
-              invocation({
-                outcome: "timeout",
-                durationMs: 60_000,
-                slot: "codex",
-              }),
-              invocation(),
-            ],
-          })
-        ),
-        "H1"
-      )[0],
-      "correctness"
-    );
-
-    assert.equal(cliFinding.component, "references/platforms.md");
-    assert.match(
-      cliFinding.evidence,
-      /`timeout`: 2 of 3 CLI attempts failed \(codex\/gpt-6-sol ×2\), 2m 0s of driver time/u
-    );
-
-    const reserve = facts({
-      invocations: [
-        invocation({ outcome: "quota", slot: "codex" }),
-        invocation({ platform: "gemini", slot: "codex" }),
-      ],
-    });
-
-    assert.deepEqual(only(heuristics(reserve), "H1"), []);
-
-    const unrelated = facts({
-      invocations: [
-        invocation({ outcome: "timeout", slot: "codex" }),
-        invocation({ platform: "gemini", outcome: "quota", slot: "gemini" }),
-        invocation(),
-      ],
-    });
-
-    assert.deepEqual(only(heuristics(unrelated), "H1"), []);
-
-    const run = sanitizeFacts(
-      facts({
-        invocations: [
-          invocation({ outcome: "timeout", slot: "codex[0]" }),
-          invocation({
-            platform: "gemini",
-            outcome: "quota",
-            slot: "codex[0]",
-          }),
-        ],
-      })
-    );
-
-    assert.deepEqual(
-      run.invocations.map((row) => row.slot),
-      ["codex[0]", "codex[0]"]
-    );
-    assert.equal(only(heuristics(run), "H1").length > 0, true);
-
-    const findings = only(
+test("H1 fires on repeated failures of one slot and suppresses isolated ones", () => {
+  const cliFinding = assertStructure(
+    only(
       heuristics(
         facts({
           invocations: [
-            invocation({ outcome: "model-not-loaded", slot: "codex" }),
             invocation({
-              outcome: "model-not-loaded",
-              platform: "gemini",
+              outcome: "timeout",
+              durationMs: 60_000,
               slot: "codex",
             }),
+            invocation({
+              outcome: "timeout",
+              durationMs: 60_000,
+              slot: "codex",
+            }),
+            invocation(),
           ],
         })
       ),
       "H1"
-    );
+    )[0],
+    "correctness"
+  );
 
-    assert.equal(findings.length, 1);
-    assert.match(
-      defined(findings[0]).evidence,
-      /`model-not-loaded`: 2 of 2 CLI attempts failed/u
-    );
-  }
+  assert.equal(cliFinding.component, "references/platforms.md");
+  assert.match(
+    cliFinding.evidence,
+    /`timeout`: 2 of 3 CLI attempts failed \(codex\/gpt-6-sol ×2\), 2m 0s of driver time/u
+  );
 
-  // capacity and no-report have their own fix text
-  {
-    const capacity = h1(repeated({ outcome: "capacity" }));
+  const reserve = facts({
+    invocations: [
+      invocation({ outcome: "quota", slot: "codex" }),
+      invocation({ platform: "gemini", slot: "codex" }),
+    ],
+  });
 
-    const noReport = h1(
-      repeated({ outcome: "ok", validationOutcome: "no-report" })
-    );
+  assert.deepEqual(only(heuristics(reserve), "H1"), []);
 
-    const unclassified = h1(repeated({ outcome: "unclassified" }));
-    assert.match(capacity.evidence, /`capacity`/u);
-    assert.match(noReport.evidence, /`no-report`/u);
+  const unrelated = facts({
+    invocations: [
+      invocation({ outcome: "timeout", slot: "codex" }),
+      invocation({ platform: "gemini", outcome: "quota", slot: "gemini" }),
+      invocation(),
+    ],
+  });
 
-    for (const item of [capacity, noReport]) {
-      assert.notEqual(
-        item.proposedFix,
-        unclassified.proposedFix,
-        "own fix text"
-      );
-    }
+  assert.deepEqual(only(heuristics(unrelated), "H1"), []);
 
-    assert.notEqual(capacity.proposedFix, noReport.proposedFix);
-  }
+  const run = sanitizeFacts(
+    facts({
+      invocations: [
+        invocation({ outcome: "timeout", slot: "codex[0]" }),
+        invocation({
+          platform: "gemini",
+          outcome: "quota",
+          slot: "codex[0]",
+        }),
+      ],
+    })
+  );
+
+  assert.deepEqual(
+    run.invocations.map((row) => row.slot),
+    ["codex[0]", "codex[0]"]
+  );
+  assert.equal(only(heuristics(run), "H1").length > 0, true);
+
+  const findings = only(
+    heuristics(
+      facts({
+        invocations: [
+          invocation({ outcome: "model-not-loaded", slot: "codex" }),
+          invocation({
+            outcome: "model-not-loaded",
+            platform: "gemini",
+            slot: "codex",
+          }),
+        ],
+      })
+    ),
+    "H1"
+  );
+
+  assert.equal(findings.length, 1);
+  assert.match(
+    defined(findings[0]).evidence,
+    /`model-not-loaded`: 2 of 2 CLI attempts failed/u
+  );
 });
 
-test("diagnostics report: heuristic H4 fires above threshold and stays silent at boundaries", () => {
-  {
-    const lowShare = assertStructure(
-      only(
-        heuristics(
-          facts({
-            invocations: [
-              invocation({ usage: { input: 700, cacheRead: 300, output: 10 } }),
-            ],
-          })
-        ),
-        "H4"
-      )[0],
-      "token-economy"
-    );
+test("H1 gives capacity and no-report their own fix text", () => {
+  const capacity = h1(repeated({ outcome: "capacity" }));
 
-    assert.match(
-      lowShare.evidence,
-      /codex: cache read 30% of input and cache tokens \(300 of 1,000 tokens\) across 1 invocation\./u
-    );
+  const noReport = h1(
+    repeated({ outcome: "ok", validationOutcome: "no-report" })
+  );
+
+  const unclassified = h1(repeated({ outcome: "unclassified" }));
+  assert.match(capacity.evidence, /`capacity`/u);
+  assert.match(noReport.evidence, /`no-report`/u);
+
+  for (const item of [capacity, noReport]) {
+    assert.notEqual(item.proposedFix, unclassified.proposedFix, "own fix text");
   }
 
-  {
-    const even = invocation({
-      usage: { input: 1000, cacheRead: 1000, output: 0 },
-    });
+  assert.notEqual(capacity.proposedFix, noReport.proposedFix);
+});
 
-    const run = facts({
-      invocations: [even, { ...even, platform: "claude" }],
-      reviews: [
-        reviewRow({ phase: "review", round: 1, accepted: 1, rejected: 1 }),
-        reviewRow({ phase: "review", round: 2, accepted: 1, rejected: 1 }),
-      ],
-      rejectedTools: [],
-      relaunches: 0,
-    });
+test("H4 reports a low cache-read share", () => {
+  const lowShare = assertStructure(
+    only(
+      heuristics(
+        facts({
+          invocations: [
+            invocation({ usage: { input: 700, cacheRead: 300, output: 10 } }),
+          ],
+        })
+      ),
+      "H4"
+    )[0],
+    "token-economy"
+  );
 
-    assert.deepEqual(heuristics(run), []);
-    assert.deepEqual(heuristics(facts()), []);
-  }
+  assert.match(
+    lowShare.evidence,
+    /codex: cache read 30% of input and cache tokens \(300 of 1,000 tokens\) across 1 invocation\./u
+  );
+});
+
+test("even cache shares and settled reviews raise no finding", () => {
+  const even = invocation({
+    usage: { input: 1000, cacheRead: 1000, output: 0 },
+  });
+
+  const run = facts({
+    invocations: [even, { ...even, platform: "claude" }],
+    reviews: [
+      reviewRow({ phase: "review", round: 1, accepted: 1, rejected: 1 }),
+      reviewRow({ phase: "review", round: 2, accepted: 1, rejected: 1 }),
+    ],
+    rejectedTools: [],
+    relaunches: 0,
+  });
+
+  assert.deepEqual(heuristics(run), []);
+  assert.deepEqual(heuristics(facts()), []);
 });
 
 const acceptedRounds = (
@@ -365,97 +354,96 @@ const capOf = (cap: unknown) =>
     ],
   }).reviews[0]?.cap;
 
-test("diagnostics amendment convergence: cap screening and reraises", () => {
-  {
-    assert.deepEqual(
-      only(heuristics(facts({ reviews: acceptedRounds(3, { cap: 3 }) })), "H2"),
-      [],
-      "three rounds within cap 3 is normal convergence"
-    );
-    assert.deepEqual(
-      only(heuristics(facts({ reviews: acceptedRounds(4, { cap: 3 }) })), "H2"),
-      [],
-      "plain continuation beyond cap 3 is designed"
-    );
-    assert.deepEqual(
-      only(
-        heuristics(
-          facts({
-            reviews: [
-              reviewRow({
-                phase: "review",
-                round: 2,
-                accepted: 1,
-                rejected: 0,
-              }),
-            ],
-          })
-        ),
-        "H2"
+test("H2 reports a review with reraised findings, not plain rounds past its cap", () => {
+  assert.deepEqual(
+    only(heuristics(facts({ reviews: acceptedRounds(3, { cap: 3 }) })), "H2"),
+    [],
+    "three rounds within cap 3 is normal convergence"
+  );
+  assert.deepEqual(
+    only(heuristics(facts({ reviews: acceptedRounds(4, { cap: 3 }) })), "H2"),
+    [],
+    "plain continuation beyond cap 3 is designed"
+  );
+  assert.deepEqual(
+    only(
+      heuristics(
+        facts({
+          reviews: [
+            reviewRow({
+              phase: "review",
+              round: 2,
+              accepted: 1,
+              rejected: 0,
+            }),
+          ],
+        })
       ),
-      []
-    );
+      "H2"
+    ),
+    []
+  );
 
-    const reraisedFinding = assertStructure(
-      only(
-        heuristics(
-          facts({
-            reviews: [
-              reviewRow({
-                phase: "review",
-                round: 4,
-                accepted: 1,
-                rejected: 0,
-                cap: 3,
-                reraised: ["R1-F001"],
-              }),
-            ],
-          })
-        ),
-        "H2"
-      )[0],
-      "review-convergence"
-    );
+  const reraisedFinding = assertStructure(
+    only(
+      heuristics(
+        facts({
+          reviews: [
+            reviewRow({
+              phase: "review",
+              round: 4,
+              accepted: 1,
+              rejected: 0,
+              cap: 3,
+              reraised: ["R1-F001"],
+            }),
+          ],
+        })
+      ),
+      "H2"
+    )[0],
+    "review-convergence"
+  );
 
-    assert.match(reraisedFinding.evidence, /4 rounds/u);
-    assert.match(
-      reraisedFinding.evidence,
-      /1 finding re-raised across rounds \(R1-F001\)/u
-    );
+  assert.match(reraisedFinding.evidence, /4 rounds/u);
+  assert.match(
+    reraisedFinding.evidence,
+    /1 finding re-raised across rounds \(R1-F001\)/u
+  );
 
-    const twoRoundReraised = assertStructure(
-      only(
-        heuristics(
-          facts({
-            reviews: [
-              reviewRow({
-                phase: "review",
-                round: 1,
-                accepted: 1,
-                rejected: 1,
-              }),
-              reviewRow({
-                phase: "review",
-                round: 2,
-                accepted: 1,
-                rejected: 0,
-                reraised: ["R1-F001"],
-              }),
-            ],
-          })
-        ),
-        "H2"
-      )[0],
-      "review-convergence"
-    );
+  const twoRoundReraised = assertStructure(
+    only(
+      heuristics(
+        facts({
+          reviews: [
+            reviewRow({
+              phase: "review",
+              round: 1,
+              accepted: 1,
+              rejected: 1,
+            }),
+            reviewRow({
+              phase: "review",
+              round: 2,
+              accepted: 1,
+              rejected: 0,
+              reraised: ["R1-F001"],
+            }),
+          ],
+        })
+      ),
+      "H2"
+    )[0],
+    "review-convergence"
+  );
 
-    assert.match(
-      twoRoundReraised.evidence,
-      /code review: 2 rounds; 1 finding re-raised across rounds \(R1-F001\)\./u
-    );
-  }
+  assert.match(
+    twoRoundReraised.evidence,
+    /code review: 2 rounds; 1 finding re-raised across rounds \(R1-F001\)\./u
+  );
+});
 
-  // heuristic precision screens the review cap as a bounded integer
+test("the facts keep a review cap only as a bounded integer", () => {
   assert.equal(capOf(3), 3);
 
   for (const bad of [-1, 2.5, 1_000_001, "3", null]) {

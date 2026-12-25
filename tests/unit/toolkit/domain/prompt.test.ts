@@ -441,6 +441,19 @@ const RATING_LINES = [
   "Host rating: blocks/contrived (SHOULD)",
 ];
 
+const compactPrompt = (requests: RejectionRequest[]) =>
+  confirmationPrompt("plan", {
+    skillRoot: SKILL_ROOT,
+    spec: refutedRequest.spec,
+    artifact: "work.plan.md",
+    target: refutedRequest.target,
+    scope: "Re-review round 2 (confirmation-only)",
+    requests,
+  });
+
+const full = (requests: RejectionRequest[]) =>
+  reviewPrompt("plan", { ...reviewContext("plan"), round: 2, requests });
+
 test("confirmation and review prompts show the refuted rating before the host rejection only when refuted", () => {
   const refuted = {
     ...refutedRequest,
@@ -451,14 +464,7 @@ test("confirmation and review prompts show the refuted rating before the host re
     },
   };
 
-  const compact = confirmationPrompt("plan", {
-    skillRoot: SKILL_ROOT,
-    spec: refuted.spec,
-    artifact: "work.plan.md",
-    target: refuted.target,
-    scope: "Re-review round 2 (confirmation-only)",
-    requests: [refuted],
-  });
+  const compact = compactPrompt([refuted]);
 
   assert.ok(
     compact.includes(
@@ -466,11 +472,7 @@ test("confirmation and review prompts show the refuted rating before the host re
     )
   );
 
-  const standard = reviewPrompt("plan", {
-    ...reviewContext("plan"),
-    round: 2,
-    requests: [refuted],
-  });
+  const standard = full([refuted]);
 
   assert.ok(
     standard.includes(
@@ -479,27 +481,13 @@ test("confirmation and review prompts show the refuted rating before the host re
   );
 
   for (const prompt of [
-    confirmationPrompt("plan", {
-      skillRoot: SKILL_ROOT,
-      spec: refuted.spec,
-      artifact: "work.plan.md",
-      target: refuted.target,
-      scope: "Re-review round 2 (confirmation-only)",
-      requests: [refutedRequest],
-    }),
-    reviewPrompt("plan", {
-      ...reviewContext("plan"),
-      round: 2,
-      requests: [refutedRequest],
-    }),
+    compactPrompt([refutedRequest]),
+    full([refutedRequest]),
   ]) {
     assert.doesNotMatch(prompt, /rating:/u);
     assert.match(prompt, /Host rejection: The captured/u);
   }
 });
-
-const full = (requests: RejectionRequest[]) =>
-  reviewPrompt("plan", { ...reviewContext("plan"), round: 2, requests });
 
 test("full and compact prompts show each rejection request by its finding ID and the ruling sequence only when a finding has two", () => {
   const first = { ...refutedRequest, requestId: "9".repeat(64) };
@@ -516,17 +504,7 @@ test("full and compact prompts show each rejection request by its finding ID and
     finding: "R1-F002",
   };
 
-  const compact = (requests: RejectionRequest[]) =>
-    confirmationPrompt("plan", {
-      skillRoot: SKILL_ROOT,
-      spec: refutedRequest.spec,
-      artifact: "work.plan.md",
-      target: refutedRequest.target,
-      scope: "Re-review round 2 (confirmation-only)",
-      requests,
-    });
-
-  for (const render of [compact, full]) {
+  for (const render of [compactPrompt, full]) {
     const one = render([first]);
 
     assert.ok(one.includes("Request ID: `R1-F001`"), one);
@@ -610,16 +588,6 @@ test("user decision: confirmation prompt lists decisions before the Context bloc
     )
   );
 });
-
-const compactPrompt = (requests: RejectionRequest[]) =>
-  confirmationPrompt("plan", {
-    skillRoot: SKILL_ROOT,
-    spec: refutedRequest.spec,
-    artifact: "work.plan.md",
-    target: refutedRequest.target,
-    scope: "Re-review round 2 (confirmation-only)",
-    requests,
-  });
 
 const REQUEST_RULES = defined(
   /^## Request rules template\n\n```markdown\n(?<rules>.*?)\n```$/msu.exec(

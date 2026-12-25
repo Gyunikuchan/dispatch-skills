@@ -61,354 +61,338 @@ const finishedReview = (
   invocations: [],
 });
 
-test("host phase milestones order reviews and attribute host usage and slot yield", () => {
-  // design-led milestones enter plan after the last design review and implementation at the earlier launch
-  {
-    const basic: Fold = {
-      records: [
-        ledgerRow({
-          seq: 1,
-          key: "confirm",
-          by: "user",
-          kind: "confirm",
-          at: isoTime(1),
-          data: {},
-        }),
-      ],
-      lastSeq: 1,
-    };
+test("design-led milestones enter plan after the last design review and implementation at the earlier launch", () => {
+  const basic: Fold = {
+    records: [
+      ledgerRow({
+        seq: 1,
+        key: "confirm",
+        by: "user",
+        kind: "confirm",
+        at: isoTime(1),
+        data: {},
+      }),
+    ],
+    lastSeq: 1,
+  };
 
-    assert.deepEqual(stageMilestones(basic, [], 0), [
-      { stage: "spec", atMs: 0 },
-      { stage: "plan", atMs: 1 },
-    ]);
+  assert.deepEqual(stageMilestones(basic, [], 0), [
+    { stage: "spec", atMs: 0 },
+    { stage: "plan", atMs: 1 },
+  ]);
 
-    const fold: Fold = {
-      records: [
-        ledgerRow({
-          seq: 1,
-          key: "confirm",
-          by: "user",
-          kind: "confirm",
-          at: isoTime(2),
-          data: {},
-        }),
-        ledgerRow({
-          seq: 2,
-          key: "writer",
-          by: "tool",
-          kind: "writer",
-          at: isoTime(9),
-          data: { phase: "launched" },
-        }),
-        ledgerRow({
-          seq: 3,
-          key: "approval",
-          by: "user",
-          kind: "approval",
-          at: isoTime(10),
-          data: {},
-        }),
-      ],
-      lastSeq: 3,
-    };
+  const fold: Fold = {
+    records: [
+      ledgerRow({
+        seq: 1,
+        key: "confirm",
+        by: "user",
+        kind: "confirm",
+        at: isoTime(2),
+        data: {},
+      }),
+      ledgerRow({
+        seq: 2,
+        key: "writer",
+        by: "tool",
+        kind: "writer",
+        at: isoTime(9),
+        data: { phase: "launched" },
+      }),
+      ledgerRow({
+        seq: 3,
+        key: "approval",
+        by: "user",
+        kind: "approval",
+        at: isoTime(10),
+        data: {},
+      }),
+    ],
+    lastSeq: 3,
+  };
 
-    const stages = stageMilestones(
-      fold,
-      [
-        finishedReview("design", 3, 4),
-        finishedReview("design", 5, 6),
-        finishedReview("plan", 7, 8),
-      ],
+  const stages = stageMilestones(
+    fold,
+    [
+      finishedReview("design", 3, 4),
+      finishedReview("design", 5, 6),
+      finishedReview("plan", 7, 8),
+    ],
+    1
+  );
+
+  assert.deepEqual(stages, [
+    { stage: "spec", atMs: 1 },
+    { stage: "design", atMs: 2 },
+    { stage: "design review", atMs: 3 },
+    { stage: "plan", atMs: 6 },
+    { stage: "plan review", atMs: 7 },
+    { stage: "implementation", atMs: 9 },
+  ]);
+  assert.deepEqual(
+    stageMilestones(
+      { records: [], lastSeq: 0 },
+      [finishedReview("design", 3, 4)],
       1
-    );
+    ),
+    [{ stage: "design review", atMs: 1 }]
+  );
+});
 
-    assert.deepEqual(stages, [
-      { stage: "spec", atMs: 1 },
-      { stage: "design", atMs: 2 },
-      { stage: "design review", atMs: 3 },
-      { stage: "plan", atMs: 6 },
-      { stage: "plan review", atMs: 7 },
-      { stage: "implementation", atMs: 9 },
-    ]);
-    assert.deepEqual(
-      stageMilestones(
-        { records: [], lastSeq: 0 },
-        [finishedReview("design", 3, 4)],
-        1
-      ),
-      [{ stage: "design review", atMs: 1 }]
-    );
-  }
+test("host usage rows carry the phase of interleaved review subjects", () => {
+  const f = sessionFixture({ memory: true });
 
-  // host phase: sessionFacts builds phase milestones including interleaved A, B, A review subjects
-  {
-    const f = sessionFixture({ memory: true });
+  const roster = [rosterSlot("claude[0]", "claude", { model: "m" })];
 
-    const roster = [rosterSlot("claude[0]", "claude", { model: "m" })];
+  const metadata = { roster };
+  const reviewA = saveRound(f.session, "code-a", 1, { metadata });
+  const reviewB = saveRound(f.session, "code-b", 1, { metadata });
 
-    const metadata = { roster };
-    const reviewA = saveRound(f.session, "code-a", 1, { metadata });
-    const reviewB = saveRound(f.session, "code-b", 1, { metadata });
+  const subjA = crypto
+    .createHash("sha256")
+    .update(path.join(reviewA, "gen-1"))
+    .digest("hex")
+    .slice(0, 16);
 
-    const subjA = crypto
-      .createHash("sha256")
-      .update(path.join(reviewA, "gen-1"))
-      .digest("hex")
-      .slice(0, 16);
+  const subjB = crypto
+    .createHash("sha256")
+    .update(path.join(reviewB, "gen-1"))
+    .digest("hex")
+    .slice(0, 16);
 
-    const subjB = crypto
-      .createHash("sha256")
-      .update(path.join(reviewB, "gen-1"))
-      .digest("hex")
-      .slice(0, 16);
-
-    const writeCap = (
-      name: string,
-      subject: string,
-      attempt: number,
-      start: number
-    ) => {
-      writeCapture(
-        f.session,
-        `${name}.json`,
-        captureBody("review-run-code", {
-          start,
-          end: start + 500,
-          invocations: [
-            {
-              subject,
-              attempt,
-              platform: "claude",
-              model: "m",
-              surface: "cli",
-              launched: true,
-              outcome: "ok",
-            },
-          ],
-        })
-      );
-    };
-
-    writeCap("c1", subjA, 1, 1000);
-    writeCap("c2", subjB, 1, 2000);
-    writeCap("c3", subjA, 2, 3000);
-
-    const expectedPhaseA = `review-${crypto
-      .createHash("sha256")
-      .update(path.join(f.session, ".state", "reviews", "code-a"))
-      .digest("hex")
-      .slice(0, 16)}`;
-
-    const expectedPhaseB = `review-${crypto
-      .createHash("sha256")
-      .update(path.join(f.session, ".state", "reviews", "code-b"))
-      .digest("hex")
-      .slice(0, 16)}`;
-
-    const content = Buffer.from(
-      [500, 1200, 2200, 3200]
-        .map((at, index) => usageLine(`m${index}`, at, 10, 1))
-        .join("\n")
-    );
-
-    const customDeps = {
-      ...f.deps,
-      clock: () => 4000,
-      env: { CLAUDE_CODE_SESSION_ID: "host-1" },
-      hostUsageFs: {
-        list: (dir: string) => (dir.endsWith("projects") ? ["p"] : []),
-        stat: (file: string) =>
-          file.endsWith("host-1.jsonl")
-            ? { size: content.length, mtimeMs: 4000 }
-            : null,
-        read: () => content,
-        decompress: null,
-        readDb: missingDb,
-      },
-    };
-
-    const manifest = {
-      ...readManifest(f.session),
-      createdAt: new Date(100).toISOString(),
-    };
-
-    const facts = sessionFacts(
+  const writeCap = (
+    name: string,
+    subject: string,
+    attempt: number,
+    start: number
+  ) => {
+    writeCapture(
       f.session,
-      { records: [], lastSeq: 0 },
-      "complete",
-      {
-        manifest,
-        host: "claude",
-        deps: customDeps,
-      }
-    );
-
-    // The stored record is one host session's facts: the read's alias chain and round rows stay out of it.
-    assert.equal(facts.hostUsages?.length, 1);
-    assert.deepEqual(
-      Object.keys(facts.hostUsages?.[0] ?? {}).filter((key) =>
-        ["aliasNext", "roundRows"].includes(key)
-      ),
-      []
-    );
-
-    const rows = facts.hostUsages?.[0]?.rows ?? [];
-    assert.equal(rows.length, 3);
-    assert.equal(rows[0]?.phase, undefined);
-    assert.equal(rows[0]?.input, 10);
-    const rowA = rows.find((r) => r.phase === expectedPhaseA);
-    const rowB = rows.find((r) => r.phase === expectedPhaseB);
-    assert.equal(rowA?.input, 20);
-    assert.equal(rowB?.input, 10);
-    assert.ok(facts.invocations.some((i) => i.phase === expectedPhaseA));
-  }
-
-  // sessionFacts records startedAt, hosts and slot yield billed tokens and attempts across rounds
-  {
-    const f = sessionFixture({ memory: true });
-
-    const review = "plan-yield-attempts";
-
-    for (const round of [1, 2]) {
-      saveReviewedRound({
-        session: f.session,
-        review,
-        round,
-        roster: [rosterSlot("opencode[0]", "opencode")],
-        outcomes: [
+      `${name}.json`,
+      captureBody("review-run-code", {
+        start,
+        end: start + 500,
+        invocations: [
           {
-            slot: "opencode[0]",
-            state: "done",
-            text: "ok",
-            responder: {
-              slot: "opencode[0]",
-              platform: "opencode",
-              model: "model-a",
-              native: false,
-            },
+            subject,
+            attempt,
+            platform: "claude",
+            model: "m",
+            surface: "cli",
+            launched: true,
+            outcome: "ok",
           },
         ],
-      });
+      })
+    );
+  };
+
+  writeCap("c1", subjA, 1, 1000);
+  writeCap("c2", subjB, 1, 2000);
+  writeCap("c3", subjA, 2, 3000);
+
+  const expectedPhaseA = `review-${crypto
+    .createHash("sha256")
+    .update(path.join(f.session, ".state", "reviews", "code-a"))
+    .digest("hex")
+    .slice(0, 16)}`;
+
+  const expectedPhaseB = `review-${crypto
+    .createHash("sha256")
+    .update(path.join(f.session, ".state", "reviews", "code-b"))
+    .digest("hex")
+    .slice(0, 16)}`;
+
+  const content = Buffer.from(
+    [500, 1200, 2200, 3200]
+      .map((at, index) => usageLine(`m${index}`, at, 10, 1))
+      .join("\n")
+  );
+
+  const customDeps = {
+    ...f.deps,
+    clock: () => 4000,
+    env: { CLAUDE_CODE_SESSION_ID: "host-1" },
+    hostUsageFs: {
+      list: (dir: string) => (dir.endsWith("projects") ? ["p"] : []),
+      stat: (file: string) =>
+        file.endsWith("host-1.jsonl")
+          ? { size: content.length, mtimeMs: 4000 }
+          : null,
+      read: () => content,
+      decompress: null,
+      readDb: missingDb,
+    },
+  };
+
+  const manifest = {
+    ...readManifest(f.session),
+    createdAt: new Date(100).toISOString(),
+  };
+
+  const facts = sessionFacts(
+    f.session,
+    { records: [], lastSeq: 0 },
+    "complete",
+    {
+      manifest,
+      host: "claude",
+      deps: customDeps,
     }
+  );
 
-    const sub1 = crypto
-      .createHash("sha256")
-      .update(
-        path.join(f.session, ".state", "reviews", review, "round-1", "gen-1")
-      )
-      .digest("hex")
-      .slice(0, 16);
+  // The stored record is one host session's facts: the read's alias chain and round rows stay out of it.
+  assert.equal(facts.hostUsages?.length, 1);
+  assert.deepEqual(
+    Object.keys(facts.hostUsages?.[0] ?? {}).filter((key) =>
+      ["aliasNext", "roundRows"].includes(key)
+    ),
+    []
+  );
 
-    const sub2 = crypto
-      .createHash("sha256")
-      .update(
-        path.join(f.session, ".state", "reviews", review, "round-2", "gen-1")
-      )
-      .digest("hex")
-      .slice(0, 16);
+  const rows = facts.hostUsages?.[0]?.rows ?? [];
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0]?.phase, undefined);
+  assert.equal(rows[0]?.input, 10);
+  const rowA = rows.find((r) => r.phase === expectedPhaseA);
+  const rowB = rows.find((r) => r.phase === expectedPhaseB);
+  assert.equal(rowA?.input, 20);
+  assert.equal(rowB?.input, 10);
+  assert.ok(facts.invocations.some((i) => i.phase === expectedPhaseA));
+});
 
-    writeCapture(
-      f.session,
-      "run-1.json",
-      captureBody("review-run-plan", {
-        start: Date.parse("2026-12-05T09:00:00Z"),
-        end: Date.parse("2026-12-05T09:01:00Z"),
-        host: "claude",
-        invocations: [
-          {
-            subject: sub1,
-            attempt: 1,
+test("session facts hold the start day, the hosts and one yield row per launched effort", () => {
+  const f = sessionFixture({ memory: true });
+
+  const review = "plan-yield-attempts";
+
+  for (const round of [1, 2]) {
+    saveReviewedRound({
+      session: f.session,
+      review,
+      round,
+      roster: [rosterSlot("opencode[0]", "opencode")],
+      outcomes: [
+        {
+          slot: "opencode[0]",
+          state: "done",
+          text: "ok",
+          responder: {
+            slot: "opencode[0]",
             platform: "opencode",
             model: "model-a",
-            effort: "low",
-            mode: "cli",
-            surface: "cli",
-            launched: true,
-            outcome: "ok",
-            slot: "opencode[0]",
-            usage: {
-              input: 100,
-              output: 20,
-              reasoning: 30,
-            },
+            native: false,
           },
-        ],
-      })
-    );
+        },
+      ],
+    });
+  }
+
+  const sub1 = crypto
+    .createHash("sha256")
+    .update(
+      path.join(f.session, ".state", "reviews", review, "round-1", "gen-1")
+    )
+    .digest("hex")
+    .slice(0, 16);
+
+  const sub2 = crypto
+    .createHash("sha256")
+    .update(
+      path.join(f.session, ".state", "reviews", review, "round-2", "gen-1")
+    )
+    .digest("hex")
+    .slice(0, 16);
+
+  writeCapture(
+    f.session,
+    "run-1.json",
+    captureBody("review-run-plan", {
+      start: Date.parse("2026-12-05T09:00:00Z"),
+      end: Date.parse("2026-12-05T09:01:00Z"),
+      host: "claude",
+      invocations: [
+        {
+          subject: sub1,
+          attempt: 1,
+          platform: "opencode",
+          model: "model-a",
+          effort: "low",
+          mode: "cli",
+          surface: "cli",
+          launched: true,
+          outcome: "ok",
+          slot: "opencode[0]",
+          usage: {
+            input: 100,
+            output: 20,
+            reasoning: 30,
+          },
+        },
+      ],
+    })
+  );
+  writeCapture(
+    f.session,
+    "run-2.json",
+    captureBody("review-run-plan", {
+      start: Date.parse("2026-12-05T10:00:00Z"),
+      end: Date.parse("2026-12-05T10:01:00Z"),
+      host: "agy",
+      invocations: [
+        {
+          subject: sub2,
+          attempt: 1,
+          platform: "opencode",
+          model: "model-a",
+          mode: "cli",
+          surface: "cli",
+          launched: true,
+          outcome: "ok",
+          slot: "opencode[0]",
+          usage: {
+            input: 200,
+            output: 10,
+            reasoning: 40,
+          },
+        },
+      ],
+    })
+  );
+
+  const facts = sessionFacts(
+    f.session,
+    { records: [], lastSeq: 0 },
+    "complete"
+  );
+
+  assert.equal(facts.startedAt, "2026-12-05");
+  assert.deepEqual(facts.hosts, ["claude", "agy"]);
+  assert.deepEqual(
+    facts.reviewYield?.rows.map((row) => [row.platform, row.model, row.effort]),
+    [
+      ["opencode", "model-a", null],
+      ["opencode", "model-a", "low"],
+    ]
+  );
+});
+
+test("a capture start that no clock can give falls back to the session creation day", () => {
+  const f = sessionFixture({ memory: true });
+
+  patchManifest(f.session, { createdAt: "2026-11-20T08:00:00Z" });
+
+  for (const start of [-1, 1e100]) {
     writeCapture(
       f.session,
-      "run-2.json",
-      captureBody("review-run-plan", {
-        start: Date.parse("2026-12-05T10:00:00Z"),
-        end: Date.parse("2026-12-05T10:01:00Z"),
-        host: "agy",
-        invocations: [
-          {
-            subject: sub2,
-            attempt: 1,
-            platform: "opencode",
-            model: "model-a",
-            mode: "cli",
-            surface: "cli",
-            launched: true,
-            outcome: "ok",
-            slot: "opencode[0]",
-            usage: {
-              input: 200,
-              output: 10,
-              reasoning: 40,
-            },
-          },
-        ],
-      })
-    );
-
-    const facts = sessionFacts(
-      f.session,
-      { records: [], lastSeq: 0 },
-      "complete"
-    );
-
-    assert.equal(facts.startedAt, "2026-12-05");
-    assert.deepEqual(facts.hosts, ["claude", "agy"]);
-    assert.deepEqual(
-      facts.reviewYield?.rows.map((row) => [
-        row.platform,
-        row.model,
-        row.effort,
-      ]),
-      [
-        ["opencode", "model-a", null],
-        ["opencode", "model-a", "low"],
-      ]
-    );
-
-    // Capture with a negative start falls back to manifest createdAt
-    const f2 = sessionFixture({ memory: true });
-
-    patchManifest(f2.session, { createdAt: "2026-11-20T08:00:00Z" });
-    writeCapture(
-      f2.session,
       "run-0.json",
-      captureBody("lint-run", { start: -1, end: 1 })
+      captureBody("lint-run", { start, end: 1 })
     );
     assert.equal(
-      sessionFacts(f2.session, { records: [], lastSeq: 0 }, "complete")
+      sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete")
         .startedAt,
-      "2026-11-20"
-    );
-
-    // Out-of-range capture start does not throw RangeError and falls back to manifest createdAt
-    writeCapture(
-      f2.session,
-      "run-0.json",
-      captureBody("lint-run", { start: 1e100, end: 1 })
-    );
-    assert.equal(
-      sessionFacts(f2.session, { records: [], lastSeq: 0 }, "complete")
-        .startedAt,
-      "2026-11-20"
+      "2026-11-20",
+      String(start)
     );
   }
 });

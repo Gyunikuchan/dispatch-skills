@@ -755,7 +755,7 @@ test("report complete low session accepts bound evidence and a user contract wai
   );
 });
 
-test("report complete enforces review focus rules based on plan risk level", async () => {
+test("a medium-risk report completes only while its latest focus record is sufficient", async () => {
   const fMed = await fixture(1, "med");
 
   const repo = await openIntegration(fMed);
@@ -801,23 +801,21 @@ test("report complete enforces review focus rules based on plan risk level", asy
   const invokeResult14 = await invoke(fMed, "report", "complete");
 
   assert.equal(invokeResult14.exit, 0);
+});
 
-  const fLow = await fixture(1, "low");
+test("a low-risk report completes without a focus record", async () => {
+  const f = await fixture(1, "low");
 
-  {
-    skipLowApproval(fLow);
-    const repo = await openIntegration(fLow);
-    await recordPlanChecks(fLow, repo.tree);
-    await recordDelivered(fLow, repo.head);
-    const result = await invoke(fLow, "report", "complete");
-    assert.equal(result.exit, 0, result.output.summary);
-    assert.equal(
-      foldLedger(fLow.session).records.some(
-        (record) => record.kind === "focus"
-      ),
-      false
-    );
-  }
+  skipLowApproval(f);
+  const repo = await openIntegration(f);
+  await recordPlanChecks(f, repo.tree);
+  await recordDelivered(f, repo.head);
+  const result = await invoke(f, "report", "complete");
+  assert.equal(result.exit, 0, result.output.summary);
+  assert.equal(
+    foldLedger(f.session).records.some((record) => record.kind === "focus"),
+    false
+  );
 });
 
 test("a landed delivery completes by source and ignores later caller history", async () => {

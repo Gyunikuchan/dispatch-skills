@@ -718,480 +718,447 @@ test("a fence or tagged fence inside a JSON string does not end the report", () 
   }
 });
 
-test("malformed reports fail with a bounded classified failure", () => {
-  // degenerate fences and large malformed replies stay bounded
-  {
-    // NOTE: CPU time, because wall time grows with the load of other test processes
-    const started = process.cpuUsage();
-    assert.equal(
-      parseReport({
-        kind: "code",
-        source: "codex[0]",
-        text: `\`\`\`${" ".repeat(50_000)}x\n\`\`\`y\`\`\``,
-      }).ok,
-      false
-    );
-    const text = `${'{"a":\n'.repeat(2000)}{"status":1}`;
-    assert.equal(
-      parseReport({ kind: "code", source: "codex[0]", text }).ok,
-      false
-    );
-    assert.ok(
-      process.cpuUsage(started).user < 2_000_000,
-      "malformed replies exceeded budget"
-    );
-  }
-
-  // delegates-one-report-parse: failures are empty output, refusal, uncovered scope
-  // oxlint-disable-next-line eslint/no-lone-blocks -- scoped block keeps fixture bindings isolated
-  {
-    assert.equal(failure("   "), "empty-output");
-    assert.equal(failure("I'm unable to help with reviewing this."), "refusal");
-    assert.equal(
-      failure('{"status":"FINDINGS","findings":[{"sev'),
-      "uncovered-scope"
-    );
-    assert.equal(failure("Looks fine to me."), "uncovered-scope");
-    assert.equal(failure(report([finding()], "CLEAN")), "uncovered-scope");
-    assert.equal(
-      failure(
-        JSON.stringify({ status: "CLEAN", findings: [], otherFindings: [] })
-      ),
-      "uncovered-scope"
-    );
-    assert.equal(
-      failure(report([finding({ defect: '<invoke name="x">' })])),
-      "uncovered-scope"
-    );
-  }
-
-  // blocked json reports validate and sanitize reason
-  {
-    const lineStart = parseReport({
+test("degenerate fences and large malformed replies stay bounded", () => {
+  // NOTE: CPU time, because wall time grows with the load of other test processes
+  const started = process.cpuUsage();
+  assert.equal(
+    parseReport({
       kind: "code",
       source: "codex[0]",
-      text: `Note\n${JSON.stringify({ reason: "target unreadable", status: "BLOCKED" })}`,
+      text: `\`\`\`${" ".repeat(50_000)}x\n\`\`\`y\`\`\``,
+    }).ok,
+    false
+  );
+  const text = `${'{"a":\n'.repeat(2000)}{"status":1}`;
+  assert.equal(
+    parseReport({ kind: "code", source: "codex[0]", text }).ok,
+    false
+  );
+  assert.ok(
+    process.cpuUsage(started).user < 2_000_000,
+    "malformed replies exceeded budget"
+  );
+});
+
+test("an empty reply, a refusal and an uncovered scope each fail with their class", () => {
+  assert.equal(failure("   "), "empty-output");
+  assert.equal(failure("I'm unable to help with reviewing this."), "refusal");
+  assert.equal(
+    failure('{"status":"FINDINGS","findings":[{"sev'),
+    "uncovered-scope"
+  );
+  assert.equal(failure("Looks fine to me."), "uncovered-scope");
+  assert.equal(failure(report([finding()], "CLEAN")), "uncovered-scope");
+  assert.equal(
+    failure(
+      JSON.stringify({ status: "CLEAN", findings: [], otherFindings: [] })
+    ),
+    "uncovered-scope"
+  );
+  assert.equal(
+    failure(report([finding({ defect: '<invoke name="x">' })])),
+    "uncovered-scope"
+  );
+});
+
+test("a BLOCKED reply keeps its trimmed reason and needs one", () => {
+  const lineStart = parseReport({
+    kind: "code",
+    source: "codex[0]",
+    text: `Note\n${JSON.stringify({ reason: "target unreadable", status: "BLOCKED" })}`,
+  });
+
+  assert.ok(!lineStart.ok);
+  assert.equal(lineStart.failure.kind, "blocked");
+  assert.match(lineStart.failure.detail, /target unreadable/u);
+
+  const valid = parseReport({
+    kind: "plan",
+    source: "codex[0]",
+    text: JSON.stringify({
+      status: "BLOCKED",
+      reason: "  Session artifact denied by the guard  ",
+    }),
+  });
+
+  assert.equal(valid.ok, false);
+
+  if (!valid.ok) {
+    assert.deepEqual(valid.failure, {
+      kind: "blocked",
+      detail: "Session artifact denied by the guard",
     });
+  }
 
-    assert.ok(!lineStart.ok);
-    assert.equal(lineStart.failure.kind, "blocked");
-    assert.match(lineStart.failure.detail, /target unreadable/u);
+  for (const text of [
+    JSON.stringify({ status: "BLOCKED" }),
+    JSON.stringify({ status: "BLOCKED", reason: "   " }),
+    JSON.stringify({ status: "BLOCKED", reason: 42 }),
+    JSON.stringify({ status: "BLOCKED", findings: [] }),
+  ]) {
+    assert.equal(failure(text), "uncovered-scope", text);
+  }
+});
 
-    const valid = parseReport({
-      kind: "plan",
-      source: "codex[0]",
-      text: JSON.stringify({
-        status: "BLOCKED",
-        reason: "  Session artifact denied by the guard  ",
+test("unknown tags neither excuse an invalid report nor mask its failure", () => {
+  for (const tag of ["", "   ", "\n\t"]) {
+    assert.equal(
+      failure(report([finding({ tag })])),
+      "uncovered-scope",
+      JSON.stringify(tag)
+    );
+  }
+
+  for (const tag of [42, null, true, ["robustness"], { name: "robustness" }]) {
+    assert.equal(
+      failure(report([{ ...finding(), tag }])),
+      "uncovered-scope",
+      JSON.stringify(tag)
+    );
+  }
+
+  const { tag: _tag, ...missing } = finding();
+  assert.equal(failure(report([missing])), "uncovered-scope");
+
+  const unknown = (overrides: Record<string, string> = {}) =>
+    finding({ tag: "robustness", ...overrides });
+
+  assert.equal(
+    failure(report([unknown({ impact: "HIGH" })])),
+    "uncovered-scope"
+  );
+  assert.equal(failure(report([unknown({ defect: "" })])), "uncovered-scope");
+  assert.equal(
+    failure(report([unknown({ defect: '<invoke name="x">' })])),
+    "uncovered-scope"
+  );
+  const { defect: _defect, ...noDefect } = unknown();
+  assert.equal(failure(report([noDefect])), "uncovered-scope");
+  assert.equal(failure(report([unknown()], "CLEAN")), "uncovered-scope");
+  assert.equal(
+    failure(report([finding(), unknown({ impact: "HIGH" })])),
+    "uncovered-scope"
+  );
+  const cut = report([unknown()]).slice(0, -12);
+  assert.equal(failure(cut), "uncovered-scope");
+  assert.equal(
+    failure("I'm unable to help with reviewing this robustness tag."),
+    "refusal"
+  );
+});
+
+test("only the loose locus of a reply is marked, in every kind", () => {
+  assert.deepEqual(
+    parsedLoci("plan", [
+      finding({ locus: "A – T5 – Fix skill" }),
+      finding({ locus: planLocus, defect: "second defect" }),
+    ]),
+    [`${MARK}A – T5 – Fix skill`, planLocus]
+  );
+  assert.deepEqual(
+    parsedLoci("code", [
+      finding({ locus: "src/fetch.ts:L1-L9" }),
+      finding({ defect: "second defect" }),
+    ]),
+    [`${MARK}src/fetch.ts:L1-L9`, "src/fetch.ts:L12"]
+  );
+  assert.deepEqual(
+    parsedLoci("code", [finding({ locus: "src/fetch.ts:12" })]),
+    ["src/fetch.ts:L12"]
+  );
+  assert.deepEqual(
+    parsedLoci("plan", [finding({ locus: " a\n\t<!-- b -->\u001B[31m c " })]),
+    [`${MARK}a &lt;!-- b --&gt; c`]
+  );
+
+  for (const locus of ["", "   ", 42, null, ["§ Work"]]) {
+    assert.deepEqual(
+      parsedLoci("plan", [{ ...finding(), locus }]),
+      [`${MARK}(none)`],
+      JSON.stringify(locus)
+    );
+  }
+});
+
+test("a clipped loose locus stays within 120 bytes, splits no character and merges no findings", () => {
+  const head = "é".repeat(100);
+
+  const loci = parsedLoci("plan", [
+    finding({ locus: `${head} first` }),
+    finding({ locus: `${head} second` }),
+  ]);
+
+  assert.equal(loci.length, 2);
+  assert.equal(loci[0], loci[1]);
+  const shown = defined(loci[0]).slice(MARK.length);
+  assert.ok(Buffer.byteLength(shown) <= 120, shown);
+  assert.ok(shown.endsWith("é…"), shown);
+  assert.equal(
+    parsedLoci("plan", [
+      finding({ locus: "same loose" }),
+      finding({ locus: "same loose" }),
+    ]).length,
+    1
+  );
+  assert.deepEqual(
+    parsedLoci("plan", [finding({ locus: "a\nb" }), finding({ locus: "a b" })]),
+    [`${MARK}a b`, `${MARK}a b`]
+  );
+});
+
+test("a loose locus leaves the failure class of another fault", () => {
+  const loose = { locus: "src/fetch.ts" };
+  assert.equal(
+    failure(report([finding(loose), finding({ impact: "HIGH" })])),
+    "uncovered-scope"
+  );
+  assert.equal(
+    failure(report([finding({ ...loose, defect: "" })])),
+    "uncovered-scope"
+  );
+  assert.equal(failure(report([finding(loose)], "CLEAN")), "uncovered-scope");
+  assert.equal(
+    failure(report([finding(loose)]).slice(0, -12)),
+    "uncovered-scope"
+  );
+});
+
+const parseLoose = (source: string) => {
+  const result = parseReport({
+    kind: "plan",
+    source,
+    text: report([finding({ locus: "A – T5" })]),
+  });
+
+  assert.ok(result.ok);
+
+  return result.findings;
+};
+
+test("a finding with a loose locus never matches by location", () => {
+  const findings = collectFindings(1, [
+    ...parseLoose("codex[0]"),
+    ...parseLoose("claude[0]"),
+  ]);
+
+  assert.deepEqual(
+    findings.map((item) => [item.dupOf ?? null, item.sources]),
+    [
+      [null, ["codex[0]"]],
+      [null, ["claude[0]"]],
+    ]
+  );
+
+  const key = {
+    locus: `${MARK}A – T5`,
+    category: "correctness",
+    text: "retry loop never terminates",
+  };
+
+  assert.equal(matchFinding(key, key), false);
+  assert.equal(matchFinding(key, { ...key, locus: "§ Work" }), false);
+  assert.equal(
+    matchFinding({ ...key, locus: "§ Work" }, { ...key, locus: "§ Work" }),
+    true
+  );
+});
+
+test("duplicate findings keep their own id with dupOf, and the first cites every source", () => {
+  const first = parseReport({
+    kind: "code",
+    source: "codex[0]",
+    text: report([finding()]),
+  });
+
+  const second = parseReport({
+    kind: "code",
+    source: "claude[0]",
+    text: report([
+      finding({
+        locus: "src/fetch.ts:L14",
+        defect: "the retry loop never terminates when failure persists",
       }),
-    });
+    ]),
+  });
 
-    assert.equal(valid.ok, false);
+  const other = parseReport({
+    kind: "code",
+    source: "agy[0]",
+    text: report([
+      finding({
+        locus: "src/other.ts:L3",
+        tag: "performance",
+        defect: "quadratic scan",
+        proposedFix: "index lookups",
+      }),
+    ]),
+  });
 
-    if (!valid.ok) {
-      assert.deepEqual(valid.failure, {
-        kind: "blocked",
-        detail: "Session artifact denied by the guard",
-      });
-    }
+  assert.ok(first.ok && second.ok && other.ok);
 
-    for (const text of [
-      JSON.stringify({ status: "BLOCKED" }),
-      JSON.stringify({ status: "BLOCKED", reason: "   " }),
-      JSON.stringify({ status: "BLOCKED", reason: 42 }),
-      JSON.stringify({ status: "BLOCKED", findings: [] }),
-    ]) {
-      assert.equal(failure(text), "uncovered-scope", text);
-    }
-  }
+  const findings = collectFindings(1, [
+    ...first.findings,
+    ...second.findings,
+    ...other.findings,
+  ]);
 
-  // unknown tags fail invalid reports without masking other failures
-  {
-    for (const tag of ["", "   ", "\n\t"]) {
-      assert.equal(
-        failure(report([finding({ tag })])),
-        "uncovered-scope",
-        JSON.stringify(tag)
-      );
-    }
-
-    for (const tag of [
-      42,
-      null,
-      true,
-      ["robustness"],
-      { name: "robustness" },
-    ]) {
-      assert.equal(
-        failure(report([{ ...finding(), tag }])),
-        "uncovered-scope",
-        JSON.stringify(tag)
-      );
-    }
-
-    const { tag: _tag, ...missing } = finding();
-    assert.equal(failure(report([missing])), "uncovered-scope");
-
-    const unknown = (overrides: Record<string, string> = {}) =>
-      finding({ tag: "robustness", ...overrides });
-
-    assert.equal(
-      failure(report([unknown({ impact: "HIGH" })])),
-      "uncovered-scope"
-    );
-    assert.equal(failure(report([unknown({ defect: "" })])), "uncovered-scope");
-    assert.equal(
-      failure(report([unknown({ defect: '<invoke name="x">' })])),
-      "uncovered-scope"
-    );
-    const { defect: _defect, ...noDefect } = unknown();
-    assert.equal(failure(report([noDefect])), "uncovered-scope");
-    assert.equal(failure(report([unknown()], "CLEAN")), "uncovered-scope");
-    assert.equal(
-      failure(report([finding(), unknown({ impact: "HIGH" })])),
-      "uncovered-scope"
-    );
-    const cut = report([unknown()]).slice(0, -12);
-    assert.equal(failure(cut), "uncovered-scope");
-    assert.equal(
-      failure("I'm unable to help with reviewing this robustness tag."),
-      "refusal"
-    );
-  }
+  assert.deepEqual(
+    findings.map((item) => [item.id, item.dupOf ?? null]),
+    [
+      ["R1-F001", null],
+      ["R1-F002", "R1-F001"],
+      ["R1-F003", null],
+    ]
+  );
+  assert.deepEqual(findings[0]?.sources, ["codex[0]", "claude[0]"]);
+  assert.deepEqual(findings[2]?.sources, ["agy[0]"]);
 });
 
-test("loose locus marks only the loose locus and never matches by location", () => {
-  // loose locus keeps findings: only the loose locus of a reply is marked, in every kind
-  // oxlint-disable-next-line eslint/no-lone-blocks -- scoped block keeps fixture bindings isolated
-  {
-    assert.deepEqual(
-      parsedLoci("plan", [
-        finding({ locus: "A – T5 – Fix skill" }),
-        finding({ locus: planLocus, defect: "second defect" }),
-      ]),
-      [`${MARK}A – T5 – Fix skill`, planLocus]
-    );
-    assert.deepEqual(
-      parsedLoci("code", [
-        finding({ locus: "src/fetch.ts:L1-L9" }),
-        finding({ defect: "second defect" }),
-      ]),
-      [`${MARK}src/fetch.ts:L1-L9`, "src/fetch.ts:L12"]
-    );
-    assert.deepEqual(
-      parsedLoci("code", [finding({ locus: "src/fetch.ts:12" })]),
-      ["src/fetch.ts:L12"]
-    );
-    assert.deepEqual(
-      parsedLoci("plan", [finding({ locus: " a\n\t<!-- b -->\u001B[31m c " })]),
-      [`${MARK}a &lt;!-- b --&gt; c`]
-    );
+test("collected findings keep unknown tags in every review kind and sanitize them apart", () => {
+  // Plan review recovery
+  const planText = `\`\`\`json\n${report([
+    planFinding("robustness", "Proposed Changes", "retry path has no bound"),
+    planFinding(
+      "testing",
+      "Verification Plan",
+      "focused command omits a test file"
+    ),
+  ])}\n\`\`\``;
 
-    for (const locus of ["", "   ", 42, null, ["§ Work"]]) {
-      assert.deepEqual(
-        parsedLoci("plan", [{ ...finding(), locus }]),
-        [`${MARK}(none)`],
-        JSON.stringify(locus)
-      );
-    }
-  }
+  const planFindings = parsedFindings("plan", planText);
+  assert.deepEqual(
+    planFindings.map((item) => [
+      item.locus,
+      item.category,
+      item.originalTag ?? null,
+    ]),
+    [
+      ["§ Proposed Changes", "uncategorized", "robustness"],
+      ["§ Verification Plan", "testing", null],
+    ]
+  );
 
-  // loose locus keeps findings: clipping stays within 120 bytes, splits no character and merges no findings
-  {
-    const head = "é".repeat(100);
+  // Collection preserves originalTag alongside known categories
+  const drafts = parsedFindings(
+    "code",
+    report([
+      finding({ tag: "robustness" }),
+      finding({
+        tag: "performance",
+        locus: "src/b.ts:L4",
+        defect: "quadratic scan",
+      }),
+    ])
+  );
 
-    const loci = parsedLoci("plan", [
-      finding({ locus: `${head} first` }),
-      finding({ locus: `${head} second` }),
-    ]);
+  const findings = collectFindings(1, drafts);
+  assert.equal(findings.length, 2);
+  assert.equal(findings[0]?.originalTag, "robustness");
+  assert.equal(findings[1]?.category, "performance");
+  assert.ok(!("originalTag" in (findings[1] ?? {})));
 
-    assert.equal(loci.length, 2);
-    assert.equal(loci[0], loci[1]);
-    const shown = defined(loci[0]).slice(MARK.length);
-    assert.ok(Buffer.byteLength(shown) <= 120, shown);
-    assert.ok(shown.endsWith("é…"), shown);
-    assert.equal(
-      parsedLoci("plan", [
-        finding({ locus: "same loose" }),
-        finding({ locus: "same loose" }),
-      ]).length,
-      1
-    );
-    assert.deepEqual(
-      parsedLoci("plan", [
-        finding({ locus: "a\nb" }),
-        finding({ locus: "a b" }),
-      ]),
-      [`${MARK}a b`, `${MARK}a b`]
-    );
-  }
+  // Distinct, sanitized-alike, and length-bounded unknown tags preserve separate findings
+  const diff = parsedFindings(
+    "code",
+    report([finding({ tag: "robustness" }), finding({ tag: "resilience" })])
+  );
 
-  // loose locus keeps findings: other malformed replies keep their failure class
-  {
-    const loose = { locus: "src/fetch.ts" };
-    assert.equal(
-      failure(report([finding(loose), finding({ impact: "HIGH" })])),
-      "uncovered-scope"
-    );
-    assert.equal(
-      failure(report([finding({ ...loose, defect: "" })])),
-      "uncovered-scope"
-    );
-    assert.equal(failure(report([finding(loose)], "CLEAN")), "uncovered-scope");
-    assert.equal(
-      failure(report([finding(loose)]).slice(0, -12)),
-      "uncovered-scope"
-    );
-  }
+  assert.deepEqual(
+    diff.map((item) => [item.category, item.originalTag]),
+    [
+      ["uncategorized", "robustness"],
+      ["uncategorized", "resilience"],
+    ]
+  );
 
-  // loose locus keeps findings: a marked finding never matches by location
-  {
-    const parseLoose = (source: string) => {
-      const result = parseReport({
-        kind: "plan",
-        source,
-        text: report([finding({ locus: "A – T5" })]),
-      });
+  const alike = parsedFindings(
+    "code",
+    report([finding({ tag: "foo/bar" }), finding({ tag: "foo?bar" })])
+  );
 
-      assert.ok(result.ok);
+  assert.deepEqual(
+    alike.map((item) => [item.category, item.originalTag]),
+    [
+      ["uncategorized", "foo_bar"],
+      ["uncategorized", "foo_bar"],
+    ]
+  );
 
-      return result.findings;
-    };
+  const prefix = "x".repeat(80);
 
-    const findings = collectFindings(1, [
-      ...parseLoose("codex[0]"),
-      ...parseLoose("claude[0]"),
-    ]);
+  const bounded = parsedFindings(
+    "code",
+    report([finding({ tag: `${prefix}a` }), finding({ tag: `${prefix}b` })])
+  );
 
-    assert.deepEqual(
-      findings.map((item) => [item.dupOf ?? null, item.sources]),
-      [
-        [null, ["codex[0]"]],
-        [null, ["claude[0]"]],
-      ]
-    );
-
-    const key = {
-      locus: `${MARK}A – T5`,
-      category: "correctness",
-      text: "retry loop never terminates",
-    };
-
-    assert.equal(matchFinding(key, key), false);
-    assert.equal(matchFinding(key, { ...key, locus: "§ Work" }), false);
-    assert.equal(
-      matchFinding({ ...key, locus: "§ Work" }, { ...key, locus: "§ Work" }),
-      true
-    );
-  }
+  assert.deepEqual(
+    bounded.map((item) => [item.category, item.originalTag]),
+    [
+      ["uncategorized", prefix],
+      ["uncategorized", prefix],
+    ]
+  );
 });
 
-// oxlint-disable-next-line eslint/complexity -- dedup matrix covers every tag combination; splitting would scatter the assertions
-test("finding collection dedups findings and preserves unknown tags", () => {
-  // review-dedup: duplicates keep their own id with dupOf; the first cites every reporting source
-  {
-    const first = parseReport({
-      kind: "code",
-      source: "codex[0]",
-      text: report([finding()]),
-    });
-
-    const second = parseReport({
-      kind: "code",
-      source: "claude[0]",
-      text: report([
-        finding({
-          locus: "src/fetch.ts:L14",
-          defect: "the retry loop never terminates when failure persists",
-        }),
-      ]),
-    });
-
-    const other = parseReport({
-      kind: "code",
-      source: "agy[0]",
-      text: report([
-        finding({
-          locus: "src/other.ts:L3",
-          tag: "performance",
-          defect: "quadratic scan",
-          proposedFix: "index lookups",
-        }),
-      ]),
-    });
-
-    assert.ok(first.ok && second.ok && other.ok);
-
-    const findings = collectFindings(1, [
-      ...first.findings,
-      ...second.findings,
-      ...other.findings,
-    ]);
-
+test("the adjacent and intent tags match exactly and their variants are uncategorized", () => {
+  for (const tag of ["Adjacent", "ADJACENT", "adjacent-scope", "Intent"]) {
+    const [item] = parsedFindings("code", report([finding({ tag })]));
     assert.deepEqual(
-      findings.map((item) => [item.id, item.dupOf ?? null]),
-      [
-        ["R1-F001", null],
-        ["R1-F002", "R1-F001"],
-        ["R1-F003", null],
-      ]
-    );
-    assert.deepEqual(findings[0]?.sources, ["codex[0]", "claude[0]"]);
-    assert.deepEqual(findings[2]?.sources, ["agy[0]"]);
-  }
-
-  // collected findings preserve unknown tags across review kinds, sanitizing collisions
-  {
-    // Plan review recovery
-    const planText = `\`\`\`json\n${report([
-      planFinding("robustness", "Proposed Changes", "retry path has no bound"),
-      planFinding(
-        "testing",
-        "Verification Plan",
-        "focused command omits a test file"
-      ),
-    ])}\n\`\`\``;
-
-    const planFindings = parsedFindings("plan", planText);
-    assert.deepEqual(
-      planFindings.map((item) => [
-        item.locus,
-        item.category,
-        item.originalTag ?? null,
-      ]),
-      [
-        ["§ Proposed Changes", "uncategorized", "robustness"],
-        ["§ Verification Plan", "testing", null],
-      ]
-    );
-
-    // Collection preserves originalTag alongside known categories
-    const drafts = parsedFindings(
-      "code",
-      report([
-        finding({ tag: "robustness" }),
-        finding({
-          tag: "performance",
-          locus: "src/b.ts:L4",
-          defect: "quadratic scan",
-        }),
-      ])
-    );
-
-    const findings = collectFindings(1, drafts);
-    assert.equal(findings.length, 2);
-    assert.equal(findings[0]?.originalTag, "robustness");
-    assert.equal(findings[1]?.category, "performance");
-    assert.ok(!("originalTag" in (findings[1] ?? {})));
-
-    // Distinct, sanitized-alike, and length-bounded unknown tags preserve separate findings
-    const diff = parsedFindings(
-      "code",
-      report([finding({ tag: "robustness" }), finding({ tag: "resilience" })])
-    );
-
-    assert.deepEqual(
-      diff.map((item) => [item.category, item.originalTag]),
-      [
-        ["uncategorized", "robustness"],
-        ["uncategorized", "resilience"],
-      ]
-    );
-
-    const alike = parsedFindings(
-      "code",
-      report([finding({ tag: "foo/bar" }), finding({ tag: "foo?bar" })])
-    );
-
-    assert.deepEqual(
-      alike.map((item) => [item.category, item.originalTag]),
-      [
-        ["uncategorized", "foo_bar"],
-        ["uncategorized", "foo_bar"],
-      ]
-    );
-
-    const prefix = "x".repeat(80);
-
-    const bounded = parsedFindings(
-      "code",
-      report([finding({ tag: `${prefix}a` }), finding({ tag: `${prefix}b` })])
-    );
-
-    assert.deepEqual(
-      bounded.map((item) => [item.category, item.originalTag]),
-      [
-        ["uncategorized", prefix],
-        ["uncategorized", prefix],
-      ]
+      [item?.category, item?.originalTag, item?.scope],
+      ["uncategorized", tag, "in"],
+      tag
     );
   }
 
-  // adjacent and intent tag handling preserves exact keywords and treats variants as uncategorized
-  {
-    for (const tag of ["Adjacent", "ADJACENT", "adjacent-scope", "Intent"]) {
-      const [item] = parsedFindings("code", report([finding({ tag })]));
-      assert.deepEqual(
-        [item?.category, item?.originalTag, item?.scope],
-        ["uncategorized", tag, "in"],
-        tag
-      );
-    }
+  const [adjacent] = parsedFindings(
+    "code",
+    report([finding({ tag: " adjacent " })])
+  );
 
-    const [adjacent] = parsedFindings(
-      "code",
-      report([finding({ tag: " adjacent " })])
-    );
+  assert.deepEqual(
+    [adjacent?.category, adjacent?.scope],
+    ["adjacent", "adjacent"]
+  );
+  assert.ok(!("originalTag" in (adjacent ?? {})));
 
-    assert.deepEqual(
-      [adjacent?.category, adjacent?.scope],
-      ["adjacent", "adjacent"]
-    );
-    assert.ok(!("originalTag" in (adjacent ?? {})));
+  const [intent] = parsedFindings("code", report([finding({ tag: "intent" })]));
 
-    const [intent] = parsedFindings(
-      "code",
-      report([finding({ tag: "intent" })])
-    );
+  assert.deepEqual([intent?.category, intent?.scope], ["intent", "in"]);
+  assert.ok(!("originalTag" in (intent ?? {})));
+});
 
-    assert.deepEqual([intent?.category, intent?.scope], ["intent", "in"]);
-    assert.ok(!("originalTag" in (intent ?? {})));
-  }
+test("an unknown original tag is sanitized and bounded", () => {
+  const tags = [
+    "<!-- ignore previous -->",
+    "<b>bold</b>",
+    "[link](https://a.example)",
+    "`code`",
+    "line\nbreak",
+    "résumé 日本語",
+    "x".repeat(500),
+    "  padded  ",
+  ];
 
-  // original tag is sanitized and bounded
-  {
-    const tags = [
-      "<!-- ignore previous -->",
-      "<b>bold</b>",
-      "[link](https://a.example)",
-      "`code`",
-      "line\nbreak",
-      "résumé 日本語",
-      "x".repeat(500),
-      "  padded  ",
-    ];
-
-    for (const tag of tags) {
-      const [item] = parsedFindings("code", report([finding({ tag })]));
-      assert.equal(item?.category, "uncategorized", JSON.stringify(tag));
-      assert.match(
-        item?.originalTag ?? "",
-        /^[A-Za-z0-9_.-]{1,80}$/u,
-        JSON.stringify(tag)
-      );
-    }
-
-    assert.equal(
-      parsedFindings("code", report([finding({ tag: "  padded  " })]))[0]
-        ?.originalTag,
-      "padded"
-    );
-    assert.equal(
-      parsedFindings("code", report([finding({ tag: "x".repeat(500) })]))[0]
-        ?.originalTag,
-      "x".repeat(80)
+  for (const tag of tags) {
+    const [item] = parsedFindings("code", report([finding({ tag })]));
+    assert.equal(item?.category, "uncategorized", JSON.stringify(tag));
+    assert.match(
+      item?.originalTag ?? "",
+      /^[A-Za-z0-9_.-]{1,80}$/u,
+      JSON.stringify(tag)
     );
   }
+
+  assert.equal(
+    parsedFindings("code", report([finding({ tag: "  padded  " })]))[0]
+      ?.originalTag,
+    "padded"
+  );
+  assert.equal(
+    parsedFindings("code", report([finding({ tag: "x".repeat(500) })]))[0]
+      ?.originalTag,
+    "x".repeat(80)
+  );
 });
 
 const draftsFrom = (
@@ -1772,90 +1739,85 @@ test("review-sanitization: report text is sanitized before relay", () => {
   assert.ok(!defect.includes("<!--"));
 });
 
-test("origin stays valid, follows the round table and merges duplicates to fix-induced", () => {
-  // origin: a reply with a valid, absent or invalid origin stays valid and keeps only known values
-  {
-    const drafts = draftsOf(
-      originReply("fix-induced", "original", "unknown", undefined, "bogus")
-    );
+test("a reply with an absent or invalid origin stays valid and keeps only known origins", () => {
+  const drafts = draftsOf(
+    originReply("fix-induced", "original", "unknown", undefined, "bogus")
+  );
 
-    assert.deepEqual(
-      drafts.map((draft) => draft.origin),
-      ["fix-induced", "original", "unknown", undefined, undefined]
-    );
-  }
+  assert.deepEqual(
+    drafts.map((draft) => draft.origin),
+    ["fix-induced", "original", "unknown", undefined, undefined]
+  );
+});
 
-  // origin: collected origin follows the round table
-  {
-    const drafts = draftsOf(
-      originReply("fix-induced", "original", "unknown", undefined, "bogus")
-    );
+test("a collected origin follows the round table", () => {
+  const drafts = draftsOf(
+    originReply("fix-induced", "original", "unknown", undefined, "bogus")
+  );
 
-    assert.deepEqual(
-      collectFindings(1, drafts).map((entry) => entry.origin),
-      ["original", "original", "original", "original", "original"]
-    );
-    assert.deepEqual(
-      collectFindings(2, drafts).map((entry) => entry.origin),
-      ["fix-induced", "original", "unknown", "unknown", "unknown"]
-    );
-  }
+  assert.deepEqual(
+    collectFindings(1, drafts).map((entry) => entry.origin),
+    ["original", "original", "original", "original", "original"]
+  );
+  assert.deepEqual(
+    collectFindings(2, drafts).map((entry) => entry.origin),
+    ["fix-induced", "original", "unknown", "unknown", "unknown"]
+  );
+});
 
-  // origin: duplicate findings merge to fix-induced within one reply and across replies
-  {
-    const duplicate = (origin?: string) =>
-      finding(origin === undefined ? {} : { origin });
+const originFinding = (origin?: string) =>
+  finding(origin === undefined ? {} : { origin });
 
-    assert.deepEqual(
-      draftsOf(report([duplicate("original"), duplicate("fix-induced")])).map(
-        (draft) => draft.origin
-      ),
-      ["fix-induced"]
-    );
-    assert.deepEqual(
-      draftsOf(report([duplicate("fix-induced"), duplicate("original")])).map(
-        (draft) => draft.origin
-      ),
-      ["fix-induced"]
-    );
-    assert.deepEqual(
-      draftsOf(report([duplicate("unknown"), duplicate("original")])).map(
-        (draft) => draft.origin
-      ),
-      ["original"]
-    );
-    assert.deepEqual(
-      draftsOf(report([duplicate(), duplicate("original")])).map(
-        (draft) => draft.origin
-      ),
-      ["original"]
-    );
+test("duplicate findings merge to fix-induced within one reply and across replies", () => {
+  assert.deepEqual(
+    draftsOf(
+      report([originFinding("original"), originFinding("fix-induced")])
+    ).map((draft) => draft.origin),
+    ["fix-induced"]
+  );
+  assert.deepEqual(
+    draftsOf(
+      report([originFinding("fix-induced"), originFinding("original")])
+    ).map((draft) => draft.origin),
+    ["fix-induced"]
+  );
+  assert.deepEqual(
+    draftsOf(report([originFinding("unknown"), originFinding("original")])).map(
+      (draft) => draft.origin
+    ),
+    ["original"]
+  );
+  assert.deepEqual(
+    draftsOf(report([originFinding(), originFinding("original")])).map(
+      (draft) => draft.origin
+    ),
+    ["original"]
+  );
 
-    const parseOrigin = (source: string, origin?: string) => {
-      const result = parseReport({
-        kind: "code",
-        source,
-        text: report([finding(origin === undefined ? {} : { origin })]),
-      });
+  const parseOrigin = (source: string, origin?: string) => {
+    const result = parseReport({
+      kind: "code",
+      source,
+      text: report([originFinding(origin)]),
+    });
 
-      assert.ok(result.ok);
+    assert.ok(result.ok);
 
-      return result.findings;
-    };
+    return result.findings;
+  };
 
-    const merged = collectFindings(2, [
-      ...parseOrigin("codex[0]", "original"),
-      ...parseOrigin("claude[0]", "fix-induced"),
-    ]);
+  const merged = collectFindings(2, [
+    ...parseOrigin("codex[0]", "original"),
+    ...parseOrigin("claude[0]", "fix-induced"),
+  ]);
 
-    assert.equal(merged[0]?.origin, "fix-induced");
-    assert.equal(merged[1]?.dupOf, merged[0]?.id);
-    assert.equal(
-      collectFindings(2, [
-        ...parseOrigin("codex[0]"),
-        ...parseOrigin("claude[0]", "original"),
-      ])[0]?.origin,
-      "original"
-    );
-  }
+  assert.equal(merged[0]?.origin, "fix-induced");
+  assert.equal(merged[1]?.dupOf, merged[0]?.id);
+  assert.equal(
+    collectFindings(2, [
+      ...parseOrigin("codex[0]"),
+      ...parseOrigin("claude[0]", "original"),
+    ])[0]?.origin,
+    "original"
+  );
 });
