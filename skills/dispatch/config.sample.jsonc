@@ -31,7 +31,7 @@
   },
   // Reasoning tier: level-scaled reasoning voices. Required for delegate run and reviews.
   // Keep only platforms you use; each target is one voice.
-  // Hint: models with higher reasoning effort (e.g. medium+) tends to do better.
+  // Hint: start at medium effort; go higher only when better results justify the cost.
   // https://arena.liebig.gg/
   "reasoning": {
     "claude": {

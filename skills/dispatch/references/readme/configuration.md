@@ -46,6 +46,8 @@ Replace the platform and model names with choices available in your environment.
 - **`coding`:** Pick reliable coding models; scale from fast/mid-tier (`low`–`medium`) to your strongest coding model (`high`–`max`).
 - **`utility`:** Pick a fast, cheap model with at least `medium` effort so exploration and routine tasks stay thorough.
 
+Start at `medium` effort and raise it only when better results justify the cost: above `medium`, cost can rise several times for a small gain. Compare models by cost per finished task, not token price, because a model with a higher price can use fewer tokens ([Uber's coding-agent benchmark](https://www.uber.com/us/en/blog/uber-swe-benchmark/) measured both effects).
+
 ## Understand levels and pins
 
 Levels are routing presets: `low`, `medium`, `high`, `xhigh`, and `max`. The level determines which configured model choices and review policy apply. If a target has no exact match, Dispatch uses its nearest configured lower level; when none exists, it uses the lowest configured higher level. Missing fields are not copied between level entries.
