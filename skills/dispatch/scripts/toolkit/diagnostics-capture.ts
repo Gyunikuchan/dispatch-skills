@@ -13,7 +13,7 @@ import type { PlatformId } from "../lib/platform-registry.ts";
 import { getDoc, putDoc, readDb, writeDb } from "../lib/session-db.ts";
 import { hostSessionId } from "../lib/session-id.ts";
 import { STATE_DIR } from "../lib/session-paths.ts";
-import type { DispatchRole } from "../lib/usage/dispatch-role.ts";
+import type { DispatchRole, LaunchRole } from "../lib/usage/dispatch-role.ts";
 import { launchDigest } from "../lib/usage/dispatch-role.ts";
 import type { HostStage } from "../lib/usage/rows.ts";
 import { SPECS } from "../platforms/index.ts";
@@ -136,7 +136,8 @@ interface Launch extends Pick<
   stage: HostStage;
 }
 
-const LAUNCH_ROLE = "reviewer" satisfies DispatchRole;
+const rosterRole = (stage: HostStage): LaunchRole =>
+  stage === "delegate" ? "voice" : "reviewer";
 
 const named = (value: string | null | undefined) =>
   typeof value === "string" && value !== "" ? value : undefined;
@@ -155,7 +156,7 @@ const responsesOf = (row: Invocation, launch: Launch) =>
               );
 
         const dispatchRole: DispatchRole =
-          role === "delegate" ? LAUNCH_ROLE : "unknown";
+          role === "delegate" ? rosterRole(launch.stage) : "unknown";
 
         return {
           ...response,
@@ -190,7 +191,7 @@ const launchFacts = (row: Invocation, launch: Launch): CapturedInvocation => {
     agentsDropped: row.agentsDropped === true,
     ...opt("configuredEffort", named(row.configuredEffort)),
     ...opt("responses", responses.length > 0 ? responses : undefined),
-    dispatchRole: LAUNCH_ROLE,
+    dispatchRole: rosterRole(launch.stage),
     slot: launch.slot,
     ...opt("targetSlot", launch.targetSlot),
     ...opt("effort", named(row.effort)),
@@ -448,17 +449,22 @@ export const observeCall = (
       });
     };
 
+    const recordLaunch = (role: LaunchRole, file: string) => {
+      record.launches = [
+        ...(record.launches ?? []),
+        {
+          role,
+          file: launchDigest(toPosixPath(path.relative(session, file))),
+        },
+      ];
+      save();
+    };
+
     return {
       observer: {
-        launch(role, file) {
-          record.launches = [
-            ...(record.launches ?? []),
-            {
-              role,
-              file: launchDigest(toPosixPath(path.relative(session, file))),
-            },
-          ];
-          save();
+        launch: recordLaunch,
+        rosterLaunch(file) {
+          recordLaunch(rosterRole(stage), file);
         },
         recovery(candidate, actual, directory) {
           const ref = recoveryRef(candidate);

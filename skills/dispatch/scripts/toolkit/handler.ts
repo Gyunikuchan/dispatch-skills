@@ -33,6 +33,8 @@ export interface HandlerResult {
 export interface CallObserver {
   event: (event: DiagnosticEvent) => void;
   launch: (role: LaunchRole, file: string) => void;
+  /** A voice of a roster run; the observer names its role from the stage of the call. */
+  rosterLaunch: (file: string) => void;
   recovery: (
     ref: unknown,
     actual: Omit<RecoverySelection, "targetHash"> & {

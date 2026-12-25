@@ -245,7 +245,7 @@ const openGeneration = (
         patchState({ nativeLaunched: true });
       }
     },
-    launch: observer?.launch,
+    launch: observer?.rosterLaunch,
   });
 
   const orphans = savedOrphans(dir, targets);

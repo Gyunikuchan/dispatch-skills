@@ -41,7 +41,7 @@ import {
   diagnosedSession,
 } from "./helpers/diagnosed-session.ts";
 import { seedRows } from "./helpers/ledger-row.ts";
-import { writeCapture, captureBody } from "./helpers/session.ts";
+import { writeCapture, captureBody, fanOutIn } from "./helpers/session.ts";
 
 const LAUNCH_SUBJECT = "0123456789abcdef";
 
@@ -355,10 +355,10 @@ test("launch record: the allowlist drops a role outside the launch roles or a ma
   ]);
 });
 
-test("launch record: review run and delegate run invocations hold the reviewer dispatch role", async () => {
-  for (const [tool, kind] of [
-    ["review", "code"],
-    ["delegate", undefined],
+test("launch record: review run records reviewer and delegate run records voice for CLI and native launches", async () => {
+  for (const [tool, kind, role] of [
+    ["review", "code", "reviewer"],
+    ["delegate", undefined, "voice"],
   ] as const) {
     const f = diagnosedSession();
 
@@ -383,8 +383,19 @@ test("launch record: review run and delegate run invocations hold the reviewer d
       })
     );
 
-    const observer = defined(observe(f, `${tool} run`, kind));
+    const observer = defined(
+      observe({ ...f, caller: { host: "claude" } }, `${tool} run`, kind)
+    );
 
+    await fanOutIn(
+      {
+        dir: path.join(f.session, "native"),
+        slots: [rosterSlot("claude[0]", "claude", { native: true })],
+        prompt: "question",
+        validate: (text) => ({ ok: true, text }),
+      },
+      observer
+    );
     await observer.deps.delegate(
       "claude",
       slotRequest(f.session, "claude[0]"),
@@ -395,9 +406,16 @@ test("launch record: review run and delegate run invocations hold the reviewer d
     const { invocations } = onlyCapture(f.session);
     assert.ok(Array.isArray(invocations));
     assert.equal(
-      isRecord(invocations[0]) ? invocations[0]["dispatchRole"] : undefined,
-      "reviewer",
+      invocations.filter(isRecord).find((row) => row["launched"] === true)?.[
+        "dispatchRole"
+      ],
+      role,
       `${tool} run invocation dispatch role`
+    );
+    assert.deepEqual(
+      launchesOfSession(f.session).map((launch) => launch.role),
+      [role],
+      `${tool} run native launch role`
     );
   }
 });

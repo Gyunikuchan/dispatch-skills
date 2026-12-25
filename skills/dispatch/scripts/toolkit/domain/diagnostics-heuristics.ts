@@ -696,6 +696,7 @@ const COST_COMPONENTS: Readonly<Record<RoleLabel, string>> = {
   writer: "references/verbs/implement.md",
   "verifier-lead": "references/verbs/verify.md",
   reviewer: "references/review-rules.md",
+  voice: "SKILL.md",
   utility: "SKILL.md",
   "child-orchestrator": "SKILL.md",
   unknown: "SKILL.md",

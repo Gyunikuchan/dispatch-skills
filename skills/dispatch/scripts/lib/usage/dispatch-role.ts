@@ -9,6 +9,7 @@ export const LAUNCH_ROLES = [
   "writer",
   "utility",
   "reviewer",
+  "voice",
   "child-orchestrator",
   "verifier-lead",
 ] as const;

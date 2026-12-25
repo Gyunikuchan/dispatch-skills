@@ -4,7 +4,6 @@ import path from "node:path";
 
 import { errorMessage } from "../../lib/fs-ext.ts";
 import { readTextIfPresent, writeJsonAtomic } from "../../lib/node-fs-ext.ts";
-import type { LaunchRole } from "../../lib/usage/dispatch-role.ts";
 import { nodeRunnerFs } from "../../platforms/node-process.ts";
 import { formatSafetyPrompt } from "../../platforms/sensitive-paths.ts";
 import type { RosterSlot } from "../../policy/roster.ts";
@@ -94,7 +93,7 @@ export const nativeVoice = (
   ports: {
     emit: Emit;
     onLaunch: () => void;
-    launch: ((role: LaunchRole, file: string) => void) | undefined;
+    launch: ((file: string) => void) | undefined;
   }
 ) => {
   const { cwd, dir } = input;
@@ -148,7 +147,7 @@ export const nativeVoice = (
       });
       emit(attemptOf(logical, physical), { kind: "native", state: "pending" });
       onLaunch();
-      launch?.("reviewer", promptPath);
+      launch?.(promptPath);
 
       const native = save<NativeOutcome>({
         slot: logical.slot,

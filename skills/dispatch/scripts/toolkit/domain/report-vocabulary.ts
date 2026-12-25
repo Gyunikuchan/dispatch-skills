@@ -39,6 +39,7 @@ const TIER_BY_DISPATCH_ROLE: Readonly<
   utility: "utility",
   writer: "coding",
   reviewer: "reasoning",
+  voice: "reasoning",
   "child-orchestrator": "orchestrator",
   "verifier-lead": "utility",
   unknown: undefined,

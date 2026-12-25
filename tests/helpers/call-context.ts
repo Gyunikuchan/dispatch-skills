@@ -20,6 +20,9 @@ const silent: CallObserver = {
   launch: () => {
     void 0;
   },
+  rosterLaunch: () => {
+    void 0;
+  },
   recovery: () => {
     void 0;
   },

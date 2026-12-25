@@ -7139,6 +7139,30 @@ test("H11: a subagent driver group above 35% of the run cost and $1 fires with a
   });
 });
 
+test("H11: a native voice subagent group names SKILL.md", () => {
+  const usage = subagentUsage(400_000);
+
+  const found = findingsOf(
+    [
+      hotFacts({
+        hostUsages: [
+          {
+            ...usage,
+            rows: usage.rows.map((row) => ({
+              ...row,
+              dispatchRole: "voice" as const,
+            })),
+          },
+        ],
+      }),
+    ],
+    "H11"
+  );
+
+  assert.equal(found.length, 1);
+  assert.equal(defined(found[0]).component, "SKILL.md");
+});
+
 test("H11: a group at or below $1 stays silent however large its share", () => {
   assert.deepEqual(
     findingsOf([hotFacts({ hostUsages: [subagentUsage(60_000)] })], "H11"),

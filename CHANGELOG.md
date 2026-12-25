@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- The diagnostics report shows the agents of `delegate run` as `voice`, not `reviewer`; runs captured earlier keep `reviewer`.
+
 ## [0.9.4] - 2026-12-25
 
 Finish any open session on the version that started it: this version refuses a session that an earlier version created (`legacy-session`) and reads earlier diagnostics reports only after you render them again.
