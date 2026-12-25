@@ -10,6 +10,7 @@ import { mapCounters, transcriptRows } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";
 import { addCounters } from "../lib/usage/rows.ts";
 import type { Counters } from "../lib/usage/rows.ts";
+import { flag } from "./flags.ts";
 import { inEditorExtensions, osJoin } from "./os-path.ts";
 import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
 import type { ProcessResult, RunOutcome, SpecOf } from "./types.ts";
@@ -211,39 +212,29 @@ export const codex: SpecOf<"codex"> = {
     // (developer-commands) and is not live-tested. A refused resumed write is rerun as a fresh `delegate run`.
     const resumed = hasText(req.resume);
     const config = resumed ? "-c" : "--config";
-    const argv = [req.binary, "exec"];
-
-    if (hasText(req.resume)) {
-      argv.push("resume", req.resume);
-    }
-
-    // Codex refuses untrusted non-git folders; dispatch picks the sandbox mode itself, so skip that check.
-    argv.push("--json", "--skip-git-repo-check");
-
-    if (!resumed) {
-      argv.push("--cd", req.cwd);
-    }
-
-    argv.push(config, 'approval_policy="never"');
 
     // NOTE: the unsandboxed path uses config because an older CLI may reject --sandbox itself.
-    if (!req.sandbox) {
-      argv.push(config, 'sandbox_mode="danger-full-access"');
-    } else if (resumed) {
-      argv.push(config, 'sandbox_mode="workspace-write"');
-    } else {
-      argv.push("--sandbox", "workspace-write");
-    }
+    const mode = req.sandbox ? "workspace-write" : "danger-full-access";
 
-    if (hasText(req.model)) {
-      argv.push("--model", req.model);
-    }
-
-    if (hasText(req.effort)) {
-      argv.push(config, `model_reasoning_effort=${JSON.stringify(req.effort)}`);
-    }
-
-    argv.push(req.prompt);
+    const argv = [
+      req.binary,
+      "exec",
+      ...flag("resume", req.resume),
+      "--json",
+      // Codex refuses untrusted non-git folders; dispatch picks the sandbox mode itself, so skip that check.
+      "--skip-git-repo-check",
+      ...(resumed ? [] : ["--cd", req.cwd]),
+      config,
+      'approval_policy="never"',
+      ...(req.sandbox && !resumed
+        ? ["--sandbox", mode]
+        : [config, `sandbox_mode="${mode}"`]),
+      ...flag("--model", req.model),
+      ...(hasText(req.effort)
+        ? [config, `model_reasoning_effort=${JSON.stringify(req.effort)}`]
+        : []),
+      req.prompt,
+    ];
 
     return { argv, env: {}, cwd: req.cwd };
   },

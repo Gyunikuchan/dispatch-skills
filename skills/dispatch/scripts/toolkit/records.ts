@@ -1008,6 +1008,7 @@ const LEDGER_KINDS = {
           head: git,
           merge: git,
           resolved: optional(array),
+          own: optional(listOf(git, "an array of full Git object ids")),
         },
       },
       "deliver-started": {
@@ -1021,6 +1022,10 @@ const LEDGER_KINDS = {
       withdrawn: {
         movesTree: true,
         fields: { dest, from: git, source: git },
+      },
+      "commit-differs": {
+        movesTree: false,
+        fields: { commits: listOf(git, "an array of full Git object ids") },
       },
       committed: {
         movesTree: true,

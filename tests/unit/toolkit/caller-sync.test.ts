@@ -31,6 +31,8 @@ interface Integration {
   /** Whether the caller HEAD already holds the integration HEAD. */
   heldByCaller?: boolean;
   version?: { stdout: string; exit: number };
+  /** The commits from BASE to the caller HEAD. */
+  synced?: string[];
 }
 
 const UNHELD: Integration = { holds: false };
@@ -121,6 +123,14 @@ const opened = async () => {
 
         if (command === "--version" && held.version) {
           return out(held.version.stdout, held.version.exit);
+        }
+
+        if (
+          held.synced &&
+          argv.slice(1).join(" ") ===
+            `rev-list --reverse ${BASE}..${caller.head}`
+        ) {
+          return out(`${held.synced.join("\n")}\n`);
         }
 
         // A dirty integration ends the sync before its first record.
@@ -222,6 +232,36 @@ test("deliver records the caller HEAD without a merge or a version probe when in
       },
     ]
   );
+});
+
+test("a sync lists the commits that a hook changed in a delivery, without one that the user took back", async () => {
+  const s = await opened();
+  const undone = "e".repeat(40);
+  const kept = "f".repeat(40);
+
+  for (const commit of [undone, kept]) {
+    await appendRecords(
+      s.f.session,
+      {
+        kind: "integrate",
+        by: "tool",
+        data: { phase: "commit-differs", commits: [commit] },
+      },
+      s.f.deps
+    );
+  }
+
+  s.script(
+    { branch: "main", head: CALLER, related: true },
+    { holds: true, synced: [kept, CALLER] }
+  );
+
+  const refused = await s.deliver();
+  const row = foldLedger(s.f.session).records.at(-1);
+
+  assert.equal(refused.output.reason, "checks-required");
+  assert.ok(row && isPhase(row, "integrate", "synced"));
+  assert.deepEqual(row.data.own, [kept]);
 });
 
 test("deliver goes on to the sync checks when only the caller holds the integration HEAD", async () => {

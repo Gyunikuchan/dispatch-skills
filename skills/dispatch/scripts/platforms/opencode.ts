@@ -16,6 +16,7 @@ import {
 } from "../lib/usage/read.ts";
 import { addCounters } from "../lib/usage/rows.ts";
 import type { Counters } from "../lib/usage/rows.ts";
+import { flag } from "./flags.ts";
 import {
   effectiveOpencodeLaunch,
   launchErrorClass,
@@ -472,17 +473,11 @@ export const opencode: SpecOf<"opencode"> = {
       "--auto",
       "--format",
       "json",
+      ...(hasText(req.model) ? ["-m", modelValue(req.model, req.effort)] : []),
+      ...flag("--session", req.resume),
+      "--",
+      req.prompt,
     ];
-
-    if (hasText(req.model)) {
-      inner.push("-m", modelValue(req.model, req.effort));
-    }
-
-    if (hasText(req.resume)) {
-      inner.push("--session", req.resume);
-    }
-
-    inner.push("--", req.prompt);
 
     return {
       argv: req.sandbox ? bwrapArgv(req, inner) : inner,

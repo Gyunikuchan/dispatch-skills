@@ -4,6 +4,7 @@
 import { hasText } from "../lib/json.ts";
 import type { OsEnv } from "../lib/platform.ts";
 import { validSessionId } from "../lib/session-id.ts";
+import { flag, sessionFlags } from "./flags.ts";
 import { osJoin } from "./os-path.ts";
 import {
   classifyFailure,
@@ -181,21 +182,10 @@ export const copilot: SpecOf<"copilot"> = {
       "--no-ask-user",
       "-p",
       req.prompt,
+      ...sessionFlags(req),
+      ...flag("--model", req.model),
+      ...flag("--reasoning-effort", req.effort),
     ];
-
-    if (hasText(req.resume)) {
-      argv.push("--resume", req.resume);
-    } else if (hasText(req.sessionPreset)) {
-      argv.push("--session-id", req.sessionPreset);
-    }
-
-    if (hasText(req.model)) {
-      argv.push("--model", req.model);
-    }
-
-    if (hasText(req.effort)) {
-      argv.push("--reasoning-effort", req.effort);
-    }
 
     return { argv, env: {}, cwd: req.cwd };
   },

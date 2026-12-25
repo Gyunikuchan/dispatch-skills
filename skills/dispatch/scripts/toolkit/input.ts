@@ -278,6 +278,13 @@ export const readTextPayload = (ctx: PayloadInput, spec: TextPayloadSpec) => {
   return resolved.text;
 };
 
+export const readCommitMessage = (ctx: PayloadInput) =>
+  readTextPayload(ctx, {
+    fileFlag: "commit",
+    inlineFlag: "message",
+    label: "commit message",
+  });
+
 export const readJsonPayload = (ctx: PayloadInput, spec: JsonPayloadSpec) => {
   const sourced = resolveSource(ctx, spec);
 

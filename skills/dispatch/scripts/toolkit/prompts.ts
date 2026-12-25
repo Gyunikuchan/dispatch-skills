@@ -180,21 +180,24 @@ const deadlineBody = (frameMarkdown: string, native = false) =>
     ? ""
     : extractTemplate(frameMarkdown, "Platform deadline template").template;
 
+type ReviewSubject = TemplateSource & {
+  spec: { path: string; hash: string };
+  artifact: string;
+  planPath?: string;
+  /** Code reviews only. */
+  taskSummary?: string;
+  scope: string;
+  interRound?: InterRound;
+};
+
 export const reviewPrompt = (
   kind: ReviewKind,
-  context: TemplateSource & {
-    spec: { path: string; hash: string };
-    artifact: string;
-    planPath?: string;
+  context: ReviewSubject & {
     designContext?: string;
-    /** Code reviews only. */
-    taskSummary?: string;
-    scope: string;
     contextMapPath?: string;
     /** The changed files and hunks that close the Context block; empty adds nothing. */
     diffPacket?: string;
     settled?: readonly SettledEntry[];
-    interRound?: InterRound;
     requests?: readonly RejectionRequest[];
     rotation?: number;
     round: number;
@@ -313,16 +316,9 @@ export const REPORT_REQUEST =
 
 export const confirmationPrompt = (
   kind: ReviewKind,
-  context: TemplateSource & {
-    spec: { path: string; hash: string };
-    artifact: string;
+  context: ReviewSubject & {
     target: ReviewTarget;
     cwd?: string;
-    planPath?: string;
-    /** Code reviews only. */
-    taskSummary?: string;
-    scope: string;
-    interRound?: InterRound;
     requests: readonly RejectionRequest[];
     settled?: readonly UserDecision[];
   }

@@ -5,6 +5,7 @@ import {
   gitOk,
   headCommit,
   isAncestor,
+  listCommits,
   parentsOf,
   pathsDigest,
   readOnlyEnv,
@@ -13,7 +14,7 @@ import {
 } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import type { CliDeps } from "./handler.ts";
-import { pendingSync } from "./integration-state.ts";
+import { openingRows, pendingSync } from "./integration-state.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
 import { present, textValue } from "./narrow.ts";
 import { capSummary, refuse } from "./output.ts";
@@ -71,14 +72,26 @@ const requireSupportedGit = async (deps: SyncDeps, cwd: string) => {
 
 // SECTION: Records
 const recordSynced = async (
+  deps: SyncDeps,
   tx: LedgerTransaction,
+  cwd: string,
   data: { from: string; to: string; head: string; merge: string },
   resolved: string[]
 ): Promise<never> => {
+  const changed = openingRows(tx.fold, "commit-differs").flatMap(
+    (row) => row.data.commits
+  );
+
+  // The user may have taken a commit off the branch again.
+  const range = `${data.from}..${data.to}`;
+  const synced = changed.length ? await listCommits(deps, cwd, range) : [];
+  const own = synced.filter((commit) => changed.includes(commit));
+
   await tx.event("integrate", {
     phase: "synced",
     ...data,
     ...(resolved.length && { resolved }),
+    ...(own.length && { own }),
   });
 
   return refuse(
@@ -185,7 +198,7 @@ const beginSync = async (
 
   // An integration that already holds `to` needs no merge; the base still moves.
   if (await isAncestor(deps, cwd, target.to, head)) {
-    return await recordSynced(tx, { ...base, merge: head }, []);
+    return await recordSynced(deps, tx, cwd, { ...base, merge: head }, []);
   }
 
   await requireSupportedGit(deps, cwd);
@@ -246,13 +259,10 @@ export const syncCaller = async (
   }
 
   return await recordSynced(
+    deps,
     tx,
-    {
-      from: recorded.from,
-      to: recorded.to,
-      head: recorded.head,
-      merge: now.head,
-    },
+    cwd,
+    { from, to, head, merge: now.head },
     await resolvedPaths(deps, tx, cwd, recorded, now.head)
   );
 };

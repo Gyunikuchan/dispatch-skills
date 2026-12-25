@@ -184,14 +184,14 @@ export const openingFixes = (fold: Fold) =>
 interface Landing {
   from: string;
   source: string;
-  /** Absent for a no-op whose follow-up holds named commits only, because another author may own the commit there. */
+  /** Absent for a no-op whose content other commits of the work hold: named ones, or one that a hook changed. */
   commit?: string;
   /** Counts live follow-ups; 0 is the first delivery. */
   followUp: number;
 }
 
 interface WorkHistory {
-  /** The caller commit before the first landing. */
+  /** The caller commit before the first commit of the work. */
   base: string;
   landings: Landing[];
   /** For display: the commits of each update, by `followUp`. */
@@ -210,6 +210,7 @@ export const workHistory = (fold: Fold): WorkHistory => {
   const fixes = openingFixes(fold);
   const landings: Landing[] = [];
   const perUpdate: string[][] = [];
+  let base: string | undefined;
 
   const ownCommits = new Set(
     openingRows(fold, "squashed").flatMap(({ data }) => [
@@ -222,23 +223,37 @@ export const workHistory = (fold: Fold): WorkHistory => {
     const start = reopened?.seq ?? openingSeq(fold);
     const end = followUps[followUp]?.seq;
     const landed = landingBetween(fold, start, end);
+
+    const inUpdate = ({ seq }: { seq: number }) =>
+      seq > start && seq < (end ?? Number.POSITIVE_INFINITY);
+
     const included = reopened?.data.included.map(({ commit }) => commit) ?? [];
 
     const namedOnly =
       included.length > 0 &&
-      !fixes.some(
-        (fix) =>
-          !fix.included &&
-          fix.seq > start &&
-          fix.seq < (end ?? Number.POSITIVE_INFINITY)
-      );
+      !fixes.some((fix) => !fix.included && inUpdate(fix));
 
+    const changed = openingRows(fold, "synced").filter(
+      (row) => row.data.own !== undefined && inUpdate(row)
+    );
+
+    const changedCommits = changed.flatMap(({ data }) => data.own ?? []);
+
+    if (followUp === 0) {
+      base = changed[0]?.data.from;
+    }
+
+    // A no-op lands at whatever commit the caller held, so another record must show whose commit holds the content.
     const landedCommits =
-      landed && !(landed.record.data.noop === true && namedOnly)
+      landed &&
+      !(
+        landed.record.data.noop === true &&
+        (namedOnly || changedCommits.length > 0)
+      )
         ? [landed.commit]
         : [];
 
-    const commits = [...included, ...landedCommits];
+    const commits = [...included, ...changedCommits, ...landedCommits];
 
     for (const commit of commits) {
       ownCommits.add(commit);
@@ -262,7 +277,7 @@ export const workHistory = (fold: Fold): WorkHistory => {
   }
 
   return {
-    base: landings[0]?.from ?? currentBase(fold),
+    base: base ?? landings[0]?.from ?? currentBase(fold),
     landings,
     perUpdate,
     commits: [...new Set(perUpdate.flat())],

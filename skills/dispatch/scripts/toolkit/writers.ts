@@ -27,7 +27,12 @@ import type { Fold } from "./records.ts";
 import { abandonedRef, candidateRef } from "./refs.ts";
 import { isRegistered, registeredPaths } from "./session-checkout.ts";
 import { restoreCheckout } from "./worktree-control.ts";
-import { effectiveTier, launches, writerBriefFile } from "./writer-state.ts";
+import {
+  effectiveTier,
+  launches,
+  openLaunch,
+  writerBriefFile,
+} from "./writer-state.ts";
 import type { Launch } from "./writer-state.ts";
 
 const plannedTask = (ctx: HandlerContext, id: string) => {
@@ -309,11 +314,7 @@ export const submit = async (ctx: HandlerContext, id: string) => {
   const { paths } = plannedTask(ctx, id);
 
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
-    const launch = launches(tx.fold, id).at(-1);
-
-    if (launch?.state !== "open") {
-      return refuse("no-open-launch");
-    }
+    const launch = openLaunch(tx.fold, id);
 
     const cwd = path.resolve(ctx.session, launch.record.data.path);
 
@@ -391,11 +392,7 @@ export const abandon = async (ctx: HandlerContext) => {
   const reason = readRequiredReason(ctx);
 
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
-    const launch = launches(tx.fold, id).at(-1);
-
-    if (launch?.state !== "open") {
-      return refuse("no-open-launch");
-    }
+    const launch = openLaunch(tx.fold, id);
 
     const worktreePath = launch.record.data.path;
     const cwd = path.resolve(ctx.session, worktreePath);

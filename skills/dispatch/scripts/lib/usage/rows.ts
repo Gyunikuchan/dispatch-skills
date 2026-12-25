@@ -195,39 +195,40 @@ export type ActorUsage = BandedCounters & {
   evidence: CallEvidence;
 };
 
-export interface DelegateResponse {
-  role: "delegate" | "subagent";
+interface ResponseCounts {
   dispatchRole?: DispatchRole;
-  basis: HostResponseBasis | "unavailable";
   coverage: ResponseCoverage;
   observed?: number;
   uncachedInput?: number;
   cacheWrite?: number;
   toolCalls?: number;
   toolTurns?: number;
+}
+
+export interface DelegateResponse extends ResponseCounts {
+  role: "delegate" | "subagent";
+  basis: HostResponseBasis | "unavailable";
   /** The platform's raw agent id; in memory only, so a writer drops it. */
   actor?: string;
 }
 
-export type DiagnosticModelUsage = Counters & {
-  bands?: Bands;
+type TurnCounters = Counters & {
   turns?: number;
   toolCalls?: number;
   toolTurns?: number;
 };
 
+export type DiagnosticModelUsage = TurnCounters & { bands?: Bands };
+
 /** The most models one launch names; a stored capture that names more reads as ambiguous. */
 export const MAX_ACTUAL_MODELS = 8;
 
-export type MeasuredUsage = Counters & {
+export type MeasuredUsage = TurnCounters & {
   evidence?: CallEvidence;
   actors?: ActorUsage[];
   actualModels?: string[];
   models?: Record<string, DiagnosticModelUsage>;
   actualEffort?: string | null;
-  turns?: number;
-  toolCalls?: number;
-  toolTurns?: number;
 };
 
 export type DiagnosticUsage = MeasuredUsage & { provenance: UsageSource };
@@ -245,23 +246,16 @@ export type CoverageReason = (typeof COVERAGE_REASONS)[number];
 
 type UsageSource = "session" | "stdout";
 
-export interface HostResponseAggregate {
+export interface HostResponseAggregate extends ResponseCounts {
   stage: ResponseStage;
   role: HostRole;
   agent?: string;
-  dispatchRole?: DispatchRole;
   models?: Record<string, DiagnosticModelUsage>;
   basis: HostResponseBasis;
-  coverage: ResponseCoverage;
-  observed?: number;
-  uncachedInput?: number;
-  cacheWrite?: number;
-  toolCalls?: number;
-  toolTurns?: number;
 }
 
 /** The root session's calls have the role `host`. */
-export type ModelCall = Counters & {
+export type ModelCall = TurnCounters & {
   model: string;
   effort: string | null;
   /** The store names no model for this call, so `model` is the caller's or a placeholder. */
@@ -272,9 +266,6 @@ export type ModelCall = Counters & {
   /** The time of the message's first record, when the store writes one message in several. */
   firstAtMs?: number;
   wholeSecond?: true;
-  turns?: number;
-  toolCalls?: number;
-  toolTurns?: number;
   responseActor?: string;
   parentActor?: string;
   evidence?: CallEvidence;

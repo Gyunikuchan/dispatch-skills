@@ -21,11 +21,12 @@ import {
   headState,
   isAncestor,
   isSparseCheckout,
+  listCommits,
   parentsOf,
   refCommit,
 } from "./git.ts";
 import type { HandlerContext, CliDeps } from "./handler.ts";
-import { readRequiredReason, readTextPayload } from "./input.ts";
+import { readCommitMessage, readRequiredReason } from "./input.ts";
 import {
   currentBase,
   integrationRecord,
@@ -322,7 +323,11 @@ const indexTree = async ({ deps, root }: CallerTree) => {
   return out.stdout.trim();
 };
 
-const commitSource = async (delivery: Delivery, message: string) => {
+const commitSource = async (
+  tx: LedgerTransaction,
+  delivery: Delivery,
+  message: string
+) => {
   const { caller, dest, from, source, paths } = delivery;
   const { deps, root } = caller;
   const stray = await strayStaged(caller, source, paths);
@@ -416,6 +421,10 @@ const commitSource = async (delivery: Delivery, message: string) => {
   ];
 
   if (mismatches.length) {
+    await tx.event("integrate", {
+      phase: "commit-differs",
+      commits: await listCommits(deps, root, `${from}..${commit}`),
+    });
     refuse(
       "commit-differs",
       `Commit ${commit} does not match the delivery: ${mismatches.join(
@@ -515,7 +524,7 @@ const land = async (
     });
   }
 
-  const commit = await commitSource(delivery, message);
+  const commit = await commitSource(tx, delivery, message);
   const differing = await pathsOffSource(delivery);
 
   await tx.event("integrate", {
@@ -631,11 +640,7 @@ const deliverOnce = async (
 };
 
 export const deliver = async (ctx: HandlerContext) => {
-  const message = readTextPayload(ctx, {
-    fileFlag: "commit",
-    inlineFlag: "message",
-    label: "commit message",
-  });
+  const message = readCommitMessage(ctx);
 
   return await withPostFold(
     ctx.session,

@@ -156,10 +156,10 @@ test("a follow-up's story reads the whole work, open and landed, and marks the f
   );
 });
 
-test("the files of a follow-up and of the hook that changed its commit stay in the work when the caller already holds them before the landing", async () => {
+test("the files of a follow-up and of the hook that changed its commit stay in the work before and after a landing that writes nothing", async () => {
   const f = await reportFixture(reportPlan(1));
   const repo = await openIntegration(f);
-  const work = await openFollowUpWork(f, repo);
+  const { named } = await openFollowUpWork(f, repo);
   const added = { "src/added.ts": "added\n" };
   const hooked = { "src/hooked.ts": "hooked\n" };
   const fix = await repo.commit(added);
@@ -193,17 +193,22 @@ test("the files of a follow-up and of the hook that changed its commit stay in t
   await record({ phase: "fix", commit: fix.head, reason: "a new file" });
   await record({
     phase: "synced",
-    from: work.named,
+    from: named,
     to: held,
     head: fix.head,
     merge: merge.head,
+    own: [held],
   });
-  assert.deepEqual(await paths(), [
+
+  const work = [
     "src/added.ts",
     "src/both.ts",
+    "src/hooked.ts",
     "src/named.ts",
     "src/task-1.ts",
-  ]);
+  ];
+
+  assert.deepEqual(await paths(), work);
 
   await record({
     phase: "delivered",
@@ -212,13 +217,7 @@ test("the files of a follow-up and of the hook that changed its commit stay in t
     source: merge.head,
     noop: true,
   });
-  assert.deepEqual(await paths(), [
-    "src/added.ts",
-    "src/both.ts",
-    "src/hooked.ts",
-    "src/named.ts",
-    "src/task-1.ts",
-  ]);
+  assert.deepEqual(await paths(), work);
 });
 
 test("the commits of the work are in Git order, also when a later follow-up names an older commit", async () => {

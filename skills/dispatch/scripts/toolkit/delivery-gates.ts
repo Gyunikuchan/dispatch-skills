@@ -16,7 +16,7 @@ import {
 } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
 import { codeReviewOwed } from "./gates.ts";
-import { gitOk, isAncestor, readOnlyEnv, headCommit } from "./git.ts";
+import { headCommit, isAncestor, listCommits } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import { openFollowUp, openingFixes } from "./integration-state.ts";
@@ -233,16 +233,11 @@ const convergence = async (
   }
 
   if (head !== reviewed.head) {
-    const listing = await gitOk(
-      ctx.deps,
-      cwd,
-      ["rev-list", "--reverse", "--first-parent", `${reviewed.head}..${head}`],
-      readOnlyEnv()
-    );
+    const range = `${reviewed.head}..${head}`;
 
     const stray = unrecordedCommit(
       fold,
-      listing.split(/\r?\n/u).filter(Boolean)
+      await listCommits(ctx.deps, cwd, range, "--first-parent")
     );
 
     if (stray !== undefined) {

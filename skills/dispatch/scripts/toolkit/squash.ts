@@ -11,7 +11,7 @@ import {
   treeOf,
 } from "./git.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
-import { readTextPayload } from "./input.ts";
+import { readCommitMessage } from "./input.ts";
 import {
   integrationClosed,
   integrationRecord,
@@ -281,12 +281,7 @@ const movedSquash = async (
 
 export const squash = async (ctx: HandlerContext) => {
   const { deps } = ctx;
-
-  const message = readTextPayload(ctx, {
-    fileFlag: "commit",
-    inlineFlag: "message",
-    label: "commit message",
-  });
+  const message = readCommitMessage(ctx);
 
   return await withPostFold(ctx.session, deps, async (tx) => {
     const { dest } = (integrationRecord(tx.fold) ?? refuse("no-integration"))

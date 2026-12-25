@@ -1,5 +1,6 @@
 import { statePath, writerReportName } from "../lib/session-paths.ts";
 import { textValue } from "./narrow.ts";
+import { refuse } from "./output.ts";
 import { isKind, isPhase, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord, PhaseOf } from "./records.ts";
 
@@ -57,6 +58,14 @@ const advance = (launch: Launch, row: LedgerRecord): Launch => {
   }
 
   return launch;
+};
+
+export const openLaunch = (fold: Fold, task: string) => {
+  const launch = launches(fold, task).at(-1);
+
+  return launch?.state === "open"
+    ? launch
+    : refuse("no-open-launch", `No open launch for ${task}`);
 };
 
 export const latestFinishedLaunch = (fold: Fold, task: string) =>

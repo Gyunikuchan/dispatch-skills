@@ -1085,6 +1085,10 @@ const drop: Row[] = [move("drop", dropped), ["integrate", dropped]];
 const squash = (...replaced: string[]) =>
   integrate("squashed", { commit: SQUASH, replaced, ref: REF });
 
+/** The sync that takes in the commit `to`, which a hook changed in the delivery from `from`. */
+const hooked = (from: string, to: string) =>
+  integrate("synced", { from, to, head: S1, merge: S1, own: [to] });
+
 const first = [openedAt, ...landing(BASE, S1, L1)];
 const FIRST_UP: [string, string, string, string] = [BASE, H1, S1, M1];
 const open = [...first, ...reopening(FIRST_UP), fix(S2)];
@@ -1193,6 +1197,48 @@ const FOLLOW_UPS: [name: string, rows: Row[], expected: FollowUpView][] = [
     { ...OPEN, unlanded: S2 },
   ],
   ["a landed follow-up", landed, LANDED],
+  [
+    "a first delivery whose commit a hook changed, before it lands",
+    [openedAt, hooked(BASE, H1)],
+    {
+      ...DELIVERED,
+      bases: [H1],
+      landings: [],
+      perUpdate: [[H1]],
+      commits: [H1],
+      own: [H1],
+      landed: undefined,
+    },
+  ],
+  [
+    "a first delivery whose commit a hook changed, landed with nothing left to write",
+    [
+      openedAt,
+      hooked(BASE, H1),
+      integrate("delivered", { from: H1, source: S1, noop: true }),
+    ],
+    {
+      ...DELIVERED,
+      bases: [H1],
+      landings: [{ from: H1, source: S1, followUp: 0 }],
+      perUpdate: [[H1]],
+      commits: [H1],
+      own: [H1],
+      landed: H1,
+    },
+  ],
+  [
+    "a first delivery whose commit a hook changed, landed with one more commit",
+    [openedAt, hooked(BASE, H1), ...landing(H1, S1, L1)],
+    {
+      ...DELIVERED,
+      bases: [H1],
+      landings: [{ ...FIRST_LANDING, from: H1 }],
+      perUpdate: [[H1, L1]],
+      commits: [H1, L1],
+      own: [H1, L1].toSorted(),
+    },
+  ],
   ["a dropped follow-up", [...open, ...drop], DELIVERED],
   [
     "a dropped follow-up, then an open one",

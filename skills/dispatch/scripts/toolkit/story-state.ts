@@ -189,7 +189,7 @@ const workDiff = async (
   history: ReturnType<typeof workHistory>,
   generated: readonly string[]
 ) => {
-  const { base, landings, followUps, ownCommits } = history;
+  const { base, landings, ownCommits } = history;
   const { cwd, head } = content;
 
   const range = {
@@ -201,8 +201,8 @@ const workDiff = async (
     generated,
   };
 
-  // Before the first follow-up, the range holds nothing but this work.
-  if (followUps === 0) {
+  // With no caller commit after the base, the range holds nothing but this work.
+  if (base === currentBase(fold)) {
     return {
       files: await deliveredDiff(deps, range),
       shared: [],

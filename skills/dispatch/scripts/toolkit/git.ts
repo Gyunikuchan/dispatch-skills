@@ -363,6 +363,19 @@ export const gitPaths = async (
   env?: NodeJS.ProcessEnv
 ) => splitPaths(await gitRaw(deps, cwd, args, readOnlyEnv(env)));
 
+/** The commits in `range`, oldest first. */
+export const listCommits = async (
+  deps: GitDeps,
+  cwd: string,
+  range: string,
+  ...options: string[]
+) => {
+  const args = ["rev-list", "--reverse", ...options, range];
+  const listed = await gitOk(deps, cwd, args, readOnlyEnv());
+
+  return listed.split(/\r?\n/u).filter(Boolean);
+};
+
 export const headCommit = async (deps: GitDeps, cwd: string) =>
   await gitOk(deps, cwd, ["rev-parse", "HEAD"], readOnlyEnv());
 

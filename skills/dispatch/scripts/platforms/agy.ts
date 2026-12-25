@@ -11,6 +11,7 @@ import { mapCounters, row } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";
 import { addCounters, emptyModelMap, pickCounters } from "../lib/usage/rows.ts";
 import type { DiagnosticModelUsage } from "../lib/usage/rows.ts";
+import { flag } from "./flags.ts";
 import { osDirname, osJoin } from "./os-path.ts";
 import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
 import type {
@@ -258,25 +259,16 @@ export const agy: SpecOf<"agy"> = {
       "--output-format",
       "json",
       `--print-timeout=${seconds}s`,
+      ...(hasText(req.briefFile)
+        ? ["--add-dir", osDirname(req.briefFile)]
+        : []),
+      ...flag("--model", req.model),
+      ...flag("--effort", req.effort),
+      ...flag("--conversation", req.resume),
+      "--mode",
+      "accept-edits",
+      "--dangerously-skip-permissions",
     ];
-
-    if (hasText(req.briefFile)) {
-      argv.push("--add-dir", osDirname(req.briefFile));
-    }
-
-    if (hasText(req.model)) {
-      argv.push("--model", req.model);
-    }
-
-    if (hasText(req.effort)) {
-      argv.push("--effort", req.effort);
-    }
-
-    if (hasText(req.resume)) {
-      argv.push("--conversation", req.resume);
-    }
-
-    argv.push("--mode", "accept-edits", "--dangerously-skip-permissions");
 
     return {
       argv,

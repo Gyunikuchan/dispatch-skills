@@ -19,6 +19,7 @@ import {
   pickCounters,
 } from "../lib/usage/rows.ts";
 import type { MeasuredUsage } from "../lib/usage/rows.ts";
+import { flag, sessionFlags } from "./flags.ts";
 import { inEditorExtensions, osJoin } from "./os-path.ts";
 import {
   classifyFailure,
@@ -344,25 +345,11 @@ export const claude: SpecOf<"claude"> = {
       "none",
       "--allowedTools",
       req.sandbox ? ALLOWED_TOOLS : ALLOWED_TOOLS + WEB_TOOLS,
+      ...sessionFlags(req),
+      ...flag("--model", req.model),
+      ...flag("--effort", req.effort),
+      ...(req.sandbox ? ["--settings", SANDBOX_SETTINGS] : []),
     ];
-
-    if (hasText(req.resume)) {
-      argv.push("--resume", req.resume);
-    } else if (hasText(req.sessionPreset)) {
-      argv.push("--session-id", req.sessionPreset);
-    }
-
-    if (hasText(req.model)) {
-      argv.push("--model", req.model);
-    }
-
-    if (hasText(req.effort)) {
-      argv.push("--effort", req.effort);
-    }
-
-    if (req.sandbox) {
-      argv.push("--settings", SANDBOX_SETTINGS);
-    }
 
     return { argv, env: {}, cwd: req.cwd };
   },

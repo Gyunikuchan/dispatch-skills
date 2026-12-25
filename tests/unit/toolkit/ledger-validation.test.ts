@@ -885,6 +885,7 @@ test("sync records accept exact identities and refuse missing or unknown fields"
       { from: commit, to: commit, head: commit, merge: commit },
       ["from", "to", "head", "merge"],
     ],
+    ["commit-differs", { commits: [commit] }, ["commits"]],
   ];
 
   for (const [phase, fields, required] of shapes) {

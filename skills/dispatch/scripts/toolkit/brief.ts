@@ -45,7 +45,7 @@ import { openPlanReview } from "./review-resume.ts";
 import { sessionScope } from "./session-scope.ts";
 import {
   effectiveTier,
-  launches,
+  openLaunch,
   writerBriefFile,
   writerReportFile,
 } from "./writer-state.ts";
@@ -238,12 +238,7 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
   const gated = await withLedger(ctx.session, ctx.deps, async (tx) => {
     const gates = writerBriefGates(tx.fold, ctx, task);
 
-    const launch = launches(tx.fold, task).at(-1);
-
-    if (launch?.state !== "open") {
-      throw new ToolError("no-open-launch", `No open launch for ${task}`);
-    }
-
+    const launch = openLaunch(tx.fold, task);
     await ctx.deps.hook?.("brief:after-gate");
     const level = recordedLevel(tx.fold);
 
