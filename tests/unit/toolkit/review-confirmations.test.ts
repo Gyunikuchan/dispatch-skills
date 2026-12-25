@@ -990,6 +990,7 @@ test("rejected MUST disagreement escalates and explicit resolution re-arms retai
     const callResult9 = await f.call();
 
     assert.equal(callResult9.output.reason, "escalation-open");
+    assert.match(callResult9.output.summary, /ledger query --kind escalation/u);
     assert.equal(launched, before);
     assert.equal(foldLedger(f.session).lastSeq, seq);
     await f.add("escalation", {

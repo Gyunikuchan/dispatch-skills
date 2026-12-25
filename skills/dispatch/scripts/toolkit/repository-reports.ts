@@ -120,15 +120,21 @@ export const rerunGranted = (
   review: string,
   round: number
 ) => {
-  const reports = openReports(
-    fold,
-    review,
-    savedRound(reviewDirectory(session, review), round)
+  const decisions = notesOf(fold, "rerun", review, round);
+
+  if (decisions.length === 0) {
+    return false;
+  }
+
+  const reported = latestSeq(
+    openReports(
+      fold,
+      review,
+      savedRound(reviewDirectory(session, review), round)
+    )
   );
 
-  return notesOf(fold, "rerun", review, round).some(
-    ({ reportSeq }) => reportSeq === latestSeq(reports)
-  );
+  return decisions.some(({ reportSeq }) => reportSeq === reported);
 };
 
 const ranRerun = (saved: SavedRound, next: SavedRound, seq: number) => {

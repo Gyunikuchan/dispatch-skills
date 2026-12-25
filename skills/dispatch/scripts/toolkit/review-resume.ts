@@ -5,11 +5,7 @@ import { errorMessage, toPosixPath } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import { boundRejections, loadRejections } from "./confirmations.ts";
 import { containedSessionPath, storedPath } from "./contained-path.ts";
-import {
-  ceilingIdPrefix,
-  isSlotLabel,
-  INTEGRATION_REVIEW as REVIEW,
-} from "./domain/ids.ts";
+import { isSlotLabel, INTEGRATION_REVIEW as REVIEW } from "./domain/ids.ts";
 import { currentSeverity, findingRulings } from "./domain/severity.ts";
 import type { RecoverySelection } from "./domain/types.ts";
 import { parsePinsFlag } from "./fanout/launch.ts";
@@ -28,7 +24,7 @@ import type { SessionScope } from "./handler.ts";
 import { currentHashes } from "./ledger.ts";
 import { owedLiteRound } from "./lite-debt.ts";
 import { textValue, present } from "./narrow.ts";
-import { openEscalations, rowsOf, binding } from "./records.ts";
+import { rowsOf, binding } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import { admission } from "./review-admission.ts";
 import { applicableReviewIds } from "./review-binding.ts";
@@ -308,9 +304,7 @@ export const artifactReviewStep = (
 
     const held = heldByUser(
       rejections,
-      openEscalations(fold).some(({ data }) =>
-        data.id.startsWith(ceilingIdPrefix(review))
-      )
+      admission(session, fold, review).budget.state === "escalation-open"
     );
 
     if (held) {
