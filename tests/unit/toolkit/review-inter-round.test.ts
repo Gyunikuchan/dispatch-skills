@@ -71,7 +71,7 @@ const since = (diff: string, accepted: readonly string[]) =>
 const sinceStandard = (diff: string) =>
   blockBody([SINCE, `Inter-round diff: ${diff}`]);
 
-test("inter-round diff, rerun labels and unavailable inputs carry the accepted list", async () => {
+test("a plan round names the saved diff since the previous round", async () => {
   const f = await fixture();
 
   diffGit(f, { exit: 1, stdout: DIFF });
@@ -114,318 +114,330 @@ test("inter-round diff, rerun labels and unavailable inputs carry the accepted l
     accepted: [{ id: "R1-F001", locus: "§ Work" }],
   });
   assert.equal(readRound(f, 1).interRound, undefined);
+});
 
-  // a code round names the head range and equal heads state no change
-  {
-    const f = await fixture();
+test("a code round names the head range and equal heads state no change", async () => {
+  const f = await fixture();
 
-    roomy(f);
-    const state = { feature: "feature-1" };
-    rangeGit(f, state, {
-      "main-id..feature-1": ["src/a.ts"],
-      "main-id..feature-2": ["src/b.ts"],
-      "feature-1..feature-2": ["src/b.ts"],
-    });
-    script(f, () => report("src/a.ts:L3", "Retries never stop", "SHOULD"));
-    const first = await f.call("code", "main..feature", "low");
-    assert.equal(first.exit, 0, JSON.stringify(first.output));
-    await f.add("ruling", {
-      subject: `review:${narrow(first.value, withFields({ review: text })).review}:R1-F001`,
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Fixed",
-    });
-    state.feature = "feature-2";
-    const launched = f.launches.length;
-    const second = await f.call("code", "main..feature", "low");
-    assert.equal(second.exit, 0, JSON.stringify(second.output));
+  roomy(f);
+  const state = { feature: "feature-1" };
+  rangeGit(f, state, {
+    "main-id..feature-1": ["src/a.ts"],
+    "main-id..feature-2": ["src/b.ts"],
+    "feature-1..feature-2": ["src/b.ts"],
+  });
+  const { run } = f.deps;
+  const calls: string[][] = [];
 
-    const roundOf = (round: number) =>
-      readJson(
-        path.join(
-          path.dirname(
-            path.dirname(narrow(second.value, withFields({ path: text })).path)
-          ),
-          `round-${round}`,
-          "round.json"
+  f.deps.run = (argv, options) => {
+    calls.push(argv);
+
+    return run(argv, options);
+  };
+
+  script(f, () => report("src/a.ts:L3", "Retries never stop", "SHOULD"));
+  const first = await f.call("code", "main..feature", "low");
+  assert.equal(first.exit, 0, JSON.stringify(first.output));
+  await f.add("ruling", {
+    subject: `review:${narrow(first.value, withFields({ review: text })).review}:R1-F001`,
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Fixed",
+  });
+  state.feature = "feature-2";
+  const launched = f.launches.length;
+  const second = await f.call("code", "main..feature", "low");
+  assert.equal(second.exit, 0, JSON.stringify(second.output));
+
+  const roundOf = (round: number) =>
+    readJson(
+      path.join(
+        path.dirname(
+          path.dirname(narrow(second.value, withFields({ path: text })).path)
         ),
-        withFields({ interRound: optional(jsonObject) })
-      );
-
-    assert.deepEqual(roundOf(2).interRound, {
-      diff: "`git diff feature-1 feature-2`",
-      accepted: [{ id: "R1-F001", locus: "src/a.ts:L3" }],
-    });
-
-    for (const prompt of promptsOf(f).slice(launched)) {
-      assert.ok(
-        prompt.includes(
-          `${sinceStandard("`git diff feature-1 feature-2`")}\n`
-        ) && prompt.includes("— accepted (new)"),
-        prompt
-      );
-    }
-
-    const third = await f.call("code", "main..feature", "low");
-    assert.equal(third.exit, 0, JSON.stringify(third.output));
-    assert.equal(roundOf(3).interRound?.["diff"], UNCHANGED_TARGET);
-  }
-
-  // the confirmation-only prompt keeps the accepted list and the window moves on review
-  {
-    const f = await fixture();
-
-    roomy(f);
-    diffGit(f, { exit: 1, stdout: DIFF });
-    let phase = "finding";
-    script(f, (platform, prompt) => {
-      const ids = [...prompt.matchAll(/Request ID: `(?<g3>[^`]+)`/gu)].map(
-        (match) => defined(match[1])
-      );
-
-      if (phase === "finding" && platform === "agy") {
-        return replyOf(
-          ["§ Work", "Concurrent writes overwrite captured results", "MUST"],
-          ["§ Notes", "Naming could be clearer today", "CONSIDER"]
-        );
-      }
-
-      return JSON.stringify({
-        status: "CLEAN",
-        findings: [],
-        confirmations: ids.map((requestId) => ({
-          requestId,
-          decision: "agree",
-          rationale: "Checked the captured isolation",
-        })),
-      });
-    });
-    const callResult22 = await f.call();
-
-    assert.equal(callResult22.exit, 0);
-    await f.add("ruling", {
-      subject: "review:plan-work.plan:R1-F001",
-      ruling: "rejected",
-      rationale: "The captured implementation prevents this",
-    });
-    await f.add("ruling", {
-      subject: "review:plan-work.plan:R1-F002",
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Renamed",
-    });
-    phase = "later";
-    // Round 2: unchanged target with a pending rejection.
-    let before = f.launches.length;
-    const callResult23 = await f.call();
-
-    assert.equal(callResult23.exit, 0);
-    assert.match(readRound(f, 2).scope, /\(confirmation-only\)/u);
-    assert.equal(readFindings(f, 2).cause?.primary, "confirmation");
-    assert.deepEqual(readRound(f, 2).interRound, {
-      diff: UNCHANGED_TARGET,
-      accepted: [{ id: "R1-F002", locus: "§ Notes" }],
-    });
-
-    for (const prompt of promptsOf(f).slice(before)) {
-      assert.ok(
-        prompt.includes(
-          `\n${since(UNCHANGED_TARGET, ["R1-F002 § Notes"])}\n\nRequest ID: `
-        ),
-        prompt
-      );
-    }
-
-    // Round 3: the confirmation-only round did not move the window.
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    before = f.launches.length;
-    const callResult24 = await f.call();
-
-    assert.equal(callResult24.exit, 0);
-    assert.deepEqual(readRound(f, 3).interRound?.accepted, [
-      { id: "R1-F002", locus: "§ Notes" },
-    ]);
-    assert.ok(
-      promptsOf(f)
-        .slice(before)
-        .every((prompt) =>
-          /^- R1-F002 § Notes: [^\n]+ — accepted \(new\): [^\n]+$/mu.test(
-            prompt
-          )
-        )
+        `round-${round}`,
+        "round.json"
+      ),
+      withFields({ interRound: optional(jsonObject) })
     );
-    // Round 4: round 3 reviewed the target; only a findings-section refresh changed the plan.
-    before = f.launches.length;
-    const callResult25 = await f.call();
 
-    assert.equal(callResult25.exit, 0, JSON.stringify(callResult25.output));
-    assert.doesNotMatch(readRound(f, 4).scope, /confirmation-only/u);
-    assert.deepEqual(readRound(f, 4).interRound, {
-      diff: UNCHANGED_TEXT,
-      accepted: [],
-    });
+  assert.deepEqual(roundOf(2).interRound, {
+    diff: "`git diff feature-1 feature-2`",
+    accepted: [{ id: "R1-F001", locus: "src/a.ts:L3" }],
+  });
+
+  const delivered = promptsOf(f).slice(launched);
+
+  assert.ok(delivered.length > 0);
+
+  for (const prompt of delivered) {
+    assert.doesNotMatch(prompt, /Changed citations|Citation check/u);
+    assert.doesNotMatch(prompt, /Fixes that differ|Fix choice:/u);
     assert.ok(
-      promptsOf(f)
-        .slice(before)
-        .every((prompt) => prompt.includes(sinceStandard(UNCHANGED_TEXT)))
+      prompt.includes(`${sinceStandard("`git diff feature-1 feature-2`")}\n`) &&
+        prompt.includes("— accepted (new)"),
+      prompt
     );
   }
 
-  // a rerun round keeps its label and receives the block
-  {
+  assert.equal(
+    calls.some((argv) => argv.includes("ls-files")),
+    false
+  );
+
+  const third = await f.call("code", "main..feature", "low");
+  assert.equal(third.exit, 0, JSON.stringify(third.output));
+  assert.equal(roundOf(3).interRound?.["diff"], UNCHANGED_TARGET);
+});
+
+test("a confirmation-only prompt keeps the accepted list and leaves the review window where it was", async () => {
+  const f = await fixture();
+
+  roomy(f);
+  diffGit(f, { exit: 1, stdout: DIFF });
+  let phase = "finding";
+  script(f, (platform, prompt) => {
+    const ids = [...prompt.matchAll(/Request ID: `(?<g3>[^`]+)`/gu)].map(
+      (match) => defined(match[1])
+    );
+
+    if (phase === "finding" && platform === "agy") {
+      return replyOf(
+        ["§ Work", "Concurrent writes overwrite captured results", "MUST"],
+        ["§ Notes", "Naming could be clearer today", "CONSIDER"]
+      );
+    }
+
+    return JSON.stringify({
+      status: "CLEAN",
+      findings: [],
+      confirmations: ids.map((requestId) => ({
+        requestId,
+        decision: "agree",
+        rationale: "Checked the captured isolation",
+      })),
+    });
+  });
+  const callResult22 = await f.call();
+
+  assert.equal(callResult22.exit, 0);
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "rejected",
+    rationale: "The captured implementation prevents this",
+  });
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F002",
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Renamed",
+  });
+  phase = "later";
+  // Round 2: unchanged target with a pending rejection.
+  let before = f.launches.length;
+  const callResult23 = await f.call();
+
+  assert.equal(callResult23.exit, 0);
+  assert.match(readRound(f, 2).scope, /\(confirmation-only\)/u);
+  assert.equal(readFindings(f, 2).cause?.primary, "confirmation");
+  assert.deepEqual(readRound(f, 2).interRound, {
+    diff: UNCHANGED_TARGET,
+    accepted: [{ id: "R1-F002", locus: "§ Notes" }],
+  });
+
+  for (const prompt of promptsOf(f).slice(before)) {
+    assert.ok(
+      prompt.includes(
+        `\n${since(UNCHANGED_TARGET, ["R1-F002 § Notes"])}\n\nRequest ID: `
+      ),
+      prompt
+    );
+  }
+
+  // Round 3: the confirmation-only round did not move the window.
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  before = f.launches.length;
+  const callResult24 = await f.call();
+
+  assert.equal(callResult24.exit, 0);
+  assert.deepEqual(readRound(f, 3).interRound?.accepted, [
+    { id: "R1-F002", locus: "§ Notes" },
+  ]);
+  assert.ok(
+    promptsOf(f)
+      .slice(before)
+      .every((prompt) =>
+        /^- R1-F002 § Notes: [^\n]+ — accepted \(new\): [^\n]+$/mu.test(prompt)
+      )
+  );
+  // Round 4: round 3 reviewed the target; only a findings-section refresh changed the plan.
+  before = f.launches.length;
+  const callResult25 = await f.call();
+
+  assert.equal(callResult25.exit, 0, JSON.stringify(callResult25.output));
+  assert.doesNotMatch(readRound(f, 4).scope, /confirmation-only/u);
+  assert.deepEqual(readRound(f, 4).interRound, {
+    diff: UNCHANGED_TEXT,
+    accepted: [],
+  });
+  assert.ok(
+    promptsOf(f)
+      .slice(before)
+      .every((prompt) => prompt.includes(sinceStandard(UNCHANGED_TEXT)))
+  );
+});
+
+test("a rerun round keeps its label and receives the inter-round block", async () => {
+  const f = await fixture();
+
+  script(f, () => CLEAN);
+  const callResult26 = await f.call();
+
+  assert.equal(callResult26.exit, 0);
+  fs.mkdirSync(path.join(f.directory, "round-1/gen-1"), {
+    recursive: true,
+  });
+  fs.writeFileSync(
+    path.join(f.directory, "round-1/gen-1/checkout-report.json"),
+    JSON.stringify({
+      repositoryCheck: { state: "unavailable", reason: "test" },
+      asOfSeq: 0,
+    })
+  );
+  await appendRecords(
+    f.session,
+    {
+      kind: "note",
+      by: "user",
+      quote: "Rerun after inspection",
+      key: "repository-rerun:plan-work.plan:1:0",
+      data: { text: "rerun" },
+    },
+    f.deps
+  );
+  const before = f.launches.length;
+  const callResult27 = await f.call();
+
+  assert.equal(callResult27.exit, 0, JSON.stringify(callResult27.output));
+  const round = readRound(f, 2);
+  assert.match(round.scope, /^Full review/u);
+  assert.deepEqual(round.interRound, {
+    diff: UNCHANGED_TEXT,
+    accepted: [],
+  });
+
+  for (const prompt of promptsOf(f).slice(before)) {
+    assert.ok(
+      prompt.includes(round.scope) &&
+        prompt.includes(sinceStandard(UNCHANGED_TEXT)),
+      prompt
+    );
+  }
+});
+
+test("a rerun after an all-failed round diffs against that round", async () => {
+  const f = await fixture();
+
+  diffGit(f, { exit: 1, stdout: DIFF });
+  f.deps.delegate = () =>
+    Promise.resolve({
+      outcome: {
+        status: "ok",
+        text: JSON.stringify({
+          status: "BLOCKED",
+          reason: "cannot read the artifact",
+        }),
+        sessionId: null,
+      },
+      invocations: [],
+    });
+  const callResult28 = await f.call();
+
+  assert.equal(callResult28.output.reason, "review-failed");
+  assert.equal(
+    fs.existsSync(path.join(f.directory, "round-1", "findings.json")),
+    false
+  );
+  fs.mkdirSync(path.join(f.directory, "round-1/gen-1"), {
+    recursive: true,
+  });
+  fs.writeFileSync(
+    path.join(f.directory, "round-1/gen-1/checkout-report.json"),
+    JSON.stringify({
+      repositoryCheck: { state: "unavailable", reason: "test" },
+      asOfSeq: 0,
+    })
+  );
+  await appendRecords(
+    f.session,
+    {
+      kind: "note",
+      by: "user",
+      quote: "Rerun after inspection",
+      key: "repository-rerun:plan-work.plan:1:0",
+      data: { text: "rerun" },
+    },
+    f.deps
+  );
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  script(f, () => CLEAN);
+  const callResult29 = await f.call();
+
+  assert.equal(callResult29.exit, 0, JSON.stringify(callResult29.output));
+  const file = path.join(f.directory, "round-2", "inter-round.diff");
+  assert.deepEqual(readRound(f, 2).interRound, {
+    diff: `\`${file}\` (unified diff of the governed text)`,
+    accepted: [],
+  });
+  assert.equal(fs.readFileSync(file, "utf-8"), DIFF);
+});
+
+test("a failed diff or a missing input leaves the inter-round diff unavailable", async () => {
+  const cases: [string, (f: RoundFixture) => void][] = [
+    ["spawn failure", () => {}],
+    [
+      "git error",
+      (f) => {
+        diffGit(f, { exit: 128, stdout: "" });
+      },
+    ],
+    [
+      "exit 1 with no output",
+      (f) => {
+        diffGit(f, { exit: 1, stdout: "" });
+      },
+    ],
+    [
+      "missing governed input",
+      (f) => {
+        diffGit(f, { exit: 1, stdout: DIFF });
+        fs.rmSync(path.join(f.directory, "round-1.input.md"));
+      },
+    ],
+  ];
+
+  for (const [name, arrange] of cases) {
     const f = await fixture();
 
     script(f, () => CLEAN);
-    const callResult26 = await f.call();
+    const callResult30 = await f.call();
 
-    assert.equal(callResult26.exit, 0);
-    fs.mkdirSync(path.join(f.directory, "round-1/gen-1"), {
-      recursive: true,
-    });
-    fs.writeFileSync(
-      path.join(f.directory, "round-1/gen-1/checkout-report.json"),
-      JSON.stringify({
-        repositoryCheck: { state: "unavailable", reason: "test" },
-        asOfSeq: 0,
-      })
-    );
-    await appendRecords(
-      f.session,
-      {
-        kind: "note",
-        by: "user",
-        quote: "Rerun after inspection",
-        key: "repository-rerun:plan-work.plan:1:0",
-        data: { text: "rerun" },
-      },
-      f.deps
-    );
+    assert.equal(callResult30.exit, 0);
+    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+    arrange(f);
     const before = f.launches.length;
-    const callResult27 = await f.call();
+    const callResult31 = await f.call();
 
-    assert.equal(callResult27.exit, 0, JSON.stringify(callResult27.output));
-    const round = readRound(f, 2);
-    assert.match(round.scope, /^Full review/u);
-    assert.deepEqual(round.interRound, {
-      diff: UNCHANGED_TEXT,
-      accepted: [],
-    });
+    assert.equal(callResult31.exit, 0, name);
+    assert.equal(readRound(f, 2).interRound?.diff, "unavailable.", name);
+    assert.equal(
+      fs.existsSync(path.join(f.directory, "round-2", "inter-round.diff")),
+      false,
+      name
+    );
 
     for (const prompt of promptsOf(f).slice(before)) {
-      assert.ok(
-        prompt.includes(round.scope) &&
-          prompt.includes(sinceStandard(UNCHANGED_TEXT)),
-        prompt
-      );
-    }
-  }
-
-  // a rerun after an all-failed round diffs against that round
-  {
-    const f = await fixture();
-
-    diffGit(f, { exit: 1, stdout: DIFF });
-    f.deps.delegate = () =>
-      Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: JSON.stringify({
-            status: "BLOCKED",
-            reason: "cannot read the artifact",
-          }),
-          sessionId: null,
-        },
-        invocations: [],
-      });
-    const callResult28 = await f.call();
-
-    assert.equal(callResult28.output.reason, "review-failed");
-    assert.equal(
-      fs.existsSync(path.join(f.directory, "round-1", "findings.json")),
-      false
-    );
-    fs.mkdirSync(path.join(f.directory, "round-1/gen-1"), {
-      recursive: true,
-    });
-    fs.writeFileSync(
-      path.join(f.directory, "round-1/gen-1/checkout-report.json"),
-      JSON.stringify({
-        repositoryCheck: { state: "unavailable", reason: "test" },
-        asOfSeq: 0,
-      })
-    );
-    await appendRecords(
-      f.session,
-      {
-        kind: "note",
-        by: "user",
-        quote: "Rerun after inspection",
-        key: "repository-rerun:plan-work.plan:1:0",
-        data: { text: "rerun" },
-      },
-      f.deps
-    );
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    script(f, () => CLEAN);
-    const callResult29 = await f.call();
-
-    assert.equal(callResult29.exit, 0, JSON.stringify(callResult29.output));
-    const file = path.join(f.directory, "round-2", "inter-round.diff");
-    assert.deepEqual(readRound(f, 2).interRound, {
-      diff: `\`${file}\` (unified diff of the governed text)`,
-      accepted: [],
-    });
-    assert.equal(fs.readFileSync(file, "utf-8"), DIFF);
-  }
-
-  // a failed diff or missing input leaves the round unavailable
-  {
-    const cases: [string, (f: RoundFixture) => void][] = [
-      ["spawn failure", () => {}],
-      [
-        "git error",
-        (f) => {
-          diffGit(f, { exit: 128, stdout: "" });
-        },
-      ],
-      [
-        "exit 1 with no output",
-        (f) => {
-          diffGit(f, { exit: 1, stdout: "" });
-        },
-      ],
-      [
-        "missing governed input",
-        (f) => {
-          diffGit(f, { exit: 1, stdout: DIFF });
-          fs.rmSync(path.join(f.directory, "round-1.input.md"));
-        },
-      ],
-    ];
-
-    for (const [name, arrange] of cases) {
-      const f = await fixture();
-
-      script(f, () => CLEAN);
-      const callResult30 = await f.call();
-
-      assert.equal(callResult30.exit, 0);
-      fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-      arrange(f);
-      const before = f.launches.length;
-      const callResult31 = await f.call();
-
-      assert.equal(callResult31.exit, 0, name);
-      assert.equal(readRound(f, 2).interRound?.diff, "unavailable.", name);
-      assert.equal(
-        fs.existsSync(path.join(f.directory, "round-2", "inter-round.diff")),
-        false,
-        name
-      );
-
-      for (const prompt of promptsOf(f).slice(before)) {
-        assert.ok(prompt.includes("Inter-round diff: unavailable."), name);
-      }
+      assert.ok(prompt.includes("Inter-round diff: unavailable."), name);
     }
   }
 });
@@ -660,57 +672,6 @@ test("packet: a plan round 2 neither lists nor counts a cited path the plan decl
   }
 });
 
-test("packet: a code round 2 lists no files and no entry for a proposed fix choice", async () => {
-  const f = await fixture();
-
-  roomy(f);
-  const state = { feature: "feature-1" };
-
-  rangeGit(f, state, {
-    "main-id..feature-1": ["src/a.ts"],
-    "main-id..feature-2": ["src/b.ts"],
-    "feature-1..feature-2": ["src/b.ts"],
-  });
-
-  const { run } = f.deps;
-  const calls: string[][] = [];
-
-  f.deps.run = (argv, options) => {
-    calls.push(argv);
-
-    return run(argv, options);
-  };
-
-  script(f, () => report("src/a.ts:L3", "Retries never stop", "SHOULD"));
-  const first = await f.call("code", "main..feature", "low");
-  assert.equal(first.exit, 0, JSON.stringify(first.output));
-  await f.add("ruling", {
-    subject: `review:${narrow(first.value, withFields({ review: text })).review}:R1-F001`,
-    ruling: "accepted",
-    fix: "proposed",
-    rationale: "Fixed",
-  });
-  state.feature = "feature-2";
-  const before = f.launches.length;
-  const second = await f.call("code", "main..feature", "low");
-  assert.equal(second.exit, 0, JSON.stringify(second.output));
-
-  const range = "`git diff feature-1 feature-2`";
-  const delivered = promptsOf(f).slice(before);
-  assert.ok(delivered.length > 0);
-
-  for (const prompt of delivered) {
-    assert.ok(prompt.includes(`${sinceStandard(range)}\n`), prompt);
-    assert.doesNotMatch(prompt, /Changed citations|Citation check/u);
-    assert.doesNotMatch(prompt, /Fixes that differ|Fix choice:/u);
-  }
-
-  assert.equal(
-    calls.some((argv) => argv.includes("ls-files")),
-    false
-  );
-});
-
 // Git folds a rename into its new path unless the call turns renames off.
 const renamed = (argv: string[], old: string, now: string) =>
   argv.includes("--no-renames") ? `${old}\0${now}\0` : `${now}\0`;
@@ -752,65 +713,6 @@ test("a code round lists both paths of a rename in its range and since the previ
 
   state.feature = "feature-2";
   assert.match(await scopeOf(), /src\/new\.ts, src\/newer\.ts/u);
-});
-
-test("packet: round 1 and a confirmation-only round store and render none", async () => {
-  const f = await fixture();
-
-  roomy(f);
-  packetGit(f, DIFF, []);
-  let phase = "finding";
-
-  script(f, (platform, prompt) => {
-    if (phase === "finding" && platform === "agy") {
-      return replyOf(
-        ["§ Work", "Concurrent writes overwrite captured results", "MUST"],
-        ["§ Notes", "Naming could be clearer today", "CONSIDER"]
-      );
-    }
-
-    const ids = [...prompt.matchAll(/Request ID: `(?<g3>[^`]+)`/gu)].map(
-      (match) => defined(match[1])
-    );
-
-    return JSON.stringify({
-      status: "CLEAN",
-      findings: [],
-      confirmations: ids.map((requestId) => ({
-        requestId,
-        decision: "agree",
-        rationale: "Checked the captured isolation",
-      })),
-    });
-  });
-  const firstRun = await f.call();
-  assert.equal(firstRun.exit, 0);
-  assert.equal(readRound(f, 1).interRound, undefined);
-  assert.ok(promptsOf(f).every((prompt) => !prompt.includes(SINCE)));
-  await f.add("ruling", {
-    subject: "review:plan-work.plan:R1-F001",
-    ruling: "rejected",
-    rationale: "The captured implementation prevents this",
-  });
-  await acceptWith(f, "R1-F002", "proposed");
-  phase = "later";
-  const before = f.launches.length;
-  const second = await f.call();
-  assert.equal(second.exit, 0);
-  assert.match(readRound(f, 2).scope, /\(confirmation-only\)/u);
-  assert.equal(readRound(f, 2).mode, "confirmation");
-  assert.deepEqual(Object.keys(readRound(f, 2).interRound ?? {}), [
-    "diff",
-    "accepted",
-  ]);
-
-  const delivered = promptsOf(f).slice(before);
-  assert.ok(delivered.length > 0);
-
-  for (const prompt of delivered) {
-    assert.ok(prompt.includes(SINCE), prompt);
-    assert.doesNotMatch(prompt, /Fixes that differ|Fix choice:/u);
-  }
 });
 
 test("packet: a file listing failure omits the packet while the round completes", async () => {
@@ -1106,129 +1008,127 @@ test("accepted findings and user decisions persist across rounds", async () => {
   for (const prompt of prompts) {
     assert.deepEqual(decisionLines(prompt), expected);
   }
+});
 
-  // a confirmation-only round lists the decisions with the closed sentence
-  {
-    const f = await fixture();
+test("a confirmation-only round lists the decisions with the closed sentence", async () => {
+  const f = await fixture();
 
-    let phase = "finding";
-    script(f, (platform, prompt) => {
-      const ids = [...prompt.matchAll(/Request ID: `(?<g4>[^`]+)`/gu)].map(
-        (match) => defined(match[1])
+  let phase = "finding";
+  script(f, (platform, prompt) => {
+    const ids = [...prompt.matchAll(/Request ID: `(?<g4>[^`]+)`/gu)].map(
+      (match) => defined(match[1])
+    );
+
+    if (phase === "finding" && platform === "agy") {
+      return report(
+        "§ Work",
+        "Concurrent writes overwrite captured results",
+        "MUST"
       );
-
-      if (phase === "finding" && platform === "agy") {
-        return report(
-          "§ Work",
-          "Concurrent writes overwrite captured results",
-          "MUST"
-        );
-      }
-
-      return JSON.stringify({
-        status: "CLEAN",
-        findings: [],
-        confirmations: ids.map((requestId) => ({
-          requestId,
-          decision: "agree",
-          rationale: "Checked the captured isolation",
-        })),
-      });
-    });
-    const callResult34 = await f.call();
-
-    assert.equal(callResult34.exit, 0);
-    await f.add("ruling", {
-      subject: "review:plan-work.plan:R1-F001",
-      ruling: "rejected",
-      rationale: "The captured implementation prevents this",
-    });
-    await escalate(
-      f,
-      "recurrence:plan-work.plan:R1-F002:g1",
-      "resolved",
-      "Keep the recurrence closed",
-      "user",
-      "keep"
-    );
-    phase = "confirmation";
-    const before = f.launches.length;
-    const callResult35 = await f.call();
-
-    assert.equal(callResult35.exit, 0);
-    assert.match(readRound(f, 2).scope, /\(confirmation-only\)/u);
-    const prompts = promptsOf(f).slice(before);
-    assert.ok(prompts.length > 0);
-
-    for (const prompt of prompts) {
-      assert.deepEqual(decisionLines(prompt), [
-        decisionLine(
-          "recurrence:plan-work.plan:R1-F002:g1",
-          "Keep the recurrence closed",
-          "keep"
-        ),
-      ]);
     }
+
+    return JSON.stringify({
+      status: "CLEAN",
+      findings: [],
+      confirmations: ids.map((requestId) => ({
+        requestId,
+        decision: "agree",
+        rationale: "Checked the captured isolation",
+      })),
+    });
+  });
+  const callResult34 = await f.call();
+
+  assert.equal(callResult34.exit, 0);
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "rejected",
+    rationale: "The captured implementation prevents this",
+  });
+  await escalate(
+    f,
+    "recurrence:plan-work.plan:R1-F002:g1",
+    "resolved",
+    "Keep the recurrence closed",
+    "user",
+    "keep"
+  );
+  phase = "confirmation";
+  const before = f.launches.length;
+  const callResult35 = await f.call();
+
+  assert.equal(callResult35.exit, 0);
+  assert.match(readRound(f, 2).scope, /\(confirmation-only\)/u);
+  const prompts = promptsOf(f).slice(before);
+  assert.ok(prompts.length > 0);
+
+  for (const prompt of prompts) {
+    assert.deepEqual(decisionLines(prompt), [
+      decisionLine(
+        "recurrence:plan-work.plan:R1-F002:g1",
+        "Keep the recurrence closed",
+        "keep"
+      ),
+    ]);
   }
+});
 
-  // a re-entered round keeps the decisions recorded before its start
-  {
-    const f = await fixture();
+test("a re-entered round keeps the decisions recorded before its start", async () => {
+  const f = await fixture();
 
-    script(f, () => report());
-    const callResult36 = await f.call();
+  script(f, () => report());
+  const callResult36 = await f.call();
 
-    assert.equal(callResult36.exit, 0);
-    await f.add("ruling", {
-      subject: "review:plan-work.plan:R1-F001",
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Fixed",
-    });
-    await escalate(
-      f,
-      "recurrence:plan-work.plan:R1-F002:g1",
-      "resolved",
-      "Keep the recurrence closed",
-      "user",
-      "keep"
-    );
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    script(f, () =>
-      JSON.stringify({
-        status: "BLOCKED",
-        reason: "cannot read the artifact",
-      })
-    );
-    const callResult37 = await f.call();
+  assert.equal(callResult36.exit, 0);
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Fixed",
+  });
+  await escalate(
+    f,
+    "recurrence:plan-work.plan:R1-F002:g1",
+    "resolved",
+    "Keep the recurrence closed",
+    "user",
+    "keep"
+  );
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  script(f, () =>
+    JSON.stringify({
+      status: "BLOCKED",
+      reason: "cannot read the artifact",
+    })
+  );
+  const callResult37 = await f.call();
 
-    assert.equal(callResult37.output.reason, "review-failed");
-    const { startSeq } = readRound(f, 2);
-    await escalate(
-      f,
-      "recurrence:plan-work.plan:R1-F003:g1",
-      "resolved",
-      "Recorded after the round started",
-      "user",
-      "late"
-    );
-    script(f, () => report());
-    const before = f.launches.length;
-    const callResult38 = await f.call();
+  assert.equal(callResult37.output.reason, "review-failed");
+  const { startSeq } = readRound(f, 2);
+  await escalate(
+    f,
+    "recurrence:plan-work.plan:R1-F003:g1",
+    "resolved",
+    "Recorded after the round started",
+    "user",
+    "late"
+  );
+  script(f, () => report());
+  const before = f.launches.length;
+  const callResult38 = await f.call();
 
-    assert.equal(callResult38.exit, 0);
-    assert.equal(readRound(f, 2).startSeq, startSeq);
-    const prompts = promptsOf(f).slice(before);
-    assert.ok(prompts.length > 0);
+  assert.equal(callResult38.exit, 0);
+  assert.equal(readRound(f, 2).startSeq, startSeq);
+  const prompts = promptsOf(f).slice(before);
+  assert.ok(prompts.length > 0);
 
-    for (const prompt of prompts) {
-      assert.deepEqual(decisionLines(prompt), [
-        decisionLine(
-          "recurrence:plan-work.plan:R1-F002:g1",
-          "Keep the recurrence closed",
-          "keep"
-        ),
-      ]);
-    }
+  for (const prompt of prompts) {
+    assert.deepEqual(decisionLines(prompt), [
+      decisionLine(
+        "recurrence:plan-work.plan:R1-F002:g1",
+        "Keep the recurrence closed",
+        "keep"
+      ),
+    ]);
   }
 });
