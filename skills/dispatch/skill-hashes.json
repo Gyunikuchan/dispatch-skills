@@ -278,7 +278,7 @@
   "scripts/toolkit/session-checkout.ts": "bf17e33d648f5cf097488b70a026da1520b7dc8ed788cba08499e21328404a14",
   "scripts/toolkit/session-commands.ts": "5085842ab68e53ac6a57d02059934181377814c7aee8689decca234c4ae56734",
   "scripts/toolkit/session-scope.ts": "7bd431887431959a7e0889c1fc6dad2c1317bc867cb0b3bf4102f007d337e6b4",
-  "scripts/toolkit/status.ts": "e8708d49345214c9c4940d0b0088ed2a0fc36af7cd7fd5241d12ac32ddf669c1",
+  "scripts/toolkit/status.ts": "af1b2d5bb4417ddfd8dc692ece6cbb0f6a5e57e331a3fd5f4952f9634f51cc94",
   "scripts/toolkit/stored-file.ts": "61dcaaef0aa1f14e57dd39c5f7e18936bc8a6f4551e651807619cb9cb2f0b032",
   "scripts/toolkit/template-blocks.ts": "b948a27720f70d0f1a4484430ec014d949a76668ebb51ab8bb1fb0dbda04f1e7",
   "scripts/toolkit/verification-layout.ts": "aaa1c44dbe5a9c6d4b41a7fa7b9d284257406376315a3a9b6ce8983caeee485e",

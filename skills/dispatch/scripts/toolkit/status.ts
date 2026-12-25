@@ -85,7 +85,6 @@ interface Unavailable {
 
 interface IntegrationView {
   source: string | null;
-  to: null;
   path: string;
   branch: string;
   head: string | null;
@@ -189,7 +188,6 @@ const integrationSection = async (
 
   return {
     source,
-    to: null,
     path: opened.data.path,
     branch: opened.data.branch,
     head,
@@ -383,60 +381,6 @@ const statusReport = async (
   };
 };
 
-export const RESUME_ROUTES = {
-  // pre-integration
-  "plan-pending": { next: "continue", action: "plan" },
-  "fix-review-lite-pending": {
-    next: "continue",
-    action: "brief fix-review-lite",
-  },
-  "approval-pending": { next: "inspect", action: "approval" },
-  "baseline-pending": { next: "continue", action: "check run" },
-  // open integration, no review round (task reasons append " <task>")
-  "integration-conflict": { next: "inspect", action: "worktree continue" },
-  "integration-abandoned": { next: "inspect", action: "worktree create" },
-  "candidate-ready": { next: "continue", action: "worktree land" },
-  "worktree-missing": { next: "continue", action: "worktree create" },
-  "writer-open": { next: "inspect", action: "writer" },
-  "task-ready": { next: "continue", action: "worktree create" },
-  "checks-pending": { next: "continue", action: "check run" },
-  "inspection-pending": { next: "continue", action: "ledger append" },
-  "manual-complete-pending": {
-    next: "inspect",
-    action: "user manual-complete",
-  },
-  "focus-required": { next: "continue", action: "ledger append" },
-  "verification-pending": { next: "continue", action: "brief verifier" },
-  "review-pending": { next: "review", action: "review run" },
-  // integration ended
-  "sync-conflict": { next: "inspect", action: "worktree deliver" },
-  "sync-review-pending": { next: "continue", action: "brief fix-review-lite" },
-  "delivery-pending": { next: "continue", action: "worktree deliver" },
-  delivered: { next: "continue", action: "report complete" },
-  complete: { next: "done" },
-  closed: { next: "inspect", action: "worktree cleanup" },
-  // design session
-  "spec-confirm-pending": { next: "inspect", action: "confirm" },
-  "design-approval-pending": { next: "inspect", action: "approval" },
-  "increment-missing": { next: "continue", action: "session seed-increment" },
-  "increment-ready": { next: "continue", action: "session seed-increment" },
-  "increment-active": { next: "inspect", action: "session seed-increment" },
-  "increment-blocked": { next: "inspect", action: "increment" },
-  "final-integration-pending": { next: "continue", action: "ledger append" },
-  "design-complete": { next: "done" },
-  "state-unreadable": { next: "inspect", action: "status show" },
-  "gate-blocked": { next: "inspect", action: "status show" },
-  "delivery-blocked": { next: "inspect", action: "status show" },
-  "native-pending": { next: "inspect", action: "review run" },
-  "findings-pending": { next: "adjudicate", action: "adjudicate" },
-  "review-settled": { next: "continue", action: "re-check" },
-  "round-pending": { next: "review", action: "review run" },
-  "target-moved": { next: "review", action: "review run" },
-  "review-required": { next: "review", action: "review run" },
-} as const;
-
-type ResumeReason = keyof typeof RESUME_ROUTES;
-
 // SECTION: resume guide
 export const RESUME_GUIDES = {
   design: "references/verbs/design.md",
@@ -444,26 +388,141 @@ export const RESUME_GUIDES = {
   finish: "references/verbs/implement-finish.md",
 } as const;
 
-/** A blocker's `evidence` or `action` comes first, so no guide is named. */
-const BLOCKERS: ReadonlySet<ResumeReason> = new Set([
-  "state-unreadable",
-  "gate-blocked",
-  "delivery-blocked",
-]);
+/** A review reason names the finish guide, because its caller states a plan review; a blocker's `evidence` or `action` comes first, so it names no guide. */
+export const RESUME_ROUTES = {
+  // pre-integration
+  "plan-pending": { next: "continue", action: "plan", guide: "build" },
+  "fix-review-lite-pending": {
+    next: "continue",
+    action: "brief fix-review-lite",
+    guide: "finish",
+  },
+  "approval-pending": { next: "inspect", action: "approval", guide: "build" },
+  "baseline-pending": { next: "continue", action: "check run", guide: "build" },
+  // open integration, no review round (task reasons append " <task>")
+  "integration-conflict": {
+    next: "inspect",
+    action: "worktree continue",
+    guide: "build",
+  },
+  "integration-abandoned": {
+    next: "inspect",
+    action: "worktree create",
+    guide: "build",
+  },
+  "candidate-ready": {
+    next: "continue",
+    action: "worktree land",
+    guide: "build",
+  },
+  "worktree-missing": {
+    next: "continue",
+    action: "worktree create",
+    guide: "build",
+  },
+  "writer-open": { next: "inspect", action: "writer", guide: "build" },
+  "task-ready": { next: "continue", action: "worktree create", guide: "build" },
+  "checks-pending": { next: "continue", action: "check run", guide: "finish" },
+  "inspection-pending": {
+    next: "continue",
+    action: "ledger append",
+    guide: "finish",
+  },
+  "manual-complete-pending": {
+    next: "inspect",
+    action: "user manual-complete",
+    guide: "finish",
+  },
+  "focus-required": {
+    next: "continue",
+    action: "ledger append",
+    guide: "finish",
+  },
+  "verification-pending": {
+    next: "continue",
+    action: "brief verifier",
+    guide: "finish",
+  },
+  "review-pending": { next: "review", action: "review run", guide: "finish" },
+  // integration ended
+  "sync-conflict": {
+    next: "inspect",
+    action: "worktree deliver",
+    guide: "finish",
+  },
+  "sync-review-pending": {
+    next: "continue",
+    action: "brief fix-review-lite",
+    guide: "finish",
+  },
+  "delivery-pending": {
+    next: "continue",
+    action: "worktree deliver",
+    guide: "finish",
+  },
+  delivered: { next: "continue", action: "report complete", guide: "finish" },
+  complete: { next: "done", guide: "finish" },
+  closed: { next: "inspect", action: "worktree cleanup", guide: "finish" },
+  // design session
+  "spec-confirm-pending": {
+    next: "inspect",
+    action: "confirm",
+    guide: "build",
+  },
+  "design-approval-pending": {
+    next: "inspect",
+    action: "approval",
+    guide: "design",
+  },
+  "increment-missing": {
+    next: "continue",
+    action: "session seed-increment",
+    guide: "design",
+  },
+  "increment-ready": {
+    next: "continue",
+    action: "session seed-increment",
+    guide: "design",
+  },
+  "increment-active": {
+    next: "inspect",
+    action: "session seed-increment",
+    guide: "design",
+  },
+  "increment-blocked": {
+    next: "inspect",
+    action: "increment",
+    guide: "design",
+  },
+  "final-integration-pending": {
+    next: "continue",
+    action: "ledger append",
+    guide: "design",
+  },
+  "design-complete": { next: "done", guide: "design" },
+  "state-unreadable": { next: "inspect", action: "status show", guide: null },
+  "gate-blocked": { next: "inspect", action: "status show", guide: null },
+  "delivery-blocked": { next: "inspect", action: "status show", guide: null },
+  "native-pending": { next: "inspect", action: "review run", guide: "finish" },
+  "findings-pending": {
+    next: "adjudicate",
+    action: "adjudicate",
+    guide: "finish",
+  },
+  "review-settled": { next: "continue", action: "re-check", guide: "finish" },
+  "round-pending": { next: "review", action: "review run", guide: "finish" },
+  "target-moved": { next: "review", action: "review run", guide: "finish" },
+  "review-required": { next: "review", action: "review run", guide: "finish" },
+} as const satisfies Record<
+  string,
+  {
+    next: ResumeView["next"];
+    action?: string;
+    guide: keyof typeof RESUME_GUIDES | null;
+  }
+>;
 
-/** The reasons before the last task lands; a review reason belongs here only for the plan review, which its caller states. */
-const BUILD_REASONS: ReadonlySet<ResumeReason> = new Set([
-  "plan-pending",
-  "spec-confirm-pending",
-  "approval-pending",
-  "baseline-pending",
-  "integration-conflict",
-  "integration-abandoned",
-  "candidate-ready",
-  "worktree-missing",
-  "writer-open",
-  "task-ready",
-]);
+type ResumeReason = keyof typeof RESUME_ROUTES;
 
 export const resumeGuide = (
   reason: ResumeReason,
@@ -471,9 +530,10 @@ export const resumeGuide = (
   fold: Fold | undefined,
   planReview: boolean
 ) => {
+  const { guide: own } = RESUME_ROUTES[reason];
   let guide: string | undefined;
 
-  if (!BLOCKERS.has(reason)) {
+  if (own !== null) {
     const bound = fold && binding(fold);
 
     const designRun =
@@ -481,9 +541,8 @@ export const resumeGuide = (
       bound?.design !== undefined &&
       bound.plan === undefined;
 
-    const building = planReview || BUILD_REASONS.has(reason);
-    const own = building ? RESUME_GUIDES.build : RESUME_GUIDES.finish;
-    guide = designRun ? RESUME_GUIDES.design : own;
+    const phase = planReview ? "build" : own;
+    guide = RESUME_GUIDES[designRun ? "design" : phase];
   }
 
   return guide;
