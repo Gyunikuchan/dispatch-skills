@@ -17,7 +17,7 @@ import {
 } from "./brief-shared.ts";
 import { readBriefValues, TEXT } from "./brief-values.ts";
 import { assembleTable, storedTable } from "./claim-table.ts";
-import type { ClaimDocument, ClaimRow } from "./claim-table.ts";
+import type { ClaimDocument } from "./claim-table.ts";
 import { containedSessionPath } from "./contained-path.ts";
 import {
   currentTree,
@@ -367,23 +367,6 @@ const creditedChecks = async (
   }
 };
 
-/** A brief must not carry `](` as a relative link; the note lets the lead restore the stored text. */
-const carriedList = (rows: readonly ClaimRow[]) => {
-  const shown = rows.map(
-    ({ id, req, claim, grade }) =>
-      `- ${id} ${req} ${grade}: ${claim.replaceAll("](", "] (")}`
-  );
-
-  const changed = rows.some(({ claim }) => claim.includes("]("));
-
-  return [
-    ...shown,
-    ...(changed
-      ? ["A space in `] (` stands for link syntax; write the claim without it."]
-      : []),
-  ].join("\n");
-};
-
 export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const { constraints, ...given } = readBriefValues(
     ctx,
@@ -448,7 +431,9 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       revision: revision ?? "",
       scopeReqs: (scope.reqs ?? []).map((id) => `\`${id}\``).join(", "),
       credited: credit.credited.join("; "),
-      carried: carriedList(carried.rows),
+      carried: carried.rows
+        .map(({ id, req, claim, grade }) => `- ${id} ${req} ${grade}: ${claim}`)
+        .join("\n"),
       retired: carried.retired.map((id) => `\`${id}\``).join(", "),
       concurrency: String(writeConcurrency(ctx.config)),
       evidenceDir: toPosixPath(evidenceDir),

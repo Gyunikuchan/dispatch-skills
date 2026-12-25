@@ -29,7 +29,7 @@ export const line = (value: unknown) =>
       .trim()
   );
 
-// Reviewer and path text must not add placeholders or relative links, which renderTemplate refuses.
+// Reviewer and path text must not read as an open slot or a link in the brief that quotes it.
 export const safeText = (value: string) =>
   value.replaceAll("{{", "{ {").replaceAll("}}", "} }").replaceAll("](", "] (");
 

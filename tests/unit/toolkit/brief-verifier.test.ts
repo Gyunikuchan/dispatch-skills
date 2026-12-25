@@ -790,7 +790,7 @@ test("carried rows keep their IDs, claims and grades in the brief, and retired c
   }
 });
 
-test("a carried claim with link syntax renders with a space in the link and a note, never a refusal", async () => {
+test("a carried claim with link syntax renders as recorded, never a refusal", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -802,8 +802,7 @@ test("a carried claim with link syntax renders with a space in the link and a no
     );
 
     assert.equal(exit, 0, out.summary);
-    assert.ok(brief.includes("- A1.1 REQ-1 failed: see [plan] (docs/plan.md)"));
-    assert.match(brief, /A space in `\] \(` stands for link syntax/u);
+    assert.ok(brief.includes("- A1.1 REQ-1 failed: see [plan](docs/plan.md)"));
   } finally {
     f.cleanup();
   }
