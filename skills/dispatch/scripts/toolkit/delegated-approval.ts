@@ -70,7 +70,6 @@ const planReviewGap = (
       gatingSeverity(finding, history) === "MUST" &&
       !(
         ruling?.data.ruling === "rejected" &&
-        ruling.data.rationale.trim() !== "" &&
         rejectionSettles(finding, history, confirmed)
       )
     );

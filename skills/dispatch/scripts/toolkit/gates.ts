@@ -1,6 +1,7 @@
 import type { PhasePolicy } from "../lib/config-types.ts";
 import { DEFAULT_LEVEL, isLevel, isUserLevel } from "../lib/level.ts";
 import type { Level } from "../lib/level.ts";
+import type { RefusalReason } from "../lib/tool-error.ts";
 import { codeReviewRequired, planApprovalRequired } from "../policy/roster.ts";
 import { refuse } from "./output.ts";
 import { artifactKinds, binding, latest, rowsOf } from "./records.ts";
@@ -89,7 +90,7 @@ export const approvalChain = (
 
 type GateResult =
   | { allowed: true; reason?: never; artifact?: never }
-  | { allowed: false; reason: string; artifact?: string };
+  | { allowed: false; reason: RefusalReason; artifact?: string };
 
 export const recordedLevel = (fold: Fold): Level =>
   latest(fold, "level")?.data.level ?? DEFAULT_LEVEL;

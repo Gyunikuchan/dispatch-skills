@@ -51,10 +51,8 @@ const toolkitFlags: ParseArgsConfig["options"] = Object.fromEntries(
 );
 
 // SECTION: Combined actions
-const stepHelp = (step: string, reason = "") =>
-  TOOL_ACTIONS.find((action) =>
-    [step, `${step}:${reason}`].includes(actionContract(action)?.step ?? "")
-  );
+const stepHelp = (step: string) =>
+  TOOL_ACTIONS.find((action) => actionContract(action)?.step === step);
 
 // A negative `--since` reads as its own flag to parseArgs, so it joins its flag first.
 const joinNegativeSince = (argv: readonly string[]) =>
@@ -272,7 +270,7 @@ export const main = async (
     });
 
     const { step } = outcome;
-    const stepped = step === undefined ? undefined : stepHelp(step, reason);
+    const stepped = step === undefined ? undefined : stepHelp(step);
 
     const summary =
       step === undefined
