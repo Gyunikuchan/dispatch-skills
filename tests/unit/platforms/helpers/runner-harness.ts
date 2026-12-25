@@ -303,6 +303,47 @@ export const harness = (
   };
 };
 
+const noop = () => {
+  // These ports have no timer or signal to act on.
+};
+
+/** Ports whose launches end at once with `results` in order, then with an empty failure. */
+export const immediatePorts = (
+  osEnv: OsEnv,
+  ...results: ProcessResult[]
+): RunnerPorts & { launches: Launch[] } => {
+  const launches: Launch[] = [];
+  const pending = [...results];
+
+  return {
+    launches,
+    process: {
+      start: (launch) => {
+        launches.push(launch);
+
+        return {
+          pid: 7,
+          done: Promise.resolve(pending.shift() ?? ok({ exit: 1, stdout: "" })),
+        };
+      },
+      signal: noop,
+      settleGroup: async () => await Promise.resolve(true),
+    },
+    clock: {
+      now: () => 0,
+      elapsed: tickingElapsed(),
+      every: () => noop,
+      after: () => noop,
+    },
+    fs: memFs(defaultFiles()),
+    env: {},
+    osEnv,
+    binary: "bin",
+    nonce: () => "n",
+    readSession: () => ({ complete: false }),
+  };
+};
+
 export const flush = async () => {
   // eslint-disable-next-line typescript/avoid-new -- intentional test pattern.
   await new Promise<void>((resolve) => {
@@ -325,20 +366,22 @@ export const nudgeOutcome = (out: ProcessResult) =>
         detail: "empty",
       };
 
+/** `spec` with one argv shape for every platform, so a test reads the resumed session and the prompt by position. */
+export const withNudgeArgv = (spec: PlatformSpec): PlatformSpec => ({
+  ...spec,
+  argv: (r) => ({
+    argv: [
+      "bin",
+      r.resume !== null && r.resume !== "" ? `resume:${r.resume}` : "fresh",
+      r.prompt,
+    ],
+    env: {},
+    cwd: r.cwd,
+  }),
+});
+
 export const makeNudgeSpec = (sessionId: string | null) =>
-  withReport(
-    {
-      ...nudgeBase,
-      id: "codex" as const,
-      argv: (r) => ({
-        argv: [
-          "bin",
-          r.resume !== null && r.resume !== "" ? `resume:${r.resume}` : "fresh",
-          r.prompt,
-        ],
-        env: {},
-        cwd: r.cwd,
-      }),
-    },
-    { session: () => sessionId, outcome: nudgeOutcome }
-  );
+  withReport(withNudgeArgv({ ...nudgeBase, id: "codex" }), {
+    session: () => sessionId,
+    outcome: nudgeOutcome,
+  });

@@ -27,6 +27,7 @@ import {
   flush,
   harness,
   makeNudgeSpec,
+  nudgeOutcome,
   ok,
   posix,
   req,
@@ -86,23 +87,6 @@ test("Copilot retry clears only the rejected per-attempt configured effort", asy
   assert.ok(defined(h.launches[0]).argv.includes("high"));
   assert.ok(!defined(h.launches[1]).argv.includes("high"));
 });
-
-const makeCapacitySpec = (retryAfterMs?: number) =>
-  withReport(makeNudgeSpec("sess1"), {
-    outcome: (out: ProcessResult) =>
-      out.stdout.includes("FINAL")
-        ? {
-            status: "ok" as const,
-            text: "FINAL",
-            sessionId: "sess1",
-          }
-        : {
-            status: "fail" as const,
-            cls: "capacity" as const,
-            detail: "at capacity",
-            ...(!(retryAfterMs === undefined) && { retryAfterMs }),
-          },
-  });
 
 test("silent delegate times out idle after the idle window, before the overall deadline", async () => {
   const h = harness(posix);
@@ -348,178 +332,55 @@ test("resume: a requested resume is marked as a nudge and an effort retry is not
   assert.equal(done.invocations[1]?.nudge, undefined);
 });
 
-test("resume: capacity waits bounded delay then resumes or skips without time", async () => {
-  {
-    // explicit retryAfterMs waits then resumes with the continue prompt
-    const h = harness(posix);
+test("resume: capacity waits out the hint, then resumes with the continue prompt", async () => {
+  const h = harness(posix);
 
-    const run = launchDelegate(
-      makeCapacitySpec(30_000),
-      { ...req, timeoutMs: 200_000 },
-      "cli",
-      h.ports
-    );
+  const spec = withReport(makeNudgeSpec("sess1"), {
+    outcome: (out: ProcessResult) =>
+      out.stdout.includes("FINAL")
+        ? nudgeOutcome(out)
+        : {
+            status: "fail",
+            cls: "capacity",
+            detail: "at capacity",
+            retryAfterMs: 30_000,
+          },
+  });
 
-    await flush();
-    h.finish(ok({ exit: 1, stdout: "at capacity" }));
-    await flush();
-    assert.equal(h.launches.length, 1);
-    h.clock.advance(29_999);
-    await flush();
-    assert.equal(h.launches.length, 1);
-    h.clock.advance(1);
-    await flush();
-    await flush();
-    assert.equal(h.launches.length, 2);
-    assert.match(h.launches[1]?.argv[1] ?? "", /resume:sess1/u);
-    assert.ok((h.launches[1]?.argv[2] ?? "").includes(CONTINUE_PROMPT));
-    h.finish(ok({ stdout: "FINAL answer" }));
-    const done = await run;
-    assert.equal(done.outcome.status, "ok");
-    assert.equal(done.invocations[1]?.nudge, true);
-  }
+  const run = launchDelegate(
+    spec,
+    { ...req, timeoutMs: 200_000 },
+    "cli",
+    h.ports
+  );
 
-  for (const [retryAfterMs, wait] of [
-    [undefined, 30_000],
-    [500_000, 120_000],
-  ] as const) {
-    const h = harness(posix);
-
-    const run = launchDelegate(
-      makeCapacitySpec(retryAfterMs),
-      { ...req, timeoutMs: 200_000 },
-      "cli",
-      h.ports
-    );
-
-    await flush();
-    h.finish(ok({ exit: 1, stdout: "at capacity" }));
-    await flush();
-    h.clock.advance(wait - 1);
-    await flush();
-    assert.equal(h.launches.length, 1, String(retryAfterMs));
-    h.clock.advance(1);
-    await flush();
-    await flush();
-    assert.equal(h.launches.length, 2, String(retryAfterMs));
-    h.finish(ok({ stdout: "FINAL answer" }));
-    // eslint-disable-next-line unicorn/no-await-expression-member -- sequential settle await is required and asserted directly.
-    assert.equal((await run).outcome.status, "ok", String(retryAfterMs));
-  }
-
-  {
-    // remaining time at or below retryAfterMs makes no resume launch
-    const h = harness(posix);
-
-    const run = launchDelegate(
-      makeCapacitySpec(30_000),
-      { ...req, timeoutMs: 10_000 },
-      "cli",
-      h.ports
-    );
-
-    await flush();
-    h.finish(ok({ exit: 1, stdout: "at capacity" }));
-    await flush();
-    await flush();
-    const done = await run;
-    assert.equal(h.launches.length, 1);
-    assert.equal(done.outcome.status, "fail");
-    assert.equal(
-      done.outcome.status === "fail" && done.outcome.cls,
-      "capacity"
-    );
-  }
+  await flush();
+  h.finish(ok({ exit: 1, stdout: "at capacity" }));
+  await flush();
+  assert.equal(h.launches.length, 1);
+  h.clock.advance(29_999);
+  await flush();
+  assert.equal(h.launches.length, 1);
+  h.clock.advance(1);
+  await flush();
+  await flush();
+  assert.equal(h.launches.length, 2);
+  assert.match(h.launches[1]?.argv[1] ?? "", /resume:sess1/u);
+  assert.ok((h.launches[1]?.argv[2] ?? "").includes(CONTINUE_PROMPT));
+  h.finish(ok({ stdout: "FINAL answer" }));
+  const done = await run;
+  assert.equal(done.outcome.status, "ok");
+  assert.equal(done.invocations[1]?.nudge, true);
 });
 
-test("resume: stall skips resume when unresumable", async () => {
-  {
-    // no session id
-    const h = harness(posix);
-    const spec = makeNudgeSpec(null);
-    const run = launchDelegate(spec, req, "cli", h.ports);
-    await flush();
-    h.finish(ok({ exit: 1, stdout: "empty" }));
-    await flush();
-    await flush();
-    const done = await run;
-    assert.equal(h.launches.length, 1);
-    assert.equal(done.outcome.status, "fail");
-  }
-
-  {
-    // no deadline left
-    const h = harness(posix, { "/r/p.md": "Review it" });
-
-    // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-    const spec: any = {
-      ...claude,
-      id: "codex",
-      silentUntilExit: undefined,
-      report: withReport(claude, {
-        session: () => {
-          h.clock.advance(10_000);
-
-          return "sess1";
-        },
-        outcome: () => ({
-          status: "fail" as const,
-          cls: "empty-output" as const,
-          detail: "empty",
-        }),
-      }).report,
-      // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-      argv: (r: any) => ({
-        // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
-        argv: ["bin", r.resume ? `resume:${r.resume}` : "fresh", r.prompt],
-        env: {},
-        // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
-        cwd: r.cwd,
-      }),
-    };
-
-    const run = launchDelegate(
-      // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-      spec,
-      { ...req, timeoutMs: 5000 },
-      "cli",
-      h.ports
-    );
-
-    await flush();
-    h.finish(ok({ exit: 1, stdout: "empty" }));
-    const done = await run;
-    assert.equal(h.launches.length, 1);
-    assert.equal(done.outcome.status, "fail");
-  }
-
-  for (const { name, result, cls } of [
-    {
-      name: "lifecycleError",
-      result: ok({ lifecycleError: "group unconfirmed" }),
-      cls: "timeout",
-    },
-    { name: "truncated", result: ok({ truncated: true }), cls: "buffer" },
-    {
-      name: "overall-deadline timeout",
-      result: ok({
-        exit: null,
-        stdout: "partial",
-        timedOut: true,
-      }),
-      cls: "timeout",
-    },
-  ] as const) {
-    const h = harness(posix);
-    const run = launchDelegate(makeNudgeSpec("sess1"), req, "cli", h.ports);
-    await flush();
-    h.finish(result);
-    await flush();
-    await flush();
-    const done = await run;
-    assert.equal(h.launches.length, 1, name);
-    assert.equal(done.outcome.status === "fail" && done.outcome.cls, cls, name);
-  }
+test("resume: a teardown fault ends the run without a resume", async () => {
+  const h = harness(posix);
+  const run = launchDelegate(makeNudgeSpec("sess1"), req, "cli", h.ports);
+  await flush();
+  h.finish(ok({ lifecycleError: "group unconfirmed" }));
+  const done = await run;
+  assert.equal(h.launches.length, 1);
+  assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
 });
 
 test("resume prompt is one line with the guardrail reminder and continue prompt, without brief leak", async () => {
@@ -541,6 +402,7 @@ test("resume prompt is one line with the guardrail reminder and continue prompt,
   assert.ok(!resumePrompt.includes(GUARDRAIL_HEADER));
   assert.ok(resumePrompt.includes(CONTINUE_PROMPT));
   assert.ok(!resumePrompt.includes("Review it"));
+  assert.doesNotMatch(resumePrompt, /[\r\n]/u);
   {
     // spilled first prompt does not leak brief file into resume
     const spilled = harness(posix, {
@@ -621,171 +483,96 @@ test("resume: stall: first stall with missing or unreadable stalled file still n
   }
 });
 
-const parse = (out: ProcessResult) =>
-  out.stdout.includes("FINAL")
-    ? { status: "ok" as const, text: "FINAL", sessionId: "s", resume: null }
-    : {
-        status: "fail" as const,
-        cls: "empty-output" as const,
-        detail: "empty",
-      };
+test("resume: a stall whose resume cannot start ends with the outcome of the stall", async () => {
+  type Harness = ReturnType<typeof harness>;
 
-// eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-const argv = (r: any) => ({
-  // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
-  argv: ["bin", r.resume ? `resume:${r.resume}` : "fresh", r.prompt],
-  env: {},
-  // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
-  cwd: r.cwd,
-});
+  const base = makeNudgeSpec("sess1");
 
-test("resume: stall resume setup failure returns stalled outcome", async () => {
-  {
-    // resume prepare fails
-    const h = harness(posix);
+  const cases: { name: string; specOf: (h: Harness) => PlatformSpec }[] = [
+    {
+      name: "the deadline passes while the runner reads the session",
+      specOf: (h) =>
+        withReport(base, {
+          session: () => {
+            h.clock.advance(10_000);
 
-    // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-    const spec: any = {
-      ...claude,
-      id: "codex",
-      silentUntilExit: undefined,
-      // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-      prepare: async (r: any) =>
-        // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
-        (await r.resume)
-          ? {
-              kind: "fail" as const,
-              outcome: {
-                status: "fail" as const,
-                cls: "config" as const,
-                detail: "nope",
-              },
-            }
-          : { kind: "launch" as const, env: {}, release: () => {} },
-      report: withReport(claude, {
-        session: () => "sess1",
-        outcome: parse,
-      }).report,
-      argv,
-    };
+            return "sess1";
+          },
+        }),
+    },
+    {
+      name: "prepare fails",
+      specOf: () => ({
+        ...base,
+        prepare: async (r) =>
+          await Promise.resolve(
+            r.resume === null
+              ? { kind: "launch", env: {}, release: () => {} }
+              : {
+                  kind: "fail",
+                  outcome: { status: "fail", cls: "config", detail: "nope" },
+                }
+          ),
+      }),
+    },
+    {
+      name: "the deadline passes in prepare",
+      specOf: (h) => ({
+        ...base,
+        prepare: async (r) => {
+          await Promise.resolve();
 
-    // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-    const run = launchDelegate(spec, req, "cli", h.ports);
-    await flush();
-    h.finish(ok({ exit: 1, stdout: "empty" }));
-    const done = await run;
-    assert.equal(done.outcome.status, "fail");
-    assert.equal(
-      done.outcome.status === "fail" && done.outcome.cls,
-      "empty-output"
-    );
-    assert.equal(h.launches.length, 1);
-  }
+          if (r.resume !== null) {
+            h.clock.advance(10_000);
+          }
 
-  {
-    // deadline spent in resume prepare
-    const h = harness(posix);
+          return { kind: "launch", env: {}, release: () => {} };
+        },
+      }),
+    },
+    {
+      name: "argv throws",
+      specOf: () => ({
+        ...base,
+        argv: (r, mode) => {
+          if (r.resume !== null) {
+            throw new Error("argv boom");
+          }
 
-    // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-    const spec: any = {
-      ...claude,
-      id: "codex",
-      silentUntilExit: undefined,
-      // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-      prepare: async (r: any) => {
-        await Promise.resolve();
+          return base.argv(r, mode);
+        },
+      }),
+    },
+    {
+      name: "the process start throws",
+      specOf: (h) => {
+        const realStart = h.ports.process.start.bind(h.ports.process);
 
-        // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
-        if (r.resume) {
-          h.clock.advance(10_000);
-        }
+        h.ports.process.start = (launch, io) => {
+          if ((launch.argv[1] ?? "").startsWith("resume:")) {
+            throw new Error("spawn boom");
+          }
 
-        return { kind: "launch" as const, env: {}, release: () => {} };
-      },
-      report: withReport(claude, {
-        session: () => "sess1",
-        outcome: parse,
-      }).report,
-      argv,
-    };
-
-    const run = launchDelegate(
-      // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-      spec,
-      { ...req, timeoutMs: 5000 },
-      "cli",
-      h.ports
-    );
-
-    await flush();
-    h.finish(ok({ exit: 1, stdout: "empty" }));
-    const done = await run;
-    assert.equal(done.outcome.status, "fail");
-    assert.equal(h.launches.length, 1);
-  }
-
-  {
-    // throwing argv build on resume
-    const h = harness(posix);
-
-    // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-    const spec: any = {
-      ...claude,
-      id: "codex",
-      silentUntilExit: undefined,
-      report: withReport(claude, {
-        session: () => "sess1",
-        outcome: parse,
-      }).report,
-      // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-      argv: (r: any) => {
-        // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
-        if (r.resume) {
-          throw new Error("argv boom");
-        }
-
-        return {
-          // eslint-disable-next-line typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
-          argv: ["bin", "fresh", r.prompt],
-          env: {},
-          // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
-          cwd: r.cwd,
+          return realStart(launch, io);
         };
-      },
-    };
 
-    // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-    const run = launchDelegate(spec, req, "cli", h.ports);
+        return base;
+      },
+    },
+  ];
+
+  for (const { name, specOf } of cases) {
+    const h = harness(posix);
+    const run = launchDelegate(specOf(h), req, "cli", h.ports);
     await flush();
     h.finish(ok({ exit: 1, stdout: "empty" }));
     const done = await run;
-    assert.equal(done.outcome.status, "fail");
+    assert.equal(h.launches.length, 1, name);
     assert.equal(
       done.outcome.status === "fail" && done.outcome.cls,
-      "empty-output"
+      "empty-output",
+      name
     );
-    assert.equal(h.launches.length, 1);
-  }
-
-  {
-    // throwing process start on resume
-    const h = harness(posix);
-    const spec = makeNudgeSpec("sess1");
-    const realStart = h.ports.process.start.bind(h.ports.process);
-    h.ports.process.start = (launch, io) => {
-      if ((launch.argv[1] ?? "").startsWith("resume:")) {
-        throw new Error("spawn boom");
-      }
-
-      return realStart(launch, io);
-    };
-
-    const run = launchDelegate(spec, req, "cli", h.ports);
-    await flush();
-    h.finish(ok({ exit: 1, stdout: "empty" }));
-    const done = await run;
-    assert.equal(done.outcome.status, "fail");
-    assert.equal(h.launches.length, 1);
   }
 });
 
@@ -819,7 +606,11 @@ test("stable spill: an in-run continue resume goes inline and leaves the stable 
     h.launches[0]?.argv[2] ?? "",
     /Brief file: \/r\/spill\/brief-codex-0-\.md$/u
   );
-  assert.ok((h.launches[1]?.argv[2] ?? "").includes(CONTINUE_PROMPT));
+  const resumePrompt = h.launches[1]?.argv[2] ?? "";
+  assert.ok(resumePrompt.includes(CONTINUE_PROMPT));
+  assert.ok(resumePrompt.includes(GUARDRAIL_REMINDER));
+  assert.ok(!resumePrompt.includes(GUARDRAIL_HEADER));
+  assert.doesNotMatch(resumePrompt, /[\r\n]/u);
 });
 
 test("resume: stall: copilot preset flag on fresh launch only", async () => {

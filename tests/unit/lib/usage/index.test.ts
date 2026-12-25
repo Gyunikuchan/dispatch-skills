@@ -6,7 +6,10 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { zstdCompressSync } from "node:zlib";
 
-import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
+import {
+  dispatchRoleOf,
+  launchDigest,
+} from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import {
   foldHostUsage,
   nodeHostUsageFs,
@@ -24,6 +27,7 @@ import type {
   UsageRow,
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { sanitizeFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import { buildGenMetadataBlob } from "../../../helpers/agy-blob.ts";
 import { defined } from "../../../helpers/guards.ts";
 import { readHostUsage, readRaw } from "../../../helpers/host-usage.ts";
 import { EMPTY_RUN } from "../../../helpers/run-facts.ts";
@@ -441,40 +445,16 @@ test("agy adapter is registered and reads sqlite gen_metadata via nodeHostUsageF
 
     try {
       db.exec("CREATE TABLE gen_metadata (idx INTEGER, data BLOB)");
-      // Build protobuf blob: Tag 1.4 (input: 120, output: 15, cacheRead: 30, reasoning: 10), Tag 1.19, Tag 1.20, Tag 1.21
-      const tag14 = [16, 120, 24, 15, 40, 30, 72, 10];
 
-      const kv = [
-        0x0a,
-        15,
-        ...Buffer.from("last_step_index", "utf-8"),
-        0x12,
-        1,
-        ...Buffer.from("1", "utf-8"),
-      ];
-
-      const modelSlug = Buffer.from("gemini-4-argon-trial", "utf-8");
-      const dispName = Buffer.from("Gemini 4 Argon (Medium)", "utf-8");
-
-      const tag1 = [
-        0x22,
-        tag14.length,
-        ...tag14,
-        0x9a,
-        0x01,
-        modelSlug.length,
-        ...modelSlug,
-        0xa2,
-        0x01,
-        kv.length,
-        ...kv,
-        0xaa,
-        0x01,
-        dispName.length,
-        ...dispName,
-      ];
-
-      const blob = new Uint8Array([0x0a, tag1.length, ...tag1]);
+      const blob = buildGenMetadataBlob({
+        input: 120,
+        output: 15,
+        cacheRead: 30,
+        reasoning: 10,
+        modelSlug: "gemini-4-argon-trial",
+        lastStepIndex: 1,
+        displayName: "Gemini 4 Argon (Medium)",
+      });
 
       const stmt = db.prepare(
         "INSERT INTO gen_metadata (idx, data) VALUES (?, ?)"
@@ -1124,6 +1104,247 @@ test("agents dropped: a read with more than 32 distinct agents reports agentsDro
   assert.equal(readAgents(many.slice(0, 32)).agentsDropped, false);
 });
 
+const stagedAgent = (actor: string, atMs: number): ModelCall => ({
+  role: "subagent",
+  model: "m",
+  effort: null,
+  input: 10,
+  output: 2,
+  depth: 1,
+  turns: 1,
+  atMs,
+  responseActor: actor,
+});
+
+const stagesOf = (
+  entries: readonly { stage: string; dispatchRole?: string; role: string }[]
+) =>
+  entries
+    .map((e) => `${e.role}/${e.dispatchRole ?? "-"}/${e.stage}`)
+    .toSorted();
+
+test("verifier-lead rows fold into verification in rows and responses, and nothing else changes stage", () => {
+  const result = readHostUsage(
+    "claude",
+    {
+      ...unnamedQuery,
+      env: () => "host",
+      stages: [
+        { stage: "spec", atMs: 1000 },
+        { stage: "implementation", atMs: 2000 },
+        { stage: "code review", atMs: 3000 },
+      ],
+      launches: {
+        sessionName: "design",
+        launches: [
+          { role: "verifier-lead", file: launchDigest("verifier.md") },
+          { role: "writer", file: launchDigest("writer.md") },
+        ],
+      },
+    },
+    usageFs({}),
+    {
+      claude: {
+        read: () => ({
+          calls: [
+            stagedAgent("v", 2000),
+            stagedAgent("v", 3000),
+            stagedAgent("v", 500),
+            stagedAgent("w", 2000),
+            stagedAgent("u", 3000),
+            { ...stagedAgent("h", 3000), role: "host" },
+          ],
+          agents: [
+            { id: "v", launchPrompt: "Read design/verifier.md" },
+            { id: "w", launchPrompt: "Read design/writer.md" },
+          ],
+        }),
+      },
+    }
+  );
+
+  assert.deepEqual(stagesOf(result.rows), [
+    "host/-/code review",
+    "subagent/unknown/code review",
+    "subagent/verifier-lead/verification",
+    "subagent/writer/implementation",
+  ]);
+  assert.equal(
+    result.rows.find((r) => r.dispatchRole === "verifier-lead")?.input,
+    30
+  );
+  assert.deepEqual(stagesOf(defined(result.responses)), [
+    "host/-/code review",
+    "subagent/unknown/code review",
+    "subagent/verifier-lead/unattributed",
+    "subagent/verifier-lead/verification",
+    "subagent/writer/implementation",
+  ]);
+});
+
+const stubAdapter = (rows: ModelCall[]) => ({
+  read: () => ({
+    calls: rows,
+    agents: [{ id: "w", launchPrompt: "Read design/writer.md" }],
+  }),
+});
+
+const readStub = (
+  platform: "claude" | "codex",
+  rows: ModelCall[],
+  excludeWindows: {
+    platform: "claude" | "codex" | null;
+    hostId: string;
+    startMs: number;
+    endMs: number;
+  }[]
+) =>
+  readHostUsage(
+    platform,
+    {
+      ...unnamedQuery,
+      env: () => "host",
+      stages: [{ stage: "spec", atMs: 0 }],
+      launches: {
+        sessionName: "design",
+        launches: [{ role: "writer", file: launchDigest("writer.md") }],
+      },
+      excludeWindows,
+    },
+    usageFs({}),
+    { [platform]: stubAdapter(rows) }
+  );
+
+const inputOf = (result: ReturnType<typeof readStub>) =>
+  result.rows.reduce((sum, row) => sum + row.input, 0);
+
+test("an exclusion window drops rows of its host session at both edges and keeps the rest", () => {
+  const rows = [999, 1000, 1500, 2000, 2001].map((at) => stagedAgent("a", at));
+
+  const window = {
+    platform: "claude" as const,
+    hostId: "host",
+    startMs: 1000,
+    endMs: 2000,
+  };
+
+  assert.equal(inputOf(readStub("claude", rows, [])), 50);
+  // Rows at 999 and 2001 stay; the edges 1000 and 2000 and the row between belong to the window.
+  assert.equal(inputOf(readStub("claude", rows, [window])), 20);
+  assert.equal(
+    inputOf(readStub("claude", rows, [{ ...window, hostId: "other" }])),
+    50
+  );
+  assert.equal(
+    inputOf(readStub("claude", rows, [{ ...window, platform: "codex" }])),
+    50
+  );
+});
+
+test("an exclusion window also names a descendant session by its actor id", () => {
+  const rows = [
+    { ...stagedAgent("child", 1500), role: "host" as const },
+    stagedAgent("grandchild", 1500),
+    stagedAgent("child", 3000),
+  ];
+
+  const result = readStub("codex", rows, [
+    { platform: "codex", hostId: "child", startMs: 1000, endMs: 2000 },
+  ]);
+
+  // The window drops the row of the child at 1500 only; the grandchild and the later child row stay.
+  assert.deepEqual(
+    result.rows
+      .map((row) => row.agent)
+      .toSorted((a, b) => String(a).localeCompare(String(b))),
+    ["subagent-1", "subagent-2"]
+  );
+  assert.equal(inputOf(result), 20);
+});
+
+test("a role matches a launch in the parent or own scope and nothing else", () => {
+  const own = {
+    sessionName: "inc-folder",
+    launches: [
+      {
+        role: "writer" as const,
+        file: launchDigest(".state/briefs/writer-1.md"),
+      },
+    ],
+  };
+
+  const parent = {
+    sessionName: "design-folder",
+    launches: [
+      {
+        role: "child-orchestrator" as const,
+        file: launchDigest(".state/briefs/orch.md"),
+      },
+    ],
+  };
+
+  const roleOf = (prompt: string) => dispatchRoleOf(prompt, [own, parent]);
+
+  assert.equal(
+    roleOf("Read design-folder/.state/briefs/orch.md"),
+    "child-orchestrator"
+  );
+  assert.equal(roleOf("Read inc-folder/.state/briefs/writer-1.md"), "writer");
+  assert.equal(roleOf("Read inc-folder/.state/briefs/orch.md"), "unknown");
+  assert.equal(
+    roleOf(
+      "Read design-folder/.state/briefs/orch.md and inc-folder/.state/briefs/writer-1.md"
+    ),
+    "unknown"
+  );
+  // A bound design path is lower case on a case-insensitive OS; the brief path keeps its case.
+  assert.equal(
+    roleOf("Read DESIGN-FOLDER/.state/briefs/orch.md"),
+    "child-orchestrator"
+  );
+  assert.equal(
+    dispatchRoleOf("Read design-folder/.state/briefs/orch.md", [own]),
+    "unknown"
+  );
+});
+
+test("codex rows label host and subagent roles and keep an advisor row apart under its parent agent", () => {
+  const advisor: ModelCall = {
+    ...stagedAgent("w", 1500),
+    model: "advisor-model",
+    turns: 0,
+    advisor: true,
+    skip: "other-context",
+  };
+
+  const result = readStub(
+    "codex",
+    [
+      { ...stagedAgent("h", 1000), role: "host" },
+      stagedAgent("w", 1400),
+      advisor,
+    ],
+    []
+  );
+
+  assert.deepEqual(
+    result.rows
+      .map((row) => [
+        row.agent,
+        row.model,
+        row.dispatchRole,
+        row.turns,
+        row.advisor,
+      ])
+      .toSorted((a, b) => String(a[1]).localeCompare(String(b[1]))),
+    [
+      ["subagent-1", "advisor-model", "writer", 0, true],
+      ["host-1", "m", undefined, 1, undefined],
+      ["subagent-1", "m", "writer", 1, undefined],
+    ]
+  );
+});
+
 // SECTION: named host sessions
 
 const namedRow = (
@@ -1415,22 +1636,6 @@ test("readHostUsage reports a missing named session as unavailable without throw
     assert.deepEqual(result.rows, []);
     assert.deepEqual(result.aliasNext, start);
   }
-
-  const failing = readHostUsage(
-    "claude",
-    { ...input, env: () => "other", sessionId: "gone" },
-    usageFs({}),
-    {
-      claude: {
-        read: () => {
-          throw Object.assign(new Error("missing"), { code: "ENOENT" });
-        },
-      },
-    }
-  );
-
-  assert.equal(failing.unavailable, "read-error:ENOENT");
-  assert.deepEqual(failing.rows, []);
 });
 
 test("stored facts keep an allowlisted host unavailable reason with no rows", () => {

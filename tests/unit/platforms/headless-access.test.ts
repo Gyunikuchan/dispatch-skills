@@ -6,12 +6,11 @@ import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-r
 import type { OsEnv } from "../../../skills/dispatch/scripts/lib/platform.ts";
 import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
 import { launchDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
-import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   ModeId,
   ProcessResult,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { tickingElapsed } from "./helpers/runner-harness.ts";
+import { immediatePorts } from "./helpers/runner-harness.ts";
 
 const env = (os: OsEnv["os"], bubblewrap = false) => ({
   os,
@@ -279,47 +278,6 @@ const okResult: ProcessResult = {
   truncated: false,
 };
 
-function ports(
-  osEnv: OsEnv,
-  result: ProcessResult = okResult
-): RunnerPorts & { launches: number } {
-  const state = { launches: 0 };
-  const files = new Map([["/r/p.md", "body"]]);
-
-  return Object.assign(state, {
-    readSession: () => ({ complete: false }),
-    process: {
-      start: () => {
-        state.launches += 1;
-
-        return { pid: 7, done: Promise.resolve(result) };
-      },
-      signal: () => {},
-      settleGroup: async () => await Promise.resolve(true),
-    },
-    clock: {
-      now: () => 0,
-      elapsed: tickingElapsed(),
-      every: () => () => {},
-      after: () => () => {},
-    },
-    fs: {
-      readText: (f: string) => files.get(f) ?? "",
-      writeText: (f: string, t: string) => {
-        files.set(f, t);
-      },
-      realpath: (f: string) => f,
-      readdir: () => [],
-      unlink: () => {},
-      size: () => null,
-    },
-    env: {},
-    osEnv,
-    binary: "bin",
-    nonce: () => "n",
-  });
-}
-
 const delegate = {
   promptPath: "/r/p.md",
   model: null,
@@ -338,17 +296,17 @@ test("delegates-sandbox-strict: sandbox on an unsupported host fails the slot wi
     ["opencode", env("darwin")],
     ["opencode", env("linux", false)],
   ] as const) {
-    const p = ports(osEnv);
+    const p = immediatePorts(osEnv);
     const run = await launchDelegate(SPECS[id], delegate, "cli", p);
     assert.equal(
       run.outcome.status === "fail" && run.outcome.cls,
       "sandbox-unsupported",
       id
     );
-    assert.equal(p.launches, 0);
+    assert.deepEqual(p.launches, []);
   }
 
-  const inactive = ports(env("linux"), {
+  const inactive = immediatePorts(env("linux"), {
     ...okResult,
     stderrTail: "Sandbox disabled: sandbox is not active on this host",
   });
@@ -359,7 +317,7 @@ test("delegates-sandbox-strict: sandbox on an unsupported host fails the slot wi
     "sandbox-unsupported"
   );
 
-  const codex = ports(env("linux"), {
+  const codex = immediatePorts(env("linux"), {
     ...okResult,
     exit: 2,
     stdout: "",
