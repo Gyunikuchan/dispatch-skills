@@ -4,7 +4,7 @@ import { types } from "node:util";
 
 import { hasText, isCount } from "../json.ts";
 import { LEVELS, isLevel } from "../level.ts";
-import { responseBasis, storeEnv } from "../platform-registry.ts";
+import { storeEnv } from "../platform-registry.ts";
 import {
   MAX_DESCENDANTS,
   MAX_FILE_BYTES,
@@ -67,7 +67,6 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
   const result: StoreRead = {
     calls,
     agents,
-    response: { basis: responseBasis("agy") },
     notes,
   };
 
@@ -195,7 +194,6 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
         }
       } catch {
         // The descriptor name supplies the ID if the descriptor cannot be read.
-        // Conversation metadata is optional; skip unreadable entries.
       }
 
       if (!hasText(cid)) {
@@ -438,7 +436,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
         depth,
         ...step.time,
         ...(repeated
-          ? { skipResponse: true }
+          ? { skip: "repeat" as const }
           : {
               turns: 1,
               toolCalls: step.toolCalls,

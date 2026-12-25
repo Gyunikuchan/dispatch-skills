@@ -1196,7 +1196,6 @@ test("verifier-lead rows fold into verification in rows and responses, and nothi
             { id: "v", launchPrompt: "Read design/verifier.md" },
             { id: "w", launchPrompt: "Read design/writer.md" },
           ],
-          response: { basis: "claude-assistant-message" },
         }),
       },
     }
@@ -1227,7 +1226,6 @@ const stubAdapter = (rows: ModelCall[]) => ({
   read: () => ({
     calls: rows,
     agents: [{ id: "w", launchPrompt: "Read design/writer.md" }],
-    response: { basis: "claude-assistant-message" as const },
   }),
 });
 
@@ -1356,7 +1354,7 @@ test("codex rows label host and subagent roles and keep an advisor row apart und
     model: "advisor-model",
     turns: 0,
     advisor: true,
-    skipResponse: true,
+    skip: "other-context",
   };
 
   const result = readStub(

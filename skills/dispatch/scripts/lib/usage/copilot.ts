@@ -1,7 +1,6 @@
 import path from "node:path";
 
 import { hasText, isCount } from "../json.ts";
-import { responseBasis } from "../platform-registry.ts";
 import {
   note,
   readErrorReason,
@@ -487,7 +486,6 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       id,
       launchPrompt: launchPrompts.get(id),
     })),
-    response: { basis: responseBasis("copilot") },
     ...(Object.keys(notes).length && { notes }),
   };
 };

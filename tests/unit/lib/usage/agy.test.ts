@@ -994,11 +994,11 @@ test("agy omits turns and tool calls on repeated step_index rows", () => {
   );
 
   assert.equal(res.rows.length, 2);
-  assert.equal(res.rows[0]?.skipResponse, undefined);
+  assert.equal(res.rows[0]?.skip, undefined);
   assert.equal(res.rows[0]?.turns, 1);
   assert.equal(res.rows[0]?.toolCalls, 2);
   assert.equal(res.rows[0]?.toolTurns, 1);
-  assert.equal(res.rows[1]?.skipResponse, true);
+  assert.equal(res.rows[1]?.skip, "repeat");
   assert.equal(res.rows[1]?.turns, undefined);
   assert.equal(res.rows[1]?.toolCalls, undefined);
   assert.equal(res.rows[1]?.toolTurns, undefined);

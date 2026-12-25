@@ -11,7 +11,7 @@ import type {
   Generation,
   MeasuredUsage,
   ModelCall,
-  StoreRead,
+  SessionTree,
   ActivityKey,
 } from "./rows.ts";
 import {
@@ -106,13 +106,10 @@ export interface SessionRead {
 
 const responseCounts = (
   query: DelegateQuery,
-  result: StoreRead,
+  result: SessionTree,
   incomplete: boolean
 ): Pick<SessionRead, "responses" | "agentsDropped"> => {
-  if (
-    !result.response ||
-    (query.resumed && result.calls.some((call) => call.wholeSecond))
-  ) {
+  if (query.resumed && result.calls.some((call) => call.wholeSecond)) {
     return {};
   }
 
@@ -194,7 +191,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
     return { complete: false };
   }
 
-  let result: StoreRead;
+  let result: SessionTree;
 
   try {
     const read = readSessionTree(
@@ -210,7 +207,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
       calls: read.calls.map((call) =>
         call.firstAtMs !== undefined &&
         (call.firstAtMs < query.startMs || call.firstAtMs > query.endMs)
-          ? { ...call, skipResponse: true }
+          ? { ...call, skip: call.skip ?? "outside-launch" }
           : call
       ),
     };
@@ -280,7 +277,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
 
   // A row of another context (an advisor call) has no effort of the agent.
   const efforts = new Set(
-    rows.filter((r) => r.turns !== 0).map((r) => r.effort)
+    rows.filter((r) => r.skip !== "other-context").map((r) => r.effort)
   );
 
   const [onlyEffort] = efforts;
@@ -291,7 +288,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
   );
 
   const activeDelegateRows = rows.filter(
-    (r) => r.role === "host" && !r.skipResponse
+    (r) => r.role === "host" && r.skip === undefined
   );
 
   const activity = activityTotals(activeDelegateRows);

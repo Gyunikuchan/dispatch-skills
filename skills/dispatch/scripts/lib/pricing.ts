@@ -8,8 +8,8 @@ import type { AppliedRateBasis, Cost, CostParts, CostReason } from "./cost.ts";
 import { isIsoDate, isRecord } from "./json.ts";
 import { readTextIfPresent } from "./node-fs-ext.ts";
 import { reasoningApart } from "./platform-registry.ts";
-import { BAND_EDGES, OTHER_KEY, promptOf } from "./usage/bands.ts";
-import { addCounters, BANDS, splitUsageKey } from "./usage/rows.ts";
+import { OTHER_KEY, promptOf } from "./usage/bands.ts";
+import { addCounters, BAND_TOPS, BANDS, splitUsageKey } from "./usage/rows.ts";
 import type { Bands, CacheRebuilds, Counters } from "./usage/rows.ts";
 
 // SECTION: Price of one usage
@@ -51,17 +51,20 @@ const priceUsage = (
   // Each band prices at the tiers its prompt range spans; an aggregate spans every tier up to its own prompt size.
   const spans: { c: Counters; first: number; last: number }[] = [];
 
-  for (const [i, band] of BANDS.entries()) {
+  let bottom = 0;
+
+  for (const { band, top } of BAND_TOPS) {
     const c = usage.bands?.[band];
 
     if (c) {
-      const lower = BAND_EDGES[i - 1];
       spans.push({
         c,
-        first: tierAt(active, lower === undefined ? 0 : lower + 1),
-        last: tierAt(active, BAND_EDGES[i] ?? Infinity),
+        first: tierAt(active, bottom),
+        last: tierAt(active, top),
       });
     }
+
+    bottom = top + 1;
   }
 
   if (!spans.length) {

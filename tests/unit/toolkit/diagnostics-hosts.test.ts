@@ -63,7 +63,6 @@ test("verifier-lead usage across implementation and code review rolls up to veri
         read: () => ({
           calls: [verifierLeadCall(1500), verifierLeadCall(2500)],
           agents: [{ id: "v", launchPrompt: "Read design/verifier.md" }],
-          response: { basis: "claude-assistant-message" },
         }),
       },
     }

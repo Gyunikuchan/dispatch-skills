@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
+import {
+  PLATFORMS,
+  responseBasis,
+} from "../../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { USAGE_ADAPTERS } from "../../../../skills/dispatch/scripts/lib/usage/adapters.ts";
 import { readDelegateSession } from "../../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import {
@@ -61,7 +65,6 @@ test("a noted fault costs a delegate its usage, and a host session only the coun
 
       const { host, delegate } = verdictsOf({
         calls: [callOf("host"), callOf("subagent")],
-        response: { basis: "claude-assistant-message" },
         notes: { [role]: { [name]: 1 } },
       });
 
@@ -94,7 +97,6 @@ test("a read that the budget stopped reports no silent session, and leaves its s
   for (const name of HOST_NOTES) {
     const { host } = verdictsOf({
       calls: [],
-      response: { basis: "claude-assistant-message" },
       notes: { host: { [name]: 1 } },
     });
 
@@ -114,6 +116,38 @@ test("a read that the budget stopped reports no silent session, and leaves its s
           ]
         : [["host", "unknown"]],
       name
+    );
+  }
+});
+
+test("every platform reports the responses of an unreadable store with unknown coverage", () => {
+  for (const platform of PLATFORMS) {
+    const host = readHostUsage(platform, { ...window }, usageFs({}));
+
+    const delegate = readDelegateSession({
+      ...window,
+      platform,
+      resumed: false,
+      cwd: "/repo",
+      fs: usageFs({}),
+    });
+
+    assert.deepEqual(
+      host.responses,
+      [
+        {
+          stage: "unattributed",
+          role: "host",
+          basis: responseBasis(platform),
+          coverage: "unknown",
+        },
+      ],
+      platform
+    );
+    assert.deepEqual(
+      delegate.responses,
+      [{ role: "delegate", basis: "unavailable", coverage: "unknown" }],
+      platform
     );
   }
 });
