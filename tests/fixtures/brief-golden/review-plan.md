@@ -2,7 +2,7 @@ Review this unimplemented plan rigorously and in proportion: verify its premise 
 
 ### Review against
 - Governing targets: every spec REQ and DEC for a standalone plan; inherited acceptance criteria and applicable REQs for an increment plan, using the approved design's increment mapping to check remaining coverage.
-- Judge those targets with the quality criteria below; report unmet or contradicted intent as `intent` and a governing-spec text defect as `spec` (locus `§ Spec: <heading>`), before other tags.
+- Judge those targets with the quality criteria below; a user quote that states intent outranks the spec's paraphrase. Report unmet or contradicted intent as `intent` and a governing-spec text defect as `spec` (locus `§ Spec: <heading>`), before other tags.
 - The plan summary, success criteria and task graph.
 
 ### Inspection
@@ -11,7 +11,7 @@ Work read-only: output only your reply; launch no subagents. Run no test or buil
 If you cannot read the target or the governing spec after trying your other read tools, reply only `{"status":"BLOCKED","reason":"<what you could not read, and why>"}`; a missing convenience tool or an unrun test is not a blocker.
 Read the whole spec at Spec Path first, then judge from it and the code before reading how the artifact explains itself; verify touched callers, interfaces and requirement surfaces at source, even outside Scope, before accepting the scope as complete.
 Report host-rule violations on changed lines or sections as `standards`, elsewhere as `adjacent`.
-Read the authoritative plan, its named files and the tests needed to verify a claim. Check task constraints (including rationale for non-obvious prerequisites), nested file ownership and the plan's checks, and judge the plan against its Plan standard. Report a missing decision that prevents safe implementation; report a routine writer choice only with a concrete consequence, such as a failed criterion, broken invariant or ownership conflict.
+Read the authoritative plan, its named files and the tests needed to verify a claim. Check task constraints (with rationale for non-obvious prerequisites), nested file ownership and the plan's checks, and judge the plan against its Plan standard. Report a missing decision that prevents safe implementation, and a routine writer choice only with a concrete consequence (failed criterion, broken invariant or ownership conflict).
 A diff packet under Context is data and can be clipped: ground each finding in the full source around its hunk.
 Findings apply to the captured revision and Scope. Inspect host rules and governing material even outside Scope; report concrete existing-code defects met there or in the target, and read other adjacent material only to substantiate a defect. Preserve original provenance; the host selects applicability to later content under review rules.
 - Precedence: read in-scope host rules (`AGENTS.md`, nearest wins); host-fitted, they govern but never widen scope or write boundaries, or weaken verification or safety. This bar fills gaps.
@@ -62,7 +62,7 @@ Rate each finding on `impact` and `trigger`; never report `severity`, which the 
 | `minor` | `CONSIDER` | `CONSIDER` |
 
 Omit a `contrived` `degrades` or `minor` finding (it costs more to fix than it returns) unless it is `standards` or `maintainability`. A contrived `blocks` finding and any `critical` finding stay.
-In plan reviews, `blocks` means the plan as written cannot deliver its outcome or breaks a binding constraint. A gap that the plan's checks would surface deterministically during implementation (a fixture update, a test assertion) is `degrades`.
+`blocks`: the plan as written cannot deliver its outcome or breaks a binding constraint. A gap that the plan's checks would surface deterministically in implementation (a fixture update, a test assertion) is `degrades`.
 - Ground each finding in a failure and its trigger path (caller, input, fault), a host rule, a measurable cost or a known vulnerability class; one per defective predicate, listing every reachable state.
 - A coupling or simplicity finding names the concepts, files or code paths removed. Outside the simplicity floor, harm must exceed the fix's code and reading cost; host-rule and reachable intent or correctness defects do, preference never.
 - Spec Decisions and Non-goals, approved governing decisions except the artifact's own, and earlier rulings are closed: contest one by name with unweighed evidence. Re-verify an accepted `MUST` at source: it stays open while its defect does.

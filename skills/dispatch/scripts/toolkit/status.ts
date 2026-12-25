@@ -4,6 +4,7 @@ import type { PhasePolicy } from "../lib/config-types.ts";
 import { inheritsModelEffort } from "../lib/platform-registry.ts";
 import type { Manifest } from "../lib/session.ts";
 import { ToolError } from "../lib/tool-error.ts";
+import { artifactKind, readSpec } from "./artifacts.ts";
 import { pendingRejectionWarnings } from "./confirmations.ts";
 import { storedPath } from "./contained-path.ts";
 import type { StoredPath } from "./contained-path.ts";
@@ -20,7 +21,7 @@ import {
   skipsCheckEvidence,
 } from "./evidence.ts";
 import type { CriterionStatus, CurrentTree } from "./evidence.ts";
-import { codeReviewOwed, gate, recordedLevel } from "./gates.ts";
+import { codeReviewOwed, confirmGate, gate, recordedLevel } from "./gates.ts";
 import { headCommit, isClean, treeOf, unmergedPaths } from "./git.ts";
 import type { CliDeps, HandlerContext, SessionScope } from "./handler.ts";
 import { diagnosticsOn } from "./host-config.ts";
@@ -394,6 +395,8 @@ export const RESUME_GUIDES = {
 /** A review reason names the finish guide, because its caller states a plan review; a blocker's `evidence` or `action` comes first, so it names no guide. */
 export const RESUME_ROUTES = {
   // pre-integration
+  "spec-missing": { next: "continue", guide: "build" },
+  "spec-unconfirmed": { next: "continue", guide: "build" },
   "plan-pending": { next: "continue", action: "plan", guide: "build" },
   "fix-review-lite-pending": {
     next: "continue",
@@ -899,6 +902,30 @@ const baselineIncomplete = async (
   );
 };
 
+/** A session with no bound plan or design has no bound spec, so its own files and records tell its state; a confirmed spec can lie outside the folder. */
+const unplannedReason = (
+  { session, manifest }: SessionScope,
+  fold: Fold
+): ResumeReason => {
+  if (manifest.increment !== undefined) {
+    return "plan-pending";
+  }
+
+  const specs = entriesOrEmpty(session).filter(
+    (entry) => entry.isFile() && artifactKind(entry.name) === "spec"
+  );
+
+  if (specs.length === 0) {
+    return latest(fold, "confirm") ? "plan-pending" : "spec-missing";
+  }
+
+  return specs.some(
+    ({ name }) => confirmGate(fold, readSpec(session, name)?.hash).allowed
+  )
+    ? "plan-pending"
+    : "spec-unconfirmed";
+};
+
 // oxlint-disable-next-line eslint/complexity -- resume branches per fold tear, integration open state, and checkpoint ancestry.
 export const resumeStatus = async (ctx: SessionScope) => {
   const { session, manifest, deps } = ctx;
@@ -1026,7 +1053,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
           return followup ? result("review-required") : result(reason, rest);
         }
 
-        return result("plan-pending");
+        return result(unplannedReason(ctx, fold));
       }
 
       const held = await planPhase(fold, null);

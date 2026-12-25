@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 Finish any open session on the version that started it.
 
+- A session without a plan now shows whether it has a spec and whether you confirmed it, and your agent keeps the spec current with what you decide later, dropped scope included.
 - Agents lose fewer turns to refused calls: `--help` after any action and a bare `help` print help, and no tool action needs `--host`.
 - **Breaking:** A session continues on another platform after one `session reactivate` there, which is now required: a tool action refuses a `--host` that names another platform, and host-dependent actions stop when only other platforms are detected.
 - **Breaking:** The walkthrough is now one self-contained HTML file (`<plan>.walkthrough.html`) instead of Markdown. It explains the change to someone with no context: status, why, what changed with its code and proof, what could still go wrong and what to check, with diffs and detail folded. It leaves out chat, hashes and local paths, and holds source code. GitHub and Gmail show it as raw code, so a recipient downloads it and opens it in a browser ([the walkthrough page](skills/dispatch/references/readme/implement.md#the-walkthrough-page)).

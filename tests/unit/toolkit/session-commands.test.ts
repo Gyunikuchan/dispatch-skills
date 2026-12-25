@@ -14,6 +14,7 @@ import {
   readManifest,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
+import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { parseSessionCommand } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { confirmGate } from "../../../skills/dispatch/scripts/toolkit/gates.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
@@ -33,6 +34,7 @@ import {
   seedCommand,
   seedIncrement,
 } from "../../../skills/dispatch/scripts/toolkit/session-commands.ts";
+import { cleanSpec } from "../../helpers/artifacts.ts";
 import {
   defined,
   listOf,
@@ -817,12 +819,45 @@ test("session list orders by the last ledger time then the manifest time and app
     folderName: path.basename(noted),
     objective: "noted",
     lastUsedAt: "2026-12-08T11:00:00.000Z",
-    status: { next: "continue", reason: "plan-pending", action: "plan" },
+    status: { next: "continue", reason: "spec-missing" },
   });
   const newest = await l.list(2);
   assert.deepEqual(
     newest.map((row) => row.folderName),
     [path.basename(noted), "20261208T1000Z-late"]
+  );
+});
+
+test("session list tells an unconfirmed spec from a confirmed one", async () => {
+  const l = listRepo();
+
+  const draft = await l.create("draft", new Date("2026-12-08T09:00:00Z"));
+  const agreed = await l.create("agreed", new Date("2026-12-08T10:00:00Z"));
+
+  for (const dir of [draft, agreed]) {
+    fs.writeFileSync(path.join(dir, "mission.spec.md"), cleanSpec());
+  }
+
+  await appendRecords(
+    agreed,
+    {
+      kind: "confirm",
+      key: "confirm",
+      by: "user",
+      quote: "confirmed",
+      data: { spec: artifactHash("spec", cleanSpec()) },
+    },
+    { ...l.f.deps, clock: () => Date.parse("2026-12-08T10:00:00Z") }
+  );
+
+  const rows = await l.list();
+
+  assert.deepEqual(
+    rows.map((row) => row.status),
+    [
+      { next: "continue", reason: "plan-pending", action: "plan" },
+      { next: "continue", reason: "spec-unconfirmed" },
+    ]
   );
 });
 

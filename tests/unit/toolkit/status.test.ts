@@ -685,14 +685,60 @@ const unreadableView = (value: unknown) => {
   return rest;
 };
 
-test("compact status reports plan-pending before binding, including an empty ledger, and keeps corrupt ledgers unreadable", async () => {
+const unboundView = (reason: string, action?: string) => ({
+  next: "continue",
+  reason,
+  ...(action !== undefined && { action }),
+  guide: "references/verbs/implement.md",
+});
+
+test("an unbound session resumes by the state of the specs in its folder", async () => {
+  const f = sessionFixture({ memory: true });
+  const spec = path.join(f.session, "mission.spec.md");
+
+  const resume = async (): Promise<unknown> => {
+    const { output } = await expectCall(f, 0, ["status", "show", "--resume"]);
+
+    return JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
+  };
+
+  fs.writeFileSync(spec, cleanSpec());
+  assert.deepEqual(await resume(), unboundView("spec-unconfirmed"));
+
+  await appendOne(
+    f.session,
+    {
+      kind: "confirm",
+      key: "confirm",
+      by: "user",
+      quote: "confirmed",
+      data: { spec: artifactHash("spec", cleanSpec()) },
+    },
+    f.deps
+  );
+  // One confirmed candidate is enough beside an unconfirmed one.
+  fs.writeFileSync(path.join(f.session, "other.spec.md"), cleanSpec(2));
+  assert.deepEqual(await resume(), unboundView("plan-pending", "plan"));
+
+  fs.writeFileSync(spec, cleanSpec().replace("** draft", "** approved"));
+  assert.deepEqual(await resume(), unboundView("plan-pending", "plan"));
+
+  fs.writeFileSync(spec, cleanSpec().replace("it works", "it changed"));
+  assert.deepEqual(await resume(), unboundView("spec-unconfirmed"));
+
+  // A confirmed spec can lie outside the session folder before the first bind.
+  fs.rmSync(spec);
+  fs.rmSync(path.join(f.session, "other.spec.md"));
+  assert.deepEqual(await resume(), unboundView("plan-pending", "plan"));
+});
+
+test("compact status reports spec-missing before a spec, including an empty ledger, and keeps corrupt ledgers unreadable", async () => {
   const f = sessionFixture({ memory: true });
 
   const { output } = await expectCall(f, 0, ["status", "show", "--resume"]);
   assert.deepEqual(JSON.parse(fs.readFileSync(defined(output.path), "utf-8")), {
     next: "continue",
-    reason: "plan-pending",
-    action: "plan",
+    reason: "spec-missing",
     guide: "references/verbs/implement.md",
   });
 
@@ -715,8 +761,7 @@ test("compact status reports plan-pending before binding, including an empty led
 
   assert.deepEqual(JSON.parse(fs.readFileSync(defined(second.path), "utf-8")), {
     next: "continue",
-    reason: "plan-pending",
-    action: "plan",
+    reason: "spec-missing",
     guide: "references/verbs/implement.md",
   });
 
@@ -5337,6 +5382,8 @@ test("each resume reason names the guide that holds its step, and a blocker name
   const { design, build, finish, followUp } = RESUME_GUIDES;
 
   const inBuildRun = {
+    "spec-missing": build,
+    "spec-unconfirmed": build,
     "plan-pending": build,
     "spec-confirm-pending": build,
     "approval-pending": build,

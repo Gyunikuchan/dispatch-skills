@@ -1437,7 +1437,7 @@ test("session init stores the objective, session list reports it and a bad limit
   assert.equal(listed.ok, true);
   assert.deepEqual(
     listed.sessions.map((row) => [row.objective, row.host, row.status?.reason]),
-    [["Ship the importer", "claude", "plan-pending"]]
+    [["Ship the importer", "claude", "spec-missing"]]
   );
 
   const refused = await run(["list", "--limit", "0"], 1);

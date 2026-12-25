@@ -21,16 +21,16 @@ Review this unimplemented plan rigorously and in proportion: verify its premise 
 ## against
 
 - Governing targets: every spec REQ and DEC for a standalone plan; inherited acceptance criteria and applicable REQs for an increment plan, using the approved design's increment mapping to check remaining coverage.
-- Judge those targets with the quality criteria below; report unmet or contradicted intent as `intent` and a governing-spec text defect as `spec` (locus `§ Spec: <heading>`), before other tags.
+- Judge those targets with the quality criteria below; a user quote that states intent outranks the spec's paraphrase. Report unmet or contradicted intent as `intent` and a governing-spec text defect as `spec` (locus `§ Spec: <heading>`), before other tags.
 - The plan summary, success criteria and task graph.
 
 ## inspection
 
-Read the authoritative plan, its named files and the tests needed to verify a claim. Check task constraints (including rationale for non-obvious prerequisites), nested file ownership and the plan's checks, and judge the plan against its Plan standard. Report a missing decision that prevents safe implementation; report a routine writer choice only with a concrete consequence, such as a failed criterion, broken invariant or ownership conflict.
+Read the authoritative plan, its named files and the tests needed to verify a claim. Check task constraints (with rationale for non-obvious prerequisites), nested file ownership and the plan's checks, and judge the plan against its Plan standard. Report a missing decision that prevents safe implementation, and a routine writer choice only with a concrete consequence (failed criterion, broken invariant or ownership conflict).
 
 ## severity
 
-In plan reviews, `blocks` means the plan as written cannot deliver its outcome or breaks a binding constraint. A gap that the plan's checks would surface deterministically during implementation (a fixture update, a test assertion) is `degrades`.
+`blocks`: the plan as written cannot deliver its outcome or breaks a binding constraint. A gap that the plan's checks would surface deterministically in implementation (a fixture update, a test assertion) is `degrades`.
 
 ## locus
 
