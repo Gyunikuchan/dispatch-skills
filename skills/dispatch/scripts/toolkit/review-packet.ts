@@ -209,10 +209,8 @@ const codePacket = async (
   const scope = sessionScope(root, session);
 
   const flagged = new Set(
-    sensitiveScan(root, [...new Set(changes.flat())], scope, new Set()).excludes
+    sensitiveScan(root, [...new Set(changes.flat())], scope).flagged
   );
-
-  flagged.delete(scope.rootRel);
 
   const omitted = new Set(
     changes
@@ -221,9 +219,7 @@ const codePacket = async (
       .filter((name) => !scope.inSessions(name))
   );
 
-  const specs = [...(scope.inside ? [scope.rootRel] : []), ...omitted].map(
-    excludeSpec
-  );
+  const specs = [...scope.excludes, ...omitted].map(excludeSpec);
 
   const content = async (format: string[]) =>
     await read([

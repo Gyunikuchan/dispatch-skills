@@ -112,16 +112,14 @@ const scopeMapEntries = (
 
   const scope = sessionScope(root, session);
 
-  // NOTE: `sensitiveScan` skips session paths without a report, so `inSessions` screens them.
   const sensitive = new Set(
     sensitiveScan(
       root,
       matched
         .flatMap((entry) => entry.refs.map((ref) => ref.path))
         .filter(safeRelativePath),
-      scope,
-      new Set()
-    ).excludes
+      scope
+    ).flagged
   );
 
   const kept = matched.filter((entry) =>
