@@ -84,7 +84,7 @@ flowchart TD
 - A level can skip plan and design review and approval; the sample config does this for `low`. Dispatch also asks you whenever a decision is yours, such as a change of intent or a risky check.
 - `design` and `plan` stop once the reviewed artifact is approved.
 - `review` and `verify` run one stage on work that already exists. Only a plan or design review waits for you, to confirm its spec.
-- With no verb, Dispatch first grounds the request with an explorer, then does what you asked, using subagents as needed. It may suggest a verb but starts one only when you name it.
+- With no verb, Dispatch first grounds the request with an explorer, then does what you asked, using subagents as needed. It may suggest a verb but starts one only when you name it or ask it to apply the result of an open plan or design run.
 
 ## Try it
 

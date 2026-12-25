@@ -23,7 +23,7 @@ The **Walkthrough** is the post-execution debrief. It records delivered behavior
 
 ## Who does what
 
-Every run starts in the **base layer**: your host agent first grounds the request with explorers, then spreads independent work across parallel fresh subagents and checks their claims at the source. A verb (`design`, `plan`, `implement`, `review` or `verify`) adds its workflow only when you name it. The host draws on three configured tiers:
+Every run starts in the **base layer**: your host agent first grounds the request with explorers, then spreads independent work across parallel fresh subagents and checks their claims at the source. A verb (`design`, `plan`, `implement`, `review` or `verify`) adds its workflow only when you name it or ask Dispatch to apply the result of an open plan or design run. The host draws on three configured tiers:
 
 | Tier | Config key | Scaling | Purpose & examples |
 | --- | --- | --- | --- |

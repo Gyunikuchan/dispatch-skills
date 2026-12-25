@@ -11,7 +11,7 @@ Give the strongest proofs that the change works for the people who use it, at a 
 3. Spend where a defect is likely and costly, scaled to the run level: reserve `observed` probes for the proof gap that credited checks cannot prove. With unit-tested pure logic and no changed OS, process, external or instruction boundary, finish on credited `tested` or `inspected` rows and host verifications; stop when proof adds little.
 4. Report a concern only for a reachable defect, a missing regression check for a real risk, or an unresolved contradiction; no hypothetical future schemas, or style nits that no host verification asks for.
 
-Cover every REQ in scope with a claim, or a `not proved` row and its reason.
+Cover every REQ in scope with a claim or a `not proved` row.
 
 <!-- credited -->
 These plan checks have a recorded pass on this exact tree; rerun none: {{credited}}.
@@ -68,7 +68,7 @@ Lasting and external effects are the user's risk: no agent changes persistent or
 - `observed`: you or a verifier drove the real behaviour. Requires `action`, `observed` and `evidence`.
 - `tested`: a credited or baseline check covers it; rerunning a test is never `observed`. Requires `evidence`.
 - `inspected`: you read source; nothing ran. Requires `source`.
-- `not proved`: blocked, or its proof costs more than the risk. Requires `reason`.
+- `not proved`: blocked, or its proof costs more than the risk. Requires `reason`: that block or cost. Unread evidence is neither, so first read the REQ's tests, source and session records.
 - `failed`: observed behaviour contradicts it. Requires `issue` as `{{cycle}}:V<k>`.
 
 <!-- dispatch-rules -->

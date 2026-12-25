@@ -11,7 +11,7 @@ You are the orchestrator: the user's deputy, who middle-manages dispatched agent
 
 Parse `[level] [(pins)] [verb:] argument`. An empty code-review argument means `worktree`; `.plan.md`/`.design.md` infer review kind.
 
-Without a verb, fulfil the request through the base layer and routing, asking only material questions. You may recommend a verb but start a spec or verb workflow only when the user names it, as each adds user gates and cost.
+Without a verb, use the base layer and routing. You may recommend a verb but start a spec or verb workflow only when the user names it, as each adds user gates and cost, or asks to apply an open plan or design run's result: then continue that run as `implement` unless the user opts out.
 
 Read the requested verb's guide: [design](references/verbs/design.md), [plan](references/verbs/plan.md), [implement](references/verbs/implement.md), [review](references/verbs/review.md), [verify](references/verbs/verify.md).
 
@@ -19,7 +19,7 @@ Report the set level under [run level](references/spec-stage.md#run-level).
 
 Start every run with one `node <skills-dir>/dispatch/scripts/dispatch.ts session init --objective "<objective>" --host <platform>` call, or `session reactivate --session-dir <session> --host <platform>` to resume. Keep its session path, follow its `hostRules` and take `utility`, `coding` and `reasoning` from its `doctor`. On `doctor.ok: false` outside self-build or recovery, stop and report a blocker.
 
-To resume, also after compaction: if the user names several retained sessions without selecting one, ask which; an explicit selection wins over the path this conversation already used. Select under `help session commands`, run `status show --resume` and inspect retained worktrees. An `implement` run reads the `guide` it names, other verbs their own, as the toolkit cannot see the verb. The result never widens the verb: when your guide has no step for the `action`, finish its procedure and report what the session owes. With no `guide`, clear the blocker that `evidence` or `action` shows and ask again.
+To resume, also after compaction: if the user names several retained sessions without selecting one, ask which; an explicit selection wins over this conversation's path. Select under `help session commands`, run `status show --resume` and inspect retained worktrees. An `implement` run reads the `guide` it names, other verbs their own, as the toolkit cannot see the verb. The result never widens the verb: when your guide has no step for the `action`, finish its procedure and report what the session owes. With no `guide`, clear the blocker that `evidence` or `action` shows and ask again.
 
 ## Base orchestrator layer
 
@@ -47,7 +47,7 @@ Keep on the orchestrator the judgment it must own at any size (rulings, spec and
 | Coding | $$ | Writer | Other edits (e.g., coupled logic, design choices, failed `utility` work) |
 | Reasoning | $$$ | Reviewer, voice | Judgment that no check settles: independent reviews, dispatched analysis (`review run` / `delegate run`) |
 
-Check a raw source's size (file, log, command output, diff) before opening it. Dispatch web research, uncertain reading and any topic whose reading would cost more context than a launch's startup (brief, rules, reconnaissance), since raw reading stays in your context for every later turn: one explorer per independent topic, launched together, each returning a distilled, cited reply. Run dependent work serially (related failures, unknown root causes, shared mutable state), as they interact.
+Check a raw source's size (file, log, command output, diff) before opening it. Dispatch web research, uncertain reading and any topic whose reading would cost more context than a launch's startup, since raw reading stays in your context for every later turn: one explorer per independent topic, launched together, each returning a distilled, cited reply. Run dependent work serially (related failures, unknown root causes, shared mutable state), as they interact.
 
 At any step, launch a research explorer with `brief explorer` and no output path, or ask a same-stage explorer within its limit a follow-up; both reply inline and alter no map.
 

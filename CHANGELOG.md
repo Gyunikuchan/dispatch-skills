@@ -13,6 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Long runs should cost less, though this is not yet measured: your agent rereads less after it compacts, because the implement guide is split into a build part and a finish part, `status show --resume` names the one to read, and a refusal names the `help` section that says how to recover.
 - Rules are shorter and no longer contradict each other, and the approval frames mark when the `Delivery` and `Approve all increments?` lines apply.
 - `verify` of a revision other than HEAD runs report-only in a temporary detached worktree, which your agent removes afterwards.
+- Asking your agent to apply the result of an open plan or design run now continues that run as `implement`, unless you opt out.
+- A review by your host's own subagent is no longer lost to a small syntax fault in its reply: your agent repairs the reply, or asks for it again when part is missing.
 
 ## [0.9.3] - 2026-12-24
 
