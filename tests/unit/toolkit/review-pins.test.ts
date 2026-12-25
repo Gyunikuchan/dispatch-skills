@@ -52,54 +52,52 @@ const runPinned = async (
     pins,
   ]);
 
-test("review run honors pins for all and platform selection and rejects invalid pins", async () => {
-  {
-    const f = await fixture();
+test("review run staffs every configured platform for the (all) pin", async () => {
+  const f = await fixture();
 
-    fs.writeFileSync(
-      path.join(f.deps.skillRoot, "config.jsonc"),
-      JSON.stringify({
-        reasoning: {
-          claude: { targets: [{ medium: { model: "fake" } }] },
-          agy: { targets: [{ medium: { model: "fake" } }] },
-        },
-        phases: {
-          "plan-review": { targets: { medium: 1 }, rounds: { medium: 2 } },
-          "code-review": { targets: { low: 2 }, rounds: { low: 2 } },
-        },
-      })
-    );
-    f.deps.delegate = () => reply(CLEAN);
-    const all = await runPinned(f, "(all)");
-    assert.equal(all.exit, 0, JSON.stringify(all));
-    assert.deepEqual(
-      narrow(
-        f.read(1, "round.json"),
-        withFields({ roster: listOf(withFields({ platform: text })) })
-      ).roster.map((r) => r.platform),
-      ["claude", "agy"]
-    );
-  }
+  fs.writeFileSync(
+    path.join(f.deps.skillRoot, "config.jsonc"),
+    JSON.stringify({
+      reasoning: {
+        claude: { targets: [{ medium: { model: "fake" } }] },
+        agy: { targets: [{ medium: { model: "fake" } }] },
+      },
+      phases: {
+        "plan-review": { targets: { medium: 1 }, rounds: { medium: 2 } },
+        "code-review": { targets: { low: 2 }, rounds: { low: 2 } },
+      },
+    })
+  );
+  f.deps.delegate = () => reply(CLEAN);
+  const all = await runPinned(f, "(all)");
+  assert.equal(all.exit, 0, JSON.stringify(all));
+  assert.deepEqual(
+    narrow(
+      f.read(1, "round.json"),
+      withFields({ roster: listOf(withFields({ platform: text })) })
+    ).roster.map((r) => r.platform),
+    ["claude", "agy"]
+  );
+});
 
-  {
-    const f = await fixture();
+test("review run staffs the pinned platform alone and rejects invalid pins", async () => {
+  const f = await fixture();
 
-    f.deps.delegate = () => reply(CLEAN);
-    const single = await runPinned(f, "(agy)");
-    assert.equal(single.exit, 0, JSON.stringify(single));
-    assert.deepEqual(
-      narrow(
-        f.read(1, "round.json"),
-        withFields({ roster: listOf(withFields({ platform: text })) })
-      ).roster.map((r) => r.platform),
-      ["agy"]
-    );
+  f.deps.delegate = () => reply(CLEAN);
+  const single = await runPinned(f, "(agy)");
+  assert.equal(single.exit, 0, JSON.stringify(single));
+  assert.deepEqual(
+    narrow(
+      f.read(1, "round.json"),
+      withFields({ roster: listOf(withFields({ platform: text })) })
+    ).roster.map((r) => r.platform),
+    ["agy"]
+  );
 
-    for (const bad of ["(0)", "(unknown)"]) {
-      const err = await runPinned(f, bad);
-      assert.equal(err.exit, 1, bad);
-      assert.equal(err.output.reason, "invalid-input", bad);
-    }
+  for (const bad of ["(0)", "(unknown)"]) {
+    const err = await runPinned(f, bad);
+    assert.equal(err.exit, 1, bad);
+    assert.equal(err.output.reason, "invalid-input", bad);
   }
 });
 
@@ -330,46 +328,44 @@ test("review run --model needs one pinned platform, as delegate run does", async
   assert.match(result.output.summary, /--model/u);
 });
 
-test("review run grants confirmation-only source slots and reserves", async () => {
-  {
-    const f = await fixture();
+test("review run applies --effort to a confirmation-only source slot and its reserve", async () => {
+  const f = await fixture();
 
-    configureAssignable(f);
-    await rejectedMustRound(f, f.plan, "plan");
-    answerConfirmation(f);
+  configureAssignable(f);
+  await rejectedMustRound(f, f.plan, "plan");
+  answerConfirmation(f);
 
-    const result = await runPlan(f, "medium", ["--effort", "high"]);
-    assert.equal(result.exit, 0, JSON.stringify(result));
-    assert.deepEqual(rosterOf(f, 2), [
-      { slot: "agy[0]", reserve: false, model: "fake", effort: "high" },
-      { slot: "copilot[0]", reserve: true, model: "fake", effort: "high" },
-    ]);
-  }
+  const result = await runPlan(f, "medium", ["--effort", "high"]);
+  assert.equal(result.exit, 0, JSON.stringify(result));
+  assert.deepEqual(rosterOf(f, 2), [
+    { slot: "agy[0]", reserve: false, model: "fake", effort: "high" },
+    { slot: "copilot[0]", reserve: true, model: "fake", effort: "high" },
+  ]);
+});
 
-  {
-    const f = await fixture();
+test("review run applies --model to a pinned confirmation-only source slot and drops the reserve", async () => {
+  const f = await fixture();
 
-    configureAssignable(f);
-    await rejectedMustRound(f, f.plan, "plan");
-    answerConfirmation(f);
+  configureAssignable(f);
+  await rejectedMustRound(f, f.plan, "plan");
+  answerConfirmation(f);
 
-    const result = await runPlan(f, "medium", [
-      "--pins",
-      "(agy)",
-      "--model",
-      "granted-model",
-    ]);
+  const result = await runPlan(f, "medium", [
+    "--pins",
+    "(agy)",
+    "--model",
+    "granted-model",
+  ]);
 
-    assert.equal(result.exit, 0, JSON.stringify(result));
-    assert.deepEqual(rosterOf(f, 2), [
-      {
-        slot: "agy[0]",
-        reserve: false,
-        model: "granted-model",
-        effort: undefined,
-      },
-    ]);
-  }
+  assert.equal(result.exit, 0, JSON.stringify(result));
+  assert.deepEqual(rosterOf(f, 2), [
+    {
+      slot: "agy[0]",
+      reserve: false,
+      model: "granted-model",
+      effort: undefined,
+    },
+  ]);
 });
 
 test("review run keeps the model of a confirmation-only slot on another platform and warns naming it", async () => {
@@ -395,52 +391,50 @@ test("review run keeps the model of a confirmation-only slot on another platform
   assert.match(defined(runValue(result).warning), /--model.*agy\[0\]/u);
 });
 
-test("review run grants a pending-rejection request slot added to a moved-target round", async () => {
-  {
-    const f = await fixture();
+test("review run applies --effort to the request slot a moved-target round adds", async () => {
+  const f = await fixture();
 
-    configureAssignable(f);
-    await rejectedMustRound(f, f.plan, "plan");
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    answerConfirmation(f);
+  configureAssignable(f);
+  await rejectedMustRound(f, f.plan, "plan");
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  answerConfirmation(f);
 
-    const result = await runPlan(f, "medium", ["--effort", "high"]);
-    assert.equal(result.exit, 0, JSON.stringify(result));
-    assert.deepEqual(
-      rosterOf(f, 2).map(({ slot, effort }) => ({ slot, effort })),
-      [
-        { slot: "claude[0]", effort: "high" },
-        { slot: "agy[0]", effort: "high" },
-        { slot: "copilot[0]", effort: "high" },
-      ]
-    );
-  }
+  const result = await runPlan(f, "medium", ["--effort", "high"]);
+  assert.equal(result.exit, 0, JSON.stringify(result));
+  assert.deepEqual(
+    rosterOf(f, 2).map(({ slot, effort }) => ({ slot, effort })),
+    [
+      { slot: "claude[0]", effort: "high" },
+      { slot: "agy[0]", effort: "high" },
+      { slot: "copilot[0]", effort: "high" },
+    ]
+  );
+});
 
-  {
-    const f = await fixture();
+test("review run keeps the model of a request slot the pins leave out and warns naming it", async () => {
+  const f = await fixture();
 
-    configureAssignable(f);
-    await rejectedMustRound(f, f.plan, "plan");
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    answerConfirmation(f);
+  configureAssignable(f);
+  await rejectedMustRound(f, f.plan, "plan");
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  answerConfirmation(f);
 
-    const result = await runPlan(f, "medium", [
-      "--pins",
-      "(claude)",
-      "--model",
-      "granted-model",
-    ]);
+  const result = await runPlan(f, "medium", [
+    "--pins",
+    "(claude)",
+    "--model",
+    "granted-model",
+  ]);
 
-    assert.equal(result.exit, 0, JSON.stringify(result));
-    assert.deepEqual(
-      rosterOf(f, 2).map(({ slot, model }) => ({ slot, model })),
-      [
-        { slot: "claude[0]", model: "granted-model" },
-        { slot: "agy[0]", model: "fake" },
-      ]
-    );
-    assert.match(defined(runValue(result).warning), /--model.*agy\[0\]/u);
-  }
+  assert.equal(result.exit, 0, JSON.stringify(result));
+  assert.deepEqual(
+    rosterOf(f, 2).map(({ slot, model }) => ({ slot, model })),
+    [
+      { slot: "claude[0]", model: "granted-model" },
+      { slot: "agy[0]", model: "fake" },
+    ]
+  );
+  assert.match(defined(runValue(result).warning), /--model.*agy\[0\]/u);
 });
 
 test("review run grants a request slot on the pinned platform that no target covers", async () => {

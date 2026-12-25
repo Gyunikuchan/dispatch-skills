@@ -5,16 +5,16 @@ import { test } from "node:test";
 
 import { GUARDRAIL_HEADER } from "../../../skills/dispatch/scripts/platforms/sensitive-paths.ts";
 import { rejectionState } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
-import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { LedgerRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { admission } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import {
   completedReviewRounds,
   reviewedRound,
   reviewRulingSnapshot,
 } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
+import type { RoundFinding } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { cleanPlan, warnedPlan } from "../../helpers/artifacts.ts";
 import {
+  anything,
   defined,
   dictionaryOf,
   flag,
@@ -49,6 +49,8 @@ import {
   script,
   roomy,
   bytes,
+  roundBudget,
+  setPlanRounds,
 } from "./helpers/review-rounds.ts";
 import type { RoundFixture } from "./helpers/review-rounds.ts";
 
@@ -95,69 +97,60 @@ test("review round still runs when its stableBriefPath directory cannot be creat
 
 // SECTION: Later-round roster policy
 
-test("roster: later rounds roster scoping and labeling reflect finding severity", async () => {
-  // CONSIDER narrows next round to first target and labels narrowed scope
-  {
-    const f = await fixture();
+test("roster: a CONSIDER narrows the next round to the first target", async () => {
+  const f = await fixture();
 
-    f.deps.delegate = () =>
-      Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: report("§ Work", "Naming could be clearer", "CONSIDER"),
-          sessionId: null,
-        },
-        invocations: [],
-      });
-    const callResult = await f.call();
+  f.deps.delegate = () =>
+    Promise.resolve({
+      outcome: {
+        status: "ok",
+        text: report("§ Work", "Naming could be clearer", "CONSIDER"),
+        sessionId: null,
+      },
+      invocations: [],
+    });
+  const callResult = await f.call();
 
-    assert.equal(callResult.exit, 0);
-    const [first] = targetSlots(readRound(f, 1));
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    const callResult2 = await f.call();
+  assert.equal(callResult.exit, 0);
+  const [first] = targetSlots(readRound(f, 1));
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  const callResult2 = await f.call();
 
-    assert.equal(callResult2.exit, 0);
-    assert.deepEqual(targetSlots(readRound(f, 2)), [first]);
-    assert.match(readRound(f, 2).scope, /^Re-review round 2 \(narrowed\)/u);
-    assert.equal(readRound(f, 1).mode, "full");
-    assert.equal(readRound(f, 2).mode, "narrowed");
+  assert.equal(callResult2.exit, 0);
+  assert.deepEqual(targetSlots(readRound(f, 2)), [first]);
+  assert.match(readRound(f, 2).scope, /^Re-review round 2 \(narrowed\)/u);
+  assert.equal(readRound(f, 1).mode, "full");
+  assert.equal(readRound(f, 2).mode, "narrowed");
 
-    // Past the cap nothing requires a round, so it reads the whole target with every target.
-    const callResult7 = await f.call();
+  // Past the cap nothing requires a round, so it reads the whole target with every target.
+  const callResult7 = await f.call();
 
-    assert.equal(callResult7.exit, 0);
-    assert.deepEqual(
-      targetSlots(readRound(f, 3)),
-      targetSlots(readRound(f, 1))
-    );
-    assert.match(readRound(f, 3).scope, /^Full review/u);
-    assert.equal(readRound(f, 3).mode, "full");
-  }
+  assert.equal(callResult7.exit, 0);
+  assert.deepEqual(targetSlots(readRound(f, 3)), targetSlots(readRound(f, 1)));
+  assert.match(readRound(f, 3).scope, /^Full review/u);
+  assert.equal(readRound(f, 3).mode, "full");
+});
 
-  // An unchanged target within the cap has nothing new to narrow to.
-  {
-    const f = await fixture();
+test("roster: an unchanged target within the cap is reviewed whole", async () => {
+  const f = await fixture();
 
-    f.deps.delegate = () =>
-      Promise.resolve({
-        outcome: { status: "ok", text: CLEAN, sessionId: null },
-        invocations: [],
-      });
-    const callResult = await f.call();
+  f.deps.delegate = () =>
+    Promise.resolve({
+      outcome: { status: "ok", text: CLEAN, sessionId: null },
+      invocations: [],
+    });
+  const callResult = await f.call();
 
-    assert.equal(callResult.exit, 0);
-    const callResult2 = await f.call();
+  assert.equal(callResult.exit, 0);
+  const callResult2 = await f.call();
 
-    assert.equal(callResult2.exit, 0);
-    assert.deepEqual(
-      targetSlots(readRound(f, 2)),
-      targetSlots(readRound(f, 1))
-    );
-    assert.match(readRound(f, 2).scope, /^Full review/u);
-  }
+  assert.equal(callResult2.exit, 0);
+  assert.deepEqual(targetSlots(readRound(f, 2)), targetSlots(readRound(f, 1)));
+  assert.match(readRound(f, 2).scope, /^Full review/u);
+});
 
-  // Accepted MUST or SHOULD preserves every target and labels full scope
-  for (const severity of ["MUST", "SHOULD"] as const) {
+for (const severity of ["MUST", "SHOULD"] as const) {
+  test(`roster: an accepted ${severity} keeps every target in the next round`, async () => {
     const f = await fixture();
 
     f.deps.delegate = () =>
@@ -191,8 +184,8 @@ test("roster: later rounds roster scoping and labeling reflect finding severity"
     assert.deepEqual(targetSlots(readRound(f, 2)), everyTarget);
     assert.match(readRound(f, 2).scope, /^Re-review round 2 \(full\)/u);
     assert.equal(readRound(f, 2).mode, "rereview");
-  }
-});
+  });
+}
 
 test("roster: an accepted MUST past the round cap keeps every target", async () => {
   const f = await fixture();
@@ -241,13 +234,7 @@ test("roster: a Round-2 accepted SHOULD below cap1 keeps every target", async ()
   for (const cap of [3, 2]) {
     const f = await fixture();
 
-    const file = path.join(f.deps.skillRoot, "config.jsonc");
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const config = JSON.parse(fs.readFileSync(file, "utf-8"));
-
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    config.phases["plan-review"].rounds.medium = cap;
-    fs.writeFileSync(file, JSON.stringify(config));
+    setPlanRounds(f, "medium", cap);
     let step = 0;
     f.deps.delegate = () =>
       Promise.resolve({
@@ -290,11 +277,7 @@ Changed.
 
       assert.match(readRound(f, 3).scope, /^Re-review round 3 \(full\)/u);
     } else {
-      assert.equal(
-        admission(f.session, foldLedger(f.session), "plan-work.plan").budget
-          .state,
-        "optional"
-      );
+      assert.equal(roundBudget(f, "plan-work.plan").state, "optional");
     }
   }
 });
@@ -460,66 +443,83 @@ const settledRowsShown = async (raise: boolean) => {
   );
 };
 
-const rejectionStatesFor = (
-  stored: "MUST" | "SHOULD",
-  chain: readonly ("must" | "should" | "rejected")[]
-) => {
-  const finding = {
-    id: "R1-F001",
-    severity: stored,
-    impact: stored === "MUST" ? ("blocks" as const) : ("degrades" as const),
-    trigger: "realistic" as const,
-    category: "correctness" as const,
-    sources: ["reviewer"],
-    scope: "in" as const,
-    origin: "original" as const,
-    defect: "Defect",
-    locus: "§ Work",
-    proposedFix: "Fix",
-  };
+const refutedFinding: RoundFinding = {
+  id: "R1-F001",
+  severity: "MUST",
+  impact: "blocks",
+  trigger: "realistic",
+  category: "correctness",
+  sources: ["reviewer"],
+  scope: "in",
+  origin: "original",
+  defect: "Defect",
+  locus: "§ Work",
+  proposedFix: "Fix",
+};
 
-  const round: Parameters<typeof rejectionState>[0][number] = {
-    review: "plan-work.plan",
-    metadata: {
-      round: 1,
-      generation: 1,
-      cap: 1,
-      mode: "full",
-      startSeq: 0,
-      target: { base: "a".repeat(40), head: "b".repeat(40) },
-      spec: { path: "spec", hash: `sha256:${"a".repeat(64)}` },
-      roster: [
-        {
-          slot: "reviewer",
-          platform: "codex",
-          index: 0,
-          native: false,
-          reserve: false,
-        },
-      ],
-    },
-    findings: { findings: [finding] },
-  };
+type RulingStep = Omit<LedgerRecord<"ruling">["data"], "subject">;
 
-  const rulings = chain.map((step, index) => ({
-    kind: "ruling" as const,
+const refutedRulings = (
+  ...steps: readonly RulingStep[]
+): Parameters<typeof rejectionState>[1] =>
+  steps.map((data, index) => ({
+    kind: "ruling",
     seq: index + 1,
     key: `k${index}`,
     at: "",
     by: "orchestrator",
-    data: {
-      subject: "review:plan-work.plan:R1-F001",
-      ...(step === "rejected"
-        ? { ruling: "rejected", rationale: `Ruling ${index}` }
-        : { ruling: "accepted", ...CORRECTIONS[step] }),
-    },
+    data: { subject: "review:plan-work.plan:R1-F001", ...data },
   }));
 
-  return rejectionState([round], rulings, []);
-};
+const refutedRound = (
+  finding = refutedFinding
+): Parameters<typeof rejectionState>[0][number] => ({
+  review: "plan-work.plan",
+  metadata: {
+    round: 1,
+    generation: 1,
+    cap: 1,
+    mode: "full",
+    startSeq: 0,
+    target: { base: "a".repeat(40), head: "b".repeat(40) },
+    spec: { path: "spec", hash: `sha256:${"a".repeat(64)}` },
+    roster: [
+      {
+        slot: "reviewer",
+        platform: "codex",
+        index: 0,
+        native: false,
+        reserve: false,
+      },
+    ],
+  },
+  findings: { findings: [finding] },
+});
 
-test("corrected finding severity governs roster, continuation, snapshot and confirmation", async () => {
-  for (const plainRulingAfter of [false, true]) {
+const rejectionStatesFor = (
+  stored: "MUST" | "SHOULD",
+  chain: readonly ("must" | "should" | "rejected")[]
+) =>
+  rejectionState(
+    [
+      refutedRound({
+        ...refutedFinding,
+        severity: stored,
+        impact: stored === "MUST" ? "blocks" : "degrades",
+      }),
+    ],
+    refutedRulings(
+      ...chain.map((step, index) =>
+        step === "rejected"
+          ? { ruling: "rejected" as const, rationale: `Ruling ${index}` }
+          : { ruling: "accepted" as const, ...CORRECTIONS[step] }
+      )
+    ),
+    []
+  );
+
+for (const plainRulingAfter of [false, true]) {
+  test(`a MUST corrected to CONSIDER narrows the next round, ${plainRulingAfter ? "also after a plain ruling" : "without a later ruling"}`, async () => {
     const f = await fixture();
 
     f.deps.delegate = findingsDelegate("MUST", { step: 1 });
@@ -543,92 +543,89 @@ test("corrected finding severity governs roster, continuation, snapshot and conf
 
     assert.equal(callResult10.exit, 0);
     assert.deepEqual(targetSlots(readRound(f, 2)), [first]);
-  }
+  });
+}
 
-  // oxlint-disable-next-line eslint/no-lone-blocks -- scoped block keeps fixture bindings isolated
-  {
-    // MUST downgraded to SHOULD still earns continuation past cap
-    {
-      const f = await fixture();
+test("a MUST corrected to SHOULD still earns a continuation past the cap", async () => {
+  const f = await fixture();
 
-      const counter = { step: 0 };
-      f.deps.delegate = findingsDelegate("MUST", counter);
+  const counter = { step: 0 };
+  f.deps.delegate = findingsDelegate("MUST", counter);
 
-      for (const id of ["R1-F001", "R2-F001"]) {
-        counter.step += 1;
-        const callResult11 = await f.call();
+  for (const id of ["R1-F001", "R2-F001"]) {
+    counter.step += 1;
+    const callResult11 = await f.call();
 
-        assert.equal(callResult11.exit, 0);
+    assert.equal(callResult11.exit, 0);
 
-        if (id === "R2-F001") {
-          // Round 2 repeats the gating MUST of round 1 on one unit, so it needs its step-back outcome first.
-          await f.add("ruling", outcomeRuling("patch", 2));
-        }
-
-        await correct(f, id, "should");
-        fs.appendFileSync(f.plan, `\n## Fix ${counter.step}\nChanged.\n`);
-      }
-
-      const continued = await f.call();
-      assert.equal(continued.exit, 0);
+    if (id === "R2-F001") {
+      // Round 2 repeats the gating MUST of round 1 on one unit, so it needs its step-back outcome first.
+      await f.add("ruling", outcomeRuling("patch", 2));
     }
 
-    // SHOULD raised to MUST earns continuation and a full roster past the cap
-    {
-      const f = await fixture();
-
-      const counter = { step: 0 };
-      f.deps.delegate = findingsDelegate("SHOULD", counter);
-      let everyTarget: string[] = [];
-
-      for (const id of ["R1-F001", "R2-F001"]) {
-        counter.step += 1;
-        const callResult12 = await f.call();
-
-        assert.equal(callResult12.exit, 0);
-
-        if (id === "R1-F001") {
-          everyTarget = targetSlots(readRound(f, 1));
-        }
-
-        await correct(f, id, "must");
-        fs.appendFileSync(f.plan, `\n## Fix ${counter.step}\nChanged.\n`);
-      }
-
-      const callResult13 = await f.call();
-      assert.equal(callResult13.exit, 0);
-      assert.deepEqual(targetSlots(readRound(f, 3)), everyTarget);
-    }
+    await correct(f, id, "should");
+    fs.appendFileSync(f.plan, `\n## Fix ${counter.step}\nChanged.\n`);
   }
 
-  // the ruling snapshot lists a finding at its higher stored or corrected severity
-  // oxlint-disable-next-line eslint/no-lone-blocks -- scoped block keeps fixture bindings isolated
-  {
-    for (const [stored, to] of [
-      ["SHOULD", "must"],
-      ["MUST", "should"],
-    ] as const) {
-      const f = await fixture();
+  const continued = await f.call();
+  assert.equal(continued.exit, 0);
+});
 
-      f.deps.delegate = findingsDelegate(stored, { step: 1 });
-      const callResult14 = await f.call();
+test("a SHOULD raised to MUST earns a continuation and a full roster past the cap", async () => {
+  const f = await fixture();
 
-      assert.equal(callResult14.exit, 0);
-      const ruling = await correct(f, "R1-F001", to);
-      fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-      const callResult15 = await f.call();
+  const counter = { step: 0 };
+  f.deps.delegate = findingsDelegate("SHOULD", counter);
+  let everyTarget: string[] = [];
 
-      assert.equal(callResult15.exit, 0);
-      assert.equal(
-        readRound(f, 2).rulingSnapshot,
-        JSON.stringify([["R1-F001", ruling.seq]])
-      );
+  for (const id of ["R1-F001", "R2-F001"]) {
+    counter.step += 1;
+    const callResult12 = await f.call();
+
+    assert.equal(callResult12.exit, 0);
+
+    if (id === "R1-F001") {
+      everyTarget = targetSlots(readRound(f, 1));
     }
+
+    await correct(f, id, "must");
+    fs.appendFileSync(f.plan, `\n## Fix ${counter.step}\nChanged.\n`);
   }
 
+  const callResult13 = await f.call();
+  assert.equal(callResult13.exit, 0);
+  assert.deepEqual(targetSlots(readRound(f, 3)), everyTarget);
+});
+
+test("the ruling snapshot lists a finding at its higher stored or corrected severity", async () => {
+  for (const [stored, to] of [
+    ["SHOULD", "must"],
+    ["MUST", "should"],
+  ] as const) {
+    const f = await fixture();
+
+    f.deps.delegate = findingsDelegate(stored, { step: 1 });
+    const callResult14 = await f.call();
+
+    assert.equal(callResult14.exit, 0);
+    const ruling = await correct(f, "R1-F001", to);
+    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+    const callResult15 = await f.call();
+
+    assert.equal(callResult15.exit, 0);
+    assert.equal(
+      readRound(f, 2).rulingSnapshot,
+      JSON.stringify([["R1-F001", ruling.seq]])
+    );
+  }
+});
+
+test("a rejected SHOULD is a settled row, and one raised to MUST first is not", async () => {
   assert.equal(await settledRowsShown(false), true);
   assert.equal(await settledRowsShown(true), false);
+});
 
+test("a rejection asks for confirmation when the stored or the last corrected severity is MUST", async () => {
   assert.equal(rejectionStatesFor("MUST", ["should", "rejected"]).length, 1);
   assert.equal(rejectionStatesFor("SHOULD", ["must", "rejected"]).length, 1);
   assert.equal(
@@ -640,57 +637,6 @@ test("corrected finding severity governs roster, continuation, snapshot and conf
 });
 
 // SECTION: Refuted ratings reach confirmations, settled rows and snapshots
-
-const refutedFinding = {
-  id: "R1-F001",
-  severity: "MUST" as const,
-  impact: "blocks" as const,
-  trigger: "realistic" as const,
-  category: "correctness" as const,
-  sources: ["reviewer"],
-  scope: "in" as const,
-  origin: "original" as const,
-  defect: "Defect",
-  locus: "§ Work",
-  proposedFix: "Fix",
-};
-
-type RulingStep = Omit<LedgerRecord<"ruling">["data"], "subject">;
-
-const refutedRulings = (
-  ...steps: readonly RulingStep[]
-): Parameters<typeof rejectionState>[1] =>
-  steps.map((data, index) => ({
-    kind: "ruling",
-    seq: index + 1,
-    key: `k${index}`,
-    at: "",
-    by: "orchestrator",
-    data: { subject: "review:plan-work.plan:R1-F001", ...data },
-  }));
-
-const refutedRound = (): Parameters<typeof rejectionState>[0][number] => ({
-  review: "plan-work.plan",
-  metadata: {
-    round: 1,
-    generation: 1,
-    cap: 1,
-    mode: "full",
-    startSeq: 0,
-    target: { base: "a".repeat(40), head: "b".repeat(40) },
-    spec: { path: "spec", hash: `sha256:${"a".repeat(64)}` },
-    roster: [
-      {
-        slot: "reviewer",
-        platform: "codex",
-        index: 0,
-        native: false,
-        reserve: false,
-      },
-    ],
-  },
-  findings: { findings: [refutedFinding] },
-});
 
 const requestFor = (...steps: RulingStep[]) =>
   defined(rejectionState([refutedRound()], refutedRulings(...steps), [])[0])
@@ -784,8 +730,8 @@ test("settled rows of a re-review carry the refuted rating", async () => {
 
 const LOOSE = "A – T5 – Fix skill";
 
-test("round keeps loose-locus findings listed, counted and unlinked", async () => {
-  for (const kind of ["plan", "code"] as const) {
+for (const kind of ["plan", "code"] as const) {
+  test(`a ${kind} round keeps loose-locus findings listed and counted`, async () => {
     const f = await fixture();
 
     const valid = kind === "plan" ? "§ Work" : "src/a.ts:L3";
@@ -807,10 +753,8 @@ test("round keeps loose-locus findings listed, counted and unlinked", async () =
 
     const result =
       kind === "plan"
-        ? // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-          await f.call()
-        : // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-          await f.call("code", "main..feature", "low");
+        ? await f.call()
+        : await f.call("code", "main..feature", "low");
 
     assert.equal(result.exit, 0);
     const marked = `unresolved-locus: ${LOOSE}`;
@@ -877,82 +821,72 @@ test("round keeps loose-locus findings listed, counted and unlinked", async () =
 
     for (const { slot } of roster.filter((entry) => !entry.reserve)) {
       assert.equal(
-        JSON.parse(
-          fs.readFileSync(
-            path.join(roundDir, "gen-1/slots", `${slot}.json`),
-            "utf-8"
-          )
-          // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+        readJson(
+          path.join(roundDir, "gen-1/slots", `${slot}.json`),
+          withFields({ state: text })
         ).state,
         "done",
         slot
       );
     }
-  }
+  });
+}
 
-  // all six past the summary bound
-  {
-    const f = await fixture();
+test("a round lists every loose locus in the result and counts them past the summary bound", async () => {
+  const f = await fixture();
 
-    f.deps.delegate = oneReviewerDelegate(
-      replyOf(
-        ...Array.from(
-          { length: 6 },
-          (_, index) =>
-            [`loose ${index}`, `Defect number ${index}`, "SHOULD"] as const
-        )
-      )
-    );
-    const result = await f.call();
-    assert.equal(result.exit, 0);
-    assert.deepEqual(
-      narrow(
-        result.value,
-        withFields({ unresolvedLoci: listOf(withFields({ locus: text })) })
-      ).unresolvedLoci.map((entry) => entry.locus),
-      Array.from(
+  f.deps.delegate = oneReviewerDelegate(
+    replyOf(
+      ...Array.from(
         { length: 6 },
-        (_, index) => `unresolved-locus: loose ${index}`
+        (_, index) =>
+          [`loose ${index}`, `Defect number ${index}`, "SHOULD"] as const
       )
-    );
-    assert.match(result.output.summary, /, 6 unresolved loci/u);
-    assert.match(result.output.summary, /\+1 more in result/u);
-  }
+    )
+  );
+  const result = await f.call();
+  assert.equal(result.exit, 0);
+  assert.deepEqual(
+    narrow(
+      result.value,
+      withFields({ unresolvedLoci: listOf(withFields({ locus: text })) })
+    ).unresolvedLoci.map((entry) => entry.locus),
+    Array.from({ length: 6 }, (_, index) => `unresolved-locus: loose ${index}`)
+  );
+  assert.match(result.output.summary, /, 6 unresolved loci/u);
+  assert.match(result.output.summary, /\+1 more in result/u);
+});
 
-  // a repeat in a later round links to no earlier finding
-  {
-    const f = await fixture();
+test("a loose locus that repeats in a later round links to no earlier finding", async () => {
+  const f = await fixture();
 
-    f.deps.delegate = oneReviewerDelegate(
-      replyOf([LOOSE, "Writes get lost", "SHOULD"])
-    );
-    const callResult19 = await f.call();
+  f.deps.delegate = oneReviewerDelegate(
+    replyOf([LOOSE, "Writes get lost", "SHOULD"])
+  );
+  const callResult19 = await f.call();
 
-    assert.equal(callResult19.exit, 0);
-    await f.add("ruling", {
-      subject: "review:plan-work.plan:R1-F001",
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Fixed",
-    });
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    const second = await f.call();
-    assert.equal(second.exit, 0);
+  assert.equal(callResult19.exit, 0);
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Fixed",
+  });
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  const second = await f.call();
+  assert.equal(second.exit, 0);
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const [finding] = JSON.parse(
-      fs.readFileSync(
-        narrow(second.value, withFields({ path: text })).path,
-        "utf-8"
-      )
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    ).findings;
+  const [finding] = readJson(
+    narrow(second.value, withFields({ path: text })).path,
+    withFields({
+      findings: listOf(
+        withFields({ recurrence: anything, unresolved: anything })
+      ),
+    })
+  ).findings;
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(finding.recurrence, undefined);
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(finding.unresolved, undefined);
-  }
+  assert.equal(defined(finding).recurrence, undefined);
+  assert.equal(defined(finding).unresolved, undefined);
 });
 
 test("confirmation: a reply keyed by the finding ID closes the stored hash request", async () => {

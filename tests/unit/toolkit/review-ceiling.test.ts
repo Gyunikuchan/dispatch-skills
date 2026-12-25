@@ -6,7 +6,6 @@ import { test } from "node:test";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { admission } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import {
   defined,
   dictionaryOf,
@@ -23,6 +22,7 @@ import { recordLevel } from "../../helpers/ledger-setup.ts";
 import { CLEAN, fixture, report } from "../../helpers/review-fixture.ts";
 import { callTool, expectCall } from "../../helpers/session-call.ts";
 import type { ToolReply } from "../../helpers/session-call.ts";
+import { roundBudget, setPlanRounds } from "./helpers/review-rounds.ts";
 import {
   PLAN_REVIEW,
   ceilingId,
@@ -129,9 +129,6 @@ const PLAN_CEILING_OPTIONS =
 
 const CODE_CEILING_OPTIONS = "re-author|upgrade-review|extend|relax-split";
 
-const budgetState = (f: ReviewFixture) =>
-  admission(f.session, foldLedger(f.session), PLAN_REVIEW).budget.state;
-
 const optionalMarkOf = (f: ReviewFixture, round: number) =>
   narrow(f.read(round, "round.json"), withFields({ optional: text })).optional;
 
@@ -174,34 +171,7 @@ const callDefaultLevel = async (f: ReviewFixture) => {
     "opencode",
   ]);
 
-  return {
-    exit,
-    output,
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    value:
-      (output.path ?? "").length > 0
-        ? JSON.parse(fs.readFileSync(defined(output.path), "utf-8"))
-        : null,
-  };
-};
-
-const setPlanRounds = (f: ReviewFixture, level: string, rounds: number) => {
-  const file = path.join(f.deps.skillRoot, "config.jsonc");
-
-  const config = readJson(
-    file,
-    withFields({
-      phases: dictionaryOf(
-        withFields({
-          rounds: optional(dictionaryOf(numeric)),
-          targets: optional(dictionaryOf(numeric)),
-        })
-      ),
-    })
-  );
-
-  defined(defined(config.phases["plan-review"]).rounds)[level] = rounds;
-  fs.writeFileSync(file, JSON.stringify(config));
+  return { exit, output };
 };
 
 const grantCeiling = async (
@@ -365,487 +335,474 @@ type CeilingSeed =
   // eslint-disable-next-line typescript/no-invalid-void-type -- ceiling seeds legitimately resolve with no value; void keeps that contract exact
   void | { launches: number; seq: number } | { review: string };
 
-test("review ceiling admission grants rounds by resolution and refuses otherwise", async () => {
-  const rows: {
-    name: string;
-    seed: (f: ReviewFixture) => Promise<CeilingSeed>;
-    invoke?: "low";
-    run?: (f: ReviewFixture, ctx: CeilingSeed) => Promise<ToolReply>;
-    exit: number;
-    reason?: string;
-    check?: (
-      f: ReviewFixture,
-      result: ToolReply,
-      ctx: CeilingSeed
-    ) => void | Promise<void>;
-  }[] = [
-    {
-      name: "accepted MUST past the ceiling opens an escalation",
-      seed: async (f) => {
-        await seedAcceptedCeiling(f);
-      },
-      exit: 4,
-      reason: "review-ceiling",
-      check: (f, result) => {
-        assertCeilingRefusal(result, PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS);
-        assert.equal(f.launches.length, 0);
-        assert.equal(fs.existsSync(path.join(f.directory, "round-5")), false);
-        const escalation = defined(foldLedger(f.session).records.at(-1));
-        assert.equal(escalation.kind, "escalation");
-        assert.equal(escalation.key, ceilingId(PLAN_REVIEW, 4));
-        assert.equal(escalation.data.id, ceilingId(PLAN_REVIEW, 4));
-        assert.equal(escalation.data.state, "open");
-      },
+const admissionCases: {
+  name: string;
+  seed: (f: ReviewFixture) => Promise<CeilingSeed>;
+  invoke?: "low";
+  run?: (f: ReviewFixture, ctx: CeilingSeed) => Promise<ToolReply>;
+  exit: number;
+  reason?: string;
+  check?: (
+    f: ReviewFixture,
+    result: ToolReply,
+    ctx: CeilingSeed
+  ) => void | Promise<void>;
+}[] = [
+  {
+    name: "accepted MUST past the ceiling opens an escalation",
+    seed: async (f) => {
+      await seedAcceptedCeiling(f);
     },
-    {
-      name: "rejected MUST past the ceiling opens an escalation",
-      seed: async (f) => {
-        await seedAcceptedCeiling(f);
-        await f.add("ruling", {
-          subject: `review:${PLAN_REVIEW}:R4-F001`,
-          ruling: "rejected",
-          rationale: "Still broken",
-        });
-      },
-      exit: 4,
-      reason: "review-ceiling",
-      check: (f) => {
-        assert.equal(f.launches.length, 0);
-        assert.equal(fs.existsSync(path.join(f.directory, "round-5")), false);
-
-        const last = defined(foldLedger(f.session).records.at(-1));
-
-        assert.equal(last.kind, "escalation");
-        assert.equal(last.data.state, "open");
-      },
+    exit: 4,
+    reason: "review-ceiling",
+    check: (f, result) => {
+      assertCeilingRefusal(result, PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS);
+      assert.equal(f.launches.length, 0);
+      assert.equal(fs.existsSync(path.join(f.directory, "round-5")), false);
+      const escalation = defined(foldLedger(f.session).records.at(-1));
+      assert.equal(escalation.kind, "escalation");
+      assert.equal(escalation.key, ceilingId(PLAN_REVIEW, 4));
+      assert.equal(escalation.data.id, ceilingId(PLAN_REVIEW, 4));
+      assert.equal(escalation.data.state, "open");
     },
-    {
-      name: "a duplicate ruling leaves an optional round past the ceiling with no escalation",
-      seed: async (f) => {
-        await seedAcceptedCeiling(f);
-        await f.add("ruling", {
-          subject: `review:${PLAN_REVIEW}:R4-F001`,
-          ruling: "duplicate",
-          rationale: "Same original claim",
-        });
-        planDelegate(f, CLEAN);
-      },
-      exit: 0,
-      check: (f, result) => {
-        assert.equal(openCeilingRows(f).length, 0);
-        assert.equal(optionalMarkOf(f, 5), "past-ceiling");
-        assert.match(
-          result.output.summary,
-          /round 5 is past the round cap 2 and no MUST finding requires it/u
-        );
-      },
+  },
+  {
+    name: "rejected MUST past the ceiling opens an escalation",
+    seed: async (f) => {
+      await seedAcceptedCeiling(f);
+      await f.add("ruling", {
+        subject: `review:${PLAN_REVIEW}:R4-F001`,
+        ruling: "rejected",
+        rationale: "Still broken",
+      });
     },
-    {
-      name: "open ceiling blocks review at any level",
-      seed: async (f) => {
-        await seedAcceptedCeiling(f);
-        await openCeiling(f, PLAN_REVIEW, 4);
+    exit: 4,
+    reason: "review-ceiling",
+    check: (f) => {
+      assert.equal(f.launches.length, 0);
+      assert.equal(fs.existsSync(path.join(f.directory, "round-5")), false);
 
-        return {
-          launches: f.launches.length,
-          seq: foldLedger(f.session).lastSeq,
-        };
-      },
-      exit: 4,
-      reason: "escalation-open",
-      check: async (f, _result, ctx) => {
-        const base = narrow(
-          ctx,
-          withFields({ launches: numeric, seq: numeric })
-        );
+      const last = defined(foldLedger(f.session).records.at(-1));
 
-        assert.equal(f.launches.length, base.launches);
-        assert.equal(foldLedger(f.session).lastSeq, base.seq);
-
-        const viaLevel = await expectCall(f, 4, [
-          "review",
-          "run",
-          f.plan,
-          "--kind",
-          "plan",
-          "--level",
-          "low",
-          "--host",
-          "opencode",
-        ]);
-
-        assert.equal(viaLevel.output.reason, "escalation-open");
-        assertOpenCeiling(viaLevel, PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS);
-      },
+      assert.equal(last.kind, "escalation");
+      assert.equal(last.data.state, "open");
     },
-    {
-      name: "zero round level opens the saved ceiling",
-      seed: seedAcceptedCeiling,
-      invoke: "low",
-      exit: 4,
-      reason: "review-ceiling",
-      check: (f) => {
-        assert.deepEqual(openCeilingRows(f), [
-          [ceilingId(PLAN_REVIEW, 4), "open"],
-        ]);
-      },
+  },
+  {
+    name: "a duplicate ruling leaves an optional round past the ceiling with no escalation",
+    seed: async (f) => {
+      await seedAcceptedCeiling(f);
+      await f.add("ruling", {
+        subject: `review:${PLAN_REVIEW}:R4-F001`,
+        ruling: "duplicate",
+        rationale: "Same original claim",
+      });
+      planDelegate(f, CLEAN);
     },
-    {
-      name: "zero round level starts no optional round",
-      seed: async (f) => {
-        seedCompletedRound(f, 2, [seededFinding("R2-F001", "SHOULD")]);
-      },
-      invoke: "low",
-      exit: 4,
-      reason: "level-unapproved",
-      check: (f) => {
-        assert.ok(!fs.existsSync(path.join(f.directory, "round-3")));
-      },
+    exit: 0,
+    check: (f, result) => {
+      assert.equal(openCeilingRows(f).length, 0);
+      assert.equal(optionalMarkOf(f, 5), "past-ceiling");
+      assert.match(
+        result.output.summary,
+        /round 5 is past the round cap 2 and no MUST finding requires it/u
+      );
     },
-    {
-      name: "zero round level runs a pending rejection confirmation",
-      seed: async (f) => {
-        seedCompletedRound(f, 2, [seededFinding("R2-F001", "MUST")]);
-        await f.add("ruling", {
-          subject: `review:${PLAN_REVIEW}:R2-F001`,
-          ruling: "rejected",
-          rationale: "Still broken",
-        });
-        confirmDelegate(f);
-      },
-      invoke: "low",
-      exit: 0,
-      check: (f) => {
-        assertConfirmationOnlyRound(f, 3);
-      },
+  },
+  {
+    name: "open ceiling blocks review at any level",
+    seed: async (f) => {
+      await seedAcceptedCeiling(f);
+      await openCeiling(f, PLAN_REVIEW, 4);
+
+      return {
+        launches: f.launches.length,
+        seq: foldLedger(f.session).lastSeq,
+      };
     },
-    {
-      name: "zero round level reuses an incomplete saved round",
-      seed: async (f) => {
-        await seedAcceptedCeiling(f);
-        seedRound(f, 5);
-        planDelegate(f, report("§ Work", "Defect 5", "MUST"));
-      },
-      invoke: "low",
-      exit: 0,
-      check: (f) => {
-        assert.ok(
-          fs.existsSync(path.join(f.directory, "round-5/findings.json"))
-        );
-        assert.equal(openCeilingRows(f).length, 0);
-      },
+    exit: 4,
+    reason: "escalation-open",
+    check: async (f, _result, ctx) => {
+      const base = narrow(ctx, withFields({ launches: numeric, seq: numeric }));
+
+      assert.equal(f.launches.length, base.launches);
+      assert.equal(foldLedger(f.session).lastSeq, base.seq);
+
+      const viaLevel = await expectCall(f, 4, [
+        "review",
+        "run",
+        f.plan,
+        "--kind",
+        "plan",
+        "--level",
+        "low",
+        "--host",
+        "opencode",
+      ]);
+
+      assert.equal(viaLevel.output.reason, "escalation-open");
+      assertOpenCeiling(viaLevel, PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS);
     },
-    {
-      name: "zero round level reuses a staffed reviewer on a moved round",
-      seed: async (f) => {
-        seedCompletedRound(f, 1, []);
-        seedRound(f, 2);
-        fs.appendFileSync(f.plan, "\n## Moved\nChanged.\n");
-        planDelegate(f, CLEAN);
-      },
-      invoke: "low",
-      exit: 0,
-      check: (f) => {
-        assert.ok(
-          fs.existsSync(path.join(f.directory, "round-2/findings.json"))
-        );
-      },
+  },
+  {
+    name: "zero round level opens the saved ceiling",
+    seed: seedAcceptedCeiling,
+    invoke: "low",
+    exit: 4,
+    reason: "review-ceiling",
+    check: (f) => {
+      assert.deepEqual(openCeilingRows(f), [
+        [ceilingId(PLAN_REVIEW, 4), "open"],
+      ]);
     },
-    {
-      name: "resolved ceiling grants two rounds",
-      seed: async (f) => {
-        await seedAcceptedCeiling(f);
-        await grantCeiling(f);
-      },
-      run: async (f) => {
-        await planAccepted(f, 5);
-        const sixth = await planAccepted(f, 6);
-        assert.match(sixth.output.summary, /round 6\/2/u);
-
-        return sixth;
-      },
-      exit: 0,
-      check: (f) => {
-        assert.equal(
-          narrow(f.read(5, "round.json"), withFields({ cap: numeric })).cap,
-          2
-        );
-        assert.equal(
-          narrow(f.read(6, "round.json"), withFields({ cap: numeric })).cap,
-          2
-        );
-        assert.ok(
-          fs.existsSync(path.join(f.directory, "round-6/findings.json"))
-        );
-      },
+  },
+  {
+    name: "zero round level starts no optional round",
+    seed: async (f) => {
+      seedCompletedRound(f, 2, [seededFinding("R2-F001", "SHOULD")]);
     },
-    {
-      name: "an accepted MUST in an optional round past a deferred ceiling refuses under a new ceiling id",
-      seed: async (f) => {
-        await seedAcceptedCeiling(f);
-        await deferCeiling(f);
-      },
-      run: async (f) => {
-        await planAccepted(f, 5);
-        assert.equal(optionalMarkOf(f, 5), "past-ceiling");
-
-        return await f.call();
-      },
-      exit: 4,
-      reason: "review-ceiling",
-      check: (f, result) => {
-        assertCeilingRefusal(result, PLAN_REVIEW, 5, PLAN_CEILING_OPTIONS);
-      },
+    invoke: "low",
+    exit: 4,
+    reason: "level-unapproved",
+    check: (f) => {
+      assert.ok(!fs.existsSync(path.join(f.directory, "round-3")));
     },
-    {
-      name: "optional rounds within the ceiling move nothing",
-      seed: async (f) => {
-        seedCompletedRound(f, 2, []);
-      },
-      run: async (f) => {
-        planDelegate(f, CLEAN);
-        const third = await f.call();
-        assert.equal(third.exit, 0, JSON.stringify(third));
-        await planAccepted(f, 4);
-        assert.equal(optionalMarkOf(f, 3), "in-ceiling");
-        assert.equal(optionalMarkOf(f, 4), "in-ceiling");
-
-        return await f.call();
-      },
-      exit: 4,
-      reason: "review-ceiling",
-      check: (f, result) => {
-        assertCeilingRefusal(result, PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS);
-      },
+  },
+  {
+    name: "zero round level runs a pending rejection confirmation",
+    seed: async (f) => {
+      seedCompletedRound(f, 2, [seededFinding("R2-F001", "MUST")]);
+      await f.add("ruling", {
+        subject: `review:${PLAN_REVIEW}:R2-F001`,
+        ruling: "rejected",
+        rationale: "Still broken",
+      });
+      confirmDelegate(f);
     },
-    {
-      name: "closed ceiling runs full review for mixed MUSTs",
-      seed: async (f) => {
-        singlePlanTarget(f);
-
-        const rejected = await f.add("ruling", {
-          subject: `review:${PLAN_REVIEW}:R4-F001`,
-          ruling: "rejected",
-          rationale: "Still broken",
-        });
-
-        const accepted = await f.add("ruling", {
-          subject: `review:${PLAN_REVIEW}:R4-F002`,
-          ruling: "accepted",
-          fix: "proposed",
-          rationale: "Fixed",
-        });
-
-        const findings = [
-          seededFinding("R4-F001", "MUST"),
-          seededFinding("R4-F002", "MUST"),
-        ];
-
-        seedCompletedRound(
-          f,
-          4,
-          findings,
-          JSON.stringify([
-            ["R4-F001", rejected.seq],
-            ["R4-F002", accepted.seq],
-          ])
-        );
-        await openCeiling(f, PLAN_REVIEW, 4);
-        await resolveCeiling(f, PLAN_REVIEW, 4, "close: proceed with fixes");
-        confirmDelegate(f);
-      },
-      exit: 0,
-      check: (f) => {
-        const round = narrow(
-          f.read(5, "round.json"),
-          withFields({ scope: text, requests: listOf(jsonObject) })
-        );
-
-        assert.match(round.scope, /^Re-review round 5 \(full\)/u);
-        assert.equal(round.requests.length, 1);
-        assert.equal(
-          narrow(
-            f.read(5, "findings.json"),
-            withFields({ confirmations: listOf(jsonObject) })
-          ).confirmations.length,
-          1
-        );
-      },
+    invoke: "low",
+    exit: 0,
+    check: (f) => {
+      assertConfirmationOnlyRound(f, 3);
     },
-    {
-      name: "accepted MUST after a granted ceiling opens an escalation",
-      seed: async (f) => {
-        await seedAcceptedCeiling(f);
-        await grantCeiling(f);
-        await seedAcceptedRound(f, 5);
-        await seedAcceptedRound(f, 6);
-      },
-      exit: 4,
-      reason: "review-ceiling",
-      check: (f) => {
-        assert.deepEqual(defined(foldLedger(f.session).records.at(-1)).data, {
-          id: ceilingId(PLAN_REVIEW, 6),
-          state: "open",
-          summary: "ceiling 6 reached",
-        });
-      },
+  },
+  {
+    name: "zero round level reuses an incomplete saved round",
+    seed: async (f) => {
+      await seedAcceptedCeiling(f);
+      seedRound(f, 5);
+      planDelegate(f, report("§ Work", "Defect 5", "MUST"));
     },
-    {
-      name: "code review ceiling names only the grant options",
-      seed: async (f) => {
-        lowCodeCap(f);
-        const first = await codeAccepted(f, 1);
-        const { review } = narrow(first.value, withFields({ review: text }));
-
-        await codeAccepted(f, 2, review);
-        await codeAccepted(f, 3, review);
-
-        return { review };
-      },
-      run: async (f) => {
-        const blocked = await f.call("code", "worktree");
-
-        return blocked;
-      },
-      exit: 4,
-      reason: "review-ceiling",
-      check: (f, result, ctx) => {
-        const { review } = narrow(ctx, withFields({ review: text }));
-
-        assertCeilingRefusal(result, review, 3, CODE_CEILING_OPTIONS);
-      },
+    invoke: "low",
+    exit: 0,
+    check: (f) => {
+      assert.ok(fs.existsSync(path.join(f.directory, "round-5/findings.json")));
+      assert.equal(openCeilingRows(f).length, 0);
     },
-    {
-      name: "code review extend raises the ceiling by two rounds",
-      seed: async (f) => {
-        lowCodeCap(f);
-        const first = await codeAccepted(f, 1);
-        const { review } = narrow(first.value, withFields({ review: text }));
-
-        await codeAccepted(f, 2, review);
-        await codeAccepted(f, 3, review);
-        await openCeiling(f, review, 3);
-        await resolveCeiling(f, review, 3, "extend: converging review");
-
-        return { review };
-      },
-      run: async (f, ctx) => {
-        const { review } = narrow(ctx, withFields({ review: text }));
-
-        await codeAccepted(f, 4, review);
-        await codeAccepted(f, 5, review);
-        const blocked = await f.call("code", "worktree");
-
-        return blocked;
-      },
-      exit: 4,
-      reason: "review-ceiling",
-      check: (f, result, ctx) => {
-        const { review } = narrow(ctx, withFields({ review: text }));
-
-        assertCeilingRefusal(result, review, 5, CODE_CEILING_OPTIONS);
-      },
+  },
+  {
+    name: "zero round level reuses a staffed reviewer on a moved round",
+    seed: async (f) => {
+      seedCompletedRound(f, 1, []);
+      seedRound(f, 2);
+      fs.appendFileSync(f.plan, "\n## Moved\nChanged.\n");
+      planDelegate(f, CLEAN);
     },
-    {
-      name: "code review defer grants nothing",
-      seed: async (f) => {
-        lowCodeCap(f);
-        const first = await codeAccepted(f, 1);
-
-        const firstReview = narrow(
-          first.value,
-          withFields({ review: text })
-        ).review;
-
-        await openCeiling(f, firstReview, 3);
-
-        return { review: firstReview };
-      },
-      run: async (f, ctx) => {
-        const { review } = narrow(ctx, withFields({ review: text }));
-        const launches = f.launches.length;
-        await assert.rejects(
-          resolveCeiling(f, review, 3, "defer: accept as follow-up"),
-          { reason: "invalid-record" }
-        );
-        const blocked = await f.call("code", "worktree");
-        assert.equal(f.launches.length, launches);
-
-        return blocked;
-      },
-      exit: 4,
-      reason: "escalation-open",
-      check: (f, result, ctx) => {
-        const { review } = narrow(ctx, withFields({ review: text }));
-
-        assertOpenCeiling(result, review, 3, CODE_CEILING_OPTIONS);
-      },
+    invoke: "low",
+    exit: 0,
+    check: (f) => {
+      assert.ok(fs.existsSync(path.join(f.directory, "round-2/findings.json")));
     },
-    {
-      name: "cap past without a ceiling starts a round",
-      seed: async (f) => {
-        singlePlanTarget(f);
-
-        const ruling = await f.add("ruling", {
-          subject: `review:${PLAN_REVIEW}:R2-F001`,
-          ruling: "accepted",
-          fix: "proposed",
-          rationale: "Resolution",
-        });
-
-        seedCompletedRound(
-          f,
-          2,
-          [seededFinding("R2-F001", "MUST")],
-          JSON.stringify([["R2-F001", ruling.seq]])
-        );
-      },
-      run: async (f) => {
-        const result = await planAccepted(f, 3);
-        assert.match(result.output.summary, /round 3\/2/u);
-
-        return result;
-      },
-      exit: 0,
-      check: (f) => {
-        assert.equal(
-          narrow(f.read(3, "round.json"), withFields({ cap: numeric })).cap,
-          2
-        );
-      },
+  },
+  {
+    name: "resolved ceiling grants two rounds",
+    seed: async (f) => {
+      await seedAcceptedCeiling(f);
+      await grantCeiling(f);
     },
-    {
-      name: "incomplete round above the ceiling is reused",
-      seed: async (f) => {
-        await seedAcceptedCeiling(f);
-        seedRound(f, 5);
-        await openCeiling(f, PLAN_REVIEW, 4);
-        planDelegate(f, report("§ Work", "Defect 5", "MUST"));
-      },
-      exit: 0,
-      check: (f) => {
-        assert.ok(
-          fs.existsSync(path.join(f.directory, "round-5/findings.json"))
-        );
-      },
-    },
-    {
-      name: "an unfinished round past the cap without a MUST completes",
-      seed: async (f) => {
-        seedCompletedRound(f, 2, [seededFinding("R2-F001", "SHOULD")]);
-        seedRound(f, 3);
-        planDelegate(f, CLEAN);
-      },
-      exit: 0,
-      check: (f) => {
-        assert.ok(
-          fs.existsSync(path.join(f.directory, "round-3/findings.json"))
-        );
-      },
-    },
-  ];
+    run: async (f) => {
+      await planAccepted(f, 5);
+      const sixth = await planAccepted(f, 6);
+      assert.match(sixth.output.summary, /round 6\/2/u);
 
-  for (const row of rows) {
+      return sixth;
+    },
+    exit: 0,
+    check: (f) => {
+      assert.equal(
+        narrow(f.read(5, "round.json"), withFields({ cap: numeric })).cap,
+        2
+      );
+      assert.equal(
+        narrow(f.read(6, "round.json"), withFields({ cap: numeric })).cap,
+        2
+      );
+      assert.ok(fs.existsSync(path.join(f.directory, "round-6/findings.json")));
+    },
+  },
+  {
+    name: "an accepted MUST in an optional round past a deferred ceiling refuses under a new ceiling id",
+    seed: async (f) => {
+      await seedAcceptedCeiling(f);
+      await deferCeiling(f);
+    },
+    run: async (f) => {
+      await planAccepted(f, 5);
+      assert.equal(optionalMarkOf(f, 5), "past-ceiling");
+
+      return await f.call();
+    },
+    exit: 4,
+    reason: "review-ceiling",
+    check: (f, result) => {
+      assertCeilingRefusal(result, PLAN_REVIEW, 5, PLAN_CEILING_OPTIONS);
+    },
+  },
+  {
+    name: "optional rounds within the ceiling move nothing",
+    seed: async (f) => {
+      seedCompletedRound(f, 2, []);
+    },
+    run: async (f) => {
+      planDelegate(f, CLEAN);
+      const third = await f.call();
+      assert.equal(third.exit, 0, JSON.stringify(third));
+      await planAccepted(f, 4);
+      assert.equal(optionalMarkOf(f, 3), "in-ceiling");
+      assert.equal(optionalMarkOf(f, 4), "in-ceiling");
+
+      return await f.call();
+    },
+    exit: 4,
+    reason: "review-ceiling",
+    check: (f, result) => {
+      assertCeilingRefusal(result, PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS);
+    },
+  },
+  {
+    name: "closed ceiling runs full review for mixed MUSTs",
+    seed: async (f) => {
+      singlePlanTarget(f);
+
+      const rejected = await f.add("ruling", {
+        subject: `review:${PLAN_REVIEW}:R4-F001`,
+        ruling: "rejected",
+        rationale: "Still broken",
+      });
+
+      const accepted = await f.add("ruling", {
+        subject: `review:${PLAN_REVIEW}:R4-F002`,
+        ruling: "accepted",
+        fix: "proposed",
+        rationale: "Fixed",
+      });
+
+      const findings = [
+        seededFinding("R4-F001", "MUST"),
+        seededFinding("R4-F002", "MUST"),
+      ];
+
+      seedCompletedRound(
+        f,
+        4,
+        findings,
+        JSON.stringify([
+          ["R4-F001", rejected.seq],
+          ["R4-F002", accepted.seq],
+        ])
+      );
+      await openCeiling(f, PLAN_REVIEW, 4);
+      await resolveCeiling(f, PLAN_REVIEW, 4, "close: proceed with fixes");
+      confirmDelegate(f);
+    },
+    exit: 0,
+    check: (f) => {
+      const round = narrow(
+        f.read(5, "round.json"),
+        withFields({ scope: text, requests: listOf(jsonObject) })
+      );
+
+      assert.match(round.scope, /^Re-review round 5 \(full\)/u);
+      assert.equal(round.requests.length, 1);
+      assert.equal(
+        narrow(
+          f.read(5, "findings.json"),
+          withFields({ confirmations: listOf(jsonObject) })
+        ).confirmations.length,
+        1
+      );
+    },
+  },
+  {
+    name: "accepted MUST after a granted ceiling opens an escalation",
+    seed: async (f) => {
+      await seedAcceptedCeiling(f);
+      await grantCeiling(f);
+      await seedAcceptedRound(f, 5);
+      await seedAcceptedRound(f, 6);
+    },
+    exit: 4,
+    reason: "review-ceiling",
+    check: (f) => {
+      assert.deepEqual(defined(foldLedger(f.session).records.at(-1)).data, {
+        id: ceilingId(PLAN_REVIEW, 6),
+        state: "open",
+        summary: "ceiling 6 reached",
+      });
+    },
+  },
+  {
+    name: "code review ceiling names only the grant options",
+    seed: async (f) => {
+      lowCodeCap(f);
+      const first = await codeAccepted(f, 1);
+      const { review } = narrow(first.value, withFields({ review: text }));
+
+      await codeAccepted(f, 2, review);
+      await codeAccepted(f, 3, review);
+
+      return { review };
+    },
+    run: async (f) => {
+      const blocked = await f.call("code", "worktree");
+
+      return blocked;
+    },
+    exit: 4,
+    reason: "review-ceiling",
+    check: (f, result, ctx) => {
+      const { review } = narrow(ctx, withFields({ review: text }));
+
+      assertCeilingRefusal(result, review, 3, CODE_CEILING_OPTIONS);
+    },
+  },
+  {
+    name: "code review extend raises the ceiling by two rounds",
+    seed: async (f) => {
+      lowCodeCap(f);
+      const first = await codeAccepted(f, 1);
+      const { review } = narrow(first.value, withFields({ review: text }));
+
+      await codeAccepted(f, 2, review);
+      await codeAccepted(f, 3, review);
+      await openCeiling(f, review, 3);
+      await resolveCeiling(f, review, 3, "extend: converging review");
+
+      return { review };
+    },
+    run: async (f, ctx) => {
+      const { review } = narrow(ctx, withFields({ review: text }));
+
+      await codeAccepted(f, 4, review);
+      await codeAccepted(f, 5, review);
+      const blocked = await f.call("code", "worktree");
+
+      return blocked;
+    },
+    exit: 4,
+    reason: "review-ceiling",
+    check: (f, result, ctx) => {
+      const { review } = narrow(ctx, withFields({ review: text }));
+
+      assertCeilingRefusal(result, review, 5, CODE_CEILING_OPTIONS);
+    },
+  },
+  {
+    name: "code review defer grants nothing",
+    seed: async (f) => {
+      lowCodeCap(f);
+      const first = await codeAccepted(f, 1);
+
+      const firstReview = narrow(
+        first.value,
+        withFields({ review: text })
+      ).review;
+
+      await openCeiling(f, firstReview, 3);
+
+      return { review: firstReview };
+    },
+    run: async (f, ctx) => {
+      const { review } = narrow(ctx, withFields({ review: text }));
+      const launches = f.launches.length;
+      await assert.rejects(
+        resolveCeiling(f, review, 3, "defer: accept as follow-up"),
+        { reason: "invalid-record" }
+      );
+      const blocked = await f.call("code", "worktree");
+      assert.equal(f.launches.length, launches);
+
+      return blocked;
+    },
+    exit: 4,
+    reason: "escalation-open",
+    check: (f, result, ctx) => {
+      const { review } = narrow(ctx, withFields({ review: text }));
+
+      assertOpenCeiling(result, review, 3, CODE_CEILING_OPTIONS);
+    },
+  },
+  {
+    name: "cap past without a ceiling starts a round",
+    seed: async (f) => {
+      singlePlanTarget(f);
+
+      const ruling = await f.add("ruling", {
+        subject: `review:${PLAN_REVIEW}:R2-F001`,
+        ruling: "accepted",
+        fix: "proposed",
+        rationale: "Resolution",
+      });
+
+      seedCompletedRound(
+        f,
+        2,
+        [seededFinding("R2-F001", "MUST")],
+        JSON.stringify([["R2-F001", ruling.seq]])
+      );
+    },
+    run: async (f) => {
+      const result = await planAccepted(f, 3);
+      assert.match(result.output.summary, /round 3\/2/u);
+
+      return result;
+    },
+    exit: 0,
+    check: (f) => {
+      assert.equal(
+        narrow(f.read(3, "round.json"), withFields({ cap: numeric })).cap,
+        2
+      );
+    },
+  },
+  {
+    name: "incomplete round above the ceiling is reused",
+    seed: async (f) => {
+      await seedAcceptedCeiling(f);
+      seedRound(f, 5);
+      await openCeiling(f, PLAN_REVIEW, 4);
+      planDelegate(f, report("§ Work", "Defect 5", "MUST"));
+    },
+    exit: 0,
+    check: (f) => {
+      assert.ok(fs.existsSync(path.join(f.directory, "round-5/findings.json")));
+    },
+  },
+  {
+    name: "an unfinished round past the cap without a MUST completes",
+    seed: async (f) => {
+      seedCompletedRound(f, 2, [seededFinding("R2-F001", "SHOULD")]);
+      seedRound(f, 3);
+      planDelegate(f, CLEAN);
+    },
+    exit: 0,
+    check: (f) => {
+      assert.ok(fs.existsSync(path.join(f.directory, "round-3/findings.json")));
+    },
+  },
+];
+
+for (const row of admissionCases) {
+  test(`review ceiling: ${row.name}`, async () => {
     const f = await fixture();
 
     const ctx = await row.seed(f);
@@ -856,205 +813,194 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
 
     const result = await run(f, ctx);
 
-    assert.equal(result.exit, row.exit, row.name);
+    assert.equal(result.exit, row.exit);
 
     if (row.reason !== undefined) {
-      assert.equal(result.output.reason, row.reason, row.name);
+      assert.equal(result.output.reason, row.reason);
     }
 
     await row.check?.(f, result, ctx);
-  }
+  });
+}
+
+test("a rejection ruled before the ceiling is deferred gets a confirmation-only round", async () => {
+  const f = await fixture();
+
+  await seedAcceptedCeiling(f);
+  await f.add("ruling", {
+    subject: `review:${PLAN_REVIEW}:R4-F001`,
+    ruling: "rejected",
+    rationale: "Still broken",
+  });
+  await deferCeiling(f);
+  confirmDelegate(f);
+  const result = await f.call();
+  assert.equal(result.exit, 0, JSON.stringify(result));
+
+  assertConfirmationOnlyRound(f, 5);
 });
 
-test("zero-round ceiling resolutions run required review for pending rejections", async () => {
-  // Case 1: Rejection ruled before defer
-  {
-    const f = await fixture();
+test("a rejection ruled after the ceiling is deferred gets a confirmation-only round", async () => {
+  const f = await fixture();
 
-    await seedAcceptedCeiling(f);
-    await f.add("ruling", {
-      subject: `review:${PLAN_REVIEW}:R4-F001`,
-      ruling: "rejected",
-      rationale: "Still broken",
-    });
-    await deferCeiling(f);
-    confirmDelegate(f);
-    const result = await f.call();
-    assert.equal(result.exit, 0, JSON.stringify(result));
+  await seedAcceptedCeiling(f);
+  await deferCeiling(f);
+  await f.add("ruling", {
+    subject: `review:${PLAN_REVIEW}:R4-F001`,
+    ruling: "rejected",
+    rationale: "Late evidence",
+  });
+  confirmDelegate(f);
+  const result = await f.call();
+  assert.equal(result.exit, 0, JSON.stringify(result));
 
-    assertConfirmationOnlyRound(f, 5);
-  }
-
-  // Case 2: Rejection ruled after defer
-  {
-    const f = await fixture();
-
-    await seedAcceptedCeiling(f);
-    await deferCeiling(f);
-    await f.add("ruling", {
-      subject: `review:${PLAN_REVIEW}:R4-F001`,
-      ruling: "rejected",
-      rationale: "Late evidence",
-    });
-    confirmDelegate(f);
-    const result = await f.call();
-    assert.equal(result.exit, 0, JSON.stringify(result));
-
-    assertConfirmationOnlyRound(f, 5);
-  }
-
-  // Case 3: Mixed accepted and rejected findings with deferred ceiling
-  {
-    const f = await fixture();
-
-    singlePlanTarget(f);
-
-    const accepted = await f.add("ruling", {
-      subject: `review:${PLAN_REVIEW}:R4-F001`,
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Resolution",
-    });
-
-    const rejected = await f.add("ruling", {
-      subject: `review:${PLAN_REVIEW}:R4-F002`,
-      ruling: "rejected",
-      rationale: "Still broken",
-    });
-
-    seedCompletedRound(
-      f,
-      4,
-      [seededFinding("R4-F001", "MUST"), seededFinding("R4-F002", "MUST")],
-      JSON.stringify([
-        ["R4-F001", accepted.seq],
-        ["R4-F002", rejected.seq],
-      ])
-    );
-    await deferCeiling(f);
-    confirmDelegate(f);
-    const result = await f.call();
-    assert.equal(result.exit, 0, JSON.stringify(result));
-
-    const round = narrow(
-      f.read(5, "round.json"),
-      withFields({ scope: text, requests: listOf(jsonObject) })
-    );
-
-    assert.match(round.scope, /^Re-review round 5 \(full\)/u);
-    assert.equal(round.requests.length, 1);
-    assert.equal(
-      narrow(
-        f.read(5, "findings.json"),
-        withFields({ confirmations: listOf(jsonObject) })
-      ).confirmations.length,
-      1
-    );
-  }
-
-  // Case 4: Close with a pending rejection uses the confirmation-only prompt
-  {
-    const f = await fixture();
-
-    singlePlanTarget(f);
-
-    const rejected = await f.add("ruling", {
-      subject: `review:${PLAN_REVIEW}:R4-F001`,
-      ruling: "rejected",
-      rationale: "Still broken",
-    });
-
-    const findings = [seededFinding("R4-F001", "MUST")];
-    const rulings = [["R4-F001", rejected.seq]];
-    seedCompletedRound(f, 4, findings, JSON.stringify(rulings));
-    await openCeiling(f, PLAN_REVIEW, 4);
-    await resolveCeiling(f, PLAN_REVIEW, 4, "close: proceed with fixes");
-    confirmDelegate(f);
-    const result = await f.call();
-    assert.equal(result.exit, 0, JSON.stringify(result));
-
-    assertConfirmationOnlyRound(f, 5);
-  }
+  assertConfirmationOnlyRound(f, 5);
 });
 
-test("ceiling resolution grants once through the matching open key", async () => {
-  // Orphan resolution with a non-open key grants nothing.
-  {
-    const f = await fixture();
+test("a deferred ceiling runs a full review for an accepted and a rejected MUST", async () => {
+  const f = await fixture();
 
-    await seedAcceptedCeiling(f);
-    await resolveCeiling(f, PLAN_REVIEW, 4, "re-author: rewrite the plan", {
-      key: `${ceilingId(PLAN_REVIEW, 4)}:orphan`,
-    });
-    const result = await f.call();
-    assert.equal(result.exit, 4);
-    assert.equal(result.output.reason, "review-ceiling");
-    assert.deepEqual(defined(foldLedger(f.session).records.at(-1)).data, {
-      id: ceilingId(PLAN_REVIEW, 4),
-      state: "open",
-      summary: "ceiling 4 reached",
-    });
-  }
+  singlePlanTarget(f);
 
-  {
-    const f = await fixture();
+  const accepted = await f.add("ruling", {
+    subject: `review:${PLAN_REVIEW}:R4-F001`,
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Resolution",
+  });
 
-    await seedAcceptedCeiling(f);
-    await openCeiling(f, PLAN_REVIEW, 4);
-    await resolveCeiling(f, PLAN_REVIEW, 4, "re-author: first decision", {
-      key: `${ceilingId(PLAN_REVIEW, 4)}:resolved-1`,
-    });
-    await resolveCeiling(f, PLAN_REVIEW, 4, "re-author: repeated decision", {
-      key: `${ceilingId(PLAN_REVIEW, 4)}:resolved-2`,
-    });
-    await seedAcceptedRound(f, 5);
-    await seedAcceptedRound(f, 6);
-    const result = await f.call();
-    assert.equal(result.exit, 4);
-    assert.equal(result.output.reason, "review-ceiling");
+  const rejected = await f.add("ruling", {
+    subject: `review:${PLAN_REVIEW}:R4-F002`,
+    ruling: "rejected",
+    rationale: "Still broken",
+  });
 
-    const last = defined(foldLedger(f.session).records.at(-1));
+  seedCompletedRound(
+    f,
+    4,
+    [seededFinding("R4-F001", "MUST"), seededFinding("R4-F002", "MUST")],
+    JSON.stringify([
+      ["R4-F001", accepted.seq],
+      ["R4-F002", rejected.seq],
+    ])
+  );
+  await deferCeiling(f);
+  confirmDelegate(f);
+  const result = await f.call();
+  assert.equal(result.exit, 0, JSON.stringify(result));
 
-    assert.equal(last.kind, "escalation");
-    assert.equal(last.data.id, ceilingId(PLAN_REVIEW, 6));
-  }
+  const round = narrow(
+    f.read(5, "round.json"),
+    withFields({ scope: text, requests: listOf(jsonObject) })
+  );
+
+  assert.match(round.scope, /^Re-review round 5 \(full\)/u);
+  assert.equal(round.requests.length, 1);
+  assert.equal(
+    narrow(
+      f.read(5, "findings.json"),
+      withFields({ confirmations: listOf(jsonObject) })
+    ).confirmations.length,
+    1
+  );
 });
 
-test("saved ceiling and round cap ignore subsequent level cap raises", async () => {
-  {
-    const f = await fixture();
+test("a closed ceiling runs a confirmation-only round for a pending rejection", async () => {
+  const f = await fixture();
 
-    await seedAcceptedCeiling(f);
-    await grantCeiling(f);
-    setPlanRounds(f, "high", 8);
-    await recordLevel(f, "high");
-    await seedAcceptedRound(f, 5);
-    await seedAcceptedRound(f, 6);
-    const result = await callDefaultLevel(f);
-    assert.equal(result.exit, 4);
-    assert.equal(result.output.reason, "review-ceiling");
+  singlePlanTarget(f);
 
-    const last = defined(foldLedger(f.session).records.at(-1));
+  const rejected = await f.add("ruling", {
+    subject: `review:${PLAN_REVIEW}:R4-F001`,
+    ruling: "rejected",
+    rationale: "Still broken",
+  });
 
-    assert.equal(last.kind, "escalation");
-    assert.equal(last.data.id, ceilingId(PLAN_REVIEW, 6));
-  }
+  const findings = [seededFinding("R4-F001", "MUST")];
+  const rulings = [["R4-F001", rejected.seq]];
+  seedCompletedRound(f, 4, findings, JSON.stringify(rulings));
+  await openCeiling(f, PLAN_REVIEW, 4);
+  await resolveCeiling(f, PLAN_REVIEW, 4, "close: proceed with fixes");
+  confirmDelegate(f);
+  const result = await f.call();
+  assert.equal(result.exit, 0, JSON.stringify(result));
 
-  {
-    const f = await fixture();
+  assertConfirmationOnlyRound(f, 5);
+});
 
-    singlePlanTarget(f);
-    setPlanRounds(f, "high", 8);
-    seedCompletedRound(f, 1, []);
-    await recordLevel(f, "high");
-    const second = await callDefaultLevel(f);
-    assert.equal(second.exit, 0, JSON.stringify(second));
-    assert.equal(
-      narrow(f.read(2, "round.json"), withFields({ cap: numeric })).cap,
-      2
-    );
-    assert.equal(budgetState(f), "optional");
-  }
+test("a ceiling resolution whose key matches no open escalation grants nothing", async () => {
+  const f = await fixture();
+
+  await seedAcceptedCeiling(f);
+  await resolveCeiling(f, PLAN_REVIEW, 4, "re-author: rewrite the plan", {
+    key: `${ceilingId(PLAN_REVIEW, 4)}:orphan`,
+  });
+  const result = await f.call();
+  assert.equal(result.exit, 4);
+  assert.equal(result.output.reason, "review-ceiling");
+  assert.deepEqual(defined(foldLedger(f.session).records.at(-1)).data, {
+    id: ceilingId(PLAN_REVIEW, 4),
+    state: "open",
+    summary: "ceiling 4 reached",
+  });
+});
+
+test("a second resolution of one ceiling grants no further rounds", async () => {
+  const f = await fixture();
+
+  await seedAcceptedCeiling(f);
+  await openCeiling(f, PLAN_REVIEW, 4);
+  await resolveCeiling(f, PLAN_REVIEW, 4, "re-author: first decision", {
+    key: `${ceilingId(PLAN_REVIEW, 4)}:resolved-1`,
+  });
+  await resolveCeiling(f, PLAN_REVIEW, 4, "re-author: repeated decision", {
+    key: `${ceilingId(PLAN_REVIEW, 4)}:resolved-2`,
+  });
+  await seedAcceptedRound(f, 5);
+  await seedAcceptedRound(f, 6);
+  const result = await f.call();
+  assert.equal(result.exit, 4);
+  assert.equal(result.output.reason, "review-ceiling");
+
+  const last = defined(foldLedger(f.session).records.at(-1));
+
+  assert.equal(last.kind, "escalation");
+  assert.equal(last.data.id, ceilingId(PLAN_REVIEW, 6));
+});
+
+test("a granted ceiling ignores a later level with a higher round cap", async () => {
+  const f = await fixture();
+
+  await seedAcceptedCeiling(f);
+  await grantCeiling(f);
+  setPlanRounds(f, "high", 8);
+  await recordLevel(f, "high");
+  await seedAcceptedRound(f, 5);
+  await seedAcceptedRound(f, 6);
+  const result = await callDefaultLevel(f);
+  assert.equal(result.exit, 4);
+  assert.equal(result.output.reason, "review-ceiling");
+
+  const last = defined(foldLedger(f.session).records.at(-1));
+
+  assert.equal(last.kind, "escalation");
+  assert.equal(last.data.id, ceilingId(PLAN_REVIEW, 6));
+});
+
+test("the saved round cap ignores a later level with a higher round cap", async () => {
+  const f = await fixture();
+
+  singlePlanTarget(f);
+  setPlanRounds(f, "high", 8);
+  seedCompletedRound(f, 1, []);
+  await recordLevel(f, "high");
+  const second = await callDefaultLevel(f);
+  assert.equal(second.exit, 0, JSON.stringify(second));
+  assert.equal(
+    narrow(f.read(2, "round.json"), withFields({ cap: numeric })).cap,
+    2
+  );
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
 });
 
 test("an unfinished optional round stays admitted, repeats its warning and completes", async () => {
@@ -1069,7 +1015,7 @@ test("an unfinished optional round stays admitted, repeats its warning and compl
   const failed = await f.call();
 
   assert.equal(failed.output.reason, "review-failed");
-  assert.equal(budgetState(f), "allowed");
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "allowed");
   planDelegate(f, CLEAN);
   const resumed = await f.call();
 
@@ -1079,7 +1025,7 @@ test("an unfinished optional round stays admitted, repeats its warning and compl
     resumed.output.summary,
     /round 3 is past the round cap 2 and no MUST finding requires it/u
   );
-  assert.equal(budgetState(f), "optional");
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
 });
 
 // SECTION: Advisory review budget
@@ -1274,7 +1220,7 @@ test("accepted MUST fixes extend the round cap until a round has none", async ()
 
   await round("accepted");
   await round("deferred");
-  assert.equal(budgetState(f), "optional");
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
   // Round 2 repeats the accepted round-1 MUST on one unit, so accepting its finding needs a step-back outcome.
   await f.add("ruling", {
     subject: "step-back:plan-work.plan:2",
@@ -1289,5 +1235,5 @@ test("accepted MUST fixes extend the round cap until a round has none", async ()
   });
   severity = "SHOULD";
   assert.match(await round("accepted"), /round 3\/2/u);
-  assert.equal(budgetState(f), "optional");
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
 });

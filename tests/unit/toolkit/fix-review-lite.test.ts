@@ -32,12 +32,14 @@ import {
   jsonObject,
   listOf,
   narrow,
+  parseJson,
   readJson,
   text as textCheck,
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonValue } from "../../helpers/guards.ts";
 import { recordOpened, recordBound } from "../../helpers/ledger-setup.ts";
+import { onRelease } from "../../helpers/release.ts";
 import {
   designSource,
   fixture,
@@ -462,279 +464,257 @@ test("fix-review-lite brief: a missing config renders null launch values and a w
   );
 });
 
-test("fix-review-lite selection resolves the reviewed round across artifacts", async () => {
-  // fix-review-lite selection: picks the latest round of this artifact when a same-basename artifact has a later round
-  {
-    const f = await fixture();
+test("fix-review-lite selection: picks the latest round of this artifact when a same-basename artifact has a later round", async () => {
+  const f = await fixture();
 
-    await reviewed(f);
-    const other = path.join(f.root, "other", "work.plan.md");
-    put(f, "other/work.plan.md", planSource("Another body."));
-    await expectCall(f, 0, [
-      "review",
-      "run",
-      other,
-      "--kind",
-      "plan",
-      "--level",
-      "medium",
-      "--host",
-      "opencode",
-    ]);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, value } = await brief(f);
-    assert.equal(exit, 0);
-    assert.equal(defined(value)["round"], 1);
-  }
-
-  // fix-review-lite selection: an artifact outside the repository renders and collides with no repository review
-  {
-    const f = await fixture();
-
-    const outsideDir = fs.mkdtempSync(
-      path.join(os.tmpdir(), "fix-review-lite-outside-")
-    );
-
-    try {
-      const outside = path.join(outsideDir, "work.plan.md");
-      fs.writeFileSync(outside, planSource("Outside body."));
-      await expectCall(f, 0, [
-        "review",
-        "run",
-        outside,
-        "--kind",
-        "plan",
-        "--level",
-        "medium",
-        "--host",
-        "opencode",
-      ]);
-      await f.add("ruling", {
-        subject: "review:plan-work.plan:R1-F001",
-        ruling: "accepted",
-        fix: "proposed",
-        rationale: "Serialized writes fix it",
-      });
-      fs.appendFileSync(outside, "\n## Fix\nChanged.\n");
-      put(f, "skills/writer.ts");
-      gitStub(f, ["skills/writer.ts"]);
-      const { exit, value } = await brief(f, outside);
-      assert.equal(exit, 0);
-      assert.equal(defined(value)["round"], 1);
-    } finally {
-      fs.rmSync(outsideDir, { recursive: true, force: true });
-    }
-  }
-
-  // fix-review-lite selection: works with no bind record
-  {
-    const f = await fixture(false);
-
-    await expectCall(f, 0, [
-      "review",
-      "run",
-      f.plan,
-      "--kind",
-      "plan",
-      "--level",
-      "medium",
-      "--host",
-      "opencode",
-      "--spec",
-      f.spec,
-    ]);
-    await f.add("ruling", {
-      subject: "review:plan-work.plan:R1-F001",
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Serialized writes fix it",
-    });
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, value } = await brief(f);
-    assert.equal(exit, 0);
-    assert.equal(defined(value)["round"], 1);
-  }
+  await reviewed(f);
+  const other = path.join(f.root, "other", "work.plan.md");
+  put(f, "other/work.plan.md", planSource("Another body."));
+  await expectCall(f, 0, [
+    "review",
+    "run",
+    other,
+    "--kind",
+    "plan",
+    "--level",
+    "medium",
+    "--host",
+    "opencode",
+  ]);
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  const { exit, value } = await brief(f);
+  assert.equal(exit, 0);
+  assert.equal(defined(value)["round"], 1);
 });
 
-test("fix-review-lite refusals leave no file without reviewable accepted changes", async () => {
-  // fix-review-lite refusals: a round without artifactPath, an unreviewed artifact and a code-review artifact refuse without files
-  {
-    const f = await fixture();
+test("fix-review-lite selection: an artifact outside the repository renders and collides with no repository review", async () => {
+  const f = await fixture();
 
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const roundFile = path.join(f.directory, "round-1", "round.json");
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const metadata = JSON.parse(fs.readFileSync(roundFile, "utf-8"));
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    delete metadata.artifactPath;
-    fs.writeFileSync(roundFile, JSON.stringify(metadata));
-    const missing = await brief(f);
-    assert.equal(missing.exit, 4);
-    assert.equal(missing.output.reason, "nothing-to-review");
-    assert.deepEqual(briefFiles(f), []);
+  const outsideDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), "fix-review-lite-outside-")
+  );
 
-    put(f, "unreviewed.plan.md", "# Unreviewed\n");
+  onRelease(() => {
+    fs.rmSync(outsideDir, { recursive: true, force: true });
+  });
 
-    const unreviewed = await brief(f, path.join(f.root, "unreviewed.plan.md"));
-
-    assert.equal(unreviewed.output.reason, "nothing-to-review");
-
-    put(f, "change.code.md", "# Code\n");
-    const code = await brief(f, path.join(f.root, "change.code.md"));
-    assert.equal(code.exit, 1);
-    assert.equal(code.output.reason, "invalid-input");
-  }
-
-  // fix-review-lite refusals: no accepted finding refuses
-  {
-    const f = await fixture();
-
-    const callResult3 = await f.call();
-
-    assert.equal(callResult3.exit, 0);
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, output } = await brief(f);
-    assert.equal(exit, 4);
-    assert.equal(output.reason, "nothing-to-review");
-    assert.deepEqual(briefFiles(f), []);
-  }
-
-  // fix-review-lite refusals: no change since the round input refuses and leaves no file
-  {
-    const f = await fixture();
-
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"], () => ({
-      exit: 0,
-      stdout: "",
-      stderr: "",
-    }));
-    const { exit, output } = await brief(f);
-    assert.equal(exit, 4);
-    assert.equal(output.reason, "nothing-to-review");
-    assert.deepEqual(briefFiles(f), []);
-  }
-
-  // fix-review-lite refusals: an unexpected diff exit is a fault and leaves no file
-  {
-    const f = await fixture();
-
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"], () => ({
-      exit: 1,
-      stdout: "",
-      stderr: "access denied",
-    }));
-    const { exit, output } = await brief(f);
-    assert.equal(exit, 2);
-    assert.equal(output.reason, "fault");
-    assert.deepEqual(briefFiles(f), []);
-  }
-
-  // fix-review-lite refusals: an unreadable spec refuses
-  {
-    const f = await fixture();
-
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    fs.unlinkSync(f.spec);
-    const { exit, output } = await brief(f);
-    assert.equal(exit, 1);
-    assert.equal(output.reason, "invalid-input");
-  }
+  const outside = path.join(outsideDir, "work.plan.md");
+  fs.writeFileSync(outside, planSource("Outside body."));
+  await expectCall(f, 0, [
+    "review",
+    "run",
+    outside,
+    "--kind",
+    "plan",
+    "--level",
+    "medium",
+    "--host",
+    "opencode",
+  ]);
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Serialized writes fix it",
+  });
+  fs.appendFileSync(outside, "\n## Fix\nChanged.\n");
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  const { exit, value } = await brief(f, outside);
+  assert.equal(exit, 0);
+  assert.equal(defined(value)["round"], 1);
 });
 
-test("fix-review-lite spec states the reviewed text or its unavailability", async () => {
-  // fix-review-lite spec: an unchanged spec names one governing path and no snapshot
-  {
-    const f = await fixture();
+test("fix-review-lite selection: works with no bind record", async () => {
+  const f = await fixture(false);
 
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { text } = await brief(f);
-    assert.ok(text.includes(fs.realpathSync(f.spec)));
-    assert.doesNotMatch(text, /unavailable/u);
-  }
+  await expectCall(f, 0, [
+    "review",
+    "run",
+    f.plan,
+    "--kind",
+    "plan",
+    "--level",
+    "medium",
+    "--host",
+    "opencode",
+    "--spec",
+    f.spec,
+  ]);
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Serialized writes fix it",
+  });
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  const { exit, value } = await brief(f);
+  assert.equal(exit, 0);
+  assert.equal(defined(value)["round"], 1);
+});
 
-  // fix-review-lite spec: drift names the reviewed snapshot as the reviewed text
-  {
-    const f = await fixture();
+test("fix-review-lite refusals: a round without artifactPath, an unreviewed artifact and a code-review artifact refuse without files", async () => {
+  const f = await fixture();
 
-    await reviewed(f);
-    fs.appendFileSync(f.spec, "\n### REQ-2 — Added later\n");
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, text } = await brief(f);
-    assert.equal(exit, 0);
-    assert.ok(
-      text.includes(path.join(f.directory, "round-1", "spec.snapshot.md"))
-    );
-    assert.doesNotMatch(text, /unavailable/u);
-  }
+  await reviewed(f);
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  rewriteRound(f, 1, (metadata) => {
+    delete metadata["artifactPath"];
+  });
+  const missing = await brief(f);
+  assert.equal(missing.exit, 4);
+  assert.equal(missing.output.reason, "nothing-to-review");
+  assert.deepEqual(briefFiles(f), []);
 
-  // fix-review-lite spec: drift without a snapshot states the reviewed spec text is unavailable
-  {
-    const f = await fixture();
+  put(f, "unreviewed.plan.md", "# Unreviewed\n");
 
-    await reviewed(f);
-    fs.appendFileSync(f.spec, "\n### REQ-2 — Added later\n");
-    fs.rmSync(path.join(f.directory, "round-1", "spec.snapshot.md"), {
-      force: true,
-    });
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, text } = await brief(f);
-    assert.equal(exit, 0);
-    assert.match(text, /reviewed spec text is unavailable/u);
-  }
+  const unreviewed = await brief(f, path.join(f.root, "unreviewed.plan.md"));
 
-  // fix-review-lite spec: a rewritten snapshot that no longer matches the round hash is unavailable
-  {
-    const f = await fixture();
+  assert.equal(unreviewed.output.reason, "nothing-to-review");
 
-    await reviewed(f);
-    fs.appendFileSync(f.spec, "\n### REQ-2 — Added later\n");
-    fs.writeFileSync(
-      path.join(f.directory, "round-1", "spec.snapshot.md"),
-      "# Rewritten\n"
-    );
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, text } = await brief(f);
-    assert.equal(exit, 0);
-    assert.match(text, /reviewed spec text is unavailable/u);
-    assert.ok(
-      !text.includes(path.join(f.directory, "round-1", "spec.snapshot.md"))
-    );
-  }
+  put(f, "change.code.md", "# Code\n");
+  const code = await brief(f, path.join(f.root, "change.code.md"));
+  assert.equal(code.exit, 1);
+  assert.equal(code.output.reason, "invalid-input");
+});
 
-  // fix-review-lite spec: a snapshot that exists but cannot be read fails instead of reading as unavailable
-  {
-    const f = await fixture();
+test("fix-review-lite refusals: no accepted finding refuses", async () => {
+  const f = await fixture();
 
-    await reviewed(f);
-    fs.appendFileSync(f.spec, "\n### REQ-2 — Added later\n");
-    const snapshot = path.join(f.directory, "round-1", "spec.snapshot.md");
-    fs.rmSync(snapshot, { force: true });
-    fs.mkdirSync(snapshot);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, output, text } = await brief(f);
-    assert.notEqual(exit, 0);
-    assert.equal(text, "");
-    assert.match(output.summary, /EISDIR/u);
-  }
+  const callResult3 = await f.call();
+
+  assert.equal(callResult3.exit, 0);
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  const { exit, output } = await brief(f);
+  assert.equal(exit, 4);
+  assert.equal(output.reason, "nothing-to-review");
+  assert.deepEqual(briefFiles(f), []);
+});
+
+test("fix-review-lite refusals: no change since the round input refuses and leaves no file", async () => {
+  const f = await fixture();
+
+  await reviewed(f);
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"], () => ({
+    exit: 0,
+    stdout: "",
+    stderr: "",
+  }));
+  const { exit, output } = await brief(f);
+  assert.equal(exit, 4);
+  assert.equal(output.reason, "nothing-to-review");
+  assert.deepEqual(briefFiles(f), []);
+});
+
+test("fix-review-lite refusals: an unexpected diff exit is a fault and leaves no file", async () => {
+  const f = await fixture();
+
+  await reviewed(f);
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"], () => ({
+    exit: 1,
+    stdout: "",
+    stderr: "access denied",
+  }));
+  const { exit, output } = await brief(f);
+  assert.equal(exit, 2);
+  assert.equal(output.reason, "fault");
+  assert.deepEqual(briefFiles(f), []);
+});
+
+test("fix-review-lite refusals: an unreadable spec refuses", async () => {
+  const f = await fixture();
+
+  await reviewed(f);
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  fs.unlinkSync(f.spec);
+  const { exit, output } = await brief(f);
+  assert.equal(exit, 1);
+  assert.equal(output.reason, "invalid-input");
+});
+
+test("fix-review-lite spec: an unchanged spec names one governing path and no snapshot", async () => {
+  const f = await fixture();
+
+  await reviewed(f);
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  const { text } = await brief(f);
+  assert.ok(text.includes(fs.realpathSync(f.spec)));
+  assert.doesNotMatch(text, /unavailable/u);
+});
+
+test("fix-review-lite spec: drift names the reviewed snapshot as the reviewed text", async () => {
+  const f = await fixture();
+
+  await reviewed(f);
+  fs.appendFileSync(f.spec, "\n### REQ-2 — Added later\n");
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  const { exit, text } = await brief(f);
+  assert.equal(exit, 0);
+  assert.ok(
+    text.includes(path.join(f.directory, "round-1", "spec.snapshot.md"))
+  );
+  assert.doesNotMatch(text, /unavailable/u);
+});
+
+test("fix-review-lite spec: drift without a snapshot states the reviewed spec text is unavailable", async () => {
+  const f = await fixture();
+
+  await reviewed(f);
+  fs.appendFileSync(f.spec, "\n### REQ-2 — Added later\n");
+  fs.rmSync(path.join(f.directory, "round-1", "spec.snapshot.md"), {
+    force: true,
+  });
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  const { exit, text } = await brief(f);
+  assert.equal(exit, 0);
+  assert.match(text, /reviewed spec text is unavailable/u);
+});
+
+test("fix-review-lite spec: a rewritten snapshot that no longer matches the round hash is unavailable", async () => {
+  const f = await fixture();
+
+  await reviewed(f);
+  fs.appendFileSync(f.spec, "\n### REQ-2 — Added later\n");
+  fs.writeFileSync(
+    path.join(f.directory, "round-1", "spec.snapshot.md"),
+    "# Rewritten\n"
+  );
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  const { exit, text } = await brief(f);
+  assert.equal(exit, 0);
+  assert.match(text, /reviewed spec text is unavailable/u);
+  assert.ok(
+    !text.includes(path.join(f.directory, "round-1", "spec.snapshot.md"))
+  );
+});
+
+test("fix-review-lite spec: a snapshot that exists but cannot be read fails instead of reading as unavailable", async () => {
+  const f = await fixture();
+
+  await reviewed(f);
+  fs.appendFileSync(f.spec, "\n### REQ-2 — Added later\n");
+  const snapshot = path.join(f.directory, "round-1", "spec.snapshot.md");
+  fs.rmSync(snapshot, { force: true });
+  fs.mkdirSync(snapshot);
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  const { exit, output, text } = await brief(f);
+  assert.notEqual(exit, 0);
+  assert.equal(text, "");
+  assert.match(output.summary, /EISDIR/u);
 });
 
 test("fix-review-lite withholding: sensitive, outside, session and unlisted citations are withheld with reasons", async () => {
@@ -995,90 +975,85 @@ for (const aliases of [
   });
 }
 
-test("fix-review-lite consumer search excludes sessions roots and unlisted paths", async () => {
-  // fix-review-lite consumer search: excludes the sessions root and each flagged listed path, unsafe paths as globs
-  {
-    const f = await fixture();
+test("fix-review-lite consumer search: excludes the sessions root and each flagged listed path, unsafe paths as globs", async () => {
+  const f = await fixture();
 
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    put(f, ".env");
-    put(f, "src/secrets.yaml");
-    put(f, "weird secret.txt");
-    gitStub(f, [
-      "skills/writer.ts",
-      ".env",
-      "src/secrets.yaml",
-      "weird secret.txt",
-    ]);
-    const { exit, text } = await brief(f);
-    assert.equal(exit, 0);
-    assert.match(text, /git grep -n -I -F --untracked -e <name> -- \. /u);
-    assert.ok(!text.includes("-l -I"), "no names-only fallback");
-    assert.ok(text.includes('":(exclude,literal).scratch/dispatch-skills"'));
-    assert.ok(text.includes('":(exclude,literal).env"'));
-    assert.ok(text.includes('":(exclude,literal)src/secrets.yaml"'));
-    assert.ok(text.includes('":(exclude,glob)weird?secret.txt"'));
-    assert.ok(text.includes("`weird secret.txt`: sensitive"));
-  }
+  await reviewed(f);
+  put(f, "skills/writer.ts");
+  put(f, ".env");
+  put(f, "src/secrets.yaml");
+  put(f, "weird secret.txt");
+  gitStub(f, [
+    "skills/writer.ts",
+    ".env",
+    "src/secrets.yaml",
+    "weird secret.txt",
+  ]);
+  const { exit, text } = await brief(f);
+  assert.equal(exit, 0);
+  assert.match(text, /git grep -n -I -F --untracked -e <name> -- \. /u);
+  assert.ok(!text.includes("-l -I"), "no names-only fallback");
+  assert.ok(text.includes('":(exclude,literal).scratch/dispatch-skills"'));
+  assert.ok(text.includes('":(exclude,literal).env"'));
+  assert.ok(text.includes('":(exclude,literal)src/secrets.yaml"'));
+  assert.ok(text.includes('":(exclude,glob)weird?secret.txt"'));
+  assert.ok(text.includes("`weird secret.txt`: sensitive"));
+});
 
-  // fix-review-lite consumer search: a session outside the repository adds no sessions-root exclude
-  {
-    const f = await fixture();
+test("fix-review-lite consumer search: a session outside the repository adds no sessions-root exclude", async () => {
+  const f = await fixture();
 
-    await reviewed(f);
-    // The repository is a subfolder of the virtual root, so the session and its sessions root sit outside it.
-    const repo = path.join(f.root, "repo");
-    fs.mkdirSync(repo, { recursive: true });
-    patchManifest(f.session, { repositoryRoot: fs.realpathSync(repo) });
-    put(f, "repo/skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, text } = await brief(f);
-    assert.equal(exit, 0);
-    assert.ok(
-      text.includes("`skills/writer.ts:12-30`"),
-      "repository citation kept"
-    );
-    assert.ok(
-      !text.includes(":(exclude"),
-      "no exclude for the outside sessions root"
-    );
-  }
+  await reviewed(f);
+  // The repository is a subfolder of the virtual root, so the session and its sessions root sit outside it.
+  const repo = path.join(f.root, "repo");
+  fs.mkdirSync(repo, { recursive: true });
+  patchManifest(f.session, { repositoryRoot: fs.realpathSync(repo) });
+  put(f, "repo/skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  const { exit, text } = await brief(f);
+  assert.equal(exit, 0);
+  assert.ok(
+    text.includes("`skills/writer.ts:12-30`"),
+    "repository citation kept"
+  );
+  assert.ok(
+    !text.includes(":(exclude"),
+    "no exclude for the outside sessions root"
+  );
+});
 
-  // fix-review-lite consumer search: a listed path cited as unrenderable gets one glob exclude, an unlisted one none
-  {
-    const f = await fixture();
+test("fix-review-lite consumer search: a listed path cited as unrenderable gets one glob exclude, an unlisted one none", async () => {
+  const f = await fixture();
 
-    await reviewed(f);
-    put(f, "{{x}}/a.md");
-    put(f, "{{x}}/.env");
-    put(f, "skills/writer.ts");
+  await reviewed(f);
+  put(f, "{{x}}/a.md");
+  put(f, "{{x}}/.env");
+  put(f, "skills/writer.ts");
 
-    const diff = `${[
-      "--- a/work.plan.md",
-      "+++ b/work.plan.md",
-      "@@ -1 +1,3 @@",
-      " # Work",
-      "+Cites `{{x}}/a.md:1`, `{{x}}/.env:1` and `{{y}}/b.md:1`.",
-    ].join("\n")}\n`;
+  const diff = `${[
+    "--- a/work.plan.md",
+    "+++ b/work.plan.md",
+    "@@ -1 +1,3 @@",
+    " # Work",
+    "+Cites `{{x}}/a.md:1`, `{{x}}/.env:1` and `{{y}}/b.md:1`.",
+  ].join("\n")}\n`;
 
-    gitStub(f, ["{{x}}/a.md", "{{x}}/.env", "skills/writer.ts"], () => ({
-      exit: 1,
-      stdout: diff,
-      stderr: "",
-    }));
-    const { exit, text } = await brief(f);
-    assert.equal(exit, 0);
-    assert.ok(text.includes("`{ {x} }/a.md`: unrenderable name"));
-    assert.ok(text.includes("`{ {y} }/b.md`: unrenderable name"));
-    assert.equal(text.split('":(exclude,glob)??x??/a.md"').length - 1, 1);
-    // Sensitive and cited as unrenderable: one exclude, not one per reason.
-    assert.equal(text.split('":(exclude,glob)??x??/.env"').length - 1, 1);
-    assert.ok(
-      !text.includes("??y??"),
-      "unlisted unrenderable citation adds no exclude"
-    );
-  }
+  gitStub(f, ["{{x}}/a.md", "{{x}}/.env", "skills/writer.ts"], () => ({
+    exit: 1,
+    stdout: diff,
+    stderr: "",
+  }));
+  const { exit, text } = await brief(f);
+  assert.equal(exit, 0);
+  assert.ok(text.includes("`{ {x} }/a.md`: unrenderable name"));
+  assert.ok(text.includes("`{ {y} }/b.md`: unrenderable name"));
+  assert.equal(text.split('":(exclude,glob)??x??/a.md"').length - 1, 1);
+  // Sensitive and cited as unrenderable: one exclude, not one per reason.
+  assert.equal(text.split('":(exclude,glob)??x??/.env"').length - 1, 1);
+  assert.ok(
+    !text.includes("??y??"),
+    "unlisted unrenderable citation adds no exclude"
+  );
 });
 
 const diffCiting = (cited: string) =>
@@ -1744,8 +1719,7 @@ test("note skeleton: the summary keeps the absolute path and the filled note app
   );
   assert.ok(defined(head).includes(narrow(value?.["briefPath"], textCheck)));
   assert.ok((json ?? "").length > 0, "summary must include a note skeleton");
-  // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-  const skeleton = JSON.parse(defined(json));
+  const skeleton = parseJson(defined(json), jsonObject);
   assert.deepEqual(skeleton, {
     kind: "note",
     by: "orchestrator",
@@ -1872,8 +1846,7 @@ for (const [label, basename, model, keepLaunch, sessionBytes] of [
     assert.ok(Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES);
     assert.deepEqual(JSON.parse(defined(json)), defined(value)["noteSkeleton"]);
     assert.equal(
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      JSON.parse(defined(json)).key,
+      parseJson(defined(json), jsonObject)["key"],
       `fix-review-lite:${review}:1:1`
     );
 
@@ -2115,16 +2088,15 @@ test("owed lite round: a session with no bound plan or design owes nothing", asy
 });
 
 test("owed lite round: a round recorded for another artifact path with the same basename is not the bound artifact's round", async () => {
-  {
-    const f = await fixture();
+  const f = await fixture();
 
-    put(f, "other/work.plan.md", planSource("Another body."));
-    await runOther(f, path.join(f.root, "other/work.plan.md"));
-    await accept(f, "plan-work.plan", "R1-F001");
-    assert.deepEqual(owedNow(f), {});
-  }
+  put(f, "other/work.plan.md", planSource("Another body."));
+  await runOther(f, path.join(f.root, "other/work.plan.md"));
+  await accept(f, "plan-work.plan", "R1-F001");
+  assert.deepEqual(owedNow(f), {});
+});
 
-  // The brief picks the newest round of the bound artifact, so a later round of the other artifact does not hide it.
+test("owed lite round: a later round of a same-basename artifact does not hide the bound artifact's round", async () => {
   const f = await fixture();
 
   await reviewed(f);
@@ -2186,23 +2158,23 @@ test("owed lite round: a design bind owes its newest accepted design round", asy
   });
 });
 
-test("owed lite round: a round the brief cannot render is not owed and its warning names the round and the reason", async () => {
-  {
-    const f = await fixture();
+test("owed lite round: a round without a recorded spec is not owed and its warning names the round and the reason", async () => {
+  const f = await fixture();
 
-    await reviewed(f);
-    rewriteRound(f, 1, (metadata) => {
-      delete metadata["spec"];
-    });
+  await reviewed(f);
+  rewriteRound(f, 1, (metadata) => {
+    delete metadata["spec"];
+  });
 
-    const result = owedNow(f);
-    assert.equal(result.owed, undefined);
-    assert.match(
-      defined(result.warning),
-      /round 1 of plan-work.plan.*Round records no spec path and hash/u
-    );
-  }
+  const result = owedNow(f);
+  assert.equal(result.owed, undefined);
+  assert.match(
+    defined(result.warning),
+    /round 1 of plan-work.plan.*Round records no spec path and hash/u
+  );
+});
 
+test("owed lite round: a round whose spec cannot be read is not owed and its warning names the round and the reason", async () => {
   const f = await fixture();
 
   await reviewed(f);

@@ -326,61 +326,57 @@ const siblings = async (
   return { s, seqA, seqB, roundOne };
 };
 
-test("sibling reports stay open with correct rerun bindings", async () => {
-  // A rerun for the earlier report, then round 2 as a re-review.
-  {
-    const review = "demo-sibling-close";
+test("a rerun for the earlier sibling report leaves it open until its own changes note", async () => {
+  const review = "demo-sibling-close";
 
-    const { s, seqA, seqB, roundOne } = await siblings(review, "A", "rereview");
+  const { s, seqA, seqB, roundOne } = await siblings(review, "A", "rereview");
 
-    await s.note(`repository-changes:${review}:1:${seqB}`);
+  await s.note(`repository-changes:${review}:1:${seqB}`);
 
-    const [open] = await roundOne();
+  const [open] = await roundOne();
 
-    assert.equal(defined(open).reportSeq, seqA, "binds the remaining report");
-    assert.equal(
-      defined(open).rerunPending,
-      undefined,
-      "a finalized round 2 leaves no rerun binding"
-    );
-    await s.note(`repository-changes:${review}:1:${seqA}`);
-    assert.deepEqual(
-      await roundOne(),
-      [],
-      "a changes note closes the remaining report"
-    );
-  }
+  assert.equal(defined(open).reportSeq, seqA, "binds the remaining report");
+  assert.equal(
+    defined(open).rerunPending,
+    undefined,
+    "a finalized round 2 leaves no rerun binding"
+  );
+  await s.note(`repository-changes:${review}:1:${seqA}`);
+  assert.deepEqual(
+    await roundOne(),
+    [],
+    "a changes note closes the remaining report"
+  );
+});
 
-  // A rerun for the later report finalizes round 2 at whole-target scope.
-  {
-    const review = "demo-sibling-final-window";
+test("a rerun for the later sibling report leaves the earlier one open, and a late rerun note binds nothing", async () => {
+  const review = "demo-sibling-final-window";
 
-    const { s, seqA, roundOne } = await siblings(review, "B", "full");
+  const { s, seqA, roundOne } = await siblings(review, "B", "full");
 
-    const [open] = await roundOne();
+  const [open] = await roundOne();
 
-    assert.equal(defined(open).reportSeq, seqA, "binds the earlier report");
-    assert.equal(
-      defined(open).rerunPending,
-      undefined,
-      "the remaining sibling carries no rerun binding"
-    );
+  assert.equal(defined(open).reportSeq, seqA, "binds the earlier report");
+  assert.equal(
+    defined(open).rerunPending,
+    undefined,
+    "the remaining sibling carries no rerun binding"
+  );
 
-    // A rerun decision recorded after round 2 finalized cannot execute.
-    await s.note(`repository-rerun:${review}:1:${seqA}`, true);
+  // A rerun decision recorded after round 2 finalized cannot execute.
+  await s.note(`repository-rerun:${review}:1:${seqA}`, true);
 
-    const [late] = await roundOne();
+  const [late] = await roundOne();
 
-    assert.equal(
-      defined(late).rerunPending,
-      undefined,
-      "a late rerun note offers only the changes-note close"
-    );
-    await s.note(`repository-changes:${review}:1:${seqA}`);
-    assert.deepEqual(
-      await roundOne(),
-      [],
-      "a changes note closes the remaining report"
-    );
-  }
+  assert.equal(
+    defined(late).rerunPending,
+    undefined,
+    "a late rerun note offers only the changes-note close"
+  );
+  await s.note(`repository-changes:${review}:1:${seqA}`);
+  assert.deepEqual(
+    await roundOne(),
+    [],
+    "a changes note closes the remaining report"
+  );
 });

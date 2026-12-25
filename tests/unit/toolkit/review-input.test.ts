@@ -10,6 +10,7 @@ import {
   numeric,
   text,
   withFields,
+  readJson,
 } from "../../helpers/guards.ts";
 import {
   CONTEXT_MAP,
@@ -51,17 +52,16 @@ test("plan and design review launch without a sibling context map", async () => 
   }
 });
 
+test("an unbound plan review without a spec refuses with lint-errors even at a level with no rounds", async () => {
+  const f = await fixture(false, false);
+
+  const refused = await f.call("plan", f.plan, "low");
+  assert.equal(refused.exit, 4);
+  assert.equal(refused.output.reason, "lint-errors");
+  assert.equal(f.launches.length, 0);
+});
+
 test("plan and design review refuse without a user confirm of the current spec at every level", async () => {
-  // Unbound plan review without a spec refuses with lint-errors before zero-round skip
-  {
-    const f = await fixture(false, false);
-
-    const refused = await f.call("plan", f.plan, "low");
-    assert.equal(refused.exit, 4);
-    assert.equal(refused.output.reason, "lint-errors");
-    assert.equal(f.launches.length, 0);
-  }
-
   const f = await fixture(true, false);
 
   for (const level of ["low", "medium"]) {
@@ -155,9 +155,9 @@ test("plan and design reviewers read governed text without findings history", as
 
   assert.ok(designPrompt.includes(designInputPath));
   assert.equal(
-    JSON.parse(
-      fs.readFileSync(path.join(reviewDir, "round-1/round.json"), "utf-8")
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+    readJson(
+      path.join(reviewDir, "round-1/round.json"),
+      withFields({ target: text })
     ).target,
     artifactHash("design", designOriginal)
   );
@@ -196,7 +196,7 @@ test("resumed round reuses the same input path and bytes", async () => {
   const before = fs.readFileSync(inputPath, "utf-8");
   assert.doesNotMatch(before, /Review Findings & Resolutions/u);
   // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  delete (f.deps as { hook?: unknown }).hook;
+  delete f.deps.hook;
   const result = await f.call();
   assert.equal(result.exit, 0, JSON.stringify(result.output));
   assert.equal(fs.readFileSync(inputPath, "utf-8"), before);

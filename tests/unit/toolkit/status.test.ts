@@ -999,7 +999,6 @@ test("compact status points to the active round as history grows and rejects unr
   });
   const statusResult4 = await resume();
 
-  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
   assert.equal(statusResult4.value["reason"], "native-pending");
   putState(nativePath, {
     ...pending,
@@ -1063,7 +1062,6 @@ test("compact status points to the active round as history grows and rejects unr
 
   const capped = await resume();
 
-  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
   assert.deepEqual(capped.value, {
     next: "continue",
     reason: "checks-pending",

@@ -8,7 +8,6 @@ import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { admission } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import { createReviewCache } from "../../../skills/dispatch/scripts/toolkit/review-round-view.ts";
 import { planOf, withHeader } from "../../helpers/artifacts.ts";
 import {
@@ -37,6 +36,7 @@ import {
   taskPlan,
 } from "../../helpers/review-fixture.ts";
 import { expectCall } from "../../helpers/session-call.ts";
+import { roundBudget } from "./helpers/review-rounds.ts";
 import { leaseNames, patchManifest } from "./helpers/session.ts";
 
 test("review rounds capture dedupe clusters scope caps and design prompts", async () => {
@@ -102,10 +102,7 @@ test("review rounds capture dedupe clusters scope caps and design prompts", asyn
     defined(defined(prompt.split("- Scope: ")[1]).split("\n")[0]),
     /Review Findings & Resolutions/u
   );
-  assert.equal(
-    admission(f.session, foldLedger(f.session), "plan-work.plan").budget.state,
-    "optional"
-  );
+  assert.equal(roundBudget(f, "plan-work.plan").state, "optional");
 
   const design = f.artifact(
     "strategy.design.md",
@@ -199,50 +196,46 @@ const unchecked = async (
   assert.ok(!("openRepositoryChanges" in status), "no open report");
 };
 
-test("cli-only rounds run no repository check and carry no baseline", async () => {
-  {
-    const f = await fixture();
+test("a cli-only round runs no repository check", async () => {
+  const f = await fixture();
 
-    const done = await f.call();
+  const done = await f.call();
 
-    assert.equal(done.exit, 0, JSON.stringify(done.output));
-    await unchecked(f, done.value);
-  }
+  assert.equal(done.exit, 0, JSON.stringify(done.output));
+  await unchecked(f, done.value);
+});
 
-  // A target edit during fan-out supersedes the round to gen-2; with no
-  // native voice no baseline exists to carry.
-  {
-    const f = await fixture();
+test("a cli-only round that a target edit supersedes carries no baseline", async () => {
+  const f = await fixture();
 
-    let edit = true;
-    const { delegate } = f.deps;
-    f.deps.delegate = async (...args) => {
-      const value = await delegate(...args);
+  let edit = true;
+  const { delegate } = f.deps;
+  f.deps.delegate = async (...args) => {
+    const value = await delegate(...args);
 
-      if (edit) {
-        edit = false;
-        fs.appendFileSync(f.plan, "\n## Added\nMoved.\n");
-      }
+    if (edit) {
+      edit = false;
+      fs.appendFileSync(f.plan, "\n## Added\nMoved.\n");
+    }
 
-      return value;
-    };
+    return value;
+  };
 
-    const moved = await f.call();
+  const moved = await f.call();
 
-    assert.equal(moved.output.reason, "target-moved");
+  assert.equal(moved.output.reason, "target-moved");
 
-    const done = await f.call();
+  const done = await f.call();
 
-    assert.equal(done.exit, 0, JSON.stringify(done.output));
-    assert.equal(
-      fs.existsSync(
-        path.join(f.directory, "round-1/gen-2/checkout-baseline.json")
-      ),
-      false,
-      "a cli-only supersede carries no baseline"
-    );
-    await unchecked(f, done.value);
-  }
+  assert.equal(done.exit, 0, JSON.stringify(done.output));
+  assert.equal(
+    fs.existsSync(
+      path.join(f.directory, "round-1/gen-2/checkout-baseline.json")
+    ),
+    false,
+    "a cli-only supersede carries no baseline"
+  );
+  await unchecked(f, done.value);
 });
 
 test("a review cache reuses reads until the ledger moves or a round file is written", async () => {
