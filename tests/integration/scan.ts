@@ -7,6 +7,8 @@ import path from "node:path";
 import { LanguageVariant, SyntaxKind } from "typescript/ast";
 import { createScanner } from "typescript/ast/scanner";
 
+import { CONFIG_CANDIDATES } from "../../skills/dispatch/scripts/lib/config.ts";
+
 /** Absolute path of the shipped repository root. */
 export const OVERLAY_ROOT = path.resolve(import.meta.dirname, "..", "..");
 
@@ -63,6 +65,11 @@ export const scanOverlay = (root = OVERLAY_ROOT, withText = true) => {
           walk(full);
         }
 
+        continue;
+      }
+
+      // A maintainer's git-ignored config is no repository file, and test workers cannot read it.
+      if (CONFIG_CANDIDATES.some((name) => name === entry.name)) {
         continue;
       }
 
