@@ -16,6 +16,7 @@ Finish any open session on the version that started it.
 - On a medium- or high-risk plan, a `utility` agent with no project context reads the page once before delivery, and your agent corrects what it agrees with.
 - You can ask for a change after delivery: Dispatch reopens the session, runs the checks and a light review, lands a second local commit and rewrites the same walkthrough page, with a list of what changed since the first version. You can name commits made outside Dispatch to include, drop a change that has not landed, and have the commits of the work squashed into one. Standalone plans only ([change something after delivery](skills/dispatch/references/readme/implement.md#change-something-after-delivery)).
 - The diagnostics report shows the agents of `delegate run` as `voice`, not `reviewer`; runs captured earlier keep `reviewer`.
+- Writers and reviewers now prefer plain code over short, dense code; your repository's own style rules still come first.
 
 ## [0.9.4] - 2026-12-25
 

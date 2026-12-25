@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-15
-- **Updated**: 2026-12-25
+- **Updated**: 2026-12-26
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0017 (per-actor context packs with byte budgets), ADR 0024 (principle-guide contracts)
 
@@ -23,6 +23,7 @@ Each actor also needs a focused context pack with only the rules for its task. C
 - **Conflict reports:** Writers and verifiers report conflicts between host rules and their brief. Reviewers get no such instruction: precedence already makes them judge against host rules, and an instruction to drop conflicts could hide an artifact that contradicts a host rule.
 - **Ranked rules with reasons:** User intent, functional correctness and the simplicity floor come first and are never traded for brevity, because dropped or broken behaviour ships a defect. Maintainability and [proportionality](#proportionality) come second. Why: without one order, "be thorough" and "be simple" conflict, and each agent settles the conflict its own way. The review prompts, [review-severity.md](../../skills/dispatch/references/templates/review-severity.md) and [review-rules.md](../../skills/dispatch/references/review-rules.md) follow the same order ([ADR 0005](0005-review-rounds-policy.md)).
 - **Writer cleanup:** After the checks pass, the writer cleans its production diff once ([writer brief](../../skills/dispatch/references/templates/writer-brief.md) step 3). Why: the writer holds the context to tell a needless guard from a required one, and an unchecked cleanup edit could break work that already passed.
+- **Plain over short:** The simplicity order alone rewards deletion, so an agent could meet it with dense code that is hard to read; the bar therefore ranks plain code above short code. Rejected: a separate simplifier stage, because it repeats the writer cleanup and code review for one more launch; a list of style rules, because it imposes one language's taste on every host repository.
 - **Writer test deletion:** The writer deletes each of its own tests that misses the testing bar, because no later stage prunes them ([ADR 0018](0018-verification-stage-order-and-naming.md)).
 
 ### Proportionality

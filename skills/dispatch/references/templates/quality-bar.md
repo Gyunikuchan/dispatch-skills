@@ -42,7 +42,7 @@
 
 <!-- for: code,plan,design,writer -->
 
-- **maintainability** — Code is read and changed more than written, so favour fewer moving parts, clean code and clear names. Simplicity order: delete › reuse (search by name and behaviour) › stdlib or platform › installed dependency › new; extract on third use. A new requirement first deletes verified dead code, then reshapes only what it needs within owned paths, updating every reference. Learn why code exists before removing it; split by responsibility, not length.
+- **maintainability** — Code is read more than written, so favour fewer moving parts, clear names and plain over short code. Simplicity order: delete › reuse (search by name and behaviour) › stdlib or platform › installed dependency › new; extract on third use. A new requirement first deletes verified dead code, then reshapes only what it needs within owned paths, updating every reference. Learn why code exists before removing it; split by responsibility, not length.
 
 <!-- for: code,plan,design -->
 
