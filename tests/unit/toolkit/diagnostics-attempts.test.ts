@@ -94,7 +94,7 @@ test("OpenCode lifecycle steps survive failure without private data", async () =
 
     const seen = new Map<string, boolean | undefined>();
     f.deps.delegate = (platform, request) => {
-      seen.set(platform, request.collectLifecycle);
+      seen.set(platform, request.collectDiagnostics);
       request.onInvocation?.({
         platform,
         model: "m",

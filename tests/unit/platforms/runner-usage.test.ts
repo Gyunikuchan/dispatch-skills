@@ -75,7 +75,12 @@ test("OpenCode invocation rows attribute measured or launch model, effort, and w
 
     const pending = launchDelegate(
       withSettings(opencode),
-      { ...req, collectUsage: true, model: "launch/model", effort: "high" },
+      {
+        ...req,
+        collectDiagnostics: true,
+        model: "launch/model",
+        effort: "high",
+      },
       "cli",
       h.ports
     );
@@ -119,7 +124,7 @@ const windows = async (firstMs: number, pauseMs: number, resumeMs = 0) => {
     }),
     {
       ...req,
-      collectUsage: true,
+      collectDiagnostics: true,
       onResume: () => {
         h.clock.advance(pauseMs);
       },
@@ -162,7 +167,7 @@ test("Claude resume records per-launch fallback usage alongside cumulative model
 
   const pending = launchDelegate(
     claude,
-    { ...req, collectUsage: true, resume: "session", baseline },
+    { ...req, collectDiagnostics: true, resume: "session", baseline },
     "cli",
     h.ports
   );
@@ -200,7 +205,7 @@ test("resumed launch subtracts usage already recorded for its session", async ()
     claude,
     {
       ...req,
-      collectUsage: true,
+      collectDiagnostics: true,
       resume: "sess-win-1",
       baseline: { known: true, counted: prior },
     },
@@ -319,7 +324,7 @@ test("the session baseline reaches the observer without diagnostics", async () =
     spec,
     {
       ...req,
-      collectUsage: false,
+      collectDiagnostics: false,
       onInvocation: (row) => {
         rows.push(row);
       },
@@ -362,7 +367,7 @@ async function runAgyResumed(
     spec,
     {
       ...req,
-      collectUsage: true,
+      collectDiagnostics: true,
       model: "launch-model",
       effort: "low",
       ...opts,
@@ -513,7 +518,7 @@ test("session window: complete session read records session provenance, bands, a
 
   const pending = launchDelegate(
     claude,
-    { ...req, collectUsage: true, model: "haiku" },
+    { ...req, collectDiagnostics: true, model: "haiku" },
     "cli",
     h.ports
   );
@@ -574,7 +579,7 @@ test("session window: incomplete read falls back to stdout with transcript unava
 
     const pending = launchDelegate(
       withSettings(opencode),
-      { ...req, collectUsage: true },
+      { ...req, collectDiagnostics: true },
       "cli",
       h.ports
     );
@@ -612,7 +617,7 @@ test("session window: incomplete read falls back to stdout with transcript unava
 
     const pending = launchDelegate(
       claude,
-      { ...req, collectUsage: false, onInvocation: () => {} },
+      { ...req, collectDiagnostics: false, onInvocation: () => {} },
       "cli",
       h.ports
     );
@@ -713,7 +718,7 @@ test("OpenCode launch coverage and usage source name what the session and stdout
 
     const pending = launchDelegate(
       row.spec ?? withSettings(opencode),
-      { ...req, collectUsage: true },
+      { ...req, collectDiagnostics: true },
       "cli",
       h.ports
     );
@@ -786,7 +791,7 @@ test("usage baseline: Claude three-launch chain (session, result.usage, modelUsa
 
   const pending = launchDelegate(
     claude,
-    { ...req, collectUsage: true },
+    { ...req, collectDiagnostics: true },
     "cli",
     h.ports
   );
@@ -855,7 +860,7 @@ test("usage baseline: unmeasured middle or first launch leaves later cumulative 
 
     const pending = launchDelegate(
       claude,
-      { ...req, collectUsage: true },
+      { ...req, collectDiagnostics: true },
       "cli",
       h.ports
     );
@@ -917,7 +922,7 @@ test("usage baseline: unmeasured middle or first launch leaves later cumulative 
 
     const pending = launchDelegate(
       claude,
-      { ...req, collectUsage: true },
+      { ...req, collectDiagnostics: true },
       "cli",
       h.ports
     );
@@ -977,7 +982,7 @@ test("Delegate response counts exclude resumed overlap at the launch boundary", 
 
   const pending = launchDelegate(
     claude,
-    { ...req, collectUsage: true },
+    { ...req, collectDiagnostics: true },
     "cli",
     h.ports
   );
@@ -1049,7 +1054,7 @@ test("Delegate response counts exclude resumed overlap at the launch boundary", 
     claude,
     {
       ...req,
-      collectUsage: true,
+      collectDiagnostics: true,
       resume: "sess-wait2",
       baseline: { known: false, endMs: 2000 },
     },
@@ -1089,7 +1094,7 @@ test("session window: clock behind past 5 ms launches before deadline with incom
     claude,
     {
       ...req,
-      collectUsage: true,
+      collectDiagnostics: true,
       resume: "sess-behind",
       baseline: { known: true, endMs: 1000 },
     },
@@ -1125,7 +1130,7 @@ test("session window: a Claude launch stopped for wrap-up is measured through it
 
   const pending = launchDelegate(
     claude,
-    { ...req, collectUsage: true, timeoutMs: 1_800_000 },
+    { ...req, collectDiagnostics: true, timeoutMs: 1_800_000 },
     "cli",
     h.ports
   );
@@ -1162,7 +1167,7 @@ test("usage baseline: a fresh relaunch without effort counts its own session rep
 
   const pending = launchDelegate(
     spec,
-    { ...req, collectUsage: true, effort: "high" },
+    { ...req, collectDiagnostics: true, effort: "high" },
     "cli",
     h.ports
   );
@@ -1184,7 +1189,7 @@ test("Valid fallback survives an invalid transcript", async () => {
 
   const pending = launchDelegate(
     claude,
-    { ...req, collectUsage: true },
+    { ...req, collectDiagnostics: true },
     "cli",
     h.ports
   );
@@ -1241,7 +1246,7 @@ for (const fixture of [
 
     const pending = launchDelegate(
       claude,
-      { ...req, collectUsage: true },
+      { ...req, collectDiagnostics: true },
       "cli",
       h.ports
     );
@@ -1282,7 +1287,7 @@ test("a valid launch-window response measures zero even on failure", async () =>
 
   const pending = launchDelegate(
     claude,
-    { ...req, collectUsage: true },
+    { ...req, collectDiagnostics: true },
     "cli",
     h.ports
   );
@@ -1315,7 +1320,7 @@ test("an unchanged cumulative report retains its resume baseline without proving
     withReport(makeNudgeSpec("sess1"), { usage: () => ofSession(counted) }),
     {
       ...req,
-      collectUsage: true,
+      collectDiagnostics: true,
       resume: "sess1",
       baseline: { known: true, counted },
     },
@@ -1421,7 +1426,7 @@ const continueInterrupted = async (
     withReport(spec, { outcome: () => OK_OUTCOME }),
     {
       ...req,
-      collectUsage: true,
+      collectDiagnostics: true,
       resume: INTERRUPTED_SESSION,
       openLaunch: { startMs: SAVED_START_MS },
       ...options.request,
@@ -1679,7 +1684,7 @@ test("interrupted launch: a stalled resume reports each launch start to the laun
     claude,
     {
       ...req,
-      collectUsage: true,
+      collectDiagnostics: true,
       onLaunch: (launch) => {
         starts.push(launch);
       },
@@ -2029,7 +2034,7 @@ test("Codex resumed stdout fallback records the delta of the cumulative thread t
     withReport(codex, { outcome: () => OK_OUTCOME }),
     {
       ...req,
-      collectUsage: true,
+      collectDiagnostics: true,
       resume: "thread-1",
       baseline: { known: true, counted: { input: 100, output: 10 } },
     },
@@ -2060,7 +2065,7 @@ test("Codex resumed stdout fallback records the delta of the cumulative thread t
 test("a cut launch takes its usage from the session, never from the cut output", async () => {
   const cutOutput = '{"result":"R","usage":{"input_tokens":900';
 
-  const collected: Partial<DelegateRequest> = { collectUsage: true };
+  const collected: Partial<DelegateRequest> = { collectDiagnostics: true };
 
   const run = async (
     stdout: string,
@@ -2113,7 +2118,7 @@ test("a cut launch takes its usage from the session, never from the cut output",
   assert.equal(fromPreset.coverage, undefined);
 
   const fromResume = await run(cutOutput, ["resumed"], {
-    collectUsage: true,
+    collectDiagnostics: true,
     resume: "resumed",
   });
 

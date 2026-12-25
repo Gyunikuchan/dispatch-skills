@@ -13,9 +13,9 @@ import { nextStep, physicalIn } from "./fanout/step.ts";
 import type { Phase, Step } from "./fanout/step.ts";
 import {
   assertSlotLabels,
-  cliWaveState,
   fallbacksOf,
   firstModelOf,
+  LOGS_DIR,
   PROMPTS_DIR,
   readState,
   REPLIES_DIR,
@@ -189,7 +189,7 @@ const openGeneration = (
   const { dir, sessionRoot: session } = input;
   const deadline = deps.clock() + VOICE_DEADLINE_MS;
 
-  for (const name of [PROMPTS_DIR, SLOTS_DIR, REPLIES_DIR, "logs"]) {
+  for (const name of [PROMPTS_DIR, SLOTS_DIR, REPLIES_DIR, LOGS_DIR]) {
     fs.mkdirSync(path.join(dir, name), { recursive: true });
   }
 
@@ -472,7 +472,7 @@ export const fanOut = async (input: FanOutInput, call: FanOutCall) => {
     ran,
     /** The reported attempts that no slot held when the call started. */
     ignoredReports,
-    cliWave: cliWaveState(dir),
+    cliWave: generation.wave(),
     fallbacks: fallbacksOf(dir),
   };
 };

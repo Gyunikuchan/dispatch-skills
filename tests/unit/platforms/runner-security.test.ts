@@ -550,8 +550,7 @@ test("oversize and Windows shim-unsafe prompts spill to the brief file", async (
   const run = launchDelegate(claude, req, "cli", h.ports);
   await flush();
   h.finish(ok());
-  const done = await run;
-  assert.equal(done.briefFile, "/r/brief.md");
+  await run;
   // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
   assert.ok(h.fs.files.get("/r/brief.md")?.startsWith(GUARDRAIL_HEADER));
   assert.match(h.launches[0]?.argv[2] ?? "", /Brief file: \/r\/brief\.md/u);
@@ -565,7 +564,6 @@ test("Windows Claude exe receives a one-line pointer to the complete prompt", as
   h.finish(ok());
   const done = await pending;
   assert.equal(done.outcome.status, "ok");
-  assert.equal(done.briefFile, req.briefPath);
   assert.match(
     h.fs.files.get(req.briefPath) ?? "",
     /Review it\nReply exactly: hi/u
@@ -593,12 +591,11 @@ test("stable spill: the initial launch writes stableBriefPath and names it in th
   const h = harness(windows, { "/r/p.md": "Review it\nReply exactly: hi" });
   h.ports.binary = "C:/bin/claude.exe";
 
-  const { done, turnOne } = await spilledLaunch(h, {
+  const { turnOne } = await spilledLaunch(h, {
     ...req,
     stableBriefPath: STABLE_BRIEF,
   });
 
-  assert.equal(done.briefFile, STABLE_BRIEF);
   assert.equal(
     h.fs.files.get(STABLE_BRIEF)?.startsWith(GUARDRAIL_HEADER),
     true
@@ -649,7 +646,6 @@ test("stable spill: a write error on stableBriefPath spills to briefPath", async
   });
 
   assert.equal(done.outcome.status, "ok");
-  assert.equal(done.briefFile, req.briefPath);
   assert.equal(
     h.fs.files.get(req.briefPath)?.startsWith(GUARDRAIL_HEADER),
     true
@@ -695,7 +691,6 @@ test("timeout on POSIX: SIGTERM to the group, SIGKILL after 1 s, partial output 
   assert.deepEqual(h.signals, ["-50:SIGTERM", "-50:SIGKILL"]);
   h.finish(ok({ exit: null, stdout: "partial" }));
   const done = await run;
-  assert.equal(done.result?.timedOut, true);
   assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
   assert.match(
     done.outcome.status === "fail" ? done.outcome.detail : "",
@@ -711,8 +706,8 @@ test("timeout on Windows kills the process tree with taskkill /T /F", async () =
   assert.deepEqual(h.launches[1]?.argv, ["taskkill", "/pid", "50", "/T", "/F"]);
   assert.deepEqual(h.signals, []);
   h.finish(ok({ exit: 1, stdout: "" }));
-  // eslint-disable-next-line eslint/no-await-expression-member -- direct await member access is intentional in this assertion.
-  assert.equal((await run).result?.timedOut, true);
+  const { outcome } = await run;
+  assert.equal(outcome.status === "fail" && outcome.cls, "timeout");
 });
 
 test("OpenCode Windows timeout waits for its owned taskkill process", async () => {

@@ -31,7 +31,6 @@ import {
   underfillNote,
 } from "../../../skills/dispatch/scripts/toolkit/fanout/launch.ts";
 import {
-  cliWaveState,
   fallbacksOf,
   readState,
   savedOutcome,
@@ -2060,13 +2059,13 @@ test("native-first launch defers CLI work and consume replays its saved result",
     const native = first.filter((outcome) => outcome.state === "native");
     assert.equal(native.length, 1);
     assert.equal(defined(native[0]).slot, "claude[0]");
-    assert.equal(cliWaveState(dir), "pending");
+    assert.equal(readState(dir).wave, "pending");
     await fanOutcomes(input, f);
     assert.deepEqual(
       f.launches.map((launch) => launch.platform),
       ["agy"]
     );
-    assert.equal(cliWaveState(dir), "done");
+    assert.equal(readState(dir).wave, "done");
     replayed.length = 0;
     const resumed = await fanOutcomes(input, f);
     assert.deepEqual(
@@ -2224,7 +2223,7 @@ test("stale and replayed reports are ignored without ending a later launch", asy
       first.filter((outcome) => outcome.state === "native").length,
       1
     );
-    assert.equal(cliWaveState(dir), "pending");
+    assert.equal(readState(dir).wave, "pending");
     const native = first.find((outcome) => outcome.state === "native");
     assert.ok(native?.state === "native");
 
@@ -2243,7 +2242,7 @@ test("stale and replayed reports are ignored without ending a later launch", asy
     );
 
     assert.deepEqual(waveIgnored, ["claude[0]#deadbe"]);
-    assert.equal(cliWaveState(dir), "done");
+    assert.equal(readState(dir).wave, "done");
     fs.writeFileSync(native.replyPath, "valid answer");
 
     const { outcomes: third, ignoredReports: doneIgnored } = await fanOutIn(
@@ -2321,7 +2320,7 @@ test("native-only and native-first rosters skip the empty cli wave call", async 
       const launched = await fanOutcomes(input, f);
       const pending = launched.filter((outcome) => outcome.state === "native");
       assert.equal(pending.length, slots.length, name);
-      assert.equal(cliWaveState(dir), "done", name);
+      assert.equal(readState(dir).wave, "done", name);
 
       for (const outcome of pending) {
         assert.ok(outcome.state === "native");
@@ -2434,7 +2433,7 @@ test("launch keeps the cli wave pending only when cli work remains", async () =>
         f
       );
 
-      assert.equal(cliWaveState(dir), wave, name);
+      assert.equal(readState(dir).wave, wave, name);
     } finally {
       f.cleanup();
     }
@@ -2595,7 +2594,7 @@ test("the cli wave call leaves a missing, blank or blocked native reply pending 
         "done",
         name
       );
-      assert.equal(cliWaveState(input.dir), "done", name);
+      assert.equal(readState(input.dir).wave, "done", name);
       assert.equal(fs.readFileSync(slotFile, "utf-8"), savedBefore, name);
       assert.deepEqual(nativeEvents(), [], name);
 
@@ -4994,7 +4993,7 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
       0,
       "no cli launches before the new descriptors return"
     );
-    assert.equal(cliWaveState(dir), "pending", "the wave stays recoverable");
+    assert.equal(readState(dir).wave, "pending", "the wave stays recoverable");
     const fresh = waved.find((outcome) => outcome.slot === "agy[0]");
     assert.ok(fresh?.state === "native");
     assert.ok(fresh.attempt.startsWith("agy[0]#"));
@@ -5692,7 +5691,7 @@ test("a launchable native returns before the cli wave when a saved orphan waits"
       0,
       "no cli launches while a native is launchable"
     );
-    assert.equal(cliWaveState(dir), "pending", "the wave stays recoverable");
+    assert.equal(readState(dir).wave, "pending", "the wave stays recoverable");
   } finally {
     f.cleanup();
   }
@@ -6557,7 +6556,6 @@ const seedResumeState = (
       physicalSlot: "opencode[0]",
       platform: "opencode",
       model: "good",
-      position: { model: 0, mode: 0 },
       pending: "stall",
       baseline: { known: true },
       resumesUsed: 0,
@@ -6714,6 +6712,68 @@ test("interrupted launch: a rerun that starts fresh passes no saved open launch"
   }
 });
 
+const savedPlaceCases: {
+  name: string;
+  modes: ModeId[];
+  models: string[];
+  launches: [string | null, ModeId, string | null][];
+}[] = [
+  {
+    name: "a mode that left the list starts fresh in the mode at its index",
+    modes: ["desktop"],
+    models: ["good"],
+    launches: [["good", "desktop", null]],
+  },
+  {
+    name: "a mode that moved in the list resumes in its own mode",
+    modes: ["desktop", "cli"],
+    models: ["good"],
+    launches: [["good", "cli", "ses_abc"]],
+  },
+  {
+    name: "a model that moved in the list resumes on its own model",
+    modes: ["cli"],
+    models: ["other", "good"],
+    launches: [["good", "cli", "ses_abc"]],
+  },
+];
+
+test("a saved session resumes only in the model and mode that it was saved in, wherever they now stand", async () => {
+  for (const { name, modes, models, launches } of savedPlaceCases) {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const dir = path.join(f.session, "saved-place");
+
+      seedResumeState(path.join(dir, "logs"), {});
+      const calls: unknown[] = [];
+
+      f.deps.modes = () => modes;
+      f.deps.delegate = async (_p, req, mode) => {
+        await Promise.resolve();
+        calls.push([req.model, mode, req.resume]);
+
+        return { outcome: answerOutcome, invocations: [] };
+      };
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each case runs its own fixture in turn
+      await fanOutcomes(
+        {
+          dir,
+          slots: [slot("opencode", models)],
+          prompt: "question",
+          validate,
+        },
+        f
+      );
+
+      assert.deepEqual(calls, launches, name);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
 test("interrupted launch: an invalid saved open launch is ignored and the slot still resumes", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -6828,7 +6888,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
         physicalSlot: "opencode[0]",
         platform: "opencode",
         model: "good",
-        position: { model: 1, mode: 0 },
         pending: "stall",
         baseline: { known: true },
         resumesUsed: 1,
@@ -6892,7 +6951,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
         physicalSlot: "opencode[0]",
         platform: "opencode",
         model: "good",
-        position: { model: 1, mode: 0 },
         pending: "stall",
         baseline: { known: true },
         resumesUsed: 0,
@@ -6964,7 +7022,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
             physicalSlot: "opencode[0]",
             platform: "opencode",
             model: "second",
-            position: { model: 1, mode: 0 },
             pending: "stall",
             baseline: { known: true },
             resumesUsed: 1,
@@ -7026,7 +7083,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
           physicalSlot: "other[0]",
           platform: "opencode",
           model: "good",
-          position: { model: 0, mode: 0 },
           pending: "stall",
           baseline: { known: true },
           resumesUsed: 1,
@@ -7088,7 +7144,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
           physicalSlot: `${platform}[0]`,
           platform,
           model: "second",
-          position: { model: 1, mode: 0 },
           pending: "stall",
           baseline: { known: true },
           resumesUsed: 1,
@@ -7302,7 +7357,6 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
           physicalSlot: "opencode[0]",
           platform: "opencode",
           model: "good",
-          position: { model: 0, mode: 0 },
           pending: "stall",
           baseline: { known: true },
           resumesUsed: 1,
@@ -7352,7 +7406,6 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
           physicalSlot: "opencode[0]",
           platform: "opencode",
           model: "good",
-          position: { model: 0, mode: 0 },
           pending: "stall",
           baseline: { known: true },
           resumesUsed: 2,
@@ -7416,7 +7469,6 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
           physicalSlot: "opencode[0]",
           platform: "opencode",
           model: "good",
-          position: { model: 0, mode: 0 },
           pending: "report",
           baseline: { known: true },
           resumesUsed: 1,
@@ -7620,7 +7672,6 @@ test("saved session usage: new-layer record resumes without counting saved sessi
         physicalSlot: "codex[0]",
         platform: "codex",
         model: "good",
-        position: { model: 0, mode: 0 },
         pending: "stall",
         resumesUsed: 0,
         reportResumes: 0,
@@ -7728,7 +7779,6 @@ test("saved session usage: a slot with an invalid or missing baseline launches f
           physicalSlot: "codex[0]",
           platform: "codex",
           model: "good",
-          position: { model: 0, mode: 0 },
           pending: "stall",
           resumesUsed: 0,
           reportResumes: 0,
@@ -7744,7 +7794,6 @@ test("saved session usage: a slot with an invalid or missing baseline launches f
           physicalSlot: "codex[0]",
           platform: "codex",
           model: "good",
-          position: { model: 0, mode: 0 },
           pending: "stall",
           resumesUsed: 0,
           reportResumes: 0,
@@ -7803,7 +7852,6 @@ test("saved session usage: an unknown baseline resumes and passes its window end
         physicalSlot: "codex[0]",
         platform: "codex",
         model: "good",
-        position: { model: 0, mode: 0 },
         pending: "stall",
         resumesUsed: 0,
         reportResumes: 0,
@@ -7892,7 +7940,6 @@ test("a relaunch without the rejected effort leaves the stall resume count uncha
         physicalSlot: "codex[0]",
         platform: "codex",
         model: "good",
-        position: { model: 0, mode: 0 },
         pending: "stall",
         resumesUsed: 0,
         reportResumes: 0,
@@ -8282,7 +8329,6 @@ const seedResumedOpencode = (f: Fixture, name: string) => {
       physicalSlot: "opencode[0]",
       platform: "opencode",
       model: "b",
-      position: { model: 1, mode: 0 },
       pending: "stall",
       baseline: { known: true },
       resumesUsed: 0,
@@ -8790,7 +8836,6 @@ test("stableBriefPath is set only on a fresh launch of a fan-out with a spill di
           physicalSlot: "opencode[0]",
           platform: "opencode",
           model: "good",
-          position: { model: 0, mode: 0 },
           pending,
           baseline: { known: true },
           resumesUsed: 1,
@@ -8905,7 +8950,7 @@ test("a mixed native-only round returns before any CLI launch", async () => {
       const first = await fanOutcomes(input, f);
       assert.deepEqual(outcomeStates(first), ["codex[0]:native"]);
       assert.equal(f.launches.length, 0, "no CLI before the host launches");
-      assert.equal(cliWaveState(dir), "pending");
+      assert.equal(readState(dir).wave, "pending");
 
       const { replyPath } = nativeOf(first[0]);
 
@@ -8916,7 +8961,7 @@ test("a mixed native-only round returns before any CLI launch", async () => {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const second = await fanOutcomes(input, f);
       assert.equal(f.launches.length, 1);
-      assert.equal(cliWaveState(dir), "done");
+      assert.equal(readState(dir).wave, "done");
       assert.deepEqual(
         outcomeStates(second),
         readyAtSecondCall
@@ -8961,7 +9006,7 @@ test("unmixed native-only and CLI rounds keep their path", async () => {
     );
 
     assert.deepEqual(outcomeStates(nativeOnly), ["codex[0]:native"]);
-    assert.equal(cliWaveState(nativeDir), undefined);
+    assert.equal(readState(nativeDir).wave, undefined);
     assert.equal(f.launches.length, 0);
 
     const cliDir = path.join(f.session, "cli-only");
@@ -8978,7 +9023,7 @@ test("unmixed native-only and CLI rounds keep their path", async () => {
     );
 
     assert.deepEqual(outcomeStates(cliOnly), ["claude[0]:done"]);
-    assert.equal(cliWaveState(cliDir), undefined);
+    assert.equal(readState(cliDir).wave, undefined);
     assert.equal(f.launches.length, 1);
   } finally {
     f.cleanup();
@@ -9108,7 +9153,7 @@ test("a native-only round with a saved orphan returns a reported failure and ret
     assert.notEqual(fresh.attempt, pending.attempt);
     assert.ok(hasBlockedReason(fresh, "rh-only"));
     assert.equal(
-      cliWaveState(dir),
+      readState(dir).wave,
       undefined,
       "an orphan never makes a round mixed"
     );
@@ -9523,7 +9568,8 @@ test("alias handoff: a rerun after the handoff checkpoint resumes on the new ali
 
           assert.ok(isRecord(state));
           assert.equal(state["sessionId"], "S");
-          assert.deepEqual(state["position"], { model: 1, mode: 0 });
+          assert.equal(state["model"], "b");
+          assert.equal(state["mode"], "cli");
           assert.equal(state["origin"], "handoff");
 
           stopped = true;
@@ -9595,7 +9641,6 @@ test("alias handoff: a restored handoff that is skipped for quota cooldown gives
         physicalSlot: "copilot[0]",
         platform: "copilot",
         model: "b",
-        position: { model: 1, mode: 0 },
         pending: "stall",
         baseline: { known: true },
         resumesUsed: 0,

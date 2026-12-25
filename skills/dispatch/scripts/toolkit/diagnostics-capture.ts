@@ -493,8 +493,7 @@ export const observeCall = (
               platform,
               {
                 ...request,
-                collectUsage: true,
-                collectLifecycle: true,
+                collectDiagnostics: true,
                 onInvocation(row) {
                   collect(row, request);
 

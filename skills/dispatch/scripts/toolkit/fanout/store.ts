@@ -161,6 +161,8 @@ export interface FanOutInput {
 
 export const fanoutStateFile = (dir: string) => path.join(dir, "fanout.json");
 
+export const LOGS_DIR = "logs";
+
 export const PROMPTS_DIR = "prompts";
 
 export const REPLIES_DIR = "replies";
@@ -262,12 +264,6 @@ export interface FanoutState {
   /** Triggered and skipped early wrap-ups by logical slot, one per attempt. */
   wrapUps?: Readonly<Record<string, readonly WrapUpRecord[]>>;
 }
-
-export const cliWaveState = (dir: string) => {
-  const read = readFanoutState(dir);
-
-  return read.state === "ok" ? read.value.wave : undefined;
-};
 
 /** One entry per logical blocked attempt: repeated modes keep the same alias once, distinct reasons stay apart. */
 export const mergeBlocked = (

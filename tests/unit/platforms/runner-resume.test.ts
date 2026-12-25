@@ -123,7 +123,6 @@ test("silent delegate times out idle after the idle window, before the overall d
   assert.deepEqual(h.signals, ["-50:SIGTERM"]);
   h.finish(ok({ exit: null, stdout: "partial" }));
   const done = await run;
-  assert.equal(done.result?.timedOut, true);
   assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
   assert.match(
     done.outcome.status === "fail" ? done.outcome.detail : "",
@@ -233,7 +232,6 @@ test("resume: idle stall retries to the cap with the last valid session id", asy
     // eslint-disable-next-line no-await-in-loop
     const done = await run;
     assert.equal(h.launches.length, launches);
-    assert.equal(done.attempts, launches);
     assert.equal(done.outcome.status, terminal ? "fail" : "ok");
     assert.deepEqual(
       done.invocations.map(
@@ -282,7 +280,6 @@ test("resume: empty-output caps consecutive resumes at one even with a session i
   assert.match(h.launches[1]?.argv[1] ?? "", /resume:sess1/u);
 
   const done = await run;
-  assert.equal(done.attempts, 2);
   assert.equal(
     done.outcome.status === "fail" && done.outcome.cls,
     "empty-output"
@@ -585,7 +582,6 @@ test("resume prompt is one line with the guardrail reminder and continue prompt,
     const spilledResume = spilled.launches[1]?.argv[2] ?? "";
     assert.ok(spilledResume.includes(CONTINUE_PROMPT));
     assert.ok(!spilledResume.includes("Brief file:"));
-    assert.equal(spilledDone.briefFile, null);
   }
 });
 
@@ -844,7 +840,6 @@ test("stable spill: an in-run continue resume goes inline and leaves the stable 
   assert.equal(done.outcome.status, "ok");
   assert.equal(h.fs.files.get(stable), initial);
   assert.equal(h.fs.files.has("/r/log.spill.md"), false);
-  assert.equal(done.briefFile, null);
   assert.match(
     h.launches[0]?.argv[2] ?? "",
     /Brief file: \/r\/spill\/brief-codex-0-\.md$/u
@@ -898,7 +893,6 @@ test("silent-until-exit delegate is not idle-killed before its deadline", async 
   assert.deepEqual(h.signals, []);
   h.finish(ok());
   const done = await run;
-  assert.equal(done.result?.timedOut, false);
   assert.equal(done.outcome.status, "ok");
 });
 
@@ -922,7 +916,10 @@ test("active delegate is not idle while output keeps arriving", async () => {
   assert.deepEqual(h.signals, []);
   h.finish(ok());
   const done = await run;
-  assert.equal(done.result?.timedOut, false);
+  assert.notEqual(
+    done.outcome.status === "fail" && done.outcome.cls,
+    "timeout"
+  );
 });
 
 test("a launch reads the session store only while usage is collected, and ignores a cut report", async () => {
@@ -937,7 +934,7 @@ test("a launch reads the session store only while usage is collected, and ignore
 
     const pending = launchDelegate(
       withReport(claude, { usage: () => STDOUT_USAGE, session: () => "sess1" }),
-      { ...req, collectUsage: scenario !== "disabled" },
+      { ...req, collectDiagnostics: scenario !== "disabled" },
       "cli",
       h.ports
     );
@@ -969,7 +966,7 @@ test("a session read that throws leaves the outcome and the stdout usage in plac
 
   const pending = launchDelegate(
     withReport(claude, { usage: () => STDOUT_USAGE, session: () => "sess1" }),
-    { ...req, collectUsage: true },
+    { ...req, collectDiagnostics: true },
     "cli",
     h.ports
   );
@@ -1131,7 +1128,6 @@ test("OpenCode spawn failures with no PID preserve not-found without signaling o
       "not-found",
       timing
     );
-    assert.equal(result.result?.lifecycleError, undefined, timing);
     assert.deepEqual(h.signals, [], timing);
   }
 });
@@ -1239,7 +1235,7 @@ test("OpenCode lifecycle steps keep preparation, response and settlement separat
 
     const request = {
       ...req,
-      collectLifecycle: true,
+      collectDiagnostics: true,
       ...(scenario === "offline" && { endpoint: "http://127.0.0.1:9/v1" }),
     };
 

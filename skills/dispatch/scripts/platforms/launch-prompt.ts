@@ -50,7 +50,6 @@ const spillPointer = (briefFile: string) =>
   "Your full task brief was written to a file to keep it off the command line. " +
   `FIRST ACTION: read this file in full, then carry out the instructions it contains. Brief file: ${toPosixPath(briefFile)}`;
 
-/** A failure to write the per-slot stable file falls back to `briefPath`. */
 const spill = (
   prompt: string,
   { briefPath }: DelegateRequest,

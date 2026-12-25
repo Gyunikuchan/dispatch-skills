@@ -880,17 +880,11 @@ test("wrap-up stop: teardown failure returns timeout with no resume", async () =
   assert.ok(h.signals.length > 0, "expected wrap-up stop signal");
   h.finish(ok({ exit: null, stdout: '{"sessionID":"sess-op-123"}' }));
   const done = await run;
-  assert.equal(done.result?.wrapUpStop, true);
   assert.equal(h.launches.length, 1);
   assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
   assert.match(
     done.outcome.status === "fail" ? done.outcome.detail : "",
-    /partial output at/u
-  );
-  assert.ok(
-    done.result?.lifecycleError !== undefined &&
-      done.result?.lifecycleError !== null &&
-      done.result?.lifecycleError !== ""
+    /^opencode .*; partial output at/u
   );
 });
 

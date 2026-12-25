@@ -248,7 +248,7 @@ test("recorded failures map to the ported failure classes", () => {
 test("coverage list: copilot usage unavailable coverage", async () => {
   const run = await launchDelegate(
     SPECS.copilot,
-    { ...req, collectUsage: true },
+    { ...req, collectDiagnostics: true },
     "cli",
     runnerPorts(out("A response"))
   );
@@ -330,7 +330,6 @@ test("copilot retries an effort rejection once without the effort flag", async (
     );
 
     assert.equal(cls(run.outcome), "ok");
-    assert.equal(run.attempts, 2);
     assert.equal(ports.launches.length, 2);
     // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
     assert.ok(ports.launches[0]?.argv.includes("--reasoning-effort"));
