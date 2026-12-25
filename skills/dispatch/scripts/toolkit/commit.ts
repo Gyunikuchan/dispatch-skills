@@ -102,15 +102,11 @@ const commitFix = async (
       recorded = made.reviewFix;
     }
 
-    await tx.append({
-      kind: "integrate",
-      by: "tool",
-      data: {
-        phase: "fix",
-        commit,
-        reason: why,
-        ...(recorded && { reviewFix: recorded }),
-      },
+    await tx.event("integrate", {
+      phase: "fix",
+      commit,
+      reason: why,
+      ...(recorded && { reviewFix: recorded }),
     });
 
     return result({ commit, reason: why });

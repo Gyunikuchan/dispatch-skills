@@ -75,14 +75,10 @@ const recordSynced = async (
   data: { from: string; to: string; head: string; merge: string },
   resolved: string[]
 ): Promise<never> => {
-  await tx.append({
-    kind: "integrate",
-    by: "tool",
-    data: {
-      phase: "synced",
-      ...data,
-      ...(resolved.length && { resolved }),
-    },
+  await tx.event("integrate", {
+    phase: "synced",
+    ...data,
+    ...(resolved.length && { resolved }),
   });
 
   return refuse(
@@ -133,12 +129,11 @@ const conflictRefusal = async (
   started: { seq: number; to: string },
   unmerged: string[]
 ): Promise<never> => {
-  await tx.append({
-    kind: "integrate",
-    by: "tool",
-    key: `sync:conflict:${started.seq}:${pathsDigest(unmerged)}`,
-    data: { phase: "sync-conflict", to: started.to, paths: unmerged },
-  });
+  await tx.event(
+    "integrate",
+    { phase: "sync-conflict", to: started.to, paths: unmerged },
+    `${started.seq}:${pathsDigest(unmerged)}`
+  );
 
   return refuse(
     "sync-conflict",
@@ -196,10 +191,9 @@ const beginSync = async (
   await requireSupportedGit(deps, cwd);
   await requireClean(deps, cwd, uncommittedMessage("worktree deliver"));
 
-  const { seq } = await tx.append({
-    kind: "integrate",
-    by: "tool",
-    data: { phase: "sync-started", ...base },
+  const { seq } = await tx.event("integrate", {
+    phase: "sync-started",
+    ...base,
   });
 
   return present(

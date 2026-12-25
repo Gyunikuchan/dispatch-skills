@@ -77,20 +77,16 @@ const relaunchable = (input: CreateInput, previous: Launch) =>
 const supersede = async (input: CreateInput, previous: Launch) => {
   const { tx, id, section, rows, tier } = input;
 
-  await tx.append({
-    kind: "writer",
-    by: "tool",
-    data: {
-      phase: "launched",
-      task: id,
-      path: previous.record.data.path,
-      base: {
-        ...previous.record.data.base,
-        taskSection: section,
-        seq: tx.fold.lastSeq,
-      },
-      ...(tier !== undefined && { tier }),
+  await tx.event("writer", {
+    phase: "launched",
+    task: id,
+    path: previous.record.data.path,
+    base: {
+      ...previous.record.data.base,
+      taskSection: section,
+      seq: tx.fold.lastSeq,
     },
+    ...(tier !== undefined && { tier }),
   });
 
   return rows.length + 1;
@@ -215,16 +211,12 @@ const launchFresh = async (
     await ctx.deps.hook?.("create:after-add");
   }
 
-  await tx.append({
-    kind: "writer",
-    by: "tool",
-    data: {
-      phase: "launched",
-      task: id,
-      path: relative,
-      base: { commit: base, taskSection: section, seq: tx.fold.lastSeq },
-      ...(tier !== undefined && { tier }),
-    },
+  await tx.event("writer", {
+    phase: "launched",
+    task: id,
+    path: relative,
+    base: { commit: base, taskSection: section, seq: tx.fold.lastSeq },
+    ...(tier !== undefined && { tier }),
   });
 
   return { value: { task: id, launch: n, path: relative } };
@@ -377,15 +369,11 @@ export const submit = async (ctx: HandlerContext, id: string) => {
       candidateRef(ctx.manifest.safeSessionId, id, launch.launch),
       head,
     ]);
-    await tx.append({
-      kind: "writer",
-      by: "tool",
-      data: {
-        phase: "finished",
-        task: id,
-        launch: launch.launch,
-        candidate: head,
-      },
+    await tx.event("writer", {
+      phase: "finished",
+      task: id,
+      launch: launch.launch,
+      candidate: head,
     });
 
     return result({
@@ -434,10 +422,11 @@ export const abandon = async (ctx: HandlerContext) => {
       ]);
     }
 
-    await tx.append({
-      kind: "writer",
-      by: "tool",
-      data: { phase: "abandoned", task: id, launch: launch.launch, reason },
+    await tx.event("writer", {
+      phase: "abandoned",
+      task: id,
+      launch: launch.launch,
+      reason,
     });
 
     return result({

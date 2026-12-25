@@ -891,3 +891,35 @@ test("ledger append stores a phase that the toolkit writes with a repair warning
     f.cleanup();
   }
 });
+
+test("a tool event with equal data records again unless it follows the same row", async () => {
+  const f = sessionFixture({ memory: true });
+  const commit = "a".repeat(40);
+  const sync = { from: commit, to: commit, head: commit };
+  const conflict = { to: commit, paths: ["src/file.ts"] };
+
+  try {
+    await withLedger(f.session, f.deps, async ({ event }) => {
+      await event("integrate", { phase: "sync-started", ...sync });
+      await event("integrate", { phase: "sync-started", ...sync });
+
+      const first = { phase: "sync-conflict", ...conflict } as const;
+
+      const recorded = await event("integrate", first, "2:x");
+      const rerun = await event("integrate", first, "2:x");
+
+      assert.equal(recorded.deduped, false);
+      assert.deepEqual(rerun, { seq: recorded.seq, deduped: true });
+    });
+    assert.deepEqual(
+      foldLedger(f.session).records.map(({ key }) => key),
+      [
+        "integrate:sync-started:0",
+        "integrate:sync-started:1",
+        "integrate:sync-conflict:2:x",
+      ]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
