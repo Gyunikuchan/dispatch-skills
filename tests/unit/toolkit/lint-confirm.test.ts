@@ -33,10 +33,7 @@ const QUOTE = "I confirm the spec";
 const STAMP = `> **Status:** approved by user — "${QUOTE}" (1970-01-01)`;
 const SPEC_HASH = artifactHash("spec", SPEC);
 
-const fixture = async (
-  t: { after: (fn: () => void) => void },
-  source = SPEC
-) => {
+const fixture = async (source = SPEC) => {
   const f = sessionFixture({ memory: true });
   const file = f.artifact("s.spec.md", source);
   f.artifact("other.spec.md", source);
@@ -74,8 +71,8 @@ const fixture = async (
   return { f, file, confirms, run, confirm };
 };
 
-test("lint run --confirm appends confirm first, stamps Status, and keeps the spec hash", async (t) => {
-  const { f, file, confirms, confirm } = await fixture(t);
+test("lint run --confirm appends confirm first, stamps Status, and keeps the spec hash", async () => {
+  const { f, file, confirms, confirm } = await fixture();
   const first = await confirm();
   assert.equal(first.exit, 0, first.summary);
   const [row] = confirms();
@@ -117,8 +114,8 @@ test("lint run --confirm appends confirm first, stamps Status, and keeps the spe
   );
 });
 
-test("a rerun after a crash between the append and the stamp dedupes the record and stamps", async (t) => {
-  const { f, file, confirms, confirm } = await fixture(t);
+test("a rerun after a crash between the append and the stamp dedupes the record and stamps", async () => {
+  const { f, file, confirms, confirm } = await fixture();
 
   await appendRecords(
     f.session,
@@ -144,8 +141,8 @@ test("a rerun after a crash between the append and the stamp dedupes the record 
   );
 });
 
-test("a spec change refuses confirm until an edit records it, then restamps with the new date", async (t) => {
-  const { f, file, confirms, run, confirm } = await fixture(t);
+test("a spec change refuses confirm until an edit records it, then restamps with the new date", async () => {
+  const { f, file, confirms, run, confirm } = await fixture();
   const first = await confirm();
   assert.equal(first.exit, 0, first.summary);
 
@@ -188,8 +185,8 @@ test("a spec change refuses confirm until an edit records it, then restamps with
   );
 });
 
-test("another quote for a confirmed spec refuses key-conflict and leaves the file", async (t) => {
-  const { file, confirms, confirm } = await fixture(t);
+test("another quote for a confirmed spec refuses key-conflict and leaves the file", async () => {
+  const { file, confirms, confirm } = await fixture();
   const first = await confirm();
   assert.equal(first.exit, 0, first.summary);
   const stamped = fs.readFileSync(file, "utf-8");
@@ -201,8 +198,8 @@ test("another quote for a confirmed spec refuses key-conflict and leaves the fil
   assert.equal(fs.readFileSync(file, "utf-8"), stamped);
 });
 
-test("lint run --confirm refuses with no record and no write", async (t) => {
-  const { f, file, confirms, run } = await fixture(t);
+test("lint run --confirm refuses with no record and no write", async () => {
+  const { f, file, confirms, run } = await fixture();
   const otherFile = path.join(f.root, "other.spec.md");
   const planFile = path.join(f.root, "p.plan.md");
 
@@ -259,8 +256,8 @@ test("lint run --confirm refuses with no record and no write", async (t) => {
   }
 });
 
-test("lint run --confirm refuses lint errors, including a spec with no header Status line", async (t) => {
-  const broken = await fixture(t, "# Spec\n\n> **Status:** draft\n");
+test("lint run --confirm refuses lint errors, including a spec with no header Status line", async () => {
+  const broken = await fixture("# Spec\n\n> **Status:** draft\n");
   const result = await broken.confirm();
   assert.equal(result.exit, 4);
   assert.equal(result.reason, "lint-errors");
@@ -271,7 +268,7 @@ test("lint run --confirm refuses lint errors, including a spec with no header St
   );
 
   const bare = SPEC.replace("> **Status:** draft\n\n", "");
-  const noStatus = await fixture(t, bare);
+  const noStatus = await fixture(bare);
   const refused = await noStatus.confirm();
   assert.equal(refused.exit, 4);
   assert.equal(refused.reason, "lint-errors");

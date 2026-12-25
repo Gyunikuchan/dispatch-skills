@@ -343,10 +343,7 @@ const incrementPlan = ({
     ),
   ].join("\n");
 
-const traceFixture = (
-  t: { after: (fn: () => void) => void },
-  specCount = 13
-) => {
+const traceFixture = (specCount = 13) => {
   const f = sessionFixture({ memory: true });
   f.artifact("s.spec.md", specOf(specCount));
 
@@ -360,8 +357,8 @@ const BOUND = { spec: "s.spec.md", design: "x.design.md" };
 const SCOPED = [1, 2, 3, 4, 5, 13].map(reqId);
 
 describe("governing traceability", () => {
-  test("a bound increment plan lints against only its scoped requirements", (t) => {
-    const f = traceFixture(t);
+  test("a bound increment plan lints against only its scoped requirements", () => {
+    const f = traceFixture();
     const design = designOf({ approach: APPROACH });
     f.artifact("x.design.md", design);
 
@@ -382,8 +379,8 @@ describe("governing traceability", () => {
     );
   });
 
-  test("a bound design plan whose Parent pin names no increment warns without blocking", (t) => {
-    const f = traceFixture(t);
+  test("a bound design plan whose Parent pin names no increment warns without blocking", () => {
+    const f = traceFixture();
     const design = designOf({ approach: APPROACH });
     f.artifact("x.design.md", design);
 
@@ -411,8 +408,8 @@ describe("governing traceability", () => {
     );
   });
 
-  test("a bound increment plan omitting a scoped requirement or citing an out-of-scope one is blocked", (t) => {
-    const f = traceFixture(t);
+  test("a bound increment plan omitting a scoped requirement or citing an out-of-scope one is blocked", () => {
+    const f = traceFixture();
     const design = designOf({ approach: APPROACH });
     f.artifact("x.design.md", design);
 
@@ -441,8 +438,8 @@ describe("governing traceability", () => {
     );
   });
 
-  test("a bound increment plan with stale traceability or out-of-scope paths is blocked", (t) => {
-    const f = traceFixture(t);
+  test("a bound increment plan with stale traceability or out-of-scope paths is blocked", () => {
+    const f = traceFixture();
     const design = designOf({ approach: APPROACH });
     f.artifact("x.design.md", design);
     const bound = { repositoryRoot: f.root, binding: BOUND };
@@ -509,8 +506,8 @@ describe("governing traceability", () => {
     assert.deepEqual(codesOf(missing.errors), ["design-traceability"]);
   });
 
-  test("an increment no Approach bullet or Scope line assigns a requirement is blocked", (t) => {
-    const f = traceFixture(t);
+  test("an increment no Approach bullet or Scope line assigns a requirement is blocked", () => {
+    const f = traceFixture();
 
     const design = designOf({
       approach: ["- REQ-1 → Lint gate in `I01`."],
@@ -554,8 +551,8 @@ describe("governing traceability", () => {
     assert.deepEqual(scopedResult.errors, []);
   });
 
-  test("a bound governing artifact that is unreadable fails closed", (t) => {
-    const f = traceFixture(t);
+  test("a bound governing artifact that is unreadable fails closed", () => {
+    const f = traceFixture();
     const design = designOf({ approach: APPROACH });
     f.artifact("x.design.md", design);
 
@@ -584,8 +581,8 @@ describe("governing traceability", () => {
     assert.match(defined(noDesign.errors[0]).message, /gone\.design\.md/u);
   });
 
-  test("a Parent pin blocks traceability defects and keeps out-of-scope paths advisory", (t) => {
-    const f = traceFixture(t);
+  test("a Parent pin blocks traceability defects and keeps out-of-scope paths advisory", () => {
+    const f = traceFixture();
     const design = designOf({ approach: APPROACH });
     f.artifact("x.design.md", design);
 
@@ -616,8 +613,8 @@ describe("governing traceability", () => {
     );
   });
 
-  test("an unreadable pinned governing spec warns without blocking", (t) => {
-    const f = traceFixture(t);
+  test("an unreadable pinned governing spec warns without blocking", () => {
+    const f = traceFixture();
 
     const plan = f.artifact(
       "spec-pinned.plan.md",
@@ -642,8 +639,8 @@ describe("governing traceability", () => {
     );
   });
 
-  test("an unparseable governing spec blocks when bound and warns when pinned", (t) => {
-    const f = traceFixture(t);
+  test("an unparseable governing spec blocks when bound and warns when pinned", () => {
+    const f = traceFixture();
     f.artifact("s.spec.md", "# Spec\n\nNo requirements here.\n");
     const design = designOf({ approach: APPROACH });
     f.artifact("x.design.md", design);
@@ -685,8 +682,8 @@ describe("governing traceability", () => {
     );
   });
 
-  test("an unparseable pinned design warns without blocking the plan", (t) => {
-    const f = traceFixture(t);
+  test("an unparseable pinned design warns without blocking the plan", () => {
+    const f = traceFixture();
     const broken = "# Design\n## Increment Dependency Graph\n";
     f.artifact("x.design.md", broken);
 
@@ -707,8 +704,8 @@ describe("governing traceability", () => {
     );
   });
 
-  test("a bound design omitting or misciting spec requirements is blocked", (t) => {
-    const f = traceFixture(t);
+  test("a bound design omitting or misciting spec requirements is blocked", () => {
+    const f = traceFixture();
 
     const complete = lintArtifact(
       f.artifact("full.design.md", designOf({ approach: APPROACH })),
@@ -756,8 +753,8 @@ describe("governing traceability", () => {
     );
   });
 
-  test("a design increment that maps to no REQ blocks lint", (t) => {
-    const f = traceFixture(t);
+  test("a design increment that maps to no REQ blocks lint", () => {
+    const f = traceFixture();
 
     const { errors } = lintArtifact(
       f.artifact(
@@ -775,8 +772,8 @@ describe("governing traceability", () => {
     );
   });
 
-  test("a pinned design without the increment gives one warning that names the design", (t) => {
-    const f = traceFixture(t);
+  test("a pinned design without the increment gives one warning that names the design", () => {
+    const f = traceFixture();
     const design = designOf({ approach: APPROACH });
     f.artifact("x.design.md", design);
 
@@ -797,8 +794,8 @@ describe("governing traceability", () => {
     );
   });
 
-  test("an unreadable pinned design gives one warning that the paths are unchecked", (t) => {
-    const f = traceFixture(t);
+  test("an unreadable pinned design gives one warning that the paths are unchecked", () => {
+    const f = traceFixture();
 
     const result = lintArtifact(
       f.artifact(

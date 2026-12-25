@@ -210,68 +210,64 @@ describe("toolkit CLI rulings contract", () => {
     );
   });
 
-  test("bind renders findings only after a completed review", async () => {
-    // bind after a completed review renders its findings section
-    {
-      const f = sessionFixture({ memory: true });
+  test("bind after a completed review renders its findings section", async () => {
+    const f = sessionFixture({ memory: true });
 
-      f.artifact("mission.spec.md", cleanSpec());
+    f.artifact("mission.spec.md", cleanSpec());
 
-      const plan = f.artifact(
-        "work.plan.md",
-        cleanPlan(
-          "## Review Findings & Resolutions\n*No reviews conducted yet.*\n"
-        )
-      );
+    const plan = f.artifact(
+      "work.plan.md",
+      cleanPlan(
+        "## Review Findings & Resolutions\n*No reviews conducted yet.*\n"
+      )
+    );
 
-      saveRound(f.session, "plan-work.plan", 1, {
-        findings: [OPEN_FINDING],
-      });
-      const file = path.join(f.root, "bind.json");
-      fs.writeFileSync(
-        file,
-        JSON.stringify({
-          kind: "bind",
-          by: "orchestrator",
-          key: "bind",
-          data: { spec: "mission.spec.md", plan: "work.plan.md" },
-        })
-      );
+    saveRound(f.session, "plan-work.plan", 1, {
+      findings: [OPEN_FINDING],
+    });
+    const file = path.join(f.root, "bind.json");
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        kind: "bind",
+        by: "orchestrator",
+        key: "bind",
+        data: { spec: "mission.spec.md", plan: "work.plan.md" },
+      })
+    );
 
-      const { value: raw } = await expectCall(f, 0, ["ledger", "append", file]);
+    const { value: raw } = await expectCall(f, 0, ["ledger", "append", file]);
 
-      const value = narrow(raw, jsonObject);
-      assert.equal(value["findingsSection"], "updated", JSON.stringify(value));
-      assert.match(
-        fs.readFileSync(plan, "utf-8"),
-        /- \*\*Round 1\*\*: 1 finding/u
-      );
-    }
+    const value = narrow(raw, jsonObject);
+    assert.equal(value["findingsSection"], "updated", JSON.stringify(value));
+    assert.match(
+      fs.readFileSync(plan, "utf-8"),
+      /- \*\*Round 1\*\*: 1 finding/u
+    );
+  });
 
-    // bind before any review leaves the artifact unchanged
-    {
-      const f = sessionFixture({ memory: true });
+  test("bind before any review leaves the artifact unchanged", async () => {
+    const f = sessionFixture({ memory: true });
 
-      f.artifact("mission.spec.md", cleanSpec());
-      const source = cleanPlan("No findings section yet.\n");
-      const plan = f.artifact("work.plan.md", source);
-      const file = path.join(f.root, "bind.json");
-      fs.writeFileSync(
-        file,
-        JSON.stringify({
-          kind: "bind",
-          by: "orchestrator",
-          key: "bind",
-          data: { spec: "mission.spec.md", plan: "work.plan.md" },
-        })
-      );
+    f.artifact("mission.spec.md", cleanSpec());
+    const source = cleanPlan("No findings section yet.\n");
+    const plan = f.artifact("work.plan.md", source);
+    const file = path.join(f.root, "bind.json");
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        kind: "bind",
+        by: "orchestrator",
+        key: "bind",
+        data: { spec: "mission.spec.md", plan: "work.plan.md" },
+      })
+    );
 
-      const { value: raw } = await expectCall(f, 0, ["ledger", "append", file]);
+    const { value: raw } = await expectCall(f, 0, ["ledger", "append", file]);
 
-      const value = narrow(raw, jsonObject);
-      assert.equal("findingsSection" in value, false);
-      assert.equal(fs.readFileSync(plan, "utf-8"), source);
-    }
+    const value = narrow(raw, jsonObject);
+    assert.equal("findingsSection" in value, false);
+    assert.equal(fs.readFileSync(plan, "utf-8"), source);
   });
 });
 
@@ -428,46 +424,38 @@ describe("deviation rulings", () => {
     );
   });
 
-  test("a deviation ruling warns when the spec cannot verify its REQ", async () => {
-    // no bound spec
-    {
-      const { ruling } = rulingFixture();
+  test("a deviation ruling warns when no spec is bound", async () => {
+    const { ruling } = rulingFixture();
 
-      const result = await ruling("deviation:REQ-1");
-      assert.equal(result.exit, 0, result.output.summary);
-      assert.match(
-        result.value?.warnings?.join("\n") ?? "",
-        /no spec is bound/u
-      );
-    }
+    const result = await ruling("deviation:REQ-1");
+    assert.equal(result.exit, 0, result.output.summary);
+    assert.match(result.value?.warnings?.join("\n") ?? "", /no spec is bound/u);
+  });
 
-    // unreadable spec
-    {
-      const { spec, bind, ruling } = rulingFixture();
+  test("a deviation ruling warns when the bound spec is gone", async () => {
+    const { spec, bind, ruling } = rulingFixture();
 
-      await bind();
-      fs.rmSync(spec);
-      const result = await ruling("deviation:REQ-1");
-      assert.equal(result.exit, 0, result.output.summary);
-      assert.match(
-        result.value?.warnings?.join("\n") ?? "",
-        /spec s\.spec\.md cannot be read/u
-      );
-    }
+    await bind();
+    fs.rmSync(spec);
+    const result = await ruling("deviation:REQ-1");
+    assert.equal(result.exit, 0, result.output.summary);
+    assert.match(
+      result.value?.warnings?.join("\n") ?? "",
+      /spec s\.spec\.md cannot be read/u
+    );
+  });
 
-    // spec without a REQ list
-    {
-      const { spec, bind, ruling } = rulingFixture();
+  test("a deviation ruling warns when the bound spec holds no REQ list", async () => {
+    const { spec, bind, ruling } = rulingFixture();
 
-      await bind();
-      fs.writeFileSync(spec, "# Mission\n");
-      const result = await ruling("deviation:REQ-1");
-      assert.equal(result.exit, 0, result.output.summary);
-      assert.match(
-        result.value?.warnings?.join("\n") ?? "",
-        /no readable REQ list/u
-      );
-    }
+    await bind();
+    fs.writeFileSync(spec, "# Mission\n");
+    const result = await ruling("deviation:REQ-1");
+    assert.equal(result.exit, 0, result.output.summary);
+    assert.match(
+      result.value?.warnings?.join("\n") ?? "",
+      /no readable REQ list/u
+    );
   });
 
   test("a deviation ruling refuses a malformed subject or an outcome other than accepted", async () => {
