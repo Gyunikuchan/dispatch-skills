@@ -7815,6 +7815,32 @@ test("spend tables: equal headers, equal Cost and Tokens totals, and User turns 
   );
 });
 
+test("tier table: a tier that holds only a usage gap starts its Coverage cell with the gap", () => {
+  const { text } = renderDiagnostics([
+    facts({
+      hostUsages: [],
+      invocations: [
+        invocation({
+          usageSource: "session",
+          usage: { input: 500, output: 50, turns: 1 },
+        }),
+      ],
+    }),
+  ]);
+
+  assert.deepEqual(
+    reportTable(text, "### Spend & Turns by Tier").map((row) => [
+      row["Tier"],
+      row["Coverage"],
+    ]),
+    [
+      ["Reasoning", "unknown · 1 session"],
+      ["Host", "host usage unavailable"],
+      ["Unknown", "subagent usage unavailable"],
+    ]
+  );
+});
+
 test("spend tables: a Stage row names its unpriced and unmeasured usage and no gap of a role it lacks", () => {
   const { text, model } = renderDiagnostics(
     [

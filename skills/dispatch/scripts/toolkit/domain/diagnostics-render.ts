@@ -1410,10 +1410,9 @@ export const renderDiagnostics = (
             return spendRow(
               value.label,
               value,
-              [
-                value.roles.join(" / "),
-                ...(notes.length ? [notes.join(", ")] : []),
-              ].join(" · ")
+              [value.roles.join(" / "), notes.join(", ")]
+                .filter((part) => part !== "")
+                .join(" · ")
             );
           }),
           ...foldNote(omittedRows.tiers, "tier rows"),
