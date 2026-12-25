@@ -23,7 +23,7 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
-import { processReply } from "./helpers/repo-cli.ts";
+import { processReply, skillCopyEnv } from "./helpers/repo-cli.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 // NOTE: the delivered-session half (report complete, diagnostics render, run measure) is a unit case in diagnostics-delivered-session.test.ts.
@@ -57,14 +57,7 @@ test("diagnostics stay observational across CLI recovery and report render", asy
     })
   );
 
-  const {
-    OPENCODE_CONFIG: _dropConfig,
-    OPENCODE_CONFIG_DIR: _dropConfigDir,
-    NODE_OPTIONS: _dropNodeOptions,
-    NODE_TEST_CONTEXT: _dropTestContext,
-    ...env
-  } = process.env;
-
+  const env = skillCopyEnv();
   const entry = path.join(skill, "scripts/dispatch.ts");
 
   // The host comes from `session init --host`; the fixture session predates it, so copy the recorded host over.

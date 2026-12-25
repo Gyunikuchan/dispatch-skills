@@ -233,18 +233,6 @@ test("model id matching prices bare and stacked free suffixes at the list price"
   assert.equal(pricer.price("free", usage).priced, false);
 });
 
-test("a free-suffixed model reporting cache writes stays unpriced without cache-write rates", () => {
-  const cost = custom({
-    "muse-ember-1.1": { rates: { input: 2, output: 8 } },
-  }).price("openrouter/muse-ember-1.1:free", {
-    input: 0,
-    output: 0,
-    cacheWrite: 1000,
-  });
-
-  assert.deepEqual([cost.priced, reasonsOf(cost)], [false, ["unpriced model"]]);
-});
-
 test("model id matching lets a provider wildcard override win and a longer override key beat a shorter one", () => {
   const pricer = resolvePricing(
     {

@@ -28,6 +28,7 @@ import { saveIntegrationRound } from "../helpers/review-round.ts";
 import { copySkill } from "../helpers/skill-copy.ts";
 import { refused } from "./helpers/delivery-run.ts";
 import { runRepoCli } from "./helpers/repo-cli.ts";
+import { cleanReviewer } from "./helpers/review-run.ts";
 import {
   prepared,
   base,
@@ -284,15 +285,7 @@ const reviewingRepo = async () => {
   r.deps.liveness = { agy: true, opencode: true };
   r.caller.host = null;
   r.deps.modes = () => ["cli"];
-  r.deps.delegate = async () =>
-    await Promise.resolve({
-      outcome: {
-        status: "ok",
-        text: JSON.stringify({ status: "CLEAN", findings: [] }),
-        sessionId: null,
-      },
-      invocations: [],
-    });
+  r.deps.delegate = cleanReviewer;
 
   const review = async (target: string) => {
     const reviewed = await r.run([

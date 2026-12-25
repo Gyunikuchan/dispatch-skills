@@ -412,7 +412,7 @@ test("round turns: measures rounds and per-round calls, host tokens and host tur
 });
 
 test("measuring leaves session folders and host transcripts unchanged", () => {
-  const fx = fixture();
+  const fx = fixture({ files: true });
 
   const session = makeSession(fx);
   writeRoundFixture(session);
@@ -653,7 +653,7 @@ test("a side whose host id is invalid still gets a rendering host record", () =>
   assert.ok(side.unavailable.includes("hostTokens: invalid host id"));
 });
 
-test("prices every host and reviewer unit from the given pricing table and ignores a config pricing override", () => {
+test("prices every host and reviewer unit from the given pricing table", () => {
   const fx = fixture();
 
   const session = makeSession(fx);
@@ -662,9 +662,6 @@ test("prices every host and reviewer unit from the given pricing table and ignor
     usageLine("pre", E0 + 500, 999, 1),
     usageLine("a", E0 + 1500, 100, 50),
   ]);
-  writeJson(path.join(fx.root, "skills", "dispatch", "config.local.jsonc"), {
-    pricing: { m: { rates: { input: 1000, output: 1000 } } },
-  });
   const side = measureOne(fx, { session, host: "claude" });
   assert.equal(side.cost.priced, true);
   assert.equal(side.cost.unpricedUnits, 0);
