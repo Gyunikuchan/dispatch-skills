@@ -54,6 +54,7 @@ export interface ConfirmationRound {
     Round,
     | "round"
     | "generation"
+    | "cap"
     | "startSeq"
     | "target"
     | "spec"
@@ -61,8 +62,7 @@ export interface ConfirmationRound {
     | "roster"
     | "requests"
     | "mode"
-  > &
-    Partial<Pick<Round, "cap">>;
+  >;
   findings: Pick<FindingsValue, "findings" | "confirmations">;
 }
 
@@ -276,10 +276,7 @@ export const rejectionState = (
               responded.has(slot)
                 ? 0
                 : previous +
-                    Number(
-                      replyRound.metadata.round >
-                        (replyRound.metadata.cap ?? Infinity)
-                    )
+                    Number(replyRound.metadata.round > replyRound.metadata.cap)
             );
           }
         }

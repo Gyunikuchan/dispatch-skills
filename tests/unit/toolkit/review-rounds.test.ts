@@ -535,6 +535,7 @@ const rejectionStatesFor = (
     metadata: {
       round: 1,
       generation: 1,
+      cap: 1,
       mode: "full",
       startSeq: 0,
       target: { base: "a".repeat(40), head: "b".repeat(40) },
@@ -755,6 +756,7 @@ const refutedRound = (): Parameters<typeof rejectionState>[0][number] => ({
   metadata: {
     round: 1,
     generation: 1,
+    cap: 1,
     mode: "full",
     startSeq: 0,
     target: { base: "a".repeat(40), head: "b".repeat(40) },
