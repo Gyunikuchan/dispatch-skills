@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { admission } from "../../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import {
+  defined,
+  dictionaryOf,
   flag,
   jsonObject,
   listOf,
@@ -9,6 +13,7 @@ import {
   numeric,
   optional,
   parseJson,
+  readJson,
   text,
   withFields,
 } from "../../../helpers/guards.ts";
@@ -72,6 +77,32 @@ export const readRound = (f: RoundFixture, round: number) =>
 
 export const readFindings = (f: RoundFixture, round: number) =>
   narrow(f.read(round, "findings.json"), findingsCheck);
+
+export const roundBudget = (f: { session: string }, review: string) =>
+  admission(f.session, foldLedger(f.session), review).budget;
+
+export const setPlanRounds = (
+  f: Pick<RoundFixture, "deps">,
+  level: string,
+  rounds: number
+) => {
+  const file = path.join(f.deps.skillRoot, "config.jsonc");
+
+  const config = readJson(
+    file,
+    withFields({
+      phases: dictionaryOf(
+        withFields({
+          rounds: optional(dictionaryOf(numeric)),
+          targets: optional(dictionaryOf(numeric)),
+        })
+      ),
+    })
+  );
+
+  defined(defined(config.phases["plan-review"]).rounds)[level] = rounds;
+  fs.writeFileSync(file, JSON.stringify(config));
+};
 
 export const targetSlots = (metadata: {
   roster: { slot: string; reserve: boolean }[];

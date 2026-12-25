@@ -7,7 +7,6 @@ import { mock, test } from "node:test";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { admission } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import {
   defined,
   flag,
@@ -16,6 +15,7 @@ import {
   narrow,
   numeric,
   optional,
+  parseJson,
   readJson,
   text,
   withFields,
@@ -32,6 +32,7 @@ import {
 import { expectCall } from "../../helpers/session-call.ts";
 import { pendingRun } from "../../helpers/session-results.ts";
 import { answer } from "./helpers/review-model-fixture.ts";
+import { roundBudget } from "./helpers/review-rounds.ts";
 import {
   blockedReport,
   reply,
@@ -108,504 +109,454 @@ test("review rename retry: round completes and retains the reviewed spec", async
   }
 });
 
-test("blocked reasons list distinctly, carry failures and survive sanitizing", async () => {
-  const cases: { name: string; run: () => Promise<void> }[] = [
-    {
-      name: "lists and orders before findings",
-      run: async () => {
-        const f = await fixture();
+test("blocked reasons: lists and orders before findings", async () => {
+  const f = await fixture();
 
-        f.deps.delegate = (platform) =>
-          reply(
-            platform === "claude"
-              ? blockedReport("Cannot read the session artifact")
-              : report("§ Work", "A defect", "SHOULD")
-          );
-        const result = await f.call();
-        assert.equal(result.exit, 0, JSON.stringify(result));
-        assert.deepEqual(
-          narrow(result.value, withFields({ blocked: listOf(jsonObject) }))
-            .blocked,
-          [
-            {
-              slot: "claude[0]",
-              platform: "claude",
-              model: "fake",
-              reason: "Cannot read the session artifact",
-            },
-          ]
-        );
-        assert.match(
-          result.output.summary,
-          /blocked claude\[0\]: Cannot read the session artifact/u
-        );
-        const { summary } = result.output;
-        assert.ok(
-          summary.indexOf("blocked claude[0]:") < summary.indexOf("R1-F001"),
-          summary
-        );
+  f.deps.delegate = (platform) =>
+    reply(
+      platform === "claude"
+        ? blockedReport("Cannot read the session artifact")
+        : report("§ Work", "A defect", "SHOULD")
+    );
+  const result = await f.call();
+  assert.equal(result.exit, 0, JSON.stringify(result));
+  assert.deepEqual(
+    narrow(result.value, withFields({ blocked: listOf(jsonObject) })).blocked,
+    [
+      {
+        slot: "claude[0]",
+        platform: "claude",
+        model: "fake",
+        reason: "Cannot read the session artifact",
       },
-    },
-    {
-      name: "all blocked carries reasons",
-      run: async () => {
-        const f = await fixture();
-
-        f.deps.delegate = (platform) =>
-          reply(blockedReport(`${platform} cannot read the artifact`));
-        const result = await f.call();
-        assert.equal(result.exit, 2);
-        assert.equal(result.output.reason, "review-failed");
-        assert.match(
-          result.output.summary,
-          /^blocked claude\[0\]: claude cannot read the artifact; blocked agy\[0\]: agy cannot read the artifact; Every review slot failed/u
-        );
-      },
-    },
-    {
-      name: "shared prefix stays distinct",
-      run: async () => {
-        const f = await fixture();
-
-        configure(f, {
-          reasoning: {
-            claude: { targets: [{ low: { model: ["a", "b", "ok"] } }] },
-            agy: { targets: [{ low: { model: "fake" } }] },
-          },
-        });
-        const prefix = "p".repeat(240);
-        f.deps.delegate = (platform, request) => {
-          let body = CLEAN;
-
-          if (platform === "claude" && request.model === "a") {
-            body = blockedReport(`${prefix}A`);
-          } else if (platform === "claude" && request.model === "b") {
-            body = blockedReport(`${prefix}B`);
-          }
-
-          return reply(body);
-        };
-
-        const result = await f.call();
-        assert.equal(result.exit, 0, JSON.stringify(result));
-        assert.deepEqual(
-          narrow(
-            result.value,
-            withFields({
-              blocked: listOf(withFields({ model: text, reason: text })),
-            })
-          ).blocked.map((entry) => [entry.model, entry.reason]),
-          [
-            ["a", "p".repeat(200)],
-            ["b", "p".repeat(200)],
-          ]
-        );
-      },
-    },
-    {
-      name: "sanitized-empty stays distinct",
-      run: async () => {
-        const f = await fixture();
-
-        f.deps.delegate = (platform) =>
-          reply(
-            platform === "claude"
-              ? blockedReport('<invoke name="alpha">')
-              : report()
-          );
-        const callResult = await f.call();
-
-        assert.equal(callResult.exit, 0, JSON.stringify(callResult.output));
-        await f.add("ruling", {
-          subject: "review:plan-work.plan:R1-F001",
-          ruling: "accepted",
-          fix: "proposed",
-          rationale: "Fixed",
-        });
-        fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-        f.deps.delegate = (platform) =>
-          reply(
-            platform === "claude"
-              ? blockedReport('<invoke name="beta">')
-              : CLEAN
-          );
-        const second = await f.call();
-        assert.equal(second.exit, 0, JSON.stringify(second));
-
-        const secondValue = narrow(
-          second.value,
-          withFields({
-            blocked: listOf(withFields({ reason: text })),
-            blockers: optional(listOf(jsonObject)),
-          })
-        );
-
-        assert.equal(
-          defined(secondValue.blocked[0]).reason,
-          "(reason removed by sanitizer)"
-        );
-        assert.equal(secondValue.blockers, undefined);
-      },
-    },
-  ];
-
-  for (const item of cases) {
-    await item.run();
-  }
+    ]
+  );
+  assert.match(
+    result.output.summary,
+    /blocked claude\[0\]: Cannot read the session artifact/u
+  );
+  const { summary } = result.output;
+  assert.ok(
+    summary.indexOf("blocked claude[0]:") < summary.indexOf("R1-F001"),
+    summary
+  );
 });
 
-test("blocked slots, blockers and pending keep their notice", async () => {
-  const cases: { name: string; run: () => Promise<void> }[] = [
-    {
-      name: "native pending lists blocked",
-      run: async () => {
-        const f = await fixture();
+test("blocked reasons: all blocked carries reasons", async () => {
+  const f = await fixture();
 
-        configure(f, {
-          reasoning: {
-            claude: { targets: [{ low: { model: "fake" } }] },
-            codex: {
-              nativeSubagentsOnly: true,
-              targets: [{ low: { model: "native", effort: "high" } }],
-            },
-          },
-        });
-        f.deps.liveness = { claude: true };
-        f.caller.host = "codex";
-        f.deps.delegate = () =>
-          reply(blockedReport("Cannot read the session artifact"));
-        const launched = await f.call();
-        assert.equal(launched.exit, 4);
-        assert.equal(launched.output.reason, "native-pending");
-        assert.doesNotMatch(launched.output.summary, /blocked claude\[0\]/u);
+  f.deps.delegate = (platform) =>
+    reply(blockedReport(`${platform} cannot read the artifact`));
+  const result = await f.call();
+  assert.equal(result.exit, 2);
+  assert.equal(result.output.reason, "review-failed");
+  assert.match(
+    result.output.summary,
+    /^blocked claude\[0\]: claude cannot read the artifact; blocked agy\[0\]: agy cannot read the artifact; Every review slot failed/u
+  );
+});
 
-        // The CLI reviewer runs on the next call, so its blocked report appears there.
-        const pending = await f.call();
-        assert.equal(pending.exit, 4);
-        assert.equal(pending.output.reason, "native-pending");
+test("blocked reasons: shared prefix stays distinct", async () => {
+  const f = await fixture();
 
-        const pendingValue = narrow(
-          pending.value,
-          withFields({
-            blocked: listOf(jsonObject),
-            pending: listOf(withFields({ replyPath: text })),
-          })
-        );
+  configure(f, {
+    reasoning: {
+      claude: { targets: [{ low: { model: ["a", "b", "ok"] } }] },
+      agy: { targets: [{ low: { model: "fake" } }] },
+    },
+  });
+  const prefix = "p".repeat(240);
+  f.deps.delegate = (platform, request) => {
+    let body = CLEAN;
 
-        assert.deepEqual(pendingValue.blocked, [
-          {
-            slot: "claude[0]",
-            platform: "claude",
-            model: "fake",
-            reason: "Cannot read the session artifact",
-          },
-        ]);
-        assert.match(
-          pending.output.summary,
-          /blocked claude\[0\]: Cannot read the session artifact/u
-        );
+    if (platform === "claude" && request.model === "a") {
+      body = blockedReport(`${prefix}A`);
+    } else if (platform === "claude" && request.model === "b") {
+      body = blockedReport(`${prefix}B`);
+    }
 
-        for (const slot of pendingValue.pending) {
-          fs.writeFileSync(slot.replyPath, CLEAN);
-        }
+    return reply(body);
+  };
 
-        const done = await f.call();
-        assert.equal(done.exit, 0, JSON.stringify(done));
-        assert.deepEqual(
-          narrow(done.value, withFields({ blocked: listOf(jsonObject) }))
-            .blocked,
-          pendingValue.blocked
-        );
+  const result = await f.call();
+  assert.equal(result.exit, 0, JSON.stringify(result));
+  assert.deepEqual(
+    narrow(
+      result.value,
+      withFields({
+        blocked: listOf(withFields({ model: text, reason: text })),
+      })
+    ).blocked.map((entry) => [entry.model, entry.reason]),
+    [
+      ["a", "p".repeat(200)],
+      ["b", "p".repeat(200)],
+    ]
+  );
+});
+
+test("blocked reasons: sanitized-empty stays distinct", async () => {
+  const f = await fixture();
+
+  f.deps.delegate = (platform) =>
+    reply(
+      platform === "claude" ? blockedReport('<invoke name="alpha">') : report()
+    );
+  const callResult = await f.call();
+
+  assert.equal(callResult.exit, 0, JSON.stringify(callResult.output));
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Fixed",
+  });
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  f.deps.delegate = (platform) =>
+    reply(
+      platform === "claude" ? blockedReport('<invoke name="beta">') : CLEAN
+    );
+  const second = await f.call();
+  assert.equal(second.exit, 0, JSON.stringify(second));
+
+  const secondValue = narrow(
+    second.value,
+    withFields({
+      blocked: listOf(withFields({ reason: text })),
+      blockers: optional(listOf(jsonObject)),
+    })
+  );
+
+  assert.equal(
+    defined(secondValue.blocked[0]).reason,
+    "(reason removed by sanitizer)"
+  );
+  assert.equal(secondValue.blockers, undefined);
+});
+
+test("blocked slots: native pending lists blocked", async () => {
+  const f = await fixture();
+
+  configure(f, {
+    reasoning: {
+      claude: { targets: [{ low: { model: "fake" } }] },
+      codex: {
+        nativeSubagentsOnly: true,
+        targets: [{ low: { model: "native", effort: "high" } }],
       },
     },
+  });
+  f.deps.liveness = { claude: true };
+  f.caller.host = "codex";
+  f.deps.delegate = () =>
+    reply(blockedReport("Cannot read the session artifact"));
+  const launched = await f.call();
+  assert.equal(launched.exit, 4);
+  assert.equal(launched.output.reason, "native-pending");
+  assert.doesNotMatch(launched.output.summary, /blocked claude\[0\]/u);
+
+  // The CLI reviewer runs on the next call, so its blocked report appears there.
+  const pending = await f.call();
+  assert.equal(pending.exit, 4);
+  assert.equal(pending.output.reason, "native-pending");
+
+  const pendingValue = narrow(
+    pending.value,
+    withFields({
+      blocked: listOf(jsonObject),
+      pending: listOf(withFields({ replyPath: text })),
+    })
+  );
+
+  assert.deepEqual(pendingValue.blocked, [
     {
-      name: "native pending summary order",
-      run: async () => {
-        const f = await fixture();
-
-        f.caller.host = "claude";
-        const pending = await f.call();
-        assert.equal(pending.exit, 4);
-        assert.equal(pending.output.reason, "native-pending");
-        assert.equal(
-          narrow(pending.value, withFields({ cliWave: text })).cliWave,
-          "pending"
-        );
-        assert.match(pending.output.summary, /1 native slot/u);
-        const lower = pending.output.summary.toLowerCase();
-        assert.ok(
-          lower.includes("launch") &&
-            lower.indexOf("launch") < lower.indexOf("rerun"),
-          pending.output.summary
-        );
-        const waved = await f.call();
-        assert.equal(waved.exit, 4);
-        assert.equal(waved.output.reason, "native-pending");
-        assert.equal(
-          narrow(waved.value, withFields({ cliWave: text })).cliWave,
-          "done"
-        );
-      },
+      slot: "claude[0]",
+      platform: "claude",
+      model: "fake",
+      reason: "Cannot read the session artifact",
     },
-    {
-      name: "many blocked keep notice",
-      run: async () => {
-        const f = await fixture();
+  ]);
+  assert.match(
+    pending.output.summary,
+    /blocked claude\[0\]: Cannot read the session artifact/u
+  );
 
-        const models = Array.from({ length: 10 }, (_, index) => `m${index}`);
-        configure(f, {
-          reasoning: {
-            claude: { targets: [{ low: { model: [...models, "ok"] } }] },
-            agy: { targets: [{ low: { model: "fake" } }] },
-          },
-        });
-
-        const delegate = async (
-          platform: string,
-          request: { model: string | null },
-          finding: string
-        ) => {
-          let body = CLEAN;
-
-          if (platform === "claude" && models.includes(request.model ?? "")) {
-            body = blockedReport(`${request.model} denied`);
-          } else if (platform === "agy") {
-            body = finding;
-          }
-
-          return await reply(body);
-        };
-
-        f.deps.delegate = (platform, request) =>
-          delegate(platform, request, report());
-        const callResult2 = await f.call();
-
-        assert.equal(callResult2.exit, 0, JSON.stringify(callResult2.output));
-        await f.add("ruling", {
-          subject: "review:plan-work.plan:R1-F001",
-          ruling: "accepted",
-          fix: "proposed",
-          rationale: "Fixed",
-        });
-        fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-        f.deps.delegate = (platform, request) =>
-          delegate(platform, request, CLEAN);
-        const second = await f.call();
-        assert.equal(second.exit, 0, JSON.stringify(second));
-
-        const secondValue = narrow(
-          second.value,
-          withFields({
-            blocked: listOf(jsonObject),
-            blockers: listOf(jsonObject),
-          })
-        );
-
-        assert.equal(secondValue.blocked.length, 10);
-        assert.equal(secondValue.blockers.length, 10);
-        assert.match(
-          second.output.summary,
-          /orchestrator blocker claude\[0\]: m0 denied/u
-        );
-        assert.match(second.output.summary, /\+\d+ more blocked/u);
-        assert.ok(
-          Buffer.byteLength(second.output.summary, "utf-8") <= SUMMARY_MAX_BYTES
-        );
-      },
-    },
-    {
-      name: "repeated becomes blocker and survives interruption",
-      run: async () => {
-        const f = await fixture();
-
-        f.deps.delegate = (platform) =>
-          reply(
-            platform === "claude"
-              ? blockedReport("Artifact denied by the guard")
-              : report()
-          );
-        const callResult3 = await f.call();
-
-        assert.equal(callResult3.exit, 0, JSON.stringify(callResult3.output));
-        await f.add("ruling", {
-          subject: "review:plan-work.plan:R1-F001",
-          ruling: "accepted",
-          fix: "proposed",
-          rationale: "Fixed",
-        });
-        fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-        f.deps.delegate = (platform) =>
-          reply(
-            platform === "claude"
-              ? blockedReport("Artifact denied by the guard")
-              : CLEAN
-          );
-        f.deps.hook = (point) => {
-          if (point === "review:after-pending") {
-            throw new Error("Interrupted");
-          }
-        };
-
-        const callResult4 = await f.call();
-
-        assert.equal(callResult4.exit, 2);
-        delete f.deps.hook;
-        const resumed = await f.call();
-        assert.equal(resumed.exit, 0, JSON.stringify(resumed));
-
-        const resumedValue = narrow(
-          resumed.value,
-          withFields({
-            blocked: listOf(jsonObject),
-            blockers: listOf(jsonObject),
-          })
-        );
-
-        assert.deepEqual(resumedValue.blocked, [
-          {
-            slot: "claude[0]",
-            platform: "claude",
-            model: "fake",
-            reason: "Artifact denied by the guard",
-          },
-        ]);
-        assert.deepEqual(resumedValue.blockers, [
-          {
-            slot: "claude[0]",
-            reason: "Artifact denied by the guard",
-            rounds: [1, 2],
-          },
-        ]);
-        assert.match(
-          resumed.output.summary,
-          /orchestrator blocker claude\[0\]: Artifact denied by the guard \(rounds 1-2\)/u
-        );
-      },
-    },
-    {
-      name: "all blocked names blocker",
-      run: async () => {
-        const f = await fixture();
-
-        f.deps.delegate = (platform) =>
-          reply(
-            platform === "claude"
-              ? blockedReport("Artifact denied by the guard")
-              : report()
-          );
-        const callResult5 = await f.call();
-
-        assert.equal(callResult5.exit, 0, JSON.stringify(callResult5.output));
-        await f.add("ruling", {
-          subject: "review:plan-work.plan:R1-F001",
-          ruling: "accepted",
-          fix: "proposed",
-          rationale: "Fixed",
-        });
-        fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-        f.deps.delegate = (platform) =>
-          reply(
-            platform === "claude"
-              ? blockedReport("Artifact denied by the guard")
-              : blockedReport("Second blocker")
-          );
-        const failed = await f.call();
-        assert.equal(failed.exit, 2);
-        assert.equal(failed.output.reason, "review-failed");
-        assert.match(
-          failed.output.summary,
-          /^orchestrator blocker claude\[0\]: Artifact denied by the guard \(rounds 1-2\)/u
-        );
-        assert.match(
-          failed.output.summary,
-          /blocked agy\[0\]: Second blocker/u
-        );
-      },
-    },
-    {
-      name: "blocker compares last round",
-      run: async () => {
-        const f = await fixture();
-
-        configure(
-          f,
-          {
-            reasoning: {
-              claude: { targets: [{ low: { model: "fake" } }] },
-              agy: { targets: [{ low: { model: "fake" } }] },
-            },
-          },
-          3
-        );
-        f.deps.delegate = (platform) =>
-          reply(platform === "claude" ? blockedReport("First blocker") : CLEAN);
-        const callResult6 = await f.call();
-
-        assert.equal(callResult6.exit, 0, JSON.stringify(callResult6.output));
-        fs.mkdirSync(path.join(f.directory, "round-2"), { recursive: true });
-        const metadata = narrow(f.read(1, "round.json"), jsonObject);
-        fs.mkdirSync(path.join(f.directory, "round-3"), { recursive: true });
-        fs.writeFileSync(
-          path.join(f.directory, "round-3/round.json"),
-          JSON.stringify({ ...metadata, round: 3 })
-        );
-        const result = await f.call();
-        assert.equal(result.exit, 0, JSON.stringify(result));
-        assert.deepEqual(
-          narrow(result.value, withFields({ blockers: listOf(jsonObject) }))
-            .blockers,
-          [{ slot: "claude[0]", reason: "First blocker", rounds: [1, 3] }]
-        );
-      },
-    },
-    {
-      name: "raw absent from files",
-      run: async () => {
-        const f = await fixture();
-
-        const raw = `Denied because ${"x".repeat(300)} TAILMARKER`;
-        f.deps.delegate = (platform) =>
-          reply(platform === "claude" ? blockedReport(raw) : CLEAN);
-        const result = await f.call();
-        assert.equal(result.exit, 0, JSON.stringify(result));
-
-        const slotFile = path.join(
-          f.directory,
-          "round-1/gen-1/slots/claude[0].json"
-        );
-
-        const findingsFile = path.join(f.directory, "round-1/findings.json");
-
-        const slotText = fs.readFileSync(slotFile, "utf-8");
-        const findingsText = fs.readFileSync(findingsFile, "utf-8");
-
-        assert.ok(
-          !slotText.includes("TAILMARKER"),
-          "slot keeps only the clipped display reason"
-        );
-        assert.ok(
-          !findingsText.includes("TAILMARKER"),
-          "findings keep only the clipped display reason"
-        );
-        // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-        const slot = JSON.parse(slotText);
-        assert.equal(
-          // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-          slot.blocked[0].reason,
-          `Denied because ${"x".repeat(300)}`.slice(0, 200)
-        );
-        assert.equal(
-          // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-          slot.blocked[0].reasonHash,
-          createHash("sha256").update(raw.trim()).digest("hex")
-        );
-      },
-    },
-  ];
-
-  for (const item of cases) {
-    await item.run();
+  for (const slot of pendingValue.pending) {
+    fs.writeFileSync(slot.replyPath, CLEAN);
   }
+
+  const done = await f.call();
+  assert.equal(done.exit, 0, JSON.stringify(done));
+  assert.deepEqual(
+    narrow(done.value, withFields({ blocked: listOf(jsonObject) })).blocked,
+    pendingValue.blocked
+  );
+});
+
+test("blocked slots: native pending summary order", async () => {
+  const f = await fixture();
+
+  f.caller.host = "claude";
+  const pending = await f.call();
+  assert.equal(pending.exit, 4);
+  assert.equal(pending.output.reason, "native-pending");
+  assert.equal(
+    narrow(pending.value, withFields({ cliWave: text })).cliWave,
+    "pending"
+  );
+  assert.match(pending.output.summary, /1 native slot/u);
+  const lower = pending.output.summary.toLowerCase();
+  assert.ok(
+    lower.includes("launch") &&
+      lower.indexOf("launch") < lower.indexOf("rerun"),
+    pending.output.summary
+  );
+  const waved = await f.call();
+  assert.equal(waved.exit, 4);
+  assert.equal(waved.output.reason, "native-pending");
+  assert.equal(
+    narrow(waved.value, withFields({ cliWave: text })).cliWave,
+    "done"
+  );
+});
+
+test("blocked slots: many blocked keep notice", async () => {
+  const f = await fixture();
+
+  const models = Array.from({ length: 10 }, (_, index) => `m${index}`);
+  configure(f, {
+    reasoning: {
+      claude: { targets: [{ low: { model: [...models, "ok"] } }] },
+      agy: { targets: [{ low: { model: "fake" } }] },
+    },
+  });
+
+  const delegate = async (
+    platform: string,
+    request: { model: string | null },
+    finding: string
+  ) => {
+    let body = CLEAN;
+
+    if (platform === "claude" && models.includes(request.model ?? "")) {
+      body = blockedReport(`${request.model} denied`);
+    } else if (platform === "agy") {
+      body = finding;
+    }
+
+    return await reply(body);
+  };
+
+  f.deps.delegate = (platform, request) =>
+    delegate(platform, request, report());
+  const callResult2 = await f.call();
+
+  assert.equal(callResult2.exit, 0, JSON.stringify(callResult2.output));
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Fixed",
+  });
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  f.deps.delegate = (platform, request) => delegate(platform, request, CLEAN);
+  const second = await f.call();
+  assert.equal(second.exit, 0, JSON.stringify(second));
+
+  const secondValue = narrow(
+    second.value,
+    withFields({
+      blocked: listOf(jsonObject),
+      blockers: listOf(jsonObject),
+    })
+  );
+
+  assert.equal(secondValue.blocked.length, 10);
+  assert.equal(secondValue.blockers.length, 10);
+  assert.match(
+    second.output.summary,
+    /orchestrator blocker claude\[0\]: m0 denied/u
+  );
+  assert.match(second.output.summary, /\+\d+ more blocked/u);
+  assert.ok(
+    Buffer.byteLength(second.output.summary, "utf-8") <= SUMMARY_MAX_BYTES
+  );
+});
+
+test("blocked slots: repeated becomes blocker and survives interruption", async () => {
+  const f = await fixture();
+
+  f.deps.delegate = (platform) =>
+    reply(
+      platform === "claude"
+        ? blockedReport("Artifact denied by the guard")
+        : report()
+    );
+  const callResult3 = await f.call();
+
+  assert.equal(callResult3.exit, 0, JSON.stringify(callResult3.output));
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Fixed",
+  });
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  f.deps.delegate = (platform) =>
+    reply(
+      platform === "claude"
+        ? blockedReport("Artifact denied by the guard")
+        : CLEAN
+    );
+  f.deps.hook = (point) => {
+    if (point === "review:after-pending") {
+      throw new Error("Interrupted");
+    }
+  };
+
+  const callResult4 = await f.call();
+
+  assert.equal(callResult4.exit, 2);
+  delete f.deps.hook;
+  const resumed = await f.call();
+  assert.equal(resumed.exit, 0, JSON.stringify(resumed));
+
+  const resumedValue = narrow(
+    resumed.value,
+    withFields({
+      blocked: listOf(jsonObject),
+      blockers: listOf(jsonObject),
+    })
+  );
+
+  assert.deepEqual(resumedValue.blocked, [
+    {
+      slot: "claude[0]",
+      platform: "claude",
+      model: "fake",
+      reason: "Artifact denied by the guard",
+    },
+  ]);
+  assert.deepEqual(resumedValue.blockers, [
+    {
+      slot: "claude[0]",
+      reason: "Artifact denied by the guard",
+      rounds: [1, 2],
+    },
+  ]);
+  assert.match(
+    resumed.output.summary,
+    /orchestrator blocker claude\[0\]: Artifact denied by the guard \(rounds 1-2\)/u
+  );
+});
+
+test("blocked slots: all blocked names blocker", async () => {
+  const f = await fixture();
+
+  f.deps.delegate = (platform) =>
+    reply(
+      platform === "claude"
+        ? blockedReport("Artifact denied by the guard")
+        : report()
+    );
+  const callResult5 = await f.call();
+
+  assert.equal(callResult5.exit, 0, JSON.stringify(callResult5.output));
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Fixed",
+  });
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  f.deps.delegate = (platform) =>
+    reply(
+      platform === "claude"
+        ? blockedReport("Artifact denied by the guard")
+        : blockedReport("Second blocker")
+    );
+  const failed = await f.call();
+  assert.equal(failed.exit, 2);
+  assert.equal(failed.output.reason, "review-failed");
+  assert.match(
+    failed.output.summary,
+    /^orchestrator blocker claude\[0\]: Artifact denied by the guard \(rounds 1-2\)/u
+  );
+  assert.match(failed.output.summary, /blocked agy\[0\]: Second blocker/u);
+});
+
+test("blocked slots: blocker compares last round", async () => {
+  const f = await fixture();
+
+  configure(
+    f,
+    {
+      reasoning: {
+        claude: { targets: [{ low: { model: "fake" } }] },
+        agy: { targets: [{ low: { model: "fake" } }] },
+      },
+    },
+    3
+  );
+  f.deps.delegate = (platform) =>
+    reply(platform === "claude" ? blockedReport("First blocker") : CLEAN);
+  const callResult6 = await f.call();
+
+  assert.equal(callResult6.exit, 0, JSON.stringify(callResult6.output));
+  fs.mkdirSync(path.join(f.directory, "round-2"), { recursive: true });
+  const metadata = narrow(f.read(1, "round.json"), jsonObject);
+  fs.mkdirSync(path.join(f.directory, "round-3"), { recursive: true });
+  fs.writeFileSync(
+    path.join(f.directory, "round-3/round.json"),
+    JSON.stringify({ ...metadata, round: 3 })
+  );
+  const result = await f.call();
+  assert.equal(result.exit, 0, JSON.stringify(result));
+  assert.deepEqual(
+    narrow(result.value, withFields({ blockers: listOf(jsonObject) })).blockers,
+    [{ slot: "claude[0]", reason: "First blocker", rounds: [1, 3] }]
+  );
+});
+
+test("blocked slots: raw absent from files", async () => {
+  const f = await fixture();
+
+  const raw = `Denied because ${"x".repeat(300)} TAILMARKER`;
+  f.deps.delegate = (platform) =>
+    reply(platform === "claude" ? blockedReport(raw) : CLEAN);
+  const result = await f.call();
+  assert.equal(result.exit, 0, JSON.stringify(result));
+
+  const slotFile = path.join(f.directory, "round-1/gen-1/slots/claude[0].json");
+
+  const findingsFile = path.join(f.directory, "round-1/findings.json");
+
+  const slotText = fs.readFileSync(slotFile, "utf-8");
+  const findingsText = fs.readFileSync(findingsFile, "utf-8");
+
+  assert.ok(
+    !slotText.includes("TAILMARKER"),
+    "slot keeps only the clipped display reason"
+  );
+  assert.ok(
+    !findingsText.includes("TAILMARKER"),
+    "findings keep only the clipped display reason"
+  );
+
+  const { blocked } = parseJson(
+    slotText,
+    withFields({
+      blocked: listOf(withFields({ reason: text, reasonHash: text })),
+    })
+  );
+
+  assert.equal(
+    blocked[0]?.reason,
+    `Denied because ${"x".repeat(300)}`.slice(0, 200)
+  );
+  assert.equal(
+    blocked[0]?.reasonHash,
+    createHash("sha256").update(raw.trim()).digest("hex")
+  );
 });
 
 test("report failure class names a missing report and keeps refusal wording", async () => {
@@ -1088,194 +1039,177 @@ test("a pending MUST rejection keeps its prompt ID across a native retry on a mo
     true
   );
 
+  assert.equal(roundBudget(f, review).state, "optional");
+});
+
+test("a moved incomplete round at a zero-round level is refused and keeps its saved round, snapshot and pending payload", async () => {
+  const f = await fixture();
+
+  await seedAcceptedCeiling(f);
+  seedRound(f, 5);
+
+  const snapshotPath = path.join(f.directory, "round-5", "target.snapshot.md");
+
+  const snapshot = fs.existsSync(snapshotPath)
+    ? fs.readFileSync(snapshotPath, "utf-8")
+    : null;
+
+  const generations = fs
+    .readdirSync(path.join(f.directory, "round-5"))
+    .filter((name) => name.startsWith("gen-"));
+
+  const pendingPath = path.join(f.directory, "round-5", "pending.json");
+
+  const pendingEscalation = {
+    kind: "escalation",
+    by: "tool",
+    key: "pending-esc",
+    data: { id: "pending-esc", state: "open", summary: "pending" },
+  };
+
+  await addRecord(f, pendingEscalation);
+  fs.writeFileSync(
+    pendingPath,
+    JSON.stringify({
+      findings: [],
+      failed: [],
+      escalations: [pendingEscalation],
+    })
+  );
+  const pendingBytes = fs.readFileSync(pendingPath, "utf-8");
+  fs.appendFileSync(f.plan, "\n## Moved\nChanged.\n");
+
+  const { output } = await expectCall(f, 4, [
+    "review",
+    "run",
+    f.plan,
+    "--kind",
+    "plan",
+    "--level",
+    "low",
+    "--host",
+    "opencode",
+  ]);
+
+  assert.equal(output.reason, "level-unapproved");
+  assert.ok(
+    narrow(f.read(5, "round.json"), withFields({ roster: listOf(jsonObject) }))
+      .roster.length > 0
+  );
   assert.equal(
-    admission(f.session, foldLedger(f.session), review).budget.state,
-    "optional"
+    fs.existsSync(snapshotPath) ? fs.readFileSync(snapshotPath, "utf-8") : null,
+    snapshot
+  );
+  assert.deepEqual(
+    fs
+      .readdirSync(path.join(f.directory, "round-5"))
+      .filter((name) => name.startsWith("gen-")),
+    generations
+  );
+  assert.ok(fs.existsSync(pendingPath));
+  assert.equal(fs.readFileSync(pendingPath, "utf-8"), pendingBytes);
+  assert.ok(
+    !foldLedger(f.session).records.some(
+      (row) => row.key === "pending-esc:superseded"
+    )
   );
 });
 
-test("moved incomplete round is refused without replacing pending state", async () => {
-  // Zero round level with a moved target keeps the saved round, snapshot, and pending payload.
-  {
-    const f = await fixture();
+test("a moved incomplete round with no live reviewer is refused, names the underfill and keeps its pending payload", async () => {
+  const f = await fixture();
 
-    await seedAcceptedCeiling(f);
-    seedRound(f, 5);
+  const ruling = await f.add("ruling", {
+    subject: `review:${PLAN_REVIEW}:R4-F001`,
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Fixed",
+  });
 
-    const snapshotPath = path.join(
-      f.directory,
-      "round-5",
-      "target.snapshot.md"
-    );
+  seedCompletedRound(
+    f,
+    4,
+    [seededFinding("R4-F001", "MUST")],
+    JSON.stringify([["R4-F001", ruling.seq]]),
+    ruling.seq
+  );
+  seedRound(f, 5);
+  const pendingPath = path.join(f.directory, "round-5", "pending.json");
 
-    const snapshot = fs.existsSync(snapshotPath)
-      ? fs.readFileSync(snapshotPath, "utf-8")
-      : null;
+  const pendingEscalation = {
+    kind: "escalation",
+    by: "tool",
+    key: "pending-esc",
+    data: { id: "pending-esc", state: "open", summary: "pending" },
+  };
 
-    const generations = fs
-      .readdirSync(path.join(f.directory, "round-5"))
-      .filter((name) => name.startsWith("gen-"));
+  await addRecord(f, pendingEscalation);
+  fs.writeFileSync(
+    pendingPath,
+    JSON.stringify({
+      findings: [],
+      failed: [],
+      escalations: [pendingEscalation],
+    })
+  );
+  const pendingBytes = fs.readFileSync(pendingPath, "utf-8");
+  fs.appendFileSync(f.plan, "\n## Moved\nChanged.\n");
+  f.deps.liveness = {
+    claude: false,
+    agy: false,
+    codex: false,
+    copilot: false,
+    opencode: false,
+  };
 
-    const pendingPath = path.join(f.directory, "round-5", "pending.json");
+  const { output } = await expectCall(f, 4, [
+    "review",
+    "run",
+    f.plan,
+    "--kind",
+    "plan",
+    "--level",
+    "medium",
+    "--host",
+    "opencode",
+  ]);
 
-    const pendingEscalation = {
-      kind: "escalation",
-      by: "tool",
-      key: "pending-esc",
-      data: { id: "pending-esc", state: "open", summary: "pending" },
-    };
-
-    await addRecord(f, pendingEscalation);
-    fs.writeFileSync(
-      pendingPath,
-      JSON.stringify({
-        findings: [],
-        failed: [],
-        escalations: [pendingEscalation],
-      })
-    );
-    const pendingBytes = fs.readFileSync(pendingPath, "utf-8");
-    fs.appendFileSync(f.plan, "\n## Moved\nChanged.\n");
-
-    const { output } = await expectCall(f, 4, [
-      "review",
-      "run",
-      f.plan,
-      "--kind",
-      "plan",
-      "--level",
-      "low",
-      "--host",
-      "opencode",
-    ]);
-
-    assert.equal(output.reason, "level-unapproved");
-    assert.ok(
-      narrow(
-        f.read(5, "round.json"),
-        withFields({ roster: listOf(jsonObject) })
-      ).roster.length > 0
-    );
-    assert.equal(
-      fs.existsSync(snapshotPath)
-        ? fs.readFileSync(snapshotPath, "utf-8")
-        : null,
-      snapshot
-    );
-    assert.deepEqual(
-      fs
-        .readdirSync(path.join(f.directory, "round-5"))
-        .filter((name) => name.startsWith("gen-")),
-      generations
-    );
-    assert.ok(fs.existsSync(pendingPath));
-    assert.equal(fs.readFileSync(pendingPath, "utf-8"), pendingBytes);
-    assert.ok(
-      !foldLedger(f.session).records.some(
-        (row) => row.key === "pending-esc:superseded"
-      )
-    );
-  }
-
-  // Staffed level with no live reviewer keeps the pending payload and names the underfill.
-  {
-    const f = await fixture();
-
-    const ruling = await f.add("ruling", {
-      subject: `review:${PLAN_REVIEW}:R4-F001`,
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Fixed",
-    });
-
-    seedCompletedRound(
-      f,
-      4,
-      [seededFinding("R4-F001", "MUST")],
-      JSON.stringify([["R4-F001", ruling.seq]]),
-      ruling.seq
-    );
-    seedRound(f, 5);
-    const pendingPath = path.join(f.directory, "round-5", "pending.json");
-
-    const pendingEscalation = {
-      kind: "escalation",
-      by: "tool",
-      key: "pending-esc",
-      data: { id: "pending-esc", state: "open", summary: "pending" },
-    };
-
-    await addRecord(f, pendingEscalation);
-    fs.writeFileSync(
-      pendingPath,
-      JSON.stringify({
-        findings: [],
-        failed: [],
-        escalations: [pendingEscalation],
-      })
-    );
-    const pendingBytes = fs.readFileSync(pendingPath, "utf-8");
-    fs.appendFileSync(f.plan, "\n## Moved\nChanged.\n");
-    f.deps.liveness = {
-      claude: false,
-      agy: false,
-      codex: false,
-      copilot: false,
-      opencode: false,
-    };
-
-    const { output } = await expectCall(f, 4, [
-      "review",
-      "run",
-      f.plan,
-      "--kind",
-      "plan",
-      "--level",
-      "medium",
-      "--host",
-      "opencode",
-    ]);
-
-    assert.equal(output.reason, "level-unapproved");
-    assert.match(output.summary, /no live or usable reviewer/iu);
-    assert.match(output.summary, /underfill 0\/2 targets/u);
-    assert.equal(fs.readFileSync(pendingPath, "utf-8"), pendingBytes);
-    assert.ok(
-      !foldLedger(f.session).records.some(
-        (row) => row.key === "pending-esc:superseded"
-      )
-    );
-  }
+  assert.equal(output.reason, "level-unapproved");
+  assert.match(output.summary, /no live or usable reviewer/iu);
+  assert.match(output.summary, /underfill 0\/2 targets/u);
+  assert.equal(fs.readFileSync(pendingPath, "utf-8"), pendingBytes);
+  assert.ok(
+    !foldLedger(f.session).records.some(
+      (row) => row.key === "pending-esc:superseded"
+    )
+  );
 });
 
-test("non-code rerun scope names changed headings only with a prior snapshot", async () => {
-  {
-    const f = await fixture();
+test("a non-code rerun scope names the headings changed since the prior snapshot", async () => {
+  const f = await fixture();
 
-    await seedGrantedRerun(f);
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    planDelegate(f, CLEAN);
-    const third = await f.call();
-    assert.equal(third.exit, 0, JSON.stringify(third));
-    assert.match(
-      narrow(f.read(3, "round.json"), withFields({ scope: text })).scope,
-      /^Full review — changed: Fix; comparison: sha256:[a-f0-9]{64}$/u
-    );
-  }
+  await seedGrantedRerun(f);
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  planDelegate(f, CLEAN);
+  const third = await f.call();
+  assert.equal(third.exit, 0, JSON.stringify(third));
+  assert.match(
+    narrow(f.read(3, "round.json"), withFields({ scope: text })).scope,
+    /^Full review — changed: Fix; comparison: sha256:[a-f0-9]{64}$/u
+  );
+});
 
-  {
-    const f = await fixture();
+test("a non-code rerun scope without a prior snapshot names no changed headings", async () => {
+  const f = await fixture();
 
-    await seedGrantedRerun(f);
-    fs.rmSync(path.join(f.directory, "round-2", "target.snapshot.md"));
-    planDelegate(f, CLEAN);
-    const third = await f.call();
-    assert.equal(third.exit, 0, JSON.stringify(third));
-    assert.match(
-      narrow(f.read(3, "round.json"), withFields({ scope: text })).scope,
-      /^Full review — comparison: sha256:[a-f0-9]{64}$/u
-    );
-  }
+  await seedGrantedRerun(f);
+  fs.rmSync(path.join(f.directory, "round-2", "target.snapshot.md"));
+  planDelegate(f, CLEAN);
+  const third = await f.call();
+  assert.equal(third.exit, 0, JSON.stringify(third));
+  assert.match(
+    narrow(f.read(3, "round.json"), withFields({ scope: text })).scope,
+    /^Full review — comparison: sha256:[a-f0-9]{64}$/u
+  );
 });
 
 test("non-code re-review omits the changed segment without changed headings", async () => {
@@ -1316,78 +1250,63 @@ test("non-code re-review omits the changed segment without changed headings", as
   }
 });
 
-test("review run refuses with host-sandboxed under sandboxed claude host", async () => {
-  {
-    const f = await fixture();
+test("review run under a sandboxed claude host refuses before it saves a round and launches natively once unsandboxed", async () => {
+  const f = await fixture();
 
-    f.caller.host = "claude";
-    f.deps.env = { ...f.deps.env, SANDBOX_RUNTIME: "seatbelt" };
-    const refused = await f.call();
-    assert.equal(refused.exit, 4);
-    assert.equal(refused.output.reason, "host-sandboxed");
-    assert.match(refused.output.summary, /references\/hosts\/claude\.md/u);
-    assert.doesNotMatch(refused.output.summary, /sandbox:\s*false/iu);
-    assert.equal(
-      fs.existsSync(path.join(f.session, ".state", "reviews")),
-      false
-    );
-    assert.equal(f.launches.length, 0);
+  f.caller.host = "claude";
+  f.deps.env = { ...f.deps.env, SANDBOX_RUNTIME: "seatbelt" };
+  const refused = await f.call();
+  assert.equal(refused.exit, 4);
+  assert.equal(refused.output.reason, "host-sandboxed");
+  assert.match(refused.output.summary, /references\/hosts\/claude\.md/u);
+  assert.doesNotMatch(refused.output.summary, /sandbox:\s*false/iu);
+  assert.equal(fs.existsSync(path.join(f.session, ".state", "reviews")), false);
+  assert.equal(f.launches.length, 0);
 
-    const env = { ...f.deps.env };
-    delete env["SANDBOX_RUNTIME"];
-    delete env["SANDBOX"];
-    f.deps.env = env;
-    const rerun = await f.call();
-    assert.equal(rerun.exit, 4);
-    assert.equal(rerun.output.reason, "native-pending");
-    assert.equal(
-      fs.existsSync(path.join(f.session, ".state", "reviews")),
-      true
-    );
-  }
+  const env = { ...f.deps.env };
+  delete env["SANDBOX_RUNTIME"];
+  delete env["SANDBOX"];
+  f.deps.env = env;
+  const rerun = await f.call();
+  assert.equal(rerun.exit, 4);
+  assert.equal(rerun.output.reason, "native-pending");
+  assert.equal(fs.existsSync(path.join(f.session, ".state", "reviews")), true);
+});
 
-  // A native-first-only roster still refuses once --native-failed marks the slot failed.
-  {
-    const f = await fixture();
+test("a native-only roster under a sandboxed claude host refuses once --native-failed marks its slot failed", async () => {
+  const f = await fixture();
 
-    configure(f, {
-      reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
-    });
-    f.caller.host = "claude";
-    f.deps.env = { ...f.deps.env, SANDBOX_RUNTIME: "seatbelt" };
-    const nativeOnly = await f.call();
-    assert.equal(nativeOnly.exit, 4);
-    assert.equal(nativeOnly.output.reason, "native-pending");
-    assert.equal(
-      fs.existsSync(path.join(f.session, ".state", "reviews")),
-      true
-    );
+  configure(f, {
+    reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
+  });
+  f.caller.host = "claude";
+  f.deps.env = { ...f.deps.env, SANDBOX_RUNTIME: "seatbelt" };
+  const nativeOnly = await f.call();
+  assert.equal(nativeOnly.exit, 4);
+  assert.equal(nativeOnly.output.reason, "native-pending");
+  assert.equal(fs.existsSync(path.join(f.session, ".state", "reviews")), true);
 
-    fs.rmSync(path.join(f.session, ".state", "reviews"), {
-      recursive: true,
-      force: true,
-    });
+  fs.rmSync(path.join(f.session, ".state", "reviews"), {
+    recursive: true,
+    force: true,
+  });
 
-    const { output } = await expectCall(f, 4, [
-      "review",
-      "run",
-      f.plan,
-      "--kind",
-      "plan",
-      "--level",
-      "low",
-      "--host",
-      "claude",
-      "--native-failed",
-      "claude[0]=failed",
-    ]);
+  const { output } = await expectCall(f, 4, [
+    "review",
+    "run",
+    f.plan,
+    "--kind",
+    "plan",
+    "--level",
+    "low",
+    "--host",
+    "claude",
+    "--native-failed",
+    "claude[0]=failed",
+  ]);
 
-    assert.equal(output.reason, "host-sandboxed");
-    assert.equal(
-      fs.existsSync(path.join(f.session, ".state", "reviews")),
-      false
-    );
-  }
+  assert.equal(output.reason, "host-sandboxed");
+  assert.equal(fs.existsSync(path.join(f.session, ".state", "reviews")), false);
 });
 
 const WRONG_REVIEW_TARGET =
@@ -1528,84 +1447,84 @@ test("re-review reports the wrong target ahead of long repository-change paths",
   assert.match(second.output.summary, /repository changes: .*…$/u);
 });
 
-test("reviewRun refuses broken-citation on new and superseded rounds but not native-pending resume", async () => {
-  // 1. New round start refuses broken citation in plan and design without creating round.json or launching reviewers.
-  const f1 = await fixture();
+test("review run refuses a broken citation before it saves a round or launches a voice", async () => {
+  const f = await fixture();
 
-  fs.writeFileSync(f1.plan, planSource("See `src/missing.ts:1`."));
-  const refusedPlan = await f1.call("plan", f1.plan);
+  fs.writeFileSync(f.plan, planSource("See `src/missing.ts:1`."));
+  const refusedPlan = await f.call("plan", f.plan);
   assert.equal(refusedPlan.exit, 4);
   assert.equal(refusedPlan.output.reason, "lint-errors");
   assert.match(refusedPlan.output.summary, /broken-citation/u);
-  assert.equal(f1.launches.length, 0);
+  assert.equal(f.launches.length, 0);
   assert.equal(
-    fs.existsSync(path.join(f1.directory, "round-1", "round.json")),
+    fs.existsSync(path.join(f.directory, "round-1", "round.json")),
     false
   );
 
-  const design = f1.artifact(
+  const design = f.artifact(
     "strategy.design.md",
     designSource("See `src/missing.ts:1`.", "Strategy")
   );
 
-  const refusedDesign = await f1.call("design", design);
+  const refusedDesign = await f.call("design", design);
   assert.equal(refusedDesign.exit, 4);
   assert.equal(refusedDesign.output.reason, "lint-errors");
   assert.match(refusedDesign.output.summary, /broken-citation/u);
-  assert.equal(f1.launches.length, 0);
+  assert.equal(f.launches.length, 0);
+});
 
-  // 2. Target acquiring broken citation after pending.json (supersede) refuses before deleting pending.json or mutating round state.
-  const f2 = await fixture();
+test("review run refuses a citation that breaks after pending.json and keeps the pending round, also on a retry", async () => {
+  const f = await fixture();
 
-  fs.mkdirSync(path.join(f2.root, "src"), { recursive: true });
+  fs.mkdirSync(path.join(f.root, "src"), { recursive: true });
   fs.writeFileSync(
-    path.join(f2.root, "src", "real.ts"),
+    path.join(f.root, "src", "real.ts"),
     "export const x = 1;\n"
   );
-  fs.writeFileSync(f2.plan, planSource("See `src/real.ts:1`."));
-  f2.deps.hook = (point) => {
+  fs.writeFileSync(f.plan, planSource("See `src/real.ts:1`."));
+  f.deps.hook = (point) => {
     if (point === "review:after-pending") {
-      fs.writeFileSync(f2.plan, planSource("See `src/missing.ts:1`."));
+      fs.writeFileSync(f.plan, planSource("See `src/missing.ts:1`."));
     }
   };
 
-  const duringFinalize = await f2.call("plan", f2.plan);
+  const duringFinalize = await f.call("plan", f.plan);
   assert.equal(duringFinalize.exit, 4);
   assert.equal(duringFinalize.output.reason, "lint-errors");
   assert.match(duringFinalize.output.summary, /broken-citation/u);
-  const pendingPath = path.join(f2.directory, "round-1", "pending.json");
+  const pendingPath = path.join(f.directory, "round-1", "pending.json");
   assert.equal(fs.existsSync(pendingPath), true);
   assert.equal(
-    narrow(f2.read(1, "round.json"), withFields({ generation: numeric }))
+    narrow(f.read(1, "round.json"), withFields({ generation: numeric }))
       .generation,
     1
   );
 
-  // Retry while pending.json exists and target still has broken citation also refuses before deleting pending.json.
-  delete f2.deps.hook;
-  const retry = await f2.call("plan", f2.plan);
+  delete f.deps.hook;
+  const retry = await f.call("plan", f.plan);
   assert.equal(retry.exit, 4);
   assert.equal(retry.output.reason, "lint-errors");
   assert.equal(fs.existsSync(pendingPath), true);
   assert.equal(
-    narrow(f2.read(1, "round.json"), withFields({ generation: numeric }))
+    narrow(f.read(1, "round.json"), withFields({ generation: numeric }))
       .generation,
     1
   );
+});
 
-  // 3. Target acquiring broken citation during fan-out (before pending.json) refuses in supersede() before incrementing generation.
-  const f3 = await fixture();
+test("review run refuses a citation that breaks during fan-out before a new generation", async () => {
+  const f = await fixture();
 
-  fs.mkdirSync(path.join(f3.root, "src"), { recursive: true });
+  fs.mkdirSync(path.join(f.root, "src"), { recursive: true });
   fs.writeFileSync(
-    path.join(f3.root, "src", "real.ts"),
+    path.join(f.root, "src", "real.ts"),
     "export const x = 1;\n"
   );
-  fs.writeFileSync(f3.plan, planSource("See `src/real.ts:1`."));
-  f3.deps.delegate = async (platform, request, mode) => {
+  fs.writeFileSync(f.plan, planSource("See `src/real.ts:1`."));
+  f.deps.delegate = async (platform, request, mode) => {
     await Promise.resolve();
-    f3.launches.push({ platform, request, mode });
-    fs.writeFileSync(f3.plan, planSource("See `src/missing.ts:1`."));
+    f.launches.push({ platform, request, mode });
+    fs.writeFileSync(f.plan, planSource("See `src/missing.ts:1`."));
 
     return {
       outcome: { status: "ok", text: CLEAN, sessionId: null },
@@ -1613,25 +1532,26 @@ test("reviewRun refuses broken-citation on new and superseded rounds but not nat
     };
   };
 
-  const duringFanout = await f3.call("plan", f3.plan);
+  const duringFanout = await f.call("plan", f.plan);
   assert.equal(duringFanout.exit, 4);
   assert.equal(duringFanout.output.reason, "lint-errors");
   assert.match(duringFanout.output.summary, /broken-citation/u);
   assert.equal(
-    narrow(f3.read(1, "round.json"), withFields({ generation: numeric }))
+    narrow(f.read(1, "round.json"), withFields({ generation: numeric }))
       .generation,
     1
   );
+});
 
-  // 4. Native-pending resume on an unchanged round is unaffected even if cited file disappears externally.
-  const f4 = await fixture();
+test("a native-pending round resumes when a cited file disappears from an unchanged target", async () => {
+  const f = await fixture();
 
-  fs.mkdirSync(path.join(f4.root, "src"), { recursive: true });
-  const realFile = path.join(f4.root, "src", "real.ts");
+  fs.mkdirSync(path.join(f.root, "src"), { recursive: true });
+  const realFile = path.join(f.root, "src", "real.ts");
   fs.writeFileSync(realFile, "export const x = 1;\n");
-  fs.writeFileSync(f4.plan, planSource("See `src/real.ts:1`."));
-  f4.caller.host = "claude";
-  const pending = await f4.call("plan", f4.plan);
+  fs.writeFileSync(f.plan, planSource("See `src/real.ts:1`."));
+  f.caller.host = "claude";
+  const pending = await f.call("plan", f.plan);
   assert.equal(pending.exit, 4);
   assert.equal(pending.output.reason, "native-pending");
 
@@ -1645,6 +1565,6 @@ test("reviewRun refuses broken-citation on new and superseded rounds but not nat
   }
 
   // The CLI wave call settles the ready replies and finalizes without relinting.
-  const resumed = await f4.call("plan", f4.plan);
+  const resumed = await f.call("plan", f.plan);
   assert.equal(resumed.exit, 0, JSON.stringify(resumed.output));
 });

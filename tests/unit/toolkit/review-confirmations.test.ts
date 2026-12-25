@@ -5,7 +5,6 @@ import { test } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { admission } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import {
   both,
   defined,
@@ -15,6 +14,7 @@ import {
   narrow,
   numeric,
   optional,
+  readJson,
   text,
   withFields,
   anything,
@@ -25,6 +25,7 @@ import {
   finishedWriter,
 } from "../../helpers/ledger-setup.ts";
 import { CLEAN, fixture, report } from "../../helpers/review-fixture.ts";
+import { roundBudget, setPlanRounds } from "./helpers/review-rounds.ts";
 import {
   blockedReport,
   reply,
@@ -58,200 +59,194 @@ const reserveSlotIds = (metadata: {
   roster: { slot: string; reserve: boolean }[];
 }) => metadata.roster.filter((slot) => slot.reserve).map((slot) => slot.slot);
 
-test("unchanged target with pending MUST rejection runs confirmation-only prompt", async () => {
-  // Plan target: one source slot, reserves carried, focused prompt contents.
-  {
-    const f = await fixture();
+test("confirmation-only: a plan rejection asks the source slot alone, with a focused prompt and the reserve carried", async () => {
+  const f = await fixture();
 
-    configureAssignable(f);
-    await rejectedMustRound(f, f.plan, "plan");
-    const reads = answerConfirmation(f);
-    f.launches.length = 0;
-    const second = await f.call();
-    assert.equal(second.exit, 0, JSON.stringify(second));
+  configureAssignable(f);
+  await rejectedMustRound(f, f.plan, "plan");
+  const reads = answerConfirmation(f);
+  f.launches.length = 0;
+  const second = await f.call();
+  assert.equal(second.exit, 0, JSON.stringify(second));
 
-    const round = narrow(
-      f.read(2, "round.json"),
-      withFields({
-        scope: text,
-        roster: listOf(withFields({ slot: text, reserve: flag })),
-        requests: listOf(jsonObject),
-        spec: withFields({ path: text, hash: text }),
-        target: text,
-      })
-    );
+  const round = narrow(
+    f.read(2, "round.json"),
+    withFields({
+      scope: text,
+      roster: listOf(withFields({ slot: text, reserve: flag })),
+      requests: listOf(jsonObject),
+      spec: withFields({ path: text, hash: text }),
+      target: text,
+    })
+  );
 
-    assert.match(
-      round.scope,
-      /^Re-review round 2 \(confirmation-only\) — comparison: sha256:[a-f0-9]+\.\.sha256:[a-f0-9]+$/u
-    );
-    assert.deepEqual(targetSlotIds(round), ["agy[0]"]);
-    assert.deepEqual(reserveSlotIds(round), ["copilot[0]"]);
-    assert.deepEqual(delegateSlots(f), ["agy"]);
-    assert.equal(round.requests.length, 1);
-    assert.equal(
-      narrow(
-        f.read(2, "findings.json"),
-        withFields({ confirmations: listOf(jsonObject) })
-      ).confirmations.length,
-      1
-    );
-    const { prompt } = defined(reads[0]);
+  assert.match(
+    round.scope,
+    /^Re-review round 2 \(confirmation-only\) — comparison: sha256:[a-f0-9]+\.\.sha256:[a-f0-9]+$/u
+  );
+  assert.deepEqual(targetSlotIds(round), ["agy[0]"]);
+  assert.deepEqual(reserveSlotIds(round), ["copilot[0]"]);
+  assert.deepEqual(delegateSlots(f), ["agy"]);
+  assert.equal(round.requests.length, 1);
+  assert.equal(
+    narrow(
+      f.read(2, "findings.json"),
+      withFields({ confirmations: listOf(jsonObject) })
+    ).confirmations.length,
+    1
+  );
+  const { prompt } = defined(reads[0]);
 
-    for (const expected of [
-      `- Spec Path: ${round.spec.path}`,
-      `- Spec Hash: ${round.spec.hash}`,
-      `- Target: ${path.join(f.directory, "round-2.input.md")}`,
-      `- Target Revision: ${round.target}`,
-      `- Checkout Path: ${readManifest(f.session).repositoryRoot}`,
-      `- Plan: ${path.join(f.directory, "round-2.input.md")}`,
-      `- Scope: ${round.scope}`,
-      "- Finding: R1-F001",
-      "- Target: § Work",
-      `- Spec: ${round.spec.path}`,
-      "- Original finding: Writes are unbounded",
-      "- Proposed fix: Keep writes isolated until finalization",
-      "- Host rejection: The captured implementation bounds each write",
-      '{"status":"CLEAN","findings":[],"confirmations":[{"requestId":"<assigned ID>","decision":"agree|disagree","rationale":"<nonblank evidence-based reason>"}]}',
-    ]) {
-      assert.ok(prompt.includes(expected), expected);
+  for (const expected of [
+    `- Spec Path: ${round.spec.path}`,
+    `- Spec Hash: ${round.spec.hash}`,
+    `- Target: ${path.join(f.directory, "round-2.input.md")}`,
+    `- Target Revision: ${round.target}`,
+    `- Checkout Path: ${readManifest(f.session).repositoryRoot}`,
+    `- Plan: ${path.join(f.directory, "round-2.input.md")}`,
+    `- Scope: ${round.scope}`,
+    "- Finding: R1-F001",
+    "- Target: § Work",
+    `- Spec: ${round.spec.path}`,
+    "- Original finding: Writes are unbounded",
+    "- Proposed fix: Keep writes isolated until finalization",
+    "- Host rejection: The captured implementation bounds each write",
+    '{"status":"CLEAN","findings":[],"confirmations":[{"requestId":"<assigned ID>","decision":"agree|disagree","rationale":"<nonblank evidence-based reason>"}]}',
+  ]) {
+    assert.ok(prompt.includes(expected), expected);
+  }
+
+  assert.ok(
+    prompt.includes(
+      // NOTE: parity: the confirmation prompt holds the read-only sentence once.
+      "Work read-only: output only your reply; launch no subagents."
+    )
+  );
+  assert.match(prompt, /Request ID: `R1-F001`/u);
+  assert.equal(prompt.split('"status":"BLOCKED"').length, 2, prompt);
+  assert.doesNotMatch(prompt, /### Review against/u);
+});
+
+test("confirmation-only: a blocked confirmation reply hands the request to the reserve", async () => {
+  const f = await fixture();
+
+  configureAssignable(f);
+  await rejectedMustRound(f, f.plan, "plan");
+  answerConfirmation(f);
+  const { delegate } = f.deps;
+
+  f.deps.delegate = (platform, request, mode) => {
+    if (platform !== "agy") {
+      return defined(delegate)(platform, request, mode);
     }
 
-    assert.ok(
-      prompt.includes(
-        // NOTE: parity: the confirmation prompt holds the read-only sentence once.
-        "Work read-only: output only your reply; launch no subagents."
-      )
-    );
-    assert.match(prompt, /Request ID: `R1-F001`/u);
-    assert.equal(prompt.split('"status":"BLOCKED"').length, 2, prompt);
-    assert.doesNotMatch(prompt, /### Review against/u);
-  }
+    f.launches.push({ platform, request, mode });
 
-  // A blocked confirmation reply hands the request to the reserve.
-  {
-    const f = await fixture();
+    return reply(blockedReport("Cannot read the target"));
+  };
 
-    configureAssignable(f);
-    await rejectedMustRound(f, f.plan, "plan");
-    answerConfirmation(f);
-    const { delegate } = f.deps;
+  f.launches.length = 0;
+  const second = await f.call();
+  assert.equal(second.exit, 0, JSON.stringify(second));
+  assert.deepEqual(delegateSlots(f), ["agy", "copilot"]);
+  assert.equal(
+    narrow(
+      f.read(2, "findings.json"),
+      withFields({ confirmations: listOf(jsonObject) })
+    ).confirmations.length,
+    1
+  );
+});
 
-    f.deps.delegate = (platform, request, mode) => {
-      if (platform !== "agy") {
-        return defined(delegate)(platform, request, mode);
-      }
+test("confirmation-only: a revision-range rejection renders the base..head revision and the task context", async () => {
+  const f = await fixture();
 
-      f.launches.push({ platform, request, mode });
-
-      return reply(blockedReport("Cannot read the target"));
-    };
-
-    f.launches.length = 0;
-    const second = await f.call();
-    assert.equal(second.exit, 0, JSON.stringify(second));
-    assert.deepEqual(delegateSlots(f), ["agy", "copilot"]);
-    assert.equal(
-      narrow(
-        f.read(2, "findings.json"),
-        withFields({ confirmations: listOf(jsonObject) })
-      ).confirmations.length,
-      1
-    );
-  }
-
-  // Code revision-range target renders a base..head revision and the task context.
-  {
-    const f = await fixture();
-
-    configure(f, {
-      reasoning: {
-        claude: { targets: [{ low: { model: "fake" } }] },
-        agy: { targets: [{ low: { model: "fake" } }] },
-      },
-    });
-
-    const base = "a".repeat(40);
-    const head = "b".repeat(40);
-
-    f.deps.run = (argv) => {
-      if (argv[1] === "rev-parse") {
-        return Promise.resolve({
-          exit: 0,
-          stdout: argv.at(-1) === "main^{commit}" ? base : head,
-          stderr: "",
-        });
-      }
-
-      if (argv[1] === "diff") {
-        return Promise.resolve({
-          exit: 0,
-          stdout: "src/file.ts\0",
-          stderr: "",
-        });
-      }
-
-      return Promise.resolve({ exit: 0, stdout: "", stderr: "" });
-    };
-
-    await rejectedMustRound(f, "main..feature", "code", "low");
-    const reads = answerConfirmation(f);
-    f.launches.length = 0;
-    const second = await f.call("code", "main..feature", "low");
-    assert.equal(second.exit, 0, JSON.stringify(second));
-
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const round = JSON.parse(
-      fs.readFileSync(
-        path.join(
-          f.session,
-          ".state/reviews",
-          narrow(second.value, withFields({ review: text })).review,
-          "round-2",
-          "round.json"
-        ),
-        "utf-8"
-      )
-    );
-
-    assert.match(
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      round.scope,
-      /^Re-review round 2 \(confirmation-only\) — comparison: b{40}\.\.b{40}$/u
-    );
-    // eslint-disable-next-line typescript/no-unsafe-argument -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
-    assert.deepEqual(targetSlotIds(round), ["agy[0]"]);
-    const { prompt } = defined(reads[0]);
-    assert.ok(prompt.includes(`- Target Revision: ${base}..${head}`), prompt);
-    assert.match(prompt, /- Plan: .*work\.plan\.md/u);
-    assert.match(prompt, /- Task: /u);
-  }
-
-  // Integration and bound-plan task targets render a base..head revision.
-  for (const item of [
-    {
-      target: "integration",
-      base: "c".repeat(40),
-      head: "d".repeat(40),
-      seed: async (f: ReviewFixture) => {
-        await recordOpened(f, "c".repeat(40));
-        await f.add("integrate", {
-          phase: "done",
-          task: "T1",
-          commit: "d".repeat(40),
-        });
-      },
+  configure(f, {
+    reasoning: {
+      claude: { targets: [{ low: { model: "fake" } }] },
+      agy: { targets: [{ low: { model: "fake" } }] },
     },
-    {
-      target: "T1",
-      base: "e".repeat(40),
-      head: "f".repeat(40),
-      seed: async (f: ReviewFixture) => {
-        await f.add("writer", launchedWriter("T1", { commit: "e".repeat(40) }));
-        await f.add("writer", finishedWriter("T1", "f".repeat(40)));
-      },
+  });
+
+  const base = "a".repeat(40);
+  const head = "b".repeat(40);
+
+  f.deps.run = (argv) => {
+    if (argv[1] === "rev-parse") {
+      return Promise.resolve({
+        exit: 0,
+        stdout: argv.at(-1) === "main^{commit}" ? base : head,
+        stderr: "",
+      });
+    }
+
+    if (argv[1] === "diff") {
+      return Promise.resolve({
+        exit: 0,
+        stdout: "src/file.ts\0",
+        stderr: "",
+      });
+    }
+
+    return Promise.resolve({ exit: 0, stdout: "", stderr: "" });
+  };
+
+  await rejectedMustRound(f, "main..feature", "code", "low");
+  const reads = answerConfirmation(f);
+  f.launches.length = 0;
+  const second = await f.call("code", "main..feature", "low");
+  assert.equal(second.exit, 0, JSON.stringify(second));
+
+  const round = readJson(
+    path.join(
+      f.session,
+      ".state/reviews",
+      narrow(second.value, withFields({ review: text })).review,
+      "round-2",
+      "round.json"
+    ),
+    withFields({
+      scope: text,
+      roster: listOf(withFields({ slot: text, reserve: flag })),
+    })
+  );
+
+  assert.match(
+    round.scope,
+    /^Re-review round 2 \(confirmation-only\) — comparison: b{40}\.\.b{40}$/u
+  );
+  assert.deepEqual(targetSlotIds(round), ["agy[0]"]);
+  const { prompt } = defined(reads[0]);
+  assert.ok(prompt.includes(`- Target Revision: ${base}..${head}`), prompt);
+  assert.match(prompt, /- Plan: .*work\.plan\.md/u);
+  assert.match(prompt, /- Task: /u);
+});
+
+for (const item of [
+  {
+    target: "integration",
+    base: "c".repeat(40),
+    head: "d".repeat(40),
+    seed: async (f: ReviewFixture) => {
+      await recordOpened(f, "c".repeat(40));
+      await f.add("integrate", {
+        phase: "done",
+        task: "T1",
+        commit: "d".repeat(40),
+      });
     },
-  ]) {
+  },
+  {
+    target: "T1",
+    base: "e".repeat(40),
+    head: "f".repeat(40),
+    seed: async (f: ReviewFixture) => {
+      await f.add("writer", launchedWriter("T1", { commit: "e".repeat(40) }));
+      await f.add("writer", finishedWriter("T1", "f".repeat(40)));
+    },
+  },
+]) {
+  test(`confirmation-only: a ${item.target} rejection renders the base..head revision`, async () => {
     const f = await fixture();
 
     configure(f, {
@@ -287,33 +282,32 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
     const second = await f.call("code", item.target, "low");
     assert.equal(second.exit, 0, JSON.stringify(second));
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const round = JSON.parse(
-      fs.readFileSync(
-        path.join(
-          f.session,
-          ".state/reviews",
-          narrow(second.value, withFields({ review: text })).review,
-          "round-2",
-          "round.json"
-        ),
-        "utf-8"
-      )
+    const round = readJson(
+      path.join(
+        f.session,
+        ".state/reviews",
+        narrow(second.value, withFields({ review: text })).review,
+        "round-2",
+        "round.json"
+      ),
+      withFields({
+        scope: text,
+        roster: listOf(withFields({ slot: text, reserve: flag })),
+      })
     );
 
-    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.match(round.scope, /^Re-review round 2 \(confirmation-only\)/u);
-    // eslint-disable-next-line typescript/no-unsafe-argument -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
     assert.deepEqual(targetSlotIds(round), ["agy[0]"]);
     assert.ok(
       defined(reads[0]).prompt.includes(
         `- Target Revision: ${item.base}..${item.head}`
       )
     );
-  }
+  });
+}
 
-  // An accepted MUST keeps the standard prompt and every target; an accepted SHOULD stays confirmation-only.
-  for (const severity of ["MUST", "SHOULD"] as const) {
+for (const severity of ["MUST", "SHOULD"] as const) {
+  test(`confirmation-only: an accepted ${severity} beside a rejected MUST ${severity === "MUST" ? "keeps the standard prompt and every target" : "stays confirmation-only"}`, async () => {
     const f = await fixture();
 
     const accepted = await f.add("ruling", {
@@ -365,196 +359,185 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         /### Pending MUST rejection confirmation/u
       );
     }
-  }
+  });
+}
 
-  // A later round after a confirmation-only round anchors decisive and targets to the substantive round.
-  {
-    const f = await fixture();
+test("confirmation-only: a round after a confirmation-only round takes its targets from the substantive round", async () => {
+  const f = await fixture();
 
-    seedCompletedRound(f, 1, [seededFinding("R1-F001", "SHOULD")]);
-    rewriteRound(f, 1, (metadata) => {
-      metadata["cap"] = 3;
+  seedCompletedRound(f, 1, [seededFinding("R1-F001", "SHOULD")]);
+  rewriteRound(f, 1, (metadata) => {
+    metadata["cap"] = 3;
+  });
+
+  const first = narrow(
+    f.read(1, "round.json"),
+    both(jsonObject, withFields({ target: text }))
+  );
+
+  seedConfirmationRound(f, 2, {
+    ...first,
+    generation: 1,
+    scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
+    mode: "confirmation",
+  });
+  await f.add("ruling", {
+    subject: `review:${PLAN_REVIEW}:R1-F001`,
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Resolution",
+  });
+  planDelegate(f, CLEAN);
+  fs.appendFileSync(f.plan, "\n## Later\nChanged.\n");
+  const third = await f.call();
+  assert.equal(third.exit, 0, JSON.stringify(third));
+
+  const round = narrow(
+    f.read(3, "round.json"),
+    withFields({
+      scope: text,
+      roster: listOf(withFields({ slot: text, reserve: flag })),
+    })
+  );
+
+  assert.match(round.scope, /^Re-review round 3 \(full\)/u);
+  assert.deepEqual(targetSlotIds(round), ["claude[0]", "agy[0]"]);
+});
+
+test("confirmation-only: a granted repository rerun after a confirmation-only round reruns every substantive slot", async () => {
+  const f = await fixture();
+
+  await seedGrantedRerun(f, ["agy"]);
+  planDelegate(f, CLEAN);
+  const third = await f.call();
+  assert.equal(third.exit, 0, JSON.stringify(third));
+
+  const round = narrow(
+    f.read(3, "round.json"),
+    withFields({
+      scope: text,
+      roster: listOf(withFields({ slot: text, reserve: flag })),
+    })
+  );
+
+  assert.match(round.scope, /^Full review — comparison: sha256:[a-f0-9]{64}$/u);
+  assert.deepEqual(targetSlotIds(round), ["claude[0]", "agy[0]"]);
+});
+
+test("confirmation-only: a rejection whose source slot is missing refuses the round", async () => {
+  const f = await fixture();
+
+  seedCompletedRound(f, 1, [
+    { ...seededFinding("R1-F001", "MUST"), sources: ["ghost[0]"] },
+  ]);
+  await f.add("ruling", {
+    subject: `review:${PLAN_REVIEW}:R1-F001`,
+    ruling: "rejected",
+    rationale: "Still broken",
+  });
+  planDelegate(f, CLEAN);
+  const result = await f.call();
+  assert.equal(result.exit, 4);
+  assert.equal(result.output.reason, "review-confirmation-required");
+  assert.match(
+    result.output.summary,
+    /Missing original reviewer slot ghost\[0\]/u
+  );
+});
+
+test("confirmation-only: a confirmation-only round whose every slot fails is review-failed", async () => {
+  const f = await fixture();
+
+  await rejectedMustRound(f, f.plan, "plan");
+  f.deps.delegate = () =>
+    Promise.resolve({
+      outcome: { status: "fail", cls: "auth", detail: "No credentials" },
+      invocations: [],
     });
+  const failed = await f.call();
+  assert.equal(failed.exit, 2);
+  assert.equal(failed.output.reason, "review-failed");
+  assert.match(
+    narrow(f.read(2, "round.json"), withFields({ scope: text })).scope,
+    /\(confirmation-only\)/u
+  );
+});
 
-    const first = narrow(
-      f.read(1, "round.json"),
-      both(jsonObject, withFields({ target: text }))
-    );
+test("confirmation-only: a failed source slot falls back to a reserve, which confirms the rejection", async () => {
+  const f = await fixture();
 
-    seedConfirmationRound(f, 2, {
-      ...first,
-      generation: 1,
-      scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
-      mode: "confirmation",
-    });
-    await f.add("ruling", {
-      subject: `review:${PLAN_REVIEW}:R1-F001`,
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Resolution",
-    });
-    planDelegate(f, CLEAN);
-    fs.appendFileSync(f.plan, "\n## Later\nChanged.\n");
-    const third = await f.call();
-    assert.equal(third.exit, 0, JSON.stringify(third));
+  configureAssignable(f);
+  await rejectedMustRound(f, f.plan, "plan");
+  const reads: { platform: string; prompt: string }[] = [];
+  f.deps.delegate = async (platform, request, mode) => {
+    await Promise.resolve();
+    f.launches.push({ platform, request, mode });
 
-    const round = narrow(
-      f.read(3, "round.json"),
-      withFields({
-        scope: text,
-        roster: listOf(withFields({ slot: text, reserve: flag })),
-      })
-    );
-
-    assert.match(round.scope, /^Re-review round 3 \(full\)/u);
-    assert.deepEqual(targetSlotIds(round), ["claude[0]", "agy[0]"]);
-  }
-
-  // A granted repository rerun after a confirmation-only round reruns every substantive slot.
-  {
-    const f = await fixture();
-
-    await seedGrantedRerun(f, ["agy"]);
-    planDelegate(f, CLEAN);
-    const third = await f.call();
-    assert.equal(third.exit, 0, JSON.stringify(third));
-
-    const round = narrow(
-      f.read(3, "round.json"),
-      withFields({
-        scope: text,
-        roster: listOf(withFields({ slot: text, reserve: flag })),
-      })
-    );
-
-    assert.match(
-      round.scope,
-      /^Full review — comparison: sha256:[a-f0-9]{64}$/u
-    );
-    assert.deepEqual(targetSlotIds(round), ["claude[0]", "agy[0]"]);
-  }
-
-  // Missing original source slot refuses the round.
-  {
-    const f = await fixture();
-
-    seedCompletedRound(f, 1, [
-      { ...seededFinding("R1-F001", "MUST"), sources: ["ghost[0]"] },
-    ]);
-    await f.add("ruling", {
-      subject: `review:${PLAN_REVIEW}:R1-F001`,
-      ruling: "rejected",
-      rationale: "Still broken",
-    });
-    planDelegate(f, CLEAN);
-    const result = await f.call();
-    assert.equal(result.exit, 4);
-    assert.equal(result.output.reason, "review-confirmation-required");
-    assert.match(
-      result.output.summary,
-      /Missing original reviewer slot ghost\[0\]/u
-    );
-  }
-
-  // Every confirmation slot failing keeps review-failed.
-  {
-    const f = await fixture();
-
-    await rejectedMustRound(f, f.plan, "plan");
-    f.deps.delegate = () =>
-      Promise.resolve({
+    if (platform === "agy") {
+      return {
         outcome: { status: "fail", cls: "auth", detail: "No credentials" },
         invocations: [],
-      });
-    const failed = await f.call();
-    assert.equal(failed.exit, 2);
-    assert.equal(failed.output.reason, "review-failed");
-    assert.match(
-      narrow(f.read(2, "round.json"), withFields({ scope: text })).scope,
-      /\(confirmation-only\)/u
-    );
-  }
-
-  // A failed source slot falls back to a reserve and confirms the rejection.
-  {
-    const f = await fixture();
-
-    configureAssignable(f);
-    await rejectedMustRound(f, f.plan, "plan");
-    const reads: { platform: string; prompt: string }[] = [];
-    f.deps.delegate = async (platform, request, mode) => {
-      await Promise.resolve();
-      f.launches.push({ platform, request, mode });
-
-      if (platform === "agy") {
-        return {
-          outcome: { status: "fail", cls: "auth", detail: "No credentials" },
-          invocations: [],
-        };
-      }
-
-      const prompt = fs.readFileSync(request.promptPath, "utf-8");
-      reads.push({ platform, prompt });
-
-      const ids = [...prompt.matchAll(/Request ID: `(?<g3>[^`]+)`/gu)].map(
-        (match) => defined(match[1])
-      );
-
-      return {
-        outcome: {
-          status: "ok",
-          text: JSON.stringify({
-            status: "CLEAN",
-            findings: [],
-            confirmations: ids.map((requestId) => ({
-              requestId,
-              decision: "agree",
-              rationale: "The reserve checked the captured bound",
-            })),
-          }),
-          resume: null,
-          sessionId: null,
-        },
-        invocations: [],
       };
+    }
+
+    const prompt = fs.readFileSync(request.promptPath, "utf-8");
+    reads.push({ platform, prompt });
+
+    const ids = [...prompt.matchAll(/Request ID: `(?<g3>[^`]+)`/gu)].map(
+      (match) => defined(match[1])
+    );
+
+    return {
+      outcome: {
+        status: "ok",
+        text: JSON.stringify({
+          status: "CLEAN",
+          findings: [],
+          confirmations: ids.map((requestId) => ({
+            requestId,
+            decision: "agree",
+            rationale: "The reserve checked the captured bound",
+          })),
+        }),
+        resume: null,
+        sessionId: null,
+      },
+      invocations: [],
     };
+  };
 
-    f.launches.length = 0;
-    const second = await f.call();
-    assert.equal(second.exit, 0, JSON.stringify(second));
+  f.launches.length = 0;
+  const second = await f.call();
+  assert.equal(second.exit, 0, JSON.stringify(second));
 
-    const round = narrow(
-      f.read(2, "round.json"),
-      withFields({
-        scope: text,
-        roster: listOf(withFields({ slot: text, reserve: flag })),
-      })
-    );
+  const round = narrow(
+    f.read(2, "round.json"),
+    withFields({
+      scope: text,
+      roster: listOf(withFields({ slot: text, reserve: flag })),
+    })
+  );
 
-    assert.deepEqual(targetSlotIds(round), ["agy[0]"]);
-    assert.deepEqual(reserveSlotIds(round), ["copilot[0]"]);
-    assert.deepEqual(delegateSlots(f), ["agy", "copilot"]);
-    assert.match(defined(reads[0]).prompt, /\(confirmation-only\)/u);
+  assert.deepEqual(targetSlotIds(round), ["agy[0]"]);
+  assert.deepEqual(reserveSlotIds(round), ["copilot[0]"]);
+  assert.deepEqual(delegateSlots(f), ["agy", "copilot"]);
+  assert.match(defined(reads[0]).prompt, /\(confirmation-only\)/u);
 
-    const [confirmation] = narrow(
-      f.read(2, "findings.json"),
-      withFields({
-        confirmations: listOf(
-          withFields({
-            sourceSlot: text,
-            responder: withFields({ slot: text }),
-          })
-        ),
-      })
-    ).confirmations;
+  const [confirmation] = narrow(
+    f.read(2, "findings.json"),
+    withFields({
+      confirmations: listOf(
+        withFields({
+          sourceSlot: text,
+          responder: withFields({ slot: text }),
+        })
+      ),
+    })
+  ).confirmations;
 
-    assert.equal(defined(confirmation).sourceSlot, "agy[0]");
-    assert.equal(defined(confirmation).responder.slot, "copilot[0]");
-    assert.equal(
-      admission(f.session, foldLedger(f.session), PLAN_REVIEW).budget.state,
-      "optional"
-    );
-  }
+  assert.equal(defined(confirmation).sourceSlot, "agy[0]");
+  assert.equal(defined(confirmation).responder.slot, "copilot[0]");
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
 });
 
 // SECTION: Rejection confirmations
@@ -633,22 +616,18 @@ test("rejected MUST remains pending beyond cap and requires source-specific expl
     ).confirmations.length,
     2
   );
-  assert.equal(
-    admission(f.session, foldLedger(f.session), PLAN_REVIEW).budget.state,
-    "optional"
-  );
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
 });
 
 test("confirmed rejection survives ordinary target edits and a changed ruling needs fresh agreement", async () => {
   const f = await fixture();
 
-  const configFile = path.join(f.deps.skillRoot, "config.jsonc");
-  // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-  const config = JSON.parse(fs.readFileSync(configFile, "utf-8"));
+  setPlanRounds(f, "medium", 4);
 
-  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-  config.phases["plan-review"].rounds.medium = 4;
-  fs.writeFileSync(configFile, JSON.stringify(config));
+  const pass = async () => {
+    const result = await f.call();
+    assert.equal(result.exit, 0, JSON.stringify(result));
+  };
 
   let expected = 0;
   let phase = 0;
@@ -688,10 +667,7 @@ test("confirmed rejection survives ordinary target edits and a changed ruling ne
     });
   };
 
-  {
-    const result = await f.call();
-    assert.equal(result.exit, 0, JSON.stringify(result));
-  }
+  await pass();
 
   await f.add("ruling", {
     subject: "review:plan-work.plan:R1-F001",
@@ -700,10 +676,7 @@ test("confirmed rejection survives ordinary target edits and a changed ruling ne
   });
   phase = 1;
   expected = 1;
-  {
-    const result = await f.call();
-    assert.equal(result.exit, 0, JSON.stringify(result));
-  }
+  await pass();
 
   // The prompt shows the finding ID; the stored request keeps its hash identity.
   const storedIds = () =>
@@ -730,15 +703,9 @@ test("confirmed rejection survives ordinary target edits and a changed ruling ne
   const [original] = storedIds();
   expected = 0;
   fs.appendFileSync(f.plan, "\n## New context\nMore detail.\n");
-  {
-    const result = await f.call();
-    assert.equal(result.exit, 0, JSON.stringify(result));
-  }
+  await pass();
 
-  {
-    const result = await f.call();
-    assert.equal(result.exit, 0, JSON.stringify(result));
-  }
+  await pass();
 
   await f.add("ruling", {
     subject: "review:plan-work.plan:R1-F001",
@@ -746,10 +713,7 @@ test("confirmed rejection survives ordinary target edits and a changed ruling ne
     rationale: "Updated rejection evidence",
   });
   expected = 1;
-  {
-    const result = await f.call();
-    assert.equal(result.exit, 0, JSON.stringify(result));
-  }
+  await pass();
 
   assert.deepEqual(new Set(ids), new Set(["R1-F001"]));
   assert.match(defined(original), /^[a-f0-9]{64}$/u);
@@ -945,10 +909,7 @@ test("rejected MUST disagreement escalates and explicit resolution re-arms retai
   const callResult12 = await f.call();
 
   assert.equal(callResult12.exit, 0);
-  assert.equal(
-    admission(f.session, foldLedger(f.session), PLAN_REVIEW).budget.state,
-    "optional"
-  );
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
 });
 
 test("unanswered source in past-cap rejection rounds escalate across edits and resolution grants a bounded retry", async () => {

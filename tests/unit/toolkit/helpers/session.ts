@@ -35,6 +35,21 @@ export const coolQuota = (
   cliHealth(quotaStore(f.session)).quotaFailed(key, f.deps.clock());
 };
 
+/** The first voice of `platform` in a roster. */
+export const slot = (
+  platform: string,
+  model: string | string[] = "good",
+  reserve = false,
+  native = false
+) => ({
+  slot: `${platform}[0]`,
+  platform,
+  index: 0,
+  model,
+  reserve,
+  native,
+});
+
 /** The review group of a fan-out call: round 1 of `code`, unpinned, with no session to resume. */
 export const reviewLaunch = (
   f: { session: string },

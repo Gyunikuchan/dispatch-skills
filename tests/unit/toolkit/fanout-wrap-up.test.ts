@@ -10,7 +10,7 @@ import type {
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { wrapUpsOf } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
-import { fanOutcomes, reviewLaunch } from "./helpers/session.ts";
+import { fanOutcomes, reviewLaunch, slot } from "./helpers/session.ts";
 import type { FixtureFanOut } from "./helpers/session.ts";
 
 const UNCAPPED = {
@@ -20,20 +20,6 @@ const UNCAPPED = {
 };
 
 const POLICY = { ...UNCAPPED, softCapMs: 1000 };
-
-const slot = (
-  platform: string,
-  model: string | string[] = "good",
-  reserve = false,
-  native = false
-) => ({
-  slot: `${platform}[0]`,
-  platform,
-  index: 0,
-  model,
-  reserve,
-  native,
-});
 
 const OK: RunOutcome = { status: "ok", text: "answer", sessionId: null };
 

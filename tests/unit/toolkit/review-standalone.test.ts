@@ -11,6 +11,7 @@ import {
   defined,
   listOf,
   narrow,
+  numeric,
   readJson,
   text,
   withFields,
@@ -23,6 +24,12 @@ import {
   fixture,
 } from "../../helpers/review-fixture.ts";
 import { callTool, expectCall } from "../../helpers/session-call.ts";
+
+const SavedRound = withFields({
+  generation: numeric,
+  spec: anything,
+  target: anything,
+});
 
 test("plan and design review rounds update the bound findings section", async () => {
   const f = await fixture();
@@ -163,10 +170,9 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
     return {
       exit,
       output,
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
       value:
         (output.path ?? "").length > 0
-          ? JSON.parse(fs.readFileSync(defined(output.path), "utf-8"))
+          ? readJson(defined(output.path), anything)
           : null,
     };
   };
@@ -210,19 +216,18 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
   );
   await finish(pending, "design", design, f.spec);
 
-  // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-  const designRound = JSON.parse(
-    fs.readFileSync(
-      path.join(
-        f.session,
-        ".state/reviews/design-strategy.design/round-1/round.json"
-      ),
-      "utf-8"
-    )
+  const designRound = readJson(
+    path.join(
+      f.session,
+      ".state/reviews/design-strategy.design/round-1/round.json"
+    ),
+    SavedRound
   );
 
-  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-  assert.equal(designRound.spec.path, fs.realpathSync.native(f.spec));
+  assert.equal(
+    narrow(designRound.spec, withFields({ path: text })).path,
+    fs.realpathSync.native(f.spec)
+  );
   await finish(await call("plan", f.plan), "plan", f.plan);
   const callResult = await call("code", "integration");
 
@@ -281,20 +286,15 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
       .find((name) => name.startsWith("code-worktree-"))
   );
 
-  // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-  const moved = JSON.parse(
-    fs.readFileSync(
-      path.join(f.session, ".state/reviews", workDir, "round-2/round.json"),
-      "utf-8"
-    )
+  const moved = readJson(
+    path.join(f.session, ".state/reviews", workDir, "round-2/round.json"),
+    SavedRound
   );
 
-  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
   assert.deepEqual(moved.target, {
     base: "head-id",
     head: "snapshot-tree-three",
   });
-  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
   assert.equal(moved.generation, 2);
   heads = ["fresh-head"];
   head = "moved-head";
@@ -320,17 +320,12 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
       .find((name) => name.startsWith("code-main..feature-"))
   );
 
-  // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-  const range = JSON.parse(
-    fs.readFileSync(
-      path.join(f.session, ".state/reviews", rangeDir, "round-1/round.json"),
-      "utf-8"
-    )
+  const range = readJson(
+    path.join(f.session, ".state/reviews", rangeDir, "round-1/round.json"),
+    SavedRound
   );
 
-  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
   assert.deepEqual(range.target, { base: "main-id", head: "moved-feature" });
-  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
   assert.equal(range.generation, 2);
 
   const dirs = fs
@@ -406,19 +401,18 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
 
   assert.equal(callResult8.output.reason, "native-pending");
 
-  // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-  const overridden = JSON.parse(
-    fs.readFileSync(
-      path.join(
-        f.session,
-        ".state/reviews/design-strategy.design/round-2/round.json"
-      ),
-      "utf-8"
-    )
+  const overridden = readJson(
+    path.join(
+      f.session,
+      ".state/reviews/design-strategy.design/round-2/round.json"
+    ),
+    SavedRound
   );
 
-  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-  assert.equal(overridden.spec.path, fs.realpathSync.native(override));
+  assert.equal(
+    narrow(overridden.spec, withFields({ path: text })).path,
+    fs.realpathSync.native(override)
+  );
 });
 
 test("standalone Git reviews survive invalid or missing bound plans", async () => {

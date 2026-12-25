@@ -22,6 +22,7 @@ import {
   recordOpened,
   writerPath,
 } from "../../../helpers/ledger-setup.ts";
+import { onRelease } from "../../../helpers/release.ts";
 import { CLEAN, fixture } from "../../../helpers/review-fixture.ts";
 import { callTool } from "../../../helpers/session-call.ts";
 import {
@@ -121,9 +122,8 @@ export const answerWith = (f: ReviewFixture, reply: string) => {
 
 /**
  * A repository whose base commit holds the plan's file; the session directory is
- * ignored, as in a host repository. A throw for an unmodelled Git command is kept in
- * `unmodelled`, because the review catches Git failures and reports them as an
- * unavailable check, so a missing model command would otherwise pass a test unseen.
+ * ignored, as in a host repository. An unmodelled Git command fails the test when it ends,
+ * because the review catches Git failures and reports them as an unavailable check.
  */
 export const modelRepository = (
   f: ReviewFixture,
@@ -131,6 +131,10 @@ export const modelRepository = (
 ) => {
   const git = gitModel([".scratch"]);
   const unmodelled: string[] = [];
+
+  onRelease(() => {
+    assert.deepEqual(unmodelled, [], "the Git model answered every command");
+  });
 
   f.deps.run = async (argv, options) => {
     try {
@@ -146,7 +150,7 @@ export const modelRepository = (
 
   writeFiles(f.root, files ?? { "src/work.ts": "initial\n" });
 
-  return { git, base: git.commit(f.root), unmodelled };
+  return { git, base: git.commit(f.root) };
 };
 
 type Model = ReturnType<typeof modelRepository>["git"];
@@ -255,7 +259,7 @@ export const nativeTask = async (rounds: number, nativeOnly = false) => {
     answerWith(f, CLEAN);
   }
 
-  const { git, base, unmodelled } = modelRepository(f);
+  const { git, base } = modelRepository(f);
 
   const { worktree } = await launchTask(f, git, "T1", 1, base, {
     "src/work.ts": "candidate\n",
@@ -370,10 +374,6 @@ export const nativeTask = async (rounds: number, nativeOnly = false) => {
       f.deps
     );
 
-  const close = () => {
-    assert.deepEqual(unmodelled, [], "the Git model answered every command");
-  };
-
   return {
     f,
     git,
@@ -392,7 +392,6 @@ export const nativeTask = async (rounds: number, nativeOnly = false) => {
     openPaths,
     hasOpenCheck,
     note,
-    close,
   };
 };
 
@@ -405,7 +404,7 @@ export const coverageReview = async (rounds: number) => {
     PLATFORMS.map((platform) => [platform, true])
   );
 
-  const { git, base, unmodelled } = modelRepository(f);
+  const { git, base } = modelRepository(f);
   const integration = await openIntegration(f, git, base);
 
   await integration.land("T1", { "src/work.ts": "first\n" });
@@ -482,8 +481,5 @@ export const coverageReview = async (rounds: number) => {
         },
         f.deps
       ),
-    close: () => {
-      assert.deepEqual(unmodelled, [], "the Git model answered every command");
-    },
   };
 };

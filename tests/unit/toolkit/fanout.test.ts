@@ -36,6 +36,7 @@ import {
   savedOutcome,
 } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import type {
+  NativeOutcome,
   SlotOutcome,
   Validation,
 } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
@@ -56,6 +57,7 @@ import {
   fanOutcomes,
   fanOutIn,
   reviewLaunch,
+  slot,
 } from "./helpers/session.ts";
 import type { FixtureFanOut } from "./helpers/session.ts";
 
@@ -131,20 +133,6 @@ const faultStore = (
     );
   });
 };
-
-const slot = (
-  platform: string,
-  model: string | string[] = "good",
-  reserve = false,
-  native = false
-) => ({
-  slot: `${platform}[0]`,
-  platform,
-  index: 0,
-  model,
-  reserve,
-  native,
-});
 
 /** Collects the slots whose failure a call saves. */
 const recordFailures = (f: ReturnType<typeof sessionFixture>) => {
@@ -233,6 +221,112 @@ const hasBlockedReason = (outcome: unknown, reasonHash: string) =>
       "reasonHash" in entry &&
       entry.reasonHash === reasonHash
   );
+
+/** What an earlier call left in `dir`: the prompt and outcome of each slot, and its wave mark. */
+const seedCall = (
+  dir: string,
+  outcomes: readonly SlotOutcome[],
+  wave?: "pending" | "done"
+) => {
+  for (const name of ["slots", "prompts", "replies"]) {
+    fs.mkdirSync(path.join(dir, name), { recursive: true });
+  }
+
+  for (const outcome of outcomes) {
+    fs.writeFileSync(
+      path.join(dir, "prompts", `${outcome.slot}.md`),
+      "question"
+    );
+    fs.writeFileSync(
+      path.join(dir, "slots", `${outcome.slot}.json`),
+      JSON.stringify(outcome)
+    );
+  }
+
+  if (wave) {
+    fs.writeFileSync(path.join(dir, "fanout.json"), JSON.stringify({ wave }));
+  }
+};
+
+const savedAnswer = (id: string, text: string): SlotOutcome => ({
+  slot: id,
+  state: "done",
+  text,
+  responder: {
+    slot: id,
+    platform: defined(id.split("[")[0]),
+    model: "good",
+    native: false,
+  },
+});
+
+/** Seeds the native attempt `<physical slot>#<nonce>` that an earlier call left open for the logical slot `id`. */
+const seedNative = (
+  dir: string,
+  id: string,
+  attempt: string,
+  {
+    wave,
+    failure,
+  }: { wave?: "pending" | "done"; failure?: NativeOutcome["failure"] } = {}
+): NativeOutcome => {
+  const native: NativeOutcome = {
+    slot: id,
+    state: "native",
+    promptPath: path.join(dir, "prompts", `${id}.native.md`),
+    replyPath: path.join(dir, "replies", `${id}.${attempt.split("#")[1]}.md`),
+    platform: defined(attempt.split("[")[0]),
+    attempt,
+    cwd: path.dirname(dir),
+    model: "good",
+    launchAs: "launch: model good, no effort set",
+    ...(failure && { failure }),
+  };
+
+  seedCall(dir, [native], wave);
+
+  return native;
+};
+
+/** Seeds the session that an interrupted call saved for `platform`'s voice; an `undefined` override drops the field. */
+const seedSlotState = (
+  dir: string,
+  platform: string,
+  overrides: {
+    physicalSlot?: string;
+    model?: string;
+    pending?: "stall" | "report";
+    baseline?: SessionBaseline | undefined;
+    resumesUsed?: number;
+    reportResumes?: number;
+    sessionId?: string | null;
+    origin?: "handoff";
+    openLaunch?: unknown;
+  } = {}
+) => {
+  const logs = path.join(dir, "logs");
+  const statePath = path.join(logs, `${platform}[0].state.json`);
+
+  fs.mkdirSync(logs, { recursive: true });
+  fs.writeFileSync(
+    statePath,
+    JSON.stringify({
+      physicalSlot: `${platform}[0]`,
+      platform,
+      model: "good",
+      pending: "stall",
+      baseline: { known: true },
+      resumesUsed: 0,
+      reportResumes: 0,
+      sessionId: "ses_abc",
+      origin: "own",
+      mode: "cli",
+      ...overrides,
+    })
+  );
+
+  return { statePath, logPath: path.join(logs, `${platform}[0].log`) };
+};
 
 test("Copilot native effort follows physical launches and saved replay", async () => {
   for (const nativeOnly of [true, false]) {
@@ -2173,7 +2267,7 @@ test("launch keeps the cli wave pending only when cli work remains", async () =>
   const cases: {
     name: string;
     slots: RosterSlot[];
-    seed?: (dir: string, f: ReturnType<typeof sessionFixture>) => void;
+    seed?: (dir: string) => void;
     reports?: FixtureFanOut["nativeFailures"];
     wave: "pending" | "done";
   }[] = [
@@ -2189,22 +2283,10 @@ test("launch keeps the cli wave pending only when cli work remains", async () =>
         slot("claude"),
         { ...slot("claude"), slot: "claude[1]", index: 1 },
       ],
-      seed: (dir, f) => {
-        fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
-        fs.writeFileSync(
-          path.join(dir, "slots", "claude[0].json"),
-          JSON.stringify({
-            slot: "claude[0]",
-            state: "native",
-            promptPath: path.join(dir, "prompts", "claude[0].native.md"),
-            replyPath: path.join(dir, "replies", "claude[0].m1.md"),
-            platform: "claude",
-            attempt: "claude[0]#m1",
-            cwd: f.session,
-            model: "good",
-            failure: { cls: "refusal", reason: "refusal: host changed" },
-          })
-        );
+      seed: (dir) => {
+        seedNative(dir, "claude[0]", "claude[0]#m1", {
+          failure: { cls: "refusal", reason: "refusal: host changed" },
+        });
       },
     },
     {
@@ -2212,21 +2294,7 @@ test("launch keeps the cli wave pending only when cli work remains", async () =>
       wave: "done",
       slots: [slot("claude")],
       seed: (dir) => {
-        fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
-        fs.writeFileSync(
-          path.join(dir, "slots", "codex[0].json"),
-          JSON.stringify({
-            slot: "codex[0]",
-            state: "done",
-            text: "kept",
-            responder: {
-              slot: "codex[0]",
-              platform: "codex",
-              model: "good",
-              native: false,
-            },
-          })
-        );
+        seedCall(dir, [savedAnswer("codex[0]", "kept")]);
       },
     },
     {
@@ -2243,7 +2311,7 @@ test("launch keeps the cli wave pending only when cli work remains", async () =>
     f.caller.host = "claude";
     f.script("agy", "good", "cli answer");
     const dir = path.join(f.session, "pending-wave");
-    seed?.(dir, f);
+    seed?.(dir);
 
     await fanOutcomes(
       {
@@ -3976,25 +4044,11 @@ test("interrupted cli fallback resumes without its report in the cli-only path",
 
   f.script("claude", "good", "fallback answer");
   const dir = path.join(f.session, "cli-fallback-resume");
-  fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "prompts"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "replies"), { recursive: true });
-  fs.writeFileSync(path.join(dir, "prompts", "agy[0].md"), "question");
-  const replyPath = path.join(dir, "replies", "agy[0].m1.md");
-  fs.writeFileSync(
-    path.join(dir, "slots", "agy[0].json"),
-    JSON.stringify({
-      slot: "agy[0]",
-      state: "native",
-      promptPath: path.join(dir, "prompts", "agy[0].native.md"),
-      replyPath,
-      platform: "claude",
-      attempt: "claude[1]#m1",
-      cwd: f.session,
-      model: "good",
-      failure: { cls: "refusal", reason: "refusal: gone" },
-    })
-  );
+
+  const { replyPath } = seedNative(dir, "agy[0]", "claude[1]#m1", {
+    failure: { cls: "refusal", reason: "refusal: gone" },
+  });
+
   fs.writeFileSync(replyPath, "stale answer");
 
   const reserve = {
@@ -4085,28 +4139,10 @@ test("consume keeps a host native-only reserve substitute pending", async () => 
 
   f.caller.host = "codex";
   const dir = path.join(f.session, "consume-native-only-route");
-  fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "prompts"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "replies"), { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, "fanout.json"),
-    JSON.stringify({ wave: "pending" })
-  );
-  fs.writeFileSync(path.join(dir, "prompts", "agy[0].md"), "question");
-  const replyPath = path.join(dir, "replies", "agy[0].m1.md");
-  fs.writeFileSync(
-    path.join(dir, "slots", "agy[0].json"),
-    JSON.stringify({
-      slot: "agy[0]",
-      state: "native",
-      promptPath: path.join(dir, "prompts", "agy[0].native.md"),
-      replyPath,
-      platform: "codex",
-      attempt: "codex[0]#m1",
-      cwd: f.session,
-      model: "good",
-    })
-  );
+
+  const { replyPath } = seedNative(dir, "agy[0]", "codex[0]#m1", {
+    wave: "pending",
+  });
 
   const reserve = {
     slot: "codex[0]",
@@ -4393,24 +4429,7 @@ test("launch applies a matching failure report to a saved native-only attempt", 
   // A native-only voice saved under the old host; the new host resumes with
   // a matching BLOCKED report for that attempt.
   const dir = path.join(f.session, "launch-native-only-report");
-  fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "prompts"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "replies"), { recursive: true });
-  fs.writeFileSync(path.join(dir, "prompts", "claude[0].md"), "question");
-  const replyPath = path.join(dir, "replies", "claude[0].md");
-  fs.writeFileSync(
-    path.join(dir, "slots", "claude[0].json"),
-    JSON.stringify({
-      slot: "claude[0]",
-      state: "native",
-      promptPath: path.join(dir, "prompts", "claude[0].md"),
-      replyPath,
-      platform: "claude",
-      attempt: "claude[0]#m1",
-      cwd: f.session,
-      model: "good",
-    })
-  );
+  seedNative(dir, "claude[0]", "claude[0]#m1");
   const only = { ...slot("claude"), native: true };
 
   const { outcomes, ignoredReports: ignored } = await fanOutIn(
@@ -4512,30 +4531,11 @@ test("consume keeps a wave-created native-only reserve pending on blocked and in
 
   f.caller.host = "codex";
   const dir = path.join(f.session, "consume-native-only-replies");
-  fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "prompts"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "replies"), { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, "fanout.json"),
-    JSON.stringify({ wave: "done" })
-  );
-  fs.writeFileSync(path.join(dir, "prompts", "agy[0].md"), "question");
-  const replyPath = path.join(dir, "replies", "agy[0].m1.md");
-  // A native-only reserve substitute saved under a non-native logical slot,
-  // as the wave mints it after a host change.
-  fs.writeFileSync(
-    path.join(dir, "slots", "agy[0].json"),
-    JSON.stringify({
-      slot: "agy[0]",
-      state: "native",
-      promptPath: path.join(dir, "prompts", "agy[0].native.md"),
-      replyPath,
-      platform: "codex",
-      attempt: "codex[0]#m1",
-      cwd: f.session,
-      model: "good",
-    })
-  );
+  // The wave mints a native-only reserve substitute under a non-native
+  // logical slot after a host change.
+  const seed = () => seedNative(dir, "agy[0]", "codex[0]#m1", { wave: "done" });
+
+  const { replyPath } = seed();
 
   const reserve = {
     slot: "codex[0]",
@@ -4563,19 +4563,7 @@ test("consume keeps a wave-created native-only reserve pending on blocked and in
   );
   // Reset to the pending substitute so the invalid reply is consumed from a
   // native attempt, not from the failed save above.
-  fs.writeFileSync(
-    path.join(dir, "slots", "agy[0].json"),
-    JSON.stringify({
-      slot: "agy[0]",
-      state: "native",
-      promptPath: path.join(dir, "prompts", "agy[0].native.md"),
-      replyPath,
-      platform: "codex",
-      attempt: "codex[0]#m1",
-      cwd: f.session,
-      model: "good",
-    })
-  );
+  seed();
   fs.writeFileSync(replyPath, "   ");
   const invalid = await fanOutcomes(input, f);
   assert.equal(
@@ -4694,28 +4682,10 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
   f.caller.host = "claude";
   f.script("claude", "good", "substitute cli answer");
   const dir = path.join(f.session, "wave-early-substitute");
-  fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "prompts"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "replies"), { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, "fanout.json"),
-    JSON.stringify({ wave: "pending" })
-  );
-  fs.writeFileSync(path.join(dir, "prompts", "agy[0].md"), "question");
-  const replyPath = path.join(dir, "replies", "agy[0].m1.md");
-  fs.writeFileSync(
-    path.join(dir, "slots", "agy[0].json"),
-    JSON.stringify({
-      slot: "agy[0]",
-      state: "native",
-      promptPath: path.join(dir, "prompts", "agy[0].native.md"),
-      replyPath,
-      platform: "claude",
-      attempt: "claude[1]#m1",
-      cwd: f.session,
-      model: "good",
-    })
-  );
+
+  seedNative(dir, "agy[0]", "claude[1]#m1", {
+    wave: "pending",
+  });
 
   const reserve = {
     slot: "claude[1]",
@@ -4795,28 +4765,8 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
   );
   f.caller.host = "codex";
   const onlyDir = path.join(f.session, "wave-early-native-only");
-  fs.mkdirSync(path.join(onlyDir, "slots"), { recursive: true });
-  fs.mkdirSync(path.join(onlyDir, "prompts"), { recursive: true });
-  fs.mkdirSync(path.join(onlyDir, "replies"), { recursive: true });
-  fs.writeFileSync(
-    path.join(onlyDir, "fanout.json"),
-    JSON.stringify({ wave: "pending" })
-  );
-  fs.writeFileSync(path.join(onlyDir, "prompts", "agy[0].md"), "question");
-  const onlyReply = path.join(onlyDir, "replies", "agy[0].m1.md");
-  fs.writeFileSync(
-    path.join(onlyDir, "slots", "agy[0].json"),
-    JSON.stringify({
-      slot: "agy[0]",
-      state: "native",
-      promptPath: path.join(onlyDir, "prompts", "agy[0].native.md"),
-      replyPath: onlyReply,
-      platform: "codex",
-      attempt: "codex[1]#m1",
-      cwd: f.session,
-      model: "good",
-    })
-  );
+
+  seedNative(onlyDir, "agy[0]", "codex[1]#m1", { wave: "pending" });
 
   const onlyReserve = {
     slot: "codex[1]",
@@ -4927,31 +4877,13 @@ test("wave early return omits a saved fallback marker and resumes it next call",
   f.caller.host = "agy";
   f.script("claude", "good", "cli answer");
   const dir = path.join(f.session, "wave-early-marker");
-  fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "prompts"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "replies"), { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, "fanout.json"),
-    JSON.stringify({ wave: "pending" })
-  );
-  fs.writeFileSync(path.join(dir, "prompts", "agy[0].md"), "question");
-  const replyPath = path.join(dir, "replies", "claude[0].m1.md");
+
   // An interrupted fallback marker saved before this call; the host change
   // makes agy newly native-first with no saved slot.
-  fs.writeFileSync(
-    path.join(dir, "slots", "claude[0].json"),
-    JSON.stringify({
-      slot: "claude[0]",
-      state: "native",
-      promptPath: path.join(dir, "prompts", "claude[0].native.md"),
-      replyPath,
-      platform: "claude",
-      attempt: "claude[0]#m1",
-      cwd: f.session,
-      model: "good",
-      failure: { cls: "refusal", reason: "refusal: stopped mid fallback" },
-    })
-  );
+  seedNative(dir, "claude[0]", "claude[0]#m1", {
+    wave: "pending",
+    failure: { cls: "refusal", reason: "refusal: stopped mid fallback" },
+  });
 
   const waved = await fanOutcomes(
     {
@@ -5112,24 +5044,7 @@ test("a launch with no launchable native falls through to the cli wave in the sa
   f.caller.host = "claude";
   f.script("agy", "good", "cli answer");
   const dir = path.join(f.session, "launch-fallthrough");
-  fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "prompts"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "replies"), { recursive: true });
-  fs.writeFileSync(path.join(dir, "prompts", "claude[0].md"), "question");
-  fs.writeFileSync(
-    path.join(dir, "slots", "claude[0].json"),
-    JSON.stringify({
-      slot: "claude[0]",
-      state: "done",
-      text: "kept",
-      responder: {
-        slot: "claude[0]",
-        platform: "claude",
-        model: "good",
-        native: false,
-      },
-    })
-  );
+  seedCall(dir, [savedAnswer("claude[0]", "kept")]);
 
   const outcomes = await fanOutcomes(
     {
@@ -5256,25 +5171,8 @@ test("a launchable native returns before the cli wave when a saved orphan waits"
   f.caller.host = "claude";
   f.script("agy", "good", "cli answer");
   const dir = path.join(f.session, "complete-orphan-launchable");
-  fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "prompts"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "replies"), { recursive: true });
-  fs.writeFileSync(path.join(dir, "prompts", "codex[0].md"), "question");
   // A saved done orphan whose provider left the recomputed roster.
-  fs.writeFileSync(
-    path.join(dir, "slots", "codex[0].json"),
-    JSON.stringify({
-      slot: "codex[0]",
-      state: "done",
-      text: "kept",
-      responder: {
-        slot: "codex[0]",
-        platform: "codex",
-        model: "good",
-        native: false,
-      },
-    })
-  );
+  seedCall(dir, [savedAnswer("codex[0]", "kept")]);
 
   const outcomes = await fanOutcomes(
     {
@@ -5329,31 +5227,14 @@ test("a last-pending retry carries saved blocked evidence into the reserve descr
   };
 
   const slots = [slot("claude"), slot("agy"), reserve];
-  fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "prompts"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "replies"), { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, "fanout.json"),
-    JSON.stringify({ wave: "done" })
-  );
-  const replyPath = path.join(dir, "replies", "claude[0].r1.md");
-  fs.writeFileSync(
-    path.join(dir, "slots", "claude[0].json"),
-    JSON.stringify({
-      slot: "claude[0]",
-      state: "native",
-      promptPath: path.join(dir, "prompts", "claude[0].native.md"),
-      replyPath,
-      platform: "claude",
-      attempt: "claude[0]#r1",
-      cwd: f.session,
-      model: "good",
-    })
-  );
+
+  const { replyPath } = seedNative(dir, "claude[0]", "claude[0]#r1", {
+    wave: "done",
+  });
+
   fs.writeFileSync(replyPath, "native answer");
-  fs.writeFileSync(
-    path.join(dir, "slots", "agy[0].json"),
-    JSON.stringify({
+  seedCall(dir, [
+    {
       slot: "agy[0]",
       state: "failed",
       cls: "auth",
@@ -5366,8 +5247,8 @@ test("a last-pending retry carries saved blocked evidence into the reserve descr
           reasonHash: "rh-prior",
         },
       ],
-    })
-  );
+    },
+  ]);
 
   const outcomes = await fanOutcomes(
     {
@@ -5466,24 +5347,8 @@ test("a reported orphan waits for the wave call and keeps its evidence through t
   f.caller.host = "claude";
   f.script("agy", "good", "cli answer");
   const dir = path.join(f.session, "complete-defer-ignored");
-  fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "prompts"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "replies"), { recursive: true });
-  fs.writeFileSync(path.join(dir, "prompts", "claude[0].md"), "question");
-  const orphanReply = path.join(dir, "replies", "agy[0].orphan.md");
-  fs.writeFileSync(
-    path.join(dir, "slots", "agy[0].json"),
-    JSON.stringify({
-      slot: "agy[0]",
-      state: "native",
-      promptPath: path.join(dir, "prompts", "agy[0].native.md"),
-      replyPath: orphanReply,
-      platform: "agy",
-      attempt: "agy[0]#orphan1",
-      cwd: f.session,
-      model: "good",
-    })
-  );
+
+  seedNative(dir, "agy[0]", "agy[0]#orphan1");
 
   const input = {
     dir,
@@ -5798,28 +5663,13 @@ test("host native failure routes by reserve presence without host CLI", async ()
 
     const aloneDir = path.join(f.session, "host-nativeonly-blocked-noreserve");
 
-    fs.mkdirSync(path.join(aloneDir, "slots"), { recursive: true });
-    fs.mkdirSync(path.join(aloneDir, "prompts"), { recursive: true });
-    fs.mkdirSync(path.join(aloneDir, "replies"), { recursive: true });
-    fs.writeFileSync(
-      path.join(aloneDir, "fanout.json"),
-      JSON.stringify({ wave: "done" })
+    const { replyPath: aloneReply } = seedNative(
+      aloneDir,
+      "agy[0]",
+      "codex[0]#m1",
+      { wave: "done" }
     );
-    fs.writeFileSync(path.join(aloneDir, "prompts", "agy[0].md"), "question");
-    const aloneReply = path.join(aloneDir, "replies", "agy[0].m1.md");
-    fs.writeFileSync(
-      path.join(aloneDir, "slots", "agy[0].json"),
-      JSON.stringify({
-        slot: "agy[0]",
-        state: "native",
-        promptPath: path.join(aloneDir, "prompts", "agy[0].native.md"),
-        replyPath: aloneReply,
-        platform: "codex",
-        attempt: "codex[0]#m1",
-        cwd: f.session,
-        model: "good",
-      })
-    );
+
     fs.writeFileSync(aloneReply, "BLOCKED: host cannot write");
 
     const aloneOutcomes = await fanOutcomes(
@@ -6098,29 +5948,6 @@ const savedState = (stateFile: string) =>
 
 const savedOpenLaunch = (stateFile: string) => savedState(stateFile).openLaunch;
 
-const seedResumeState = (
-  logs: string,
-  extra: { openLaunch?: unknown; resumesUsed?: number }
-) => {
-  fs.mkdirSync(logs, { recursive: true });
-  fs.writeFileSync(
-    path.join(logs, "opencode[0].state.json"),
-    JSON.stringify({
-      physicalSlot: "opencode[0]",
-      platform: "opencode",
-      model: "good",
-      pending: "stall",
-      baseline: { known: true },
-      resumesUsed: 0,
-      reportResumes: 0,
-      sessionId: "ses_abc",
-      origin: "own",
-      mode: "cli",
-      ...extra,
-    })
-  );
-};
-
 const answerOutcome = {
   status: "ok" as const,
   text: "answer",
@@ -6179,44 +6006,12 @@ test("interrupted launch: the slot state holds the open launch with its marks un
   }
 });
 
-test("interrupted launch: a rerun that resumes the saved session passes the saved open launch to its first delegate call", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const dir = path.join(f.session, "open-launch-resume");
-
-  seedResumeState(path.join(dir, "logs"), {
-    openLaunch: { startMs: 1000, nudge: true },
-  });
-  const calls: unknown[] = [];
-
-  f.deps.delegate = async (_p, req) => {
-    await Promise.resolve();
-    calls.push({ resume: req.resume, openLaunch: req.openLaunch });
-
-    return { outcome: answerOutcome, invocations: [] };
-  };
-
-  await fanOutcomes(
-    {
-      dir,
-      slots: [slot("opencode", ["good"])],
-      prompt: "question",
-      validate,
-    },
-    f
-  );
-
-  assert.deepEqual(calls, [
-    { resume: "ses_abc", openLaunch: { startMs: 1000, nudge: true } },
-  ]);
-});
-
 test("interrupted launch: a rerun that starts fresh passes no saved open launch", async () => {
   const f = sessionFixture({ memory: true });
 
   const dir = path.join(f.session, "open-launch-fresh");
 
-  seedResumeState(path.join(dir, "logs"), {
+  seedSlotState(dir, "opencode", {
     openLaunch: { startMs: 1000, nudge: true },
   });
   const calls: unknown[] = [];
@@ -6283,7 +6078,7 @@ test("a saved session resumes only in the model and mode that it was saved in, w
 
     const dir = path.join(f.session, "saved-place");
 
-    seedResumeState(path.join(dir, "logs"), {});
+    seedSlotState(dir, "opencode");
     const calls: unknown[] = [];
 
     f.deps.modes = () => modes;
@@ -6322,7 +6117,7 @@ test("interrupted launch: an invalid saved open launch is ignored and the slot s
   for (const [index, openLaunch] of invalid.entries()) {
     const dir = path.join(f.session, `open-launch-invalid-${index}`);
 
-    seedResumeState(path.join(dir, "logs"), { openLaunch });
+    seedSlotState(dir, "opencode", { openLaunch });
     const calls: unknown[] = [];
 
     f.deps.delegate = async (_p, req) => {
@@ -6353,7 +6148,7 @@ test("interrupted launch: a recovered row updates the saved usage and leaves the
   const stateFile = path.join(dir, "logs", "opencode[0].state.json");
   const seen: unknown[] = [];
 
-  seedResumeState(path.join(dir, "logs"), {
+  seedSlotState(dir, "opencode", {
     resumesUsed: 1,
     openLaunch: { startMs: 1000 },
   });
@@ -6399,28 +6194,12 @@ test("interrupted launch: a recovered row updates the saved usage and leaves the
   ]);
 });
 
-test("rerun starts fresh without resuming stale, retaken, interrupted or failed state", async (t) => {
+test("a rerun whose resume fails or throws starts the saved model fresh", async () => {
   const f = sessionFixture({ memory: true });
 
   const dir = path.join(f.session, "resume-fail");
-  const logs = path.join(dir, "logs");
 
-  fs.mkdirSync(logs, { recursive: true });
-  fs.writeFileSync(
-    path.join(logs, "opencode[0].state.json"),
-    JSON.stringify({
-      physicalSlot: "opencode[0]",
-      platform: "opencode",
-      model: "good",
-      pending: "stall",
-      baseline: { known: true },
-      resumesUsed: 1,
-      reportResumes: 0,
-      sessionId: "ses_abc",
-      origin: "own",
-      mode: "cli",
-    })
-  );
+  seedSlotState(dir, "opencode");
   const calls: { resume: string | null; model: string | null }[] = [];
   f.deps.delegate = async (_p, req) => {
     await Promise.resolve();
@@ -6466,24 +6245,8 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
   ]);
 
   const throwDir = path.join(f.session, "throw-resume");
-  const throwLogs = path.join(throwDir, "logs");
 
-  fs.mkdirSync(throwLogs, { recursive: true });
-  fs.writeFileSync(
-    path.join(throwLogs, "opencode[0].state.json"),
-    JSON.stringify({
-      physicalSlot: "opencode[0]",
-      platform: "opencode",
-      model: "good",
-      pending: "stall",
-      baseline: { known: true },
-      resumesUsed: 0,
-      reportResumes: 0,
-      sessionId: "ses_abc",
-      origin: "own",
-      mode: "cli",
-    })
-  );
+  seedSlotState(throwDir, "opencode");
   let throws = 0;
   f.deps.delegate = async (_p, req) => {
     await Promise.resolve();
@@ -6514,101 +6277,29 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
     f
   );
   assert.equal(throws, 2);
+});
 
-  // a saved outcome that needs a retake
-  {
-    const f = sessionFixture({ memory: true });
+test("a saved failure or an empty saved answer starts fresh from the first model", async () => {
+  const f = sessionFixture({ memory: true });
 
-    for (const outcome of [
-      { state: "failed", cls: "auth", reason: "denied" },
-      { state: "done", text: "" },
-    ]) {
-      const dir = path.join(f.session, outcome.state);
+  for (const outcome of [
+    { state: "failed", cls: "auth", reason: "denied" },
+    { state: "done", text: "" },
+  ]) {
+    const dir = path.join(f.session, outcome.state);
 
-      const logs = path.join(dir, "logs");
-      const slots = path.join(dir, "slots");
+    const slots = path.join(dir, "slots");
 
-      fs.mkdirSync(logs, { recursive: true });
-      fs.mkdirSync(slots);
-      fs.writeFileSync(
-        path.join(slots, "opencode[0].json"),
-        JSON.stringify({ slot: "opencode[0]", ...outcome })
-      );
-      const statePath = path.join(logs, "opencode[0].state.json");
-      fs.writeFileSync(
-        statePath,
-        JSON.stringify({
-          physicalSlot: "opencode[0]",
-          platform: "opencode",
-          model: "second",
-          pending: "stall",
-          baseline: { known: true },
-          resumesUsed: 1,
-          reportResumes: 0,
-          sessionId: "old",
-          origin: "own",
-          mode: "cli",
-        })
-      );
-      const calls: { model: string | null; resume: string | null }[] = [];
-      f.deps.delegate = async (_platform, req) => {
-        await Promise.resolve();
-        calls.push({ model: req.model, resume: req.resume });
-
-        return {
-          outcome: {
-            status: "ok",
-            text: "answer",
-            sessionId: "new",
-          },
-          invocations: [],
-        };
-      };
-
-      await fanOutcomes(
-        {
-          dir,
-          slots: [slot("opencode", ["first", "second"])],
-          prompt: "question",
-          validate,
-        },
-        f
-      );
-      assert.deepEqual(
-        calls,
-        [{ model: "first", resume: null }],
-        outcome.state
-      );
-    }
-  }
-
-  // stale slot state or a missing session envelope
-  {
-    const f = sessionFixture({ memory: true });
-
-    const dir = path.join(f.session, "stale");
-    const logs = path.join(dir, "logs");
-
-    fs.mkdirSync(logs, { recursive: true });
+    fs.mkdirSync(slots, { recursive: true });
     fs.writeFileSync(
-      path.join(logs, "opencode[0].state.json"),
-      JSON.stringify({
-        physicalSlot: "other[0]",
-        platform: "opencode",
-        model: "good",
-        pending: "stall",
-        baseline: { known: true },
-        resumesUsed: 1,
-        reportResumes: 0,
-        sessionId: "old",
-        origin: "own",
-        mode: "cli",
-      })
+      path.join(slots, "opencode[0].json"),
+      JSON.stringify({ slot: "opencode[0]", ...outcome })
     );
-    fs.writeFileSync(path.join(logs, "opencode[0].log"), "previous");
-    f.deps.delegate = async (_p, req) => {
+    seedSlotState(dir, "opencode", { model: "second", sessionId: "old" });
+    const calls: { model: string | null; resume: string | null }[] = [];
+    f.deps.delegate = async (_platform, req) => {
       await Promise.resolve();
-      assert.equal(req.resume, null);
+      calls.push({ model: req.model, resume: req.resume });
 
       return {
         outcome: {
@@ -6623,44 +6314,50 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
     await fanOutcomes(
       {
         dir,
-        slots: [slot("opencode")],
+        slots: [slot("opencode", ["first", "second"])],
         prompt: "question",
         validate,
       },
       f
     );
-    assert.equal(
-      fs.readFileSync(path.join(logs, "opencode[0].log.stalled"), "utf-8"),
-      "previous"
-    );
+    assert.deepEqual(calls, [{ model: "first", resume: null }], outcome.state);
   }
+});
 
+test("a session that another physical slot saved is not resumed, and its log is kept", async () => {
+  const f = sessionFixture({ memory: true });
+
+  const dir = path.join(f.session, "retaken-slot");
+
+  const { logPath } = seedSlotState(dir, "opencode", {
+    physicalSlot: "opencode[1]",
+  });
+
+  fs.writeFileSync(logPath, "previous");
+  f.script("opencode", "good", "answer");
+
+  await fanOutcomes(
+    { dir, slots: [slot("opencode")], prompt: "question", validate },
+    f
+  );
+  assert.deepEqual(
+    f.launches.map(({ request }) => request.resume),
+    [null]
+  );
+  assert.equal(fs.readFileSync(`${logPath}.stalled`, "utf-8"), "previous");
+});
+
+test("an interrupted voice whose platform names its session only at exit starts fresh from the first model", async () => {
   for (const platform of ["claude", "agy"] as const) {
     const f = sessionFixture({ memory: true });
 
     const dir = path.join(f.session, `${platform}-exit-only`);
-    const logs = path.join(dir, "logs");
 
-    fs.mkdirSync(logs, { recursive: true });
+    const { logPath } = seedSlotState(dir, platform, {
+      model: "second",
+      sessionId: null,
+    });
 
-    const statePath = path.join(logs, `${platform}[0].state.json`);
-    const logPath = path.join(logs, `${platform}[0].log`);
-
-    fs.writeFileSync(
-      statePath,
-      JSON.stringify({
-        physicalSlot: `${platform}[0]`,
-        platform,
-        model: "second",
-        pending: "stall",
-        baseline: { known: true },
-        resumesUsed: 1,
-        reportResumes: 0,
-        sessionId: null,
-        origin: "own",
-        mode: "cli",
-      })
-    );
     fs.writeFileSync(logPath, "partial output without the exit envelope");
     const calls: { model: string | null; resume: string | null }[] = [];
     f.deps.delegate = async (_platform, req) => {
@@ -6696,31 +6393,116 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
       "partial output without the exit envelope"
     );
   }
+});
 
-  // an interrupted fresh launch checkpoint
-  {
-    const f = sessionFixture({ memory: true });
+test("a rerun after an interrupted fresh launch ignores the session in the older log", async () => {
+  const f = sessionFixture({ memory: true });
 
-    const dir = path.join(f.session, "boundary");
-    const logs = path.join(dir, "logs");
+  const dir = path.join(f.session, "boundary");
+  const logs = path.join(dir, "logs");
 
-    fs.mkdirSync(logs, { recursive: true });
-    fs.writeFileSync(
-      path.join(logs, "opencode[0].log"),
-      '{"type":"step_start","sessionID":"old_session"}\n'
-    );
+  fs.mkdirSync(logs, { recursive: true });
+  fs.writeFileSync(
+    path.join(logs, "opencode[0].log"),
+    '{"type":"step_start","sessionID":"old_session"}\n'
+  );
+  let first = true;
+  f.deps.delegate = async (_p, req) => {
+    await Promise.resolve();
+
+    if (first) {
+      first = false;
+      assert.equal(req.resume, null);
+      assert.equal(fs.readFileSync(req.logPath, "utf-8"), "");
+      throw new Error("interrupted");
+    }
+
+    assert.equal(req.resume, null);
+
+    return {
+      outcome: {
+        status: "ok",
+        text: "answer",
+        sessionId: "new",
+      },
+      invocations: [],
+    };
+  };
+
+  const input = {
+    dir,
+    slots: [slot("opencode")],
+    prompt: "question",
+    validate,
+  };
+
+  await assert.rejects(fanOutcomes(input, f), /interrupted/u);
+  await fanOutcomes(input, f);
+  assert.match(
+    fs.readFileSync(path.join(logs, "opencode[0].log.stalled"), "utf-8"),
+    /old_session/u
+  );
+});
+
+test("a slot state that could not be saved is removed, so the rerun starts fresh", async (t) => {
+  const f = sessionFixture({ memory: true });
+
+  let failPath: string | null = null;
+  const rename = fs.renameSync;
+  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+  t.mock.method(fs, "renameSync", ((from: fs.PathLike, to: fs.PathLike) => {
+    if ((failPath ?? "") !== "" && String(to) === failPath) {
+      failPath = null;
+      throw new Error("write failure");
+    }
+
+    rename(from, to);
+  }) as typeof fs.renameSync);
+
+  const usageRow = {
+    platform: "codex" as const,
+    model: "good",
+    mode: "cli" as const,
+    effort: null,
+    launched: true,
+    outcome: "ok",
+    usage: {
+      input: 10,
+      output: 2,
+      provenance: "stdout" as const,
+    },
+    baseline: { known: true, counted: { input: 10, output: 2 } },
+  };
+
+  for (const platform of ["opencode", "codex"] as const) {
+    const dir = path.join(f.session, `checkpoint-${platform}`);
+    const log = path.join(dir, "logs", `${platform}[0].log`);
+    const state = log.replace(/\.log$/u, ".state.json");
+
     let first = true;
+    // eslint-disable-next-line eslint/no-loop-func -- for-of const plus inner let give each iteration fresh bindings; no state is shared across iterations
     f.deps.delegate = async (_p, req) => {
       await Promise.resolve();
 
       if (first) {
         first = false;
-        assert.equal(req.resume, null);
-        assert.equal(fs.readFileSync(req.logPath, "utf-8"), "");
+        fs.writeFileSync(req.logPath, "leftover");
+        failPath = state;
+
+        if (platform === "opencode") {
+          req.onResume?.("ses_abc", 1);
+        } else {
+          req.onInvocation?.(usageRow);
+        }
+
         throw new Error("interrupted");
       }
 
-      assert.equal(req.resume, null);
+      assert.equal(req.resume, null, platform);
+
+      if (platform === "codex") {
+        assert.deepEqual(req.baseline, { known: true }, platform);
+      }
 
       return {
         outcome: {
@@ -6734,396 +6516,259 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
 
     const input = {
       dir,
-      slots: [slot("opencode")],
+      slots: [slot(platform)],
       prompt: "question",
       validate,
     };
 
     await assert.rejects(fanOutcomes(input, f), /interrupted/u);
+    assert.equal(fs.existsSync(state), false);
     await fanOutcomes(input, f);
-    assert.match(
-      fs.readFileSync(path.join(logs, "opencode[0].log.stalled"), "utf-8"),
-      /old_session/u
-    );
-  }
-
-  // a failed checkpoint
-  {
-    const f = sessionFixture({ memory: true });
-
-    let failPath: string | null = null;
-    const rename = fs.renameSync;
-    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    t.mock.method(fs, "renameSync", ((from: fs.PathLike, to: fs.PathLike) => {
-      if ((failPath ?? "") !== "" && String(to) === failPath) {
-        failPath = null;
-        throw new Error("write failure");
-      }
-
-      rename(from, to);
-    }) as typeof fs.renameSync);
-
-    const usageRow = {
-      platform: "codex" as const,
-      model: "good",
-      mode: "cli" as const,
-      effort: null,
-      launched: true,
-      outcome: "ok",
-      usage: {
-        input: 10,
-        output: 2,
-        provenance: "stdout" as const,
-      },
-      baseline: { known: true, counted: { input: 10, output: 2 } },
-    };
-
-    for (const platform of ["opencode", "codex"] as const) {
-      const dir = path.join(f.session, `checkpoint-${platform}`);
-      const log = path.join(dir, "logs", `${platform}[0].log`);
-      const state = log.replace(/\.log$/u, ".state.json");
-
-      let first = true;
-      // eslint-disable-next-line eslint/no-loop-func -- for-of const plus inner let give each iteration fresh bindings; no state is shared across iterations
-      f.deps.delegate = async (_p, req) => {
-        await Promise.resolve();
-
-        if (first) {
-          first = false;
-          fs.writeFileSync(req.logPath, "leftover");
-          failPath = state;
-
-          if (platform === "opencode") {
-            req.onResume?.("ses_abc", 1);
-          } else {
-            req.onInvocation?.(usageRow);
-          }
-
-          throw new Error("interrupted");
-        }
-
-        assert.equal(req.resume, null, platform);
-
-        if (platform === "codex") {
-          assert.deepEqual(req.baseline, { known: true }, platform);
-        }
-
-        return {
-          outcome: {
-            status: "ok",
-            text: "answer",
-            sessionId: "new",
-          },
-          invocations: [],
-        };
-      };
-
-      const input = {
-        dir,
-        slots: [slot(platform)],
-        prompt: "question",
-        validate,
-      };
-
-      await assert.rejects(fanOutcomes(input, f), /interrupted/u);
-      assert.equal(fs.existsSync(state), false);
-      await fanOutcomes(input, f);
-      assert.equal(fs.readFileSync(`${log}.stalled`, "utf-8"), "leftover");
-    }
+    assert.equal(fs.readFileSync(`${log}.stalled`, "utf-8"), "leftover");
   }
 });
 
-test("rerun resumes from its saved session, report prompt, stall and replaced checkpoint", async (t) => {
-  // an unfinished slot in its saved session
-  {
-    const f = sessionFixture({ memory: true });
+test("a rerun resumes an unfinished slot in its saved session", async () => {
+  const f = sessionFixture({ memory: true });
 
-    const dir = path.join(f.session, "resume");
-    const logs = path.join(dir, "logs");
+  const dir = path.join(f.session, "resume");
 
-    fs.mkdirSync(logs, { recursive: true });
-    fs.writeFileSync(
-      path.join(logs, "opencode[0].state.json"),
-      JSON.stringify({
-        physicalSlot: "opencode[0]",
-        platform: "opencode",
-        model: "good",
-        pending: "stall",
-        baseline: { known: true },
-        resumesUsed: 1,
-        reportResumes: 0,
-        sessionId: "ses_abc",
-        origin: "own",
-        mode: "cli",
-      })
-    );
-    fs.writeFileSync(path.join(logs, "opencode[0].log"), "old log");
-    f.deps.delegate = async (_platform, req) => {
-      await Promise.resolve();
-      assert.equal(req.resume, "ses_abc");
-      assert.equal(req.resumesUsed, 2);
-      assert.equal(
-        req.nudge,
-        CONTINUE_PROMPT,
-        "the resumed launch sends the continue prompt"
-      );
+  const { logPath } = seedSlotState(dir, "opencode", { resumesUsed: 1 });
 
-      return {
-        outcome: {
-          status: "ok",
-          text: "answer",
-          sessionId: "ses_abc",
-        },
-        invocations: [],
-      };
-    };
-
-    await fanOutcomes(
-      { dir, slots: [slot("opencode")], prompt: "question", validate },
-      f
-    );
+  fs.writeFileSync(logPath, "old log");
+  f.deps.delegate = async (_platform, req) => {
+    await Promise.resolve();
+    assert.equal(req.resume, "ses_abc");
+    assert.equal(req.resumesUsed, 2);
     assert.equal(
-      fs.readFileSync(path.join(logs, "opencode[0].log.stalled"), "utf-8"),
-      "old log"
+      req.nudge,
+      CONTINUE_PROMPT,
+      "the resumed launch sends the continue prompt"
     );
 
-    const spentDir = path.join(f.session, "log-session");
-    const spentLogs = path.join(spentDir, "logs");
-
-    fs.mkdirSync(spentLogs, { recursive: true });
-    fs.writeFileSync(
-      path.join(spentLogs, "opencode[0].state.json"),
-      JSON.stringify({
-        physicalSlot: "opencode[0]",
-        platform: "opencode",
-        model: "good",
-        pending: "stall",
-        baseline: { known: true },
-        resumesUsed: 2,
-        reportResumes: 0,
-        sessionId: null,
-        origin: "own",
-        mode: "cli",
-      })
-    );
-    fs.writeFileSync(
-      path.join(spentLogs, "opencode[0].log"),
-      '{"type":"step_start","sessionID":"ses_abc"}\n'
-    );
-    f.deps.delegate = async (_p, req) => {
-      await Promise.resolve();
-      assert.equal(req.resume, "ses_abc");
-      assert.equal(req.resumesUsed, 3);
-
-      return {
-        outcome: {
-          status: "ok",
-          text: "answer",
-          sessionId: "ses_abc",
-        },
-        invocations: [],
-      };
-    };
-
-    await fanOutcomes(
-      {
-        dir: spentDir,
-        slots: [slot("opencode")],
-        prompt: "question",
-        validate,
-      },
-      f
-    );
-  }
-
-  // a pending report with the report prompt
-  {
-    const f = sessionFixture({ memory: true });
-
-    const dir = path.join(f.session, "report");
-    const logs = path.join(dir, "logs");
-    const prompts = path.join(dir, "prompts");
-
-    fs.mkdirSync(logs, { recursive: true });
-    fs.mkdirSync(prompts, { recursive: true });
-    fs.writeFileSync(
-      path.join(prompts, "opencode[0].no-report.md"),
-      "report prompt"
-    );
-    fs.writeFileSync(
-      path.join(logs, "opencode[0].state.json"),
-      JSON.stringify({
-        physicalSlot: "opencode[0]",
-        platform: "opencode",
-        model: "good",
-        pending: "report",
-        baseline: { known: true },
-        resumesUsed: 1,
-        reportResumes: 1,
+    return {
+      outcome: {
+        status: "ok",
+        text: "answer",
         sessionId: "ses_abc",
-        origin: "own",
-        mode: "cli",
-      })
-    );
-    f.deps.delegate = async (_p, req) => {
-      await Promise.resolve();
-      assert.equal(req.resume, "ses_abc");
-      assert.equal(req.resumesUsed, 1);
-      assert.equal(req.nudge, "report prompt");
+      },
+      invocations: [],
+    };
+  };
 
+  await fanOutcomes(
+    { dir, slots: [slot("opencode")], prompt: "question", validate },
+    f
+  );
+  assert.equal(fs.readFileSync(`${logPath}.stalled`, "utf-8"), "old log");
+});
+
+test("a rerun reads the session from the log when the slot state names none", async () => {
+  const f = sessionFixture({ memory: true });
+
+  const dir = path.join(f.session, "log-session");
+
+  const { logPath } = seedSlotState(dir, "opencode", {
+    resumesUsed: 2,
+    sessionId: null,
+  });
+
+  fs.writeFileSync(logPath, '{"type":"step_start","sessionID":"ses_abc"}\n');
+  f.deps.delegate = async (_p, req) => {
+    await Promise.resolve();
+    assert.equal(req.resume, "ses_abc");
+    assert.equal(req.resumesUsed, 3);
+
+    return {
+      outcome: {
+        status: "ok",
+        text: "answer",
+        sessionId: "ses_abc",
+      },
+      invocations: [],
+    };
+  };
+
+  await fanOutcomes(
+    {
+      dir,
+      slots: [slot("opencode")],
+      prompt: "question",
+      validate,
+    },
+    f
+  );
+});
+
+test("a rerun resumes a pending report with the report prompt", async () => {
+  const f = sessionFixture({ memory: true });
+
+  const dir = path.join(f.session, "report");
+  const prompts = path.join(dir, "prompts");
+
+  fs.mkdirSync(prompts, { recursive: true });
+  fs.writeFileSync(
+    path.join(prompts, "opencode[0].no-report.md"),
+    "report prompt"
+  );
+  seedSlotState(dir, "opencode", {
+    pending: "report",
+    resumesUsed: 1,
+    reportResumes: 1,
+  });
+  f.deps.delegate = async (_p, req) => {
+    await Promise.resolve();
+    assert.equal(req.resume, "ses_abc");
+    assert.equal(req.resumesUsed, 1);
+    assert.equal(req.nudge, "report prompt");
+
+    return {
+      outcome: {
+        status: "ok",
+        text: "answer",
+        sessionId: "ses_abc",
+      },
+      invocations: [],
+    };
+  };
+
+  await fanOutcomes(
+    { dir, slots: [slot("opencode")], prompt: "question", validate },
+    f
+  );
+});
+
+test("a stall inside a report resume continues with the continue prompt", async () => {
+  const f = sessionFixture({ memory: true });
+
+  const dir = path.join(f.session, "report-stall");
+  let call = 0;
+  f.deps.delegate = async (_p, req) => {
+    await Promise.resolve();
+    call += 1;
+
+    if (call === 1) {
       return {
         outcome: {
           status: "ok",
-          text: "answer",
+          text: "invalid",
           sessionId: "ses_abc",
         },
         invocations: [],
       };
-    };
+    }
 
-    await fanOutcomes(
-      { dir, slots: [slot("opencode")], prompt: "question", validate },
-      f
+    if (call === 2) {
+      assert.match(req.nudge ?? "", /Validation failure: missing/u);
+      req.onResume?.("ses_abc", 1);
+      fs.writeFileSync(req.logPath, "stall log");
+      throw new Error("interrupted");
+    }
+
+    assert.equal(req.resume, "ses_abc");
+    assert.equal(req.resumesUsed, 2);
+    assert.equal(
+      req.nudge,
+      CONTINUE_PROMPT,
+      "the resumed launch sends the continue prompt"
     );
-  }
 
-  // the continue prompt after a stall inside a report resume
-  {
-    const f = sessionFixture({ memory: true });
+    return {
+      outcome: {
+        status: "ok",
+        text: "answer",
+        sessionId: "ses_abc",
+      },
+      invocations: [],
+    };
+  };
 
-    const dir = path.join(f.session, "report-stall");
-    let call = 0;
-    f.deps.delegate = async (_p, req) => {
-      await Promise.resolve();
-      call += 1;
+  const input = {
+    dir,
+    slots: [slot("opencode")],
+    prompt: "question",
+    validate: validateInvalid,
+    review: reviewLaunch(f),
+  };
 
-      if (call === 1) {
-        return {
-          outcome: {
-            status: "ok",
-            text: "invalid",
-            sessionId: "ses_abc",
-          },
-          invocations: [],
-        };
-      }
+  await assert.rejects(fanOutcomes(input, f), /interrupted/u);
+  await fanOutcomes(input, f);
+  assert.equal(call, 3);
+});
 
-      if (call === 2) {
-        assert.match(req.nudge ?? "", /Validation failure: missing/u);
-        req.onResume?.("ses_abc", 1);
-        fs.writeFileSync(req.logPath, "stall log");
-        throw new Error("interrupted");
-      }
+test("a later checkpoint replaces one that could not be saved", async (t) => {
+  const f = sessionFixture({ memory: true });
 
-      assert.equal(req.resume, "ses_abc");
-      assert.equal(req.resumesUsed, 2);
+  const dir = path.join(f.session, "later-checkpoint");
+  const state = path.join(dir, "logs", "opencode[0].state.json");
+
+  let fail = false;
+  const rename = fs.renameSync;
+  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+  t.mock.method(fs, "renameSync", ((from: fs.PathLike, to: fs.PathLike) => {
+    if (fail && String(to) === state) {
+      fail = false;
+      throw new Error("write failure");
+    }
+
+    rename(from, to);
+  }) as typeof fs.renameSync);
+  let calls = 0;
+  f.deps.delegate = async (_p, req) => {
+    await Promise.resolve();
+    calls += 1;
+
+    if (calls === 1) {
+      fail = true;
+      req.onResume?.("ses_abc", 1);
+
+      return {
+        outcome: {
+          status: "ok",
+          text: "invalid",
+          sessionId: "ses_abc",
+        },
+        invocations: [],
+      };
+    }
+
+    if (calls === 2) {
       assert.equal(
-        req.nudge,
-        CONTINUE_PROMPT,
-        "the resumed launch sends the continue prompt"
+        readJson(state, withFields({ pending: stringField })).pending,
+        "report"
       );
+      throw new Error("interrupted");
+    }
 
-      return {
-        outcome: {
-          status: "ok",
-          text: "answer",
-          sessionId: "ses_abc",
-        },
-        invocations: [],
-      };
+    assert.equal(req.resume, "ses_abc");
+
+    return {
+      outcome: {
+        status: "ok",
+        text: "answer",
+        sessionId: "ses_abc",
+      },
+      invocations: [],
     };
+  };
 
-    const input = {
-      dir,
-      slots: [slot("opencode")],
-      prompt: "question",
-      validate: validateInvalid,
-      review: reviewLaunch(f),
-    };
+  const input = {
+    dir,
+    slots: [slot("opencode")],
+    prompt: "question",
+    validate: validateInvalid,
+    review: reviewLaunch(f),
+  };
 
-    await assert.rejects(fanOutcomes(input, f), /interrupted/u);
-    await fanOutcomes(input, f);
-    assert.equal(call, 3);
-  }
-
-  // a later call replacing a failed checkpoint
-  {
-    const f = sessionFixture({ memory: true });
-
-    const dir = path.join(f.session, "later-checkpoint");
-    const state = path.join(dir, "logs", "opencode[0].state.json");
-
-    let fail = false;
-    const rename = fs.renameSync;
-    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    t.mock.method(fs, "renameSync", ((from: fs.PathLike, to: fs.PathLike) => {
-      if (fail && String(to) === state) {
-        fail = false;
-        throw new Error("write failure");
-      }
-
-      rename(from, to);
-    }) as typeof fs.renameSync);
-    let calls = 0;
-    f.deps.delegate = async (_p, req) => {
-      await Promise.resolve();
-      calls += 1;
-
-      if (calls === 1) {
-        fail = true;
-        req.onResume?.("ses_abc", 1);
-
-        return {
-          outcome: {
-            status: "ok",
-            text: "invalid",
-            sessionId: "ses_abc",
-          },
-          invocations: [],
-        };
-      }
-
-      if (calls === 2) {
-        assert.equal(
-          readJson(state, withFields({ pending: stringField })).pending,
-          "report"
-        );
-        throw new Error("interrupted");
-      }
-
-      assert.equal(req.resume, "ses_abc");
-
-      return {
-        outcome: {
-          status: "ok",
-          text: "answer",
-          sessionId: "ses_abc",
-        },
-        invocations: [],
-      };
-    };
-
-    const input = {
-      dir,
-      slots: [slot("opencode")],
-      prompt: "question",
-      validate: validateInvalid,
-      review: reviewLaunch(f),
-    };
-
-    await assert.rejects(fanOutcomes(input, f), /interrupted/u);
-    await fanOutcomes(input, f);
-    assert.equal(calls, 3);
-  }
+  await assert.rejects(fanOutcomes(input, f), /interrupted/u);
+  await fanOutcomes(input, f);
+  assert.equal(calls, 3);
 });
 
 test("saved session usage: new-layer record resumes without counting saved session usage twice", async () => {
   const f = sessionFixture({ memory: true });
 
   const dir = path.join(f.session, "usage-resume");
-  const logs = path.join(dir, "logs");
-
-  fs.mkdirSync(logs, { recursive: true });
 
   const usage = {
     input: 10,
@@ -7131,25 +6776,14 @@ test("saved session usage: new-layer record resumes without counting saved sessi
     provenance: "stdout" as const,
   };
 
-  fs.writeFileSync(
-    path.join(logs, "codex[0].state.json"),
-    JSON.stringify({
-      physicalSlot: "codex[0]",
-      platform: "codex",
-      model: "good",
-      pending: "stall",
-      resumesUsed: 0,
-      reportResumes: 0,
-      sessionId: "thread_abc",
-      origin: "own",
-      mode: "cli",
-      baseline: {
-        known: true,
-        counted: { input: 10, output: 2 },
-        endMs: 1234,
-      },
-    })
-  );
+  seedSlotState(dir, "codex", {
+    sessionId: "thread_abc",
+    baseline: {
+      known: true,
+      counted: { input: 10, output: 2 },
+      endMs: 1234,
+    },
+  });
 
   const row1 = {
     platform: "codex" as const,
@@ -7231,42 +6865,15 @@ test("saved session usage: a slot with an invalid or missing baseline launches f
   const cases = [
     {
       name: "invalid-counters",
-      state: {
-        physicalSlot: "codex[0]",
-        platform: "codex",
-        model: "good",
-        pending: "stall",
-        resumesUsed: 0,
-        reportResumes: 0,
-        sessionId: "thread_old",
-        origin: "own",
-        mode: "cli",
-        baseline: { known: true, counted: { input: -1, output: 2 } },
-      },
+      baseline: { known: true, counted: { input: -1, output: 2 } },
     },
-    {
-      name: "missing-baseline",
-      state: {
-        physicalSlot: "codex[0]",
-        platform: "codex",
-        model: "good",
-        pending: "stall",
-        resumesUsed: 0,
-        reportResumes: 0,
-        sessionId: "thread_nb2",
-        origin: "own",
-        mode: "cli",
-      },
-    },
+    { name: "missing-baseline", baseline: undefined },
   ];
 
   for (const c of cases) {
     const dir = path.join(f.session, `stale-${c.name}`);
-    const logs = path.join(dir, "logs");
-    const statePath = path.join(logs, "codex[0].state.json");
 
-    fs.mkdirSync(logs, { recursive: true });
-    fs.writeFileSync(statePath, JSON.stringify(c.state));
+    seedSlotState(dir, "codex", { baseline: c.baseline });
     f.deps.delegate = async (_p, req) => {
       await Promise.resolve();
       assert.equal(req.resume, null, c.name);
@@ -7293,25 +6900,12 @@ test("saved session usage: an unknown baseline resumes and passes its window end
   const f = sessionFixture({ memory: true });
 
   const dir = path.join(f.session, "baseline-none");
-  const logs = path.join(dir, "logs");
-  const statePath = path.join(logs, "codex[0].state.json");
 
-  fs.mkdirSync(logs, { recursive: true });
-  fs.writeFileSync(
-    statePath,
-    JSON.stringify({
-      physicalSlot: "codex[0]",
-      platform: "codex",
-      model: "good",
-      pending: "stall",
-      resumesUsed: 0,
-      reportResumes: 0,
-      sessionId: "thread_none",
-      origin: "own",
-      mode: "cli",
-      baseline: { known: false, endMs: 5000 },
-    })
-  );
+  const { statePath } = seedSlotState(dir, "codex", {
+    sessionId: "thread_none",
+    baseline: { known: false, endMs: 5000 },
+  });
+
   let calls = 0;
   f.deps.delegate = reportingDelegate((_p, req) => {
     calls += 1;
@@ -7373,24 +6967,8 @@ test("a relaunch without the rejected effort leaves the stall resume count uncha
   const f = sessionFixture({ memory: true });
 
   const dir = path.join(f.session, "effort-relaunch");
-  const logs = path.join(dir, "logs");
 
-  fs.mkdirSync(logs, { recursive: true });
-  fs.writeFileSync(
-    path.join(logs, "codex[0].state.json"),
-    JSON.stringify({
-      physicalSlot: "codex[0]",
-      platform: "codex",
-      model: "good",
-      pending: "stall",
-      resumesUsed: 0,
-      reportResumes: 0,
-      sessionId: "thread_effort",
-      origin: "own",
-      mode: "cli",
-      baseline: { known: true },
-    })
-  );
+  seedSlotState(dir, "codex", { sessionId: "thread_effort" });
 
   // Both launches of the first call resume the saved session, so both rows carry the nudge mark and neither is a stall resume.
   f.deps.delegate = reportingDelegate((platform, request, mode) => {
@@ -7726,24 +7304,7 @@ test("dead-CLI breaker pairs only the failures after the latest success", async 
 
 // A saved position other than the start hides the earlier classes of the cascade.
 const seedResumedOpencode = (f: Fixture, name: string) => {
-  const logs = path.join(f.session, name, "logs");
-
-  fs.mkdirSync(logs, { recursive: true });
-  fs.writeFileSync(
-    path.join(logs, "opencode[0].state.json"),
-    JSON.stringify({
-      physicalSlot: "opencode[0]",
-      platform: "opencode",
-      model: "b",
-      pending: "stall",
-      baseline: { known: true },
-      resumesUsed: 0,
-      reportResumes: 0,
-      sessionId: "ses_abc",
-      origin: "own",
-      mode: "cli",
-    })
-  );
+  seedSlotState(path.join(f.session, name), "opencode", { model: "b" });
 };
 
 test("dead-CLI breaker resets on a resumed voice that succeeds after a failure", async () => {
@@ -8150,30 +7711,18 @@ test("stableBriefPath is set only on a fresh launch of a fan-out with a spill di
     const f = sessionFixture({ memory: true });
 
     const dir = path.join(f.session, `stable-${pending}`);
-    const logs = path.join(dir, "logs");
     const prompts = path.join(dir, "prompts");
 
-    fs.mkdirSync(logs, { recursive: true });
     fs.mkdirSync(prompts, { recursive: true });
     fs.writeFileSync(
       path.join(prompts, "opencode[0].no-report.md"),
       "report prompt"
     );
-    fs.writeFileSync(
-      path.join(logs, "opencode[0].state.json"),
-      JSON.stringify({
-        physicalSlot: "opencode[0]",
-        platform: "opencode",
-        model: "good",
-        pending,
-        baseline: { known: true },
-        resumesUsed: 1,
-        reportResumes: 1,
-        sessionId: "ses_abc",
-        origin: "own",
-        mode: "cli",
-      })
-    );
+    seedSlotState(dir, "opencode", {
+      pending,
+      resumesUsed: 1,
+      reportResumes: 1,
+    });
     f.deps.delegate = async (platform, request, mode) => {
       await Promise.resolve();
       f.launches.push({ platform, request, mode });
@@ -8415,20 +7964,7 @@ test("a native-only round with a saved orphan returns a reported failure and ret
     started.find((outcome) => outcome.slot === "codex[0]")
   );
 
-  fs.writeFileSync(
-    path.join(dir, "slots", "agy[0].json"),
-    JSON.stringify({
-      slot: "agy[0]",
-      state: "done",
-      text: "earlier answer",
-      responder: {
-        slot: "agy[0]",
-        platform: "agy",
-        model: "good",
-        native: false,
-      },
-    })
-  );
+  seedCall(dir, [savedAnswer("agy[0]", "earlier answer")]);
 
   const reported = await fanOutcomes(
     {
@@ -8461,57 +7997,15 @@ test("a native-only round with a saved orphan returns a reported failure and ret
   );
 });
 
-/** Seeds the slot files of a call that stopped before it saved its wave. */
-const seedInterruptedLaunch = (
-  dir: string,
-  files: Record<string, SlotOutcome>
-) => {
-  fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "prompts"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "replies"), { recursive: true });
-  fs.writeFileSync(path.join(dir, "prompts", "codex[0].md"), "question");
-
-  for (const [name, body] of Object.entries(files)) {
-    fs.writeFileSync(
-      path.join(dir, "slots", `${name}.json`),
-      JSON.stringify(body)
-    );
-  }
-};
-
-const claudeDone: SlotOutcome = {
-  slot: "claude[0]",
-  state: "done",
-  text: "cli answer",
-  responder: {
-    slot: "claude[0]",
-    platform: "claude",
-    model: "good",
-    native: false,
-  },
-};
+const claudeDone = savedAnswer("claude[0]", "cli answer");
 
 test("a launch interrupted before the wave is saved keeps its results and evidence", async () => {
   {
     const f = sessionFixture({ memory: true });
 
     const { dir, input } = mixedNativeOnlyRound(f, "unflagged-pending");
-    const replyPath = path.join(dir, "replies", "codex[0].md");
-
-    seedInterruptedLaunch(dir, {
-      "claude[0]": claudeDone,
-      "codex[0]": {
-        slot: "codex[0]",
-        state: "native",
-        promptPath: path.join(dir, "prompts", "codex[0].md"),
-        replyPath,
-        platform: "codex",
-        attempt: "codex[0]#a1b2c3",
-        cwd: f.session,
-        model: "good",
-        launchAs: "launch: model good, no effort set",
-      },
-    });
+    seedCall(dir, [claudeDone]);
+    const { replyPath } = seedNative(dir, "codex[0]", "codex[0]#a1b2c3");
 
     const first = await fanOutcomes(input, f);
     assert.deepEqual(outcomeStates(first), [
@@ -8533,9 +8027,9 @@ test("a launch interrupted before the wave is saved keeps its results and eviden
 
     const { dir, input } = mixedNativeOnlyRound(f, "unflagged-failed");
 
-    seedInterruptedLaunch(dir, {
-      "claude[0]": claudeDone,
-      "codex[0]": {
+    seedCall(dir, [
+      claudeDone,
+      {
         slot: "codex[0]",
         state: "failed",
         cls: "blocked",
@@ -8549,7 +8043,7 @@ test("a launch interrupted before the wave is saved keeps its results and eviden
           },
         ],
       },
-    });
+    ]);
 
     const first = await fanOutcomes(input, f);
     assert.deepEqual(outcomeStates(first), [
@@ -8909,24 +8403,8 @@ test("alias handoff: a restored handoff that is skipped for quota cooldown gives
   f.deps.modes = () => ["cli", "desktop"];
   coolQuota(f, { platform: "copilot", model: "b", mode: "cli" });
   const dir = path.join(f.session, "handoff-rerun-mode");
-  const logs = path.join(dir, "logs");
 
-  fs.mkdirSync(logs, { recursive: true });
-  fs.writeFileSync(
-    path.join(logs, "copilot[0].state.json"),
-    JSON.stringify({
-      physicalSlot: "copilot[0]",
-      platform: "copilot",
-      model: "b",
-      pending: "stall",
-      baseline: { known: true },
-      resumesUsed: 0,
-      reportResumes: 0,
-      sessionId: "S",
-      origin: "handoff",
-      mode: "cli",
-    })
-  );
+  seedSlotState(dir, "copilot", { model: "b", origin: "handoff" });
   const seen: unknown[] = [];
 
   f.deps.delegate = async (_p, req) => {
