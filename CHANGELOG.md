@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-25
+
+Finish any open session on the version that started it: this version refuses a session that an earlier version created (`legacy-session`) and reads earlier diagnostics reports only after you render them again.
+
 - You can ask for another review round at any time: past the round cap, `review run` now runs a full review of the whole target and warns that no must-fix finding requires it, instead of refusing with `round-cap`. A round on an unchanged target also reviews the whole target with every configured reviewer.
 - **Breaking:** Reviewers now follow your config from top to bottom, so your host platform can review first. Set `"order": "diversity-deep"` in a review phase to keep the earlier order (host platform last).
 - Each review phase takes an `order` key: `config-order` (default), `diversity-deep` or `diversity-broad`, which makes platforms take turns ([Choose the reviewer order](skills/dispatch/references/readme/configuration.md#choose-the-reviewer-order)).
@@ -15,6 +19,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `verify` of a revision other than HEAD runs report-only in a temporary detached worktree, which your agent removes afterwards.
 - Asking your agent to apply the result of an open plan or design run now continues that run as `implement`, unless you opt out.
 - A review by your host's own subagent is no longer lost to a small syntax fault in its reply: your agent repairs the reply, or asks for it again when part is missing.
+- Fewer needless stops: an oversized context map warns instead of failing, gaps in requirement, decision and increment numbers are accepted, your agent can do explorer or utility work itself after a failed launch, and reviewers can read source files whose name holds `token` or `secret`.
+- Fixes in worktrees and delivery: a checkout stranded by an interrupted move is restored without blocking later cleanup, a move on Windows waits out a file that another program holds briefly, and a dirty checkout is recognised when Git runs in another language.
+- Fixes in diagnostics: a failed render keeps the earlier JSON, launches with several models count once in the stage and tier tables, and model prices are refreshed.
 
 ## [0.9.3] - 2026-12-24
 
