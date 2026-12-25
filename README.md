@@ -124,6 +124,16 @@ npx skills add Gyunikuchan/dispatch-skills#v0.9.4 -s '*'
 
 Then copy `config.sample.jsonc` in the installed `dispatch` folder to `config.local.jsonc`, keep the platforms you use, and run any `/dispatch` command: every run starts with a setup check and tells you what to fix. The [Dispatch guide](skills/dispatch/README.md#set-up) walks through it.
 
+Optional extras:
+
+- **[`grilling`](https://github.com/mattpocock/skills)** (recommended): when a plan, design or implementation request leaves decisions open, Dispatch uses this skill to question you, with a recommended answer each time, before it writes the spec. Without it, Dispatch asks once, when you confirm the spec.
+
+  ```bash
+  npx skills add mattpocock/skills -s grilling
+  ```
+
+- **bubblewrap** (Linux only): sandboxes the OpenCode and Claude CLIs when Dispatch runs them as platform delegates. See [sandboxing](skills/dispatch/references/readme/configuration.md#sandboxing-and-platform-details).
+
 ## Learn more
 
 - [Dispatch guide](skills/dispatch/README.md): commands, verbs, approvals, safety and recovery
