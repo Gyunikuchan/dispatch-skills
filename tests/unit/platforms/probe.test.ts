@@ -46,12 +46,8 @@ const deps = (
   osEnv: env,
   cwd: "/work",
   exists: () => true,
-  discovery: {
-    resolve: (platform: PlatformId) => ({
-      status: "path" as const,
-      path: platform,
-    }),
-  },
+  discovery: { resolve: (platform) => platform },
+  now: Date.now,
 });
 
 const rows = async (
@@ -410,16 +406,11 @@ test("resolves first launchable platform mode including desktop or vscode instal
     return result();
   });
 
-  defined(options.discovery).resolve = (_id: PlatformId, mode: ModeId) =>
-    mode === "desktop"
-      ? { status: "path", path: "desktop-binary" }
-      : { status: "unlaunchable", path: "nonexec" };
+  options.discovery.resolve = (_id: PlatformId, mode: ModeId) =>
+    mode === "desktop" ? "desktop-binary" : null;
   await rows("claude", options, false);
   assert.deepEqual(called, ["desktop-binary"]);
-  defined(options.discovery).resolve = () => ({
-    status: "unlaunchable",
-    path: "nonexec",
-  });
+  options.discovery.resolve = () => null;
   const row = await rows("claude", options, false);
   assert.deepEqual(
     [row.binaryFound, row.failureCategory],

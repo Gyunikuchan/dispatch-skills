@@ -12,6 +12,21 @@ const refuse = (what: string) => async () =>
 /** The one stand-in for the toolkit's ports: a frozen clock and every platform live, with no process, launch or output; `ports` replace the ones that a test scripts. */
 export const stubDeps = (ports: Partial<CliDeps> = {}): CliDeps => ({
   run: refuse("Unit tests must not spawn processes"),
+  probe: {
+    spawn: refuse("Unscripted probe"),
+    osEnv: {
+      os: "linux",
+      bubblewrap: false,
+      argvLimit: 10_000,
+      home: "/home/test",
+      path: [],
+      pathExt: [],
+    },
+    discovery: { resolve: () => null },
+    exists: () => false,
+    cwd: "/work",
+    now: () => 0,
+  },
   delegate: refuse("Unscripted delegate"),
   modes: () => ["cli"],
   sandboxSupported: {},

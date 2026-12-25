@@ -1198,8 +1198,8 @@ test("disabled diagnostics add neither lifecycle collection requests nor capture
       handler,
     });
     assert.deepEqual(
-      requests.map((r) => [r.collectUsage, r.collectLifecycle]),
-      [[undefined, undefined]]
+      requests.map((r) => r.collectDiagnostics),
+      [undefined]
     );
     assert.deepEqual(listCaptures(f.session), []);
   } finally {

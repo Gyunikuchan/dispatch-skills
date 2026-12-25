@@ -34,16 +34,15 @@ function table(
           .map((p) => p.slice(dir.length + 1).split("/")[0] ?? "")
       ),
     ],
-    exists: (file) => {
+    executable: (file) => {
       probes.push(file);
 
-      return file in entries;
+      return entries[file] === "exec";
     },
-    executable: (file) => entries[file] === "exec",
   };
 }
 
-test("discovery resolves platform × mode to path | missing | unlaunchable on a fake fs table", () => {
+test("discovery resolves platform × mode to its first launchable path, else null, on a fake fs table", () => {
   const fs = table({
     "/opt/bin/claude": "exec",
     "/h/.vscode/extensions/anthropic.claude-code-1.0.0/resources/native-binary/claude":
@@ -54,26 +53,14 @@ test("discovery resolves platform × mode to path | missing | unlaunchable on a 
   });
 
   const discovery = createDiscovery(env, fs);
-  assert.deepEqual(discovery.resolve("claude", "cli"), {
-    status: "path",
-    path: "/opt/bin/claude",
-  });
-  assert.deepEqual(discovery.resolve("claude", "vscode"), {
-    status: "path",
-    path: "/h/.vscode/extensions/anthropic.claude-code-2.1.0/resources/native-binary/claude",
-  });
-  assert.deepEqual(discovery.resolve("claude", "desktop"), {
-    status: "missing",
-    path: null,
-  });
-  assert.deepEqual(discovery.resolve("codex", "cli"), {
-    status: "unlaunchable",
-    path: "/usr/bin/codex",
-  });
-  assert.deepEqual(discovery.resolve("agy", "cli"), {
-    status: "missing",
-    path: null,
-  });
+  assert.equal(discovery.resolve("claude", "cli"), "/opt/bin/claude");
+  assert.equal(
+    discovery.resolve("claude", "vscode"),
+    "/h/.vscode/extensions/anthropic.claude-code-2.1.0/resources/native-binary/claude"
+  );
+  assert.equal(discovery.resolve("claude", "desktop"), null);
+  assert.equal(discovery.resolve("codex", "cli"), null);
+  assert.equal(discovery.resolve("agy", "cli"), null);
 });
 
 test("Claude and Codex resolve from the extension folder of every supported editor", () => {
@@ -91,12 +78,12 @@ test("Claude and Codex resolve from the extension folder of every supported edit
     for (const platform of ["claude", "codex"] as const) {
       const file = `/h/${folder}/extensions/${binaries[platform]}`;
 
-      assert.deepEqual(
+      assert.equal(
         createDiscovery(env, table({ [file]: "exec" })).resolve(
           platform,
           "vscode"
         ),
-        { status: "path", path: file }
+        file
       );
     }
   }
@@ -147,14 +134,8 @@ test("Windows bare binary candidates use PATHEXT", () => {
   });
 
   const discovery = createDiscovery(win, probes);
-  assert.deepEqual(discovery.resolve("codex", "cli"), {
-    status: "path",
-    path: String.raw`C:\bin\codex.cmd`,
-  });
-  assert.deepEqual(discovery.resolve("codex", "desktop"), {
-    status: "path",
-    path: candidate,
-  });
+  assert.equal(discovery.resolve("codex", "cli"), String.raw`C:\bin\codex.cmd`);
+  assert.equal(discovery.resolve("codex", "desktop"), candidate);
 
   const upperWin: OsEnv = {
     ...env,
@@ -165,9 +146,8 @@ test("Windows bare binary candidates use PATHEXT", () => {
 
   const upperDiscovery = createDiscovery(upperWin, {
     list: () => [],
-    exists: (file) => file.replaceAll("\\", "/") === "/bin/claude.cmd",
-    executable: () => true,
+    executable: (file) => file.replaceAll("\\", "/") === "/bin/claude.cmd",
   });
 
-  assert.equal(upperDiscovery.resolve("claude", "cli").status, "path");
+  assert.notEqual(upperDiscovery.resolve("claude", "cli"), null);
 });

@@ -1,12 +1,8 @@
-import fs from "node:fs";
-
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { hasText } from "../lib/json.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
-import { currentOs } from "../lib/platform.ts";
 import type { OsEnv } from "../lib/platform.ts";
 import { settleBounded } from "../lib/settle-bounded.ts";
-import { createNodeDiscovery } from "./discovery.ts";
 import type { Discovery } from "./discovery.ts";
 import { SPECS } from "./index.ts";
 import {
@@ -90,12 +86,12 @@ export type ProbeSpawnPort = (
 ) => Promise<ProbeOutput>;
 
 export interface ProbeDeps {
-  spawn?: ProbeSpawnPort;
-  osEnv?: OsEnv;
-  discovery?: Discovery;
-  exists?: (path: string) => boolean;
-  cwd?: string;
-  now?: () => number;
+  spawn: ProbeSpawnPort;
+  osEnv: OsEnv;
+  discovery: Discovery;
+  exists: (path: string) => boolean;
+  cwd: string;
+  now: () => number;
 }
 
 export const cappedStream = (capBytes = STREAM_BYTES) => {
@@ -233,7 +229,7 @@ const numericVersion = (stdout: string) => {
 // oxlint-disable-next-line eslint/complexity -- probe outcome table enumerates every platform mode; refactor deferred to avoid behavior drift.
 const probePlatform = async (
   target: ProbeTarget,
-  deps: Required<ProbeDeps>,
+  deps: ProbeDeps,
   globalDeadline: number
 ) => {
   const { platform, sandboxRequired } = target;
@@ -290,10 +286,9 @@ const probePlatform = async (
   let binary: string | null = null;
 
   for (const mode of SPECS[platform].modes) {
-    const resolution = discovery.resolve(platform, mode.id);
+    binary = discovery.resolve(platform, mode.id);
 
-    if (resolution.status === "path") {
-      binary = resolution.path;
+    if (binary !== null) {
       break;
     }
   }
@@ -395,20 +390,9 @@ const failedProbe = (
 
 export const probePlatforms = async (
   targets: readonly ProbeTarget[],
-  options: ProbeDeps = {}
+  deps: ProbeDeps
 ) => {
-  const now = options.now ?? Date.now;
-  const globalDeadline = now() + GLOBAL_MS;
-  const osEnv = options.osEnv ?? currentOs();
-
-  const deps = {
-    now,
-    osEnv,
-    cwd: options.cwd ?? process.cwd(),
-    exists: options.exists ?? fs.existsSync,
-    discovery: options.discovery ?? createNodeDiscovery(osEnv),
-    spawn: options.spawn ?? nodeProbeSpawn,
-  };
+  const globalDeadline = deps.now() + GLOBAL_MS;
 
   const probes: PlatformProbeResult[] = await settleBounded(
     targets,
