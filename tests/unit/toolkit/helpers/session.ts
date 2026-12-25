@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { TestContext } from "node:test";
 
 import type { Phases } from "../../../../skills/dispatch/scripts/lib/config-types.ts";
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
@@ -138,6 +139,24 @@ export const failCaptureWrites = (session: string) => {
       tx.exec("DROP TRIGGER fail_capture_writes");
     });
   };
+};
+
+/** Makes each rename onto `target` fail with `code`. */
+export const failRename = (t: TestContext, target: string, code?: "EACCES") => {
+  const rename = fs.renameSync;
+
+  t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+    if (String(to) === target) {
+      throw Object.assign(
+        new Error("rename failure"),
+        code !== undefined && { code }
+      );
+    }
+
+    rename(from, to);
+  });
+  // NOTE: Windows retries EACCES renames with real ~5 s of waits; skip the waits, keep the retries.
+  t.mock.method(Atomics, "wait", () => "timed-out");
 };
 
 /** Stores one completed diagnostics run that holds `invocations`. */

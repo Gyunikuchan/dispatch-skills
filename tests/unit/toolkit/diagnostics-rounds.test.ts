@@ -28,7 +28,6 @@ import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 import { expectCall } from "../../helpers/session-call.ts";
 import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
-import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";
 import {
@@ -43,6 +42,7 @@ import {
   claudeHostDeps,
   choiceRuling,
   choiceFold,
+  diagnosedSession,
 } from "./helpers/diagnosed-session.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
 
@@ -222,8 +222,7 @@ test("a malformed cause renders unrecorded and keeps the round's findings facts"
     });
   }
 
-  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  const fold = {
+  const fold: Fold = {
     records: [
       {
         seq: 1,
@@ -251,7 +250,7 @@ test("a malformed cause renders unrecorded and keeps the round's findings facts"
       },
     ],
     lastSeq: 2,
-  } as Fold;
+  };
 
   assert.equal(readReviews(fixture.session).length, 3);
 
@@ -482,954 +481,941 @@ test("round workload attributes interleaved rounds of two reviews without double
   );
 });
 
-// oxlint-disable-next-line eslint/complexity -- workload matrix covers turns, threads and sanitization; splitting would scatter the assertions
-test("round workload attributes turns, threads and reviewer turns while sanitizing facts", async () => {
-  // round turns: counts host responses through the fix-review-lite note
-  {
-    const f = sessionFixture({ memory: true });
+test("round turns count host responses through the fix-review-lite note", () => {
+  const f = sessionFixture({ memory: true });
 
-    const review = "plan-a";
-    saveRound(f.session, review, 1);
-    workloadCapture(
-      f.session,
-      "run",
-      { start: 1000, end: 1100 },
-      "review-run-plan",
-      [reviewRun(roundSubject(f.session, review, 1))]
-    );
-    workloadCapture(
-      f.session,
-      "fix-review-lite",
-      { start: 1400, end: 1500 },
-      "brief-fix-review-lite"
-    );
-    workloadCapture(
-      f.session,
-      "after",
-      { start: 1800, end: 1900 },
-      "report-render"
-    );
+  const review = "plan-a";
+  saveRound(f.session, review, 1);
+  workloadCapture(
+    f.session,
+    "run",
+    { start: 1000, end: 1100 },
+    "review-run-plan",
+    [reviewRun(roundSubject(f.session, review, 1))]
+  );
+  workloadCapture(
+    f.session,
+    "fix-review-lite",
+    { start: 1400, end: 1500 },
+    "brief-fix-review-lite"
+  );
+  workloadCapture(
+    f.session,
+    "after",
+    { start: 1800, end: 1900 },
+    "report-render"
+  );
 
-    const deps = claudeHostDeps(f, {
-      clock: 2000,
-      main: [
-        usageLine("first", 1050, 1, 1),
-        usageLine("check", 1450, 2, 2),
-        usageLine("outside", 1750, 3, 3),
-      ],
-      subagent: [usageLine("sub", 1050, 20, 20)],
-    });
+  const deps = claudeHostDeps(f, {
+    clock: 2000,
+    main: [
+      usageLine("first", 1050, 1, 1),
+      usageLine("check", 1450, 2, 2),
+      usageLine("outside", 1750, 3, 3),
+    ],
+    subagent: [usageLine("sub", 1050, 20, 20)],
+  });
 
-    const manifest = {
-      ...readManifest(f.session),
-      createdAt: new Date(100).toISOString(),
-    };
+  const manifest = {
+    ...readManifest(f.session),
+    createdAt: new Date(100).toISOString(),
+  };
 
-    const records: Fold["records"] = [
-      ledgerRow({
-        seq: 1,
-        by: "tool",
-        kind: "note",
-        key: "fix-review-lite:plan-a:1:1",
-        at: new Date(1600).toISOString(),
-        data: {},
-      }),
-    ];
-
-    const facts = sessionFacts(f.session, { records, lastSeq: 1 }, "complete", {
-      manifest,
-      host: "claude",
-      deps,
-    });
-
-    const row = facts.roundWorkload?.[0];
-    assert.deepEqual(
-      [row?.calls?.total, row?.hostTokens, row?.hostTurns],
-      [2, 6, 2]
-    );
-  }
-
-  // round turns: in-window rulings and notes set the close without counting gaps
-  {
-    const f = sessionFixture({ memory: true });
-
-    const review = "plan-a";
-    saveRound(f.session, review, 1);
-    saveRound(f.session, review, 2);
-    saveRound(f.session, "plan-b", 1);
-    workloadCapture(
-      f.session,
-      "r1",
-      { start: 500, end: 800 },
-      "review-run-plan",
-      [reviewRun(roundSubject(f.session, review, 1))]
-    );
-    workloadCapture(
-      f.session,
-      "r2",
-      { start: 1000, end: 1100 },
-      "review-run-plan",
-      [reviewRun(roundSubject(f.session, review, 2))]
-    );
-    workloadCapture(
-      f.session,
-      "ruling",
-      { start: 1200, end: 1250 },
-      "ledger-append"
-    );
-    workloadCapture(
-      f.session,
-      "check",
-      { start: 1400, end: 1450 },
-      "brief-fix-review-lite"
-    );
-    workloadCapture(f.session, "gap", { start: 1700, end: 1750 }, "lint-run");
-
-    const main = [
-      usageLine("prior", 700, 1, 1),
-      ...[1100, 1250, 1500, 1700, 2100, 2300].map((at) =>
-        usageLine(String(at), at, 1, 1)
-      ),
-    ];
-
-    const manifest = {
-      ...readManifest(f.session),
-      createdAt: new Date(100).toISOString(),
-    };
-
-    const ruling = ledgerRow({
+  const records: Fold["records"] = [
+    ledgerRow({
       seq: 1,
-      key: "ruling",
-      by: "orchestrator",
-      kind: "ruling",
-      data: { subject: "review:plan-a:earlier-finding" },
-      at: isoTime(1250),
-    });
-
-    const note = ledgerRow({
-      seq: 2,
       by: "tool",
       kind: "note",
-      key: "fix-review-lite:plan-a:2:1",
-      at: isoTime(1500),
+      key: "fix-review-lite:plan-a:1:1",
+      at: new Date(1600).toISOString(),
       data: {},
-    });
+    }),
+  ];
 
-    const unrelated = ledgerRow({
-      seq: 3,
-      by: "tool",
-      kind: "note",
-      key: "unrelated",
-      at: isoTime(1800),
-      data: {},
-    });
+  const facts = sessionFacts(f.session, { records, lastSeq: 1 }, "complete", {
+    manifest,
+    host: "claude",
+    deps,
+  });
 
-    const late = { ...ruling, at: isoTime(2300) };
+  const row = facts.roundWorkload?.[0];
+  assert.deepEqual(
+    [row?.calls?.total, row?.hostTokens, row?.hostTurns],
+    [2, 6, 2]
+  );
+});
 
-    const read = (
-      records: Fold["records"],
-      host = main,
-      subagent = ["malformed"]
-    ) => {
-      const deps = claudeHostDeps(f, { clock: 2500, main: host, subagent });
+test("in-window rulings and notes set the close of a round without counting gaps", () => {
+  const f = sessionFixture({ memory: true });
 
-      return sessionFacts(
-        f.session,
-        { records, lastSeq: records.length },
-        "complete",
-        { manifest, host: "claude", deps }
-      ).roundWorkload;
-    };
+  const review = "plan-a";
+  saveRound(f.session, review, 1);
+  saveRound(f.session, review, 2);
+  saveRound(f.session, "plan-b", 1);
+  workloadCapture(
+    f.session,
+    "r1",
+    { start: 500, end: 800 },
+    "review-run-plan",
+    [reviewRun(roundSubject(f.session, review, 1))]
+  );
+  workloadCapture(
+    f.session,
+    "r2",
+    { start: 1000, end: 1100 },
+    "review-run-plan",
+    [reviewRun(roundSubject(f.session, review, 2))]
+  );
+  workloadCapture(
+    f.session,
+    "ruling",
+    { start: 1200, end: 1250 },
+    "ledger-append"
+  );
+  workloadCapture(
+    f.session,
+    "check",
+    { start: 1400, end: 1450 },
+    "brief-fix-review-lite"
+  );
+  workloadCapture(f.session, "gap", { start: 1700, end: 1750 }, "lint-run");
 
-    const workload = (
-      row: NonNullable<ReturnType<typeof read>>[number] | undefined
-    ) => [row?.calls?.total, row?.hostTurns];
+  const main = [
+    usageLine("prior", 700, 1, 1),
+    ...[1100, 1250, 1500, 1700, 2100, 2300].map((at) =>
+      usageLine(String(at), at, 1, 1)
+    ),
+  ];
 
-    assert.deepEqual(workload(read([unrelated])?.[1]), [1, 1]);
-    assert.deepEqual(workload(read([ruling, unrelated])?.[1]), [2, 2]);
-    const before = read([ruling, note, unrelated])?.[1];
-    assert.deepEqual(workload(before), [3, 3]);
-    workloadCapture(
+  const manifest = {
+    ...readManifest(f.session),
+    createdAt: new Date(100).toISOString(),
+  };
+
+  const ruling = ledgerRow({
+    seq: 1,
+    key: "ruling",
+    by: "orchestrator",
+    kind: "ruling",
+    data: { subject: "review:plan-a:earlier-finding" },
+    at: isoTime(1250),
+  });
+
+  const note = ledgerRow({
+    seq: 2,
+    by: "tool",
+    kind: "note",
+    key: "fix-review-lite:plan-a:2:1",
+    at: isoTime(1500),
+    data: {},
+  });
+
+  const unrelated = ledgerRow({
+    seq: 3,
+    by: "tool",
+    kind: "note",
+    key: "unrelated",
+    at: isoTime(1800),
+    data: {},
+  });
+
+  const late = { ...ruling, at: isoTime(2300) };
+
+  const read = (
+    records: Fold["records"],
+    host = main,
+    subagent = ["malformed"]
+  ) => {
+    const deps = claudeHostDeps(f, { clock: 2500, main: host, subagent });
+
+    return sessionFacts(
       f.session,
-      "other",
-      { start: 2000, end: 2100 },
-      "review-run-plan",
-      [reviewRun(roundSubject(f.session, "plan-b", 1))]
-    );
-    assert.deepEqual(read([ruling, note, unrelated, late])?.[1], before);
-    assert.deepEqual(
-      workload(
-        read([ruling, note, unrelated, late], [...main, "malformed"])?.[1]
-      ),
-      [3, undefined]
-    );
-  }
+      { records, lastSeq: records.length },
+      "complete",
+      { manifest, host: "claude", deps }
+    ).roundWorkload;
+  };
 
-  // observeCall and sanitizeFacts preserve wrapUp, hostThread, and turn/tool counters while rejecting malformed values
-  {
-    const f = sessionFixture({ memory: true });
+  const workload = (
+    row: NonNullable<ReturnType<typeof read>>[number] | undefined
+  ) => [row?.calls?.total, row?.hostTurns];
 
-    const thread = hostThreadOf("claude", "host-thread-1", f.session);
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill, { recursive: true });
-    writeJson(
-      path.join(skill, "config.jsonc"),
-      minimalConfig({ diagnostics: true })
-    );
-    f.deps.skillRoot = skill;
-    f.caller.host = "claude";
-    f.deps.env = { CLAUDE_CODE_SESSION_ID: "host-thread-1" };
-    f.deps.delegate = reportingDelegate(async () => ({
-      outcome: {
-        status: "ok",
-        text: "done",
-        sessionId: "secret-session-1",
-      },
-      invocations: [
-        {
-          platform: "claude",
-          model: "m",
-          effort: "high",
-          mode: "cli",
-          launched: true,
-          outcome: "ok",
-          wrapUp: true,
-          usage: {
-            input: 100,
-            output: 20,
-            turns: 3,
-            toolCalls: 5,
-            toolTurns: 2,
-            provenance: "session",
-            models: {
-              "m#high": {
-                input: 100,
-                output: 20,
-                turns: 3,
-                toolCalls: 5,
-                toolTurns: 2,
-              },
-            },
-          },
-          responses: [
-            {
-              role: "delegate",
-              basis: "claude-assistant-message",
-              coverage: "partial",
-              observed: 3,
-              uncachedInput: 100,
+  assert.deepEqual(workload(read([unrelated])?.[1]), [1, 1]);
+  assert.deepEqual(workload(read([ruling, unrelated])?.[1]), [2, 2]);
+  const before = read([ruling, note, unrelated])?.[1];
+  assert.deepEqual(workload(before), [3, 3]);
+  workloadCapture(
+    f.session,
+    "other",
+    { start: 2000, end: 2100 },
+    "review-run-plan",
+    [reviewRun(roundSubject(f.session, "plan-b", 1))]
+  );
+  assert.deepEqual(read([ruling, note, unrelated, late])?.[1], before);
+  assert.deepEqual(
+    workload(
+      read([ruling, note, unrelated, late], [...main, "malformed"])?.[1]
+    ),
+    [3, undefined]
+  );
+});
+
+test("a capture keeps wrap-up, host thread and turn counters, and no session id", async () => {
+  const f = diagnosedSession();
+
+  const thread = hostThreadOf("claude", "host-thread-1", f.session);
+  f.caller.host = "claude";
+  f.deps.env = { CLAUDE_CODE_SESSION_ID: "host-thread-1" };
+  f.deps.delegate = reportingDelegate(async () => ({
+    outcome: {
+      status: "ok",
+      text: "done",
+      sessionId: "secret-session-1",
+    },
+    invocations: [
+      {
+        platform: "claude",
+        model: "m",
+        effort: "high",
+        mode: "cli",
+        launched: true,
+        outcome: "ok",
+        wrapUp: true,
+        usage: {
+          input: 100,
+          output: 20,
+          turns: 3,
+          toolCalls: 5,
+          toolTurns: 2,
+          provenance: "session",
+          models: {
+            "m#high": {
+              input: 100,
+              output: 20,
+              turns: 3,
               toolCalls: 5,
               toolTurns: 2,
             },
-          ],
+          },
         },
-      ],
-    }));
+        responses: [
+          {
+            role: "delegate",
+            basis: "claude-assistant-message",
+            coverage: "partial",
+            observed: 3,
+            uncachedInput: 100,
+            toolCalls: 5,
+            toolTurns: 2,
+          },
+        ],
+      },
+    ],
+  }));
 
-    const observer = defined(observe(f, "delegate run"));
+  const observer = defined(observe(f, "delegate run"));
 
-    await observer.deps.delegate(
-      "claude",
-      slotRequest(f.session, "claude[0]"),
-      "cli"
-    );
-    observer.finish({ ok: true, exit: 0, summary: "done", value: null });
+  await observer.deps.delegate(
+    "claude",
+    slotRequest(f.session, "claude[0]"),
+    "cli"
+  );
+  observer.finish({ ok: true, exit: 0, summary: "done", value: null });
 
-    const persisted = onlyCapture(f.session);
-    assert.equal(persisted["hostThread"], thread);
-    assert.equal(persisted["hostId"], "host-thread-1");
-    assert.doesNotMatch(JSON.stringify(persisted), /secret-session-1/u);
+  const persisted = onlyCapture(f.session);
+  assert.equal(persisted["hostThread"], thread);
+  assert.equal(persisted["hostId"], "host-thread-1");
+  assert.doesNotMatch(JSON.stringify(persisted), /secret-session-1/u);
 
-    const sanitized = readBack(f.session, persisted);
-    assert.equal(sanitized.hostThread, thread);
-    const [inv] = sanitized.invocations;
-    assert.ok(inv?.usage);
-    const { usage } = inv;
-    assert.equal(inv.wrapUp, true);
-    assert.deepEqual(
-      [usage.turns, usage.toolCalls, usage.toolTurns],
-      [3, 5, 2]
-    );
-    const modelPart = usage.models?.["m#high"];
-    assert.ok(modelPart);
-    assert.deepEqual(
-      [modelPart.turns, modelPart.toolCalls, modelPart.toolTurns],
-      [3, 5, 2]
-    );
-    const resp = inv.responses?.[0];
-    assert.ok(resp);
-    assert.deepEqual([resp.toolCalls, resp.toolTurns], [5, 2]);
+  const sanitized = readBack(f.session, persisted);
+  assert.equal(sanitized.hostThread, thread);
+  const [inv] = sanitized.invocations;
+  assert.ok(inv?.usage);
+  const { usage } = inv;
+  assert.equal(inv.wrapUp, true);
+  assert.deepEqual([usage.turns, usage.toolCalls, usage.toolTurns], [3, 5, 2]);
+  const modelPart = usage.models?.["m#high"];
+  assert.ok(modelPart);
+  assert.deepEqual(
+    [modelPart.turns, modelPart.toolCalls, modelPart.toolTurns],
+    [3, 5, 2]
+  );
+  const resp = inv.responses?.[0];
+  assert.ok(resp);
+  assert.deepEqual([resp.toolCalls, resp.toolTurns], [5, 2]);
+});
 
-    const normalized = normalizeUsage({
-      input: 30,
-      output: 6,
-      turns: 2,
-      toolCalls: 4,
-      toolTurns: 2,
-      models: {
-        "m#bad effort": {
+test("merged model parts add their turn counters", () => {
+  const normalized = normalizeUsage({
+    input: 30,
+    output: 6,
+    turns: 2,
+    toolCalls: 4,
+    toolTurns: 2,
+    models: {
+      "m#bad effort": {
+        input: 10,
+        output: 2,
+        turns: 1,
+        toolCalls: 2,
+        toolTurns: 1,
+      },
+      "m#": {
+        input: 20,
+        output: 4,
+        turns: 1,
+        toolCalls: 2,
+        toolTurns: 1,
+      },
+    },
+  });
+
+  assert.ok(normalized);
+  assert.deepEqual(
+    [normalized.turns, normalized.toolCalls, normalized.toolTurns],
+    [2, 4, 2]
+  );
+  const mergedPart = normalized.models?.["m#"];
+  assert.ok(mergedPart);
+  assert.deepEqual(
+    [mergedPart.turns, mergedPart.toolCalls, mergedPart.toolTurns],
+    [2, 4, 2]
+  );
+});
+
+test("a merged model part drops a counter that one source lacks", () => {
+  const partialMerged = normalizeUsage({
+    input: 30,
+    output: 6,
+    models: {
+      "m#bad effort": { input: 10, output: 2, turns: 1 },
+      "m#": { input: 20, output: 4 },
+    },
+  });
+
+  const partialModel = partialMerged?.models?.["m#"];
+  assert.ok(partialModel);
+  assert.equal(partialModel.turns, undefined);
+});
+
+test("a capture read drops malformed wrap-up, host thread and turn counters", () => {
+  const f = sessionFixture({ memory: true });
+
+  const malformed = readBack(f.session, {
+    hostThread: "/Users/dev/secret",
+    invocations: [
+      {
+        platform: "claude",
+        model: "m",
+        surface: "cli",
+        launched: true,
+        outcome: "ok",
+        wrapUp: "yes",
+        usage: {
           input: 10,
           output: 2,
-          turns: 1,
-          toolCalls: 2,
-          toolTurns: 1,
-        },
-        "m#": {
-          input: 20,
-          output: 4,
-          turns: 1,
-          toolCalls: 2,
-          toolTurns: 1,
+          turns: -1,
+          toolCalls: 1.5,
+          toolTurns: Number.NaN,
         },
       },
-    });
+    ],
+  });
 
-    assert.ok(normalized);
-    assert.deepEqual(
-      [normalized.turns, normalized.toolCalls, normalized.toolTurns],
-      [2, 4, 2]
-    );
-    const mergedPart = normalized.models?.["m#"];
-    assert.ok(mergedPart);
-    assert.deepEqual(
-      [mergedPart.turns, mergedPart.toolCalls, mergedPart.toolTurns],
-      [2, 4, 2]
-    );
+  assert.equal(malformed.hostThread, undefined);
+  const [badInv] = malformed.invocations;
+  assert.ok(badInv?.usage);
+  assert.equal(badInv.wrapUp, undefined);
+  assert.equal(badInv.usage.turns, undefined);
+  assert.equal(badInv.usage.toolCalls, undefined);
+  assert.equal(badInv.usage.toolTurns, undefined);
 
-    const partialMerged = normalizeUsage({
-      input: 30,
-      output: 6,
-      models: {
-        "m#bad effort": { input: 10, output: 2, turns: 1 },
-        "m#": { input: 20, output: 4 },
+  const longHex = readBack(f.session, { hostThread: "a".repeat(32) });
+
+  assert.equal(longHex.hostThread, undefined);
+});
+
+test("host usage facts keep known stages, subagent counts and turn counters", () => {
+  const clean = sanitizeFacts({
+    ...EMPTY_RUN,
+    hostUsages: [
+      {
+        platform: "claude",
+        userTurns: 4,
+        userTurnsByStage: {
+          spec: 1,
+          implementation: 3,
+          bogus: 9,
+          "plan review": -1,
+        },
+        subagentCount: 5,
+        maxSubagentDepth: 2,
+        rows: [
+          {
+            stage: "spec",
+            role: "host",
+            model: "m",
+            effort: null,
+            input: 10,
+            output: 2,
+            turns: 2,
+            toolCalls: 4,
+            toolTurns: 2,
+          },
+          {
+            stage: "implementation",
+            role: "subagent",
+            model: "m",
+            effort: "low",
+            input: 20,
+            output: 4,
+            turns: 3,
+            toolCalls: 1,
+            toolTurns: 1,
+            maxDepth: 2,
+          },
+        ],
+        responses: [
+          {
+            stage: "spec",
+            role: "host",
+            agent: "host-1",
+            basis: "claude-assistant-message",
+            coverage: "complete",
+            observed: 2,
+            uncachedInput: 10,
+            toolCalls: 4,
+            toolTurns: 2,
+          },
+          {
+            stage: "implementation",
+            role: "subagent",
+            basis: "claude-assistant-message",
+            coverage: "unknown",
+            toolCalls: 99,
+            toolTurns: 99,
+          },
+        ],
       },
-    });
+    ],
+  });
 
-    const partialModel = partialMerged?.models?.["m#"];
-    assert.ok(partialModel);
-    assert.equal(partialModel.turns, undefined);
+  const hu = clean.hostUsages?.[0];
+  assert.ok(hu);
+  assert.equal(hu.userTurns, 4);
+  assert.deepEqual(hu.userTurnsByStage, { spec: 1, implementation: 3 });
+  assert.equal(hu.subagentCount, 5);
+  assert.equal(hu.maxSubagentDepth, 2);
+  const [host, subagent] = hu.rows ?? [];
+  assert.ok(host && subagent);
+  assert.deepEqual(
+    [host.turns, host.toolCalls, host.toolTurns, host.maxDepth],
+    [2, 4, 2, undefined]
+  );
+  assert.deepEqual(
+    [subagent.turns, subagent.toolCalls, subagent.toolTurns, subagent.maxDepth],
+    [3, 1, 1, 2]
+  );
+  const [hostResponse, subagentResponse] = hu.responses ?? [];
+  assert.ok(hostResponse && subagentResponse);
+  assert.deepEqual([hostResponse.toolCalls, hostResponse.toolTurns], [4, 2]);
+  assert.deepEqual(
+    [subagentResponse.toolCalls, subagentResponse.toolTurns],
+    [undefined, undefined]
+  );
+});
 
-    const malformed = readBack(f.session, {
-      hostThread: "/Users/dev/secret",
-      invocations: [
-        {
-          platform: "claude",
-          model: "m",
-          surface: "cli",
-          launched: true,
-          outcome: "ok",
-          wrapUp: "yes",
-          usage: {
+test("host usage facts drop invalid counts, stages and depths", () => {
+  const invalid = sanitizeFacts({
+    ...EMPTY_RUN,
+    hostUsages: [
+      {
+        platform: "claude",
+        userTurns: -1,
+        userTurnsByStage: { bogus: 1, spec: "https://evil.example.com" },
+        subagentCount: 1.5,
+        maxSubagentDepth: -2,
+        rows: [
+          {
+            stage: "spec",
+            role: "subagent",
+            model: "m",
+            effort: null,
             input: 10,
             output: 2,
             turns: -1,
-            toolCalls: 1.5,
+            toolCalls: "bad",
             toolTurns: Number.NaN,
+            maxDepth: 0.5,
           },
-        },
-      ],
-    });
+        ],
+      },
+    ],
+  });
 
-    assert.equal(malformed.hostThread, undefined);
-    const [badInv] = malformed.invocations;
-    assert.ok(badInv?.usage);
-    assert.equal(badInv.wrapUp, undefined);
-    assert.equal(badInv.usage.turns, undefined);
-    assert.equal(badInv.usage.toolCalls, undefined);
-    assert.equal(badInv.usage.toolTurns, undefined);
+  const badHu = invalid.hostUsages?.[0];
+  assert.ok(badHu);
+  assert.equal(badHu.userTurns, undefined);
+  assert.equal(badHu.userTurnsByStage, undefined);
+  assert.equal(badHu.subagentCount, undefined);
+  assert.equal(badHu.maxSubagentDepth, undefined);
+  const badRow = badHu.rows?.[0];
+  assert.ok(badRow);
+  assert.deepEqual(
+    [badRow.turns, badRow.toolCalls, badRow.toolTurns, badRow.maxDepth],
+    [undefined, undefined, undefined, undefined]
+  );
+});
 
-    const longHex = readBack(f.session, { hostThread: "a".repeat(32) });
+test("a round of another host or without a host thread has no host tokens in a thread-tracked session", () => {
+  const f = sessionFixture({ memory: true });
 
-    assert.equal(longHex.hostThread, undefined);
-  }
+  saveRound(f.session, "plan-mh", 1);
+  saveRound(f.session, "plan-mh", 2);
+  saveRound(f.session, "plan-mh", 3);
 
-  // hostUsageOf retains userTurnsByStage, subagentCount, maxSubagentDepth, and row turn counters while rejecting invalid values
-  {
-    const clean = sanitizeFacts({
-      ...EMPTY_RUN,
-      hostUsages: [
-        {
-          platform: "claude",
-          userTurns: 4,
-          userTurnsByStage: {
-            spec: 1,
-            implementation: 3,
-            bogus: 9,
-            "plan review": -1,
-          },
-          subagentCount: 5,
-          maxSubagentDepth: 2,
-          rows: [
-            {
-              stage: "spec",
-              role: "host",
-              model: "m",
-              effort: null,
-              input: 10,
-              output: 2,
-              turns: 2,
-              toolCalls: 4,
-              toolTurns: 2,
-            },
-            {
-              stage: "implementation",
-              role: "subagent",
-              model: "m",
-              effort: "low",
-              input: 20,
-              output: 4,
-              turns: 3,
-              toolCalls: 1,
-              toolTurns: 1,
-              maxDepth: 2,
-            },
-          ],
-          responses: [
-            {
-              stage: "spec",
-              role: "host",
-              agent: "host-1",
-              basis: "claude-assistant-message",
-              coverage: "complete",
-              observed: 2,
-              uncachedInput: 10,
-              toolCalls: 4,
-              toolTurns: 2,
-            },
-            {
-              stage: "implementation",
-              role: "subagent",
-              basis: "claude-assistant-message",
-              coverage: "unknown",
-              toolCalls: 99,
-              toolTurns: 99,
-            },
-          ],
-        },
-      ],
-    });
+  const thread = hostThreadOf("claude", "host-1", f.session);
 
-    const hu = clean.hostUsages?.[0];
-    assert.ok(hu);
-    assert.equal(hu.userTurns, 4);
-    assert.deepEqual(hu.userTurnsByStage, { spec: 1, implementation: 3 });
-    assert.equal(hu.subagentCount, 5);
-    assert.equal(hu.maxSubagentDepth, 2);
-    const [host, subagent] = hu.rows ?? [];
-    assert.ok(host && subagent);
-    assert.deepEqual(
-      [host.turns, host.toolCalls, host.toolTurns, host.maxDepth],
-      [2, 4, 2, undefined]
-    );
-    assert.deepEqual(
-      [
-        subagent.turns,
-        subagent.toolCalls,
-        subagent.toolTurns,
-        subagent.maxDepth,
-      ],
-      [3, 1, 1, 2]
-    );
-    const [hostResponse, subagentResponse] = hu.responses ?? [];
-    assert.ok(hostResponse && subagentResponse);
-    assert.deepEqual([hostResponse.toolCalls, hostResponse.toolTurns], [4, 2]);
-    assert.deepEqual(
-      [subagentResponse.toolCalls, subagentResponse.toolTurns],
-      [undefined, undefined]
-    );
+  workloadCapture(
+    f.session,
+    "r1",
+    { start: 1000, end: 1100 },
+    "review-run-plan",
+    [reviewRun(roundSubject(f.session, "plan-mh", 1))],
+    { host: "codex", hostThread: thread }
+  );
+  workloadCapture(
+    f.session,
+    "r2",
+    { start: 2000, end: 2100 },
+    "review-run-plan",
+    [reviewRun(roundSubject(f.session, "plan-mh", 2))],
+    { host: "claude", hostThread: thread }
+  );
+  workloadCapture(
+    f.session,
+    "r3",
+    { start: 3000, end: 3100 },
+    "review-run-plan",
+    [reviewRun(roundSubject(f.session, "plan-mh", 3))]
+  );
 
-    const invalid = sanitizeFacts({
-      ...EMPTY_RUN,
-      hostUsages: [
-        {
-          platform: "claude",
-          userTurns: -1,
-          userTurnsByStage: { bogus: 1, spec: "https://evil.example.com" },
-          subagentCount: 1.5,
-          maxSubagentDepth: -2,
-          rows: [
-            {
-              stage: "spec",
-              role: "subagent",
-              model: "m",
-              effort: null,
-              input: 10,
-              output: 2,
-              turns: -1,
-              toolCalls: "bad",
-              toolTurns: Number.NaN,
-              maxDepth: 0.5,
-            },
-          ],
-        },
-      ],
-    });
+  const deps = claudeHostDeps(f, {
+    clock: 4000,
+    main: [
+      usageLine("m1", 1050, 10, 1),
+      usageLine("m2", 2050, 20, 2),
+      usageLine("m3", 3050, 30, 3),
+    ],
+  });
 
-    const badHu = invalid.hostUsages?.[0];
-    assert.ok(badHu);
-    assert.equal(badHu.userTurns, undefined);
-    assert.equal(badHu.userTurnsByStage, undefined);
-    assert.equal(badHu.subagentCount, undefined);
-    assert.equal(badHu.maxSubagentDepth, undefined);
-    const badRow = badHu.rows?.[0];
-    assert.ok(badRow);
-    assert.deepEqual(
-      [badRow.turns, badRow.toolCalls, badRow.toolTurns, badRow.maxDepth],
-      [undefined, undefined, undefined, undefined]
-    );
-  }
+  const rows = defined(
+    sessionRows(f.session, {
+      manifest: {
+        ...readManifest(f.session),
+        createdAt: new Date(100).toISOString(),
+      },
+      host: "claude",
+      deps,
+    })
+  );
 
-  // multi-host roundWorkload omits hostTokens and hostTurns for rounds owned by an unread host session or no host session
-  {
-    const f = sessionFixture({ memory: true });
+  assert.deepEqual(
+    [defined(rows[0]).hostTokens, defined(rows[0]).hostTurns],
+    [undefined, undefined]
+  );
+  assert.deepEqual(
+    [defined(rows[1]).hostTokens, defined(rows[1]).hostTurns],
+    [22, 1]
+  );
+  assert.deepEqual(
+    [defined(rows[2]).hostTokens, defined(rows[2]).hostTurns],
+    [undefined, undefined]
+  );
+});
 
-    saveRound(f.session, "plan-mh", 1);
-    saveRound(f.session, "plan-mh", 2);
-    saveRound(f.session, "plan-mh", 3);
+test("without host threads, a round with no host field belongs to the rendering host", () => {
+  const f = sessionFixture({ memory: true });
 
-    const thread = hostThreadOf("claude", "host-1", f.session);
+  saveRound(f.session, "plan-amb", 1);
+  saveRound(f.session, "plan-amb", 2);
+  saveRound(f.session, "plan-amb", 3);
+  workloadCapture(
+    f.session,
+    "a1",
+    { start: 1000, end: 1100 },
+    "review-run-plan",
+    [reviewRun(roundSubject(f.session, "plan-amb", 1))],
+    { host: "codex" }
+  );
+  workloadCapture(
+    f.session,
+    "a2",
+    { start: 2000, end: 2100 },
+    "review-run-plan",
+    [reviewRun(roundSubject(f.session, "plan-amb", 2))],
+    { host: "claude" }
+  );
+  workloadCapture(
+    f.session,
+    "a3",
+    { start: 3000, end: 3100 },
+    "review-run-plan",
+    [reviewRun(roundSubject(f.session, "plan-amb", 3))]
+  );
 
-    workloadCapture(
-      f.session,
-      "r1",
-      { start: 1000, end: 1100 },
-      "review-run-plan",
-      [reviewRun(roundSubject(f.session, "plan-mh", 1))],
-      { host: "codex", hostThread: thread }
-    );
-    workloadCapture(
-      f.session,
-      "r2",
-      { start: 2000, end: 2100 },
-      "review-run-plan",
-      [reviewRun(roundSubject(f.session, "plan-mh", 2))],
-      { host: "claude", hostThread: thread }
-    );
-    workloadCapture(
-      f.session,
-      "r3",
-      { start: 3000, end: 3100 },
-      "review-run-plan",
-      [reviewRun(roundSubject(f.session, "plan-mh", 3))]
-    );
+  const deps = claudeHostDeps(f, {
+    clock: 4000,
+    main: [
+      usageLine("m1", 1050, 10, 1),
+      usageLine("m2", 2050, 20, 2),
+      usageLine("m3", 3050, 30, 3),
+    ],
+  });
 
-    const deps = claudeHostDeps(f, {
-      clock: 4000,
-      main: [
-        usageLine("m1", 1050, 10, 1),
-        usageLine("m2", 2050, 20, 2),
-        usageLine("m3", 3050, 30, 3),
-      ],
-    });
+  const rows = defined(
+    sessionRows(f.session, {
+      manifest: {
+        ...readManifest(f.session),
+        createdAt: new Date(100).toISOString(),
+      },
+      host: "claude",
+      deps,
+    })
+  );
 
-    const rows = defined(
-      sessionRows(f.session, {
-        manifest: {
-          ...readManifest(f.session),
-          createdAt: new Date(100).toISOString(),
-        },
-        host: "claude",
-        deps,
-      })
-    );
+  assert.deepEqual(
+    [defined(rows[0]).hostTokens, defined(rows[0]).hostTurns],
+    [undefined, undefined]
+  );
+  assert.deepEqual(
+    [defined(rows[1]).hostTokens, defined(rows[1]).hostTurns],
+    [22, 1]
+  );
+  // A capture with no host fields at all belongs to the rendering host when no capture holds a host thread.
+  assert.deepEqual(
+    [defined(rows[2]).hostTokens, defined(rows[2]).hostTurns],
+    [33, 1]
+  );
+});
 
-    assert.deepEqual(
-      [defined(rows[0]).hostTokens, defined(rows[0]).hostTurns],
-      [undefined, undefined]
-    );
-    assert.deepEqual(
-      [defined(rows[1]).hostTokens, defined(rows[1]).hostTurns],
-      [22, 1]
-    );
-    assert.deepEqual(
-      [defined(rows[2]).hostTokens, defined(rows[2]).hostTurns],
-      [undefined, undefined]
-    );
+test("a round that spans two host threads has no host tokens", () => {
+  const f = sessionFixture({ memory: true });
 
-    const fAmb = sessionFixture({ memory: true });
+  saveRound(f.session, "plan-sw", 1);
+  saveRound(f.session, "plan-sw", 2);
 
-    saveRound(fAmb.session, "plan-amb", 1);
-    saveRound(fAmb.session, "plan-amb", 2);
-    saveRound(fAmb.session, "plan-amb", 3);
-    workloadCapture(
-      fAmb.session,
-      "a1",
-      { start: 1000, end: 1100 },
-      "review-run-plan",
-      [reviewRun(roundSubject(fAmb.session, "plan-amb", 1))],
-      { host: "codex" }
-    );
-    workloadCapture(
-      fAmb.session,
-      "a2",
-      { start: 2000, end: 2100 },
-      "review-run-plan",
-      [reviewRun(roundSubject(fAmb.session, "plan-amb", 2))],
-      { host: "claude" }
-    );
-    workloadCapture(
-      fAmb.session,
-      "a3",
-      { start: 3000, end: 3100 },
-      "review-run-plan",
-      [reviewRun(roundSubject(fAmb.session, "plan-amb", 3))]
-    );
+  const measuredThread = hostThreadOf("claude", "host-1", f.session);
 
-    const ambDeps = claudeHostDeps(fAmb, {
-      clock: 4000,
-      main: [
-        usageLine("m1", 1050, 10, 1),
-        usageLine("m2", 2050, 20, 2),
-        usageLine("m3", 3050, 30, 3),
-      ],
-    });
+  const otherThread = "0123456789abcdef";
+  workloadCapture(
+    f.session,
+    "r1-a",
+    { start: 1000, end: 1100 },
+    "review-run-plan",
+    [reviewRun(roundSubject(f.session, "plan-sw", 1))],
+    { host: "claude", hostThread: measuredThread }
+  );
+  workloadCapture(
+    f.session,
+    "r1-b",
+    { start: 1050, end: 1080 },
+    "lint-run",
+    [],
+    {
+      host: "claude",
+      hostThread: otherThread,
+    }
+  );
+  workloadCapture(
+    f.session,
+    "r2",
+    { start: 2000, end: 2100 },
+    "review-run-plan",
+    [reviewRun(roundSubject(f.session, "plan-sw", 2))],
+    { host: "claude", hostThread: measuredThread }
+  );
 
-    const ambRows = defined(
-      sessionRows(fAmb.session, {
-        manifest: {
-          ...readManifest(f.session),
-          createdAt: new Date(100).toISOString(),
-        },
-        host: "claude",
-        deps: ambDeps,
-      })
-    );
+  const deps = claudeHostDeps(f, {
+    clock: 3000,
+    main: [usageLine("m1", 1020, 10, 1), usageLine("m2", 2050, 20, 2)],
+  });
 
-    assert.deepEqual(
-      [defined(ambRows[0]).hostTokens, defined(ambRows[0]).hostTurns],
-      [undefined, undefined]
-    );
-    assert.deepEqual(
-      [defined(ambRows[1]).hostTokens, defined(ambRows[1]).hostTurns],
-      [22, 1]
-    );
-    // A capture with no host fields at all belongs to the rendering host when no capture holds a host thread.
-    assert.deepEqual(
-      [defined(ambRows[2]).hostTokens, defined(ambRows[2]).hostTurns],
-      [33, 1]
-    );
-  }
+  const rows = defined(
+    sessionRows(f.session, {
+      manifest: {
+        ...readManifest(f.session),
+        createdAt: new Date(100).toISOString(),
+      },
+      host: "claude",
+      deps,
+    })
+  );
 
-  // mid-round thread switch leaves hostTokens and hostTurns undefined even when measured thread has rows in window
-  {
-    const f = sessionFixture({ memory: true });
+  assert.deepEqual(
+    [defined(rows[0]).hostTokens, defined(rows[0]).hostTurns],
+    [undefined, undefined]
+  );
+  assert.deepEqual(
+    [defined(rows[1]).hostTokens, defined(rows[1]).hostTurns],
+    [22, 1]
+  );
+});
 
-    saveRound(f.session, "plan-sw", 1);
-    saveRound(f.session, "plan-sw", 2);
+test("a round without a host thread has no host tokens once another capture has one", () => {
+  const f = sessionFixture({ memory: true });
 
-    const measuredThread = hostThreadOf("claude", "host-1", f.session);
+  saveRound(f.session, "plan-mx", 1);
+  saveRound(f.session, "plan-mx", 2);
 
-    const otherThread = "0123456789abcdef";
-    workloadCapture(
-      f.session,
-      "r1-a",
-      { start: 1000, end: 1100 },
-      "review-run-plan",
-      [reviewRun(roundSubject(f.session, "plan-sw", 1))],
-      { host: "claude", hostThread: measuredThread }
-    );
-    workloadCapture(
-      f.session,
-      "r1-b",
-      { start: 1050, end: 1080 },
-      "lint-run",
-      [],
+  const t = hostThreadOf("claude", "host-1", f.session);
+
+  workloadCapture(
+    f.session,
+    "r1",
+    { start: 1000, end: 1100 },
+    "review-run-plan",
+    [reviewRun(roundSubject(f.session, "plan-mx", 1))],
+    { host: "claude" }
+  );
+  workloadCapture(
+    f.session,
+    "r2",
+    { start: 2000, end: 2100 },
+    "review-run-plan",
+    [reviewRun(roundSubject(f.session, "plan-mx", 2))],
+    { host: "claude", hostThread: t }
+  );
+
+  const deps = claudeHostDeps(f, {
+    clock: 3000,
+    main: [usageLine("m1", 1050, 10, 1), usageLine("m2", 2050, 20, 2)],
+  });
+
+  const rows = defined(
+    sessionRows(f.session, {
+      manifest: {
+        ...readManifest(f.session),
+        createdAt: new Date(100).toISOString(),
+      },
+      host: "claude",
+      deps,
+    })
+  );
+
+  assert.deepEqual(
+    [defined(rows[0]).hostTokens, defined(rows[0]).hostTurns],
+    [undefined, undefined]
+  );
+  assert.deepEqual(
+    [defined(rows[1]).hostTokens, defined(rows[1]).hostTurns],
+    [22, 1]
+  );
+});
+
+test("reviewer turns exclude superseded generations and rounds without a launch", () => {
+  const f = sessionFixture({ memory: true });
+
+  saveReviewedRound({
+    session: f.session,
+    review: "plan-rev",
+    round: 1,
+    generation: 1,
+    roster: [
+      rosterSlot("claude[0]", "claude"),
+      rosterSlot("copilot[0]", "copilot", { reserve: true }),
+    ],
+    outcomes: [
       {
-        host: "claude",
-        hostThread: otherThread,
-      }
-    );
-    workloadCapture(
-      f.session,
-      "r2",
-      { start: 2000, end: 2100 },
-      "review-run-plan",
-      [reviewRun(roundSubject(f.session, "plan-sw", 2))],
-      { host: "claude", hostThread: measuredThread }
-    );
-
-    const deps = claudeHostDeps(f, {
-      clock: 3000,
-      main: [usageLine("m1", 1020, 10, 1), usageLine("m2", 2050, 20, 2)],
-    });
-
-    const rows = defined(
-      sessionRows(f.session, {
-        manifest: {
-          ...readManifest(f.session),
-          createdAt: new Date(100).toISOString(),
-        },
-        host: "claude",
-        deps,
-      })
-    );
-
-    assert.deepEqual(
-      [defined(rows[0]).hostTokens, defined(rows[0]).hostTurns],
-      [undefined, undefined]
-    );
-    assert.deepEqual(
-      [defined(rows[1]).hostTokens, defined(rows[1]).hostTurns],
-      [22, 1]
-    );
-
-    // Mixed thread-tracked session: a round missing hostThread when another capture has hostThread omits hostTokens/hostTurns.
-    const fMixed = sessionFixture({ memory: true });
-
-    saveRound(fMixed.session, "plan-mx", 1);
-    saveRound(fMixed.session, "plan-mx", 2);
-
-    const t = hostThreadOf("claude", "host-1", fMixed.session);
-
-    workloadCapture(
-      fMixed.session,
-      "r1",
-      { start: 1000, end: 1100 },
-      "review-run-plan",
-      [reviewRun(roundSubject(fMixed.session, "plan-mx", 1))],
-      { host: "claude" }
-    );
-    workloadCapture(
-      fMixed.session,
-      "r2",
-      { start: 2000, end: 2100 },
-      "review-run-plan",
-      [reviewRun(roundSubject(fMixed.session, "plan-mx", 2))],
-      { host: "claude", hostThread: t }
-    );
-
-    const mixedDeps = claudeHostDeps(fMixed, {
-      clock: 3000,
-      main: [usageLine("m1", 1050, 10, 1), usageLine("m2", 2050, 20, 2)],
-    });
-
-    const mixedRows = defined(
-      sessionRows(fMixed.session, {
-        manifest: {
-          ...readManifest(f.session),
-          createdAt: new Date(100).toISOString(),
-        },
-        host: "claude",
-        deps: mixedDeps,
-      })
-    );
-
-    assert.deepEqual(
-      [defined(mixedRows[0]).hostTokens, defined(mixedRows[0]).hostTurns],
-      [undefined, undefined]
-    );
-    assert.deepEqual(
-      [defined(mixedRows[1]).hostTokens, defined(mixedRows[1]).hostTurns],
-      [22, 1]
-    );
-  }
-
-  // multi-generation reviewerTurns excludes superseded generations and omits native-only or zero-launch rounds
-  {
-    const f = sessionFixture({ memory: true });
-
-    saveReviewedRound({
-      session: f.session,
-      review: "plan-rev",
-      round: 1,
-      generation: 1,
-      roster: [
-        rosterSlot("claude[0]", "claude"),
-        rosterSlot("copilot[0]", "copilot", { reserve: true }),
-      ],
-      outcomes: [
-        {
+        slot: "claude[0]",
+        state: "done",
+        responder: {
           slot: "claude[0]",
-          state: "done",
-          responder: {
-            slot: "claude[0]",
-            platform: "claude",
-            model: "m",
-            native: false,
-          },
+          platform: "claude",
+          model: "m",
+          native: false,
         },
-      ],
-    });
-    saveReviewedRound({
-      session: f.session,
-      review: "plan-rev",
-      round: 1,
-      generation: 2,
-      roster: [
-        rosterSlot("claude[0]", "claude"),
-        rosterSlot("copilot[0]", "copilot", { reserve: true }),
-      ],
-      outcomes: [
-        {
+      },
+    ],
+  });
+  saveReviewedRound({
+    session: f.session,
+    review: "plan-rev",
+    round: 1,
+    generation: 2,
+    roster: [
+      rosterSlot("claude[0]", "claude"),
+      rosterSlot("copilot[0]", "copilot", { reserve: true }),
+    ],
+    outcomes: [
+      {
+        slot: "claude[0]",
+        state: "done",
+        responder: {
           slot: "claude[0]",
-          state: "done",
-          responder: {
-            slot: "claude[0]",
-            platform: "claude",
-            model: "m",
-            native: false,
-          },
+          platform: "claude",
+          model: "m",
+          native: false,
         },
-      ],
-    });
-    saveReviewedRound({
-      session: f.session,
-      review: "plan-rev",
-      round: 2,
-      generation: 1,
-      roster: [rosterSlot("codex[0]", "codex", { native: true })],
-      outcomes: [{ slot: "codex[0]", state: "native" }],
-    });
-    saveReviewedRound({
-      session: f.session,
-      review: "plan-rev",
-      round: 3,
-      generation: 1,
-      roster: [rosterSlot("claude[0]", "claude")],
-      outcomes: [],
-    });
-    const g1 = roundSubject(f.session, "plan-rev", 1, 1);
-    const g2 = roundSubject(f.session, "plan-rev", 1, 2);
-    workloadCapture(
-      f.session,
-      "r1-g1",
-      { start: 1000, end: 1200 },
-      "review-run-plan",
-      [{ ...reviewRun(g1), usage: { input: 10, output: 1, turns: 5 } }]
-    );
-    workloadCapture(
-      f.session,
-      "r1-g2",
-      { start: 1300, end: 1500 },
-      "review-run-plan",
-      [
-        { ...reviewRun(g2), usage: { input: 10, output: 1, turns: 3 } },
-        {
-          ...reviewRun(g2),
-          slot: "copilot[0]",
-          targetSlot: "claude[0]",
-          usage: { input: 10, output: 1, turns: 2 },
-        },
-      ]
-    );
+      },
+    ],
+  });
+  saveReviewedRound({
+    session: f.session,
+    review: "plan-rev",
+    round: 2,
+    generation: 1,
+    roster: [rosterSlot("codex[0]", "codex", { native: true })],
+    outcomes: [{ slot: "codex[0]", state: "native" }],
+  });
+  saveReviewedRound({
+    session: f.session,
+    review: "plan-rev",
+    round: 3,
+    generation: 1,
+    roster: [rosterSlot("claude[0]", "claude")],
+    outcomes: [],
+  });
+  const g1 = roundSubject(f.session, "plan-rev", 1, 1);
+  const g2 = roundSubject(f.session, "plan-rev", 1, 2);
+  workloadCapture(
+    f.session,
+    "r1-g1",
+    { start: 1000, end: 1200 },
+    "review-run-plan",
+    [{ ...reviewRun(g1), usage: { input: 10, output: 1, turns: 5 } }]
+  );
+  workloadCapture(
+    f.session,
+    "r1-g2",
+    { start: 1300, end: 1500 },
+    "review-run-plan",
+    [
+      { ...reviewRun(g2), usage: { input: 10, output: 1, turns: 3 } },
+      {
+        ...reviewRun(g2),
+        slot: "copilot[0]",
+        targetSlot: "claude[0]",
+        usage: { input: 10, output: 1, turns: 2 },
+      },
+    ]
+  );
 
-    const facts = sessionFacts(
-      f.session,
-      { records: [], lastSeq: 0 },
-      "complete"
-    );
+  const facts = sessionFacts(
+    f.session,
+    { records: [], lastSeq: 0 },
+    "complete"
+  );
 
-    const [first, second, third] = facts.roundWorkload ?? [];
-    assert.ok(first && second && third);
-    assert.equal(first.reviewerTurns, 5);
-    assert.equal(first.reviewerTurnsUnmeasured, undefined);
-    assert.equal(second.reviewerTurns, undefined);
-    // NOTE: round 2 holds one native slot and no launch, which is one unmeasured unit
-    assert.equal(second.reviewerTurnsUnmeasured, 1);
-    assert.equal(third.reviewerTurns, undefined);
-    assert.equal(third.reviewerTurnsUnmeasured, undefined);
-    assert.equal(sanitizeFacts(facts).roundWorkload?.[0]?.reviewerTurns, 5);
-  }
+  const [first, second, third] = facts.roundWorkload ?? [];
+  assert.ok(first && second && third);
+  assert.equal(first.reviewerTurns, 5);
+  assert.equal(first.reviewerTurnsUnmeasured, undefined);
+  assert.equal(second.reviewerTurns, undefined);
+  // NOTE: round 2 holds one native slot and no launch, which is one unmeasured unit
+  assert.equal(second.reviewerTurnsUnmeasured, 1);
+  assert.equal(third.reviewerTurns, undefined);
+  assert.equal(third.reviewerTurnsUnmeasured, undefined);
+  assert.equal(sanitizeFacts(facts).roundWorkload?.[0]?.reviewerTurns, 5);
+});
 
-  // mixed native and CLI round marks one unmeasured native unit and uses complete non-stdout DelegateResponse fallback
-  {
-    const f = sessionFixture({ memory: true });
+test("reviewer turns count a native slot as unmeasured and fall back to complete delegate responses", () => {
+  const f = sessionFixture({ memory: true });
 
-    saveReviewedRound({
-      session: f.session,
-      review: "code-mix",
-      round: 1,
-      generation: 1,
-      roster: [
-        rosterSlot("claude[0]", "claude"),
-        rosterSlot("codex[0]", "codex", { native: true }),
-      ],
-      outcomes: [
-        {
+  saveReviewedRound({
+    session: f.session,
+    review: "code-mix",
+    round: 1,
+    generation: 1,
+    roster: [
+      rosterSlot("claude[0]", "claude"),
+      rosterSlot("codex[0]", "codex", { native: true }),
+    ],
+    outcomes: [
+      {
+        slot: "claude[0]",
+        state: "done",
+        responder: {
           slot: "claude[0]",
-          state: "done",
-          responder: {
-            slot: "claude[0]",
-            platform: "claude",
-            model: "m",
-            native: false,
-          },
+          platform: "claude",
+          model: "m",
+          native: false,
         },
-        { slot: "codex[0]", state: "native" },
-      ],
-    });
-    saveReviewedRound({
-      session: f.session,
-      review: "code-mix",
-      round: 2,
-      generation: 1,
-      roster: [rosterSlot("claude[0]", "claude")],
-      outcomes: [
-        {
+      },
+      { slot: "codex[0]", state: "native" },
+    ],
+  });
+  saveReviewedRound({
+    session: f.session,
+    review: "code-mix",
+    round: 2,
+    generation: 1,
+    roster: [rosterSlot("claude[0]", "claude")],
+    outcomes: [
+      {
+        slot: "claude[0]",
+        state: "done",
+        responder: {
           slot: "claude[0]",
-          state: "done",
-          responder: {
-            slot: "claude[0]",
-            platform: "claude",
-            model: "m",
-            native: false,
+          platform: "claude",
+          model: "m",
+          native: false,
+        },
+      },
+    ],
+  });
+  const s1 = roundSubject(f.session, "code-mix", 1, 1);
+  const s2 = roundSubject(f.session, "code-mix", 2, 1);
+  workloadCapture(
+    f.session,
+    "r1",
+    { start: 1000, end: 1200 },
+    "review-run-code",
+    [{ ...reviewRun(s1), usage: { input: 10, output: 1, turns: 4 } }]
+  );
+  workloadCapture(
+    f.session,
+    "r2",
+    { start: 2000, end: 2200 },
+    "review-run-code",
+    [
+      {
+        ...reviewRun(s2),
+        usage: { input: 10, output: 1 },
+        responses: [
+          {
+            stage: "code review",
+            role: "delegate",
+            agent: "delegate-0123456789abcdef",
+            basis: "claude-assistant-message",
+            coverage: "complete",
+            observed: 6,
           },
-        },
-      ],
-    });
-    const s1 = roundSubject(f.session, "code-mix", 1, 1);
-    const s2 = roundSubject(f.session, "code-mix", 2, 1);
-    workloadCapture(
-      f.session,
-      "r1",
-      { start: 1000, end: 1200 },
-      "review-run-code",
-      [{ ...reviewRun(s1), usage: { input: 10, output: 1, turns: 4 } }]
-    );
-    workloadCapture(
-      f.session,
-      "r2",
-      { start: 2000, end: 2200 },
-      "review-run-code",
-      [
-        {
-          ...reviewRun(s2),
-          usage: { input: 10, output: 1 },
-          responses: [
-            {
-              stage: "code review",
-              role: "delegate",
-              agent: "delegate-0123456789abcdef",
-              basis: "claude-assistant-message",
-              coverage: "complete",
-              observed: 6,
-            },
-            {
-              stage: "code review",
-              role: "subagent",
-              agent: "delegate-child-0123456789abcdef",
-              basis: "claude-assistant-message",
-              coverage: "complete",
-              observed: 9,
-            },
-          ],
-        },
-      ]
-    );
+          {
+            stage: "code review",
+            role: "subagent",
+            agent: "delegate-child-0123456789abcdef",
+            basis: "claude-assistant-message",
+            coverage: "complete",
+            observed: 9,
+          },
+        ],
+      },
+    ]
+  );
 
-    const facts = sessionFacts(
-      f.session,
-      { records: [], lastSeq: 0 },
-      "complete"
-    );
+  const facts = sessionFacts(
+    f.session,
+    { records: [], lastSeq: 0 },
+    "complete"
+  );
 
-    const [first, second] = facts.roundWorkload ?? [];
-    assert.ok(first && second);
-    assert.equal(first.reviewerTurns, 4);
-    assert.equal(first.reviewerTurnsUnmeasured, 1);
-    assert.equal(second.reviewerTurns, 6);
-    assert.equal(second.reviewerTurnsUnmeasured, undefined);
-  }
+  const [first, second] = facts.roundWorkload ?? [];
+  assert.ok(first && second);
+  assert.equal(first.reviewerTurns, 4);
+  assert.equal(first.reviewerTurnsUnmeasured, 1);
+  assert.equal(second.reviewerTurns, 6);
+  assert.equal(second.reviewerTurnsUnmeasured, undefined);
 });
 
 const done = (slot: string, platform: string) => ({
@@ -1766,15 +1752,7 @@ test("a ledger without a fix choice or step-back builds no review choices", () =
 
 test("diagnostics render reads review choices only while diagnostics are enabled", async () => {
   for (const enabled of [false, true]) {
-    const f = sessionFixture({ memory: true });
-
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-    fs.writeFileSync(
-      path.join(skill, "config.jsonc"),
-      JSON.stringify(minimalConfig({ diagnostics: enabled }))
-    );
-    f.deps.skillRoot = skill;
+    const f = diagnosedSession({ enabled });
 
     for (const [name, data] of [
       [

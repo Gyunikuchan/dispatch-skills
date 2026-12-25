@@ -12,14 +12,12 @@ import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/doma
 import type { Handler } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { recoveryTargetHash } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { observe } from "../../helpers/call-context.ts";
-import { writeJson } from "../../helpers/files.ts";
 import { defined } from "../../helpers/guards.ts";
 import { reportingDelegate } from "../../helpers/reporting-delegate.ts";
 import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 import { expectCall } from "../../helpers/session-call.ts";
 import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
-import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
 import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";
@@ -30,6 +28,7 @@ import {
   launchesOf,
   roundSubject,
   launchDigest,
+  diagnosedSession,
 } from "./helpers/diagnosed-session.ts";
 import {
   coolQuota,
@@ -45,15 +44,8 @@ import {
 
 test("Copilot diagnostics retains billing evidence without disabled reads", async () => {
   for (const enabled of [false, true]) {
-    const f = sessionFixture({ memory: true });
+    const f = diagnosedSession({ enabled });
 
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-    fs.writeFileSync(
-      path.join(skill, "config.jsonc"),
-      JSON.stringify(minimalConfig({ diagnostics: enabled }))
-    );
-    f.deps.skillRoot = skill;
     const hostFs = usageFs({});
     hostFs.stat = () => {
       throw new Error("disabled collection must not read");
@@ -126,15 +118,8 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
 });
 
 test("Copilot native replacement clears primary effort in persistence and saved replay", async () => {
-  const f = sessionFixture({ memory: true });
+  const f = diagnosedSession();
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
   f.caller.host = "copilot";
 
   const primary = {
@@ -382,15 +367,8 @@ test("Copilot native replacement clears primary effort in persistence and saved 
 
 test("native failed slots retain captured physical settings after roster changes", async () => {
   for (const failReserve of [true, false]) {
-    const f = sessionFixture({ memory: true });
+    const f = diagnosedSession();
 
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-    writeJson(
-      path.join(skill, "config.jsonc"),
-      minimalConfig({ diagnostics: true })
-    );
-    f.deps.skillRoot = skill;
     f.caller.host = "copilot";
 
     const primary = {
@@ -522,17 +500,10 @@ test("native failed slots retain captured physical settings after roster changes
   }
 });
 
-test("saved invalid and interrupted native fallback markers remain terminal", async (t) => {
-  const invalidFixture = sessionFixture({ memory: true });
+test("a saved invalid native reply stays terminal until its corrected reply completes", async (t) => {
+  const f = diagnosedSession();
 
-  const skill = path.join(invalidFixture.root, "skill");
-  fs.mkdirSync(skill);
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  invalidFixture.deps.skillRoot = skill;
-  invalidFixture.caller.host = "copilot";
+  f.caller.host = "copilot";
 
   const primary = {
     ...rosterSlot("copilot[0]", "copilot", {
@@ -545,7 +516,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
   const review = "code-invalid-saved";
 
   const dir = path.join(
-    invalidFixture.session,
+    f.session,
     ".state",
     "reviews",
     review,
@@ -558,10 +529,10 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
     slots: [primary],
     prompt: "question",
     validate: (value: string) => ({ ok: true as const, text: value }),
-    sessionRoot: invalidFixture.session,
+    sessionRoot: f.session,
   };
 
-  const observer = defined(observe(invalidFixture, "review run"));
+  const observer = defined(observe(f, "review run"));
 
   const fanOutResult4 = await fanOutcomes(input, observer);
 
@@ -587,7 +558,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
   assert.ok(invalid?.state === "native");
   assert.equal(invalid.error, "invalid reply");
   saveReviewedRound({
-    session: invalidFixture.session,
+    session: f.session,
     review,
     round: 1,
     roster: [primary],
@@ -596,7 +567,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
 
   const row = defined(
     sessionFacts(
-      invalidFixture.session,
+      f.session,
       { records: [], lastSeq: 0 },
       "complete"
     ).invocations.find((invocation) => invocation.surface === "native")
@@ -644,7 +615,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
     value: null,
   });
   saveReviewedRound({
-    session: invalidFixture.session,
+    session: f.session,
     review,
     round: 1,
     roster: [primary],
@@ -653,7 +624,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
 
   const interrupted = defined(
     sessionFacts(
-      invalidFixture.session,
+      f.session,
       { records: [], lastSeq: 0 },
       "complete"
     ).invocations.find((invocation) => invocation.surface === "native")
@@ -668,142 +639,125 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
     ],
     ["saved-model", "high", "completed", "ok"]
   );
+});
 
-  const fallbackFixture = sessionFixture({ memory: true });
+test("a native slot replaced after an interruption stays failed with its saved settings", async () => {
+  const f = diagnosedSession();
+  f.caller.host = "copilot";
 
-  {
-    const skill = path.join(fallbackFixture.root, "skill");
-    fs.mkdirSync(skill);
-    writeJson(
-      path.join(skill, "config.jsonc"),
-      minimalConfig({ diagnostics: true })
-    );
-    fallbackFixture.deps.skillRoot = skill;
-    fallbackFixture.caller.host = "copilot";
+  const original = {
+    ...rosterSlot("copilot[0]", "copilot", {
+      native: true,
+      model: "saved-model",
+    }),
+    effort: "high",
+  };
 
-    const original = {
-      ...rosterSlot("copilot[0]", "copilot", {
-        native: true,
-        model: "saved-model",
-      }),
-      effort: "high",
-    };
+  const replacement = {
+    ...rosterSlot("copilot[1]", "copilot", {
+      native: true,
+      model: "replacement-model",
+    }),
+    index: 1,
+  };
 
-    const replacement = {
-      ...rosterSlot("copilot[1]", "copilot", {
-        native: true,
-        model: "replacement-model",
-      }),
-      index: 1,
-    };
+  const review = "code-interrupted-fallback";
 
-    const review = "code-interrupted-fallback";
+  const dir = path.join(
+    f.session,
+    ".state",
+    "reviews",
+    review,
+    "round-1",
+    "gen-1"
+  );
 
-    const dir = path.join(
-      fallbackFixture.session,
-      ".state",
-      "reviews",
-      review,
-      "round-1",
-      "gen-1"
-    );
+  const input = {
+    dir,
+    slots: [original],
+    prompt: "question",
+    validate: (value: string) => ({ ok: true as const, text: value }),
+    sessionRoot: f.session,
+  };
 
-    const input = {
-      dir,
-      slots: [original],
-      prompt: "question",
-      validate: (value: string) => ({ ok: true as const, text: value }),
-      sessionRoot: fallbackFixture.session,
-    };
+  const observer = defined(observe(f, "review run"));
 
-    const observer = defined(observe(fallbackFixture, "review run"));
+  const fanOutResult6 = await fanOutcomes(input, observer);
 
-    const fanOutResult6 = await fanOutcomes(input, observer);
+  const launched = fanOutResult6.find((row) => row.state === "native");
 
-    const launched = fanOutResult6.find((row) => row.state === "native");
+  assert.ok(launched?.state === "native");
 
-    assert.ok(launched?.state === "native");
+  const next = await fanOutcomes(
+    {
+      ...input,
+      slots: [replacement],
+      nativeFailures: [
+        {
+          attempt: launched.attempt,
+          reason: "interrupted",
+          reasonHash: "interrupted",
+        },
+      ],
+    },
+    observer
+  );
 
-    const next = await fanOutcomes(
-      {
-        ...input,
-        slots: [replacement],
-        nativeFailures: [
-          {
-            attempt: launched.attempt,
-            reason: "interrupted",
-            reasonHash: "interrupted",
-          },
-        ],
-      },
-      observer
-    );
+  const savedPath = path.join(dir, "slots", `${original.slot}.json`);
+  const marked: unknown = JSON.parse(fs.readFileSync(savedPath, "utf-8"));
+  assert.ok(isRecord(marked));
+  const { slot: savedSlot, state, failure } = marked;
+  assert.equal(savedSlot, original.slot);
+  assert.ok(typeof state === "string");
+  assert.deepEqual(failure, {
+    cls: "refusal",
+    reason: "refusal: interrupted",
+  });
 
-    const savedPath = path.join(dir, "slots", `${original.slot}.json`);
-    const marked: unknown = JSON.parse(fs.readFileSync(savedPath, "utf-8"));
-    assert.ok(isRecord(marked));
-    const { slot: savedSlot, state, failure } = marked;
-    assert.equal(savedSlot, original.slot);
-    assert.ok(typeof state === "string");
-    assert.deepEqual(failure, {
-      cls: "refusal",
-      reason: "refusal: interrupted",
-    });
+  const newPending = defined(next.find((row) => row.slot === replacement.slot));
 
-    const newPending = defined(
-      next.find((row) => row.slot === replacement.slot)
-    );
+  observer.finish({
+    ok: false,
+    exit: 4,
+    reason: "native-pending",
+    summary: "fallback interrupted",
+    value: null,
+  });
 
-    observer.finish({
-      ok: false,
-      exit: 4,
-      reason: "native-pending",
-      summary: "fallback interrupted",
-      value: null,
-    });
+  const changedOriginal = {
+    ...original,
+    model: "changed-roster-model",
+    effort: "low",
+  };
 
-    const changedOriginal = {
-      ...original,
-      model: "changed-roster-model",
-      effort: "low",
-    };
+  saveReviewedRound({
+    session: f.session,
+    review,
+    round: 1,
+    roster: [changedOriginal, replacement],
+    outcomes: [{ ...marked, slot: savedSlot, state }, newPending],
+  });
 
-    saveReviewedRound({
-      session: fallbackFixture.session,
-      review,
-      round: 1,
-      roster: [changedOriginal, replacement],
-      outcomes: [{ ...marked, slot: savedSlot, state }, newPending],
-    });
+  const row = defined(
+    sessionFacts(
+      f.session,
+      { records: [], lastSeq: 0 },
+      "complete"
+    ).invocations.find(
+      (invocation) =>
+        invocation.surface === "native" && invocation.slot === original.slot
+    )
+  );
 
-    const row = defined(
-      sessionFacts(
-        fallbackFixture.session,
-        { records: [], lastSeq: 0 },
-        "complete"
-      ).invocations.find(
-        (invocation) =>
-          invocation.surface === "native" && invocation.slot === original.slot
-      )
-    );
-
-    assert.deepEqual(
-      [row.model, row.effort, row.nativeState, row.outcome],
-      ["saved-model", "high", "failed", "native-failed"]
-    );
-  }
+  assert.deepEqual(
+    [row.model, row.effort, row.nativeState, row.outcome],
+    ["saved-model", "high", "failed", "native-failed"]
+  );
 });
 
 test("recovery offers a stored capture only up to 128 KiB of UTF-8 bytes", () => {
-  const f = sessionFixture({ memory: true });
+  const f = diagnosedSession();
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
   const target = { base: "a".repeat(40), head: "b".repeat(40) };
 
   const actual = {
@@ -859,15 +813,8 @@ test("recovery offers a stored capture only up to 128 KiB of UTF-8 bytes", () =>
 });
 
 test("diagnostic storage failure preserves durable attempts and reports one bounded failure", async () => {
-  const f = sessionFixture({ memory: true });
+  const f = diagnosedSession();
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
   f.deps.delegate = reportingDelegate(() =>
     Promise.resolve({
       outcome: {
@@ -928,15 +875,8 @@ test("diagnostic storage failure preserves durable attempts and reports one boun
 });
 
 test("diagnostics persist unlaunched failures and CLI fallback consequences independently", async () => {
-  const f = sessionFixture({ memory: true });
+  const f = diagnosedSession();
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
   f.deps.modes = () => [];
 
   const first = defined(observe(f, "delegate run"));
@@ -1055,15 +995,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
 });
 
 test("refusal capture keeps refused-request reasons only", () => {
-  const f = sessionFixture({ memory: true });
-
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  fs.writeFileSync(
-    path.join(skill, "config.jsonc"),
-    JSON.stringify(minimalConfig({ diagnostics: true }))
-  );
-  f.deps.skillRoot = skill;
+  const f = diagnosedSession();
 
   const kept = [
     "out-of-scope",
@@ -1120,15 +1052,8 @@ test("refusal capture keeps refused-request reasons only", () => {
 });
 
 test("enabled toolkit diagnostics retain attempts, normalized usage, time and reserve identity without replay duplication", async () => {
-  const f = sessionFixture({ memory: true });
+  const f = diagnosedSession();
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  fs.writeFileSync(
-    path.join(skill, "config.jsonc"),
-    JSON.stringify(minimalConfig({ diagnostics: true }))
-  );
-  f.deps.skillRoot = skill;
   let now = 0;
   f.deps.clock = () => now;
   f.deps.delegate = reportingDelegate((platform, request, mode) => {
@@ -1235,15 +1160,7 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
 
 test("disabled toolkit diagnostics add no fields or artifacts and diagnostic I/O cannot change a result", async () => {
   for (const enabled of [false, true]) {
-    const f = sessionFixture({ memory: true });
-
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-    fs.writeFileSync(
-      path.join(skill, "config.jsonc"),
-      JSON.stringify(minimalConfig({ diagnostics: enabled }))
-    );
-    f.deps.skillRoot = skill;
+    const f = diagnosedSession({ enabled });
 
     if (enabled) {
       dropDocs(f.session);
@@ -1278,15 +1195,8 @@ test("disabled toolkit diagnostics add no fields or artifacts and diagnostic I/O
 });
 
 test("diagnostics keep durable attempts across a later crash and exclude cumulative or unlaunched usage", async () => {
-  const f = sessionFixture({ memory: true });
+  const f = diagnosedSession();
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  fs.writeFileSync(
-    path.join(skill, "config.jsonc"),
-    JSON.stringify(minimalConfig({ diagnostics: true }))
-  );
-  f.deps.skillRoot = skill;
   let now = 0;
   f.deps.clock = () => now;
   f.deps.delegate = reportingDelegate(async () => {
@@ -1378,15 +1288,7 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
 });
 
 test("diagnostics preserve exception attempts and durable capture boundaries", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  fs.writeFileSync(
-    path.join(skill, "config.jsonc"),
-    JSON.stringify(minimalConfig({ diagnostics: true }))
-  );
-  f.deps.skillRoot = skill;
+  const f = diagnosedSession();
 
   const error = new Error("private error");
 
@@ -1435,15 +1337,8 @@ test("diagnostics preserve exception attempts and durable capture boundaries", a
 });
 
 test("capture records the raw host id beside an unchanged host thread", () => {
-  const f = sessionFixture({ memory: true });
+  const f = diagnosedSession();
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill, { recursive: true });
-  writeJson(
-    path.join(skill, "config.jsonc"),
-    minimalConfig({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
   f.caller.host = "claude";
 
   const captureWith = (env: Record<string, string>) => {
@@ -1487,12 +1382,7 @@ test("refusal message is captured when enabled and absent when disabled", () => 
     "Unknown value incrementFacts in /Users/alice/Client Acme/plan.md";
 
   const captureOf = (enabled: boolean) => {
-    const f = sessionFixture({ memory: true });
-
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: enabled });
-    f.deps.skillRoot = skill;
+    const f = diagnosedSession({ enabled });
 
     const observer = observe(f, "delegate run");
 
