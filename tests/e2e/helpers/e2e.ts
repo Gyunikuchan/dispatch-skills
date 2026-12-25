@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { hashes } from "../../../scripts/generate-hashes.ts";
-import { hostRequired } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
+import { runsOnHost } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { onRelease } from "../../helpers/release.ts";
 import { skillCopyEnv } from "./repo-cli.ts";
 import { SPEC_SOURCE } from "./spec-fixture.ts";
@@ -140,7 +140,7 @@ const getBaseOverlayTemplate = () => {
 
 // An empty flag set adds --host only where it is unconditional.
 const withHost = (args: readonly string[]) =>
-  args.includes("--host") || !hostRequired(`${args[0]} ${args[1]}`, {})
+  args.includes("--host") || !runsOnHost(`${args[0]} ${args[1]}`, {})
     ? args
     : [...args, "--host", "codex"];
 

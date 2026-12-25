@@ -148,7 +148,7 @@ One `session init` call prints the session `path`, the `hostRules` (your host's 
 | `utility` | Host `utility` entry with `contextLimit`, `readingBudget` and `launchAs` |
 | `reasoning` | Each pinnable reasoning platform: configured levels, target count and sandbox |
 
-When `doctor.ok` is false, the session path is still valid; fix the named `reason` with [Run a configuration check](troubleshooting.md#run-a-configuration-check), then rerun `session init`. Run `doctor run --session <returned-session-path> --host <platform>` with `--level <level>` to check coding models at one level, or with `--probe` to check platforms live. Every tool returns JSON with `ok`, `summary` and a result `path`; exit code zero does not mean `ok`, so read `ok` and `summary`, and open the result file only for a value they lack.
+When `doctor.ok` is false, the session path is still valid; fix the named `reason` with [Run a configuration check](troubleshooting.md#run-a-configuration-check), then rerun `session init`. Run `doctor run --session <returned-session-path>` with `--level <level>` to check coding models at one level, or with `--probe` to check platforms live. Every tool returns JSON with `ok`, `summary` and a result `path`; exit code zero does not mean `ok`, so read `ok` and `summary`, and open the result file only for a value they lack.
 
 If doctor blocks with `config-invalid`, check that `coding` and `utility` include the host platform. A platform delegate is not a substitute for a native writer. A review or `delegate run` voice on the host platform always runs as a native subagent; a native failure takes a reserve, then `failed`.
 
@@ -258,7 +258,7 @@ Dispatch ignores a malformed entry (unknown key, missing `input` or `output`, ne
 <details>
 <summary>Advanced platform settings</summary>
 
-- `nativeSubagentsOnly: true` skips a platform CLI and uses that platform's native subagents when it matches the host declared with `--host`. On other platforms, those targets are skipped. Each of its level entries needs `effort`, because a native launch has no CLI default. In a round that also has CLI reviewers, the host starts these native subagents first and the rerun then starts the CLI reviewers, so both run at the same time.
+- `nativeSubagentsOnly: true` skips a platform CLI and uses that platform's native subagents when it matches the session's host. On other platforms, those targets are skipped. Each of its level entries needs `effort`, because a native launch has no CLI default. In a round that also has CLI reviewers, the host starts these native subagents first and the rerun then starts the CLI reviewers, so both run at the same time.
 - OpenCode reads its selected native configuration, including `OPENCODE_CONFIG_DIR`; Dispatch does not copy inline settings into another platform's configuration.
 - Doctor reports configured writer models without launching writers; it does not establish native capacity.
 

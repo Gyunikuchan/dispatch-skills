@@ -46,7 +46,7 @@ Initialize a Dispatch session and resolve utility launch parameters dynamically 
 
 ```bash
 node skills/dispatch/scripts/dispatch.ts session init --objective "optimise-tests <run>" --host <platform>
-node skills/dispatch/scripts/dispatch.ts doctor run --session <session> --host <platform>
+node skills/dispatch/scripts/dispatch.ts doctor run --session <session>
 ```
 
 Read the result JSON at the printed `path` and inspect `ok` and `reason` first:

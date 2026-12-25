@@ -5,9 +5,9 @@ import type { ParseArgsConfig } from "node:util";
 import { readConfig } from "../lib/config.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
-import { readManifest, recordHost } from "../lib/session.ts";
+import { readManifest } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
-import { ToolError } from "../lib/tool-error.ts";
+import { REFUSALS } from "../lib/tool-error.ts";
 import { runCall } from "./call.ts";
 import { isToolAction } from "./capture-store.ts";
 import type { ToolAction } from "./capture-store.ts";
@@ -17,10 +17,9 @@ import {
   checkFlagScope,
   checkPositionals,
   FLAG_GRAMMAR,
-  HOST_SCOPE,
-  hostRequired,
   KEY_FIELDS,
   parseHost,
+  runsOnHost,
   TOOL_ACTIONS,
 } from "./contracts.ts";
 import type { ActionContract } from "./contracts.ts";
@@ -31,6 +30,7 @@ import {
   codingLaunchAt,
   hostOf,
   phasesOf,
+  sessionHostRefusal,
 } from "./host-config.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";
 import {
@@ -43,12 +43,15 @@ import {
 import type { ToolResult } from "./output.ts";
 import { binding } from "./records.ts";
 
-const toolkitFlags: ParseArgsConfig["options"] = Object.fromEntries(
-  Array.from(FLAG_GRAMMAR, ([flag, { type, multiple }]) => [
-    flag,
-    type === "boolean" ? { type } : { type, multiple },
-  ])
-);
+const toolkitFlags: ParseArgsConfig["options"] = {
+  host: { type: "string" },
+  ...Object.fromEntries(
+    Array.from(FLAG_GRAMMAR, ([flag, { type, multiple }]) => [
+      flag,
+      type === "boolean" ? { type } : { type, multiple },
+    ])
+  ),
+};
 
 // SECTION: Combined actions
 const stepHelp = (step: string) =>
@@ -177,21 +180,23 @@ export const main = async (
     manifest = readManifest(session);
     const hostRaw = parsed.values["host"];
 
-    if (hostRequired(fullAction, parsed.values)) {
-      if (typeof hostRaw !== "string") {
-        throw contract.hostWith === undefined
-          ? new TypeError("Missing --host")
-          : new ToolError(
-              "invalid-input",
-              `--${contract.hostWith} needs --host <platform>`
-            );
-      }
+    const hostRefusal = sessionHostRefusal({
+      session,
+      recorded: hostOf(manifest),
+      given: typeof hostRaw === "string" ? parseHost(hostRaw) : undefined,
+      needed: runsOnHost(fullAction, parsed.values),
+      env: deps.env,
+    });
 
-      const host = parseHost(hostRaw);
-      recordHost(session, host);
-      manifest = { ...manifest, host };
-    } else if (hostRaw !== undefined) {
-      throw new Error(HOST_SCOPE);
+    if (hostRefusal !== undefined) {
+      return print({
+        ok: false,
+        summary: hostRefusal,
+        path: null,
+        reason: "invalid-input",
+        exit: REFUSALS["invalid-input"].exit,
+        help: "session reactivate",
+      });
     }
   } catch (error) {
     const failure = toolFailure(error, "usage");

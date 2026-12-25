@@ -65,7 +65,7 @@ From the Dispatch skill folder:
 node scripts/dispatch.ts session init --objective "Check Dispatch setup" --host <platform>
 ```
 
-`session init` prints the session path and a `doctor` report; `doctor run` adds the coding models of every level. A failed check never blocks the session: the `summary` ends with `doctor <reason>`. Fix the reason below, then rerun `session init` (or `session reactivate --session-dir <session> --host <platform>` for an existing session). The embedded report does not probe executables, authentication, native capacity or sandbox activation; add `--probe` to `doctor run --session <session> --host <platform>` for a live platform check.
+`session init` prints the session path and a `doctor` report; `doctor run` adds the coding models of every level. A failed check never blocks the session: the `summary` ends with `doctor <reason>`. Fix the reason below, then rerun `session init` (or `session reactivate --session-dir <session> --host <platform>` for an existing session). The embedded report does not probe executables, authentication, native capacity or sandbox activation; add `--probe` to `doctor run --session <session>` for a live platform check.
 
 | `doctor.reason` | Cause | What to do |
 | --- | --- | --- |
@@ -81,7 +81,7 @@ node scripts/dispatch.ts session init --objective "Check Dispatch setup" --host 
 | Problem | What to do |
 | --- | --- |
 | No platform delegates are available | Add at least one entry to `reasoning`. Confirm the platform CLI is installed and authenticated, and that a model is configured for the requested level. |
-| The model or number of reviewers is unexpected, or there are fewer reviewers than configured | Check which configuration file is active, then the requested level, pins and `phases` policy. Utility entries are per platform and ignore level. Run Doctor to see the declared `host`, coding models and `utility` entry. If the host is missing or wrong (a host-sensitive action then refuses `usage`), have your host agent pass `--host <platform>`. |
+| The model or number of reviewers is unexpected, or there are fewer reviewers than configured | Check which configuration file is active, then the requested level, pins and `phases` policy. Utility entries are per platform and ignore level. Run Doctor to see the declared `host`, coding models and `utility` entry. If the host is missing or wrong (a host-dependent action then refuses `invalid-input`), or you switched platform, have your host agent run `session reactivate --session-dir <session> --host <platform>`. |
 | Missing or invalid `coding` or `utility` configuration (`config-invalid`, or implementation cannot start) | Configure both for the host platform (required at every verb) in `config.jsonc` or `config.local.jsonc`. A `utility` entry needs `model` and a positive integer `context-limit` (tokens). |
 | `delegate run` refuses `--model` or a pinned platform with `invalid-input` | A model ID belongs to one platform: pin exactly one, for example `--pins "(codex)"`, or configure one in `reasoning`. `--effort` needs no pin. A pinned platform must be listed in `reasoning`. |
 | `session init` or `session reactivate` returns `ok:false` and no `hostRules` | A host, OS or (with diagnostics on) diagnostics rule file is missing or unreadable, or `<session>/.state/briefs` is not writable. Restore the file or the permission, then rerun `session reactivate --session-dir <session> --host <platform>`. |

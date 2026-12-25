@@ -67,8 +67,8 @@ export const CALL_TABLE_MAX_BYTES = 12_288;
 export interface ActionContract {
   readonly arguments: string;
   readonly handler: Handler;
-  /** The boolean flag that alone makes `--host` required; without it the action refuses `--host`. */
-  readonly hostWith?: string;
+  /** The call runs on the session host: always, or only with the named boolean flag. */
+  readonly onHost?: true | string;
   /** How many positionals the action takes; without it, none when the grammar names none, else the handler's payload reader counts them. */
   readonly positionals?: {
     readonly min: number;
@@ -133,7 +133,7 @@ const callTableIntro = (): readonly string[] => [
     ),
     "or"
   )}: whole up to ${STRUCTURED_SUMMARY_MAX_BYTES} B, else \`{"truncated":true,"bytes":<n>}\` (read \`path\` for the value); \`path\` is session JSON or null on usage/write failure. Items: counts, \`first <k>:\` (<=${SUMMARY_ITEM_LIMIT}), \`+<n> more in result\`. Exit: 0 returned, 1 invalid input/usage, 2 fault, 3 lock held, 4 gate or \`native-pending\`.`,
-  "`node <skills-dir>/dispatch/scripts/dispatch.ts help <heading words...>` prints raw text (exit 0, no session); an unknown or empty heading returns `usage` with valid headings, unreadable help `fault` (2). Refusals may include `help` (next heading), except `native-pending`.",
+  "`node <skills-dir>/dispatch/scripts/dispatch.ts help <heading words...>` prints raw text (exit 0, no session); a bare `help` prints this table and `--help` after an action prints its section. Only an unknown heading returns `usage` with valid headings, unreadable help `fault` (2). Refusals may include `help` (next heading), except `native-pending`. Tool actions run on the session's recorded host; `session reactivate` changes it.",
   "`\\|` separates alternatives; `?` marks optional record fields. `<...|->` reads a UTF-8 file or stdin (`-`, BOM ignored); prefer `-` or a file above 4,096 B. `ledger append <record.json|-> --session <session>` reads an object or array. `help <kind>` lists fields. Phased records list only the phases an agent appends with `ledger append`; `help writer`, `help increment` and, for `integrate`, `help integrate` with `help ledger query` list every phase.",
 ];
 
@@ -142,15 +142,17 @@ const helpAt = (heading: string, reasons: readonly string[]) =>
 
 export const ACTION_CONTRACTS = {
   "delegate run": {
+    onHost: true,
     arguments:
-      "delegate run [<question-file|->|--text <text>] --session <session> --host <platform> [--level <level>] [--pins <pins>] [--model <id>] [--effort <level>] [--native-failed '<attempt>=<reason>' ...]",
+      "delegate run [<question-file|->|--text <text>] --session <session> [--level <level>] [--pins <pins>] [--model <id>] [--effort <level>] [--native-failed '<attempt>=<reason>' ...]",
     handler: delegateRun,
     hint: false,
     okReason: "complete",
   },
   "review run": {
+    onHost: true,
     arguments:
-      "review run <target> --session <session> --host <platform> [--kind plan|design|code] [--spec <path>] [--level <level>] [--pins <pins>] [--model <id>] [--effort <level>] [--native-failed '<attempt>=<reason>' ...] [--resume-ref <ref>] [--note <file|->]",
+      "review run <target> --session <session> [--kind plan|design|code] [--spec <path>] [--level <level>] [--pins <pins>] [--model <id>] [--effort <level>] [--native-failed '<attempt>=<reason>' ...] [--resume-ref <ref>] [--note <file|->]",
     handler: reviewRun,
     okReason: "complete",
     step: "review",
@@ -186,19 +188,22 @@ export const ACTION_CONTRACTS = {
     hint: reportCompleteHint,
   },
   "brief render": {
-    arguments: "brief render <task> --session <session> --host <platform>",
+    onHost: true,
+    arguments: "brief render <task> --session <session>",
     handler: renderBrief,
     positionals: ONE_TASK,
   },
   "brief explorer": {
+    onHost: true,
     arguments:
-      "brief explorer [<values.json|->] [--json <json|->] [--objective <text> --questions <text> [--output-path <path>]] [--solo] --session <session> --host <platform>",
+      "brief explorer [<values.json|->] [--json <json|->] [--objective <text> --questions <text> [--output-path <path>]] [--solo] --session <session>",
     handler: renderExplorerBrief,
     hint: false,
   },
   "brief fix-review-lite": {
+    onHost: true,
     arguments:
-      "brief fix-review-lite [<plan-or-design-path|code-review-id>] [--skip --reason <reason>] --session <session> --host <platform>",
+      "brief fix-review-lite [<plan-or-design-path|code-review-id>] [--skip --reason <reason>] --session <session>",
     handler: renderLiteReview,
     positionals: {
       min: 0,
@@ -209,8 +214,9 @@ export const ACTION_CONTRACTS = {
     step: "fix-review-lite",
   },
   "brief orchestrator": {
+    onHost: true,
     arguments:
-      "brief orchestrator --increment <id> [--parent-model-effort <text>] --session <session> --host <platform>",
+      "brief orchestrator --increment <id> [--parent-model-effort <text>] --session <session>",
     handler: renderOrchestratorBrief,
   },
   "worktree continue": {
@@ -266,11 +272,11 @@ export const ACTION_CONTRACTS = {
   },
   "worktree create": {
     arguments:
-      "worktree create <task> --session <session> [--relaunch] [--tier coding] [--brief --host <platform>]",
+      "worktree create <task> --session <session> [--relaunch] [--tier coding] [--brief]",
     handler: createWorktree,
     positionals: ONE_TASK,
     hint: worktreeCreateHint,
-    hostWith: "brief",
+    onHost: "brief",
   },
   "worktree land": {
     arguments:
@@ -292,8 +298,9 @@ export const ACTION_CONTRACTS = {
     step: "check",
   },
   "brief verifier": {
+    onHost: true,
     arguments:
-      "brief verifier [<values.json|->] [--json <json|->] [--constraints <text>] [--cycle <n>] [--checkout-path <path>] [--base <ref>] [--spec-path <path>] --session <session> --host <platform>",
+      "brief verifier [<values.json|->] [--json <json|->] [--constraints <text>] [--cycle <n>] [--checkout-path <path>] [--base <ref>] [--spec-path <path>] --session <session>",
     handler: renderVerifierBrief,
   },
   "ledger append": {
@@ -310,8 +317,8 @@ export const ACTION_CONTRACTS = {
     hint: false,
   },
   "doctor run": {
-    arguments:
-      "doctor run --session <session> --host <platform> [--level <level>] [--probe]",
+    onHost: true,
+    arguments: "doctor run --session <session> [--level <level>] [--probe]",
     handler: doctorRun,
     hint: false,
     config: false,
@@ -324,6 +331,7 @@ export const ACTION_CONTRACTS = {
     structured: "resume",
   },
   "lint run": {
+    onHost: "fix-review-lite",
     arguments: LINT_RUN_ARGUMENTS,
     handler: lintRun,
     positionals: {
@@ -402,9 +410,6 @@ const flagGrammar = (
 
 export const FLAG_GRAMMAR = flagGrammar(ACTION_CONTRACTS);
 
-// `--session` names every action and `--host` has its own rule, so scope checks skip both.
-const UNSCOPED_FLAGS = new Set(["session", "host"]);
-
 export const checkFlagScope = (
   values: HandlerContext["values"],
   action: string
@@ -412,7 +417,7 @@ export const checkFlagScope = (
   for (const [flag, { actions }] of FLAG_GRAMMAR) {
     if (
       values[flag] !== undefined &&
-      !UNSCOPED_FLAGS.has(flag) &&
+      flag !== "session" &&
       !actions.includes(action)
     ) {
       throw new ToolError(
@@ -440,28 +445,14 @@ export const checkPositionals = (
   }
 };
 
-const HOST_ACTIONS: readonly string[] = FLAG_GRAMMAR.get("host")?.actions ?? [];
-
-export const hostRequired = (
+export const runsOnHost = (
   action: string,
   values: HandlerContext["values"]
 ) => {
-  const hostWith = actionContract(action)?.hostWith;
+  const onHost = actionContract(action)?.onHost;
 
-  return (
-    HOST_ACTIONS.includes(action) &&
-    (hostWith === undefined || values[hostWith] === true)
-  );
+  return onHost === true || (onHost !== undefined && values[onHost] === true);
 };
-
-export const HOST_SCOPE = `--host is only for ${alternatives(
-  HOST_ACTIONS.map((action) => {
-    const hostWith = actionContract(action)?.hostWith;
-
-    return hostWith === undefined ? action : `${action} --${hostWith}`;
-  }),
-  "and"
-)}`;
 
 export const parseHost = (raw: string) => {
   const host = normalizePlatform(raw);

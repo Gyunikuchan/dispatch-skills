@@ -27,13 +27,13 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { cleanPlan, cleanSpec } from "../../helpers/artifacts.ts";
+import { expectEntry } from "../../helpers/entry-call.ts";
 import {
   defined,
   flag,
   jsonObject,
   listOf,
   narrow,
-  optional,
   parseJson,
   readJson,
   text,
@@ -54,7 +54,7 @@ import { saveRound } from "../../helpers/review-round.ts";
 import { callBare, callTool, expectCall } from "../../helpers/session-call.ts";
 import type { CallPorts, CallScope } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
-import { minimalConfig } from "../../helpers/skill-copy.ts";
+import { copySkill, minimalConfig } from "../../helpers/skill-copy.ts";
 import { listCaptures, patchManifest } from "./helpers/session.ts";
 
 const inlineNote = (key: string) => ({
@@ -633,123 +633,222 @@ test("a malformed or invalid config refuses config-invalid on every action but d
   }
 });
 
-test("host-sensitive actions refuse missing or unknown host without manifest change", async () => {
-  const f = sessionFixture({ memory: true });
+const HOST_VARIABLES = {
+  claude: "CLAUDE_CODE_SESSION_ID",
+  codex: "CODEX_THREAD_ID",
+  agy: "ANTIGRAVITY_CONVERSATION_ID",
+  copilot: "COPILOT_CLI_SESSION_ID",
+};
 
-  const q = f.artifact("q.md", "why");
+const hostEnv = (...platforms: (keyof typeof HOST_VARIABLES)[]) =>
+  Object.fromEntries(platforms.map((id) => [HOST_VARIABLES[id], "s1"]));
 
-  const values = f.artifact(
-    "explorer.json",
-    JSON.stringify({
-      objective: "Map.",
-      questions: "- Q?",
-      outputPath: "out.md",
-    })
-  );
+const DEPENDENT = [
+  ["delegate", "run", "--text", "why"],
+  ["review", "run", "integration"],
+  ["brief", "render", "T1"],
+  ["brief", "explorer"],
+  ["brief", "fix-review-lite"],
+  ["brief", "orchestrator", "--increment", "I1"],
+  ["brief", "verifier"],
+  ["doctor", "run"],
+  ["worktree", "create", "T1", "--brief"],
+  ["lint", "run", "work.plan.md", "--fix-review-lite"],
+];
 
-  const orchestratorValues = f.artifact(
-    "orchestrator.json",
-    JSON.stringify({
-      controllerPaths: "`skills/dispatch`",
-      designSession: "`docs/design-session`",
-      specPath: "`docs/design-session/spec.md`",
-      incrementSession: "`docs/increment-session`",
-      level: "medium",
-      parentModelEffort: "claude-sonnet, high",
-      priorIncrements: "none",
-      launchAuthority: "native subagents, inherited from the parent",
-    })
-  );
+const INDEPENDENT = [
+  ["status", "show"],
+  ["worktree", "create", "T1"],
+  ["lint", "run", "work.plan.md"],
+];
 
-  const cases: string[][] = [
-    ["doctor", "run"],
-    ["review", "run", q, "--kind", "plan"],
-    ["delegate", "run", q],
-    ["brief", "render", "T1"],
-    ["brief", "explorer", values],
-    ["brief", "verifier", values],
-    ["brief", "orchestrator", orchestratorValues],
+test("tool actions run on the recorded host and refuse another platform without any write", async () => {
+  const rows: {
+    recorded?: string;
+    given?: string;
+    env: ReturnType<typeof hostEnv>;
+    dependent: boolean;
+    independent: boolean;
+    names?: string[];
+  }[] = [
+    { recorded: "copilot", env: {}, dependent: true, independent: true },
+    {
+      recorded: "copilot",
+      env: hostEnv("claude", "copilot"),
+      dependent: true,
+      independent: true,
+    },
+    {
+      recorded: "codex",
+      env: hostEnv("claude"),
+      dependent: false,
+      independent: true,
+      names: [
+        "is codex, not claude;",
+        "--host claude, or pass --host codex if",
+      ],
+    },
+    {
+      recorded: "codex",
+      env: hostEnv("claude", "agy"),
+      dependent: false,
+      independent: true,
+      names: ["not claude or agy;", "--host claude or --host agy,"],
+    },
+    {
+      recorded: "copilot",
+      given: "github-copilot",
+      env: hostEnv("claude"),
+      dependent: true,
+      independent: true,
+    },
+    {
+      recorded: "codex",
+      given: "claude",
+      env: hostEnv("codex"),
+      dependent: false,
+      independent: false,
+      names: ["is codex, not claude;", "--host claude"],
+    },
+    {
+      env: {},
+      dependent: false,
+      independent: true,
+      names: ["is not recorded;", "--host <platform>"],
+    },
+    {
+      env: hostEnv("claude"),
+      dependent: false,
+      independent: true,
+      names: ["is not recorded, not claude;", "--host claude"],
+    },
+    {
+      given: "claude",
+      env: hostEnv("claude"),
+      dependent: false,
+      independent: false,
+      names: ["is not recorded, not claude;", "--host claude"],
+    },
   ];
 
-  for (const args of cases) {
-    const before = readManifest(f.session);
+  for (const { recorded, given, env, names = [], ...runs } of rows) {
+    const f = sessionFixture({ memory: true });
 
-    const { output } = await expectCall(f, 1, args);
-    assert.equal(output.reason, "usage", args.join(" "));
-    assert.deepEqual(readManifest(f.session), before, args.join(" "));
+    if (recorded !== undefined) {
+      patchManifest(f.session, { host: recorded });
+    }
 
-    const { output: unknownHost } = await expectCall(f, 1, [
-      ...args,
-      "--host",
-      "unknown-x",
-    ]);
+    for (const [actions, allowed] of [
+      [DEPENDENT, runs.dependent],
+      [INDEPENDENT, runs.independent],
+    ] as const) {
+      for (const action of actions) {
+        const args = [
+          ...action,
+          "--session",
+          f.session,
+          ...(given === undefined ? [] : ["--host", given]),
+        ];
 
-    assert.equal(unknownHost.reason, "usage", args.join(" "));
-    assert.deepEqual(readManifest(f.session), before, args.join(" "));
+        const label = `${recorded ?? "none"} ${JSON.stringify(env)} ${args.join(" ")}`;
+        const manifest = readManifest(f.session);
+        const seq = foldLedger(f.session).lastSeq;
+        let ranOn: string | null | undefined;
+
+        const { exit, output } = await callBare(
+          {
+            ...f.deps,
+            env,
+            handler: async (context: HandlerContext) => {
+              ranOn = context.host;
+
+              return { ok: true, summary: "done", value: {}, exit: 0 };
+            },
+          },
+          args
+        );
+
+        assert.deepEqual(readManifest(f.session), manifest, label);
+        assert.equal(foldLedger(f.session).lastSeq, seq, label);
+
+        if (allowed) {
+          assert.equal(exit, 0, `${label}: ${output.summary}`);
+          assert.equal(ranOn, recorded ?? null, label);
+          continue;
+        }
+
+        assert.equal(exit, 1, label);
+        assert.equal(ranOn, undefined, label);
+        assert.equal(output.reason, "invalid-input", label);
+        assert.equal(output.help, "session reactivate", label);
+
+        for (const part of [
+          ...names,
+          `session reactivate --session-dir "${f.session}"`,
+        ]) {
+          assert.ok(
+            output.summary.includes(part),
+            `${label}: ${output.summary}`
+          );
+        }
+      }
+    }
   }
 });
 
-test("host flag refused on other actions", async () => {
+test("an unknown platform in --host refuses as usage without a manifest change", async () => {
   const f = sessionFixture({ memory: true });
 
   const before = readManifest(f.session);
 
-  for (const args of [
-    ["status", "show"],
-    ["ledger", "query"],
-    ["check", "run"],
-    ["report", "render"],
-    ["diagnostics", "render"],
-    ["worktree", "create", "T1"],
-  ]) {
-    const { output } = await expectCall(f, 1, [...args, "--host", "claude"]);
-    assert.equal(output.reason, "usage", args.join(" "));
-    assert.match(
-      output.summary,
-      /--host is only for .*brief orchestrator/u,
-      args.join(" ")
-    );
-    assert.deepEqual(readManifest(f.session), before, args.join(" "));
-  }
+  const { output } = await expectCall(f, 1, [
+    "doctor",
+    "run",
+    "--host",
+    "unknown-x",
+  ]);
+
+  assert.equal(output.reason, "usage");
+  assert.deepEqual(readManifest(f.session), before);
 });
 
-test("host flag replaces recorded host and reroutes voices", async () => {
+test("after session reactivate on another platform the session keeps its ledger and runs without --host", async () => {
   const f = sessionFixture({ memory: true });
-
-  patchManifest(f.session, { host: "claude" });
-
-  let seen: {
-    manifestHost: string | undefined;
-    host: string | null;
-  } | null = null;
+  fs.mkdirSync(path.join(f.root, ".git"));
+  patchManifest(f.session, { host: "codex" });
+  await recordOpened(f, "b".repeat(40));
+  const { records } = foldLedger(f.session);
+  const env = hostEnv("claude");
+  let ranOn: string | null | undefined;
 
   const deps = {
     ...f.deps,
+    env,
     handler: async (context: HandlerContext) => {
-      seen = {
-        manifestHost: context.manifest.host,
-        host: context.host,
-      };
+      ranOn = context.host;
 
       return { ok: true, summary: "done", value: {}, exit: 0 };
     },
   };
 
-  await expectCall(f, 0, ["doctor", "run", "--host", "opencode"], deps);
-  assert.equal(readManifest(f.session).host, "opencode");
+  const doctor = ["doctor", "run", "--session", f.session];
+  const stale = await callBare(deps, doctor);
+  assert.equal(stale.exit, 1);
 
-  const captured = narrow(
-    seen,
-    withFields({
-      manifestHost: optional(text),
-      host: text,
-    })
+  await expectEntry(
+    {
+      ...f.deps,
+      cwd: () => f.root,
+      skillRoot: copySkill(path.join(f.root, "skill")),
+    },
+    0,
+    ["session", "reactivate", "--session-dir", f.session, "--host", "claude"]
   );
 
-  assert.deepEqual(captured.manifestHost, "opencode");
-  assert.equal(captured.host, "opencode");
-  await expectCall(f, 0, ["doctor", "run", "--host", "github-copilot"], deps);
-  assert.equal(readManifest(f.session).host, "copilot");
+  const moved = await callBare(deps, doctor);
+  assert.equal(moved.exit, 0);
+  assert.equal(ranOn, "claude");
+  assert.deepEqual(foldLedger(f.session).records, records);
 });
 
 test("cli ledger append names the derived outcome of a verification record that omits it", async () => {
@@ -1555,6 +1654,7 @@ describe("bookkeeping flags", () => {
 
   test("lint run refuses --fix-review-lite without an edit payload", async () => {
     const f = sessionFixture({ memory: true });
+    patchManifest(f.session, { host: "codex" });
 
     const before = foldLedger(f.session).lastSeq;
 
@@ -1625,35 +1725,6 @@ describe("bookkeeping flags", () => {
       assert.ok(out.summary.startsWith("note: "), label);
       assert.equal(foldLedger(f.session).lastSeq, before, label);
     }
-  });
-});
-
-const kinds = (f: ReturnType<typeof sessionFixture>) =>
-  foldLedger(f.session).records.map((row) => row.kind);
-
-describe("refusals before any Git write", () => {
-  test("worktree create needs --host with --brief and refuses it without", async () => {
-    const f = sessionFixture({ memory: true });
-
-    const noHost = await callTool(f, ["worktree", "create", "T1", "--brief"]);
-
-    assert.equal(noHost.exit, 1);
-    assert.equal(noHost.output.reason, "invalid-input");
-    assert.equal(noHost.output.summary, "--brief needs --host <platform>");
-
-    const hostOnly = await callTool(f, [
-      "worktree",
-      "create",
-      "T1",
-      "--host",
-      "codex",
-    ]);
-
-    assert.equal(hostOnly.exit, 1);
-    assert.equal(hostOnly.output.reason, "usage");
-    assert.match(hostOnly.output.summary, /worktree create --brief/u);
-
-    assert.deepEqual(kinds(f), []);
   });
 });
 

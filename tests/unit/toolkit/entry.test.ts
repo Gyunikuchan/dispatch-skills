@@ -1246,11 +1246,10 @@ test("help resolves headings regardless of letter case and trailing flags", asyn
   }
 });
 
-test("help refuses an unknown or empty heading with the valid headings inside the summary cap", async () => {
+test("help refuses an unknown heading with the valid headings inside the summary cap", async () => {
   const f = sessionFixture({ memory: true });
 
   for (const args of [
-    ["help"],
     ["help", "no", "such", "heading"],
     ["help", "Toolkit", "CLI", "contract"],
   ]) {
@@ -1264,6 +1263,70 @@ test("help refuses an unknown or empty heading with the valid headings inside th
       /Index, call table, Tool actions.*Native-slot replies, Session commands.*session quota-reprobe/u
     );
   }
+});
+
+test("every help form prints its section without writing to the session it names", async () => {
+  const f = sessionFixture({ memory: true });
+  fs.mkdirSync(path.join(f.root, ".git"));
+  const deps = { ...f.deps, cwd: () => f.root };
+
+  const state = () => ({
+    manifest: readManifest(f.session),
+    ledger: foldLedger(f.session).records,
+    files: fs.readdirSync(f.session, { recursive: true }),
+  });
+
+  const before = state();
+
+  const table = renderCallTable();
+
+  const cases: [string[], string][] = [
+    [["help"], table],
+    [["--help"], table],
+    [["help", "--help"], table],
+    [["nope", "--help"], table],
+    [["doctor", "nope", "--help"], table],
+    [["session", "nope", "--help"], table],
+    [["doctor", "run", "--help"], sectionOf("doctor run")],
+    [
+      ["doctor", "run", "--session", f.session, "--host", "codex", "--help"],
+      sectionOf("doctor run"),
+    ],
+    [
+      [
+        "session",
+        "reactivate",
+        "--session-dir",
+        f.session,
+        "--host",
+        "codex",
+        "--help",
+      ],
+      sectionOf("session reactivate"),
+    ],
+    [["help", "--help", "ledger", "append"], sectionOf("ledger append")],
+  ];
+
+  for (const [args, expected] of cases) {
+    assert.equal(await entryLine(deps, 0, args), expected, args.join(" "));
+  }
+
+  assert.deepEqual(state(), before);
+});
+
+test("a --help after a bare -- is data, not a help request", async () => {
+  const f = sessionFixture({ memory: true });
+
+  const out = await expectEntry(f.deps, 1, [
+    "status",
+    "show",
+    "--session",
+    f.session,
+    "--",
+    "--help",
+  ]);
+
+  assert.equal(out.reason, "invalid-input");
 });
 
 test("help refuses an unreadable toolkit contract as a fault", async () => {
@@ -1582,7 +1645,7 @@ test("session init hints at grounding for a new session; init of a reused sessio
 
   assert.equal(
     created.hint,
-    'Ground — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session> --host <platform>'
+    'Ground — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session>'
   );
 
   const reused = await init();

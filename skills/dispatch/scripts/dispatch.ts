@@ -4,6 +4,7 @@ import path from "node:path";
 import { isEntry } from "./lib/node-fs-ext.ts";
 import { AmbiguousSessionIdentityError, findRepoRoot } from "./lib/session.ts";
 import { ToolError } from "./lib/tool-error.ts";
+import { isToolAction } from "./toolkit/capture-store.ts";
 import { main as toolkitMain } from "./toolkit/cli.ts";
 import {
   isSessionAction,
@@ -35,7 +36,7 @@ const printHelp = (heading: string, deps: CliDeps) => {
 
   const key = heading.toLowerCase();
 
-  if (key === "call table") {
+  if (key === "" || key === "call table") {
     deps.stdout(renderCallTable());
 
     return 0;
@@ -60,7 +61,7 @@ const printHelp = (heading: string, deps: CliDeps) => {
     return fail(
       new ToolError(
         "usage",
-        `Unknown or empty heading; valid headings: ${helpHeadings(text).join(", ")}`
+        `Unknown heading; valid headings: ${helpHeadings(text).join(", ")}`
       )
     );
   }
@@ -69,6 +70,34 @@ const printHelp = (heading: string, deps: CliDeps) => {
 `);
 
   return 0;
+};
+
+/** The heading that `argv` asks help for, "" for the call table; undefined when it asks for none. */
+const helpTopic = (argv: readonly string[]) => {
+  if (argv[0] === "help") {
+    // NOTE: a `--flag` token and the token after it are options, not heading text; `--help` takes no value.
+    return argv
+      .slice(1)
+      .filter((arg) => arg !== "--help")
+      .filter(
+        (arg, index, rest) =>
+          !arg.startsWith("--") && rest[index - 1]?.startsWith("--") !== true
+      )
+      .join(" ")
+      .trim();
+  }
+
+  const end = argv.indexOf("--");
+  const options = argv.slice(0, end === -1 ? undefined : end);
+  const [tool = "", action = ""] = argv;
+  const name = `${tool} ${action}`;
+
+  const topic =
+    isToolAction(name) || (tool === "session" && isSessionAction(action))
+      ? name
+      : "";
+
+  return options.includes("--help") ? topic : undefined;
 };
 
 const CANDIDATE_LIMIT = 5;
@@ -121,16 +150,10 @@ export const main = async (
   argv: readonly string[] = process.argv.slice(2),
   deps: CliDeps = nodeDeps()
 ) => {
-  if (argv[0] === "help") {
-    // NOTE: a `--flag` token and the token after it are options, not heading text.
-    const words = argv
-      .slice(1)
-      .filter(
-        (arg, index, rest) =>
-          !arg.startsWith("--") && rest[index - 1]?.startsWith("--") !== true
-      );
+  const topic = helpTopic(argv);
 
-    return printHelp(words.join(" ").trim(), deps);
+  if (topic !== undefined) {
+    return printHelp(topic, deps);
   }
 
   if (argv[0] !== "session") {

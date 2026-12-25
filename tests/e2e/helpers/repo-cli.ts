@@ -12,12 +12,6 @@ const HIDDEN_CONFIG = pathToFileURL(
   path.resolve("tests/helpers/hidden-config.ts")
 ).href;
 
-/** The environment of a `REPO_CLI` process: it reads the skill as a fresh clone does, like the test worker that starts it. */
-export const REPO_CLI_ENV: NodeJS.ProcessEnv = {
-  ...process.env,
-  NODE_OPTIONS: `--import=${HIDDEN_CONFIG}`,
-};
-
 const HOST_KEY =
   /^(?:NODE_OPTIONS|NODE_TEST_CONTEXT)$|^DISPATCH_|^CLAUDE|^CODEX_THREAD|^ANTIGRAVITY|^COPILOT|^OPENCODE/u;
 
@@ -26,6 +20,12 @@ export const skillCopyEnv = (): NodeJS.ProcessEnv =>
   Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !HOST_KEY.test(key))
   );
+
+/** The environment of a `REPO_CLI` process: it reads the skill as a fresh clone does, like the test worker that starts it. */
+export const REPO_CLI_ENV: NodeJS.ProcessEnv = {
+  ...skillCopyEnv(),
+  NODE_OPTIONS: `--import=${HIDDEN_CONFIG}`,
+};
 
 /** The one reply that a toolkit process printed for `args`. */
 export const processReply = (

@@ -275,7 +275,7 @@ describe("stepHint review run rows", () => {
     const owedLite = { review: "plan-work.plan", round: 1 };
 
     const skipped =
-      'Fix-review-lite owed — help brief fix-review-lite — skip a text-only round: brief fix-review-lite --skip --reason "<reason>" --session <session> --host <platform>; owed plan-work.plan round 1';
+      'Fix-review-lite owed — help brief fix-review-lite — skip a text-only round: brief fix-review-lite --skip --reason "<reason>" --session <session>; owed plan-work.plan round 1';
 
     for (const bind of [planBind, designBind]) {
       assert.equal(reviewHint(bind, { owedLite }), skipped);
@@ -722,7 +722,7 @@ describe("stepHint state machine and router hint envelope", () => {
         action: "ledger append",
         result: okResult({ seq: 2, deduped: false }),
       }),
-      "Run review — help review run — review run d.design.md --session <session> --host <platform> [--pins <pins>]"
+      "Run review — help review run — review run d.design.md --session <session> [--pins <pins>]"
     );
 
     // An unconfirmed spec, or one that changed after its confirmation, asks for no review.
@@ -772,7 +772,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
       assert.equal(
         hint,
-        "Run review — help review run — review run <artifact> --session <session> --host <platform> [--pins <pins>]"
+        "Run review — help review run — review run <artifact> --session <session> [--pins <pins>]"
       );
     }
 
@@ -832,7 +832,7 @@ describe("stepHint state machine and router hint envelope", () => {
         action: "ledger append",
         result: okResult({ seq: 4, deduped: false }),
       }),
-      "Run review — help review run — review run p.plan.md --session <session> --host <platform> [--pins <pins>]"
+      "Run review — help review run — review run p.plan.md --session <session> [--pins <pins>]"
     );
 
     const ruling = rec(3, "ruling", {
@@ -850,7 +850,7 @@ describe("stepHint state machine and router hint envelope", () => {
         action: "ledger append",
         result: okResult({ seq: 4, deduped: false }),
       }),
-      "Run review — help review run — review run p.plan.md --session <session> --host <platform> [--pins <pins>]"
+      "Run review — help review run — review run p.plan.md --session <session> [--pins <pins>]"
     );
 
     const laterRuling = rec(5, "ruling", {
@@ -1163,7 +1163,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
     assert.equal(
       bound.hint,
-      "Run review — help review run — review run p.plan.md --session <session> --host <platform> [--pins <pins>]"
+      "Run review — help review run — review run p.plan.md --session <session> [--pins <pins>]"
     );
 
     const review = async () => {
@@ -1204,7 +1204,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
 describe("stepHint intake, approval, worktree and delivery rows", () => {
   const SCOPE_ROUND =
-    'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session> --host <platform>';
+    'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session>';
 
   const confirm = rec(
     1,
@@ -1321,7 +1321,7 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
   test("an approval of a bound plan points to the writer worktree with a brief", () => {
     assert.equal(
       append(makeFold(confirm, planBind, planApproval)),
-      "Start writer — help worktree create — worktree create <task> --brief --host <platform> --session <session>"
+      "Start writer — help worktree create — worktree create <task> --brief --session <session>"
     );
   });
 
@@ -1380,7 +1380,7 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
   test("a worktree without a brief points to brief render for its task", () => {
     assert.equal(
       createHint({ task: "T1", launch: 1, path: ".state/worktrees/T1-1" }),
-      "Render brief — help brief render — brief render T1 --session <session> --host <platform>"
+      "Render brief — help brief render — brief render T1 --session <session>"
     );
   });
 
@@ -1404,7 +1404,7 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
   test("a task or brief path that is unsafe or outside the session renders its placeholder within the byte bound", () => {
     assert.equal(
       createHint({ task: "T 1; rm" }),
-      "Render brief — help brief render — brief render <task> --session <session> --host <platform>"
+      "Render brief — help brief render — brief render <task> --session <session>"
     );
     assert.equal(
       createHint({ task: "T1", briefPath: briefFile }),
@@ -1489,7 +1489,7 @@ describe("sessionInitHint", () => {
   test("a new session hints at grounding and a reused one at resume", () => {
     assert.equal(
       sessionInitHint(false),
-      'Ground — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session> --host <platform>'
+      'Ground — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session>'
     );
     assert.equal(
       sessionInitHint(true),

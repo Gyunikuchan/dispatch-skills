@@ -3,10 +3,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 
 import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
-import { readManifest } from "../../skills/dispatch/scripts/lib/session.ts";
+import {
+  readManifest,
+  recordHost,
+} from "../../skills/dispatch/scripts/lib/session.ts";
 import {
   actionContract,
-  hostRequired,
+  parseHost,
+  runsOnHost,
 } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
@@ -102,7 +106,7 @@ export const withHost = (
   { session, deps, caller }: CallScope,
   args: readonly string[]
 ) =>
-  args.includes("--host") || !hostRequired(`${args[0]} ${args[1]}`, {})
+  args.includes("--host") || !runsOnHost(`${args[0]} ${args[1]}`, {})
     ? [...args]
     : [
         ...args,
@@ -145,12 +149,29 @@ export const callBare = async (deps: StubDeps, args: readonly string[]) => {
   return { exit, ...boundedReply(args, lines) };
 };
 
+/** Records the host that `args` name, as `session reactivate` does before a run on that platform. */
+const declareHost = (f: CallScope, args: readonly string[]) => {
+  const raw = args[args.indexOf("--host") + 1];
+
+  if (!args.includes("--host") || raw === undefined) {
+    return;
+  }
+
+  try {
+    recordHost(f.session, parseHost(raw));
+  } catch {
+    // The call reports the fault itself.
+  }
+};
+
 /** Runs one toolkit action on the session of `f`; `ports` replace its dependencies for this call. A missing `--host` stays missing: see `withHost`. */
 export const callTool = async (
   f: CallScope,
   args: readonly string[],
   ports: CallPorts = {}
 ) => {
+  declareHost(f, args);
+
   const observer = f.caller?.observer;
 
   return await callBare(

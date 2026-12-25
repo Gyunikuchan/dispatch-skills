@@ -96,7 +96,7 @@ test("one caller commit through public entry preserves standalone review", async
     "--session-id",
     "toolkit-full-run",
     "--host",
-    "claude",
+    "codex",
   ]);
 
   const session = narrow(defined(sessionInit.path), text);
@@ -140,7 +140,7 @@ test("one caller commit through public entry preserves standalone review", async
   ]);
 
   const review = async (args: string[]) => {
-    const result = await tool(["review", "run", ...args, "--host", "codex"]);
+    const result = await tool(["review", "run", ...args]);
 
     assert.equal(result.skipped, undefined);
 
@@ -166,7 +166,7 @@ test("one caller commit through public entry preserves standalone review", async
   });
 
   const writer = await tool(["worktree", "create", "T1"]);
-  const brief = await tool(["brief", "render", "T1", "--host", "codex"]);
+  const brief = await tool(["brief", "render", "T1"]);
 
   assert.ok(
     fs

@@ -3285,6 +3285,7 @@ const liteFixture = async ({
   reviewed: accepted = true,
 } = {}) => {
   const f = await fixture();
+  patchManifest(f.session, { host: "opencode" });
   const config = path.join(f.deps.skillRoot, "config.jsonc");
 
   fs.writeFileSync(

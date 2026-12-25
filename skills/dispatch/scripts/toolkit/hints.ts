@@ -72,7 +72,7 @@ const verifiedLiveTree = (checks: readonly CheckRecord[] = []) => {
 };
 
 const renderReview = (targetArg: string) =>
-  `Run review — help review run — review run ${targetArg} --session <session> --host <platform> [--pins <pins>]`;
+  `Run review — help review run — review run ${targetArg} --session <session> [--pins <pins>]`;
 
 const boundedHint = (
   render: (target: string) => string,
@@ -91,7 +91,7 @@ const boundedHint = (
 };
 
 const EXPLORER_CALL =
-  'help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session> --host <platform>';
+  'help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session>';
 
 const SCOPE_ROUND = `Scope Round — ${EXPLORER_CALL}`;
 const GROUND = `Ground — ${EXPLORER_CALL}`;
@@ -167,7 +167,7 @@ const completedReviewHint = (
   // NOTE: the owed round is behind this one, so no lite brief can address it; a clean round has no findings hint to keep.
   if (owed !== undefined) {
     return formatHint(
-      `Fix-review-lite owed — help brief fix-review-lite — skip a text-only round: brief fix-review-lite --skip --reason "<reason>" --session <session> --host <platform>; owed ${owed.review} round ${owed.round}`
+      `Fix-review-lite owed — help brief fix-review-lite — skip a text-only round: brief fix-review-lite --skip --reason "<reason>" --session <session>; owed ${owed.review} round ${owed.round}`
     );
   }
 
@@ -347,7 +347,7 @@ const approvalHint = (view: HintView) => {
       : undefined;
 
   if (bound?.plan !== undefined) {
-    return "Start writer — help worktree create — worktree create <task> --brief --host <platform> --session <session>";
+    return "Start writer — help worktree create — worktree create <task> --brief --session <session>";
   }
 
   return bound?.design === undefined
@@ -376,7 +376,7 @@ export const worktreeCreateHint: HintRule<typeof createWorktree> = (view) => {
       )
     : boundedHint(
         (name) =>
-          `Render brief — help brief render — brief render ${name} --session <session> --host <platform>`,
+          `Render brief — help brief render — brief render ${name} --session <session>`,
         value.task,
         "<task>"
       );

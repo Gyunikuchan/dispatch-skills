@@ -33,6 +33,7 @@ import type { JsonObject } from "../../helpers/guards.ts";
 import { recordBound } from "../../helpers/ledger-setup.ts";
 import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { patchManifest } from "./helpers/session.ts";
 
 const scoped = sessionFixture({ memory: true });
 
@@ -824,6 +825,7 @@ describe("governing traceability", () => {
 
 const claimsFixture = () => {
   const f = sessionFixture({ memory: true });
+  patchManifest(f.session, { host: "codex" });
 
   const put = (relative: string, content: unknown) => {
     const file = path.join(f.session, relative);
@@ -1282,6 +1284,7 @@ const FIX_NAME = "fix.plan.md";
 
 const fixFixture = async () => {
   const f = sessionFixture({ memory: true });
+  patchManifest(f.session, { host: "codex" });
   const file = f.artifact(FIX_NAME, FIX_PLAN);
   f.artifact("s.spec.md", SPEC);
 

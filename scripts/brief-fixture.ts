@@ -251,6 +251,7 @@ const writeSession = (
       sessionTitle: "brief golden fixture",
       objective: "Brief golden fixture.",
       createdAt: FIXTURE.at,
+      host: FIXTURE.host,
     }),
     records: records.map((entry, index) => ({
       seq: index + 1,
@@ -394,10 +395,7 @@ const briefRunner = (
     const action = argv.slice(0, 2).join(" ");
     lines.length = 0;
 
-    const exit = await kit.cli.main(
-      [...argv, "--session", session, "--host", FIXTURE.host],
-      deps
-    );
+    const exit = await kit.cli.main([...argv, "--session", session], deps);
 
     const out: unknown = JSON.parse(lines.join("").trim());
 

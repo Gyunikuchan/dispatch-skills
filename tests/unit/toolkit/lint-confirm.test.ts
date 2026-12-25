@@ -26,6 +26,7 @@ import {
 import { recordBound } from "../../helpers/ledger-setup.ts";
 import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { patchManifest } from "./helpers/session.ts";
 
 const SPEC = minimalSpec();
 
@@ -35,6 +36,7 @@ const SPEC_HASH = artifactHash("spec", SPEC);
 
 const fixture = async (source = SPEC) => {
   const f = sessionFixture({ memory: true });
+  patchManifest(f.session, { host: "codex" });
   const file = f.artifact("s.spec.md", source);
   f.artifact("other.spec.md", source);
   f.artifact("p.plan.md", "# Plan\n");
