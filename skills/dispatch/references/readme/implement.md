@@ -13,8 +13,8 @@ Dispatch first grounds the objective, settles the spec, and you confirm its exac
 5. **Deliver & clean up worktrees:** Dispatch lands the verified result as **one local commit** on your current branch, then cleans up internal worktrees. Your plan approval is the instruction to commit, so Dispatch does not ask again. It never pushes or opens a PR. If your branch moved while Dispatch worked, it merges your commits into its integration worktree, re-runs checks and reviews any hand-resolved conflict before it lands; your checkout stays untouched until the commit.
    - Delivery requires Git 2.38 or later, an empty index and no overlapping edited, untracked, or ignored files (other changes stay; a refusal preserves your work). A conflict is resolved in the integration worktree, not in your checkout.
    - Before it writes your branch, delivery checks that proof is current. It refuses `review-confirmation-required` while a MUST rejection lacks its confirmation, `sync-review-required` or `fix-review-lite-required` while a sync repair or a fix after the last code review round lacks its lite review, `checks-required` while a plan command has neither a pass on the current tree nor a waiver, or a criterion lacks its ruling or decision, and `verification-required` while a targeted re-check is open or a late fix to a required path has neither a covering verification nor a recorded `unaffected` ruling. Your host agent's rulings on `inspect` criteria come after those (`inspection-pending`), then your decisions on `review` criteria (`manual-complete-pending`), after every step that can change the tree. Last, at every risk level, it refuses `story-required` while the [walkthrough page](#the-walkthrough-page) has no valid story. A refusal leaves your branch and checkout untouched. See [Troubleshooting](troubleshooting.md).
-   - To undo, run `git revert <commit>`, or `git reset --soft HEAD~1` when nothing was committed after it.
-   - The verified source remains at `refs/dispatch/<id>/delivered-source` (`git restore --source=refs/dispatch/<id>/delivered-source -- <path>`). An already-delivered run returns the recorded result; further changes need a new run. See [delivery](../toolkit.md#worktree-deliver) and [delivery recovery](../toolkit.md#worktree-deliver-recovery).
+   - To undo the delivery, run `git revert <commit>`, or `git reset --soft HEAD~1` when nothing was committed after it.
+   - The verified source remains at `refs/dispatch/<id>/delivered-source` (`git restore --source=refs/dispatch/<id>/delivered-source -- <path>`). A rerun of a delivered session returns the recorded result; to change the work, see [Change something after delivery](#change-something-after-delivery). For Git details, see [delivery](../toolkit.md#worktree-deliver) and [delivery recovery](../toolkit.md#worktree-deliver-recovery).
 
 See the [flow diagram](../../README.md#what-happens-in-a-run) for the whole sequence.
 
@@ -56,6 +56,27 @@ Session ids: `session init` prints `sessionIdSource`. `env` means your host or `
 Ask your host agent to revise the spec when intent changes, then update its design or plan through the appropriate recovery path. The host checks the new contents and obtains new approval where required. Completed work and review history are preserved, and the host decides which checks to repeat. Design-owned work first revises and approves the design. Standalone implementation can return to its own plan authoring before tasks start; after tasks start it preserves work and stops for re-planning. A new prerequisite can require another check after that prerequisite finishes.
 
 Removing a task from the plan does not remove its code. For example, dropping a completed reporting task keeps the report code until you approve its removal. See [Troubleshooting](troubleshooting.md) if work cannot continue.
+
+## Change something after delivery
+
+Ask your host agent in the same chat, or name the session from another one. It reopens the session, makes the change in its own worktree and lands it as a second local commit. The first commit stays as it is.
+
+```text
+Make the export button say "Download CSV" instead.
+Commit 4f2a91c is part of this work too: include it and update the walkthrough.
+Drop the change you are working on; I no longer want it.
+Take back the last change that you delivered.
+Squash the commits of this work into one.
+```
+
+- **Approval:** your request is the approval, for the commit too, while it stays within the approved scope. A request that changes a requirement or decision first updates the spec with your words. Work that needs its own design or several tasks is proposed as a new plan. Requests that you make before the change lands join it.
+- **Cost:** one full run of the plan's checks and one light review of the change, also for one line. A change to proved behaviour is proved again. A level that staffs no code review has no light review either.
+- **The page:** the same file is rewritten for the work as it now stands. A list, "Updated since the first version", says what each update changed and why, with its commit.
+- **Your own commits:** Dispatch includes a commit made outside it only when you name it, and reports the others that landed since. The commit must be on the delivery branch, newer than the first delivery, and no merge commit. Commit your uncommitted edits first. When you name commits and ask for nothing else, Dispatch checks and reviews them and updates the page, without a new commit.
+- **Drop:** until the change lands, you can drop it. The delivered work and its page are then as before, and a Git ref keeps the dropped commits. Once it landed, ask your host agent to take it back: that is a new change, with its own checks, commit and line on the page.
+- **Squash:** the final report offers it when it is safe: no remote branch that your local Git knows holds the commits, and they are the newest on your branch with no other commit between them. You get one commit with the same content, the page names it, and a Git ref keeps the old ones. Dispatch squashes only when you say so. A squash that you make yourself leaves the session unable to reopen.
+- **Without the session:** say that you want a direct edit. It is faster, but the page does not show it.
+- **Limits:** this works for a standalone plan, not for a design or its increments, and only for sessions of this Dispatch version. A session that you closed cannot reopen, and your checkout must be on the branch that got the delivery.
 
 ## Design delivery
 

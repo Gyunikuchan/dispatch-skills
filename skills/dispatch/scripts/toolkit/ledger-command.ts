@@ -92,18 +92,11 @@ export const ledgerAppend = async ({
   };
 
   const { results, refreshed, stored, postFold, ...appended } =
-    await withPostFold(session, deps, async ({ fold, appendBatch }) => {
-      const batch = await appendBatch(items, admit);
-
-      const records = batch.results.map(({ seq }) =>
-        present(
-          fold.records.find((row) => row.seq === seq),
-          "an appended record"
-        )
-      );
+    await withPostFold(session, deps, async ({ appendBatch }) => {
+      const { rows, ...batch } = await appendBatch(items, admit);
 
       const reviews = new Set(
-        records.flatMap((record) =>
+        rows.flatMap((record) =>
           refreshedReviews(session, manifest.repositoryRoot, record)
         )
       );
@@ -114,7 +107,7 @@ export const ledgerAppend = async ({
         refreshed: [...reviews]
           .map((review) => refreshFindingsSection(session, manifest, review))
           .at(-1),
-        stored: present(records.at(-1), "an appended record"),
+        stored: present(rows.at(-1), "an appended record"),
       };
     });
 

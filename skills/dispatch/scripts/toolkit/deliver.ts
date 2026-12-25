@@ -34,7 +34,11 @@ import {
   unlandedWrite,
 } from "./integration-state.ts";
 import type { IntegrateRow } from "./integration-state.ts";
-import { refuseIntegrationPending } from "./integration.ts";
+import {
+  refuseIntegrationPending,
+  refuseLanded,
+  refuseMovePending,
+} from "./integration.ts";
 import { withPostFold } from "./ledger-append.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
 import { withLockFile } from "./lock.ts";
@@ -43,6 +47,19 @@ import { deliveredSourceRef } from "./refs.ts";
 import { requireClean, uncommittedMessage } from "./session-checkout.ts";
 
 const DELIVER_LOCK_WAIT_MS = 10_000;
+
+/** Holds the one lock of every Dispatch session that delivers into the repository at `root`. */
+export const withDeliveryLock = async <T>(
+  deps: CliDeps,
+  root: string,
+  fn: () => Promise<T>
+) =>
+  await withLockFile(
+    path.join(await gitCommonDir(deps, root), "dispatch-deliver.lock"),
+    deps,
+    DELIVER_LOCK_WAIT_MS,
+    fn
+  );
 
 type Dest = IntegrateRow<"opened">["data"]["dest"];
 
@@ -67,7 +84,7 @@ const blockedRecovery = (message: string): never =>
     "recovery-blocked",
     `${
       message
-    }; preserve session refs and worktrees, inspect recovery evidence or start a new run`
+    }; preserve session refs and worktrees and inspect the recovery evidence`
   );
 
 const landedResult = async (
@@ -151,7 +168,7 @@ interface StaleWrite {
   entries: TreeEntry[];
 }
 
-const staleWrite = async (
+export const staleWrite = async (
   { caller: { deps, root }, from }: Delivery,
   { data }: IntegrateRow<"deliver-started" | "delivered">
 ): Promise<StaleWrite> => {
@@ -171,7 +188,7 @@ const staleWrite = async (
 };
 
 /** With `resumed`, an earlier attempt may have written some delivered paths, so a path that still holds a tree of this delivery or of `stale` is ours. */
-const requireCallerFree = async (
+export const requireCallerFree = async (
   { caller, entries, paths, from, source, ref }: Delivery,
   resumed: boolean,
   stale?: StaleWrite
@@ -235,7 +252,7 @@ const pathsOffSource = async ({ caller, source, paths }: Delivery) => {
 
 // SECTION: caller writes
 
-const withdraw = async (
+export const withdraw = async (
   tx: LedgerTransaction,
   { caller, dest, from }: Delivery,
   stale: StaleWrite
@@ -412,8 +429,8 @@ const commitSource = async (delivery: Delivery, message: string) => {
 
 // SECTION: delivery
 
-/** The commit that the delivered-source ref keeps, all zeros for none; the ref follows the source to a descendant only, because any other move would drop the preserved copy. */
-const retainedSource = async (
+/** The commit that `ref` keeps, all zeros for none; the ref follows `source` to a descendant only, because any other move would drop the preserved copy. */
+export const retainedAt = async (
   deps: CliDeps,
   cwd: string,
   ref: string,
@@ -427,7 +444,7 @@ const retainedSource = async (
 
   if (retained !== source && !(await isAncestor(deps, cwd, retained, source))) {
     blockedRecovery(
-      "Delivered-source ref points to a commit that the integration source does not descend from"
+      `${ref} keeps ${retained}, which the integration commit ${source} does not descend from`
     );
   }
 
@@ -444,7 +461,7 @@ const land = async (
 ) => {
   const { caller, cwd, dest, from, source, ref, entries, paths } = delivery;
   const { deps } = caller;
-  const retained = await retainedSource(deps, cwd, ref, source);
+  const retained = await retainedAt(deps, cwd, ref, source);
 
   const stale =
     write && !resuming ? await staleWrite(delivery, write) : undefined;
@@ -528,6 +545,7 @@ const deliverOnce = async (
 ) => {
   const { deps } = ctx;
 
+  refuseMovePending(tx.fold);
   refuseIntegrationPending(tx.fold);
 
   const opened = integrationRecord(tx.fold) ?? refuse("no-integration");
@@ -541,7 +559,7 @@ const deliverOnce = async (
 
   if (landed) {
     if (source !== undefined && landed.record.data.source !== source) {
-      blockedRecovery("Integration source changed after completed delivery");
+      refuseLanded(tx.fold);
     }
 
     return await landedResult(deps, landed, dest, ref);
@@ -581,42 +599,31 @@ const deliverOnce = async (
     refuse(block.reason, block.message);
   }
 
-  // The one lock of every Dispatch session that delivers into this repository.
-  const lock = path.join(
-    await gitCommonDir(deps, dest.path),
-    "dispatch-deliver.lock"
-  );
+  const outcome = await withDeliveryLock(deps, dest.path, async () => {
+    // Another session can move the caller while this call waits for the lock.
+    const moved = await commitToSync(deps, tx, dest);
 
-  const outcome = await withLockFile(
-    lock,
-    deps,
-    DELIVER_LOCK_WAIT_MS,
-    async () => {
-      // Another session can move the caller while this call waits for the lock.
-      const moved = await commitToSync(deps, tx, dest);
-
-      if (moved !== undefined) {
-        return { moved };
-      }
-
-      const entries = await entriesBetween(deps, cwd, from, source);
-
-      const delivery: Delivery = {
-        caller: { deps, session: ctx.session, root: dest.path },
-        cwd,
-        dest,
-        from,
-        source,
-        ref,
-        entries,
-        paths: entries.map((e) => e.path),
-      };
-
-      return {
-        landing: await land(tx, delivery, write, resuming, message),
-      };
+    if (moved !== undefined) {
+      return { moved };
     }
-  );
+
+    const entries = await entriesBetween(deps, cwd, from, source);
+
+    const delivery: Delivery = {
+      caller: { deps, session: ctx.session, root: dest.path },
+      cwd,
+      dest,
+      from,
+      source,
+      ref,
+      entries,
+      paths: entries.map((e) => e.path),
+    };
+
+    return {
+      landing: await land(tx, delivery, write, resuming, message),
+    };
+  });
 
   return outcome.moved === undefined
     ? outcome.landing

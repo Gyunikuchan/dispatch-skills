@@ -7,8 +7,8 @@ import {
 } from "./domain/ids.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import { textValue } from "./narrow.ts";
-import { isPhase, rowsOf } from "./records.ts";
-import type { Fold, LedgerRecord, PhaseOf } from "./records.ts";
+import { allRows, isPhase, rowsOf } from "./records.ts";
+import type { Fold, LedgerRecord, PhaseOf, ReviewFix } from "./records.ts";
 
 export type IntegrateRow<P extends PhaseOf<"integrate">> = Extract<
   LedgerRecord,
@@ -49,6 +49,37 @@ export const openingRows = <P extends PhaseOf<"integrate">>(
 export const integrationClosed = (fold: Fold) =>
   openingRows(fold, "closed").length > 0;
 
+// SECTION: Follow-ups
+
+/** A reopening, drop or squash that started and has no end row yet. */
+export const pendingMove = (fold: Fold) => {
+  const started = openingRows(fold, "move-started").at(-1);
+
+  const ended = fold.records.some(
+    (row) =>
+      started !== undefined &&
+      row.seq > started.seq &&
+      isPhase(row, "integrate", started.data.end.phase)
+  );
+
+  return ended ? undefined : started;
+};
+
+const reopenings = (fold: Fold) => openingRows(fold, "reopened");
+
+/** The commit that holds the content of `commit` now, after each squash that replaced it. */
+const squashedInto = (fold: Fold, commit: string) => {
+  let current = commit;
+
+  for (const { data } of openingRows(fold, "squashed")) {
+    if (data.replaced.includes(current)) {
+      current = data.commit;
+    }
+  }
+
+  return current;
+};
+
 interface LandedDelivery {
   record: IntegrateRow<"delivered">;
   committed?: IntegrateRow<"committed">;
@@ -56,8 +87,15 @@ interface LandedDelivery {
   commit: string;
 }
 
-export const landedDelivery = (fold: Fold): LandedDelivery | undefined => {
-  const record = openingRows(fold, "delivered").at(-1);
+/** The delivery that landed after `after` and before `before`, with the commit as it landed. */
+const landingBetween = (
+  fold: Fold,
+  after: number,
+  before = Number.POSITIVE_INFINITY
+): LandedDelivery | undefined => {
+  const record = openingRows(fold, "delivered").findLast(
+    (row) => row.seq > after && row.seq < before
+  );
 
   if (!record) {
     return undefined;
@@ -76,8 +114,19 @@ export const landedDelivery = (fold: Fold): LandedDelivery | undefined => {
     : undefined;
 };
 
+const lastReopening = (fold: Fold) => reopenings(fold).at(-1)?.seq ?? 0;
+
+export const landedDelivery = (fold: Fold): LandedDelivery | undefined => {
+  const landed = landingBetween(fold, lastReopening(fold));
+
+  return landed && { ...landed, commit: squashedInto(fold, landed.commit) };
+};
+
 export const unlandedWrite = (fold: Fold) => {
-  const ended = openingRows(fold, "withdrawn").at(-1)?.seq ?? 0;
+  const ended = Math.max(
+    lastReopening(fold),
+    openingRows(fold, "withdrawn").at(-1)?.seq ?? 0
+  );
 
   const write = openingRows(fold, "deliver-started", "delivered").findLast(
     (row) => row.seq > ended
@@ -86,19 +135,158 @@ export const unlandedWrite = (fold: Fold) => {
   return write && !landedDelivery(fold) ? write : undefined;
 };
 
+/** `n` counts the dropped follow-ups too, so a saved folder or ref never takes a used number. */
+export const openFollowUp = (fold: Fold) => {
+  const row = reopenings(fold).at(-1);
+  const started = rowsOf({ records: allRows(fold) }, "integrate", "reopened");
+
+  return row && !landedDelivery(fold)
+    ? { ...row, n: started.filter(({ seq }) => seq <= row.seq).length }
+    : undefined;
+};
+
+export interface OpeningFix {
+  /** The seq of the `reopened` row for an included commit. */
+  seq: number;
+  commit: string;
+  reason: string;
+  reviewFix?: ReviewFix;
+  /** The user named this commit at a reopening; the integration never made it. */
+  included: boolean;
+}
+
+/** The fix commits and the included commits of the open integration, in order. */
+export const openingFixes = (fold: Fold) =>
+  openingRows(fold, "fix", "reopened").flatMap(
+    ({ seq, data }): OpeningFix[] => {
+      if (data.phase === "reopened") {
+        return data.included.map((commit) => ({
+          seq,
+          ...commit,
+          included: true,
+        }));
+      }
+
+      const { commit, reason, reviewFix } = data;
+
+      return [
+        {
+          seq,
+          commit,
+          reason,
+          ...(reviewFix && { reviewFix }),
+          included: false,
+        },
+      ];
+    }
+  );
+
+interface Landing {
+  from: string;
+  source: string;
+  /** Absent for a no-op whose follow-up holds named commits only, because another author may own the commit there. */
+  commit?: string;
+  /** Counts live follow-ups; 0 is the first delivery. */
+  followUp: number;
+}
+
+interface WorkHistory {
+  /** The caller commit before the first landing. */
+  base: string;
+  landings: Landing[];
+  /** For display: the commits of each update, by `followUp`. */
+  perUpdate: string[][];
+  /** For display: every commit of the work once, oldest first. */
+  commits: string[];
+  /** Every commit that ever belonged to the work, the replaced ones too. */
+  ownCommits: ReadonlySet<string>;
+  /** Includes the open one. */
+  followUps: number;
+}
+
+/** The commits of the whole work, over every delivery of the open integration. */
+export const workHistory = (fold: Fold): WorkHistory => {
+  const followUps = reopenings(fold);
+  const fixes = openingFixes(fold);
+  const landings: Landing[] = [];
+  const perUpdate: string[][] = [];
+
+  const ownCommits = new Set(
+    openingRows(fold, "squashed").flatMap(({ data }) => [
+      data.commit,
+      ...data.replaced,
+    ])
+  );
+
+  for (const [followUp, reopened] of [undefined, ...followUps].entries()) {
+    const start = reopened?.seq ?? openingSeq(fold);
+    const end = followUps[followUp]?.seq;
+    const landed = landingBetween(fold, start, end);
+    const included = reopened?.data.included.map(({ commit }) => commit) ?? [];
+
+    const namedOnly =
+      included.length > 0 &&
+      !fixes.some(
+        (fix) =>
+          !fix.included &&
+          fix.seq > start &&
+          fix.seq < (end ?? Number.POSITIVE_INFINITY)
+      );
+
+    const landedCommits =
+      landed && !(landed.record.data.noop === true && namedOnly)
+        ? [landed.commit]
+        : [];
+
+    const commits = [...included, ...landedCommits];
+
+    for (const commit of commits) {
+      ownCommits.add(commit);
+    }
+
+    perUpdate.push([
+      ...new Set(commits.map((commit) => squashedInto(fold, commit))),
+    ]);
+
+    if (landed) {
+      const { from, source } = landed.record.data;
+      const [commit] = landedCommits;
+
+      landings.push({
+        from,
+        source,
+        ...(commit !== undefined && { commit: squashedInto(fold, commit) }),
+        followUp,
+      });
+    }
+  }
+
+  return {
+    base: landings[0]?.from ?? currentBase(fold),
+    landings,
+    perUpdate,
+    commits: [...new Set(perUpdate.flat())],
+    ownCommits,
+    followUps: followUps.length,
+  };
+};
+
 // SECTION: Caller sync
-export const syncedRecords = (fold: Fold) => openingRows(fold, "synced");
+
+/** The rows that moved the caller commit that the integration holds, in order. */
+export const baseMoves = (fold: Fold) =>
+  openingRows(fold, "synced", "reopened");
 
 /** The caller commit that the integration holds. */
 export const currentBase = (fold: Fold) =>
   textValue(
-    syncedRecords(fold).at(-1)?.data.to ?? integrationRecord(fold)?.data.base
+    baseMoves(fold).at(-1)?.data.to ?? integrationRecord(fold)?.data.base
   );
 
 /** Every caller commit that the integration has held as its base. */
 export const openingBases = (fold: Fold) => [
   textValue(integrationRecord(fold)?.data.base),
-  ...syncedRecords(fold).map((row) => row.data.to),
+  ...baseMoves(fold).map((row) => row.data.to),
 ];
 
 export const generatedPaths = (plan: ParsedPlan | undefined) =>
@@ -117,9 +305,11 @@ export interface OwedSyncReview {
   repairs: string[];
 }
 
-/** A fix commit without review-fix metadata, made after a sync: it repairs the merged content. */
-export const isSyncRepair = (row: IntegrateRow<"fix">) =>
-  row.data.reviewFix === undefined;
+/** A fix commit without review-fix metadata whose last base move is a sync: it repairs the merged content. */
+export const isSyncRepair = (fold: Fold, fix: OpeningFix) =>
+  !fix.included &&
+  fix.reviewFix === undefined &&
+  baseMoves(fold).findLast((row) => row.seq < fix.seq)?.data.phase === "synced";
 
 const integrationNoteKind = (key: string) => {
   if (parseLiteNoteKey(key)?.review === INTEGRATION_REVIEW) {
@@ -146,7 +336,7 @@ export const owedSyncReview = (
   generated: ReadonlySet<string>,
   reviewedSeq: number
 ): OwedSyncReview | undefined => {
-  const synced = syncedRecords(fold);
+  const synced = openingRows(fold, "synced");
   const covered = liteCoveredCommits(fold);
 
   for (const [index, sync] of synced.entries()) {
@@ -157,14 +347,14 @@ export const owedSyncReview = (
       ? []
       : resolved.filter((file) => !generated.has(file));
 
-    const repairs = rowsOf(fold, "integrate", "fix")
+    const repairs = openingFixes(fold)
       .filter(
-        (row) =>
-          row.seq > Math.max(sync.seq, reviewedSeq) &&
-          row.seq < end &&
-          isSyncRepair(row)
+        (fix) =>
+          fix.seq > Math.max(sync.seq, reviewedSeq) &&
+          fix.seq < end &&
+          isSyncRepair(fold, fix)
       )
-      .map((row) => row.data.commit)
+      .map(({ commit }) => commit)
       .filter((commit) => !covered.has(commit));
 
     if (paths.length > 0 || repairs.length > 0) {

@@ -11,3 +11,11 @@ export const abandonedRef = (sid: string, task: string, launch: number) =>
 /** Holds the integration commit that the latest delivery applied. */
 export const deliveredSourceRef = (sid: string) =>
   `refs/dispatch/${sid}/delivered-source`;
+
+/** Holds the integration commit of a dropped follow-up. */
+export const droppedRef = (sid: string, followUp: number) =>
+  `refs/dispatch/${sid}/dropped/${followUp}`;
+
+/** Holds the newest commit that a squash replaced; `n` counts the squashes of the session. */
+export const squashedRef = (sid: string, n: number) =>
+  `refs/dispatch/${sid}/squashed/${n}`;

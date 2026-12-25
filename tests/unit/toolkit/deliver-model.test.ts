@@ -479,7 +479,7 @@ describe("worktree deliver records on the Git model", () => {
     await withWorld(async (w) => {
       await w.deliver();
       await change(w, { "src/file.ts": "later\n" });
-      await refusesThen(w, "recovery-blocked");
+      await refusesThen(w, "reopen-required");
       await keepsIntegration(w);
     });
   });

@@ -12,6 +12,7 @@ import {
 import {
   currentHashes,
   foldLedger,
+  queryLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { validateRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
@@ -858,4 +859,110 @@ test("a tool event with equal data records again unless it follows the same row"
       "integrate:sync-conflict:2:x",
     ]
   );
+});
+
+const FOLLOW_UP_IDS = {
+  from: "a".repeat(40),
+  to: "b".repeat(40),
+  head: "c".repeat(40),
+  merge: "d".repeat(40),
+};
+
+const REOPENED = { phase: "reopened", ...FOLLOW_UP_IDS, included: [] };
+
+const DROPPED = {
+  phase: "dropped",
+  reason: "not wanted",
+  head: FOLLOW_UP_IDS.head,
+  ref: "refs/dispatch/test/1",
+};
+
+test("ledger append stores the row that ends a dropped follow-up or a cancelled move, and only ledger query shows what it ended", async () => {
+  const f = sessionFixture({ memory: true });
+
+  const append = async (data: JsonObject) => {
+    const { value } = await expectCall(f, 0, [
+      "ledger",
+      "append",
+      f.artifact(
+        "row.json",
+        JSON.stringify({ kind: "integrate", by: "orchestrator", data })
+      ),
+    ]);
+
+    return seqOf(value);
+  };
+
+  const started = {
+    phase: "move-started",
+    action: "reopen",
+    from: FOLLOW_UP_IDS.head,
+    to: FOLLOW_UP_IDS.merge,
+    end: REOPENED,
+  };
+
+  assert.equal(await append(started), 1);
+  assert.equal(await append({ phase: "move-cancelled", action: "reopen" }), 2);
+  assert.equal(await append(REOPENED), 3);
+  assert.equal(await append(DROPPED), 4);
+
+  const fold = foldLedger(f.session);
+
+  assert.deepEqual(fold.records, []);
+  assert.equal(fold.lastSeq, 4);
+  assert.deepEqual(
+    queryLedger(fold).map(({ seq }) => seq),
+    [1, 2, 3, 4]
+  );
+});
+
+test("a drop frees the keys of its follow-up, and a later row with the same key keeps the plain key", async () => {
+  const f = sessionFixture({ memory: true });
+
+  const event = async (data: JsonObject) => {
+    await appendOne(f.session, { kind: "integrate", by: "tool", data }, f.deps);
+  };
+
+  const rows = [
+    note("lint-edit:spec:1"),
+    note("fix-review-lite:code-integration:1:1", "kind code"),
+  ];
+
+  await appendOne(f.session, note("before"), f.deps);
+  await event(REOPENED);
+  await appendRecords(f.session, rows, f.deps);
+  await event(DROPPED);
+
+  const { results } = await appendRecords(f.session, rows, f.deps);
+  const repeated = await appendRecords(f.session, rows, f.deps);
+
+  assert.deepEqual(
+    results.map(({ deduped }) => deduped),
+    [false, false]
+  );
+  assert.deepEqual(
+    repeated.results,
+    results.map(({ seq }) => ({ seq, deduped: true }))
+  );
+  assert.deepEqual(
+    foldLedger(f.session).records.map(({ key }) => key),
+    ["before", ...rows.map(({ key }) => key)]
+  );
+});
+
+test("a drop inside an open transaction leaves its fold with the live rows only", async () => {
+  const f = sessionFixture({ memory: true });
+
+  await withLedger(f.session, f.deps, async ({ fold, append }) => {
+    await append(note("before"));
+    await append({ kind: "integrate", by: "tool", data: REOPENED });
+    await append(note("inside"));
+    await append({ kind: "integrate", by: "tool", data: DROPPED });
+
+    assert.deepEqual(
+      fold.records.map(({ key }) => key),
+      ["before"]
+    );
+    assert.equal(fold.lastSeq, 4);
+  });
 });

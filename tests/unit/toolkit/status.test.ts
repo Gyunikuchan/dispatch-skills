@@ -2914,47 +2914,6 @@ test("resume routes fix-review-lite-pending once the predicate passes with a rev
   assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
 });
 
-test("resume of a landed delivery routes an unreviewed review fix to fix-review-lite-pending before delivered, and complete stays terminal", async () => {
-  const s = await syncFixture();
-
-  s.completeRound([SHOULD_FINDING]);
-  await s.ruling("R1-F001");
-  await s.repair(SYNC.repair, true);
-  await s.append("integrate", "delivered", {
-    phase: "delivered",
-    dest: { path: s.f.root, branch: "main" },
-    from: SYNC.repair,
-    source: SYNC.repair,
-    noop: true,
-  });
-
-  assert.deepEqual(await s.resume(), {
-    reason: "fix-review-lite-pending",
-    action: "brief fix-review-lite",
-  });
-
-  await s.append(
-    "note",
-    "fix-review-lite:code-integration:1:1",
-    { text: `kind code; commits=${SYNC.repair}` },
-    "orchestrator"
-  );
-
-  assert.deepEqual(await s.resume(), {
-    reason: "delivered",
-    action: "report complete",
-  });
-
-  const { key, data } = completionNote(s.fold());
-
-  await s.append("note", key, data, "orchestrator");
-
-  assert.deepEqual(await s.resume(), {
-    reason: "complete",
-    action: undefined,
-  });
-});
-
 test("resume with an unreviewed review fix keeps the predicate's route while a gate blocks", async () => {
   const s = await syncFixture();
 
@@ -2987,6 +2946,112 @@ test("resume with a settled review and no sync returns delivery-pending only onc
 
   await s.evidence();
   assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
+});
+
+const reopenedFollowUp = {
+  phase: "reopened",
+  from: SYNC.base,
+  to: SYNC.caller,
+  head: SYNC.reviewed,
+  merge: SYNC.merge,
+  included: [{ commit: SYNC.loose, reason: "asked for" }],
+};
+
+test("an open follow-up names the step and the follow-up guide at each point, and a pending move comes before all but a close", async () => {
+  const s = await syncFixture();
+  const guide = RESUME_GUIDES.followUp;
+
+  const shows = async (reason: string, action: string) => {
+    const view = await resumeShown(s.f);
+
+    assert.deepEqual(
+      { reason: view["reason"], action: view["action"], guide: view["guide"] },
+      { reason, action, guide }
+    );
+  };
+
+  s.completeRound();
+  await s.verification();
+  await s.append("integrate", "delivered", {
+    phase: "delivered",
+    dest: { path: s.f.root, branch: "main" },
+    from: SYNC.reviewed,
+    source: SYNC.reviewed,
+    noop: true,
+  });
+
+  assert.deepEqual(await s.resume(), {
+    reason: "delivered",
+    action: "report complete",
+  });
+
+  const reopened = { ...reopenedFollowUp, included: [] };
+
+  await s.append("integrate", "reopening", {
+    phase: "move-started",
+    action: "reopen",
+    from: SYNC.reviewed,
+    to: SYNC.merge,
+    end: reopened,
+  });
+  await shows("move-pending", "worktree reopen");
+  await s.append("integrate", "reopened", reopened);
+  s.script.chain.push([SYNC.merge, SYNC.reviewed, SYNC.caller]);
+  s.script.head = SYNC.merge;
+  await shows("follow-up-empty", "worktree commit");
+
+  await s.repair(SYNC.repair);
+  await shows("checks-pending", "check run");
+  await s.evidence();
+  await shows("fix-review-lite-pending", "brief fix-review-lite");
+  await s.append(
+    "note",
+    "fix-review-lite:code-integration:1:1",
+    { text: `kind code; commits=${SYNC.repair}` },
+    "orchestrator"
+  );
+  await shows("review-settled", "re-check");
+  await s.append(
+    "ruling",
+    "late-fix",
+    {
+      subject: `late-fix:${SYNC.repair}`,
+      ruling: "unaffected",
+      rationale: "The proof still holds",
+    },
+    "orchestrator"
+  );
+  await shows("story-required", "report render");
+  await writeStory(s.f);
+  await shows("delivery-pending", "worktree deliver");
+
+  await s.append("integrate", "dropping", {
+    phase: "move-started",
+    action: "drop",
+    from: SYNC.repair,
+    to: SYNC.reviewed,
+    end: {
+      phase: "dropped",
+      reason: "not wanted",
+      head: SYNC.repair,
+      ref: "refs/dispatch/test/dropped/1",
+    },
+  });
+  await shows("move-pending", "worktree drop");
+  await s.append("integrate", "closed", { phase: "closed", reason: "stop" });
+  await shows("closed", "worktree cleanup");
+});
+
+test("a design session and its increments take no follow-up", async () => {
+  const { f } = await designFixture([["I01", "none", "all", "none"]]);
+
+  for (const args of [["reopen"], ["drop", "--reason", "stop"]]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one session.
+    const { output } = await expectCall(f, 1, ["worktree", ...args]);
+
+    assert.equal(output.reason, "invalid-input");
+    assert.match(output.summary, /new plan/u);
+  }
 });
 
 test("resume with a settled review and proof but no story returns story-required", async () => {
@@ -3403,6 +3468,136 @@ test("status show lists an inspect criterion as pending until a ruling inspects 
   assert.equal(
     after.criterionStatuses.find((row) => row.criterion === "SC1")?.state,
     "inspected"
+  );
+});
+
+test("a dropped follow-up with every kind of row leaves the live rows, status and next step as before, and frees its keys", async () => {
+  const s = await syncFixture(INSPECT_PLAN);
+
+  s.completeRound();
+  await s.verification();
+  await s.evidence();
+  await s.append("integrate", "delivered", {
+    phase: "delivered",
+    dest: { path: s.f.root, branch: "main" },
+    from: SYNC.base,
+    source: SYNC.reviewed,
+  });
+  await s.append("integrate", "committed", {
+    phase: "committed",
+    commit: SYNC.caller,
+    source: SYNC.reviewed,
+  });
+
+  const { key, data } = completionNote(s.fold());
+
+  await s.append("note", key, data, "orchestrator");
+
+  const view = async () => {
+    const { value } = await expectCall(s.f, 0, ["status", "show"]);
+
+    return {
+      records: s.fold().records,
+      // `asOfSeq` counts the dropped rows too.
+      status: JSON.stringify(value, (field, held: unknown) =>
+        field === "asOfSeq" ? undefined : held
+      ),
+      resume: await resumeShown(s.f),
+    };
+  };
+
+  const before = await view();
+
+  const reviewed = path.join(
+    s.f.session,
+    ".state/reviews/code-integration/round-"
+  );
+
+  // The rows that a follow-up appends under counted or repeated keys.
+  const keyed = async () => {
+    await s.append("ruling", "inspection", INSPECTION, "orchestrator");
+    await s.append(
+      "edit",
+      "lint-edit:spec:1",
+      {
+        artifact: "spec",
+        before: `sha256:${"1".repeat(64)}`,
+        after: `sha256:${"2".repeat(64)}`,
+        class: "non-intent",
+        affects: [],
+        rationale: "says what the follow-up does",
+        diffRef: "spec diff",
+      },
+      "orchestrator"
+    );
+    await s.append(
+      "note",
+      "fix-review-lite:code-integration:1:1",
+      { text: `kind code; commits=${SYNC.loose}` },
+      "orchestrator"
+    );
+  };
+
+  await s.append("integrate", "reopened", reopenedFollowUp);
+  s.script.head = SYNC.merge;
+
+  const reopened = await s.resume();
+
+  assert.notEqual(reopened.reason, "complete");
+
+  await s.repair(SYNC.repair, true);
+  await keyed();
+  await s.evidence();
+
+  for (const [subject, value] of [
+    ["concern:1:C1", "accepted"],
+    ["deviation:REQ-1", "accepted"],
+    ["verification:1:V1", "accepted"],
+    [`late-fix:${SYNC.loose}`, "unaffected"],
+  ] as const) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each row follows the one before it.
+    await s.append(
+      "ruling",
+      subject,
+      { subject, ruling: value, rationale: "judged in the follow-up" },
+      "orchestrator"
+    );
+  }
+
+  await s.recheck();
+  s.laterRound(2);
+  s.laterRound(3, true);
+  await s.ruling("R2-F001");
+
+  await s.append("integrate", "dropped", {
+    phase: "dropped",
+    reason: "not wanted",
+    head: SYNC.repair,
+    ref: "refs/dispatch/test/1",
+  });
+  s.script.head = SYNC.reviewed;
+
+  // The drop moves the rounds of the follow-up out of the review folder.
+  for (const round of [2, 3]) {
+    fs.rmSync(`${reviewed}${round}`, { recursive: true });
+  }
+
+  assert.deepEqual(await view(), before);
+
+  // The same tree gives the inspection the key that the dropped one had.
+  s.script.head = SYNC.repair;
+  await keyed();
+
+  assert.deepEqual(
+    s
+      .fold()
+      .records.slice(before.records.length)
+      .map((row) => row.key),
+    [
+      `inspection@${defaultTree(SYNC.repair)}`,
+      "lint-edit:spec:1",
+      "fix-review-lite:code-integration:1:1",
+    ]
   );
 });
 
@@ -5139,7 +5334,7 @@ test("a recorded design lite round gives way to the design approval", async () =
 });
 
 test("each resume reason names the guide that holds its step, and a blocker names none", async () => {
-  const { design, build, finish } = RESUME_GUIDES;
+  const { design, build, finish, followUp } = RESUME_GUIDES;
 
   const inBuildRun = {
     "plan-pending": build,
@@ -5164,6 +5359,8 @@ test("each resume reason names the guide that holds its step, and a blocker name
     delivered: finish,
     complete: finish,
     closed: finish,
+    "move-pending": followUp,
+    "follow-up-empty": followUp,
     "native-pending": finish,
     "findings-pending": finish,
     "review-settled": finish,

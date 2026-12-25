@@ -29,12 +29,16 @@ export interface WalkthroughView {
   repositoryRoot: string;
   /** Absolute session folder, whose paths the page never shows. */
   session: string;
-  /** The caller commit that holds the change; null while it is not delivered. */
-  commit: string | null;
   /** The destination branch; null before integration. */
   branch: string | null;
   /** The delivery added no commit. */
   noop: boolean;
+  /** Every commit of the work, oldest first; empty before the first delivery. */
+  commits: readonly string[];
+  /** The commits of each change after the first delivery, oldest first; the last one is open while `followUpOpen`. */
+  updates: readonly (readonly string[])[];
+  /** A change after a delivery is under way and not delivered yet. */
+  followUpOpen: boolean;
   /** The revisions of `files`, for the command that prints a diff left out for size. */
   diffRange: { base: string; commit: string };
   risk: { tier: "low" | "med" | "high"; reason: string | null };
@@ -42,6 +46,8 @@ export interface WalkthroughView {
   story: Story | null;
   storyProblems: readonly StoryProblem[];
   files: readonly DeliveredFile[];
+  /** The paths in `files` that commits outside this work also changed. */
+  shared: readonly string[];
   /** Tells the tests from the other source in the reading order. */
   scope: LateFixScope;
   /** Every criterion state, the `contract` row included, with the plan's wording. */
@@ -231,6 +237,11 @@ const detailFold = (detail: { label: string; text: string } | undefined) =>
         ),
       ]
     : [];
+
+const shortCommit = (commit: string) => commit.slice(0, 12);
+
+const commitNames = (commits: readonly string[]) =>
+  `${commits.length === 1 ? "Commit" : "Commits"} ${commits.map(shortCommit).join(", ")}`;
 
 const command = (text: string) =>
   el("pre", { class: "cmd", tabindex: "0" }, el("code", {}, text));
@@ -474,12 +485,21 @@ const fileEntry = (
 
   const { note, body } = fileContent(view, file, anchor, spent);
 
+  const mark = view.shared.includes(file.path)
+    ? [
+        p(
+          "Other commits also changed this file, so its diff holds more than this work."
+        ),
+      ]
+    : [];
+
   if (body === undefined) {
     return el(
       "div",
       { class: "file", id: anchor },
       el("div", { class: "flat" }, ...head),
-      p(note)
+      p(note),
+      ...mark
     );
   }
 
@@ -488,6 +508,7 @@ const fileEntry = (
     "details",
     { class: "file" },
     el("summary", {}, ...head),
+    ...mark,
     ...(note ? [el("p", { id: anchor }, note)] : []),
     ...body
   );
@@ -897,6 +918,32 @@ const countedProblems = (view: WalkthroughView) => {
   ];
 };
 
+/** Names each commit, because a range would also take back other people's commits. */
+const revertAll = ({ commits }: WalkthroughView) =>
+  commits.length > 1
+    ? [
+        p("This command takes back every commit of this work, newest first:"),
+        command(
+          `git revert ${commits.map(shortCommit).toReversed().join(" ")}`
+        ),
+      ]
+    : [];
+
+const undo = (view: WalkthroughView) => {
+  const { story } = view;
+  const revert = revertAll(view);
+
+  return story || revert.length > 0
+    ? [
+        risk(
+          p(el("b", {}, "To undo it: "), story?.undo.text ?? NOT_WRITTEN),
+          ...revert,
+          ...detailFold(story?.undo.detail)
+        ),
+      ]
+    : [];
+};
+
 const couldGoWrong = (view: WalkthroughView) => {
   const { story } = view;
 
@@ -908,14 +955,7 @@ const couldGoWrong = (view: WalkthroughView) => {
     ...unprovedLines(view),
     ...verificationLines(view),
     ...countedProblems(view),
-    ...(story
-      ? [
-          risk(
-            p(el("b", {}, "To undo it: "), story.undo.text),
-            ...detailFold(story.undo.detail)
-          ),
-        ]
-      : []),
+    ...undo(view),
   ];
 };
 
@@ -1119,29 +1159,68 @@ const fullDetail = (view: WalkthroughView, files: HtmlElement) => {
 
 // SECTION: page
 
+const updateList = ({ story, updates, followUpOpen }: WalkthroughView) => {
+  if (updates.length === 0) {
+    return [];
+  }
+
+  const items = updates.map((commits, index) => {
+    let where = commitNames(commits);
+
+    if (followUpOpen && index === updates.length - 1) {
+      where =
+        commits.length > 0
+          ? `${commitNames(commits)}; the rest is not delivered yet`
+          : "Not delivered yet";
+    }
+
+    return el(
+      "li",
+      {},
+      story?.updates?.[index] ?? "No description yet",
+      " ",
+      el("small", {}, where)
+    );
+  });
+
+  return [
+    el(
+      "section",
+      { class: "updates" },
+      el("h2", {}, "Updated since the first version"),
+      el("ol", {}, ...items)
+    ),
+  ];
+};
+
 const header = (view: WalkthroughView) => {
+  const { branch, commits, noop, updates, followUpOpen } = view;
+
   const total = (side: "added" | "removed") =>
     view.files.reduce((sum, file) => sum + (file[side] ?? 0), 0);
 
   const size = `${plural(view.files.length, "file")} changed, ${plural(total("added"), "line")} added, ${total("removed")} removed`;
-  const on = view.branch === null ? "" : ` on ${view.branch}`;
+  const on = branch === null ? "" : ` on ${branch}`;
+  const delivered = commits.length > 0;
+  const held = noop && updates.length === 0 ? " already held this change" : "";
 
-  let delivery = `Not delivered${on}`;
+  const delivery = delivered
+    ? `${commitNames(commits)}${on}${held}`
+    : `Not delivered${on}`;
 
-  if (view.commit !== null) {
-    delivery = view.noop
-      ? `Commit ${view.commit.slice(0, 12)}${on} already held this change`
-      : `Commit ${view.commit.slice(0, 12)}${on}`;
-  }
+  const pending = delivered
+    ? "The latest update is not delivered yet."
+    : "This change is not delivered yet.";
 
   return [
     el("h1", {}, view.story?.title ?? view.planTitle),
     ...(view.story ? [el("p", { class: "lead" }, view.story.outcome)] : []),
     el("p", { class: "meta" }, `${delivery} · ${size}`),
-    ...(view.commit === null
-      ? [el("p", { class: "alert" }, "This change is not delivered yet.")]
+    ...(followUpOpen || !delivered
+      ? [el("p", { class: "alert" }, pending)]
       : []),
     ...storyNotice(view),
+    ...updateList(view),
   ];
 };
 

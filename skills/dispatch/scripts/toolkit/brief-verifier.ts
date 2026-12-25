@@ -33,6 +33,7 @@ import {
   currentBase,
   integrationCheckout,
   integrationRecord,
+  openingFixes,
 } from "./integration-state.ts";
 import { lateFixScope, testTouchedPaths } from "./late-fix-paths.ts";
 import { appendRecords } from "./ledger-append.ts";
@@ -139,18 +140,25 @@ const cycleWarnings = ({ highest, recheckOpen }: CycleState, cycle: number) =>
     ? []
     : [`cycle ${cycle} is not the next cycle ${highest + 1}`];
 
-// SECTION: Re-check test files
+// SECTION: Re-check scope
+
+/** The commits that this brief's re-check covers; none for any other brief. */
+const recheckCommits = (
+  fold: Fold,
+  { highest, recheckOpen }: CycleState,
+  cycle: number
+) =>
+  recheckOpen && cycle === highest
+    ? unaddressedFixes(fold).map(({ commit }) => commit)
+    : [];
 
 /** Never refuses: `limited` marks a failed plan or Git read. */
 const recheckTestFiles = async (
   ctx: HandlerContext,
   fold: Fold,
-  { highest, recheckOpen }: CycleState,
-  cycle: number
+  commits: readonly string[]
 ): Promise<{ files: string[]; limited: boolean }> => {
-  const pending = unaddressedFixes(fold);
-
-  if (!recheckOpen || cycle !== highest || pending.length === 0) {
+  if (commits.length === 0) {
     return { files: [], limited: false };
   }
 
@@ -169,9 +177,7 @@ const recheckTestFiles = async (
 
   try {
     const changed = await Promise.all(
-      pending.map(
-        async ({ commit }) => await commitPaths(ctx.deps, cwd, commit)
-      )
+      commits.map(async (commit) => await commitPaths(ctx.deps, cwd, commit))
     );
 
     const files = testTouchedPaths(
@@ -400,7 +406,13 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const scope = verifiedReqScope(ctx.session, fold);
   const revision = await revisionOf(ctx, values.checkoutPath);
   const credit = await creditedChecks(ctx, fold, values.checkoutPath);
-  const recheck = await recheckTestFiles(ctx, fold, cycles, cycle);
+  const covered = recheckCommits(fold, cycles, cycle);
+
+  const included = openingFixes(fold).flatMap((fix) =>
+    fix.included && covered.includes(fix.commit) ? [fix.commit] : []
+  );
+
+  const recheck = await recheckTestFiles(ctx, fold, covered);
   const run = nextRun(cycleDir);
   const dispatchRules = dispatchRulesFor(ctx, "verifier-lead", resolved);
 
@@ -416,6 +428,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       ["no-credited", credit.credited.length === 0],
       ["carried", carried.rows.length > 0],
       ["retired", carried.retired.length > 0],
+      ["recheckIncluded", included.length > 0],
       ["recheckTests", recheck.files.length > 0],
       ["recheckLimit", recheck.limited],
       ["contextLimit", resolved.utility !== undefined],
@@ -445,6 +458,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       cliPath: cliPathFor(ctx.deps.skillRoot),
       claimsPath: toPosixPath(path.join(cycleDir, claimsName(run))),
       session: toPosixPath(ctx.session),
+      recheckIncluded: included.map((commit) => `\`${commit}\``).join(", "),
       recheckTests: recheck.files.map((file) => `\`${file}\``).join(", "),
       dispatchRules,
       quality: briefQuality(ctx.deps.skillRoot, "verifier"),

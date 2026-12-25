@@ -25,6 +25,7 @@ A row says what a term is, not the rules or fields it carries: those live in the
 | model provider | Upstream model provider inside a multi-provider platform (e.g., OpenCode `provider/model`). | harness provider |
 | tool | CLI operation invoked by the orchestrator. |  |
 | ledger | Append-only record of approvals, edits, evidence, writers and integration, stored in the session's `session.db`. |  |
+| follow-up | A change to work that a session already delivered, made in that session and landed as its own commit; not work that a review defers to later. |  |
 | result file | Full output artifact named by a tool's compact stdout path. |  |
 | canonical document | One of the session's five human-read documents: `spec`, `design`, `plan`, `walkthrough` (an HTML page), and `diagnostics` when enabled. |  |
 | criterion | Checkable governing outcome. |  |

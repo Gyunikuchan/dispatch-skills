@@ -17,6 +17,7 @@ import {
 import { proofView } from "../../../skills/dispatch/scripts/toolkit/proof-view.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { renderVerificationSummary } from "../../../skills/dispatch/scripts/toolkit/verification-summary.ts";
+import { FILE_DIFF_BYTES } from "../../../skills/dispatch/scripts/toolkit/walkthrough-page.ts";
 import { cleanSpec, withHeader } from "../../helpers/artifacts.ts";
 import { writeJson } from "../../helpers/files.ts";
 import {
@@ -54,6 +55,7 @@ import {
   append,
   reportFixture,
   invoke,
+  openFollowUpWork,
   recordDelivered,
 } from "./helpers/report-fixture.ts";
 import { writeCapture, failRename } from "./helpers/session.ts";
@@ -190,10 +192,106 @@ test("report render prepares a cold read only for an undelivered med or high ris
       /The file now holds the new work/u
     );
 
-    await recordDelivered(f, repo.head);
+    // The first delivery ends it for good, also while a follow-up is open.
+    const work = await openFollowUpWork(f, repo);
+    await recordPlanChecks(f, work.tree);
+    await writeStory(f);
+    const reopened = await value();
+    assert.equal(reopened.story.state, "valid");
+    assert.equal(reopened.coldRead, undefined);
+
+    await work.land();
     const delivered = await value();
     assert.equal(delivered.coldRead, undefined);
   }
+});
+
+test("report render writes the same page of a delivered session before and after its checkout is gone", async () => {
+  const f = await fixture(1);
+  const repo = await openIntegration(f);
+  const work = await openFollowUpWork(f, repo);
+  await recordPlanChecks(f, work.tree);
+
+  const render = async () => {
+    const result = await invoke(f, "report", "render");
+    assert.equal(result.exit, 0, result.output.summary);
+
+    return pageOf(f);
+  };
+
+  const unwritten = await render();
+  assert.match(unwritten, /The latest update is not delivered yet\./u);
+  assert.match(unwritten, /No description yet/u);
+
+  await work.land();
+  const before = await render();
+  const named = work.named.slice(0, 12);
+  assert.match(before, /Update 1 corrects the text\./u);
+  assert.match(before, new RegExp(`git revert \\w{12} ${named} \\w{12}<`, "u"));
+  assert.ok(!before.includes(work.foreign.slice(0, 12)));
+  assert.ok(!before.includes("not delivered yet"));
+  assert.match(before, /All 3 changed files/u);
+  assert.match(before, /Other commits also changed this file/u);
+  assert.match(before, /No open blockers/u);
+
+  fs.rmSync(repo.checkout, { recursive: true });
+  assert.equal(await render(), before);
+});
+
+test("the command for a diff that is too long for the page ends at the open follow-up, then at the caller commit that landed it", async () => {
+  const f = await fixture(1);
+  const repo = await openIntegration(f);
+  await openFollowUpWork(f, repo);
+
+  const long = { "src/task-1.ts": "long line\n".repeat(FILE_DIFF_BYTES / 8) };
+  const { head } = await repo.commit(long);
+
+  const command = async () => {
+    const result = await invoke(f, "report", "render");
+    assert.equal(result.exit, 0, result.output.summary);
+
+    return /git diff (?<range>\w+ \w+) --/u.exec(pageOf(f))?.groups?.["range"];
+  };
+
+  assert.equal(await command(), `${repo.base} ${head}`);
+
+  for (const [name, body] of Object.entries(long)) {
+    fs.writeFileSync(path.join(f.root, name), body);
+  }
+
+  const landed = repo.git.commit(f.root);
+  await recordDelivered(f, head, landed);
+  assert.equal(await command(), `${repo.base} ${landed}`);
+});
+
+test("report render refuses content that it cannot read and leaves the page as it is", async () => {
+  const f = await fixture(1);
+  const repo = await openIntegration(f);
+  const rendered = await invoke(f, "report", "render");
+  assert.equal(rendered.exit, 0, rendered.output.summary);
+  const page = pageOf(f);
+
+  const refuses = async (reason: string) => {
+    const result = await invoke(f, "report", "render");
+    assert.equal(result.output.reason, reason, result.output.summary);
+    assert.equal(pageOf(f), page);
+  };
+
+  fs.rmSync(repo.checkout, { recursive: true });
+  await refuses("no-integration");
+
+  await append(f, {
+    kind: "integrate",
+    by: "tool",
+    data: {
+      phase: "delivered",
+      dest: { path: f.root, branch: "main" },
+      from: repo.base,
+      source: "f".repeat(40),
+      noop: true,
+    },
+  });
+  await refuses("recovery-blocked");
 });
 
 test("report render marks an invalid story on the page with its problems", async () => {
@@ -939,6 +1037,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
     f.deps
   );
   await recordPlanChecks(f, tree);
+  await recordDelivered(f, commit);
 
   const result = await invoke(f, "report", "render");
   assert.equal(result.exit, 0);
@@ -1050,6 +1149,7 @@ for (const roundKind of [
     const { head, tree } = await commitReviewFix(f, repo, 1, "repair");
 
     await recordPlanChecks(f, tree);
+    await recordDelivered(f, head);
 
     const round = {
       generation: 2,
@@ -1088,13 +1188,6 @@ for (const roundKind of [
     };
 
     assert.equal(await status(), "verified but not re-reviewed");
-
-    if (roundKind === "unfinished") {
-      fs.rmSync(integrationDir(f.session), {
-        recursive: true,
-      });
-      assert.equal(await status(), "not verified");
-    }
 
     if (roundKind === "all-failed") {
       saveSlot(

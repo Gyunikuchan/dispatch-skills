@@ -5,6 +5,7 @@ import type { DeliveredFile } from "../../../../skills/dispatch/scripts/toolkit/
 import {
   checkStory,
   STORY_WORD_LIMIT,
+  UPDATE_WORD_LIMIT,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/story.ts";
 import type {
   Story,
@@ -49,6 +50,7 @@ const facts: StoryFacts = {
     { criterion: "SC2", state: "missing" },
   ],
   ids: ["T7", "A1.1"],
+  followUps: 0,
 };
 
 const idea = () => ({
@@ -215,6 +217,33 @@ test("each broken rule is refused at the part to fix", () => {
 
   for (const [name, value, parts] of cases) {
     assert.deepEqual(problemsOf(value), parts, name);
+  }
+});
+
+test("each follow-up needs one line in plain words, which stays out of the story's word limit", () => {
+  const full = words(UPDATE_WORD_LIMIT);
+
+  const cases: [string, unknown, number, string[]][] = [
+    ["no line and no follow-up", undefined, 0, []],
+    ["a line for each", [full, full], 2, []],
+    ["no line", undefined, 1, ["updates"]],
+    ["one line too few", ["One"], 2, ["updates"]],
+    ["a line without a follow-up", ["One"], 0, ["updates"]],
+    ["no list", "One", 1, ["updates"]],
+    ["a blank line", [" "], 1, ["updates[0]"]],
+    ["a long line", ["One", `${full} more`], 2, ["updates[1]"]],
+    ["an internal ID", ["Meets REQ-1"], 1, ["updates[0]"]],
+  ];
+
+  for (const [name, updates, followUps, parts] of cases) {
+    assert.deepEqual(
+      problemsOf(
+        { ...sized(STORY_WORD_LIMIT - 18), updates },
+        { ...facts, followUps }
+      ),
+      parts,
+      name
+    );
   }
 });
 

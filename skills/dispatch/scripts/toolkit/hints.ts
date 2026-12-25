@@ -8,9 +8,11 @@ import type { createWorktree } from "./brief.ts";
 import type { CheckRecord, checkAction } from "./check.ts";
 import type { deliver } from "./deliver.ts";
 import { commandStates } from "./evidence.ts";
+import type { drop, reopen } from "./follow-up.ts";
 import { confirmGate, gate, levelGate } from "./gates.ts";
 import type { Handler } from "./handler.ts";
 import {
+  completionNote,
   integrationRecord,
   landedDelivery,
   pendingIntegration,
@@ -31,7 +33,9 @@ import {
   rowsOf,
 } from "./records.ts";
 import type { BoundPaths, Fold, Hashes } from "./records.ts";
+import type { reportComplete } from "./report.ts";
 import type { reviewRun } from "./review.ts";
+import type { squash } from "./squash.ts";
 import { candidate, isStale } from "./writer-state.ts";
 
 export const HINT_MAX_BYTES = 240;
@@ -382,19 +386,52 @@ export const worktreeCreateHint: HintRule<typeof createWorktree> = (view) => {
       );
 };
 
+const COMPLETE_REPORT =
+  "Complete report — help report complete — report complete --session <session>";
+
+const CLEAN_UP =
+  "Clean up worktrees — help worktree cleanup — worktree cleanup --session <session>";
+
 export const worktreeDeliverHint: HintRule<typeof deliver> = (view) => {
   const { value } = view;
 
   return (value.committed || ("noop" in value && value.noop)) &&
     runningIntegration(view)
-    ? "Complete report — help report complete — report complete --session <session>"
+    ? COMPLETE_REPORT
     : landHint(view);
 };
 
-export const reportCompleteHint: HintRule = (view) =>
-  landedDelivery(view.fold) && runningIntegration(view)
-    ? "Clean up worktrees — help worktree cleanup — worktree cleanup --session <session>"
-    : landHint(view);
+export const worktreeReopenHint: HintRule<typeof reopen> = ({ value }) =>
+  formatHint(
+    `Change ${value.path} under <session> — help worktree commit — worktree commit --reason "<reason>" --session <session>`
+  );
+
+/** A drop returns the session to its delivered state, completed or not. */
+export const worktreeDropHint: HintRule<typeof drop> = ({ fold }) => {
+  const { key } = completionNote(fold);
+
+  return fold.records.some((row) => row.key === key)
+    ? CLEAN_UP
+    : COMPLETE_REPORT;
+};
+
+/** The page names the replaced commits until the report is complete again. */
+export const worktreeSquashHint: HintRule<typeof squash> = () =>
+  COMPLETE_REPORT;
+
+export const reportCompleteHint: HintRule<typeof reportComplete> = (view) => {
+  if (!landedDelivery(view.fold) || !runningIntegration(view)) {
+    return landHint(view);
+  }
+
+  const { value } = view;
+
+  return "squash" in value
+    ? formatHint(
+        `${CLEAN_UP}; then offer the user in one line of the final report to squash the ${value.squash.commits} commits (help worktree squash)`
+      )
+    : CLEAN_UP;
+};
 
 export const stepHint = (
   rule: false | HintRule | undefined,

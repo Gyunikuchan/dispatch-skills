@@ -222,6 +222,7 @@ export const restoreStranded = async (
   renameRetrying(recovery, cwd, { os: hostOsOf(deps) });
 };
 
+/** A `branch` with a `commit` is created there. */
 export const restoreCheckout = async (
   {
     deps,
@@ -229,7 +230,7 @@ export const restoreCheckout = async (
     manifest,
   }: Pick<HandlerContext, "deps" | "session" | "manifest">,
   cwd: string,
-  target: { branch: string } | { commit: string }
+  target: { branch: string; commit?: string } | { commit: string }
 ) => {
   const root = manifest.repositoryRoot;
   const recovery = strandedSibling(cwd);
@@ -254,13 +255,17 @@ export const restoreCheckout = async (
   // NOTE: `worktree prune` would also end the registration of another worktree's recovery sibling; a refusal means that Git registers nothing here.
   await git(deps, root, ["worktree", "remove", "--force", cwd]);
 
-  await gitOk(deps, root, [
-    "worktree",
-    "add",
-    ...("branch" in target
-      ? [cwd, target.branch]
-      : ["--detach", cwd, target.commit]),
-  ]);
+  let checkout: string[];
+
+  if (!("branch" in target)) {
+    checkout = ["--detach", cwd, target.commit];
+  } else if (target.commit === undefined) {
+    checkout = [cwd, target.branch];
+  } else {
+    checkout = ["-b", target.branch, cwd, target.commit];
+  }
+
+  await gitOk(deps, root, ["worktree", "add", ...checkout]);
 };
 
 /** Moves the worktree to its recovery sibling and back: Windows refuses the move while a process holds a path in it. */

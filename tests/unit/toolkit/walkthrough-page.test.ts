@@ -84,14 +84,17 @@ const view = (overrides: Partial<WalkthroughView> = {}): WalkthroughView => ({
   planTitle: "Plan title",
   repositoryRoot: "/work/repo",
   session: "/work/repo/.scratch/session",
-  commit: "1234567890abcdef",
   branch: "main",
   noop: false,
+  commits: ["1234567890abcdef"],
+  updates: [],
+  followUpOpen: false,
   diffRange: { base: "base123", commit: "head456" },
   risk: { tier: "med", reason: "A shared rule changes." },
   story: story(),
   storyProblems: [],
   files: [textFile("src/a.ts")],
+  shared: [],
   scope: { testPaths: [], pinned: [], declared: [] },
   criteria: [],
   proof: proof(),
@@ -142,6 +145,17 @@ test("the page shows its parts in the reader's order", () => {
     "Full detail",
     "All 1 changed file",
   ]);
+});
+
+test("only a file that other commits also changed carries the mark", () => {
+  const files = [textFile("src/a.ts"), textFile("src/b.ts")];
+  const mark = "Other commits also changed this file";
+
+  assert.ok(!html({ files }).includes(mark));
+
+  const text = html({ files, shared: ["src/b.ts"] });
+  assert.equal(text.split(mark).length, 2);
+  assertOrder(text, ["src/a.ts", "src/b.ts", mark]);
 });
 
 const openCases: [string, Partial<WalkthroughView>, string][] = [
@@ -472,7 +486,7 @@ test("a page without a story says so and keeps the rest", () => {
 
 test("delivery state is said", () => {
   assert.ok(
-    seen({ commit: null }).includes("This change is not delivered yet.")
+    seen({ commits: [] }).includes("This change is not delivered yet.")
   );
 
   const noop = seen({ noop: true, files: [], story: null });
@@ -480,6 +494,75 @@ test("delivery state is said", () => {
   assert.ok(noop.includes("already held this change"), noop);
   assert.ok(noop.includes("0 files changed"), noop);
   assert.ok(!noop.includes("not delivered"), noop);
+});
+
+const A = "a".repeat(40);
+const B = "b".repeat(40);
+const C = "c".repeat(40);
+const [a, b, c] = [A, B, C].map((commit) => commit.slice(0, 12));
+
+test("a page without an update has no list of updates and no revert command", () => {
+  const text = seen();
+
+  assert.ok(!text.includes("Updated since the first version"), text);
+  assert.ok(!text.includes("git revert"), text);
+});
+
+test("each update shows its line and commits, and one command undoes every commit", () => {
+  const text = seen({
+    story: story({ updates: ["Totals add up.", "Names sort."] }),
+    commits: [A, B, C],
+    updates: [[B, C], [B]],
+  });
+
+  assertOrder(text, [
+    `Commits ${a}, ${b}, ${c} on main`,
+    "Updated since the first version",
+    "Totals add up.",
+    `Commits ${b}, ${c}`,
+    "Names sort.",
+    `Commit ${b}`,
+    "No open blockers",
+    "To undo it",
+    "Revert one commit.",
+    `git revert ${c} ${b} ${a}`,
+  ]);
+  assert.ok(!text.includes("not delivered"), text);
+});
+
+test("an open update is marked as not delivered, also without its line", () => {
+  const alert = "The latest update is not delivered yet.";
+
+  const open = seen({
+    story: story({ updates: ["Totals add up.", "Names sort."] }),
+    commits: [A, B],
+    updates: [[B], []],
+    followUpOpen: true,
+  });
+
+  assertOrder(open, [
+    `Commits ${a}, ${b} on main`,
+    alert,
+    "Totals add up.",
+    `Commit ${b}`,
+    "Names sort.",
+    "Not delivered yet",
+  ]);
+  assert.ok(!open.includes("This change is not delivered yet."), open);
+
+  const unwritten = seen({
+    story: null,
+    commits: [A, B],
+    updates: [[B]],
+    followUpOpen: true,
+  });
+
+  assertOrder(unwritten, [
+    alert,
+    "No description yet",
+    `Commit ${b}; the rest is not delivered yet`,
+    `git revert ${b} ${a}`,
+  ]);
 });
 
 const bodyOfSize = (bytes: number) =>

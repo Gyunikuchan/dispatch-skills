@@ -1,4 +1,7 @@
 // Lists the delivered diff file by file, without reading a file whose content the walkthrough must not show.
+import path from "node:path";
+
+import { findSensitiveMatch } from "../platforms/sensitive-paths.ts";
 import { patchFiles } from "./domain/patch.ts";
 import type { PatchHunk } from "./domain/patch.ts";
 import { CONTENT_DIFF_FLAGS, gitRaw, readOnlyEnv } from "./git.ts";
@@ -6,7 +9,6 @@ import type { GitDeps } from "./git.ts";
 import { isDocPath, testTouchedPaths } from "./late-fix-paths.ts";
 import type { LateFixScope } from "./late-fix-paths.ts";
 import { present } from "./narrow.ts";
-import { sensitiveScan } from "./review-lookups.ts";
 import { sessionScope } from "./session-scope.ts";
 
 export interface DeliveredFile {
@@ -44,27 +46,55 @@ const actionOf = (status: string | undefined): DeliveredFile["action"] => {
   return status === "D" ? "deleted" : "changed";
 };
 
-/** `root` is the main repository: the checkout lies inside the session, so it would match no session path. */
-export const deliveredDiff = async (
-  deps: GitDeps,
-  {
-    root,
-    session,
-    checkout,
-    from,
-    to,
-    generated,
-  }: {
-    root: string;
-    session: string;
-    checkout: string;
-    from: string;
-    to: string;
-    generated: readonly string[];
+interface DiffRange {
+  /** The main repository: a checkout lies inside the session, so it would match no session path. */
+  root: string;
+  session: string;
+  /** Where Git runs. */
+  cwd: string;
+  from: string;
+  to: string;
+  generated: readonly string[];
+  /** Absent: every path of the range. */
+  paths?: readonly string[];
+}
+
+// The content comes from commits, where a link holds only its target's name, so no name resolves on disk.
+const NAMES_ONLY = { realpath: () => null, readdir: () => [] };
+
+// NOTE: Windows takes about 32,000 characters per command line, and one call names a path up to twice.
+const PATHSPEC_CHARS = 8000;
+
+const literal = (name: string) => `:(literal)${name}`;
+
+const inBatches = (paths: readonly string[]) => {
+  const batches: string[][] = [];
+  let room = 0;
+
+  for (const name of paths) {
+    const size = literal(name).length;
+
+    if (size > room) {
+      batches.push([]);
+      room = PATHSPEC_CHARS;
+    }
+
+    batches.at(-1)?.push(name);
+    room -= size;
   }
+
+  return batches;
+};
+
+/** The files of the range that `pathspecs` select. */
+const diffFiles = async (
+  deps: GitDeps,
+  { root, session, cwd, from, to, generated }: DiffRange,
+  pathspecs: readonly string[],
+  statuses: ReadonlyMap<string, string>
 ): Promise<DeliveredFile[]> => {
   const read = async (args: string[]) =>
-    await gitRaw(deps, checkout, args, readOnlyEnv());
+    await gitRaw(deps, cwd, args, readOnlyEnv());
 
   const diff = async (format: string[], excluded: readonly string[]) =>
     await read([
@@ -74,7 +104,7 @@ export const deliveredDiff = async (
       from,
       to,
       "--",
-      ".",
+      ...pathspecs,
       ...excluded.map((name) => `:(exclude,literal)${name}`),
     ]);
 
@@ -89,15 +119,16 @@ export const deliveredDiff = async (
       return { added, removed, path: rest.join("\t") };
     });
 
-  const statuses = new Map(
-    parseNameStatus(
-      await read(["diff", "--name-status", "--no-renames", "-z", from, to])
-    ).map((change) => [change.path, change.status])
-  );
-
   const scope = sessionScope(root, session);
   const names = rows.map((row) => row.path);
-  const flagged = new Set(sensitiveScan(checkout, names, scope).flagged);
+
+  const flagged = new Set(
+    names.filter(
+      (name) =>
+        findSensitiveMatch(path.resolve(root, name), NAMES_ONLY) !== null
+    )
+  );
+
   const skipped = new Set(generated);
 
   const excluded = names.filter(
@@ -153,6 +184,42 @@ export const deliveredDiff = async (
     }
 
     files.push(file);
+  }
+
+  return files;
+};
+
+export const deliveredDiff = async (
+  deps: GitDeps,
+  range: DiffRange
+): Promise<DeliveredFile[]> => {
+  const { cwd, from, to, paths } = range;
+
+  const listed = await gitRaw(
+    deps,
+    cwd,
+    ["diff", "--name-status", "--no-renames", "-z", from, to],
+    readOnlyEnv()
+  );
+
+  const statuses = new Map(
+    parseNameStatus(listed).map((change) => [change.path, change.status])
+  );
+
+  if (paths === undefined) {
+    return await diffFiles(deps, range, ["."], statuses);
+  }
+
+  const wanted = new Set(paths);
+  const changed = [...statuses.keys()].filter((name) => wanted.has(name));
+  const files: DeliveredFile[] = [];
+
+  for (const batch of inBatches(changed)) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one batch at a time bounds the diff text in memory.
+    const found = await diffFiles(deps, range, batch.map(literal), statuses);
+
+    // NOTE: a literal pathspec also selects what lies below the path, as after a file became a folder.
+    files.push(...found.filter((file) => batch.includes(file.path)));
   }
 
   return files;

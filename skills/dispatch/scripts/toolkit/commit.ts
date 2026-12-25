@@ -12,6 +12,8 @@ import { readJsonPayload, readRequiredReason } from "./input.ts";
 import {
   ensureIntegration,
   refuseIntegrationPending,
+  refuseLanded,
+  refuseMovePending,
   refuseSyncPending,
 } from "./integration.ts";
 import { withPostFold } from "./ledger-append.ts";
@@ -32,6 +34,8 @@ const readReviewFix = (ctx: HandlerContext) =>
   );
 
 const openCommit = async (tx: LedgerTransaction, ctx: HandlerContext) => {
+  refuseMovePending(tx.fold);
+  refuseLanded(tx.fold);
   refuseIntegrationPending(tx.fold);
   refuseSyncPending(tx.fold);
 

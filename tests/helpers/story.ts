@@ -6,7 +6,10 @@ import type { DeliveredFile } from "../../skills/dispatch/scripts/toolkit/delive
 import { numberedRows } from "../../skills/dispatch/scripts/toolkit/domain/patch.ts";
 import type { Story } from "../../skills/dispatch/scripts/toolkit/domain/story.ts";
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
-import { integrationCheckout } from "../../skills/dispatch/scripts/toolkit/integration-state.ts";
+import {
+  integrationCheckout,
+  workHistory,
+} from "../../skills/dispatch/scripts/toolkit/integration-state.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { proofView } from "../../skills/dispatch/scripts/toolkit/proof-view.ts";
 import { storyState } from "../../skills/dispatch/scripts/toolkit/story-state.ts";
@@ -30,7 +33,7 @@ const citations = (files: readonly DeliveredFile[]) => {
   return files.slice(0, 1).map(({ path }) => ({ path }));
 };
 
-/** Writes a minimal story of the session's delivered diff; its proof is the first claim, else the plan's commands. */
+/** Writes a minimal story of the session's delivered diff; its proof is the first claim, else the plan's commands, and each follow-up has its line. */
 export const writeStory = async (
   { session, deps }: { session: string; deps: CliDeps },
   overrides: Partial<Story> = {}
@@ -61,6 +64,10 @@ export const writeStory = async (
     ],
     undo: { text: "Revert the commit." },
     checks: [{ title: "Read the file", why: "It shows the new text." }],
+    updates: Array.from(
+      { length: workHistory(fold).followUps },
+      (_, index) => `Update ${index + 1} corrects the text.`
+    ),
     ...overrides,
   };
 

@@ -164,11 +164,21 @@ const PACKET_FORMS = {
   patch: ["--submodule=short", ...PACKET_OPTIONS],
 };
 
-// The format, the two revisions and the excluding pathspecs of a packet call; undefined for any other argv.
+// The format, the two revisions, the literal paths (all without one) and the excluding pathspecs of a packet call; undefined for any other argv.
+const LITERAL = ":(literal)";
+
+const isLiteral = (spec: string) => spec.startsWith(LITERAL);
+
 const packetCall = (
   args: readonly string[]
 ):
-  | { format: string; from: string; to: string; specs: string[] }
+  | {
+      format: string;
+      from: string;
+      to: string;
+      only: string[];
+      specs: string[];
+    }
   | undefined => {
   const found = Object.entries(PACKET_FORMS).find(([, form]) =>
     form.every((arg, at) => args[at] === arg)
@@ -177,16 +187,27 @@ const packetCall = (
   // An unmatched argv keeps no revision, which the bound below refuses.
   const [format, form] = found ?? ["", []];
   const [from = "-", to = "-", ...rest] = args.slice(form.length);
-  const [dashes, dot, ...specs] = rest;
+  const [dashes, ...pathspecs] = rest;
+  const only = pathspecs.filter(isLiteral);
+  const others = pathspecs.filter((spec) => !isLiteral(spec));
+  const specs = only.length > 0 ? others : others.slice(1);
 
   const bounded =
-    format === "names" ? rest.length === 0 : dashes === "--" && dot === ".";
+    format === "names"
+      ? rest.length === 0
+      : dashes === "--" && (only.length > 0 || others[0] === ".");
 
   return found !== undefined &&
     bounded &&
     !from.startsWith("-") &&
     !to.startsWith("-")
-    ? { format, from, to, specs }
+    ? {
+        format,
+        from,
+        to,
+        only: only.map((spec) => spec.slice(LITERAL.length)),
+        specs,
+      }
     : undefined;
 };
 
@@ -288,6 +309,15 @@ const cleanMessage = (text: string) =>
     .replaceAll(/[ \t]+$/gmu, "")
     .replaceAll(/\n{3,}/gu, "\n\n")
     .replaceAll(/^\n+|\n+$/gu, "");
+
+const LOG_PATHS = [
+  "--no-show-signature",
+  "-c",
+  "--format=//%H",
+  "--name-only",
+  "--no-renames",
+  "-z",
+];
 
 const COMMIT_FLAGS = new Set(["-q", "--amend", "--no-edit", "--allow-empty"]);
 
@@ -1799,7 +1829,13 @@ export const gitModel = (ignored: readonly string[] = []) => {
 
   const packetDiff = (
     checkout: Checkout,
-    { format, from, to, specs }: NonNullable<ReturnType<typeof packetCall>>,
+    {
+      format,
+      from,
+      to,
+      only,
+      specs,
+    }: NonNullable<ReturnType<typeof packetCall>>,
     args: readonly string[]
   ) => {
     const before = treeIshOf(checkout, from);
@@ -1823,7 +1859,14 @@ export const gitModel = (ignored: readonly string[] = []) => {
 
     return ok(
       changed(before, after)
-        .filter((name) => !excluders.some((excludes) => excludes(name)))
+        .filter(
+          (name) =>
+            (only.length === 0 ||
+              only.some(
+                (under) => name === under || name.startsWith(`${under}/`)
+              )) &&
+            !excluders.some((excludes) => excludes(name))
+        )
         .map((name) =>
           fileDiff(name, [before.get(name), after.get(name)], format, args)
         )
@@ -2322,6 +2365,32 @@ export const gitModel = (ignored: readonly string[] = []) => {
     );
   };
 
+  // `--contains` with one ref prefix: the first ref, by name, that reaches the commit.
+  const forEachRef = (checkout: Checkout, args: readonly string[]) => {
+    const [count, format, contains, commit = "", prefix = "", ...more] = args;
+    const wanted = commitOf(checkout, commit);
+
+    if (
+      count !== "--count=1" ||
+      format !== "--format=%(refname)" ||
+      contains !== "--contains" ||
+      wanted === undefined ||
+      prefix.startsWith("-") ||
+      prefix === "" ||
+      more.length > 0
+    ) {
+      return unmodelled(["for-each-ref", ...args]);
+    }
+
+    const [found] = [...refs]
+      .flatMap(([name, id]) =>
+        name.startsWith(`${prefix}/`) && ancestors(id).has(wanted) ? [name] : []
+      )
+      .toSorted();
+
+    return ok(found === undefined ? "" : `${found}\n`);
+  };
+
   // SECTION: commits
   // The first line Git prints for a new commit; the change counts below it are left out.
   const committed = (checkout: Checkout, id: string) => {
@@ -2380,8 +2449,70 @@ export const gitModel = (ignored: readonly string[] = []) => {
   };
 
   // `log -1` prints the whole message or the subject of HEAD.
+  // `log -c --format=//%H --name-only --no-renames -z` of one linear range after `--topo-order`, or of the named commits in their order after `--no-walk=unsorted`: each commit with the paths that differ from all its parents.
+  const logPaths = (
+    checkout: Checkout,
+    revisions: readonly string[]
+  ): Result => {
+    const [first = "", ...more] = revisions;
+    const named = first === "--no-walk=unsorted";
+
+    if (!named && first !== "--topo-order") {
+      return unmodelled(["log", ...revisions]);
+    }
+
+    let ids = more;
+
+    if (!named) {
+      const range = revList(checkout, more);
+
+      if (range.exit !== 0) {
+        return range;
+      }
+
+      ids = range.stdout.split("\n").filter(Boolean);
+    }
+
+    if (named ? ids.length === 0 : more.length !== 1) {
+      return unmodelled(["log", ...revisions]);
+    }
+
+    return ok(
+      ids
+        .map((id) => {
+          const parents = commits.get(id)?.parents;
+
+          if (parents === undefined) {
+            return unmodelled(["log", ...revisions]);
+          }
+
+          const [names = [], ...others] = (
+            parents.length === 0 ? [undefined] : parents
+          ).map((parent) => changed(treeOf(parent), treeOf(id)));
+
+          const paths = names.filter((name) =>
+            others.every((list) => list.includes(name))
+          );
+
+          const gap = others.length > 0 ? "\0" : "\n";
+
+          return `//${id}\0${paths.length > 0 ? gap : ""}${paths
+            .map((name) => `${name}\0`)
+            .join("")}`;
+        })
+        .join("")
+    );
+  };
+
   const log = (checkout: Checkout, args: readonly string[]) => {
-    const [count, format, ...extra] = args;
+    if (args.slice(0, LOG_PATHS.length).join(" ") === LOG_PATHS.join(" ")) {
+      return logPaths(checkout, args.slice(LOG_PATHS.length));
+    }
+
+    const [count, format, ...extra] = args.filter(
+      (arg) => arg !== "--no-show-signature"
+    );
+
     const message = commits.get(headCommit(checkout) ?? "")?.message;
 
     if (
@@ -2816,6 +2947,10 @@ export const gitModel = (ignored: readonly string[] = []) => {
 
       case "rev-list": {
         return revList(checkout, rest);
+      }
+
+      case "for-each-ref": {
+        return forEachRef(checkout, rest);
       }
 
       case "diff": {

@@ -7,7 +7,7 @@ import { ToolError } from "../lib/tool-error.ts";
 import { pendingRejectionWarnings } from "./confirmations.ts";
 import { storedPath } from "./contained-path.ts";
 import type { StoredPath } from "./contained-path.ts";
-import { deliveryReadiness } from "./delivery-gates.ts";
+import { deliveryReadiness, followUpEmpty } from "./delivery-gates.ts";
 import type { DeliveryBlock } from "./delivery-gates.ts";
 import type { LintDefect } from "./domain/document-lint.ts";
 import { isGitObjectId } from "./domain/ids.ts";
@@ -28,15 +28,17 @@ import { designGates, incrementBoard } from "./increments.ts";
 import type { IncrementState } from "./increments.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import {
+  baseMoves,
   completionNote,
   currentBase,
   integrationCheckout,
   integrationClosed,
   integrationRecord,
   landedDelivery,
+  openFollowUp,
   pendingIntegration,
+  pendingMove,
   pendingSync,
-  syncedRecords,
   unlandedWrite,
 } from "./integration-state.ts";
 import { checkoutLag } from "./integration.ts";
@@ -386,6 +388,7 @@ export const RESUME_GUIDES = {
   design: "references/verbs/design.md",
   build: "references/verbs/implement.md",
   finish: "references/verbs/implement-finish.md",
+  followUp: "references/follow-up.md",
 } as const;
 
 /** A review reason names the finish guide, because its caller states a plan review; a blocker's `evidence` or `action` comes first, so it names no guide. */
@@ -463,6 +466,13 @@ export const RESUME_ROUTES = {
   delivered: { next: "continue", action: "report complete", guide: "finish" },
   complete: { next: "done", guide: "finish" },
   closed: { next: "inspect", action: "worktree cleanup", guide: "finish" },
+  // follow-up of a delivered session
+  "move-pending": { next: "continue", guide: "followUp" },
+  "follow-up-empty": {
+    next: "continue",
+    action: "worktree commit",
+    guide: "followUp",
+  },
   // design session
   "spec-confirm-pending": {
     next: "inspect",
@@ -541,7 +551,11 @@ export const resumeGuide = (
       bound?.design !== undefined &&
       bound.plan === undefined;
 
-    const phase = planReview ? "build" : own;
+    // The finish guide starts a full verification and review, which a follow-up does not owe.
+    const step =
+      own === "finish" && fold && openFollowUp(fold) ? "followUp" : own;
+
+    const phase = planReview ? "build" : step;
     guide = RESUME_GUIDES[designRun ? "design" : phase];
   }
 
@@ -1038,6 +1052,12 @@ export const resumeStatus = async (ctx: SessionScope) => {
       return result("closed");
     }
 
+    const move = pendingMove(fold);
+
+    if (move) {
+      return result("move-pending", { action: `worktree ${move.data.action}` });
+    }
+
     const syncing = pendingSync(fold);
 
     if (syncing) {
@@ -1051,24 +1071,21 @@ export const resumeStatus = async (ctx: SessionScope) => {
     if (landedDelivery(fold)) {
       const { key } = completionNote(fold);
 
-      if (fold.records.some((row) => row.key === key)) {
-        return result("complete");
-      }
-
-      // A fix after the last round still wants its lite review before the report.
-      const { owed } = owedLite(session, fold);
-
-      return owed?.kind === "code"
-        ? result("fix-review-lite-pending", { owedLite: owed })
-        : result("delivered");
+      return result(
+        fold.records.some((row) => row.key === key) ? "complete" : "delivered"
+      );
     }
 
     const write = unlandedWrite(fold);
-    const synced = syncedRecords(fold).length > 0;
+    const moved = baseMoves(fold).length > 0;
 
     // A write that an earlier base produced is stale after a sync; its checks and review come first.
-    if (write && !(synced && write.data.from !== currentBase(fold))) {
+    if (write && !(moved && write.data.from !== currentBase(fold))) {
       return result("delivery-pending");
+    }
+
+    if (followUpEmpty(fold)) {
+      return result("follow-up-empty");
     }
 
     const read = boundPlan(fold, manifest.repositoryRoot);
@@ -1106,7 +1123,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
       cwd,
       base,
       head,
-      synced,
+      synced: moved,
     });
 
     if (review === null) {

@@ -15,9 +15,16 @@ A walkthrough must let a reader with no context understand a change and decide w
 - **Status never says safe.** Fixed rules give `No open blockers` or `Needs your decision`, proof labels come from the records, and no toolkit text calls the change safe to merge, because a verdict invites approval without examination. Proof sits beside each idea, so the reader need not match claims to a separate section.
 - **One cold read** on medium and high risk. After a long run the host cannot judge what a newcomer misses. The read costs about 70,000 utility-tier tokens, mostly startup, so low risk has none and there is no second pass.
 - **Diffs in the file**, folded and size-limited, so a reader can check a claim without the repository. Anyone who receives the file receives that source code.
+- **A change after delivery reopens the session.** It takes the late-fix path (checks, a light review and a proof decision) and lands as its own commit, because the page earns trust from its proof labels, so new code needs the same proof as the rest. The cost is a full check run and a light review even for one line. It gets no second cold read.
+- **The page is rewritten, with a list of updates.** The same file explains the work as it now stands, so a new reader gets one story, and "Updated since the first version" shows a returning reader what is new. Diffs cover only files that this work touched and mark those that other commits also changed.
+- **Outside commits join only by name**, because the user or another agent may already have made the change, while unrelated work must stay out.
+- **A squash only on request.** The final report offers it when it is safe; the toolkit does it, because the page and the records cite the commits that it replaces. Separate commits let a returning reviewer read only the new part.
+- **Delivered sessions only.** The page covers work that a Dispatch session delivered, because its status and proof labels come from the records of that session.
 - **Session data stays out:** chat quotes, hashes, raw records and local paths remain in the session folder, because the file is meant to be passed on.
 
-Rejected: HTML plus a Markdown copy; a cheap model that drafts the story; records with no authored text (they keep jargon that a reader cannot follow); a "safe to merge" verdict; a link to the commit instead of diffs; a cold read on every run. An `explain` verb that writes the page for work with no plan is left for a separate change.
+Rejected: HTML plus a Markdown copy; a cheap model that drafts the story; records with no authored text (they keep jargon that a reader cannot follow); a "safe to merge" verdict; a link to the commit instead of diffs; a cold read on every run.
+
+Rejected for changes after delivery: a direct edit that only refreshes the page (it mixes proven and unproven code); an update section added at the end each time (a new reader must piece together the final state); every commit since the delivery (it pulls in unrelated work); a squash question after every edit (it interrupts each time, and an early squash is repeated); a squash without asking (it hides what changed and rewrites commits that may be shared); leaving the squash to the code host's merge (it helps only a merge through a pull request).
 
 ## Consequences
 

@@ -8,7 +8,7 @@ The reader has not seen the task, the repository or this session, and decides fr
 
 ```json
 {
-  "title": "You can now ask for another review round at any time",
+  "title": "You can ask for another review at any time",
   "outcome": "A finished review no longer blocks a second look.",
   "why": {
     "text": "A late doubt had no way back into review.",
@@ -37,7 +37,7 @@ The reader has not seen the task, the repository or this session, and decides fr
       "effect": "Review cost grows with each request."
     }
   ],
-  "undo": { "text": "Revert the commit; no stored data changes." },
+  "undo": { "text": "A revert is enough; no stored data changes." },
   "checks": [
     {
       "title": "Ask twice",
@@ -55,16 +55,21 @@ The reader has not seen the task, the repository or this session, and decides fr
 | `flow` (optional) | How did the steps go before, and how do they go now? |
 | `ideas` | What changed, which lines show it and what proves it? |
 | `risks` | What could still go wrong, and who feels it (`effect`)? |
-| `undo` | How do I take the change back? |
+| `undo` | What else must I know to take the change back? |
 | `checks` | What can I try to see it work? |
 
-- Shape: at least one idea and one risk, and 1 to 3 checks. A check takes `run` (a command), `path` (a file to read) or neither. Unknown keys are refused.
-- Ideas: the first three show in full. Each further one shows its title and expands to the rest.
-- Word limit: 500 visible words, split on whitespace. `detail.text` and everything but the title of the fourth and later ideas do not count.
-- Detail: any of `why`, an idea, a risk, `undo` and a check takes `detail: {label, text}`. Add it to explain a visible point further; never put the only sign of a problem there.
+- Shape: at least one idea and one risk, 1 to 3 checks. A check takes `run` (a command), `path` (a file to read) or neither. Unknown keys are refused.
+- Ideas: the first three show in full, each later one as a title that expands.
+- Word limit: 500 visible words, split on whitespace; `detail.text`, `updates` and the folded part of an idea do not count.
+- Detail: `why`, an idea, a risk, `undo` and a check take `detail: {label, text}`. Use it to explain a visible point, never as the only sign of a problem.
+- Undo: point at no list, command or number of commits: a squash changes them, and the page adds its own revert command.
 - IDs: name no requirement, decision, criterion, task, finding or claim ID outside `refs`, `ref` and the path of a delivered file. Say what the thing is instead.
 - Citations: every idea cites at least one file of the delivered diff. `lines` is `"n"` or `"n-m"` on the new side: at most 25 diff lines inside one hunk, removed lines included, with at least one changed line. `note` says what to look for.
-- Proof: each `refs` entry is a claim ID of the verification record, else a criterion ID. A `missing` criterion proves nothing. The toolkit labels the line by its weakest ref, so write what the proof shows and leave the grade to the label.
+- Proof: each `refs` entry is a claim ID of the verification record, else a criterion ID. A `missing` criterion proves nothing. The toolkit labels the line by its weakest ref, so write what the proof shows, not its grade.
+
+## After a follow-up
+
+First make every part describe the work as it now stands, because a new reader never saw the first version. Then add to `"updates": ["…"]` one line for each follow-up, oldest first: what changed and why, in your own words, never as a chat quote, and at most 40 words. Call it an update, because "follow-up" and "reopened" mean nothing to the reader. Name no commit: the page adds them.
 
 ## Field notes
 

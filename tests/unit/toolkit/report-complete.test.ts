@@ -11,6 +11,8 @@ import {
   defined,
   jsonObject,
   listOf,
+  narrow,
+  numeric,
   optional,
   readJson,
   text,
@@ -34,6 +36,7 @@ import {
   reportFixture,
   invoke,
   recordDelivered,
+  openFollowUpWork,
 } from "./helpers/report-fixture.ts";
 import { leaseNames, skipLowApproval } from "./helpers/session.ts";
 
@@ -637,13 +640,14 @@ test("report complete delivery binds evidence and delivery to the locked tree an
   });
   let result = await invoke(f, "report", "complete");
   assert.equal(result.exit, 4);
+  assert.equal(result.output.reason, "undelivered");
+
+  await delivered(next.head);
+  result = await invoke(f, "report", "complete");
+  assert.equal(result.exit, 4);
   assert.equal(result.output.reason, "criteria-unmet");
 
   await recordPlanChecks(f, next.tree);
-  result = await invoke(f, "report", "complete");
-  assert.equal(result.exit, 4);
-  assert.equal(result.output.reason, "undelivered");
-  await delivered(next.head);
   const invokeResult12 = await invoke(f, "report", "complete");
 
   assert.equal(invokeResult12.exit, 0);
@@ -651,15 +655,13 @@ test("report complete delivery binds evidence and delivery to the locked tree an
   repo.write({ "src/task-1.ts": "dirty\n" });
   result = await invoke(f, "report", "complete");
   assert.equal(result.exit, 4);
-  assert.equal(result.output.reason, "criteria-unmet");
-  assert.match(result.output.summary, /dirty checkout/iu);
+  assert.equal(result.output.reason, "undelivered");
 
+  // The delivered source answers for the work once the checkout is gone.
   fs.rmSync(repo.checkout, { recursive: true });
   result = await invoke(f, "report", "complete");
-  assert.equal(result.exit, 4);
-  assert.equal(result.output.reason, "no-integration");
+  assert.equal(result.exit, 0, result.output.summary);
 
-  repo.git.worktree(repo.checkout, next.head);
   const expanded = f.artifact("expanded.plan.md", reportPlan(2));
   await append(f, {
     kind: "bind",
@@ -958,4 +960,39 @@ test("report complete lists the integration changes against the current base aft
     ]
   );
   assert.deepEqual(reported.deviations.unplannedPaths, ["src/unplanned.ts"]);
+});
+
+/** Completes a session with three commits of the work; returns how many of them the report offers to squash. */
+const squashOffer = async (
+  others: boolean,
+  pushed: (first: string) => string[] | undefined = () => {}
+) => {
+  const f = await fixture(1);
+  const repo = await openIntegration(f);
+  const work = await openFollowUpWork(f, repo, { others });
+  await recordPlanChecks(f, work.tree);
+  await work.land();
+
+  const update = pushed(`${work.named}^`);
+
+  if (update) {
+    await f.deps.run(["git", "update-ref", ...update], { cwd: f.root });
+  }
+
+  const { exit, output, value } = await invoke(f, "report", "complete");
+  assert.equal(exit, 0, output.summary);
+
+  return narrow(
+    value,
+    withFields({ squash: optional(withFields({ commits: numeric })) })
+  ).squash?.commits;
+};
+
+test("report complete offers a squash only while it is safe", async () => {
+  assert.equal(await squashOffer(false), 3);
+  assert.equal(await squashOffer(true), undefined);
+  assert.equal(
+    await squashOffer(false, (first) => ["refs/remotes/origin/main", first]),
+    undefined
+  );
 });

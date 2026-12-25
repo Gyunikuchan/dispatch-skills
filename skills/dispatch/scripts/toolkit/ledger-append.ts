@@ -15,11 +15,11 @@ import {
   isLiteNoteKey,
 } from "./domain/fix-review-lite.ts";
 import type { GitDeps } from "./git.ts";
-import { foldLedger } from "./ledger.ts";
+import { foldLedger, foldRows } from "./ledger.ts";
 import { LOCK_WAIT_MS, withLease } from "./lock.ts";
 import type { LockDeps } from "./lock.ts";
 import { present } from "./narrow.ts";
-import { defaultKey, validateRecord } from "./records.ts";
+import { allRows, defaultKey, validateRecord } from "./records.ts";
 import type { Fold, Hashes, LedgerRecord, RecordInput } from "./records.ts";
 
 const stampRecord = (
@@ -77,6 +77,8 @@ export interface AppendResult {
 
 interface AppendBatch {
   results: AppendResult[];
+  /** The stored row of each result; a row that ends a dropped follow-up or a cancelled move is not live. */
+  rows: LedgerRecord[];
   warnings: string[];
 }
 
@@ -124,7 +126,7 @@ const prepareRecord = (
       throw new ToolError("key-conflict", `key ${key} has different content`);
     }
 
-    return { seq: existing.seq };
+    return { existing };
   }
 
   const prepared = rule.prepare?.(record, { ...context, key });
@@ -149,18 +151,15 @@ const commitBatch = async (
   // One read serves the batch, so every decision in it binds one tree.
   let head: ReturnType<typeof integrationHeadTree> | undefined;
 
-  const working: Fold = {
-    records: [...fold.records],
-    lastSeq: fold.lastSeq,
-  };
-
   const context = {
     session,
     root: readManifest(session).repositoryRoot,
-    fold: working,
+    fold,
   };
 
   const results: AppendResult[] = [];
+  const rows: LedgerRecord[] = [];
+  const freedKeys = new Map<number, string>();
   const toWrite: (LedgerRecord & JsonObject)[] = [];
   const warnings: string[] = [];
 
@@ -178,38 +177,44 @@ const commitBatch = async (
 
     const prepared = prepareRecord(context, validated, judged);
 
-    if ("seq" in prepared) {
-      results.push({ seq: prepared.seq, deduped: true });
+    if ("existing" in prepared) {
+      results.push({ seq: prepared.existing.seq, deduped: true });
+      rows.push(prepared.existing);
       continue;
     }
 
     const stored = stampRecord(
       prepared.record,
       prepared.key,
-      working.lastSeq + 1,
+      context.fold.lastSeq + 1,
       new Date(deps.clock()).toISOString()
     );
 
     admit?.(stored);
-    working.records.push(stored);
-    working.lastSeq = stored.seq;
+
+    if ((context.fold.dropped ?? []).some((row) => row.key === stored.key)) {
+      freedKeys.set(stored.seq, `${stored.key}#${stored.seq}`);
+    }
+
+    context.fold = foldRows([...allRows(context.fold), stored]);
     toWrite.push(stored);
     results.push({ seq: stored.seq, deduped: false });
+    rows.push(stored);
     warnings.push(...prepared.warnings);
   }
 
-  checkStepBack(session, working, toWrite);
+  checkStepBack(session, context.fold, toWrite);
 
   if (toWrite.length) {
     writeDb(session, (tx) => {
-      insertLedgerRows(tx, toWrite);
+      insertLedgerRows(tx, toWrite, freedKeys);
     });
   }
 
-  fold.records.push(...toWrite);
-  fold.lastSeq = working.lastSeq;
+  // Callers hold this fold through the lease, so it changes in place.
+  Object.assign(fold, context.fold);
 
-  return { results, warnings };
+  return { results, rows, warnings };
 };
 
 export const withLedger = async <T>(

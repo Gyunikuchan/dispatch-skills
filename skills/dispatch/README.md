@@ -131,7 +131,7 @@ flowchart TD
 2. **Plan and review:** Dispatch writes the **plan** (or a **design** for large work), and reviewers on other platforms try to break it. You can approve a plan while they work. `plan` and `design` stop here.
 3. **Build:** writers implement each task in its own worktree, working to the plan's check commands.
 4. **Prove:** Dispatch runs every plan check on the combined result, then proves the behaviour by running it while the code is reviewed. Fixes run the affected tests, a fix that changes proved behaviour is proved again, and every plan check runs once more on a changed final tree.
-5. **Deliver:** you get one local commit on your branch and a walkthrough page. A design repeats steps 2–5 for each increment.
+5. **Deliver:** you get one local commit on your branch and a walkthrough page. A design repeats steps 2–5 for each increment. Ask for a tweak afterwards and the same session lands it as another commit and updates the page ([change something after delivery](references/readme/implement.md#change-something-after-delivery)).
 
 ### When Dispatch asks you
 
@@ -157,7 +157,7 @@ To pass the walkthrough on, send the file: GitHub and Gmail show HTML as raw cod
 
 ## Safety and your branch
 
-- **One local commit:** Dispatch works in its own worktrees and lands the verified result as one commit on your current branch. Your approval of the plan covers it, and the prompt says so. It never pushes or opens a PR. Undo it with `git revert`.
+- **One local commit:** Dispatch works in its own worktrees and lands the verified result as one commit on your current branch. Your approval of the plan covers it, and the prompt says so. A change that you ask for after delivery gets its own commit. Dispatch never pushes or opens a PR. Undo a commit with `git revert`.
 - **Your work is safe:** your checkout stays untouched until delivery, and delivery refuses rather than overwrite your uncommitted changes.
 - **Contained platform delegates:** external agents run without your ambient credentials, inside an OS sandbox where the platform has one, and reviewers work read-only: they output only their reply, launch no subagents and run no test or build command. [Sandboxing](references/readme/configuration.md#sandboxing-and-platform-details) has the per-platform details.
 - **Interrupted runs resume:** reuse the same chat, or ask your agent to list Dispatch sessions and pick one.

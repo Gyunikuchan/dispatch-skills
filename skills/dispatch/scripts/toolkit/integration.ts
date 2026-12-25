@@ -17,10 +17,13 @@ import type { CliDeps, HandlerContext } from "./handler.ts";
 import {
   integrationClosed,
   integrationRecord,
+  landedDelivery,
   openingRows,
   pendingIntegration,
+  pendingMove,
   pendingSync,
 } from "./integration-state.ts";
+import type { IntegrateRow } from "./integration-state.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
 import { refuse } from "./output.ts";
 import { requireBoundPlan } from "./plan-view.ts";
@@ -43,6 +46,30 @@ export const refuseSyncPending = (fold: Fold) => {
     refuse(
       "sync-pending",
       "A caller sync is pending in the integration worktree; run worktree deliver to complete it"
+    );
+  }
+};
+
+/** Another action would change the branch or the records under a move that stopped halfway; `own` is the action that finishes it. */
+export const refuseMovePending = (
+  fold: Fold,
+  own?: IntegrateRow<"move-started">["data"]["action"]
+) => {
+  const action = pendingMove(fold)?.data.action;
+
+  if (action !== undefined && action !== own) {
+    refuse(
+      "move-pending",
+      `worktree ${action} stopped before it finished; rerun worktree ${action} first`
+    );
+  }
+};
+
+export const refuseLanded = (fold: Fold) => {
+  if (landedDelivery(fold)) {
+    refuse(
+      "reopen-required",
+      "The delivery has landed, so the integration takes no more work; run worktree reopen, then make the change in its checkout"
     );
   }
 };
@@ -75,6 +102,7 @@ export const ensureIntegration = async (
 
   if (record) {
     if (!fs.existsSync(cwd)) {
+      refuseLanded(tx.fold);
       await restoreCheckout(ctx, cwd, { branch });
     }
 

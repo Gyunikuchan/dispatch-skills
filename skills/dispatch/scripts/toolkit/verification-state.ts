@@ -7,6 +7,7 @@ import { commitPaths } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import {
   integrationRecord,
+  openingFixes,
   openingRows,
   openingSeq,
 } from "./integration-state.ts";
@@ -140,7 +141,7 @@ const unaffectedRuling = (fold: Fold, commit: string, seq: number) =>
       row.data.ruling === "unaffected"
   );
 
-/** Fix commits after the head that the first proof of the integration tested. */
+/** Fix commits and included commits after the head that the first proof of the integration tested. */
 export const lateFixes = (fold: Fold): LateFixes => {
   const warnings = new Set<string>();
   const otherWarnings: string[] = [];
@@ -169,10 +170,10 @@ export const lateFixes = (fold: Fold): LateFixes => {
 
   const start = proof && testedHeadSeq(fold, proof);
 
-  const fixes = openingRows(fold, "fix")
-    .filter((row) => start !== undefined && row.seq > start)
+  const fixes = openingFixes(fold)
+    .filter((fix) => start !== undefined && fix.seq > start)
     .map((fix): LateFix => {
-      const { commit, reason } = fix.data;
+      const { commit, reason } = fix;
       const known = { commit, reason, seq: fix.seq };
 
       const recheck = verifications.find(
@@ -298,11 +299,25 @@ const prefixFold = (fold: Fold, seq: number): Fold => ({
   records: fold.records.filter((row) => row.seq <= seq),
 });
 
-/** A fix after the closing verification never reopens the re-check, and rulings close nothing when no fix was unaddressed at the re-check. */
-const isRecheckClosed = (
+/** The records that judge a re-check: a reopening moves the expected head, so only the records before the first one after it count. */
+const recheckFold = (
   fold: Fold,
   recheck: IntegrateRow<"verification-recheck">
+) => {
+  const reopened = openingRows(fold, "reopened").find(
+    (row) => row.seq > recheck.seq
+  );
+
+  return reopened ? prefixFold(fold, reopened.seq - 1) : fold;
+};
+
+/** A fix after the closing verification never reopens the re-check, and rulings close nothing when no fix was unaddressed at the re-check. */
+const isRecheckClosed = (
+  whole: Fold,
+  recheck: IntegrateRow<"verification-recheck">
 ): boolean => {
+  const fold = recheckFold(whole, recheck);
+
   const owed = new Set(
     unaddressedFixes(prefixFold(fold, recheck.seq)).map((fix) => fix.commit)
   );

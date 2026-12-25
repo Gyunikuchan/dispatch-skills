@@ -4,6 +4,7 @@ import { toPosixPath } from "../lib/fs-ext.ts";
 import { launchDigest } from "../lib/usage/dispatch-role.ts";
 import type { StoredCapture } from "./capture-store.ts";
 import { callKeyOf } from "./capture-store.ts";
+import { diagnosticSubject } from "./diagnostics-capture.ts";
 import type { SubagentSpan } from "./diagnostics-hosts.ts";
 import type { ReviewedRound, placesOf } from "./diagnostics-rounds.ts";
 import {
@@ -19,6 +20,7 @@ import type {
 } from "./domain/diagnostics-facts.ts";
 import { nativePromptName, PROMPTS_DIR } from "./fanout/store.ts";
 import type { SlotOutcome } from "./fanout/store.ts";
+import type { DroppedSpan } from "./ledger.ts";
 import { slotRecord } from "./review-state.ts";
 
 const nativeRank = (row: InvocationFacts) => {
@@ -126,8 +128,45 @@ const launchIdentityOf = (row: CapturedInvocation) =>
 const nativeKey = (subject: string, slot: string | undefined) =>
   JSON.stringify([subject, slot]);
 
+// SECTION: Dropped follow-ups
+
+/** One line for the cost of every dropped follow-up; its name is no stage, so the cost stays unattributed. */
+export const DROPPED_PHASE = {
+  key: "dropped-follow-ups",
+  name: "dropped follow-ups",
+} as const;
+
+export const droppedAt = (spans: readonly DroppedSpan[], atMs: number) =>
+  spans.find(({ startMs, endMs }) => atMs >= startMs && atMs <= endMs);
+
+const droppedLaunch = (
+  spans: readonly DroppedSpan[],
+  row: CapturedInvocation,
+  capture: StoredCapture
+) => droppedAt(spans, row.startMs ?? capture.start);
+
+/** Gives each launch of a dropped follow-up a subject of its own, because a later round can have the same number and folder path. */
+export const detachDropped = (
+  captures: readonly StoredCapture[],
+  spans: readonly DroppedSpan[]
+): StoredCapture[] =>
+  captures.map((capture) => ({
+    ...capture,
+    invocations: capture.invocations.map((row) => {
+      const span = droppedLaunch(spans, row, capture);
+
+      return span && row.subject !== undefined
+        ? { ...row, subject: diagnosticSubject(`${row.subject}|${span.seq}`) }
+        : row;
+    }),
+  }));
+
+// SECTION: Launches
+
+/** Reads the captures as `detachDropped` returns them. */
 export const launchesOf = (
   captures: readonly StoredCapture[],
+  dropped: readonly DroppedSpan[],
   rounds: readonly ReviewedRound[],
   places: ReturnType<typeof placesOf>
 ) => {
@@ -178,7 +217,13 @@ export const launchesOf = (
 
   for (const capture of captures) {
     for (const row of capture.invocations) {
-      add(row, callKeyOf(capture), capture.start);
+      add(
+        row,
+        droppedLaunch(dropped, row, capture)
+          ? DROPPED_PHASE.key
+          : callKeyOf(capture),
+        capture.start
+      );
     }
   }
 

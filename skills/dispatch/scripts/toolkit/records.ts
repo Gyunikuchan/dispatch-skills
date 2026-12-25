@@ -80,7 +80,11 @@ export type RecordInput<K extends Kind = Kind> = K extends PhasedKind
     : never;
 
 export interface Fold {
+  /** The live rows, which every gate and view reads. */
   records: LedgerRecord[];
+  /** The rows of dropped follow-ups and cancelled moves; a hand-built fold may omit them. */
+  dropped?: LedgerRecord[];
+  /** Counts the dropped rows too. */
   lastSeq: number;
 }
 
@@ -737,6 +741,53 @@ interface IntegrateContract extends PhasedContract {
   readonly phases: Readonly<Record<string, IntegratePhase>>;
 }
 
+// SECTION: Follow-up moves
+
+const reopenedFields = {
+  from: git,
+  to: git,
+  head: git,
+  merge: git,
+  included: listOf(
+    nested({ commit: git, reason: text }),
+    "an array of objects with commit, reason"
+  ),
+};
+
+const droppedFields = { reason: text, head: git, ref: text };
+
+const squashedFields = {
+  commit: git,
+  replaced: listOf(git, "an array of full Git object ids"),
+  ref: text,
+};
+
+const MOVE_ENDS = {
+  reopened: nested({ phase: choice("reopened"), ...reopenedFields }),
+  dropped: nested({ phase: choice("dropped"), ...droppedFields }),
+  squashed: nested({ phase: choice("squashed"), ...squashedFields }),
+};
+
+type MoveEnd = Parsed<(typeof MOVE_ENDS)[keyof typeof MOVE_ENDS]>;
+
+const MOVE_END_SHAPE =
+  "the complete data of a reopened, dropped or squashed row";
+
+const moveEnd: Rule<MoveEnd> = {
+  shape: MOVE_END_SHAPE,
+  parse: (value, field) => {
+    const phase = isRecord(value) ? value["phase"] : undefined;
+
+    if (phase !== "reopened" && phase !== "dropped" && phase !== "squashed") {
+      invalid(field, MOVE_END_SHAPE);
+    }
+
+    return MOVE_ENDS[phase].parse(value, field);
+  },
+};
+
+const moveAction = choice("reopen", "drop", "squash");
+
 const incrementIdentity = {
   increment: incrementId,
   sessionDir: repositoryPath,
@@ -975,6 +1026,18 @@ const LEDGER_KINDS = {
         movesTree: true,
         fields: { commit: git, source: git, differing: optional(array) },
       },
+      reopened: {
+        movesTree: true,
+        head: "merge",
+        fields: reopenedFields,
+      },
+      dropped: { movesTree: false, fields: droppedFields },
+      squashed: { movesTree: false, fields: squashedFields },
+      "move-started": {
+        movesTree: false,
+        fields: { action: moveAction, from: git, to: git, end: moveEnd },
+      },
+      "move-cancelled": { movesTree: false, fields: { action: moveAction } },
       closed: {
         movesTree: false,
         fields: { reason: text },
@@ -1086,6 +1149,10 @@ export function rowsOf(
       (phases.length === 0 || ("phase" in data && phases.includes(data.phase)))
   );
 }
+
+/** Every stored row in order, the dropped ones too. */
+export const allRows = ({ records, dropped = [] }: Fold) =>
+  [...records, ...dropped].toSorted((a, b) => a.seq - b.seq);
 
 export const latest = <K extends Kind>(fold: Fold, kind: K) =>
   fold.records.findLast((record) => isKind(record, kind));

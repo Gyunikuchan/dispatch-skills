@@ -19,6 +19,7 @@ import { codeReviewOwed } from "./gates.ts";
 import { gitOk, isAncestor, readOnlyEnv, headCommit } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { preservedInspections } from "./inspection-sync.ts";
+import { openFollowUp, openingFixes } from "./integration-state.ts";
 import type { OwedSyncReview } from "./integration-state.ts";
 import { lateFixScope } from "./late-fix-paths.ts";
 import { nextOwedLite } from "./lite-debt.ts";
@@ -42,6 +43,7 @@ import {
 
 /** Each reason of a delivery block; the delivery help names them all. */
 export const DELIVERY_REASONS = [
+  "follow-up-empty",
   "review-confirmation-required",
   "coverage-required",
   "review-required",
@@ -56,6 +58,7 @@ type DeliveryReason = (typeof DELIVERY_REASONS)[number];
 
 /** The status route that a block selects; `review` routes by the round state, the others name the step that clears the gate. */
 type DeliveryRoute =
+  | "follow-up-empty"
   | "review"
   | "checks-pending"
   | "inspection-pending"
@@ -83,6 +86,17 @@ const reviewBlock = (
   route: "review",
   message,
 });
+
+// SECTION: follow-up
+
+/** An open follow-up without a named commit or a commit of its own would deliver nothing. */
+export const followUpEmpty = (fold: Fold) => {
+  const open = openFollowUp(fold);
+
+  return (
+    open !== undefined && !openingFixes(fold).some(({ seq }) => seq >= open.seq)
+  );
+};
 
 // SECTION: review convergence
 
@@ -170,7 +184,7 @@ const unsettledMust = (
 
 const unrecordedCommit = (fold: Fold, commits: readonly string[]) => {
   const recorded = new Set(
-    rowsOf(fold, "integrate", "fix", "synced").map(({ data }) =>
+    rowsOf(fold, "integrate", "fix", "synced", "reopened").map(({ data }) =>
       data.phase === "fix" ? data.commit : data.merge
     )
   );
@@ -445,6 +459,15 @@ export const deliveryReadiness = async (
   fold: Fold,
   cwd: string
 ): Promise<DeliveryBlock | null> => {
+  if (followUpEmpty(fold)) {
+    return {
+      reason: "follow-up-empty",
+      route: "follow-up-empty",
+      message:
+        "The open follow-up holds no change; make it in the integration checkout and run worktree commit, or run worktree drop",
+    };
+  }
+
   const states = boundRejections(ctx, fold);
   const rejection = rejectionBlock(states);
 

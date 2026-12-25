@@ -14,7 +14,13 @@ import type { StoredCapture } from "./capture-store.ts";
 import { callStageOf, callKeyOf, readCaptures } from "./capture-store.ts";
 import type { HostPorts, HostReadLog } from "./diagnostics-hosts.ts";
 import { readHosts, rowsInSeveralRuns } from "./diagnostics-hosts.ts";
-import { withNativeSpans, launchesOf } from "./diagnostics-launches.ts";
+import {
+  detachDropped,
+  DROPPED_PHASE,
+  droppedAt,
+  launchesOf,
+  withNativeSpans,
+} from "./diagnostics-launches.ts";
 import type { ReviewedRound } from "./diagnostics-rounds.ts";
 import {
   placesOf,
@@ -40,7 +46,7 @@ import { joinWarnings } from "./domain/format.ts";
 import { reviewStageOf } from "./domain/ids.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { diagnosticsOn } from "./host-config.ts";
-import { foldLedger } from "./ledger.ts";
+import { droppedSpans, foldLedger } from "./ledger.ts";
 import { binding, latest, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { readRetro, retroWarning } from "./retro.ts";
@@ -332,7 +338,9 @@ const readRun = (
 
   const rounds = readReviewedRounds(session, report);
   const places = placesOf(rounds);
-  const { captures, ...store } = readStore();
+  const dropped = droppedSpans(fold);
+  const { captures: stored, ...store } = readStore();
+  const captures = detachDropped(stored, dropped);
   const { phases, milestones } = phasesOf(captures, rounds, places);
   const windows = roundWindows(captures, places, fold.records);
 
@@ -349,8 +357,8 @@ const readRun = (
   const invocations = withNativeSpans(
     session,
     rounds,
-    hosts.spans,
-    launchesOf(captures, rounds, places)
+    hosts.spans.filter(({ startMs }) => !droppedAt(dropped, startMs)),
+    launchesOf(captures, dropped, rounds, places)
   );
 
   const runOf = slotRuns(invocations);
@@ -396,7 +404,9 @@ const readRun = (
     os: process.platform,
     ...(hostNames.length && { hosts: hostNames }),
     ...startOf(captures, hostContext),
-    phases,
+    phases: invocations.some(({ phase }) => phase === DROPPED_PHASE.key)
+      ? [...phases, DROPPED_PHASE]
+      : phases,
     invocations,
     reviews: rounds.flatMap((round) => reviewFacts(round, fold) ?? []),
     ...(reviewChoices.length && { reviewChoices }),

@@ -75,6 +75,57 @@ describe("worktree cleanup on the Git model", () => {
     }
   });
 
+  it("keeps the integration of an open follow-up and of a pending move, and removes it after the drop", async () => {
+    const { w } = await landed();
+
+    await w.deliver();
+
+    const source = await w.git(w.integration, "rev-parse", "HEAD");
+    const to = await w.git(w.root, "rev-parse", "HEAD");
+
+    const dropped = {
+      phase: "dropped",
+      reason: "not wanted",
+      head: source,
+      ref: "refs/dispatch/test/dropped/1",
+    };
+
+    const keeps = async (step: string) => {
+      const cleaned = await w.cleanup();
+
+      assert.equal(
+        row(cleaned.value, INTEGRATION_PATH).reason,
+        "non-terminal",
+        step
+      );
+    };
+
+    await w.add("integrate", {
+      phase: "reopened",
+      from: to,
+      to,
+      head: source,
+      merge: source,
+      included: [],
+    });
+    await keeps("open follow-up");
+    await w.add("integrate", {
+      phase: "move-started",
+      action: "drop",
+      from: source,
+      to: source,
+      end: dropped,
+    });
+    await keeps("pending drop");
+    await w.add("integrate", dropped);
+
+    const cleaned = await w.cleanup();
+
+    assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
+    assert.ok(cleaned.value.removed.includes(INTEGRATION_PATH));
+    assert.ok(!(await w.isRegistered(w.integration)));
+  });
+
   it("restores a missing registered control link before cleanup checks", async () => {
     const { w, writer } = await landed();
 

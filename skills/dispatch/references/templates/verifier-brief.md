@@ -48,6 +48,10 @@ Carried rows come from earlier records or a lost lead of this cycle and cover th
 Retired claims {{retired}} stay closed; re-emit none.
 
 <!-- /retired -->
+<!-- recheckIncluded -->
+Re-check: the diff from the base does not hold these covered commits; read each against its first parent with `git show`: {{recheckIncluded}}.
+
+<!-- /recheckIncluded -->
 <!-- recheckTests -->
 Re-check: the covered fix commits changed these test files; read them before you grade their claims: {{recheckTests}}.
 

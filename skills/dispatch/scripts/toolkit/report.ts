@@ -24,22 +24,22 @@ import {
 import type { ParsedPlan } from "./domain/types.ts";
 import {
   criterionStatusCounts,
-  criterionStatuses,
   currentTree,
   inspectionSubjects,
+  isCleanTree,
   verifiedStage,
 } from "./evidence.ts";
 import { commitPaths, headCommit, isAncestor } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { diagnosticsOn } from "./host-config.ts";
-import { preservedInspections } from "./inspection-sync.ts";
 import {
   completionNote,
-  currentBase,
   integratedTasks,
   integrationCheckout,
   integrationRecord,
   landedDelivery,
+  openFollowUp,
+  workHistory,
 } from "./integration-state.ts";
 import { lateFixScope } from "./late-fix-paths.ts";
 import { withLedger } from "./ledger-append.ts";
@@ -59,7 +59,8 @@ import { deliveredSourceRef } from "./refs.ts";
 import { retroWarning } from "./retro.ts";
 import { reviewRows } from "./review-findings.ts";
 import { completedReviewRounds } from "./review-state.ts";
-import { planStem, storyState } from "./story-state.ts";
+import { squashState } from "./squash.ts";
+import { planStem, storyState, workState } from "./story-state.ts";
 import { currentRuntimeVerification } from "./verification-state.ts";
 import { renderVerificationSummary } from "./verification-summary.ts";
 import { isScreenshot, walkthroughPage } from "./walkthrough-page.ts";
@@ -108,17 +109,17 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
   const integration = integrationRecord(fold);
   const integrationPath = integrationCheckout(ctx.session, fold);
 
-  const head =
-    integrationPath === null
-      ? null
-      : await headCommit(ctx.deps, integrationPath);
-
-  const current =
-    integrationPath === null
-      ? null
-      : await currentTree(ctx.deps, ctx.session, integrationPath);
-
   const checkRows = checks(plan);
+
+  const { content, criteria } = await workState(
+    ctx,
+    fold,
+    integrationPath,
+    checkRows
+  );
+
+  const head = content?.head ?? null;
+  const current = content?.trees ?? null;
 
   const fixes = rowsOf(fold, "integrate", "fix").flatMap(
     ({ data: { commit, reason, reviewFix } }) =>
@@ -187,27 +188,6 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
     });
   }
 
-  const preserved =
-    current === null || integrationPath === null
-      ? undefined
-      : await preservedInspections(
-          ctx.deps,
-          integrationPath,
-          fold,
-          checkRows,
-          current
-        );
-
-  const statusRows = criterionStatuses(fold, checkRows, current, preserved);
-
-  const landed = landedDelivery(fold);
-
-  const deliveredAtHead =
-    landed !== undefined &&
-    typeof head === "string" &&
-    head !== "" &&
-    landed.record.data.source === head;
-
   const planTaskIds = new Set(plan.tasks.map((task) => task.id));
 
   const integrated = integratedTasks(fold).filter((task) =>
@@ -243,9 +223,10 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
     integrationPath,
     head,
     current,
-    statuses: statusRows,
-    landed,
-    deliveredAtHead,
+    statuses: criteria,
+    landed: landedDelivery(fold),
+    // Without an integration there is no commit to start from.
+    history: integration ? workHistory(fold) : undefined,
     integrated: integrated.length,
     rejectionConfirmations,
     confirmationError,
@@ -287,7 +268,7 @@ const materialize = (
   snapshot: Snapshot,
   story: StoryState
 ) => {
-  const { plan, landed, integration } = snapshot;
+  const { plan, landed, integration, history } = snapshot;
 
   const changes = story.files.map((file) => ({
     action: changeAction[file.action],
@@ -417,18 +398,21 @@ const materialize = (
     planTitle: plan.title || snapshot.planStem,
     repositoryRoot: root,
     session: ctx.session,
-    commit,
     branch: integration?.data.dest.branch ?? null,
     noop: landed?.record.data.noop === true,
+    commits: story.commits,
+    updates: history?.perUpdate.slice(1) ?? [],
+    followUpOpen: openFollowUp(snapshot.fold) !== undefined,
     diffRange: {
       // NOTE: without an integration there is no base, and no file to diff.
-      base: integration ? currentBase(snapshot.fold) : "HEAD",
+      base: history?.base ?? "HEAD",
       commit: commit ?? snapshot.head ?? "HEAD",
     },
     risk: { tier: plan.risk.level, reason: plan.risk.reason },
     story: story.story ?? null,
     storyProblems: story.problems,
     files: story.files,
+    shared: story.shared,
     scope: lateFixScope(plan),
     criteria: snapshot.statuses.map((row) => ({
       ...row,
@@ -495,13 +479,43 @@ const materialize = (
   return { view, value };
 };
 
+/** Writes the brief of the one cold read, which a plan above low Risk gets before its first delivery. */
+const writeColdRead = (
+  ctx: HandlerContext,
+  snapshot: Snapshot,
+  story: StoryState,
+  page: ReturnType<typeof walkthroughPage>
+): string | undefined => {
+  const delivered = (snapshot.history?.landings ?? []).length > 0;
+
+  if (
+    story.state !== "valid" ||
+    snapshot.plan.risk.level === "low" ||
+    delivered
+  ) {
+    return undefined;
+  }
+
+  const file = statePath(ctx.session, "briefs", "cold-read.md");
+
+  writeBrief(
+    ctx,
+    file,
+    "utility",
+    coldReadBrief(ctx.deps.skillRoot, visibleText(page))
+  );
+
+  return file;
+};
+
 /** The page is written first, so a failed later write leaves it in place and the next run rewrites all of them from the ledger. */
 const publishReport = (
   ctx: HandlerContext,
   snapshot: Snapshot,
   story: StoryState,
   outcome: "rendered" | "complete",
-  diagnostics: boolean
+  diagnostics: boolean,
+  squash?: { commits: number }
 ) => {
   const { view, value } = materialize(ctx, snapshot, story);
   const { file, relative } = walkthroughPaths(ctx.session, snapshot);
@@ -518,21 +532,7 @@ const publishReport = (
     );
   }
 
-  let coldRead: string | undefined;
-
-  if (
-    story.state === "valid" &&
-    view.risk.tier !== "low" &&
-    snapshot.landed === undefined
-  ) {
-    coldRead = statePath(ctx.session, "briefs", "cold-read.md");
-    writeBrief(
-      ctx,
-      coldRead,
-      "utility",
-      coldReadBrief(ctx.deps.skillRoot, visibleText(page))
-    );
-  }
+  const coldRead = writeColdRead(ctx, snapshot, story, page);
 
   const written = diagnostics
     ? optionalDiagnostics(ctx.session, snapshot.fold, outcome, {
@@ -579,10 +579,17 @@ const publishReport = (
       ...(otherProof && { summaryPath: SUMMARY_FILE }),
       ...(written?.path !== undefined && { diagnostics: written.path }),
       ...(warning !== undefined && { warning }),
+      ...(squash && { squash }),
     },
     postFold: snapshot.fold,
   };
 };
+
+const hasContent = (snapshot: Snapshot) =>
+  snapshot.landed !== undefined || snapshot.integrationPath !== null;
+
+const noIntegration = () =>
+  new ToolError("no-integration", "No integration worktree is available");
 
 /** Without a bound plan, only the standalone summary of a record of another tree can render. */
 const unboundSummary = (ctx: HandlerContext, fold: Fold) => {
@@ -623,6 +630,11 @@ export const reportRender = async (ctx: HandlerContext) => {
 
   const diagnostics = diagnosticsOn(ctx.config);
   const snapshot = await capture(ctx, fold);
+
+  if (snapshot.integration && !hasContent(snapshot)) {
+    throw noIntegration();
+  }
+
   const story = await storyState(ctx, fold, snapshot.integrationPath);
 
   return publishReport(ctx, snapshot, story, "rendered", diagnostics);
@@ -645,7 +657,34 @@ const nextActions = (plan: ParsedPlan, missing: readonly string[]) => {
     .join("; ");
 };
 
-const refusal = (snapshot: Snapshot) => {
+/** Why no delivery holds the work: none landed, or the checkout, when there is one, moved on from the delivered source. */
+const undelivered = async (
+  ctx: HandlerContext,
+  snapshot: Snapshot
+): Promise<string | undefined> => {
+  const { landed, integrationPath, head } = snapshot;
+
+  if (!landed) {
+    return `No landed delivery matches integration HEAD ${head ?? "unknown"}; run worktree deliver`;
+  }
+
+  if (integrationPath === null) {
+    return undefined;
+  }
+
+  const { source } = landed.record.data;
+  const at = await headCommit(ctx.deps, integrationPath);
+
+  if (at !== source) {
+    return `The integration checkout is at ${at}, not at the delivered source ${source}; keep that work elsewhere, then put the checkout back at the source`;
+  }
+
+  return isCleanTree(await currentTree(ctx.deps, ctx.session, integrationPath))
+    ? undefined
+    : `The integration checkout has changes that the delivery of ${source} does not hold; keep them elsewhere, then make the checkout clean`;
+};
+
+const refusal = async (ctx: HandlerContext, snapshot: Snapshot) => {
   if (snapshot.confirmationError !== undefined) {
     return new ToolError(
       "review-confirmation-required",
@@ -662,11 +701,8 @@ const refusal = (snapshot: Snapshot) => {
     );
   }
 
-  if (snapshot.integrationPath === null) {
-    return new ToolError(
-      "no-integration",
-      "No integration worktree is available"
-    );
+  if (!hasContent(snapshot)) {
+    return noIntegration();
   }
 
   const missing = snapshot.statuses
@@ -684,20 +720,15 @@ const refusal = (snapshot: Snapshot) => {
     );
   }
 
-  if (!snapshot.deliveredAtHead) {
-    return new ToolError(
-      "undelivered",
-      `No landed delivery matches integration HEAD ${snapshot.head ?? "unknown"}; run worktree deliver`
-    );
-  }
+  const open = await undelivered(ctx, snapshot);
 
-  return null;
+  return open === undefined ? null : new ToolError("undelivered", open);
 };
 
 export const reportComplete = async (ctx: HandlerContext) => {
   const captured = await withLedger(ctx.session, ctx.deps, async (tx) => {
     const snapshot = await capture(ctx, tx.fold);
-    const blocked = refusal(snapshot);
+    const blocked = await refusal(ctx, snapshot);
 
     // The diff is read only when every other delivery gate passes.
     if (blocked) {
@@ -706,7 +737,22 @@ export const reportComplete = async (ctx: HandlerContext) => {
 
     const story = await storyState(ctx, tx.fold, snapshot.integrationPath);
 
-    return { snapshot, story, refusal: storyRefusal(story) };
+    const refused = storyRefusal(story);
+
+    if (refused) {
+      return { snapshot, refusal: refused };
+    }
+
+    const root = present(snapshot.integration, "the integration record").data
+      .dest.path;
+
+    const squash = await squashState(ctx.deps, root, tx.fold);
+
+    return {
+      snapshot,
+      story,
+      ...(squash.possible && { squash: { commits: squash.commits.length } }),
+    };
   });
 
   const { snapshot } = captured;
@@ -730,9 +776,10 @@ export const reportComplete = async (ctx: HandlerContext) => {
   const published = publishReport(
     ctx,
     snapshot,
-    present(captured.story, "the story state"),
+    captured.story,
     "complete",
-    diagnosticsOn(ctx.config)
+    diagnosticsOn(ctx.config),
+    captured.squash
   );
 
   // The note follows the publish so a failed append leaves resume at `delivered` and a rerun republishes.

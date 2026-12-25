@@ -19,6 +19,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/hints.ts";
 import type { HintView } from "../../../skills/dispatch/scripts/toolkit/hints.ts";
 import { codingLaunchAt } from "../../../skills/dispatch/scripts/toolkit/host-config.ts";
+import { completionNote } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   currentHashes,
@@ -1477,6 +1478,84 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
 
     assert.equal(deliverHint({ committed: true }), expected);
     assert.equal(deliverHint({ committed: false, noop: true }), expected);
+  });
+
+  test("a reopening points to the change in its checkout, and a drop to the step that the session had left", () => {
+    assert.equal(
+      hintOf({
+        phases: {},
+        fold: afterCreate,
+        current: baseHashes,
+        action: "worktree reopen",
+        result: okResult({ path: ".state/worktrees/integration" }),
+      }),
+      'Change .state/worktrees/integration under <session> — help worktree commit — worktree commit --reason "<reason>" --session <session>'
+    );
+
+    const delivered = [
+      openedIntegrate(1),
+      rec(2, "integrate", {
+        phase: "delivered",
+        dest: { path: "/repo", branch: "main" },
+        from: COMMIT_B,
+        source: COMMIT_B,
+        noop: true,
+      }),
+    ];
+
+    const { key, data } = completionNote(makeFold(...delivered));
+
+    const drop = (...completed: LedgerRecord[]) =>
+      hintOf({
+        phases: {},
+        fold: makeFold(...delivered, ...completed),
+        current: baseHashes,
+        action: "worktree drop",
+        result: okResult({ dropped: 1 }),
+      });
+
+    assert.match(drop() ?? "", /help report complete/u);
+    assert.match(
+      drop({ ...rec(3, "note", data), key }) ?? "",
+      /help worktree cleanup/u
+    );
+  });
+
+  test("a completed report offers a squash only when its result does, and a squash leads back to the report", () => {
+    const delivered = rec(5, "integrate", {
+      phase: "delivered",
+      dest: { path: "/repo", branch: "main" },
+      from: COMMIT_B,
+      source: COMMIT_B,
+      noop: true,
+    });
+
+    const hint = (action: string, value: unknown) =>
+      hintOf({
+        phases: {},
+        fold: makeFold(
+          confirm,
+          planBind,
+          planApproval,
+          openedIntegrate(4),
+          delivered
+        ),
+        current: baseHashes,
+        action,
+        result: okResult(value),
+      });
+
+    const plain = hint("report complete", {}) ?? "";
+    const offer = hint("report complete", { squash: { commits: 12 } }) ?? "";
+
+    assert.match(plain, /help worktree cleanup/u);
+    assert.doesNotMatch(plain, /squash/u);
+    assert.ok(offer.startsWith(plain));
+    assert.match(offer, /12 commits \(help worktree squash\)$/u);
+    assert.match(
+      hint("worktree squash", { commit: COMMIT_B }) ?? "",
+      /help report complete/u
+    );
   });
 
   test("a retried delivery that made no commit has no hint", () => {

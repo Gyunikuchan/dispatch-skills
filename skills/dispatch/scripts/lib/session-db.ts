@@ -197,9 +197,11 @@ export const lastSeq = (session: string) =>
     Number(db.prepare("SELECT MAX(seq) AS seq FROM ledger").get()?.["seq"] ?? 0)
   );
 
+/** `freedKeys` holds, by seq, the `key` column of a row whose own key a dropped row already holds there; the record keeps its plain key. */
 export const insertLedgerRows = (
   tx: DatabaseSync,
-  rows: readonly SeedRow[]
+  rows: readonly SeedRow[],
+  freedKeys: ReadonlyMap<number, string> = new Map()
 ) => {
   requireTransaction(tx, "insertLedgerRows");
 
@@ -208,7 +210,14 @@ export const insertLedgerRows = (
   );
 
   for (const row of rows) {
-    insert.run(row.seq, row.kind, row.key, row.by, row.at, JSON.stringify(row));
+    insert.run(
+      row.seq,
+      row.kind,
+      freedKeys.get(row.seq) ?? row.key,
+      row.by,
+      row.at,
+      JSON.stringify(row)
+    );
   }
 };
 

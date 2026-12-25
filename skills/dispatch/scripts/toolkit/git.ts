@@ -412,7 +412,12 @@ export const treeOf = async (deps: GitDeps, cwd: string, revision = "HEAD") =>
   await gitOk(deps, cwd, ["rev-parse", `${revision}^{tree}`], readOnlyEnv());
 
 export const headMessage = async (deps: GitDeps, cwd: string) =>
-  await gitOk(deps, cwd, ["log", "-1", "--format=%B"], readOnlyEnv());
+  await gitOk(
+    deps,
+    cwd,
+    ["log", "--no-show-signature", "-1", "--format=%B"],
+    readOnlyEnv()
+  );
 
 export const parentsOf = async (deps: GitDeps, cwd: string, commit: string) => {
   const line = await gitOk(

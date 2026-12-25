@@ -193,7 +193,7 @@ const scriptedGit =
     }
 
     // The delivered diff that the story gate reads is empty.
-    if (command === "diff") {
+    if (command === "diff" || command === "log") {
       return out();
     }
 
@@ -764,6 +764,36 @@ test("a chain of recorded fix and sync commits passes until it holds a commit wi
 
     assert.deepEqual(asBlock(await s.readiness()), REVIEW_BLOCK);
   });
+});
+
+test("a reopening alone holds nothing to deliver, though its review, proof and inspection still count", async () => {
+  const block = await afterInspection(async (s) => {
+    const from = { from: BASE, source: REVIEWED };
+    const dest = { path: s.f.root, branch: "main" };
+
+    await s.append("integrate", "delivered", {
+      phase: "delivered",
+      dest,
+      ...from,
+    });
+    await s.append("integrate", "committed", {
+      phase: "committed",
+      commit: CALLER,
+      source: REVIEWED,
+    });
+    await s.append("integrate", "reopened", {
+      phase: "reopened",
+      from: BASE,
+      to: CALLER,
+      head: REVIEWED,
+      merge: MERGE,
+      included: [],
+    });
+    s.script.head = MERGE;
+    s.script.chain.push(MERGE);
+  });
+
+  assert.equal(block?.reason, "follow-up-empty");
 });
 
 test("an accepted MUST fixed after the latest reviewed round blocks until a later round re-reviews it", async () => {

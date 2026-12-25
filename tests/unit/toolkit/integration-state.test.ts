@@ -2,7 +2,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
-import { owedSyncReview } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
+import {
+  baseMoves,
+  landedDelivery,
+  openFollowUp,
+  openingFixes,
+  owedSyncReview,
+  pendingMove,
+  unlandedWrite,
+  workHistory,
+} from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
+import { foldRows } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
@@ -1020,4 +1030,290 @@ test("a later sync never clears an earlier one, and each repair belongs to the l
     paths: [],
     repairs: [D],
   });
+});
+
+// SECTION: follow-ups
+
+const oid = (digit: string) => digit.repeat(40);
+
+// The first delivery (S1 on BASE lands as L1), then two follow-ups.
+const [BASE, S1, L1] = [oid("0"), oid("1"), oid("2")];
+const [H1, M1, S2, L2] = [oid("3"), oid("4"), oid("5"), oid("6")];
+const [H2, M2] = [oid("7"), oid("8")];
+const [NAMED, SQUASH] = [oid("9"), oid("b")];
+const REF = "refs/dispatch/test/1";
+const DEST = { path: "/repo", branch: "main" };
+
+const integrate = (phase: string, data: JsonObject = {}): Row => [
+  "integrate",
+  { phase, ...data },
+];
+
+const openedAt = integrate("opened", { base: BASE });
+
+const landing = (from: string, source: string, commit: string): Row[] => [
+  integrate("deliver-started", { dest: DEST, from, source }),
+  integrate("delivered", { dest: DEST, from, source }),
+  integrate("committed", { commit, source }),
+];
+
+const noopLanding = (from: string, source: string) =>
+  integrate("delivered", { dest: DEST, from, source, noop: true });
+
+const move = (action: string, end: JsonObject): Row =>
+  integrate("move-started", { action, from: S1, to: M1, end });
+
+const reopening = (
+  [from, to, head, merge]: [string, string, string, string],
+  ...named: string[]
+): Row[] => {
+  const end = {
+    phase: "reopened",
+    from,
+    to,
+    head,
+    merge,
+    included: named.map((commit) => ({ commit, reason: "asked for" })),
+  };
+
+  return [move("reopen", end), ["integrate", end]];
+};
+
+const dropped = { phase: "dropped", reason: "not wanted", head: S2, ref: REF };
+const drop: Row[] = [move("drop", dropped), ["integrate", dropped]];
+
+const squash = (...replaced: string[]) =>
+  integrate("squashed", { commit: SQUASH, replaced, ref: REF });
+
+const first = [openedAt, ...landing(BASE, S1, L1)];
+const FIRST_UP: [string, string, string, string] = [BASE, H1, S1, M1];
+const open = [...first, ...reopening(FIRST_UP), fix(S2)];
+const landed = [...open, ...landing(H1, S2, L2)];
+
+const FIRST_LANDING = { from: BASE, source: S1, commit: L1, followUp: 0 };
+
+interface FollowUpView {
+  pending: string | undefined;
+  followUp: number | undefined;
+  bases: string[];
+  fixes: [commit: string, included: boolean][];
+  base: string;
+  landings: object[];
+  perUpdate: string[][];
+  commits: string[];
+  own: string[];
+  followUps: number;
+  landed: string | undefined;
+  unlanded: string | undefined;
+}
+
+const DELIVERED: FollowUpView = {
+  pending: undefined,
+  followUp: undefined,
+  bases: [],
+  fixes: [],
+  base: BASE,
+  landings: [FIRST_LANDING],
+  perUpdate: [[L1]],
+  commits: [L1],
+  own: [L1],
+  followUps: 0,
+  landed: L1,
+  unlanded: undefined,
+};
+
+const LANDED: FollowUpView = {
+  ...DELIVERED,
+  bases: [H1],
+  fixes: [[S2, false]],
+  landings: [FIRST_LANDING, { from: H1, source: S2, commit: L2, followUp: 1 }],
+  perUpdate: [[L1], [L2]],
+  commits: [L1, L2],
+  own: [L1, L2],
+  followUps: 1,
+  landed: L2,
+};
+
+const OPEN: FollowUpView = {
+  ...DELIVERED,
+  followUp: 1,
+  bases: [H1],
+  fixes: [[S2, false]],
+  perUpdate: [[L1], []],
+  followUps: 1,
+  landed: undefined,
+};
+
+const SQUASHED: FollowUpView = {
+  ...LANDED,
+  landings: [
+    { ...FIRST_LANDING, commit: SQUASH },
+    { from: H1, source: S2, commit: SQUASH, followUp: 1 },
+  ],
+  perUpdate: [[SQUASH], [SQUASH]],
+  commits: [SQUASH],
+  own: [L1, L2, SQUASH],
+  landed: SQUASH,
+};
+
+const followUpView = (fold: Fold): FollowUpView => {
+  const { ownCommits, ...history } = workHistory(fold);
+
+  return {
+    pending: pendingMove(fold)?.data.action,
+    followUp: openFollowUp(fold)?.n,
+    bases: baseMoves(fold).map(({ data }) => data.to),
+    fixes: openingFixes(fold).map(({ commit, included }) => [commit, included]),
+    ...history,
+    own: [...ownCommits].toSorted(),
+    landed: landedDelivery(fold)?.commit,
+    unlanded: unlandedWrite(fold)?.data.source,
+  };
+};
+
+const FOLLOW_UPS: [name: string, rows: Row[], expected: FollowUpView][] = [
+  [
+    "before the first delivery",
+    [openedAt, fix(S1)],
+    {
+      ...DELIVERED,
+      fixes: [[S1, false]],
+      landings: [],
+      perUpdate: [[]],
+      commits: [],
+      own: [],
+      landed: undefined,
+    },
+  ],
+  ["the first delivery", first, DELIVERED],
+  ["an open follow-up", open, OPEN],
+  [
+    "an open follow-up with a started delivery",
+    [...open, integrate("deliver-started", { from: H1, source: S2 })],
+    { ...OPEN, unlanded: S2 },
+  ],
+  ["a landed follow-up", landed, LANDED],
+  ["a dropped follow-up", [...open, ...drop], DELIVERED],
+  [
+    "a dropped follow-up, then an open one",
+    [...open, ...drop, ...reopening(FIRST_UP), fix(S2)],
+    { ...OPEN, followUp: 2 },
+  ],
+  [
+    "a landed follow-up, then a dropped one",
+    [...landed, ...reopening([H1, H2, S2, M2], NAMED), fix(D), ...drop],
+    LANDED,
+  ],
+  ["a squash", [...landed, squash(L1, L2)], SQUASHED],
+  [
+    "a squash, then an open follow-up",
+    [...landed, squash(L1, L2), ...reopening([H1, H2, S2, M2])],
+    {
+      ...SQUASHED,
+      followUp: 2,
+      bases: [H1, H2],
+      perUpdate: [[SQUASH], [SQUASH], []],
+      followUps: 2,
+      landed: undefined,
+    },
+  ],
+  [
+    "a no-op landing of named commits only",
+    [...first, ...reopening(FIRST_UP, NAMED), noopLanding(H1, M1)],
+    {
+      ...LANDED,
+      fixes: [[NAMED, true]],
+      landings: [FIRST_LANDING, { from: H1, source: M1, followUp: 1 }],
+      perUpdate: [[L1], [NAMED]],
+      commits: [L1, NAMED],
+      own: [L1, NAMED],
+      landed: H1,
+    },
+  ],
+  [
+    "a no-op landing of a named commit and a fix",
+    [...first, ...reopening(FIRST_UP, NAMED), fix(S2), noopLanding(H1, S2)],
+    {
+      ...LANDED,
+      fixes: [
+        [NAMED, true],
+        [S2, false],
+      ],
+      landings: [
+        FIRST_LANDING,
+        { from: H1, source: S2, commit: H1, followUp: 1 },
+      ],
+      perUpdate: [[L1], [NAMED, H1]],
+      commits: [L1, NAMED, H1],
+      own: [L1, H1, NAMED],
+      landed: H1,
+    },
+  ],
+  [
+    "a pending reopening",
+    [...first, ...reopening(FIRST_UP).slice(0, 1)],
+    { ...DELIVERED, pending: "reopen" },
+  ],
+  [
+    "a pending drop",
+    [...open, ...drop.slice(0, 1)],
+    { ...OPEN, pending: "drop" },
+  ],
+  [
+    "a cancelled drop that withdrew a delivery write",
+    [
+      ...open,
+      integrate("deliver-started", { from: H1, source: S2 }),
+      ...drop.slice(0, 1),
+      integrate("withdrawn", { from: H1, source: S2 }),
+      integrate("move-cancelled", { action: "drop" }),
+    ],
+    OPEN,
+  ],
+  [
+    "a cancelled reopening, then a completed one",
+    [
+      ...first,
+      ...reopening(FIRST_UP).slice(0, 1),
+      integrate("move-cancelled", { action: "reopen" }),
+      ...reopening(FIRST_UP),
+      fix(S2),
+    ],
+    OPEN,
+  ],
+];
+
+for (const [name, rows, expected] of FOLLOW_UPS) {
+  test(`follow-up helpers read ${name}`, () => {
+    assert.deepEqual(followUpView(foldRows(ledger(...rows).records)), expected);
+  });
+}
+
+test("a reopening keeps the proof and a re-check that rulings closed before it", () => {
+  const settled = [
+    openedAt,
+    proofAt(1, A),
+    fix(S1),
+    recheck(1, S1),
+    ruling(`late-fix:${S1}`, "unaffected"),
+    ...landing(BASE, S1, L1),
+  ];
+
+  const reopenedFold = ledger(...settled, ...reopening(FIRST_UP, NAMED));
+
+  assert.equal(closed(reopenedFold), true);
+  assert.equal(currentRuntimeVerification(reopenedFold)?.data.cycle, 1);
+  assert.deepEqual(states(reopenedFold), [
+    [S1, "unaffected"],
+    [NAMED, "unaddressed"],
+  ]);
+
+  // A re-check of the follow-up closes only at the merge.
+  const again = [...settled, ...reopening(FIRST_UP, NAMED), recheck(2, M1)];
+
+  assert.equal(closed(ledger(...again)), false);
+  assert.equal(
+    closed(ledger(...again, proofAt(2, M1, { covers: [NAMED] }))),
+    true
+  );
 });

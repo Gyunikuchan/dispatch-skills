@@ -1,6 +1,6 @@
 # Implement: finish
 
-Run outline, finish part: the build part (`implement.md`) landed every task unchecked.
+The build part (`implement.md`) landed every task unchecked.
 
 ## Procedure
 
@@ -21,7 +21,7 @@ Run outline, finish part: the build part (`implement.md`) landed every task unch
    - Route issues to [verify](verify.md). A fix here needs its affected tests and review sign-off, then this sign-off again.
 5. **Final inspection** before delivery: rule each `inspect` criterion yourself. Read its `Review:` artifact on the current integration tree, then append an `inspection:SC<n>` `ruling` `met` (key `ruling:inspection:SC<n>`) with a rationale of the paths and observations; a clean sync may keep it (`help worktree deliver`). For each `review` criterion, check the declared scenario and status and gather evidence. Then, after your rulings and any commit, ask the user once for all open `review` criteria with it: a `manual-complete` (`help manual-complete`) binds to the clean tree they judged, so a later commit voids it; only the user records it.
 6. **Write the story**, at every risk tier, by [the story template](../templates/walkthrough.md#story), with a risk for each writer-reported shortcut (its limit and trigger) and each deviation that you ruled. Run `report render` until it names no problem. When the result returns `coldRead`, launch one utility agent on that file, rule on its answers, correct the story where you agree and render; start no second read, and report a failed launch without holding delivery. A later fix can move cited lines, so delivery may ask for a corrected citation.
-7. **Deliver, report and clean up.** Deliver the exact verified source as one local caller commit whose message follows the host repository's commit rules: `worktree deliver --commit <message-file|->` or `--message <text>`. The recorded approval is the user's instruction to commit: deliver without a further request or a by-hand apply. Rerun until it returns `ok`; `help worktree deliver` owns the gates, a refusal names its help section, and an interrupted call continues under `help worktree deliver recovery`. Retain records and work.
+7. **Deliver, report and clean up.** Deliver the exact verified source as one local caller commit whose message follows the host repository's commit rules: `worktree deliver --commit <message-file|->` or `--message <text>`. The recorded approval is the user's instruction to commit: deliver without a further request or a by-hand apply. Rerun until it returns `ok`; `help worktree deliver` owns the gates, a refusal names its help section, and an interrupted call continues under `help worktree deliver recovery`.
    - `sync-conflict`: resolve within both sides' intent; regenerate a conflicted `[GENERATED]` path with the plan-declared command, never by hand. Escalate under the user gate only when a resolution would discard accepted work or change intent.
    - `sync-review-required` or `fix-review-lite-required`: run `brief fix-review-lite`, finish its lite review as `help brief fix-review-lite` states and append the skeleton that the brief returns. Commit accepted fixes with `worktree commit` and rerun checks.
    - Before delivery, verification sign-off closes a sync repair as a late fix and re-checks a resolution that changes proved behaviour.
@@ -33,12 +33,12 @@ Edit the plan under the [revision protocol](../spec-stage.md#revision-protocol).
 
 ## Interruption recovery
 
-After an interruption, run `session reactivate`, then `status show --resume`; open the evidence that the result names and take its `action` at the matching stage. Single-word actions: `adjudicate` reads `evidence` and applies the code review's ruling and fix rules; `re-check` resumes verification sign-off, refreshing current checks when required. `brief verifier` belongs to verification sign-off once a review round exists, else to the full check, which starts code review 1 with it; reconcile a retained lead handle first. The result cannot settle:
+Run `session reactivate`, then `status show --resume`; open the evidence that the result names and take its `action` at the matching stage. Single-word actions: `adjudicate` reads `evidence` and applies the code review's ruling and fix rules; `re-check` resumes verification sign-off, refreshing current checks when required. `brief verifier` belongs to verification sign-off once a review round exists, else to the full check, which starts code review 1 with it; reconcile a retained lead handle first. The result cannot settle:
 
 - `review-pending`: reconcile a lead still out before any edit.
 - `inspection-pending`, `manual-complete-pending`: final inspection; a repair makes an inspection stale.
-- `native-pending`: match the saved reply or live handle before you consume it or count it failed.
-- `complete`: run any pending `worktree cleanup` and end the run; never rerun `report complete`.
+- `native-pending`: match the saved reply or live handle before you use it or count it failed.
+- `complete`: run any pending `worktree cleanup`, then end; rerun `report complete` only after a squash. For a change request, use [follow-up](../follow-up.md).
 
 A resumed review keeps what `round` recorded: its level and pins (one `--pins` argument, no flag for null), and `--resume-ref` with any status `resumeRef`. Before any relaunch, check live handles against the launches on record.
 

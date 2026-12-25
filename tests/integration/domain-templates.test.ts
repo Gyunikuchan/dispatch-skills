@@ -196,6 +196,7 @@ test("templates: skeletons parse under layered lint", async (t) => {
         claims: [],
         criteria: [],
         ids: [],
+        followUps: 0,
       });
 
       assert.ok("story" in checked, JSON.stringify(checked));

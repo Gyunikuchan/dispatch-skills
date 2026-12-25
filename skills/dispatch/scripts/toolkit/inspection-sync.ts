@@ -5,26 +5,26 @@ import { inspectionRuling, isCleanTree } from "./evidence.ts";
 import type { CurrentTree } from "./evidence.ts";
 import { gitRaw, readOnlyEnv, treeOf } from "./git.ts";
 import type { GitDeps } from "./git.ts";
-import { syncedRecords } from "./integration-state.ts";
+import { baseMoves } from "./integration-state.ts";
 import type { Check, InspectPaths } from "./plan-view.ts";
 import type { Fold } from "./records.ts";
 
-/** Whether clean syncs alone lead from the ruled tree to the head tree. */
-const syncsOnly = async (
+/** Whether clean syncs and reopenings alone lead from the ruled tree to the head tree. */
+const cleanMovesOnly = async (
   deps: GitDeps,
   cwd: string,
-  syncs: ReturnType<typeof syncedRecords>,
+  moves: ReturnType<typeof baseMoves>,
   headTree: string,
   ruledTree: string
 ) => {
   let cursor = headTree;
 
-  for (const { data } of syncs.toReversed()) {
+  for (const { data } of moves.toReversed()) {
     if (cursor === ruledTree) {
       break;
     }
 
-    if (data.resolved !== undefined && data.resolved.length > 0) {
+    if (data.phase === "synced" && (data.resolved ?? []).length > 0) {
       return false;
     }
 
@@ -136,9 +136,9 @@ export const preservedInspections = async (
   planChecks: readonly Check[],
   current: CurrentTree
 ): Promise<ReadonlySet<string>> => {
-  const syncs = syncedRecords(fold);
+  const moves = baseMoves(fold);
 
-  if (!isCleanTree(current) || syncs.length === 0) {
+  if (!isCleanTree(current) || moves.length === 0) {
     return new Set();
   }
 
@@ -146,7 +146,8 @@ export const preservedInspections = async (
 
   const walk = async (ruled: string) => {
     const known =
-      walks.get(ruled) ?? syncsOnly(deps, cwd, syncs, current.headTree, ruled);
+      walks.get(ruled) ??
+      cleanMovesOnly(deps, cwd, moves, current.headTree, ruled);
 
     walks.set(ruled, known);
 

@@ -49,7 +49,7 @@ const delivered = async () => {
   return await deliveredDiff(model, {
     root,
     session,
-    checkout: root,
+    cwd: root,
     from,
     to,
     generated: ["gen.lock"],
@@ -89,6 +89,50 @@ test("each delivered file shows its counts, and only a text file its content", (
     ),
     entry("z.ts", "changed", "text", [1, 1], ["@@ -1 +1 @@\n-one\n+two"]),
   ]);
+});
+
+test("a path list limits the diff to those paths, over any number of them", async () => {
+  model.init(root);
+
+  // Enough long names for several Git calls.
+  const many = Array.from(
+    { length: 120 },
+    (_, index) => `many/${String(index).padStart(3, "0")}-${"n".repeat(90)}.ts`
+  );
+
+  write({ "limit/turned": "file\n" });
+  const from = model.commit(root);
+
+  fs.rmSync(path.join(root, "limit/turned"));
+  write({
+    "limit/turned/below.ts": "other\n",
+    "limit/other.ts": "other\n",
+    ...Object.fromEntries(many.map((name) => [name, `${name}\n`])),
+  });
+  const to = model.commit(root);
+
+  const limited = async (paths: string[]) => {
+    const found = await deliveredDiff(model, {
+      root,
+      session,
+      cwd: root,
+      from,
+      to,
+      generated: [],
+      paths,
+    });
+
+    return found.map((file) => [file.path, file.hunks[0]?.body]);
+  };
+
+  assert.deepEqual(
+    await limited(["limit/turned", ...many, "limit/unchanged.ts"]),
+    [
+      ["limit/turned", "@@ -1 +0,0 @@\n-file"],
+      ...many.map((name) => [name, `@@ -0,0 +1 @@\n+${name}`]),
+    ]
+  );
+  assert.deepEqual(await limited([]), []);
 });
 
 test("files read cited first, then source, docs, tests and generated", () => {

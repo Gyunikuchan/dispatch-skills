@@ -17,14 +17,14 @@ import {
   isSyncRepair,
   liteCoveredCommits,
   generatedPaths,
+  openingFixes,
   openingRows,
   owedSyncReview,
-  syncedRecords,
 } from "./integration-state.ts";
-import type { OwedSyncReview } from "./integration-state.ts";
+import type { OpeningFix, OwedSyncReview } from "./integration-state.ts";
 import { boundPlan } from "./plan-view.ts";
 import { binding, rowsOf } from "./records.ts";
-import type { Fold, LedgerRecord } from "./records.ts";
+import type { Fold } from "./records.ts";
 import { admission } from "./review-admission.ts";
 import { boundReviews, roundApplies } from "./review-binding.ts";
 import type { BoundReview } from "./review-binding.ts";
@@ -188,7 +188,9 @@ export const owedLiteRound = (session: string, fold: Fold): OwedRoundResult => {
 
 export const fixOf = ({
   data: { commit, reason, reviewFix },
-}: Extract<LedgerRecord<"integrate">, { data: { phase: "fix" } }>) => ({
+}: {
+  data: Pick<OpeningFix, "commit" | "reason" | "reviewFix">;
+}) => ({
   commit,
   reason,
   plain: reviewFix === undefined,
@@ -197,17 +199,14 @@ export const fixOf = ({
 
 export type Fix = ReturnType<typeof fixOf>;
 
-/** The fix commits of the open integration after `reviewedSeq` that are no sync repair, oldest first. */
-export const codeFixes = (fold: Fold, reviewedSeq: number) => {
-  const firstSync = syncedRecords(fold)[0]?.seq ?? Number.POSITIVE_INFINITY;
-
-  return openingRows(fold, "fix")
+/** The fix commits of the open integration after `reviewedSeq` that are no sync repair, and every included commit, because no full round's diff holds one; oldest first. */
+export const codeFixes = (fold: Fold, reviewedSeq: number) =>
+  openingFixes(fold)
     .filter(
-      (row) =>
-        row.seq > reviewedSeq && !(row.seq > firstSync && isSyncRepair(row))
+      (fix) =>
+        (fix.included || fix.seq > reviewedSeq) && !isSyncRepair(fold, fix)
     )
-    .map((row) => fixOf(row));
-};
+    .map((fix) => fixOf({ data: fix }));
 
 /** The last round of a review that reviewed the bound target. */
 export const reviewedRoundOf = (session: string, fold: Fold, review: string) =>
@@ -317,7 +316,7 @@ export const nextOwedLite = (
   if (
     integrationRecord(fold) !== undefined &&
     !integrationClosed(fold) &&
-    syncedRecords(fold).length > 0
+    openingRows(fold, "synced").length > 0
   ) {
     const read = boundPlan(fold, readManifest(session).repositoryRoot);
 

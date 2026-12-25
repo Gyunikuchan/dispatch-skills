@@ -930,6 +930,35 @@ test("a re-check render lists the Test paths and conventional test files that it
   }
 });
 
+test("a re-check names each unaddressed included commit, which the diff from the base does not hold", async () => {
+  const f = sessionFixture({ memory: true });
+  const [named, ruled] = ["6".repeat(40), "7".repeat(40)];
+
+  await recheckWorld(f, ["src/work.ts"]);
+  await add(f, "integrate", "tool", {
+    phase: "reopened",
+    from: "a".repeat(40),
+    to: HEAD,
+    head: FIX,
+    merge: "8".repeat(40),
+    included: [named, ruled].map((commit) => ({ commit, reason: "asked" })),
+  });
+  await add(f, "ruling", "orchestrator", {
+    subject: `late-fix:${ruled}`,
+    ruling: "unaffected",
+    rationale: "touches no proved behaviour",
+  });
+
+  const { exit, brief } = await render(f, values(f));
+
+  assert.equal(exit, 0);
+
+  const line = brief.split("\n").find((row) => row.includes("git show")) ?? "";
+
+  assert.ok(line.includes(`\`${named}\``), brief);
+  assert.equal(line.includes(ruled) || line.includes(FIX), false);
+});
+
 test("a re-check whose fix commits changed no test file lists none", async () => {
   const f = sessionFixture({ memory: true });
 

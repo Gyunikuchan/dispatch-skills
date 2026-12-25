@@ -15,8 +15,10 @@ import {
   wholeWords,
 } from "./ids.ts";
 import { numberedRows } from "./patch.ts";
+import { plural } from "./sanitize.ts";
 
 export const STORY_WORD_LIMIT = 500;
+export const UPDATE_WORD_LIMIT = 40;
 export const EXCERPT_LINE_LIMIT = 25;
 
 /** The first ideas show in full; each further one shows its title only. */
@@ -59,6 +61,8 @@ export interface Story {
     path?: string;
     detail?: Detail;
   }[];
+  /** What each follow-up changed, oldest first. */
+  updates?: string[];
 }
 
 export interface StoryProblem {
@@ -74,7 +78,11 @@ export interface StoryFacts {
   criteria: readonly Pick<CriterionStatus, "criterion" | "state">[];
   /** The exact task and claim IDs of this run, which no story text may name. */
   ids: readonly string[];
+  /** The follow-ups of the work, the open one included; each needs its line. */
+  followUps: number;
 }
+
+const wordCount = (text: string) => text.trim().split(/\s+/u).length;
 
 /** The rows of the cited lines, from the one hunk that holds both ends; undefined outside the diff. */
 export const excerptRows = (
@@ -172,7 +180,7 @@ const storyReader = (facts: StoryFacts) => {
 
     if (text !== undefined) {
       refuseIds(text, part);
-      words += shown ? text.trim().split(/\s+/u).length : 0;
+      words += shown ? wordCount(text) : 0;
     }
   };
 
@@ -406,12 +414,39 @@ const checkIdea = (
   });
 };
 
+/** The lines stay out of the word limit of the story, because their number grows with the follow-ups. */
+const checkUpdates = (reader: Reader, value: unknown, followUps: number) => {
+  const lines: unknown[] = Array.isArray(value) ? value : [];
+
+  if (
+    lines.length !== followUps ||
+    (value !== undefined && !Array.isArray(value))
+  ) {
+    reader.report(
+      "updates",
+      `must be a list of ${plural(followUps, "line")}, one for each update since the first version, oldest first`
+    );
+  }
+
+  for (const [index, line] of lines.entries()) {
+    const part = `updates[${index}]`;
+    reader.prose(line, part, false);
+
+    if (isNonBlank(line) && wordCount(line) > UPDATE_WORD_LIMIT) {
+      reader.report(
+        part,
+        `has ${wordCount(line)} words; the limit is ${UPDATE_WORD_LIMIT}`
+      );
+    }
+  }
+};
+
 const checkParts = (reader: Reader, value: unknown, facts: StoryFacts) => {
   const story = reader.object(
     value,
     "story",
     ["title", "outcome", "why", "ideas", "risks", "undo", "checks"],
-    ["flow", "gaps"]
+    ["flow", "gaps", "updates"]
   );
 
   if (!story) {
@@ -488,6 +523,8 @@ const checkParts = (reader: Reader, value: unknown, facts: StoryFacts) => {
     },
     { max: 3 }
   );
+
+  checkUpdates(reader, story["updates"], facts.followUps);
 };
 
 export const checkStory = (

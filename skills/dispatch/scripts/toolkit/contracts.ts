@@ -19,6 +19,7 @@ import { diagnosticsRender } from "./diagnostics.ts";
 import { doctorRun } from "./doctor.ts";
 import { isIncrementId } from "./domain/ids.ts";
 import { renderLiteReview } from "./fix-review-lite.ts";
+import { drop, reopen } from "./follow-up.ts";
 import type { Handler, HandlerContext } from "./handler.ts";
 import {
   checkRunHint,
@@ -30,6 +31,9 @@ import {
   reviewRunHint,
   worktreeCreateHint,
   worktreeDeliverHint,
+  worktreeDropHint,
+  worktreeReopenHint,
+  worktreeSquashHint,
 } from "./hints.ts";
 import type { HintRule } from "./hints.ts";
 import { abort, continueIntegration } from "./integrate.ts";
@@ -58,6 +62,7 @@ import type {
   SessionInput,
   SessionReply,
 } from "./session-commands.ts";
+import { squash } from "./squash.ts";
 import { statusShow } from "./status.ts";
 import { cleanup } from "./worktree-cleanup.ts";
 import { abandon } from "./writers.ts";
@@ -119,10 +124,10 @@ const LINT_RUN_ARGUMENTS =
 
 const callTableIntro = (): readonly string[] => [
   "A subagent assigned a map may run `lint run` on that map only, without `--edit`; the host runs other tools. Paths: artifact from repo root, record/question from cwd.",
-  `Stdout is \`{ok, summary, path, reason?}\` plus the string or number value of ${alternatives(
+  `Stdout is \`{ok, summary, path, reason?}\` plus any ${alternatives(
     KEY_FIELDS.map((field) => `\`${field}\``),
     "or"
-  )} when the handler returns it (\`hint\` <=${HINT_MAX_BYTES} B on \`ok: true\`); \`summary\` <=${SUMMARY_MAX_BYTES} B, except a JSON summary of ${alternatives(
+  )} that the handler returns (\`hint\` <=${HINT_MAX_BYTES} B on \`ok: true\`); \`summary\` <=${SUMMARY_MAX_BYTES} B, except a JSON summary of ${alternatives(
     Object.entries<ActionContract>(ACTION_CONTRACTS).flatMap(
       ([action, { structured }]) =>
         structured === undefined
@@ -133,8 +138,8 @@ const callTableIntro = (): readonly string[] => [
     ),
     "or"
   )}: whole up to ${STRUCTURED_SUMMARY_MAX_BYTES} B, else \`{"truncated":true,"bytes":<n>}\` (read \`path\` for the value); \`path\` is session JSON or null on usage/write failure. Items: counts, \`first <k>:\` (<=${SUMMARY_ITEM_LIMIT}), \`+<n> more in result\`. Exit: 0 returned, 1 invalid input/usage, 2 fault, 3 lock held, 4 gate or \`native-pending\`.`,
-  "`node <skills-dir>/dispatch/scripts/dispatch.ts help <heading words...>` prints raw text (exit 0, no session); a bare `help` prints this table and `--help` after an action prints its section. Only an unknown heading returns `usage` with valid headings, unreadable help `fault` (2). Refusals may include `help` (next heading), except `native-pending`. Tool actions run on the session's recorded host; `session reactivate` changes it.",
-  "`\\|` separates alternatives; `?` marks optional record fields. `<...|->` reads a UTF-8 file or stdin (`-`, BOM ignored); prefer `-` or a file above 4,096 B. `ledger append <record.json|-> --session <session>` reads an object or array. `help <kind>` lists fields. Phased records list only the phases an agent appends with `ledger append`; `help writer`, `help increment` and, for `integrate`, `help integrate` with `help ledger query` list every phase.",
+  "`node <skills-dir>/dispatch/scripts/dispatch.ts help <heading words...>` prints raw text (exit 0, no session); a bare `help` prints this table and an action with `--help` its section. An unknown heading returns `usage` with valid headings, unreadable help `fault` (2). Refusals may include `help` (next heading), except `native-pending`. Tool actions run on the session's recorded host; `session reactivate` changes it.",
+  "`\\|` separates alternatives; `?` marks optional record fields. `<...|->` reads a UTF-8 file or stdin (`-`, BOM ignored); prefer `-` or a file above 4,096 B. `ledger append` reads an object or array. `help <kind>` lists fields. Phased records list only the phases an agent appends; `help writer`, `help increment` and, for `integrate`, `help integrate` with `help ledger query` list every phase.",
 ];
 
 const helpAt = (heading: string, reasons: readonly string[]) =>
@@ -240,6 +245,7 @@ export const ACTION_CONTRACTS = {
     handler: deliver,
     hint: worktreeDeliverHint,
     refusalHelp: {
+      "reopen-required": "worktree reopen",
       "verification-required": "verification re-check",
       "story-required": "report render",
       "sync-review-required": "brief fix-review-lite",
@@ -260,6 +266,23 @@ export const ACTION_CONTRACTS = {
         "lock-held",
       ]),
     },
+  },
+  "worktree reopen": {
+    arguments:
+      "worktree reopen --session <session> [--include <commit>[,<commit>...]]",
+    handler: reopen,
+    hint: worktreeReopenHint,
+  },
+  "worktree drop": {
+    arguments: "worktree drop --session <session> --reason <reason>",
+    handler: drop,
+    hint: worktreeDropHint,
+  },
+  "worktree squash": {
+    arguments:
+      "worktree squash --session <session> (--commit <message-file|-> | --message <text>)",
+    handler: squash,
+    hint: worktreeSquashHint,
   },
   "worktree close": {
     arguments: "worktree close --session <session> --reason <reason>",

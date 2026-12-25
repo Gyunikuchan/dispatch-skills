@@ -271,6 +271,15 @@ const threeCommits: readonly Step[] = [
   commit("c3", "three"),
 ];
 
+const LOG_PATHS = [
+  "--no-show-signature",
+  "-c",
+  "--format=//%H",
+  "--name-only",
+  "--no-renames",
+  "-z",
+];
+
 // Real Git's patch of the packet scenario below.
 const PACKET_PATCH = [
   "diff --git a/a.txt b/a.txt\n",
@@ -337,6 +346,13 @@ const PACKET_PATCH = [
   "@@ -0,0 +1 @@\n",
   "+moved\n",
 ].join("");
+
+const REF_HOLDING = [
+  "for-each-ref",
+  "--count=1",
+  "--format=%(refname)",
+  "--contains",
+];
 
 export const scenarios: readonly Scenario[] = [
   {
@@ -1229,6 +1245,22 @@ export const scenarios: readonly Scenario[] = [
     ],
   },
   {
+    name: "for-each-ref names a ref that holds a commit",
+    steps: [
+      ...threeCommits,
+      git(["update-ref", "refs/remotes/origin/new", "<c3>"]),
+      git(["update-ref", "refs/remotes/origin/main", "<c2>"]),
+      git(["update-ref", "refs/remotes/origin/old", "<c1>"]),
+      git([...REF_HOLDING, "<c2>", "refs/remotes"], {
+        stdout: "refs/remotes/origin/main\n",
+      }),
+      git([...REF_HOLDING, "<c3>", "refs/remotes"], {
+        stdout: "refs/remotes/origin/new\n",
+      }),
+      git([...REF_HOLDING, "<c3>", "refs/tags"], { stdout: "" }),
+    ],
+  },
+  {
     name: "a temporary index follows the working tree",
     ignored: ["ign"],
     steps: [
@@ -1395,7 +1427,9 @@ export const scenarios: readonly Scenario[] = [
       git(["log", "-1", "--format=%s"], { stdout: "subject\n" }),
       git(["show", "HEAD:a.txt"], { stdout: "three\n" }),
       git(["commit", "--amend", "-m", "other"]),
-      git(["log", "-1", "--format=%B"], { stdout: "other\n\n" }),
+      git(["log", "--no-show-signature", "-1", "--format=%B"], {
+        stdout: "other\n\n",
+      }),
       git(["rev-parse", "HEAD"], { stdout: "<c2>\n" }),
       git(["commit", "--allow-empty", "-m", "empty"]),
       git(["rev-parse", "HEAD^"], { stdout: "<c2>\n" }),
@@ -1656,6 +1690,99 @@ export const scenarios: readonly Scenario[] = [
         ],
         { stdout: PACKET_PATCH }
       ),
+    ],
+  },
+  {
+    name: "diff limits the count and patch calls to literal paths",
+    steps: [
+      write("a.txt", "one\n"),
+      write("b[1].txt", "one\n"),
+      write("b1.txt", "one\n"),
+      write("d", "file\n"),
+      commit("c1", "one"),
+      write("a.txt", "two\n"),
+      write("b[1].txt", "two\n"),
+      write("b1.txt", "two\n"),
+      { remove: "main/d" },
+      write("d/x.txt", "below\n"),
+      commit("c2", "two"),
+      git(
+        [
+          "diff",
+          "--numstat",
+          "-z",
+          "--no-color",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--no-renames",
+          "<c1>",
+          "<c2>",
+          "--",
+          ":(literal)a.txt",
+          ":(literal)b[1].txt",
+          ":(literal)d",
+          ":(literal)gone.txt",
+        ],
+        {
+          stdout:
+            "1\t1\ta.txt\u00001\t1\tb[1].txt\u00000\t1\td\u00001\t0\td/x.txt\0",
+        }
+      ),
+      git(
+        [
+          "diff",
+          "--submodule=short",
+          "--no-color",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--no-renames",
+          "<c1>",
+          "<c2>",
+          "--",
+          ":(literal)a.txt",
+          ":(literal)d",
+          ":(exclude,literal)d",
+        ],
+        {
+          stdout:
+            "diff --git a/a.txt b/a.txt\nindex 5626abf..f719efd 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+two\n",
+        }
+      ),
+    ],
+  },
+  {
+    name: "log lists the paths of each commit, and those of a merge that differ from all its parents",
+    steps: [
+      write("a.txt", "one\n"),
+      write("b.txt", "one\n"),
+      commit("c1", "one"),
+      write("b.txt", "side\n"),
+      commit("s", "side"),
+      git(["update-ref", "refs/heads/main", "<c1>"]),
+      write("b.txt", "one\n"),
+      write("a.txt", "two\n"),
+      write("n.txt", "new\n"),
+      commit("c2", "two"),
+      git(["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "empty"], {
+        stdout: "<e>\n",
+      }),
+      git(["log", ...LOG_PATHS, "--topo-order", "<c1>..<e>"], {
+        stdout: "//<e>\0//<c2>\0\na.txt\0n.txt\0",
+      }),
+      git(["log", ...LOG_PATHS, "--topo-order", "<e>..<e>"], { stdout: "" }),
+      write("b.txt", "side\n"),
+      write("a.txt", "merged\n"),
+      commit("t", "content of the merge"),
+      git(
+        ["commit-tree", "<t>^{tree}", "-p", "<c2>", "-p", "<s>", "-m", "merge"],
+        { stdout: "<m>\n" }
+      ),
+      git(["log", ...LOG_PATHS, "--no-walk=unsorted", "<c1>", "<m>"], {
+        stdout: "//<c1>\0\na.txt\0b.txt\0//<m>\0\0a.txt\0",
+      }),
+      git(["log", ...LOG_PATHS, "--no-walk=unsorted", "<m>", "<c1>"], {
+        stdout: "//<m>\0\0a.txt\0//<c1>\0\na.txt\0b.txt\0",
+      }),
     ],
   },
 ];

@@ -16,9 +16,14 @@ import {
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { diagnosticSubject } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import { writeDiagnosticsPair } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
-import { currentHashes } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import {
+  currentHashes,
+  foldRows,
+} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { reviewGenerationDirectory } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { cleanSpec } from "../../helpers/artifacts.ts";
 import { observe } from "../../helpers/call-context.ts";
 import { defined } from "../../helpers/guards.ts";
@@ -40,7 +45,7 @@ import {
   HOSTED_CONFIG,
   diagnosedSession,
 } from "./helpers/diagnosed-session.ts";
-import { seedRows } from "./helpers/ledger-row.ts";
+import { ledgerRow, seedRows } from "./helpers/ledger-row.ts";
 import { writeCapture, captureBody, fanOutIn } from "./helpers/session.ts";
 
 const LAUNCH_SUBJECT = "0123456789abcdef";
@@ -218,6 +223,60 @@ test("repeated launch row followed by a nudge row gives the recovery figures of 
     "only the nudge row's cost is recovery cost"
   );
   assert.equal(wasteLineOf(repeated.session), wasteLineOf(single.session));
+});
+
+const phaseAt = (seq: number, ms: number, phase: string) =>
+  ledgerRow({
+    seq,
+    key: `k${seq}`,
+    at: new Date(ms).toISOString(),
+    kind: "integrate",
+    by: "tool",
+    data: { phase, included: [] },
+  });
+
+test("launches of a dropped round and of a later round with the same number count once each, the dropped ones in one line of no stage", () => {
+  const f = sessionFixture({ memory: true });
+
+  const dir = saveReviewedRound({
+    session: f.session,
+    review: "code-integration",
+    round: 2,
+    roster: [rosterSlot("claude[0]", "claude", { model: "m" })],
+    outcomes: [{ slot: "claude[0]", state: "done" }],
+  });
+
+  const subject = diagnosticSubject(reviewGenerationDirectory(dir, 1));
+
+  const reviewPhase = sessionFacts(f.session, emptyFold, "complete").phases[0]
+    ?.key;
+
+  const fold = foldRows([
+    phaseAt(1, 100, "opened"),
+    phaseAt(2, 1000, "reopened"),
+    phaseAt(3, 2000, "dropped"),
+  ]);
+
+  launchCapture(f.session, "dropped", 1500, [
+    launchRow({ subject, startMs: 1500 }),
+  ]);
+  launchCapture(f.session, "later", 3000, [
+    launchRow({ subject, startMs: 3000, usage: { input: 7, output: 0 } }),
+  ]);
+
+  const facts = sessionFacts(f.session, fold, "complete");
+
+  assert.deepEqual(
+    facts.invocations.map((i) => [i.phase, i.reviewRound, i.usage?.input]),
+    [
+      ["dropped-follow-ups", undefined, 100],
+      [reviewPhase, 2, 7],
+    ]
+  );
+  assert.deepEqual(
+    facts.phases.filter(({ name }) => name === "dropped follow-ups"),
+    [{ key: "dropped-follow-ups", name: "dropped follow-ups" }]
+  );
 });
 
 test("launch record: a capture stores the role and a digest of each launched file", () => {

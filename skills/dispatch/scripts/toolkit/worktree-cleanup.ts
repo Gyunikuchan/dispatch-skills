@@ -27,11 +27,12 @@ import {
   integrationClosed,
   integrationRecord,
   landedDelivery,
+  pendingMove,
 } from "./integration-state.ts";
 import { withPostFold } from "./ledger-append.ts";
 import { capSummary, result } from "./output.ts";
 import { rowsOf } from "./records.ts";
-import type { Fold } from "./records.ts";
+import type { Fold, PhaseOf } from "./records.ts";
 import { abandonedRef, candidateRef } from "./refs.ts";
 import { isRegistered, registeredPaths } from "./session-checkout.ts";
 import {
@@ -59,6 +60,7 @@ export const integrationTerminal = (
   const delivered = landedDelivery(fold)?.record;
 
   return !delivered ||
+    pendingMove(fold) ||
     all.some(({ state }) => state === "open" || state === "submitted")
     ? undefined
     : { source: delivered.data.source };
@@ -360,6 +362,14 @@ const attempt = async <T>(
   }
 };
 
+/** The rows that can follow a landed delivery without a change to the integration. */
+const PHASES_AFTER_LANDING: ReadonlySet<PhaseOf<"integrate">> = new Set([
+  "closed",
+  "committed",
+  "move-started",
+  "squashed",
+]);
+
 /** Git cannot report the state of a deregistered directory, so only the ledger can show that it holds nothing else. */
 const isMergedRemnant = (
   { fold, writerAt, delivered, settled }: CleanupView,
@@ -376,7 +386,7 @@ const isMergedRemnant = (
     settled !== undefined &&
     rowsOf(fold, "integrate").every(
       ({ seq, data: { phase } }) =>
-        seq <= delivered.seq || phase === "closed" || phase === "committed"
+        seq <= delivered.seq || PHASES_AFTER_LANDING.has(phase)
     )
   );
 };

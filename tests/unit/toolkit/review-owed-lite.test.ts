@@ -5,8 +5,11 @@ import { test } from "node:test";
 
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { nextOwedLite } from "../../../skills/dispatch/scripts/toolkit/lite-debt.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import { defined, narrow, text, withFields } from "../../helpers/guards.ts";
+import { recordOpened } from "../../helpers/ledger-setup.ts";
 import {
   CLEAN,
   fixture,
@@ -14,6 +17,7 @@ import {
   report,
   treeSnapshot,
 } from "../../helpers/review-fixture.ts";
+import { doneSlot, saveRound } from "../../helpers/review-round.ts";
 import { expectCall } from "../../helpers/session-call.ts";
 import {
   PLAN_REVIEW,
@@ -254,3 +258,94 @@ test("a MUST batch past the ceiling still owes its lite review in status show", 
   assert.equal(result.exit, 4);
   assert.equal(result.output.reason, "review-ceiling");
 });
+
+// SECTION: Debt of an integration with syncs and a reopening
+
+const [BASE, CALLER, MERGE] = ["a", "b", "c"].map((id) => id.repeat(40));
+const [FIX, NAMED, REVIEWED] = ["d", "e", "f"].map((id) => id.repeat(40));
+
+const STEPS = {
+  fix: { phase: "fix", commit: FIX, reason: "tweak" },
+  sync: {
+    phase: "synced",
+    from: BASE,
+    to: CALLER,
+    head: REVIEWED,
+    merge: MERGE,
+  },
+  reopen: {
+    phase: "reopened",
+    from: BASE,
+    to: CALLER,
+    head: REVIEWED,
+    merge: MERGE,
+    included: [],
+  },
+  include: {
+    phase: "reopened",
+    from: BASE,
+    to: CALLER,
+    head: REVIEWED,
+    merge: MERGE,
+    included: [{ commit: NAMED, reason: "asked for" }],
+  },
+};
+
+const DEBTS: [steps: (keyof typeof STEPS | "round")[], owed: object][] = [
+  [["fix"], { code: [FIX] }],
+  [["fix", "sync"], { code: [FIX] }],
+  [["sync", "fix"], { sync: [FIX] }],
+  [["reopen", "fix"], { code: [FIX] }],
+  [["sync", "reopen", "fix"], { code: [FIX] }],
+  [["reopen", "sync", "fix"], { sync: [FIX] }],
+  [["include"], { code: [NAMED] }],
+  [["sync", "include"], { code: [NAMED] }],
+  [["reopen", "fix", "round"], {}],
+  [["sync", "include", "fix", "round"], { code: [NAMED] }],
+];
+
+for (const [steps, expected] of DEBTS) {
+  test(`light-review debt after ${steps.join(", ")} is ${JSON.stringify(Object.keys(expected))}`, async () => {
+    const f = await fixture();
+    let rounds = 0;
+
+    const fullRound = () => {
+      rounds += 1;
+      saveRound(f.session, "code-integration", rounds, {
+        metadata: {
+          startSeq: foldLedger(f.session).lastSeq,
+          target: { base: BASE, head: REVIEWED },
+        },
+        slots: [doneSlot("reviewer")],
+        findings: [],
+      });
+    };
+
+    await recordOpened(f, defined(BASE));
+    fullRound();
+
+    for (const step of steps) {
+      if (step === "round") {
+        fullRound();
+      } else {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each row follows the one before it.
+        await appendOne(
+          f.session,
+          { kind: "integrate", by: "tool", data: STEPS[step] },
+          f.deps
+        );
+      }
+    }
+
+    const owes = () => {
+      const { sync, owed } = nextOwedLite(f.session, foldLedger(f.session));
+
+      return {
+        ...(sync && { sync: sync.repairs }),
+        ...(owed && { code: owed.kind === "code" && owed.commits }),
+      };
+    };
+
+    assert.deepEqual(owes(), expected);
+  });
+}

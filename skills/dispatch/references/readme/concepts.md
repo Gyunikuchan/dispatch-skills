@@ -54,7 +54,7 @@ Each chat stores its primary session under `.scratch/dispatch-skills/<folder>/`:
 
 Dispatch records evidence for every plan criterion, runs the plan checks, then verifies runtime behavior alongside code review, and confirms that proof is current before delivery. Open decisions or failed checks are surfaced explicitly rather than marked complete.
 
-Internal commits stay in Dispatch's worktrees; you get **one local commit**, never pushed. [Implement](implement.md#what-happens) covers the steps, delivery checks, undo and [design increments](implement.md#design-delivery).
+Internal commits stay in Dispatch's worktrees; you get **one local commit**, never pushed, and one more for each [change after delivery](implement.md#change-something-after-delivery). [Implement](implement.md#what-happens) covers the steps, delivery checks, undo and [design increments](implement.md#design-delivery).
 
 ## Optional session diagnostics
 
