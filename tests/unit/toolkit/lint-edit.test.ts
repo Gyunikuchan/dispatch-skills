@@ -53,9 +53,8 @@ const FIELDS = {
 
 const PLAN_NAME = "p.plan.md";
 
-const fixture = async (t: { after: (fn: () => void) => void }) => {
+const fixture = async () => {
   const f = sessionFixture({ memory: true });
-  t.after(f.cleanup);
   const file = f.artifact(PLAN_NAME, PLAN);
   f.artifact("s.spec.md", SPEC);
 
@@ -145,10 +144,10 @@ const fixture = async (t: { after: (fn: () => void) => void }) => {
   return { f, add, edits, run, write, approve, approvalGate, review };
 };
 
-test("lint edits record the explicit baseline and derive the next edit", async (t) => {
+test("lint edits record the explicit baseline and derive the next edit", async () => {
   // one lint call records the explicit baseline and the next edit derives it
   {
-    const { edits, run, write } = await fixture(t);
+    const { edits, run, write } = await fixture();
     const before = artifactHash("plan", PLAN);
     const after = write("First change");
     const first = await run({ ...FIELDS, before });
@@ -192,7 +191,7 @@ test("lint edits record the explicit baseline and derive the next edit", async (
 
   // approval accepts an explicit new baseline and the following derived edit
   {
-    const { edits, run, write, approve, approvalGate } = await fixture(t);
+    const { edits, run, write, approve, approvalGate } = await fixture();
     const before = artifactHash("plan", PLAN);
     write("Earlier edit");
     const earlier = await run({ ...FIELDS, before });
@@ -218,8 +217,8 @@ test("lint edits record the explicit baseline and derive the next edit", async (
   }
 });
 
-test("lint run takes the edit fields as stdin - or inline --json and refuses an --edit file beside --json", async (t) => {
-  const { f, edits, write } = await fixture(t);
+test("lint run takes the edit fields as stdin - or inline --json and refuses an --edit file beside --json", async () => {
+  const { f, edits, write } = await fixture();
   const file = path.join(f.root, PLAN_NAME);
 
   const lint = async (args: string[], stdin?: string) => {
@@ -271,10 +270,10 @@ test("lint run takes the edit fields as stdin - or inline --json and refuses an 
   assert.equal(edits().length, 2);
 });
 
-test("retry and rebound edits preserve seq, baseline and approval", async (t) => {
+test("retry and rebound edits preserve seq, baseline and approval", async () => {
   // retry returns the stored seq only for matching fields and baseline
   {
-    const { edits, run, write } = await fixture(t);
+    const { edits, run, write } = await fixture();
     const before = artifactHash("plan", PLAN);
     const after = write("Changed plan");
     const first = await run({ ...FIELDS, before });
@@ -284,7 +283,6 @@ test("retry and rebound edits preserve seq, baseline and approval", async (t) =>
     let runResult: Awaited<ReturnType<typeof run>> | undefined;
 
     for (const fields of [FIELDS, { ...FIELDS, before }]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const retry = await run(fields);
       assert.equal(retry.exit, 0, retry.summary);
       assert.ok(retry.value);
@@ -297,7 +295,6 @@ test("retry and rebound edits preserve seq, baseline and approval", async (t) =>
         new RegExp(`; edit seq ${first.value.edit.seq} deduped`, "u")
       );
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       runResult = await run({
         ...FIELDS,
         rationale: "Another rationale",
@@ -318,7 +315,7 @@ test("retry and rebound edits preserve seq, baseline and approval", async (t) =>
   // the first edit of a rebound plan derives from its approval
   {
     const { f, add, edits, run, write, approve, approvalGate } =
-      await fixture(t);
+      await fixture();
 
     const oldAfter = write("Shared edited contents");
     const first = await run({ ...FIELDS, before: artifactHash("plan", PLAN) });
@@ -380,7 +377,7 @@ test("retry and rebound edits preserve seq, baseline and approval", async (t) =>
   // retry after restoring an earlier plan binding preserves its approval
   {
     const { f, add, edits, run, write, approve, approvalGate } =
-      await fixture(t);
+      await fixture();
 
     const before = artifactHash("plan", PLAN);
     const after = write("First plan edited");
@@ -431,8 +428,8 @@ test("retry and rebound edits preserve seq, baseline and approval", async (t) =>
   }
 });
 
-test("lint edit refusals leave the ledger without edits", async (t) => {
-  const { f, edits, run } = await fixture(t);
+test("lint edit refusals leave the ledger without edits", async () => {
+  const { f, edits, run } = await fixture();
   const before = artifactHash("plan", PLAN);
   const fields = { ...FIELDS, before };
   const runResult3 = await run(fields);
@@ -469,8 +466,8 @@ test("lint edit refusals leave the ledger without edits", async (t) => {
   assert.deepEqual(edits(), []);
 });
 
-test("lint run --edit refuses broken-citation and succeeds when repaired", async (t) => {
-  const { f, edits, run } = await fixture(t);
+test("lint run --edit refuses broken-citation and succeeds when repaired", async () => {
+  const { f, edits, run } = await fixture();
   const before = artifactHash("plan", PLAN);
 
   const broken = f.artifact(
@@ -509,10 +506,10 @@ test("lint run --edit refuses broken-citation and succeeds when repaired", async
   assert.equal(accepted.value?.edit?.deduped, false);
 });
 
-test("lint edits derive before from the latest of edit, approval and confirmation", async (t) => {
+test("lint edits derive before from the latest of edit, approval and confirmation", async () => {
   // the first spec edit starts from the confirmed hash
   {
-    const { f, edits, run } = await fixture(t);
+    const { f, edits, run } = await fixture();
     const confirmed = artifactHash("spec", SPEC);
 
     const spec = f.artifact(
@@ -529,7 +526,7 @@ test("lint edits derive before from the latest of edit, approval and confirmatio
 
   // a re-approval after an edit becomes the head of the next edit
   {
-    const { edits, run, write, approve } = await fixture(t);
+    const { edits, run, write, approve } = await fixture();
     write("First change");
     const first = await run({ ...FIELDS, before: artifactHash("plan", PLAN) });
     assert.equal(first.exit, 0, first.summary);
@@ -543,8 +540,8 @@ test("lint edits derive before from the latest of edit, approval and confirmatio
   }
 });
 
-test("lint edit refuses an explicit before that differs from the chain head", async (t) => {
-  const { edits, run, write, approve, approvalGate } = await fixture(t);
+test("lint edit refuses an explicit before that differs from the chain head", async () => {
+  const { edits, run, write, approve, approvalGate } = await fixture();
   const baseline = artifactHash("plan", PLAN);
   const afterFirst = write("First change");
   const first = await run({ ...FIELDS, before: baseline });
@@ -570,10 +567,10 @@ test("lint edit refuses an explicit before that differs from the chain head", as
   assert.deepEqual(approvalGate(current), { allowed: true });
 });
 
-test("lint edit derives before from the latest completed review round", async (t) => {
+test("lint edit derives before from the latest completed review round", async () => {
   // the first edit starts from the reviewed target of the latest completed round
   {
-    const { edits, run, write, review } = await fixture(t);
+    const { edits, run, write, review } = await fixture();
     review(artifactHash("plan", PLAN), 1);
     const latest = write("Latest reviewed text");
     review(latest, 2);
@@ -591,7 +588,7 @@ test("lint edit derives before from the latest completed review round", async (t
 
   // the chain head wins over the reviewed target once an edit exists
   {
-    const { edits, run, write, review } = await fixture(t);
+    const { edits, run, write, review } = await fixture();
     review(artifactHash("plan", PLAN));
     const afterFirst = write("First change");
     const first = await run(FIELDS);
@@ -609,7 +606,7 @@ test("lint edit derives before from the latest completed review round", async (t
 
   // an explicit before that equals the chain head passes after the head moved past the snapshot
   {
-    const { edits, run, write, review } = await fixture(t);
+    const { edits, run, write, review } = await fixture();
     review(artifactHash("plan", PLAN));
     const afterFirst = write("First change");
     const first = await run(FIELDS);
@@ -622,7 +619,7 @@ test("lint edit derives before from the latest completed review round", async (t
 
   // an explicit before that equals the reviewed target passes when no edit exists
   {
-    const { edits, run, write, review } = await fixture(t);
+    const { edits, run, write, review } = await fixture();
     const reviewed = artifactHash("plan", PLAN);
     review(reviewed);
     write("First change");
@@ -632,10 +629,10 @@ test("lint edit derives before from the latest completed review round", async (t
   }
 });
 
-test("lint edit refuses an explicit before that differs from the reviewed target and a first edit with no baseline", async (t) => {
+test("lint edit refuses an explicit before that differs from the reviewed target and a first edit with no baseline", async () => {
   // with no head, an explicit before that differs from the snapshot names both hashes
   {
-    const { edits, run, write, review } = await fixture(t);
+    const { edits, run, write, review } = await fixture();
     const reviewed = artifactHash("plan", PLAN);
     review(reviewed);
     write("First change");
@@ -655,7 +652,7 @@ test("lint edit refuses an explicit before that differs from the reviewed target
 
   // a bind that stored no hash, no head, no completed round and no explicit before names the missing review round
   {
-    const { f, edits, run, write, review } = await fixture(t);
+    const { f, edits, run, write, review } = await fixture();
     review(artifactHash("plan", PLAN), 1, false);
     const seq = foldLedger(f.session).lastSeq + 1;
     writeDb(f.session, (tx) => {
@@ -680,12 +677,12 @@ test("lint edit refuses an explicit before that differs from the reviewed target
   }
 });
 
-test("lint edit derives the first before from the bind hashes", async (t) => {
+test("lint edit derives the first before from the bind hashes", async () => {
   const bound = artifactHash("plan", PLAN);
 
   // an incomplete review round leaves the bind hash as the first source
   {
-    const { edits, run, write, review } = await fixture(t);
+    const { edits, run, write, review } = await fixture();
     review(bound, 1, false);
     const after = write("First change");
     const derived = await run(FIELDS);
@@ -700,7 +697,7 @@ test("lint edit derives the first before from the bind hashes", async (t) => {
 
   // an explicit before that differs from the bind hash refuses and names both hashes
   {
-    const { edits, run, write } = await fixture(t);
+    const { edits, run, write } = await fixture();
     write("First change");
     const other = artifactHash("plan", PLAN.replace("Change a file", "Other"));
     const refused = await run({ ...FIELDS, before: other });
@@ -712,8 +709,8 @@ test("lint edit derives the first before from the bind hashes", async (t) => {
   }
 });
 
-test("lint run direct edit flags record the same edit as the JSON payload", async (t) => {
-  const { f, edits, write } = await fixture(t);
+test("lint run direct edit flags record the same edit as the JSON payload", async () => {
+  const { f, edits, write } = await fixture();
   const bound = artifactHash("plan", PLAN);
   const after = write("First change");
 

@@ -153,7 +153,6 @@ const scriptedTreeRead = (
 // Scripts only the Git reads that the delivery predicate makes.
 const scriptedGit =
   (script: GitScript) =>
-  // oxlint-disable-next-line eslint/require-await -- GitDeps requires a Promise return from synchronous logic
   async (argv: string[], options: { env?: NodeJS.ProcessEnv }) => {
     const [, command, ...args] = argv;
     script.calls.push({ argv, env: options.env });
@@ -531,11 +530,7 @@ type Gates = Awaited<ReturnType<typeof build>>;
 const withGates = async (body: (s: Gates) => Promise<void>, plan = PLAN) => {
   const s = await build(plan);
 
-  try {
-    await body(s);
-  } finally {
-    s.f.cleanup();
-  }
+  await body(s);
 };
 
 // A session whose only round reviewed HEAD cleanly and whose proof is current.
@@ -678,7 +673,6 @@ test("code review is satisfied without a round only when the selected level's co
     ["low", { "code-review": { rounds: { low: 1 } } }, false],
     ["low", {}, false],
   ] as const) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- one session per config
     await withGates(async (s) => {
       // The fixture session starts at low; a later level record replaces it.
       await s.append("level", `level-${level}`, { level }, "orchestrator");
@@ -795,7 +789,6 @@ test("an accepted MUST is unsettled when the reviewed round reports it at the sa
 
 test("an accepted MUST that a later round re-reports by link blocks, and a later round that clears it settles it", async () => {
   for (const link of ["recurrence", "unresolved"] as const) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its fixture and cleanup
     await withGates(async (s) => {
       s.round({ n: 1, head: REVIEWED, findings: [must("R1-F001")] });
       await s.ruling("R1-F001", "accepted");
@@ -1102,7 +1095,6 @@ test("a finalized round with an unreadable stored file throws review-corrupt, on
   ];
 
   for (const [name, damage] of cases) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its fixture and cleanup
     await withGates(async (s) => {
       await reviewedAndProved(s);
       damage(s);
@@ -1320,7 +1312,6 @@ test("a synced opening without evidence blocks checks-required, then an owed rev
 
     // A blank note and a note with a placeholder are no review.
     for (const text of ["", "kind sync; raised <n>"]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal runs against the one session
       await assert.rejects(
         s.append("note", `sync-review:${MERGE}:1`, { text }, "orchestrator"),
         { reason: "invalid-record" },
@@ -1451,7 +1442,6 @@ const afterInspection = async (
       if (row.kind === "integrate" && row.data.phase === "fix") {
         const commit = text(row.data.commit);
 
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
         await s.append(
           "ruling",
           `late-fix-ruling-${commit}`,
@@ -1568,7 +1558,6 @@ test("a ruling needs a new inspection when anything beyond a clean sync may have
         // A dirty tree also voids each command's pass; waivers leave only the inspection row to block.
         for (const command of loadPlan(s.fold(), readManifest(s.f.session))
           .checks) {
-          // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
           await s.append(
             "waiver",
             `waiver-${command}`,
@@ -1588,7 +1577,6 @@ test("a ruling needs a new inspection when anything beyond a clean sync may have
   ];
 
   for (const [name, steps, plan] of cases) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its session.
     const block = await afterInspection(steps, plan);
 
     assert.match(block?.message ?? "", /SC1/u, name);
@@ -2023,7 +2011,6 @@ test("a waived failing command passes the checks gate, and a second failing comm
       const { checks } = loadPlan(s.fold(), readManifest(s.f.session));
 
       for (const [index, command] of checks.entries()) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
         await s.append("evidence", `ev-${label}-${index}`, {
           command,
           tree,

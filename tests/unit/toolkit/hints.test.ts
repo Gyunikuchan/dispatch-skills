@@ -519,7 +519,6 @@ const landing = async (plan = PLAN_SOURCE, second = "T2") => {
   return {
     append,
     artifact: f.artifact,
-    cleanup: f.cleanup,
     hashes,
     launched,
     command: loadPlan(fold(), manifest).checks[0],
@@ -1016,24 +1015,16 @@ describe("stepHint state machine and router hint envelope", () => {
     test(`land hint: ${name}`, async () => {
       const l = await landing();
 
-      try {
-        await change(l);
-        assert.equal(l.hint(), hint);
-      } finally {
-        l.cleanup();
-      }
+      await change(l);
+      assert.equal(l.hint(), hint);
     });
   }
 
   test("a read-only action gets no hint while a candidate waits", async () => {
     const l = await landing();
 
-    try {
-      assert.equal(l.hint(), LAND("T2"));
-      assert.equal(l.hint("ledger query"), undefined);
-    } finally {
-      l.cleanup();
-    }
+    assert.equal(l.hint(), LAND("T2"));
+    assert.equal(l.hint("ledger query"), undefined);
   });
 
   test("after a landed task, the next candidate waits for a pass of the plan command on the live tree", async () => {
@@ -1043,71 +1034,60 @@ describe("stepHint state machine and router hint envelope", () => {
     const check = (...args: Parameters<typeof checkResult>) =>
       l.hint("check run", checkResult(...args));
 
-    try {
-      assert.equal(check(COMMIT_B), undefined, "no evidence");
+    assert.equal(check(COMMIT_B), undefined, "no evidence");
 
-      for (const extra of [
-        { exit: 1 },
-        { clean: false },
-        { after: COMMIT_C },
-        { tree: other, before: other, after: other },
-      ]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each record is judged before the next one
-        await l.evidence(extra);
-        assert.equal(check(COMMIT_B), undefined, JSON.stringify(extra));
-      }
-
-      await l.evidence();
-      assert.equal(check(COMMIT_B), LAND("T2"));
-
-      // The same pass proves nothing about another tree, an unclean run or a call that ran no check.
-      assert.equal(check(COMMIT_C), undefined);
-      assert.equal(check(COMMIT_B, { clean: false }), undefined);
-      assert.equal(check(COMMIT_B, { after: COMMIT_C }), undefined);
-      assert.equal(l.hint(), undefined);
-
-      // `worktree land` carries its check run under `check`.
-      const land = (tree: string) =>
-        l.hint(
-          "worktree land",
-          okResult({ task: "T1", check: checkResult(tree).value })
-        );
-
-      assert.equal(land(COMMIT_B), LAND("T2"));
-      assert.equal(land(other), undefined);
-      assert.equal(l.hint("worktree land"), undefined);
-    } finally {
-      l.cleanup();
+    for (const extra of [
+      { exit: 1 },
+      { clean: false },
+      { after: COMMIT_C },
+      { tree: other, before: other, after: other },
+    ]) {
+      await l.evidence(extra);
+      assert.equal(check(COMMIT_B), undefined, JSON.stringify(extra));
     }
+
+    await l.evidence();
+    assert.equal(check(COMMIT_B), LAND("T2"));
+
+    // The same pass proves nothing about another tree, an unclean run or a call that ran no check.
+    assert.equal(check(COMMIT_C), undefined);
+    assert.equal(check(COMMIT_B, { clean: false }), undefined);
+    assert.equal(check(COMMIT_B, { after: COMMIT_C }), undefined);
+    assert.equal(l.hint(), undefined);
+
+    // `worktree land` carries its check run under `check`.
+    const land = (tree: string) =>
+      l.hint(
+        "worktree land",
+        okResult({ task: "T1", check: checkResult(tree).value })
+      );
+
+    assert.equal(land(COMMIT_B), LAND("T2"));
+    assert.equal(land(other), undefined);
+    assert.equal(l.hint("worktree land"), undefined);
   });
 
   test("a fix or a caller sync after the pass asks for a new pass on the same tree", async () => {
     const l = await landed();
     const check = () => l.hint("check run", checkResult(COMMIT_B));
 
-    try {
-      await l.evidence();
-      assert.equal(check(), LAND("T2"));
+    await l.evidence();
+    assert.equal(check(), LAND("T2"));
 
-      for (const data of [
-        { phase: "fix", commit: COMMIT_B, reason: "Repair" },
-        {
-          phase: "synced",
-          from: COMMIT_A,
-          to: COMMIT_C,
-          head: COMMIT_B,
-          merge: COMMIT_B,
-        },
-      ]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each commit follows the pass before it
-        await l.append(["integrate", data]);
-        assert.equal(check(), undefined, data.phase);
-        // oxlint-disable-next-line eslint/no-await-in-loop -- the new pass follows that commit
-        await l.evidence();
-        assert.equal(check(), LAND("T2"), data.phase);
-      }
-    } finally {
-      l.cleanup();
+    for (const data of [
+      { phase: "fix", commit: COMMIT_B, reason: "Repair" },
+      {
+        phase: "synced",
+        from: COMMIT_A,
+        to: COMMIT_C,
+        head: COMMIT_B,
+        merge: COMMIT_B,
+      },
+    ]) {
+      await l.append(["integrate", data]);
+      assert.equal(check(), undefined, data.phase);
+      await l.evidence();
+      assert.equal(check(), LAND("T2"), data.phase);
     }
   });
 
@@ -1118,15 +1098,11 @@ describe("stepHint state machine and router hint envelope", () => {
       PLAN_SOURCE.replace(command, `${command}\n- \`node --version\``)
     );
 
-    try {
-      await two.evidence();
-      assert.equal(two.hint("check run", checkResult(COMMIT_B)), undefined);
+    await two.evidence();
+    assert.equal(two.hint("check run", checkResult(COMMIT_B)), undefined);
 
-      await two.evidence({ command: "node --version" });
-      assert.equal(two.hint("check run", checkResult(COMMIT_B)), LAND("T2"));
-    } finally {
-      two.cleanup();
-    }
+    await two.evidence({ command: "node --version" });
+    assert.equal(two.hint("check run", checkResult(COMMIT_B)), LAND("T2"));
 
     const none = await landed(
       PLAN_SOURCE.replace(
@@ -1135,110 +1111,95 @@ describe("stepHint state machine and router hint envelope", () => {
       ).replaceAll("· check", "· review")
     );
 
-    try {
-      assert.equal(none.hint("worktree land"), LAND("T2"));
-    } finally {
-      none.cleanup();
-    }
+    assert.equal(none.hint("worktree land"), LAND("T2"));
   });
 
   test("a landing hint for an overlong task ID stays one line within the byte bound", async () => {
     const longTask = `T${"1".repeat(220)}`;
     const l = await landing(PLAN_SOURCE.replaceAll("T2", longTask), longTask);
 
-    try {
-      const clipped = defined(l.hint());
+    const clipped = defined(l.hint());
 
-      assert.ok(clipped.startsWith("Land T111"));
-      assert.ok(Buffer.byteLength(clipped, "utf-8") <= HINT_MAX_BYTES);
-      assert.ok(!/[\r\n]/u.test(clipped));
-    } finally {
-      l.cleanup();
-    }
+    assert.ok(clipped.startsWith("Land T111"));
+    assert.ok(Buffer.byteLength(clipped, "utf-8") <= HINT_MAX_BYTES);
+    assert.ok(!/[\r\n]/u.test(clipped));
   });
 
   test("the router puts the step hint in its reply and still answers when the hint read fails", async () => {
     const f = sessionFixture({ memory: true });
 
-    try {
-      f.artifact("s.spec.md", SPEC_SOURCE);
-      f.artifact("p.plan.md", PLAN_SOURCE);
+    f.artifact("s.spec.md", SPEC_SOURCE);
+    f.artifact("p.plan.md", PLAN_SOURCE);
 
-      const specHash = defined(
-        currentHashes(f.root, { spec: "s.spec.md" }).spec
-      );
+    const specHash = defined(currentHashes(f.root, { spec: "s.spec.md" }).spec);
 
-      await recordLevel(f, "medium");
-      await appendRecords(
-        f.session,
+    await recordLevel(f, "medium");
+    await appendRecords(
+      f.session,
+      {
+        kind: "confirm",
+        by: "user",
+        key: "confirm",
+        quote: "Confirmed",
+        data: { spec: specHash },
+      },
+      f.deps
+    );
+
+    const bindFile = f.artifact(
+      "bind.json",
+      JSON.stringify({
+        kind: "bind",
+        by: "orchestrator",
+        key: "bind-plan",
+        data: { spec: "s.spec.md", plan: "p.plan.md" },
+      })
+    );
+
+    const { output: bound } = await expectCall(f, 0, [
+      "ledger",
+      "append",
+      bindFile,
+    ]);
+
+    assert.equal(
+      bound.hint,
+      "Run review — help review run — review run p.plan.md --session <session> --host <platform> [--pins <pins>]"
+    );
+
+    const review = async () => {
+      const { output } = await expectCall(
+        f,
+        0,
+        ["review", "run", "p.plan.md", "--host", "codex"],
         {
-          kind: "confirm",
-          by: "user",
-          key: "confirm",
-          quote: "Confirmed",
-          data: { spec: specHash },
-        },
-        f.deps
+          handler: () =>
+            Promise.resolve({
+              ok: true,
+              summary: "clean",
+              value: {
+                review: "plan-p.plan",
+                round: 1,
+                findingsCount: 0,
+                stepBackDue: false,
+              },
+              exit: 0,
+            }),
+        }
       );
 
-      const bindFile = f.artifact(
-        "bind.json",
-        JSON.stringify({
-          kind: "bind",
-          by: "orchestrator",
-          key: "bind-plan",
-          data: { spec: "s.spec.md", plan: "p.plan.md" },
-        })
-      );
+      return output.hint;
+    };
 
-      const { output: bound } = await expectCall(f, 0, [
-        "ledger",
-        "append",
-        bindFile,
-      ]);
+    assert.match((await review()) ?? "", /^Review clean/u);
 
-      assert.equal(
-        bound.hint,
-        "Run review — help review run — review run p.plan.md --session <session> --host <platform> [--pins <pins>]"
-      );
+    writeDb(f.session, (tx) => {
+      tx.prepare(
+        "INSERT INTO ledger(seq, kind, key, by, at, record) VALUES (99, 'note', 'bad', 'tool', 'x', 'not json')"
+      ).run();
+    });
 
-      const review = async () => {
-        const { output } = await expectCall(
-          f,
-          0,
-          ["review", "run", "p.plan.md", "--host", "codex"],
-          {
-            // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-            handler: () =>
-              Promise.resolve({
-                ok: true,
-                summary: "clean",
-                value: {
-                  review: "plan-p.plan",
-                  round: 1,
-                  findingsCount: 0,
-                  stepBackDue: false,
-                },
-                exit: 0,
-              }),
-          }
-        );
-
-        return output.hint;
-      };
-
-      assert.match((await review()) ?? "", /^Review clean/u);
-
-      writeDb(f.session, (tx) => {
-        tx.prepare(
-          "INSERT INTO ledger(seq, kind, key, by, at, record) VALUES (99, 'note', 'bad', 'tool', 'x', 'not json')"
-        ).run();
-      });
-
-      assert.equal(await review(), undefined);
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(await review(), undefined);
   });
 });
 
@@ -1580,60 +1541,56 @@ describe("level-change coding hint", () => {
   test("codingLaunchAt resolves the host coding entry at the level, gives undefined for an unknown host, and a level change append returns it as the hint", async () => {
     const f = sessionFixture();
 
-    try {
-      fs.writeFileSync(
-        path.join(f.root, "config.jsonc"),
-        JSON.stringify({
-          utility: { claude: { model: "u", "context-limit": 200_000 } },
-          coding: {
-            claude: {
-              low: { model: "w1" },
-              high: { model: ["w3", "w4"], effort: "high" },
-            },
+    fs.writeFileSync(
+      path.join(f.root, "config.jsonc"),
+      JSON.stringify({
+        utility: { claude: { model: "u", "context-limit": 200_000 } },
+        coding: {
+          claude: {
+            low: { model: "w1" },
+            high: { model: ["w3", "w4"], effort: "high" },
           },
-          reasoning: { claude: { targets: [{ low: { model: "r" } }] } },
+        },
+        reasoning: { claude: { targets: [{ low: { model: "r" } }] } },
+      })
+    );
+
+    const config = readConfig(f.root);
+
+    assert.equal(
+      codingLaunchAt(config, "claude", "high"),
+      "launch: model w3, effort high, else w4"
+    );
+    assert.equal(
+      codingLaunchAt(config, "claude", "medium"),
+      "launch: model w1, no effort set"
+    );
+    assert.equal(codingLaunchAt(config, "codex", "high"), undefined);
+    assert.equal(codingLaunchAt(config, null, "high"), undefined);
+
+    f.deps.skillRoot = f.root;
+    patchManifest(f.session, { host: "claude" });
+
+    const append = async (level: string) => {
+      const file = f.artifact(
+        `level-${level}.json`,
+        JSON.stringify({
+          kind: "level",
+          by: "orchestrator",
+          key: `level-${level}`,
+          data: { level },
         })
       );
 
-      const config = readConfig(f.root);
+      const { output } = await expectCall(f, 0, ["ledger", "append", file]);
 
-      assert.equal(
-        codingLaunchAt(config, "claude", "high"),
-        "launch: model w3, effort high, else w4"
-      );
-      assert.equal(
-        codingLaunchAt(config, "claude", "medium"),
-        "launch: model w1, no effort set"
-      );
-      assert.equal(codingLaunchAt(config, "codex", "high"), undefined);
-      assert.equal(codingLaunchAt(config, null, "high"), undefined);
+      return output.hint;
+    };
 
-      f.deps.skillRoot = f.root;
-      patchManifest(f.session, { host: "claude" });
-
-      const append = async (level: string) => {
-        const file = f.artifact(
-          `level-${level}.json`,
-          JSON.stringify({
-            kind: "level",
-            by: "orchestrator",
-            key: `level-${level}`,
-            data: { level },
-          })
-        );
-
-        const { output } = await expectCall(f, 0, ["ledger", "append", file]);
-
-        return output.hint;
-      };
-
-      await append("low");
-      assert.equal(
-        await append("high"),
-        "Coding tier at high — launch: model w3, effort high, else w4"
-      );
-    } finally {
-      f.cleanup();
-    }
+    await append("low");
+    assert.equal(
+      await append("high"),
+      "Coding tier at high — launch: model w3, effort high, else w4"
+    );
   });
 });

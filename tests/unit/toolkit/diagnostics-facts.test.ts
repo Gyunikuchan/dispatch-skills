@@ -22,12 +22,8 @@ test("keeps bounded recovery facts and strips raw text and locators", () => {
     prompt: "/private/prompt",
   };
 
-  try {
-    assert.deepEqual(kept(execution), { ref, reused: 0 });
-    assert.equal(kept({ ...execution, ref: "../capture" }), undefined);
-  } finally {
-    f.cleanup();
-  }
+  assert.deepEqual(kept(execution), { ref, reused: 0 });
+  assert.equal(kept({ ...execution, ref: "../capture" }), undefined);
 });
 
 const roleResponse = (dispatchRole: string) => ({

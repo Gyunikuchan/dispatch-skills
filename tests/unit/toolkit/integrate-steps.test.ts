@@ -72,237 +72,216 @@ describe("integrate steps on the Git model", () => {
   it("recovers continue after a resolved conflict commit", async () => {
     const r = await checkRepo(twoTasks);
 
-    try {
-      skipLowApproval(r);
-      await r.level();
-      await candidate(r);
-      await candidate(r, "T2", "second\n");
+    skipLowApproval(r);
+    await r.level();
+    await candidate(r);
+    await candidate(r, "T2", "second\n");
 
-      fs.writeFileSync(
-        path.join(r.integration, "src/file.ts"),
-        "integration\n"
-      );
+    fs.writeFileSync(path.join(r.integration, "src/file.ts"), "integration\n");
 
-      const prepared = await r.run([
-        "worktree",
-        "commit",
-        "--reason",
-        "prepare conflict",
-      ]);
+    const prepared = await r.run([
+      "worktree",
+      "commit",
+      "--reason",
+      "prepare conflict",
+    ]);
 
-      assert.equal(prepared.exit, 0);
+    assert.equal(prepared.exit, 0);
 
-      const conflict = await integrateStep(r, "T1");
+    const conflict = await integrateStep(r, "T1");
 
-      assert.equal(conflict.exit, 0);
-      assert.equal(conflict.output.reason, "conflict");
-      assert.deepEqual(
-        narrow(conflict.value, withFields({ paths: listOf(text) })).paths,
-        ["src/file.ts"]
-      );
+    assert.equal(conflict.exit, 0);
+    assert.equal(conflict.output.reason, "conflict");
+    assert.deepEqual(
+      narrow(conflict.value, withFields({ paths: listOf(text) })).paths,
+      ["src/file.ts"]
+    );
 
-      const repeated = await integrateStep(r, "T1");
+    const repeated = await integrateStep(r, "T1");
 
-      assert.equal(repeated.output.reason, "conflict");
+    assert.equal(repeated.output.reason, "conflict");
 
-      const unresolved = await r.run(["worktree", "continue", "T1"]);
+    const unresolved = await r.run(["worktree", "continue", "T1"]);
 
-      assert.equal(unresolved.output.reason, "unresolved-conflict");
+    assert.equal(unresolved.output.reason, "unresolved-conflict");
 
-      fs.writeFileSync(path.join(r.integration, "src/file.ts"), "resolved\n");
+    fs.writeFileSync(path.join(r.integration, "src/file.ts"), "resolved\n");
 
-      await r.gitOut(["add", "src/file.ts"], r.integration);
+    await r.gitOut(["add", "src/file.ts"], r.integration);
 
-      const before = await r.gitOut(["write-tree"], r.integration);
+    const before = await r.gitOut(["write-tree"], r.integration);
 
-      const beforeHead = await r.gitOut(["rev-parse", "HEAD"], r.integration);
+    const beforeHead = await r.gitOut(["rev-parse", "HEAD"], r.integration);
 
-      const ledger = foldLedger(r.session);
+    const ledger = foldLedger(r.session);
 
-      const continueWrong = await r.run(["worktree", "continue", "T2"]);
+    const continueWrong = await r.run(["worktree", "continue", "T2"]);
 
-      assert.equal(continueWrong.output.reason, "wrong-task");
+    assert.equal(continueWrong.output.reason, "wrong-task");
 
-      const abortWrong = await r.run([
-        "worktree",
-        "abort",
-        "T2",
-        "--reason",
-        "wrong",
-      ]);
+    const abortWrong = await r.run([
+      "worktree",
+      "abort",
+      "T2",
+      "--reason",
+      "wrong",
+    ]);
 
-      assert.equal(abortWrong.output.reason, "wrong-task");
-      assert.equal(await r.gitOut(["write-tree"], r.integration), before);
-      assert.deepEqual(foldLedger(r.session), ledger);
-      assert.equal(
-        await r.gitOut(["rev-parse", "HEAD"], r.integration),
-        beforeHead
-      );
+    assert.equal(abortWrong.output.reason, "wrong-task");
+    assert.equal(await r.gitOut(["write-tree"], r.integration), before);
+    assert.deepEqual(foldLedger(r.session), ledger);
+    assert.equal(
+      await r.gitOut(["rev-parse", "HEAD"], r.integration),
+      beforeHead
+    );
 
-      const crashed = await r.run(
-        ["worktree", "continue", "T1"],
-        crashAt("continue:after-commit")
-      );
+    const crashed = await r.run(
+      ["worktree", "continue", "T1"],
+      crashAt("continue:after-commit")
+    );
 
-      assert.equal(crashed.exit, 2);
+    assert.equal(crashed.exit, 2);
 
-      const head = await r.gitOut(["rev-parse", "HEAD"], r.integration);
+    const head = await r.gitOut(["rev-parse", "HEAD"], r.integration);
 
-      const recovered = await r.run(["worktree", "continue", "T1"]);
+    const recovered = await r.run(["worktree", "continue", "T1"]);
 
-      assert.equal(recovered.exit, 0);
-      assert.equal(await r.gitOut(["rev-parse", "HEAD"], r.integration), head);
-      assert.equal(rows(r, "done").length, 1);
-      assert.equal(rows(r, "abandoned").length, 0);
-    } finally {
-      r.cleanup();
-    }
+    assert.equal(recovered.exit, 0);
+    assert.equal(await r.gitOut(["rev-parse", "HEAD"], r.integration), head);
+    assert.equal(rows(r, "done").length, 1);
+    assert.equal(rows(r, "abandoned").length, 0);
   });
 
   it("aborts conflicts and pending candidates while preserving their commits", async () => {
     const r = await checkRepo(twoTasks);
 
-    try {
-      skipLowApproval(r);
-      await r.level();
+    skipLowApproval(r);
+    await r.level();
 
-      const hash = await candidate(r);
-      const other = await candidate(r, "T2", "second\n");
+    const hash = await candidate(r);
+    const other = await candidate(r, "T2", "second\n");
 
-      fs.writeFileSync(
-        path.join(r.integration, "src/file.ts"),
-        "integration\n"
-      );
+    fs.writeFileSync(path.join(r.integration, "src/file.ts"), "integration\n");
 
-      const prepared = await r.run([
-        "worktree",
-        "commit",
-        "--reason",
-        "conflict",
-      ]);
+    const prepared = await r.run([
+      "worktree",
+      "commit",
+      "--reason",
+      "conflict",
+    ]);
 
-      assert.equal(prepared.exit, 0);
+    assert.equal(prepared.exit, 0);
 
-      await integrateStep(r, "T1");
+    await integrateStep(r, "T1");
 
-      const aborted = await r.run([
-        "worktree",
-        "abort",
-        "T1",
-        "--reason",
-        "reject",
-      ]);
+    const aborted = await r.run([
+      "worktree",
+      "abort",
+      "T1",
+      "--reason",
+      "reject",
+    ]);
 
-      assert.equal(aborted.exit, 0);
+    assert.equal(aborted.exit, 0);
 
-      const hashes = currentHashes(r.root, binding(foldLedger(r.session)));
+    const hashes = currentHashes(r.root, binding(foldLedger(r.session)));
 
-      await r.edit({
-        artifact: "plan",
-        before: hashes.plan,
-        after: hashes.plan,
-        class: "non-intent",
-        affects: ["T2"],
-        rationale: "changed context",
-        diffRef: "none",
-      });
+    await r.edit({
+      artifact: "plan",
+      before: hashes.plan,
+      after: hashes.plan,
+      class: "non-intent",
+      affects: ["T2"],
+      rationale: "changed context",
+      diffRef: "none",
+    });
 
-      const stale = await integrateStep(r, "T2");
+    const stale = await integrateStep(r, "T2");
 
-      assert.equal(stale.output.reason, "stale-candidate");
+    assert.equal(stale.output.reason, "stale-candidate");
 
-      const abortedOther = await r.run([
-        "worktree",
-        "abort",
-        "T2",
-        "--reason",
-        "reject",
-      ]);
+    const abortedOther = await r.run([
+      "worktree",
+      "abort",
+      "T2",
+      "--reason",
+      "reject",
+    ]);
 
-      assert.equal(abortedOther.exit, 0);
-      assert.equal(
-        await r.gitOut(["rev-parse", "refs/dispatch/test/abandoned/T1-1"]),
-        hash
-      );
-      assert.equal(
-        await r.gitOut(["rev-parse", "refs/dispatch/test/abandoned/T2-1"]),
-        other
-      );
+    assert.equal(abortedOther.exit, 0);
+    assert.equal(
+      await r.gitOut(["rev-parse", "refs/dispatch/test/abandoned/T1-1"]),
+      hash
+    );
+    assert.equal(
+      await r.gitOut(["rev-parse", "refs/dispatch/test/abandoned/T2-1"]),
+      other
+    );
 
-      const repeated = await r.run([
-        "worktree",
-        "abort",
-        "T1",
-        "--reason",
-        "again",
-      ]);
+    const repeated = await r.run([
+      "worktree",
+      "abort",
+      "T1",
+      "--reason",
+      "again",
+    ]);
 
-      assert.equal(repeated.output.reason, "no-candidate");
+    assert.equal(repeated.output.reason, "no-candidate");
 
-      const made = await r.run(["worktree", "create", "T1"]);
+    const made = await r.run(["worktree", "create", "T1"]);
 
-      assert.equal(made.exit, 0);
+    assert.equal(made.exit, 0);
 
-      const { path: wtPath } = narrow(made.value, withFields({ path: text }));
+    const { path: wtPath } = narrow(made.value, withFields({ path: text }));
 
-      assert.equal(
-        await r.gitOut(["rev-parse", "HEAD"], path.join(r.session, wtPath)),
-        await r.gitOut(["rev-parse", "HEAD"], r.integration)
-      );
-    } finally {
-      r.cleanup();
-    }
+    assert.equal(
+      await r.gitOut(["rev-parse", "HEAD"], path.join(r.session, wtPath)),
+      await r.gitOut(["rev-parse", "HEAD"], r.integration)
+    );
   });
 
   it("records a new conflict when a relaunched task conflicts on the same paths", async () => {
     const r = await checkRepo();
 
-    try {
-      skipLowApproval(r);
-      await r.level();
+    skipLowApproval(r);
+    await r.level();
 
-      // The relaunched writer starts from the integration HEAD, so each later integration commit makes its candidate conflict.
-      for (const attempt of [1, 2]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- the second attempt follows the abort of the first
-        await candidate(r, "T1", `writer ${attempt}\n`);
-        r.commitInIntegration("src/file.ts", `integration ${attempt}\n`);
+    // The relaunched writer starts from the integration HEAD, so each later integration commit makes its candidate conflict.
+    for (const attempt of [1, 2]) {
+      await candidate(r, "T1", `writer ${attempt}\n`);
+      r.commitInIntegration("src/file.ts", `integration ${attempt}\n`);
 
-        // oxlint-disable-next-line eslint/no-await-in-loop -- as above
-        const conflicted = await integrateStep(r, "T1");
+      const conflicted = await integrateStep(r, "T1");
 
-        assert.equal(conflicted.output.reason, "conflict");
-        assert.equal(rows(r, "conflict").length, attempt);
+      assert.equal(conflicted.output.reason, "conflict");
+      assert.equal(rows(r, "conflict").length, attempt);
 
-        if (attempt === 1) {
-          // oxlint-disable-next-line eslint/no-await-in-loop -- as above
-          const aborted = await r.run([
-            "worktree",
-            "abort",
-            "T1",
-            "--reason",
-            "reject",
-          ]);
+      if (attempt === 1) {
+        const aborted = await r.run([
+          "worktree",
+          "abort",
+          "T1",
+          "--reason",
+          "reject",
+        ]);
 
-          assert.equal(aborted.exit, 0);
-        }
+        assert.equal(aborted.exit, 0);
       }
-
-      const status = await r.run(["status", "show"]);
-
-      const { pendingConflict } = narrow(
-        status.value,
-        withFields({
-          integration: withFields({
-            pendingConflict: withFields({ task: text, paths: listOf(text) }),
-          }),
-        })
-      ).integration;
-
-      assert.equal(pendingConflict.task, "T1");
-      assert.deepEqual(pendingConflict.paths, ["src/file.ts"]);
-    } finally {
-      r.cleanup();
     }
+
+    const status = await r.run(["status", "show"]);
+
+    const { pendingConflict } = narrow(
+      status.value,
+      withFields({
+        integration: withFields({
+          pendingConflict: withFields({ task: text, paths: listOf(text) }),
+        }),
+      })
+    ).integration;
+
+    assert.equal(pendingConflict.task, "T1");
+    assert.deepEqual(pendingConflict.paths, ["src/file.ts"]);
   });
 
   it("records the paths that still conflict when a rerun follows a partial resolution", async () => {
@@ -314,179 +293,155 @@ describe("integrate steps on the Git model", () => {
       { "src/other.ts": "initial\n" }
     );
 
-    try {
-      skipLowApproval(r);
-      await r.level();
-      await candidate(r, "T1", "writer\n", ["src/file.ts", "src/other.ts"]);
+    skipLowApproval(r);
+    await r.level();
+    await candidate(r, "T1", "writer\n", ["src/file.ts", "src/other.ts"]);
 
-      for (const file of ["src/file.ts", "src/other.ts"]) {
-        r.commitInIntegration(file, "integration\n");
-      }
-
-      const first = await integrateStep(r, "T1");
-
-      assert.equal(first.output.reason, "conflict");
-
-      fs.writeFileSync(path.join(r.integration, "src/file.ts"), "resolved\n");
-      await r.gitOut(["add", "src/file.ts"], r.integration);
-
-      // The second rerun meets the conflict that the first one recorded.
-      for (const _ of [1, 2]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each rerun reads the ledger the previous one wrote
-        const rerun = await integrateStep(r, "T1");
-
-        assert.equal(rerun.output.reason, "conflict");
-      }
-
-      assert.deepEqual(
-        rowsOf(r, "integrate").flatMap(({ data }) =>
-          data.phase === "conflict" ? [data.paths] : []
-        ),
-        [["src/file.ts", "src/other.ts"], ["src/other.ts"]]
-      );
-    } finally {
-      r.cleanup();
+    for (const file of ["src/file.ts", "src/other.ts"]) {
+      r.commitInIntegration(file, "integration\n");
     }
+
+    const first = await integrateStep(r, "T1");
+
+    assert.equal(first.output.reason, "conflict");
+
+    fs.writeFileSync(path.join(r.integration, "src/file.ts"), "resolved\n");
+    await r.gitOut(["add", "src/file.ts"], r.integration);
+
+    // The second rerun meets the conflict that the first one recorded.
+    for (const _ of [1, 2]) {
+      const rerun = await integrateStep(r, "T1");
+
+      assert.equal(rerun.output.reason, "conflict");
+    }
+
+    assert.deepEqual(
+      rowsOf(r, "integrate").flatMap(({ data }) =>
+        data.phase === "conflict" ? [data.paths] : []
+      ),
+      [["src/file.ts", "src/other.ts"], ["src/other.ts"]]
+    );
   });
 
   it("records already applied candidates when abort follows a pick crash", async () => {
     const r = await checkRepo();
 
-    try {
-      skipLowApproval(r);
-      await r.level();
-      await candidate(r);
+    skipLowApproval(r);
+    await r.level();
+    await candidate(r);
 
-      await integrateStep(r, "T1", { hook: crashAt("integrate:after-pick") });
+    await integrateStep(r, "T1", { hook: crashAt("integrate:after-pick") });
 
-      const aborted = await r.run([
-        "worktree",
-        "abort",
-        "T1",
-        "--reason",
-        "recover",
-      ]);
+    const aborted = await r.run([
+      "worktree",
+      "abort",
+      "T1",
+      "--reason",
+      "recover",
+    ]);
 
-      assert.equal(aborted.output.reason, "already-integrated");
-      assert.equal(rows(r, "done").length, 1);
-      assert.equal(rows(r, "abandoned").length, 0);
-    } finally {
-      r.cleanup();
-    }
+    assert.equal(aborted.output.reason, "already-integrated");
+    assert.equal(rows(r, "done").length, 1);
+    assert.equal(rows(r, "abandoned").length, 0);
   });
 
   it("refuses a change that is staged and then reverted, before the integrate step, check run or commit records anything", async () => {
     const r = await checkRepo();
 
-    try {
-      skipLowApproval(r);
-      await r.level();
-      await candidate(r);
+    skipLowApproval(r);
+    await r.level();
+    await candidate(r);
 
-      const file = path.join(r.integration, "src/file.ts");
-      const original = fs.readFileSync(file);
+    const file = path.join(r.integration, "src/file.ts");
+    const original = fs.readFileSync(file);
 
-      fs.writeFileSync(file, "staged\n");
-      await r.gitOut(["add", "-A"], r.integration);
-      fs.writeFileSync(file, original);
+    fs.writeFileSync(file, "staged\n");
+    await r.gitOut(["add", "-A"], r.integration);
+    fs.writeFileSync(file, original);
 
-      const picked = await integrateStep(r, "T1");
+    const picked = await integrateStep(r, "T1");
 
-      assert.equal(picked.output.reason, "integration-dirty");
-      assert.match(picked.output.summary, /rerun worktree land T1/u);
-      assert.equal(rows(r, "started").length, 0);
+    assert.equal(picked.output.reason, "integration-dirty");
+    assert.match(picked.output.summary, /rerun worktree land T1/u);
+    assert.equal(rows(r, "started").length, 0);
 
-      const checked = await r.run(["check", "run"]);
+    const checked = await r.run(["check", "run"]);
 
-      assert.equal(checked.output.reason, "integration-dirty");
-      assert.equal(rowsOf(r, "evidence").length, 0);
+    assert.equal(checked.output.reason, "integration-dirty");
+    assert.equal(rowsOf(r, "evidence").length, 0);
 
-      const committed = await r.run(["worktree", "commit", "--reason", "fix"]);
+    const committed = await r.run(["worktree", "commit", "--reason", "fix"]);
 
-      assert.equal(committed.output.reason, "no-changes");
-      assert.match(
-        committed.output.summary,
-        /staged changes; run git reset in/u
-      );
-    } finally {
-      r.cleanup();
-    }
+    assert.equal(committed.output.reason, "no-changes");
+    assert.match(committed.output.summary, /staged changes; run git reset in/u);
   });
 
   it("opens the integration on the branch that a failed worktree add left", async () => {
     const r = await checkRepo();
 
-    try {
-      const branch = "dispatch/test/integration";
-      const base = await r.gitOut(["rev-parse", "HEAD"]);
+    const branch = "dispatch/test/integration";
+    const base = await r.gitOut(["rev-parse", "HEAD"]);
 
-      r.git.fail(
-        (args) => args[0] === "worktree" && args.includes("-b"),
-        { exit: 128, stderr: "fatal: could not check out" },
-        1
-      );
+    r.git.fail(
+      (args) => args[0] === "worktree" && args.includes("-b"),
+      { exit: 128, stderr: "fatal: could not check out" },
+      1
+    );
 
-      const failed = await r.run(["worktree", "create", "T1"]);
+    const failed = await r.run(["worktree", "create", "T1"]);
 
-      assert.equal(failed.exit, 2);
-      assert.equal(rows(r, "opened").length, 0);
+    assert.equal(failed.exit, 2);
+    assert.equal(rows(r, "opened").length, 0);
 
-      // Git creates the branch before the checkout and keeps it when the checkout fails.
-      await r.gitOut(["branch", branch]);
+    // Git creates the branch before the checkout and keeps it when the checkout fails.
+    await r.gitOut(["branch", branch]);
 
-      const made = await r.run(["worktree", "create", "T1"]);
+    const made = await r.run(["worktree", "create", "T1"]);
 
-      assert.equal(made.exit, 0, JSON.stringify(made.output));
-      assert.deepEqual(
-        rows(r, "opened").map(({ data }) => [
-          "branch" in data && data.branch,
-          "base" in data && data.base,
-        ]),
-        [[branch, base]]
-      );
-    } finally {
-      r.cleanup();
-    }
+    assert.equal(made.exit, 0, JSON.stringify(made.output));
+    assert.deepEqual(
+      rows(r, "opened").map(({ data }) => [
+        "branch" in data && data.branch,
+        "base" in data && data.base,
+      ]),
+      [[branch, base]]
+    );
   });
 
   it("recovers fix records only from matching fix trailers", async () => {
     const r = await checkRepo();
 
-    try {
-      await r.run(["worktree", "create", "T1"]);
+    await r.run(["worktree", "create", "T1"]);
 
-      const empty = await r.run(["worktree", "commit", "--reason", "fix"]);
+    const empty = await r.run(["worktree", "commit", "--reason", "fix"]);
 
-      assert.equal(empty.output.reason, "no-changes");
+    assert.equal(empty.output.reason, "no-changes");
 
-      fs.writeFileSync(path.join(r.integration, "src/file.ts"), "fixed\n");
+    fs.writeFileSync(path.join(r.integration, "src/file.ts"), "fixed\n");
 
-      const crashed = await r.run(
-        ["worktree", "commit", "--reason", "fix"],
-        crashAt("commit:after-commit")
-      );
+    const crashed = await r.run(
+      ["worktree", "commit", "--reason", "fix"],
+      crashAt("commit:after-commit")
+    );
 
-      assert.equal(crashed.exit, 2);
+    assert.equal(crashed.exit, 2);
 
-      const head = await r.gitOut(["rev-parse", "HEAD"], r.integration);
+    const head = await r.gitOut(["rev-parse", "HEAD"], r.integration);
 
-      const fixed = await r.run(["worktree", "commit", "--reason", "fix"]);
+    const fixed = await r.run(["worktree", "commit", "--reason", "fix"]);
 
-      assert.equal(fixed.exit, 0);
-      assert.equal(rows(r, "fix").length, 1);
-      assert.equal(await r.gitOut(["rev-parse", "HEAD"], r.integration), head);
+    assert.equal(fixed.exit, 0);
+    assert.equal(rows(r, "fix").length, 1);
+    assert.equal(await r.gitOut(["rev-parse", "HEAD"], r.integration), head);
 
-      await r.gitOut(
-        ["commit", "--allow-empty", "-m", "fix(dispatch): other"],
-        r.integration
-      );
+    await r.gitOut(
+      ["commit", "--allow-empty", "-m", "fix(dispatch): other"],
+      r.integration
+    );
 
-      const other = await r.run(["worktree", "commit", "--reason", "other"]);
+    const other = await r.run(["worktree", "commit", "--reason", "other"]);
 
-      assert.equal(other.output.reason, "no-changes");
-      assert.equal(rows(r, "fix").length, 1);
-    } finally {
-      r.cleanup();
-    }
+    assert.equal(other.output.reason, "no-changes");
+    assert.equal(rows(r, "fix").length, 1);
   });
 });

@@ -268,7 +268,6 @@ test("copilot unsupported sandbox host startup warning fails closed in the runne
     out("A response", 0, COPILOT_UNSUPPORTED_HOST_WARNING),
     out(`${COPILOT_UNSUPPORTED_HOST_WARNING}\r\nA response`),
   ]) {
-    // eslint-disable-next-line no-await-in-loop
     const run = await launchDelegate(
       SPECS.copilot,
       { ...req, sandbox: true, effort: null },
@@ -321,7 +320,6 @@ test("copilot retries an effort rejection once without the effort flag", async (
   ]) {
     const ports = runnerPorts(out("", 1, diagnostic), out("ok"));
 
-    // eslint-disable-next-line no-await-in-loop
     const run = await launchDelegate(
       SPECS.copilot,
       { ...req, effort: "high" },

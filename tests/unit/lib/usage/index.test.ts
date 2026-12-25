@@ -63,7 +63,6 @@ test("Copilot host folding preserves bounded actors and unknown effort", () => {
     },
   }));
 
-  // eslint-disable-next-line eslint/no-shadow -- fixture-local name intentionally mirrors the outer contract.
   const fs = usageFs({
     "/home/.copilot/session-state/agent-session/events.jsonl": lines(
       ...records
@@ -101,7 +100,6 @@ const input = {
 };
 
 test("registry requires a registered host and its declared safe session id", () => {
-  // eslint-disable-next-line eslint/no-shadow -- fixture-local name intentionally mirrors the outer contract.
   const fs = usageFs({});
   assert.equal(readHostUsage(null, input, fs).unavailable, "no adapter");
   assert.equal(
@@ -204,7 +202,6 @@ test("reader caps growing plain files and decoded compressed data", () => {
   let reads = 0;
   assert.ok(nodeHostUsageFs.decompress);
 
-  // eslint-disable-next-line eslint/no-shadow -- fixture-local name intentionally mirrors the outer contract.
   const fs = {
     list: () => [],
     stat: () => ({ size, mtimeMs: 0 }),

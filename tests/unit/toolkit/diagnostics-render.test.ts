@@ -77,7 +77,6 @@ import {
 } from "./helpers/session.ts";
 
 const copilotCalls = (model: string) => {
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const fs = usageFs({
     "/home/.copilot/session-state/host/events.jsonl": lines(
       {
@@ -219,7 +218,6 @@ test("Copilot qualified models survive public collection gates rendering and exa
 test("Copilot child receipt turns are not supplemented twice in summary role or stage", () => {
   const { invocation } = copilotCalls("custom/model");
 
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const { text } = renderDiagnostics([
     {
       ...EMPTY_RUN,
@@ -259,7 +257,6 @@ test("Copilot accounting detail folds before the report cap with closed markup a
         }))
       : [];
 
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
     const { text } = renderDiagnostics([
       { ...EMPTY_RUN, phases, hostUsages: [hostUsage] },
     ]);
@@ -428,7 +425,6 @@ test("renders host lists from one and several hosts", () => {
   );
 });
 
-// oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
 const stageRow = (text: string) =>
   defined(
     defined(text.split("### Tokens by stage")[1])
@@ -443,201 +439,187 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
   {
     const f = sessionFixture({ memory: true });
 
-    try {
-      const skill = path.join(f.root, "skill");
-      fs.mkdirSync(skill);
-      f.deps.skillRoot = skill;
-      writeJson(
-        path.join(skill, "config.jsonc"),
-        minimalConfig({ diagnostics: false })
-      );
-      assert.equal(
-        await main(["diagnostics", "render", "--session", f.session], f.deps),
-        0
-      );
-      assert.deepEqual(
-        [f.output().ok, f.output().summary],
-        [true, "diagnostics off"]
-      );
-      assert.equal(
-        fs.existsSync(path.join(f.session, "diagnostics.md")),
-        false
-      );
+    const skill = path.join(f.root, "skill");
+    fs.mkdirSync(skill);
+    f.deps.skillRoot = skill;
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: false })
+    );
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
+    );
+    assert.deepEqual(
+      [f.output().ok, f.output().summary],
+      [true, "diagnostics off"]
+    );
+    assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), false);
 
-      writeJson(
-        path.join(skill, "config.jsonc"),
-        minimalConfig({ diagnostics: true })
-      );
-      f.lines.length = 0;
-      assert.equal(
-        await main(["diagnostics", "render", "--session", f.session], f.deps),
-        0
-      );
-      const output = f.output();
-      assert.equal(output.ok, true);
-      assert.deepEqual(
-        f.launches,
-        [],
-        "rendering diagnostics does not invoke an inference delegate"
-      );
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      const result = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.equal(result.path, path.join(f.session, "diagnostics.md"));
-      //oxlint-disable-next-line eslint/no-shadow, typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- local fixture binding intentionally mirrors shared name; test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      const text = fs.readFileSync(result.path, "utf-8");
-      assert.match(text, /### Spend & Turns by Role/u);
-      assert.match(
-        text,
-        /^\| Host \| — \| — \| — \| — \| — \| — \| — \| host usage unavailable/mu
-      );
-      assert.match(
-        text,
-        /^\| Platform delegates \| — \| — \| — \| — \| n\/a \| — \| — \| no recorded launches/mu
-      );
-      assert.deepEqual(
-        listCaptures(f.session),
-        [],
-        "render is not captured as a tool observation"
-      );
+    writeJson(
+      path.join(skill, "config.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
+    f.lines.length = 0;
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
+    );
+    const output = f.output();
+    assert.equal(output.ok, true);
+    assert.deepEqual(
+      f.launches,
+      [],
+      "rendering diagnostics does not invoke an inference delegate"
+    );
+    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
+    const result = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
+    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+    assert.equal(result.path, path.join(f.session, "diagnostics.md"));
+    // oxlint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- local fixture binding intentionally mirrors shared name; test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+    const text = fs.readFileSync(result.path, "utf-8");
+    assert.match(text, /### Spend & Turns by Role/u);
+    assert.match(
+      text,
+      /^\| Host \| — \| — \| — \| — \| — \| — \| — \| host usage unavailable/mu
+    );
+    assert.match(
+      text,
+      /^\| Platform delegates \| — \| — \| — \| — \| n\/a \| — \| — \| no recorded launches/mu
+    );
+    assert.deepEqual(
+      listCaptures(f.session),
+      [],
+      "render is not captured as a tool observation"
+    );
 
-      writeJson(path.join(skill, "references", "pricing.json"), {
-        asOf: "2026-11-19",
-        source: ["https://example.test/pricing"],
-        models: {
-          alpha: { rates: { input: 1, output: 1 } },
-          "actual/alpha": { rates: { input: 3, output: 3 } },
-        },
-      });
-      captureRuns(f.session, [
-        {
-          phase: "plan-review",
-          platform: "opencode",
-          model: "configured/alpha",
-          surface: "cli",
-          launched: true,
-          outcome: "ok",
-          reportedModels: ["actual/alpha"],
-          usageSource: "stdout",
-          coverage: ["transcript unavailable"],
-          usage: { input: 1_000_000, output: 0 },
-        },
-      ]);
-      f.lines.length = 0;
-      assert.equal(
-        await main(["diagnostics", "render", "--session", f.session], f.deps),
-        0
-      );
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      const priced = fs.readFileSync(result.path, "utf-8");
-      assert.match(
-        priced,
-        /^\| Platform delegates \| ██████████ 100% \| ~\$3\.00 \| 1,000,000 \| — \| n\/a \| — \| — \| 1 stdout fallback, transcript unavailable \|$/mu
-      );
-      assert.match(priced, /\| Phase \| Attempt id \| Platform \|/u);
-      assert.match(priced, /1 qualified, 0 wildcard, 0 generic/u);
-    } finally {
-      f.cleanup();
-    }
+    writeJson(path.join(skill, "references", "pricing.json"), {
+      asOf: "2026-11-19",
+      source: ["https://example.test/pricing"],
+      models: {
+        alpha: { rates: { input: 1, output: 1 } },
+        "actual/alpha": { rates: { input: 3, output: 3 } },
+      },
+    });
+    captureRuns(f.session, [
+      {
+        phase: "plan-review",
+        platform: "opencode",
+        model: "configured/alpha",
+        surface: "cli",
+        launched: true,
+        outcome: "ok",
+        reportedModels: ["actual/alpha"],
+        usageSource: "stdout",
+        coverage: ["transcript unavailable"],
+        usage: { input: 1_000_000, output: 0 },
+      },
+    ]);
+    f.lines.length = 0;
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
+    );
+    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+    const priced = fs.readFileSync(result.path, "utf-8");
+    assert.match(
+      priced,
+      /^\| Platform delegates \| ██████████ 100% \| ~\$3\.00 \| 1,000,000 \| — \| n\/a \| — \| — \| 1 stdout fallback, transcript unavailable \|$/mu
+    );
+    assert.match(priced, /\| Phase \| Attempt id \| Platform \|/u);
+    assert.match(priced, /1 qualified, 0 wildcard, 0 generic/u);
   }
 
   // cost cells render from the skill rate table and fall back to not estimated without a table
   {
     const f = sessionFixture({ memory: true });
 
-    try {
-      captureRuns(f.session, [
-        {
-          phase: "plan-review",
-          attempt: 1,
-          platform: "claude",
-          model: "claude-sonnet-5-5",
-          effort: "high",
-          mode: "cli",
-          surface: "cli",
-          launched: true,
-          outcome: "ok",
-          usageSource: "stdout",
-          usage: { input: 1_000_000, output: 0 },
-        },
-      ]);
-      const fold = { records: [], lastSeq: 0 };
-      const skill = path.join(f.root, "skill");
-      fs.mkdirSync(skill);
-      f.deps.skillRoot = skill;
+    captureRuns(f.session, [
+      {
+        phase: "plan-review",
+        attempt: 1,
+        platform: "claude",
+        model: "claude-sonnet-5-5",
+        effort: "high",
+        mode: "cli",
+        surface: "cli",
+        launched: true,
+        outcome: "ok",
+        usageSource: "stdout",
+        usage: { input: 1_000_000, output: 0 },
+      },
+    ]);
+    const fold = { records: [], lastSeq: 0 };
+    const skill = path.join(f.root, "skill");
+    fs.mkdirSync(skill);
+    f.deps.skillRoot = skill;
 
-      const host = {
-        manifest: readManifest(f.session),
-        host: f.caller.host,
-        deps: f.deps,
-      };
+    const host = {
+      manifest: readManifest(f.session),
+      host: f.caller.host,
+      deps: f.deps,
+    };
 
-      const render = () =>
-        fs.readFileSync(
-          defined(
-            optionalDiagnostics(f.session, fold, "complete", {
-              ...host,
-              config: readConfig(skill),
-            }).path
-          ),
-          "utf-8"
-        );
-
-      const table = path.join(skill, "references", "pricing.json");
-
-      const shipped = fs.readFileSync(
-        new URL(
-          "../../../skills/dispatch/references/pricing.json",
-          import.meta.url
+    const render = () =>
+      fs.readFileSync(
+        defined(
+          optionalDiagnostics(f.session, fold, "complete", {
+            ...host,
+            config: readConfig(skill),
+          }).path
         ),
         "utf-8"
       );
 
-      assert.match(
-        render(),
-        /^- Estimated cost not estimated \(rate table unavailable\)/mu,
-        "missing table"
-      );
-      assert.ok(
-        stageRow(render()).endsWith("| 1/1 measured · stdout | — | — |")
-      );
-      fs.mkdirSync(path.dirname(table), { recursive: true });
-      fs.writeFileSync(table, "{ not json");
-      assert.match(render(), /not estimated/u, "unreadable table");
-      fs.writeFileSync(table, shipped);
-      // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-      const text = render();
-      assert.match(
-        text,
-        /^- Estimated cost ~\$2\.00 \(partial\) · priced 1 · unpriced 0/mu
-      );
-      assert.ok(
-        stageRow(text).endsWith("| 1/1 measured · stdout | — | ~$2.00 |"),
-        stageRow(text)
-      );
-      assert.match(
-        text,
-        /^\| Platform delegates \| ██████████ 100% \| ~\$2\.00 \| 1,000,000 \| — \| n\/a \| — \| — \| 1 stdout \|$/mu
-      );
-      assert.match(
-        text,
-        /table \d{4}-\d{2}-\d{2} · UTC day .*1 shipped, 0 override/u
-      );
+    const table = path.join(skill, "references", "pricing.json");
 
-      writeJson(path.join(skill, "config.local.jsonc"), {
-        pricing: {
-          "claude-sonnet-5-5": { rates: { input: 1, output: 1 } },
-          bad: "x",
-        },
-      });
-      assert.match(
-        render(),
-        /^- Estimated cost ~\$1\.00/mu,
-        "override replaces the shipped rate and a malformed entry is ignored"
-      );
-    } finally {
-      f.cleanup();
-    }
+    const shipped = fs.readFileSync(
+      new URL(
+        "../../../skills/dispatch/references/pricing.json",
+        import.meta.url
+      ),
+      "utf-8"
+    );
+
+    assert.match(
+      render(),
+      /^- Estimated cost not estimated \(rate table unavailable\)/mu,
+      "missing table"
+    );
+    assert.ok(stageRow(render()).endsWith("| 1/1 measured · stdout | — | — |"));
+    fs.mkdirSync(path.dirname(table), { recursive: true });
+    fs.writeFileSync(table, "{ not json");
+    assert.match(render(), /not estimated/u, "unreadable table");
+    fs.writeFileSync(table, shipped);
+    const text = render();
+    assert.match(
+      text,
+      /^- Estimated cost ~\$2\.00 \(partial\) · priced 1 · unpriced 0/mu
+    );
+    assert.ok(
+      stageRow(text).endsWith("| 1/1 measured · stdout | — | ~$2.00 |"),
+      stageRow(text)
+    );
+    assert.match(
+      text,
+      /^\| Platform delegates \| ██████████ 100% \| ~\$2\.00 \| 1,000,000 \| — \| n\/a \| — \| — \| 1 stdout \|$/mu
+    );
+    assert.match(
+      text,
+      /table \d{4}-\d{2}-\d{2} · UTC day .*1 shipped, 0 override/u
+    );
+
+    writeJson(path.join(skill, "config.local.jsonc"), {
+      pricing: {
+        "claude-sonnet-5-5": { rates: { input: 1, output: 1 } },
+        bad: "x",
+      },
+    });
+    assert.match(
+      render(),
+      /^- Estimated cost ~\$1\.00/mu,
+      "override replaces the shipped rate and a malformed entry is ignored"
+    );
   }
 
   // diagnostics render keeps an older report when the write fails
@@ -681,7 +663,6 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       assert.equal(fs.readFileSync(file, "utf-8"), "older report\n");
     } finally {
       t.mock.restoreAll();
-      f.cleanup();
     }
   }
 
@@ -689,119 +670,115 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
   {
     const f = sessionFixture({ memory: true });
 
-    try {
-      const skill = path.join(f.root, "skill");
-      fs.mkdirSync(skill);
-      const config = path.join(skill, "config.local.jsonc");
-      f.deps.skillRoot = skill;
-      patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
-      patchManifest(f.session, { host: "claude" });
-      f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
-      f.deps.clock = () => 2000;
+    const skill = path.join(f.root, "skill");
+    fs.mkdirSync(skill);
+    const config = path.join(skill, "config.local.jsonc");
+    f.deps.skillRoot = skill;
+    patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
+    patchManifest(f.session, { host: "claude" });
+    f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
+    f.deps.clock = () => 2000;
 
-      const line = Buffer.from(
-        [
-          JSON.stringify({
-            type: "assistant",
-            timestamp: new Date(500).toISOString(),
-            message: {
-              id: "old",
-              model: "m",
-              usage: { input_tokens: 99, output_tokens: 3 },
-            },
-          }),
-          JSON.stringify({
-            type: "assistant",
-            timestamp: new Date(1500).toISOString(),
-            message: {
-              id: "one",
-              model: "m",
-              usage: { input_tokens: 12, output_tokens: 3 },
-              text: "secret transcript",
-            },
-          }),
-          JSON.stringify({
-            type: "assistant",
-            timestamp: new Date(2500).toISOString(),
-            message: {
-              id: "late",
-              model: "m",
-              usage: { input_tokens: 99, output_tokens: 3 },
-            },
-          }),
-        ].join("\n")
-      );
+    const line = Buffer.from(
+      [
+        JSON.stringify({
+          type: "assistant",
+          timestamp: new Date(500).toISOString(),
+          message: {
+            id: "old",
+            model: "m",
+            usage: { input_tokens: 99, output_tokens: 3 },
+          },
+        }),
+        JSON.stringify({
+          type: "assistant",
+          timestamp: new Date(1500).toISOString(),
+          message: {
+            id: "one",
+            model: "m",
+            usage: { input_tokens: 12, output_tokens: 3 },
+            text: "secret transcript",
+          },
+        }),
+        JSON.stringify({
+          type: "assistant",
+          timestamp: new Date(2500).toISOString(),
+          message: {
+            id: "late",
+            model: "m",
+            usage: { input_tokens: 99, output_tokens: 3 },
+          },
+        }),
+      ].join("\n")
+    );
 
-      let reads = 0;
-      f.deps.hostUsageFs = {
-        list: (dir) => (dir.endsWith("projects") ? ["project"] : []),
-        stat: () => ({ size: line.length, mtimeMs: 2000 }),
-        read: () => {
-          reads += 1;
+    let reads = 0;
+    f.deps.hostUsageFs = {
+      list: (dir) => (dir.endsWith("projects") ? ["project"] : []),
+      stat: () => ({ size: line.length, mtimeMs: 2000 }),
+      read: () => {
+        reads += 1;
 
-          return line;
-        },
-        decompress: null,
-        readDb: missingDb,
-      };
-      fs.writeFileSync(
-        config,
-        JSON.stringify(minimalConfig({ diagnostics: false }))
-      );
-      assert.equal(
-        await main(["diagnostics", "render", "--session", f.session], f.deps),
-        0
-      );
-      assert.equal(reads, 0);
-      f.lines.splice(0);
-      fs.writeFileSync(
-        config,
-        JSON.stringify(minimalConfig({ diagnostics: true }))
-      );
-      assert.equal(
-        await main(["diagnostics", "render", "--session", f.session], f.deps),
-        0
-      );
+        return line;
+      },
+      decompress: null,
+      readDb: missingDb,
+    };
+    fs.writeFileSync(
+      config,
+      JSON.stringify(minimalConfig({ diagnostics: false }))
+    );
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
+    );
+    assert.equal(reads, 0);
+    f.lines.splice(0);
+    fs.writeFileSync(
+      config,
+      JSON.stringify(minimalConfig({ diagnostics: true }))
+    );
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
+    );
 
-      const rendered = fs.readFileSync(
-        path.join(f.session, "diagnostics.md"),
-        "utf-8"
-      );
+    const rendered = fs.readFileSync(
+      path.join(f.session, "diagnostics.md"),
+      "utf-8"
+    );
 
-      assert.equal(reads, 1);
-      assert.match(rendered, /\| claude \| 12 \|/u);
-      assert.match(
-        rendered,
-        /^\| spec \| claude \| host \| m \| — \| 12 \| — \| — \| 3 \| — \| — \| — \| — \|$/mu
-      );
-      assert.doesNotMatch(rendered, /secret transcript/u);
-      f.lines.splice(0);
-      f.deps.hostUsageFs.list = () => {
-        throw Object.assign(new Error("private"), { code: "EACCES" });
-      };
+    assert.equal(reads, 1);
+    assert.match(rendered, /\| claude \| 12 \|/u);
+    assert.match(
+      rendered,
+      /^\| spec \| claude \| host \| m \| — \| 12 \| — \| — \| 3 \| — \| — \| — \| — \|$/mu
+    );
+    assert.doesNotMatch(rendered, /secret transcript/u);
+    f.lines.splice(0);
+    f.deps.hostUsageFs.list = () => {
+      throw Object.assign(new Error("private"), { code: "EACCES" });
+    };
 
-      assert.equal(
-        await main(["diagnostics", "render", "--session", f.session], f.deps),
-        0
-      );
-      assert.match(
-        fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
-        /host unavailable: read-error:EACCES/u
-      );
-      f.lines.splice(0);
-      patchManifest(f.session, { createdAt: "invalid" });
-      assert.equal(
-        await main(["diagnostics", "render", "--session", f.session], f.deps),
-        0
-      );
-      assert.equal(reads, 1);
-      assert.match(
-        fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
-        /host unavailable: invalid session start/u
-      );
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
+    );
+    assert.match(
+      fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
+      /host unavailable: read-error:EACCES/u
+    );
+    f.lines.splice(0);
+    patchManifest(f.session, { createdAt: "invalid" });
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
+    );
+    assert.equal(reads, 1);
+    assert.match(
+      fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
+      /host unavailable: invalid session start/u
+    );
   }
 
   // report render and complete collect host usage without gating outcomes
@@ -811,126 +788,118 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       minimalConfig({ diagnostics: false })
     );
 
-    try {
-      patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
-      f.deps.clock = () => 2000;
-      patchManifest(f.session, { host: "claude" });
-      f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
+    patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
+    f.deps.clock = () => 2000;
+    patchManifest(f.session, { host: "claude" });
+    f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
 
-      const line = Buffer.from(
-        JSON.stringify({
-          type: "assistant",
-          timestamp: new Date(1500).toISOString(),
-          message: {
-            id: "one",
-            model: "m",
-            usage: { input_tokens: 12, output_tokens: 3 },
-          },
-        })
-      );
-
-      let reads = 0;
-      f.deps.hostUsageFs = {
-        list: (dir) => (dir.endsWith("projects") ? ["project"] : []),
-        stat: () => ({ size: line.length, mtimeMs: 2000 }),
-        read: () => {
-          reads += 1;
-
-          return line;
+    const line = Buffer.from(
+      JSON.stringify({
+        type: "assistant",
+        timestamp: new Date(1500).toISOString(),
+        message: {
+          id: "one",
+          model: "m",
+          usage: { input_tokens: 12, output_tokens: 3 },
         },
-        decompress: null,
-        readDb: missingDb,
-      };
-      const { head, tree } = await openIntegration(f);
-      await recordPlanChecks(f, tree);
-      await recordDelivered(f, head);
-      fs.writeFileSync(
-        path.join(f.skillRoot, "config.local.jsonc"),
-        JSON.stringify(minimalConfig({ diagnostics: false }))
-      );
+      })
+    );
 
-      const invokeResult = await invoke(f, "report", "render");
+    let reads = 0;
+    f.deps.hostUsageFs = {
+      list: (dir) => (dir.endsWith("projects") ? ["project"] : []),
+      stat: () => ({ size: line.length, mtimeMs: 2000 }),
+      read: () => {
+        reads += 1;
 
-      assert.equal(invokeResult.exit, 0);
+        return line;
+      },
+      decompress: null,
+      readDb: missingDb,
+    };
+    const { head, tree } = await openIntegration(f);
+    await recordPlanChecks(f, tree);
+    await recordDelivered(f, head);
+    fs.writeFileSync(
+      path.join(f.skillRoot, "config.local.jsonc"),
+      JSON.stringify(minimalConfig({ diagnostics: false }))
+    );
 
-      const invokeResult2 = await invoke(f, "report", "complete");
+    const invokeResult = await invoke(f, "report", "render");
 
-      assert.equal(invokeResult2.exit, 0);
-      assert.equal(reads, 0);
-      fs.writeFileSync(
-        path.join(f.skillRoot, "config.local.jsonc"),
-        JSON.stringify(minimalConfig({ diagnostics: true }))
-      );
+    assert.equal(invokeResult.exit, 0);
 
-      const invokeResult3 = await invoke(f, "report", "render");
+    const invokeResult2 = await invoke(f, "report", "complete");
 
-      assert.equal(invokeResult3.exit, 0);
-      assert.match(
-        fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
-        /\| claude \| 12 \|/u
-      );
+    assert.equal(invokeResult2.exit, 0);
+    assert.equal(reads, 0);
+    fs.writeFileSync(
+      path.join(f.skillRoot, "config.local.jsonc"),
+      JSON.stringify(minimalConfig({ diagnostics: true }))
+    );
 
-      const invokeResult4 = await invoke(f, "report", "complete");
+    const invokeResult3 = await invoke(f, "report", "render");
 
-      assert.equal(invokeResult4.exit, 0);
-      assert.match(
-        fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
-        /\| claude \| 12 \|/u
-      );
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(invokeResult3.exit, 0);
+    assert.match(
+      fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
+      /\| claude \| 12 \|/u
+    );
+
+    const invokeResult4 = await invoke(f, "report", "complete");
+
+    assert.equal(invokeResult4.exit, 0);
+    assert.match(
+      fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
+      /\| claude \| 12 \|/u
+    );
   }
 
   // diagnostics render warns on missing host retro only when enabled
   {
     const f = sessionFixture({ memory: true });
 
-    try {
-      const skill = path.join(f.root, "skill");
-      fs.mkdirSync(skill);
-      const config = path.join(skill, "config.local.jsonc");
-      f.deps.skillRoot = skill;
-      const retroPath = path.join(f.session, ".state", "retro.json");
+    const skill = path.join(f.root, "skill");
+    fs.mkdirSync(skill);
+    const config = path.join(skill, "config.local.jsonc");
+    f.deps.skillRoot = skill;
+    const retroPath = path.join(f.session, ".state", "retro.json");
 
-      fs.writeFileSync(
-        config,
-        JSON.stringify(minimalConfig({ diagnostics: true }))
-      );
-      assert.equal(
-        await main(["diagnostics", "render", "--session", f.session], f.deps),
-        0
-      );
-      let output = f.output();
-      assert.equal(output.ok, true);
+    fs.writeFileSync(
+      config,
+      JSON.stringify(minimalConfig({ diagnostics: true }))
+    );
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
+    );
+    let output = f.output();
+    assert.equal(output.ok, true);
 
-      let value = readJson(
-        defined(output.path),
-        withFields({ path: nullable(text), warning: optional(text) })
-      );
+    let value = readJson(
+      defined(output.path),
+      withFields({ path: nullable(text), warning: optional(text) })
+    );
 
-      assert.ok(value.warning?.includes(retroPath) === true);
-      assert.ok(value.warning?.includes("merge retro notes"));
-      assert.ok(output.summary.includes(retroPath));
-      assert.ok(output.summary.includes("merge retro notes"));
+    assert.ok(value.warning?.includes(retroPath) === true);
+    assert.ok(value.warning?.includes("merge retro notes"));
+    assert.ok(output.summary.includes(retroPath));
+    assert.ok(output.summary.includes("merge retro notes"));
 
-      f.lines.splice(0);
-      writeJson(retroPath, []);
-      assert.equal(
-        await main(["diagnostics", "render", "--session", f.session], f.deps),
-        0
-      );
-      output = f.output();
-      assert.equal(output.ok, true);
-      value = readJson(
-        defined(output.path),
-        withFields({ path: nullable(text), warning: optional(text) })
-      );
-      assert.equal(value.warning, undefined);
-      assert.ok(!output.summary.includes("merge retro notes"));
-    } finally {
-      f.cleanup();
-    }
+    f.lines.splice(0);
+    writeJson(retroPath, []);
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
+    );
+    output = f.output();
+    assert.equal(output.ok, true);
+    value = readJson(
+      defined(output.path),
+      withFields({ path: nullable(text), warning: optional(text) })
+    );
+    assert.equal(value.warning, undefined);
+    assert.ok(!output.summary.includes("merge retro notes"));
   }
 });
 
@@ -1010,63 +979,58 @@ test("retro warning handles malformed, missing-grounding and clean retros", asyn
   } of retroWarningCases) {
     const f = sessionFixture({ memory: true });
 
-    try {
-      f.deps.skillRoot = path.join(f.root, "skill");
+    f.deps.skillRoot = path.join(f.root, "skill");
+    writeJson(
+      path.join(f.deps.skillRoot, "config.local.jsonc"),
+      minimalConfig({ diagnostics: true })
+    );
+    const state = path.join(f.session, ".state");
+    fs.mkdirSync(state, { recursive: true });
+    setup(path.join(state, "retro.json"));
+
+    if ((kind ?? "") !== "") {
       writeJson(
-        path.join(f.deps.skillRoot, "config.local.jsonc"),
-        minimalConfig({ diagnostics: true })
+        path.join(
+          state,
+          "results",
+          "brief-explorer-00000000-0000-4000-8000-000000000001.json"
+        ),
+        {
+          kind,
+        }
       );
-      const state = path.join(f.session, ".state");
-      fs.mkdirSync(state, { recursive: true });
-      setup(path.join(state, "retro.json"));
+    }
 
-      if ((kind ?? "") !== "") {
-        writeJson(
-          path.join(
-            state,
-            "results",
-            "brief-explorer-00000000-0000-4000-8000-000000000001.json"
-          ),
-          {
-            kind,
-          }
-        );
-      }
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0,
+      name
+    );
+    const output = f.output();
+    assert.equal(output.ok, true, name);
 
-      assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await main(["diagnostics", "render", "--session", f.session], f.deps),
-        0,
-        name
+    const value = readJson(
+      defined(output.path),
+      withFields({ warning: optional(text) })
+    );
+
+    if ((warning ?? "") === "") {
+      assert.equal(value.warning, undefined, name);
+    } else {
+      assert.ok(
+        (value.warning ?? "") !== "",
+        `${name}: expected a non-blocking retro warning`
       );
-      const output = f.output();
-      assert.equal(output.ok, true, name);
-
-      const value = readJson(
-        defined(output.path),
-        withFields({ warning: optional(text) })
+      assert.ok(defined(value.warning).includes(".state/retro.json"));
+      assert.ok(
+        defined(value.warning).includes(
+          warning === "array"
+            ? "[{id,component,rule,category,evidence,impact,proposedFix}]"
+            : "grounding-<phase>"
+        )
       );
-
-      if ((warning ?? "") === "") {
-        assert.equal(value.warning, undefined, name);
-      } else {
-        assert.ok(
-          (value.warning ?? "") !== "",
-          `${name}: expected a non-blocking retro warning`
-        );
-        assert.ok(defined(value.warning).includes(".state/retro.json"));
-        assert.ok(
-          defined(value.warning).includes(
-            warning === "array"
-              ? "[{id,component,rule,category,evidence,impact,proposedFix}]"
-              : "grounding-<phase>"
-          )
-        );
-        assert.ok(Buffer.byteLength(defined(value.warning)) <= maxBytes);
-        assert.ok(output.summary.includes(defined(value.warning)));
-      }
-    } finally {
-      f.cleanup();
+      assert.ok(Buffer.byteLength(defined(value.warning)) <= maxBytes);
+      assert.ok(output.summary.includes(defined(value.warning)));
     }
   }
 });
@@ -1075,47 +1039,43 @@ test("retro warning handles malformed, missing-grounding and clean retros", asyn
 const renderedRetroWarning = async (notes: readonly unknown[]) => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    f.deps.skillRoot = path.join(f.root, "skill");
-    writeJson(
-      path.join(f.deps.skillRoot, "config.local.jsonc"),
-      minimalConfig({ diagnostics: true })
-    );
-    fs.mkdirSync(path.join(f.deps.skillRoot, "references"), {
-      recursive: true,
-    });
-    fs.writeFileSync(
-      path.join(f.deps.skillRoot, "references", "review-rules.md"),
-      "# Rules\n\n## Adjudicate\n"
-    );
-    writeJson(path.join(f.session, ".state", "retro.json"), notes);
-    writeJson(
-      path.join(
-        f.session,
-        ".state",
-        "results",
-        "brief-explorer-00000000-0000-4000-8000-000000000001.json"
-      ),
-      { kind: "map" }
-    );
-    assert.equal(
-      await main(["diagnostics", "render", "--session", f.session], f.deps),
-      0
-    );
-    const output = f.output();
-    assert.equal(output.ok, true);
+  f.deps.skillRoot = path.join(f.root, "skill");
+  writeJson(
+    path.join(f.deps.skillRoot, "config.local.jsonc"),
+    minimalConfig({ diagnostics: true })
+  );
+  fs.mkdirSync(path.join(f.deps.skillRoot, "references"), {
+    recursive: true,
+  });
+  fs.writeFileSync(
+    path.join(f.deps.skillRoot, "references", "review-rules.md"),
+    "# Rules\n\n## Adjudicate\n"
+  );
+  writeJson(path.join(f.session, ".state", "retro.json"), notes);
+  writeJson(
+    path.join(
+      f.session,
+      ".state",
+      "results",
+      "brief-explorer-00000000-0000-4000-8000-000000000001.json"
+    ),
+    { kind: "map" }
+  );
+  assert.equal(
+    await main(["diagnostics", "render", "--session", f.session], f.deps),
+    0
+  );
+  const output = f.output();
+  assert.equal(output.ok, true);
 
-    const { warning } = readJson(
-      defined(output.path),
-      withFields({ warning: optional(text) })
-    );
+  const { warning } = readJson(
+    defined(output.path),
+    withFields({ warning: optional(text) })
+  );
 
-    assert.ok(output.summary.includes(warning ?? ""));
+  assert.ok(output.summary.includes(warning ?? ""));
 
-    return warning;
-  } finally {
-    f.cleanup();
-  }
+  return warning;
 };
 
 const retroNote = (id: string, fields: Record<string, string> = {}) => ({
@@ -1206,93 +1166,85 @@ test("diagnostics render bounds the refused-note warning and repeats no refused 
 test("subagent-1 alias numbers the first subagent independently of the host alias", () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const markdown = fs.readFileSync(
-      writeDiagnosticsPair(f.session, [
-        {
-          ...EMPTY_RUN,
-          outcome: "complete",
-          hostUsages: [
-            {
-              platform: "claude",
-              rows: [],
-              responses: [
-                {
-                  stage: "plan",
-                  role: "host",
-                  agent: "host-1",
-                  basis: "claude-assistant-message",
-                  coverage: "complete",
-                  observed: 1,
-                },
-                {
-                  stage: "plan",
-                  role: "subagent",
-                  agent: "subagent-1",
-                  basis: "claude-assistant-message",
-                  coverage: "complete",
-                  observed: 2,
-                },
-              ],
-            },
-          ],
-        },
-      ]).path,
-      "utf-8"
-    );
+  const markdown = fs.readFileSync(
+    writeDiagnosticsPair(f.session, [
+      {
+        ...EMPTY_RUN,
+        outcome: "complete",
+        hostUsages: [
+          {
+            platform: "claude",
+            rows: [],
+            responses: [
+              {
+                stage: "plan",
+                role: "host",
+                agent: "host-1",
+                basis: "claude-assistant-message",
+                coverage: "complete",
+                observed: 1,
+              },
+              {
+                stage: "plan",
+                role: "subagent",
+                agent: "subagent-1",
+                basis: "claude-assistant-message",
+                coverage: "complete",
+                observed: 2,
+              },
+            ],
+          },
+        ],
+      },
+    ]).path,
+    "utf-8"
+  );
 
-    assert.match(
-      markdown,
-      /\| plan \| subagent \| subagent-1 \| unknown \| [^|]* \| [^|]* \| claude-assistant-message \|/u
-    );
-    assert.doesNotMatch(markdown, /subagent-2/u);
-  } finally {
-    f.cleanup();
-  }
+  assert.match(
+    markdown,
+    /\| plan \| subagent \| subagent-1 \| unknown \| [^|]* \| [^|]* \| claude-assistant-message \|/u
+  );
+  assert.doesNotMatch(markdown, /subagent-2/u);
 });
 
 test("reserve responder renders beside the failed target slot on the critical-path row", () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const markdown = fs.readFileSync(
-      writeDiagnosticsPair(f.session, [
-        {
-          ...EMPTY_RUN,
-          outcome: "complete",
-          roundTiming: [
-            {
-              review: "review-0123456789abcdef",
-              round: 1,
-              slots: [
-                {
-                  slot: "codex[0]",
-                  responder: "claude[0]",
-                  attempts: [{ surface: "cli", startMs: 0, endMs: 30 }],
-                },
-                {
-                  slot: "native[0]",
-                  attempts: [{ surface: "cli", startMs: 0, endMs: 10 }],
-                },
-              ],
-            },
-          ],
-        },
-      ]).path,
-      "utf-8"
-    );
+  const markdown = fs.readFileSync(
+    writeDiagnosticsPair(f.session, [
+      {
+        ...EMPTY_RUN,
+        outcome: "complete",
+        roundTiming: [
+          {
+            review: "review-0123456789abcdef",
+            round: 1,
+            slots: [
+              {
+                slot: "codex[0]",
+                responder: "claude[0]",
+                attempts: [{ surface: "cli", startMs: 0, endMs: 30 }],
+              },
+              {
+                slot: "native[0]",
+                attempts: [{ surface: "cli", startMs: 0, endMs: 10 }],
+              },
+            ],
+          },
+        ],
+      },
+    ]).path,
+    "utf-8"
+  );
 
-    assert.match(
-      markdown,
-      /\| review \| 1 \| codex\[0\] → claude\[0\] \| <1s \| <1s \| <1s \| ✓ \|/u
-    );
-    assert.match(
-      markdown,
-      /\| review \| 1 \| native\[0\] \| <1s \| <1s \| <1s \| — \|/u
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.match(
+    markdown,
+    /\| review \| 1 \| codex\[0\] → claude\[0\] \| <1s \| <1s \| <1s \| ✓ \|/u
+  );
+  assert.match(
+    markdown,
+    /\| review \| 1 \| native\[0\] \| <1s \| <1s \| <1s \| — \|/u
+  );
 });
 
 const TIMING_REVIEW = "review-0123456789abcdef";
@@ -1303,33 +1255,29 @@ const timedRound = (
 ) => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const facts: RunFacts = {
-      ...EMPTY_RUN,
-      outcome: "complete",
-      roundTiming: [{ review: TIMING_REVIEW, round: 1, slots }],
-    };
+  const facts: RunFacts = {
+    ...EMPTY_RUN,
+    outcome: "complete",
+    roundTiming: [{ review: TIMING_REVIEW, round: 1, slots }],
+  };
 
-    const { path: markdown } = writeDiagnosticsPair(f.session, [facts]);
+  const { path: markdown } = writeDiagnosticsPair(f.session, [facts]);
 
-    const json: unknown = JSON.parse(
-      fs.readFileSync(path.join(f.session, "diagnostics.json"), "utf-8")
-    );
+  const json: unknown = JSON.parse(
+    fs.readFileSync(path.join(f.session, "diagnostics.json"), "utf-8")
+  );
 
-    const priced = pricedRunsOf([sanitizeFacts(facts)], undefined);
+  const priced = pricedRunsOf([sanitizeFacts(facts)], undefined);
 
-    return {
-      markdown: fs.readFileSync(markdown, "utf-8"),
-      json: isRecord(json) ? json : {},
-      span: runEvidenceOf(
-        defined(priced[0]),
-        undefined,
-        costCoverage(priced, undefined)
-      ).criticalPath[0],
-    };
-  } finally {
-    f.cleanup();
-  }
+  return {
+    markdown: fs.readFileSync(markdown, "utf-8"),
+    json: isRecord(json) ? json : {},
+    span: runEvidenceOf(
+      defined(priced[0]),
+      undefined,
+      costCoverage(priced, undefined)
+    ).criticalPath[0],
+  };
 };
 
 const timingRows = (json: JsonObject) =>
@@ -1527,300 +1475,280 @@ const resultValue = (file: string | null) => {
 test("a design session render aggregates its completed increment sessions and warns on a missing one", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-    f.deps.skillRoot = skill;
-    f.artifact("mission.spec.md", "# Mission\n");
-    f.artifact("mission.design.md", "# Design\n");
-    fs.mkdirSync(path.join(f.root, "docs"));
-    fs.writeFileSync(path.join(f.root, "docs", "done.md"), "done\n");
+  const skill = path.join(f.root, "skill");
+  fs.mkdirSync(skill);
+  f.deps.skillRoot = skill;
+  f.artifact("mission.spec.md", "# Mission\n");
+  f.artifact("mission.design.md", "# Design\n");
+  fs.mkdirSync(path.join(f.root, "docs"));
+  fs.writeFileSync(path.join(f.root, "docs", "done.md"), "done\n");
 
-    await recordBound(f, {
-      spec: "mission.spec.md",
-      design: "mission.design.md",
-    });
+  await recordBound(f, {
+    spec: "mission.spec.md",
+    design: "mission.design.md",
+  });
 
-    const complete = async (id: string, folder: string) => {
-      await appendRecords(
-        f.session,
-        {
-          kind: "increment",
-          key: `increment:${id}:completed:1`,
-          by: "orchestrator",
-          data: {
-            phase: "completed",
-            increment: id,
-            sessionDir: `.scratch/dispatch-skills/${folder}`,
-            commit: "c".repeat(40),
-            walkthrough: "docs/done.md",
-          },
+  const complete = async (id: string, folder: string) => {
+    await appendRecords(
+      f.session,
+      {
+        kind: "increment",
+        key: `increment:${id}:completed:1`,
+        by: "orchestrator",
+        data: {
+          phase: "completed",
+          increment: id,
+          sessionDir: `.scratch/dispatch-skills/${folder}`,
+          commit: "c".repeat(40),
+          walkthrough: "docs/done.md",
         },
-        f.deps
-      );
-    };
-
-    const incrementSession = (id: string, folder: string) =>
-      createSession(f.root, folder, { sessionId: id, increment: id });
-
-    incrementSession("I01", "20261023T0001Z-i01");
-    incrementSession("I02", "20261023T0002Z-i02");
-    await complete("I01", "20261023T0001Z-i01");
-    await complete("I02", "20261023T0002Z-i02");
-    await complete("I03", "20261023T0003Z-i03");
-
-    // The result file at the reply `path` holds the reply value.
-    const render = async () => {
-      f.lines.length = 0;
-      assert.equal(
-        await main(["diagnostics", "render", "--session", f.session], f.deps),
-        0
-      );
-
-      return f.output();
-    };
-
-    writeJson(
-      path.join(skill, "config.jsonc"),
-      minimalConfig({ diagnostics: false })
+      },
+      f.deps
     );
-    const off = await render();
-    assert.equal(off.summary, "diagnostics off");
-    assert.deepEqual(resultValue(off.path), { path: null });
-    assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), false);
+  };
 
-    writeJson(
-      path.join(skill, "config.jsonc"),
-      minimalConfig({ diagnostics: true })
-    );
-    const on = await render();
+  const incrementSession = (id: string, folder: string) =>
+    createSession(f.root, folder, { sessionId: id, increment: id });
 
-    const report = fs.readFileSync(
-      path.join(f.session, "diagnostics.md"),
-      "utf-8"
+  incrementSession("I01", "20261023T0001Z-i01");
+  incrementSession("I02", "20261023T0002Z-i02");
+  await complete("I01", "20261023T0001Z-i01");
+  await complete("I02", "20261023T0002Z-i02");
+  await complete("I03", "20261023T0003Z-i03");
+
+  // The result file at the reply `path` holds the reply value.
+  const render = async () => {
+    f.lines.length = 0;
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
     );
 
-    assert.match(report, /- Runs: 3 ·/u);
-    assert.deepEqual(resultValue(on.path)["warnings"], [
-      "increment I03 session unreadable; omitted from report",
-    ]);
-    assert.match(on.summary, /increment I03 session unreadable/u);
-  } finally {
-    f.cleanup();
-  }
+    return f.output();
+  };
+
+  writeJson(
+    path.join(skill, "config.jsonc"),
+    minimalConfig({ diagnostics: false })
+  );
+  const off = await render();
+  assert.equal(off.summary, "diagnostics off");
+  assert.deepEqual(resultValue(off.path), { path: null });
+  assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), false);
+
+  writeJson(
+    path.join(skill, "config.jsonc"),
+    minimalConfig({ diagnostics: true })
+  );
+  const on = await render();
+
+  const report = fs.readFileSync(
+    path.join(f.session, "diagnostics.md"),
+    "utf-8"
+  );
+
+  assert.match(report, /- Runs: 3 ·/u);
+  assert.deepEqual(resultValue(on.path)["warnings"], [
+    "increment I03 session unreadable; omitted from report",
+  ]);
+  assert.match(on.summary, /increment I03 session unreadable/u);
 });
 
 test("a failed capture-row read leaves the render partial with one unreadable issue", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-    writeJson(
-      path.join(skill, "config.jsonc"),
-      minimalConfig({ diagnostics: true })
-    );
-    f.deps.skillRoot = skill;
-    captureRuns(f.session, []);
-    dropDocs(f.session);
+  const skill = path.join(f.root, "skill");
+  fs.mkdirSync(skill);
+  writeJson(
+    path.join(skill, "config.jsonc"),
+    minimalConfig({ diagnostics: true })
+  );
+  f.deps.skillRoot = skill;
+  captureRuns(f.session, []);
+  dropDocs(f.session);
 
-    assert.equal(
-      await main(["diagnostics", "render", "--session", f.session], f.deps),
-      0
-    );
-    assert.match(
-      fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
-      /Collection health: partial/u
-    );
+  assert.equal(
+    await main(["diagnostics", "render", "--session", f.session], f.deps),
+    0
+  );
+  assert.match(
+    fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
+    /Collection health: partial/u
+  );
 
-    const { collection } = sessionFacts(
-      f.session,
-      { records: [], lastSeq: 0 },
-      "complete"
-    );
+  const { collection } = sessionFacts(
+    f.session,
+    { records: [], lastSeq: 0 },
+    "complete"
+  );
 
-    assert.equal(collection?.unreadable, 1);
-    assert.equal(collection?.completed, 0);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(collection?.unreadable, 1);
+  assert.equal(collection?.completed, 0);
 });
 
 test("Overview lists each zero-invocation phase without folding", () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    for (const [call, start, end, invocations] of [
-      ["ledger-append", 1000, 2000, []],
-      ["lint-run", 2000, 4000, []],
+  for (const [call, start, end, invocations] of [
+    ["ledger-append", 1000, 2000, []],
+    ["lint-run", 2000, 4000, []],
+    [
+      "check-run",
+      4000,
+      5000,
       [
-        "check-run",
-        4000,
-        5000,
-        [
-          {
-            attempt: 1,
-            platform: "claude",
-            model: "m",
-            mode: "cli",
-            surface: "cli",
-            launched: true,
-            outcome: "ok",
-            usage: { input: 10, output: 5 },
-          },
-        ],
+        {
+          attempt: 1,
+          platform: "claude",
+          model: "m",
+          mode: "cli",
+          surface: "cli",
+          launched: true,
+          outcome: "ok",
+          usage: { input: 10, output: 5 },
+        },
       ],
-    ] as const) {
-      writeCapture(
-        f.session,
-        `${call}.json`,
-        captureBody(call, { start, end, invocations })
-      );
-    }
-
-    const fold = { records: [], lastSeq: 0 };
-
-    const facts = sessionFacts(f.session, fold, "complete", {
-      manifest: readManifest(f.session),
-      host: f.caller.host,
-      deps: f.deps,
-    });
-
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const text = fs.readFileSync(
-      writeDiagnosticsPair(f.session, [facts]).path,
-      "utf-8"
+    ],
+  ] as const) {
+    writeCapture(
+      f.session,
+      `${call}.json`,
+      captureBody(call, { start, end, invocations })
     );
-
-    const overviewSection = defined(
-      defined(text.split("### Phases")[1]).split("</details>")[0]
-    );
-
-    assert.match(overviewSection, /\| implementation · check-run \|/u);
-    assert.match(
-      overviewSection,
-      /\| implementation · ledger-append \| ok \| 1s \|/u
-    );
-    assert.match(
-      overviewSection,
-      /\| implementation · lint-run \| ok \| 2s \|/u
-    );
-    assert.match(overviewSection, /\| all phases \|/u);
-
-    // Driver, Host, User wait columns omitted when no row has a value; Wall is kept
-    const header = defined(
-      overviewSection.split("\n").find((l) => l.startsWith("| Phase |"))
-    );
-
-    assert.ok(
-      header.includes("| Wall |") &&
-        !header.includes("| Driver |") &&
-        !header.includes("| Host |") &&
-        !header.includes("| User wait |"),
-      header
-    );
-  } finally {
-    f.cleanup();
   }
+
+  const fold = { records: [], lastSeq: 0 };
+
+  const facts = sessionFacts(f.session, fold, "complete", {
+    manifest: readManifest(f.session),
+    host: f.caller.host,
+    deps: f.deps,
+  });
+
+  const text = fs.readFileSync(
+    writeDiagnosticsPair(f.session, [facts]).path,
+    "utf-8"
+  );
+
+  const overviewSection = defined(
+    defined(text.split("### Phases")[1]).split("</details>")[0]
+  );
+
+  assert.match(overviewSection, /\| implementation · check-run \|/u);
+  assert.match(
+    overviewSection,
+    /\| implementation · ledger-append \| ok \| 1s \|/u
+  );
+  assert.match(overviewSection, /\| implementation · lint-run \| ok \| 2s \|/u);
+  assert.match(overviewSection, /\| all phases \|/u);
+
+  // Driver, Host, User wait columns omitted when no row has a value; Wall is kept
+  const header = defined(
+    overviewSection.split("\n").find((l) => l.startsWith("| Phase |"))
+  );
+
+  assert.ok(
+    header.includes("| Wall |") &&
+      !header.includes("| Driver |") &&
+      !header.includes("| Host |") &&
+      !header.includes("| User wait |"),
+    header
+  );
 });
 
 test("round workload render reads each host session once", async () => {
   // Round host tokens come from the same single read, not from a second round-window read.
   const f = sessionFixture({ memory: true });
 
-  try {
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-    f.deps.skillRoot = skill;
-    fs.writeFileSync(
-      path.join(skill, "config.local.jsonc"),
-      JSON.stringify(minimalConfig({ diagnostics: true }))
-    );
-    patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
+  const skill = path.join(f.root, "skill");
+  fs.mkdirSync(skill);
+  f.deps.skillRoot = skill;
+  fs.writeFileSync(
+    path.join(skill, "config.local.jsonc"),
+    JSON.stringify(minimalConfig({ diagnostics: true }))
+  );
+  patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
 
-    const roundDir = saveRound(f.session, "plan-w", 1);
+  const roundDir = saveRound(f.session, "plan-w", 1);
 
-    const subject = crypto
-      .createHash("sha256")
-      .update(path.join(roundDir, "gen-1"))
-      .digest("hex")
-      .slice(0, 16);
+  const subject = crypto
+    .createHash("sha256")
+    .update(path.join(roundDir, "gen-1"))
+    .digest("hex")
+    .slice(0, 16);
 
-    patchManifest(f.session, { host: "claude" });
-    f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
-    f.deps.clock = () => 4000;
+  patchManifest(f.session, { host: "claude" });
+  f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
+  f.deps.clock = () => 4000;
 
-    const line = Buffer.from(
-      JSON.stringify({
-        type: "assistant",
-        timestamp: new Date(1550).toISOString(),
-        message: {
-          id: "one",
-          model: "m",
-          usage: { input_tokens: 12, output_tokens: 3 },
-        },
+  const line = Buffer.from(
+    JSON.stringify({
+      type: "assistant",
+      timestamp: new Date(1550).toISOString(),
+      message: {
+        id: "one",
+        model: "m",
+        usage: { input_tokens: 12, output_tokens: 3 },
+      },
+    })
+  );
+
+  let reads = 0;
+  f.deps.hostUsageFs = {
+    list: (dir: string) => (dir.endsWith("projects") ? ["project"] : []),
+    stat: () => ({ size: line.length, mtimeMs: 2000 }),
+    read: () => {
+      reads += 1;
+
+      return line;
+    },
+    decompress: null,
+    readDb: missingDb,
+  };
+
+  const writeRun = () => {
+    writeCapture(
+      f.session,
+      "run.json",
+      captureBody("review-run-plan", {
+        start: 1500,
+        end: 1600,
+        invocations: [
+          {
+            subject,
+            attempt: 1,
+            platform: "claude",
+            model: "m",
+            surface: "cli",
+            launched: true,
+            outcome: "ok",
+          },
+        ],
       })
     );
+  };
 
-    let reads = 0;
-    f.deps.hostUsageFs = {
-      list: (dir: string) => (dir.endsWith("projects") ? ["project"] : []),
-      stat: () => ({ size: line.length, mtimeMs: 2000 }),
-      read: () => {
-        reads += 1;
+  assert.equal(
+    await main(["diagnostics", "render", "--session", f.session], f.deps),
+    0
+  );
+  assert.equal(reads, 1);
+  assert.match(
+    fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
+    /\| plan review \| 1 \| — \| — \|/u
+  );
 
-        return line;
-      },
-      decompress: null,
-      readDb: missingDb,
-    };
-
-    const writeRun = () => {
-      writeCapture(
-        f.session,
-        "run.json",
-        captureBody("review-run-plan", {
-          start: 1500,
-          end: 1600,
-          invocations: [
-            {
-              subject,
-              attempt: 1,
-              platform: "claude",
-              model: "m",
-              surface: "cli",
-              launched: true,
-              outcome: "ok",
-            },
-          ],
-        })
-      );
-    };
-
-    assert.equal(
-      await main(["diagnostics", "render", "--session", f.session], f.deps),
-      0
-    );
-    assert.equal(reads, 1);
-    assert.match(
-      fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
-      /\| plan review \| 1 \| — \| — \|/u
-    );
-
-    writeRun();
-    f.lines.splice(0);
-    assert.equal(
-      await main(["diagnostics", "render", "--session", f.session], f.deps),
-      0
-    );
-    assert.equal(reads, 2);
-    assert.match(
-      fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
-      /\| plan review \| 1 \| 1: review-run-plan 1 \| 15 \|/u
-    );
-  } finally {
-    f.cleanup();
-  }
+  writeRun();
+  f.lines.splice(0);
+  assert.equal(
+    await main(["diagnostics", "render", "--session", f.session], f.deps),
+    0
+  );
+  assert.equal(reads, 2);
+  assert.match(
+    fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
+    /\| plan review \| 1 \| 1: review-run-plan 1 \| 15 \|/u
+  );
 });
 
 test("reports linked restart work and unavailable coverage beside retry metrics", () => {
@@ -1840,7 +1768,6 @@ test("reports linked restart work and unavailable coverage beside retry metrics"
     recoveryExecutions: [{ ref, reused: 1, unresolved: 0 }],
   };
 
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const { text } = renderDiagnostics([facts]);
   // The recovery list opens the collapsed execution section and is not a Summary line.
   assert.match(
@@ -2254,44 +2181,36 @@ const jsonWarningOf = (f: ReturnType<typeof jsonWriteFixture>) =>
 test("json write: an earlier diagnostics.json that cannot be removed fails the render and keeps the earlier pair", async () => {
   const f = jsonWriteFixture();
 
-  try {
-    const report = path.join(f.session, "diagnostics.md");
+  const report = path.join(f.session, "diagnostics.md");
 
-    fs.writeFileSync(report, "older report\n");
-    fs.mkdirSync(renderedJsonPath(f.session));
-    assert.equal(
-      await main(["diagnostics", "render", "--session", f.session], f.deps),
-      4
-    );
-    assert.equal(f.output().reason, "diagnostics-failed");
-    assert.equal(fs.readFileSync(report, "utf-8"), "older report\n");
-  } finally {
-    f.cleanup();
-  }
+  fs.writeFileSync(report, "older report\n");
+  fs.mkdirSync(renderedJsonPath(f.session));
+  assert.equal(
+    await main(["diagnostics", "render", "--session", f.session], f.deps),
+    4
+  );
+  assert.equal(f.output().reason, "diagnostics-failed");
+  assert.equal(fs.readFileSync(report, "utf-8"), "older report\n");
 });
 
 test("json write: a failed render keeps the earlier report and JSON", () => {
   const f = jsonWriteFixture();
 
-  try {
-    const report = path.join(f.session, "diagnostics.md");
-    const stored = '{"schemaVersion":6}\n';
+  const report = path.join(f.session, "diagnostics.md");
+  const stored = '{"schemaVersion":6}\n';
 
-    fs.writeFileSync(report, "older report\n");
-    fs.writeFileSync(renderedJsonPath(f.session), stored);
+  fs.writeFileSync(report, "older report\n");
+  fs.writeFileSync(renderedJsonPath(f.session), stored);
 
-    assert.throws(
-      () =>
-        writeDiagnosticsPair(f.session, [
-          Object.assign(structuredClone(EMPTY_RUN), { retroState: "bad" }),
-        ]),
-      TypeError
-    );
-    assert.equal(fs.readFileSync(report, "utf-8"), "older report\n");
-    assert.equal(fs.readFileSync(renderedJsonPath(f.session), "utf-8"), stored);
-  } finally {
-    f.cleanup();
-  }
+  assert.throws(
+    () =>
+      writeDiagnosticsPair(f.session, [
+        Object.assign(structuredClone(EMPTY_RUN), { retroState: "bad" }),
+      ]),
+    TypeError
+  );
+  assert.equal(fs.readFileSync(report, "utf-8"), "older report\n");
+  assert.equal(fs.readFileSync(renderedJsonPath(f.session), "utf-8"), stored);
 });
 
 test("json write: a report write failure leaves no diagnostics.json", async (t) => {
@@ -2320,7 +2239,6 @@ test("json write: a report write failure leaves no diagnostics.json", async (t) 
     assert.equal(fs.readFileSync(report, "utf-8"), "older report\n");
   } finally {
     t.mock.restoreAll();
-    f.cleanup();
   }
 });
 
@@ -2357,7 +2275,6 @@ test("json write: a JSON write failure keeps the new report, writes no JSON and 
     assert.equal(defined(jsonPart).includes(f.session), false);
   } finally {
     t.mock.restoreAll();
-    f.cleanup();
   }
 });
 
@@ -2392,147 +2309,127 @@ test("json write: the JSON warning comes first and the retro warning follows it 
     );
   } finally {
     t.mock.restoreAll();
-    f.cleanup();
   }
 });
 
 test("json write: a re-render after an interrupted write repairs the pair", async () => {
   const f = jsonWriteFixture();
 
-  try {
-    fs.writeFileSync(path.join(f.session, "diagnostics.md"), "older report\n");
-    assert.equal(
-      await main(["diagnostics", "render", "--session", f.session], f.deps),
-      0
-    );
-    assert.equal(
-      readJson(
-        renderedJsonPath(f.session),
-        withFields({ schemaVersion: numeric })
-      ).schemaVersion,
-      6
-    );
-  } finally {
-    f.cleanup();
-  }
+  fs.writeFileSync(path.join(f.session, "diagnostics.md"), "older report\n");
+  assert.equal(
+    await main(["diagnostics", "render", "--session", f.session], f.deps),
+    0
+  );
+  assert.equal(
+    readJson(
+      renderedJsonPath(f.session),
+      withFields({ schemaVersion: numeric })
+    ).schemaVersion,
+    6
+  );
 });
 
 test("json write: the disabled path writes and removes no diagnostics.json", async () => {
   const f = jsonWriteFixture();
 
-  try {
-    writeJson(
-      path.join(f.root, "skill", "config.jsonc"),
-      minimalConfig({ diagnostics: false })
-    );
-    fs.writeFileSync(renderedJsonPath(f.session), "keep\n");
-    assert.equal(
-      await main(["diagnostics", "render", "--session", f.session], f.deps),
-      0
-    );
-    assert.equal(
-      fs.readFileSync(renderedJsonPath(f.session), "utf-8"),
-      "keep\n"
-    );
-  } finally {
-    f.cleanup();
-  }
+  writeJson(
+    path.join(f.root, "skill", "config.jsonc"),
+    minimalConfig({ diagnostics: false })
+  );
+  fs.writeFileSync(renderedJsonPath(f.session), "keep\n");
+  assert.equal(
+    await main(["diagnostics", "render", "--session", f.session], f.deps),
+    0
+  );
+  assert.equal(fs.readFileSync(renderedJsonPath(f.session), "utf-8"), "keep\n");
 });
 
 test("json write: the pair writer's JSON holds no canary string", () => {
   const f = jsonWriteFixture();
 
-  try {
-    // The canary strings sit in facts that the report never prints, so the written JSON must not carry them.
-    // The extra raw fields arrive through a spread, which skips the excess-property check the report types impose.
-    const canaryInvocationExtras = {
-      resume: "resume-canary",
-      sessionId: "canary-session",
-      stdoutPath: "C:/canary/out",
-    };
+  // The canary strings sit in facts that the report never prints, so the written JSON must not carry them.
+  // The extra raw fields arrive through a spread, which skips the excess-property check the report types impose.
+  const canaryInvocationExtras = {
+    resume: "resume-canary",
+    sessionId: "canary-session",
+    stdoutPath: "C:/canary/out",
+  };
 
-    const canaryInvocation: InvocationFacts = {
-      phase: "review",
-      platform: "codex",
-      model: "gpt-6-sol",
-      surface: "cli",
-      launched: true,
-      outcome: "ok",
-      ...canaryInvocationExtras,
-    };
+  const canaryInvocation: InvocationFacts = {
+    phase: "review",
+    platform: "codex",
+    model: "gpt-6-sol",
+    surface: "cli",
+    launched: true,
+    outcome: "ok",
+    ...canaryInvocationExtras,
+  };
 
-    const canaryExtras = {
-      objective: "objective-canary",
-      argument: "argument-canary",
-      sessionPath: "C:/sessions/canary",
-      pins: "/home/canary",
-    };
+  const canaryExtras = {
+    objective: "objective-canary",
+    argument: "argument-canary",
+    sessionPath: "C:/sessions/canary",
+    pins: "/home/canary",
+  };
 
-    const canaryRun: RunFacts = {
-      ...EMPTY_RUN,
-      phases: [
-        {
-          key: "review",
-          name: "canary phase",
-          outcome: "complete",
-          wallMs: 1000,
-        },
-      ],
-      invocations: [canaryInvocation],
-      reviews: [],
-      ...canaryExtras,
-    };
+  const canaryRun: RunFacts = {
+    ...EMPTY_RUN,
+    phases: [
+      {
+        key: "review",
+        name: "canary phase",
+        outcome: "complete",
+        wallMs: 1000,
+      },
+    ],
+    invocations: [canaryInvocation],
+    reviews: [],
+    ...canaryExtras,
+  };
 
-    toolkitDiagnostics.writeDiagnosticsPair(f.session, [canaryRun], undefined);
+  toolkitDiagnostics.writeDiagnosticsPair(f.session, [canaryRun], undefined);
 
-    const written = fs.readFileSync(renderedJsonPath(f.session), "utf-8");
+  const written = fs.readFileSync(renderedJsonPath(f.session), "utf-8");
 
-    assert.equal(
-      parseJson(written, withFields({ schemaVersion: numeric })).schemaVersion,
-      6
-    );
-    assert.equal(written.includes("canary"), false);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(
+    parseJson(written, withFields({ schemaVersion: numeric })).schemaVersion,
+    6
+  );
+  assert.equal(written.includes("canary"), false);
 });
 
 test("reconcile: a failed check warns in both files and the pair still writes", () => {
   const f = jsonWriteFixture();
 
-  try {
-    const key = "review-0123456789abcdef/1/g1/R1-F001";
+  const key = "review-0123456789abcdef/1/g1/R1-F001";
 
-    // The yield fold holds no row for the finding, so the findings files and the yield rows disagree.
-    const run: RunFacts = {
-      ...EMPTY_RUN,
-      phases: [{ key: "review", name: "review", outcome: "complete" }],
-      invocations: [],
-      reviews: [],
-      reviewYield: {
-        rows: [],
-        issues: [{ key, canonical: key, severity: "MUST", rows: [] }],
-      },
-      yieldIssues: { distinct: 1, unresolved: 0 },
-    };
+  // The yield fold holds no row for the finding, so the findings files and the yield rows disagree.
+  const run: RunFacts = {
+    ...EMPTY_RUN,
+    phases: [{ key: "review", name: "review", outcome: "complete" }],
+    invocations: [],
+    reviews: [],
+    reviewYield: {
+      rows: [],
+      issues: [{ key, canonical: key, severity: "MUST", rows: [] }],
+    },
+    yieldIssues: { distinct: 1, unresolved: 0 },
+  };
 
-    const written = toolkitDiagnostics.writeDiagnosticsPair(
-      f.session,
-      [run],
-      undefined
-    );
+  const written = toolkitDiagnostics.writeDiagnosticsPair(
+    f.session,
+    [run],
+    undefined
+  );
 
-    const warning = "- Coverage warning: reconcile yield-total: 1 != 0";
-    const json = fs.readFileSync(renderedJsonPath(f.session), "utf-8");
+  const warning = "- Coverage warning: reconcile yield-total: 1 != 0";
+  const json = fs.readFileSync(renderedJsonPath(f.session), "utf-8");
 
-    assert.ok(fs.readFileSync(written.path, "utf-8").includes(warning));
-    assert.ok(json.includes(JSON.stringify(warning)));
-    assert.ok(
-      json.includes('{"check":"yield-total","passed":false,"values":[1,0]}')
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.ok(fs.readFileSync(written.path, "utf-8").includes(warning));
+  assert.ok(json.includes(JSON.stringify(warning)));
+  assert.ok(
+    json.includes('{"check":"yield-total","passed":false,"values":[1,0]}')
+  );
 });
 
 // SECTION: host sessions across one Dispatch session
@@ -2608,75 +2505,71 @@ const renderHostSessions = (
 ) => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    for (const capture of spec.captures) {
-      const subject =
-        capture.review === undefined
-          ? undefined
-          : reviewRoundSubject(f.session, capture.review);
+  for (const capture of spec.captures) {
+    const subject =
+      capture.review === undefined
+        ? undefined
+        : reviewRoundSubject(f.session, capture.review);
 
-      writeCapture(
-        f.session,
-        `${capture.name}.json`,
-        captureBody(subject === undefined ? "lint-run" : "review-run-plan", {
-          start: capture.start,
-          end: capture.end,
-          ...(capture.host !== undefined && { host: capture.host }),
-          ...(capture.host !== undefined &&
-            capture.hostId !== undefined && {
-              hostId: capture.hostId,
-              hostThread: hostThreadOf(capture.host, capture.hostId, f.session),
-            }),
-          ...(capture.host !== undefined &&
-            capture.hashOf !== undefined && {
-              hostThread: hostThreadOf(capture.host, capture.hashOf, f.session),
-            }),
-          invocations:
-            subject === undefined
-              ? []
-              : [
-                  {
-                    subject,
-                    attempt: 1,
-                    platform: "claude",
-                    model: "m",
-                    surface: "cli",
-                    launched: true,
-                    outcome: "ok",
-                  },
-                ],
-        })
-      );
-    }
-
-    const hostFs = usageFs(spec.transcripts);
-    const platform = spec.platform === undefined ? "claude" : spec.platform;
-
-    const deps = {
-      ...f.deps,
-      clock: () => spec.clock ?? 9000,
-      env: { HOME, USERPROFILE: HOME, ...spec.env },
-      hostUsageFs: hostFs,
-    };
-
-    const facts = sessionFacts(
+    writeCapture(
       f.session,
-      { records: [], lastSeq: 0 },
-      "complete",
-      {
-        manifest: {
-          ...readManifest(f.session),
-          createdAt: new Date(SESSION_CREATED).toISOString(),
-        },
-        host: platform,
-        deps,
-      }
+      `${capture.name}.json`,
+      captureBody(subject === undefined ? "lint-run" : "review-run-plan", {
+        start: capture.start,
+        end: capture.end,
+        ...(capture.host !== undefined && { host: capture.host }),
+        ...(capture.host !== undefined &&
+          capture.hostId !== undefined && {
+            hostId: capture.hostId,
+            hostThread: hostThreadOf(capture.host, capture.hostId, f.session),
+          }),
+        ...(capture.host !== undefined &&
+          capture.hashOf !== undefined && {
+            hostThread: hostThreadOf(capture.host, capture.hashOf, f.session),
+          }),
+        invocations:
+          subject === undefined
+            ? []
+            : [
+                {
+                  subject,
+                  attempt: 1,
+                  platform: "claude",
+                  model: "m",
+                  surface: "cli",
+                  launched: true,
+                  outcome: "ok",
+                },
+              ],
+      })
     );
-
-    check({ facts, session: f.session, reads: hostFs.reads });
-  } finally {
-    f.cleanup();
   }
+
+  const hostFs = usageFs(spec.transcripts);
+  const platform = spec.platform === undefined ? "claude" : spec.platform;
+
+  const deps = {
+    ...f.deps,
+    clock: () => spec.clock ?? 9000,
+    env: { HOME, USERPROFILE: HOME, ...spec.env },
+    hostUsageFs: hostFs,
+  };
+
+  const facts = sessionFacts(
+    f.session,
+    { records: [], lastSeq: 0 },
+    "complete",
+    {
+      manifest: {
+        ...readManifest(f.session),
+        createdAt: new Date(SESSION_CREATED).toISOString(),
+      },
+      host: platform,
+      deps,
+    }
+  );
+
+  check({ facts, session: f.session, reads: hostFs.reads });
 };
 
 const tokensOf = (

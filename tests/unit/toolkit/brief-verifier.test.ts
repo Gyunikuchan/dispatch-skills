@@ -252,29 +252,24 @@ const reopenedCycle = async (f: Fixture) => {
 test("a first run renders one brief that names the spec, base, revision, report and claims files, numbers rows from A1.1 and states no carried claims; a repeat render repeats it", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    for (const attempt of [1, 2]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- the second render observes the first one's directory
-      const { exit, brief, reply } = await render(f, values(f));
+  for (const attempt of [1, 2]) {
+    const { exit, brief, reply } = await render(f, values(f));
 
-      assert.equal(exit, 0, `attempt ${attempt}`);
-      assert.ok(reply && "launchAs" in reply, "launch values");
-      assert.match(brief, /^# Verifier lead brief/u);
-      assert.ok(brief.includes("against base `base`"), brief);
-      assert.ok(brief.includes(`Tested revision: \`${HEAD}\``), brief);
-      assert.ok(brief.includes(`${cycleDir(f)}/report.txt`), brief);
-      assert.ok(brief.includes(`${cycleDir(f)}/claims.json`), brief);
-      assert.doesNotMatch(brief, /report-\d|claims-\d|## Re-check/u);
-      assert.ok(brief.includes('"id":"A1.1"'), brief);
-      assert.ok(brief.includes("`1:V<k>`"), brief);
-      assert.doesNotMatch(brief, /Carried rows|Retired claims/u);
-    }
-
-    // The call scaffolds no claim file or assignment: only the brief and its directory exist.
-    assert.deepEqual(fs.readdirSync(cycleDir(f)), []);
-  } finally {
-    f.cleanup();
+    assert.equal(exit, 0, `attempt ${attempt}`);
+    assert.ok(reply && "launchAs" in reply, "launch values");
+    assert.match(brief, /^# Verifier lead brief/u);
+    assert.ok(brief.includes("against base `base`"), brief);
+    assert.ok(brief.includes(`Tested revision: \`${HEAD}\``), brief);
+    assert.ok(brief.includes(`${cycleDir(f)}/report.txt`), brief);
+    assert.ok(brief.includes(`${cycleDir(f)}/claims.json`), brief);
+    assert.doesNotMatch(brief, /report-\d|claims-\d|## Re-check/u);
+    assert.ok(brief.includes('"id":"A1.1"'), brief);
+    assert.ok(brief.includes("`1:V<k>`"), brief);
+    assert.doesNotMatch(brief, /Carried rows|Retired claims/u);
   }
+
+  // The call scaffolds no claim file or assignment: only the brief and its directory exist.
+  assert.deepEqual(fs.readdirSync(cycleDir(f)), []);
 });
 
 // SECTION: utility launch, optional constraints, run level and context limit
@@ -302,157 +297,131 @@ test("the verifier lead launches on the utility tier at every run level, never o
   for (const level of LEVELS) {
     const f = sessionFixture({ memory: true });
 
-    try {
-      configureSkill(f, {
-        ...CONFIG,
-        utility: { codex: { model: "codex-exp", "context-limit": 300_000 } },
-      });
+    configureSkill(f, {
+      ...CONFIG,
+      utility: { codex: { model: "codex-exp", "context-limit": 300_000 } },
+    });
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each level renders in its own fixture
-      await appendRecords(
-        f.session,
-        recordInput({
-          kind: "level",
-          by: "user",
-          key: `level:${level}`,
-          quote: `Run it at ${level}.`,
-          data: { level },
-        }),
-        f.deps
-      );
+    await appendRecords(
+      f.session,
+      recordInput({
+        kind: "level",
+        by: "user",
+        key: `level:${level}`,
+        quote: `Run it at ${level}.`,
+        data: { level },
+      }),
+      f.deps
+    );
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each level renders in its own fixture
-      const { exit, out, brief } = await render(f, values(f));
+    const { exit, out, brief } = await render(f, values(f));
 
-      assert.equal(exit, 0, `${level}: ${out.summary}`);
+    assert.equal(exit, 0, `${level}: ${out.summary}`);
 
-      assert.equal(
-        readJson(defined(out.path), launchReply).launchAs,
-        "launch: model codex-exp, no effort set",
-        level
-      );
+    assert.equal(
+      readJson(defined(out.path), launchReply).launchAs,
+      "launch: model codex-exp, no effort set",
+      level
+    );
 
-      assert.ok(brief.includes(`Run level: \`${level}\`.`), level);
-    } finally {
-      f.cleanup();
-    }
+    assert.ok(brief.includes(`Run level: \`${level}\`.`), level);
   }
 });
 
 test("a brief without a recorded level names the default level and the configured utility context limit", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    configureSkill(f, {
-      ...CONFIG,
-      utility: { codex: { model: "codex-exp", "context-limit": 300_000 } },
-    });
+  configureSkill(f, {
+    ...CONFIG,
+    utility: { codex: { model: "codex-exp", "context-limit": 300_000 } },
+  });
 
-    const { exit, brief } = await render(f, values(f));
+  const { exit, brief } = await render(f, values(f));
 
-    assert.equal(exit, 0);
-    assert.ok(brief.includes("Run level: `medium`."), brief);
-    assert.match(brief, /context saved \(staying under 300 KB read\) exceeds/u);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0);
+  assert.ok(brief.includes("Run level: `medium`."), brief);
+  assert.match(brief, /context saved \(staying under 300 KB read\) exceeds/u);
 });
 
 test("a brief with no utility entry leaves the context-limit clause out whole", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    configureSkill(f, CONFIG);
+  configureSkill(f, CONFIG);
 
-    const { exit, brief } = await render(f, values(f));
+  const { exit, brief } = await render(f, values(f));
 
-    assert.equal(exit, 0);
-    assert.match(brief, /context saved exceeds startup cost/u);
-    assert.doesNotMatch(brief, /staying under|unconfigured|contextLimit/u);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0);
+  assert.match(brief, /context saved exceeds startup cost/u);
+  assert.doesNotMatch(brief, /staying under|unconfigured|contextLimit/u);
 });
 
 test("constraints render as one clause and an omitted value renders none", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const given = await render(
-      f,
-      values(f, { constraints: "Run no network calls" })
-    );
+  const given = await render(
+    f,
+    values(f, { constraints: "Run no network calls" })
+  );
 
-    assert.equal(given.exit, 0);
-    assert.ok(given.brief.includes("Constraints: Run no network calls. "));
-    assert.match(given.brief, /\n## Principles\n/u);
+  assert.equal(given.exit, 0);
+  assert.ok(given.brief.includes("Constraints: Run no network calls. "));
+  assert.match(given.brief, /\n## Principles\n/u);
 
-    const omitted = await render(f, values(f, { constraints: undefined }));
+  const omitted = await render(f, values(f, { constraints: undefined }));
 
-    assert.equal(omitted.exit, 0);
-    assert.doesNotMatch(omitted.brief, /Constraints:/u);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(omitted.exit, 0);
+  assert.doesNotMatch(omitted.brief, /Constraints:/u);
 });
 
 test("a re-check of cycle 2 names the next report and claims files and numbers rows from the run", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    await reopenedCycle(f);
+  await reopenedCycle(f);
 
-    const first = await render(f, values(f, { cycle: "2" }));
+  const first = await render(f, values(f, { cycle: "2" }));
 
-    assert.equal(first.exit, 0, first.out.summary);
-    assert.equal("warnings" in first.out, false);
-    assert.ok(first.brief.includes(`${cycleDir(f, "2")}/report-2.txt`));
-    assert.ok(first.brief.includes(`${cycleDir(f, "2")}/claims-2.json`));
-    assert.equal(first.brief.includes(`${cycleDir(f, "2")}/report.txt`), false);
-    assert.ok(first.brief.includes('"id":"A2.201"'), first.brief);
+  assert.equal(first.exit, 0, first.out.summary);
+  assert.equal("warnings" in first.out, false);
+  assert.ok(first.brief.includes(`${cycleDir(f, "2")}/report-2.txt`));
+  assert.ok(first.brief.includes(`${cycleDir(f, "2")}/claims-2.json`));
+  assert.equal(first.brief.includes(`${cycleDir(f, "2")}/report.txt`), false);
+  assert.ok(first.brief.includes('"id":"A2.201"'), first.brief);
 
-    // A second continuation takes the next free name; earlier files stay.
-    put(f, "verification/2/report-2.txt", "# Continuation");
-    put(f, "verification/2/claims-2.json", "{}");
+  // A second continuation takes the next free name; earlier files stay.
+  put(f, "verification/2/report-2.txt", "# Continuation");
+  put(f, "verification/2/claims-2.json", "{}");
 
-    const second = await render(f, values(f, { cycle: "2" }));
+  const second = await render(f, values(f, { cycle: "2" }));
 
-    assert.ok(second.brief.includes(`${cycleDir(f, "2")}/claims-3.json`));
-    assert.ok(second.brief.includes('"id":"A2.301"'), second.brief);
-  } finally {
-    f.cleanup();
-  }
+  assert.ok(second.brief.includes(`${cycleDir(f, "2")}/claims-3.json`));
+  assert.ok(second.brief.includes('"id":"A2.301"'), second.brief);
 });
 
 test("cycle files list in numeric run order and skip other names", () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    for (const name of [
-      "claims-10.json",
-      "claims-2.json",
-      "claims.json",
-      "claims-1.json",
-      "claims-02.json",
-      "claimsx.json",
-      "report-3.txt",
-      "report.txt",
-    ]) {
-      put(f, `verification/1/${name}`, "");
-    }
-
-    const dir = path.join(f.session, "verification", "1");
-
-    assert.deepEqual(cycleFiles(dir, "claims"), [
-      "claims.json",
-      "claims-2.json",
-      "claims-10.json",
-    ]);
-    assert.deepEqual(cycleFiles(dir, "report"), ["report.txt", "report-3.txt"]);
-    assert.deepEqual(cycleFiles(path.join(dir, "none"), "claims"), []);
-  } finally {
-    f.cleanup();
+  for (const name of [
+    "claims-10.json",
+    "claims-2.json",
+    "claims.json",
+    "claims-1.json",
+    "claims-02.json",
+    "claimsx.json",
+    "report-3.txt",
+    "report.txt",
+  ]) {
+    put(f, `verification/1/${name}`, "");
   }
+
+  const dir = path.join(f.session, "verification", "1");
+
+  assert.deepEqual(cycleFiles(dir, "claims"), [
+    "claims.json",
+    "claims-2.json",
+    "claims-10.json",
+  ]);
+  assert.deepEqual(cycleFiles(dir, "report"), ["report.txt", "report-3.txt"]);
+  assert.deepEqual(cycleFiles(path.join(dir, "none"), "claims"), []);
 });
 
 test("claims and report names follow the run, and a continuation claims file finds the report beside it", () => {
@@ -478,23 +447,15 @@ test("claims and report names follow the run, and a continuation claims file fin
 test("a standalone call without checkoutPath, base or cycle refuses and writes nothing", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    for (const missing of ["checkoutPath", "base", "cycle"]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal leaves the session unchanged for the next
-      const { exit, out } = await render(
-        f,
-        values(f, { [missing]: undefined })
-      );
+  for (const missing of ["checkoutPath", "base", "cycle"]) {
+    const { exit, out } = await render(f, values(f, { [missing]: undefined }));
 
-      assert.equal(exit, 1, missing);
-      assert.match(out.summary, new RegExp(`Missing value ${missing}`, "u"));
-      assert.match(out.summary, /an open integration supplies no default/u);
-    }
-
-    assert.equal(fs.existsSync(path.join(f.session, "verification")), false);
-  } finally {
-    f.cleanup();
+    assert.equal(exit, 1, missing);
+    assert.match(out.summary, new RegExp(`Missing value ${missing}`, "u"));
+    assert.match(out.summary, /an open integration supplies no default/u);
   }
+
+  assert.equal(fs.existsSync(path.join(f.session, "verification")), false);
 });
 
 // SECTION: Revision and credited checks
@@ -502,21 +463,17 @@ test("a standalone call without checkoutPath, base or cycle refuses and writes n
 test("the brief names the revision, and a checkout whose HEAD Git cannot read renders no revision and warns", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    stubGit(f, { head: "fail" });
+  stubGit(f, { head: "fail" });
 
-    const { exit, brief, out } = await render(f, values(f));
+  const { exit, brief, out } = await render(f, values(f));
 
-    assert.equal(exit, 0, out.summary);
-    assert.doesNotMatch(brief, /Tested revision/u);
-    assert.match(brief, /Git could not read the revision/u);
-    assert.match(
-      JSON.stringify(readJson(defined(out.path), briefReply).warnings),
-      /HEAD of checkout cannot be read; revision not named/u
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0, out.summary);
+  assert.doesNotMatch(brief, /Tested revision/u);
+  assert.match(brief, /Git could not read the revision/u);
+  assert.match(
+    JSON.stringify(readJson(defined(out.path), briefReply).warnings),
+    /HEAD of checkout cannot be read; revision not named/u
+  );
 });
 
 /** The checks that the brief lists as credited, or undefined when it holds the baseline paragraph. */
@@ -527,42 +484,34 @@ const creditedOf = (brief: string) =>
 test("a recorded pass on the exact clean tree is credited with its evidence path, newest per command, and a command the plan does not list earns no credit", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    await bindPlan(f, PLAN);
-    await recordEvidence(f, TEST_COMMAND, ".state/evidence/one-old.json");
-    await recordEvidence(f, TEST_COMMAND, ".state/evidence/one-new.json");
-    await recordEvidence(f, "node unlisted.js", ".state/evidence/two.json");
+  await bindPlan(f, PLAN);
+  await recordEvidence(f, TEST_COMMAND, ".state/evidence/one-old.json");
+  await recordEvidence(f, TEST_COMMAND, ".state/evidence/one-new.json");
+  await recordEvidence(f, "node unlisted.js", ".state/evidence/two.json");
 
-    const { exit, brief } = await render(f, values(f));
+  const { exit, brief } = await render(f, values(f));
 
-    assert.equal(exit, 0);
-    assert.equal(
-      creditedOf(brief),
-      `${TEST_COMMAND} .state/evidence/one-new.json`
-    );
-    assert.doesNotMatch(brief, /one-old|No check has a recorded pass/u);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0);
+  assert.equal(
+    creditedOf(brief),
+    `${TEST_COMMAND} .state/evidence/one-new.json`
+  );
+  assert.doesNotMatch(brief, /one-old|No check has a recorded pass/u);
 });
 
 test("with no credit the brief tells the lead to run the repository checks once and record a baseline row", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    await bindPlan(f, PLAN);
+  await bindPlan(f, PLAN);
 
-    const { exit, brief } = await render(f, values(f));
+  const { exit, brief } = await render(f, values(f));
 
-    assert.equal(exit, 0);
-    assert.equal(creditedOf(brief), undefined);
-    assert.match(
-      brief,
-      /recorded pass on this tree\. Run the repository's own checks once/u
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0);
+  assert.equal(creditedOf(brief), undefined);
+  assert.match(
+    brief,
+    /recorded pass on this tree\. Run the repository's own checks once/u
+  );
 });
 
 test("no credit for a failed run, another command, a dirty run, a moving tree or another tree, and the warning names why", async () => {
@@ -583,58 +532,45 @@ test("no credit for a failed run, another command, a dirty run, a moving tree or
   for (const [name, over, world, why] of cases) {
     const f = sessionFixture({ memory: true });
 
-    try {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its fixture
-      await bindPlan(f, PLAN);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its fixture
-      await recordEvidence(f, TEST_COMMAND, ".state/evidence/one.json", over);
-      stubGit(f, world);
+    await bindPlan(f, PLAN);
+    await recordEvidence(f, TEST_COMMAND, ".state/evidence/one.json", over);
+    stubGit(f, world);
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its fixture
-      const { exit, brief, reply } = await render(f, values(f));
+    const { exit, brief, reply } = await render(f, values(f));
 
-      assert.equal(exit, 0, name);
-      assert.equal(creditedOf(brief), undefined, name);
-      assert.match(brief, /recorded pass on this tree/u, name);
+    assert.equal(exit, 0, name);
+    assert.equal(creditedOf(brief), undefined, name);
+    assert.match(brief, /recorded pass on this tree/u, name);
 
-      // The plan holds two commands; the warning counts both, names the cause and the way out.
-      assert.ok(
-        (reply?.warnings ?? []).some(
-          (warning) =>
-            warning.startsWith(
-              "no plan check earned credit for 2 command(s)"
-            ) &&
-            warning.endsWith(
-              `(${why}); ${why === "dirty" ? "commit or discard the work, then run" : "run"} \`check run\``
-            )
-        ),
-        name
-      );
-    } finally {
-      f.cleanup();
-    }
+    // The plan holds two commands; the warning counts both, names the cause and the way out.
+    assert.ok(
+      (reply?.warnings ?? []).some(
+        (warning) =>
+          warning.startsWith("no plan check earned credit for 2 command(s)") &&
+          warning.endsWith(
+            `(${why}); ${why === "dirty" ? "commit or discard the work, then run" : "run"} \`check run\``
+          )
+      ),
+      name
+    );
   }
 });
 
 test("a partly credited plan and a plan without commands give no credit warning", async () => {
   const partly = sessionFixture({ memory: true });
 
-  try {
-    await bindPlan(partly, PLAN);
-    await recordEvidence(partly, TEST_COMMAND, ".state/evidence/one.json");
+  await bindPlan(partly, PLAN);
+  await recordEvidence(partly, TEST_COMMAND, ".state/evidence/one.json");
 
-    const { exit, brief, out } = await render(partly, values(partly));
+  const { exit, brief, out } = await render(partly, values(partly));
 
-    assert.equal(exit, 0);
-    assert.equal(creditedOf(brief), `${TEST_COMMAND} .state/evidence/one.json`);
-    assert.equal("warnings" in out, false);
-  } finally {
-    partly.cleanup();
-  }
+  assert.equal(exit, 0);
+  assert.equal(creditedOf(brief), `${TEST_COMMAND} .state/evidence/one.json`);
+  assert.equal("warnings" in out, false);
 
   const bare = sessionFixture({ memory: true });
 
-  try {
+  {
     await bindPlan(
       bare,
       PLAN.replace("- `node --test tests/work.test.ts`\n- `npm run lint`\n", "")
@@ -644,55 +580,45 @@ test("a partly credited plan and a plan without commands give no credit warning"
 
     assert.equal(exit, 0, out.summary);
     assert.equal("warnings" in out, false);
-  } finally {
-    bare.cleanup();
   }
 });
 
 test("no bound plan reads no tree from Git, credits nothing and warns of nothing", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const calls = stubGit(f);
-    const { exit, brief, out } = await render(f, values(f));
+  const calls = stubGit(f);
+  const { exit, brief, out } = await render(f, values(f));
 
-    assert.equal(exit, 0);
-    assert.equal(creditedOf(brief), undefined);
-    assert.equal("warnings" in out, false);
+  assert.equal(exit, 0);
+  assert.equal(creditedOf(brief), undefined);
+  assert.equal("warnings" in out, false);
 
-    // Only the revision read: no tree read and no temporary index.
-    assert.deepEqual(
-      calls.map((argv) =>
-        argv.filter((arg) => arg === "rev-parse" || arg === "HEAD")
-      ),
-      [["rev-parse", "HEAD"]]
-    );
-  } finally {
-    f.cleanup();
-  }
+  // Only the revision read: no tree read and no temporary index.
+  assert.deepEqual(
+    calls.map((argv) =>
+      argv.filter((arg) => arg === "rev-parse" || arg === "HEAD")
+    ),
+    [["rev-parse", "HEAD"]]
+  );
 });
 
 test("a bound plan that cannot be read, or a failing tree read, credits nothing and warns without refusing", async () => {
   const unreadable = sessionFixture({ memory: true });
 
-  try {
-    await bindPlan(unreadable, "# Plan");
+  await bindPlan(unreadable, "# Plan");
 
-    const { exit, brief, out } = await render(unreadable, values(unreadable));
+  const { exit, brief, out } = await render(unreadable, values(unreadable));
 
-    assert.equal(exit, 0, out.summary);
-    assert.equal(creditedOf(brief), undefined);
-    assert.match(
-      JSON.stringify(readJson(defined(out.path), briefReply).warnings),
-      /checks not credited: /u
-    );
-  } finally {
-    unreadable.cleanup();
-  }
+  assert.equal(exit, 0, out.summary);
+  assert.equal(creditedOf(brief), undefined);
+  assert.match(
+    JSON.stringify(readJson(defined(out.path), briefReply).warnings),
+    /checks not credited: /u
+  );
 
   const failing = sessionFixture({ memory: true });
 
-  try {
+  {
     await bindPlan(failing, PLAN);
     await recordEvidence(failing, TEST_COMMAND, ".state/evidence/one.json");
 
@@ -714,8 +640,6 @@ test("a bound plan that cannot be read, or a failing tree read, credits nothing 
       JSON.stringify(readJson(defined(out.path), briefReply).warnings),
       /checks not credited: /u
     );
-  } finally {
-    failing.cleanup();
   }
 });
 
@@ -770,42 +694,34 @@ const recordFirstCycle = async (f: Fixture, first: string) => {
 test("carried rows keep their IDs, claims and grades in the brief, and retired claims stay closed", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    await recordFirstCycle(f, "carried first");
+  await recordFirstCycle(f, "carried first");
 
-    const { exit, brief, out } = await render(
-      f,
-      values(f, { cycle: "2", specPath: "work.spec.md" })
-    );
+  const { exit, brief, out } = await render(
+    f,
+    values(f, { cycle: "2", specPath: "work.spec.md" })
+  );
 
-    assert.equal(exit, 0, out.summary);
-    assert.match(brief, /Carried rows .*cover their REQs/u);
-    assert.match(brief, /re-grade only the rows/u);
-    assert.match(brief, /Grade a narrow fix[^.]*without re-probing/u);
-    assert.ok(brief.includes("- A1.1 REQ-1 failed: carried first"), brief);
-    assert.match(brief, /Retired claims `A1\.2` stay closed/u);
-    assert.equal(brief.includes("- A1.2 "), false);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0, out.summary);
+  assert.match(brief, /Carried rows .*cover their REQs/u);
+  assert.match(brief, /re-grade only the rows/u);
+  assert.match(brief, /Grade a narrow fix[^.]*without re-probing/u);
+  assert.ok(brief.includes("- A1.1 REQ-1 failed: carried first"), brief);
+  assert.match(brief, /Retired claims `A1\.2` stay closed/u);
+  assert.equal(brief.includes("- A1.2 "), false);
 });
 
 test("a carried claim with link syntax renders as recorded, never a refusal", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    await recordFirstCycle(f, "see [plan](docs/plan.md)");
+  await recordFirstCycle(f, "see [plan](docs/plan.md)");
 
-    const { exit, brief, out } = await render(
-      f,
-      values(f, { cycle: "2", specPath: "work.spec.md" })
-    );
+  const { exit, brief, out } = await render(
+    f,
+    values(f, { cycle: "2", specPath: "work.spec.md" })
+  );
 
-    assert.equal(exit, 0, out.summary);
-    assert.ok(brief.includes("- A1.1 REQ-1 failed: see [plan](docs/plan.md)"));
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0, out.summary);
+  assert.ok(brief.includes("- A1.1 REQ-1 failed: see [plan](docs/plan.md)"));
 });
 
 /** A claims file with the row A1.3 that holds `claim`, then one row for each `extra` entry. */
@@ -826,90 +742,82 @@ const thirdRow = (claim: string, extra: object[] = []) =>
 test("claims files of the cycle that no record names are carried in run order beside the recorded rows, and a broken file warns and is left out", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    await recordFirstCycle(f, "carried first");
+  await recordFirstCycle(f, "carried first");
 
-    // The recorded file changed on disk after its record; the record holds its rows.
-    put(f, "verification/1/claims.json", thirdRow("changed on disk"));
-    put(f, "verification/1/claims-2.json", thirdRow("early run"));
+  // The recorded file changed on disk after its record; the record holds its rows.
+  put(f, "verification/1/claims.json", thirdRow("changed on disk"));
+  put(f, "verification/1/claims-2.json", thirdRow("early run"));
 
-    // A row with a missing evidence file warns and is left out; the row beside it stays.
-    put(
-      f,
-      "verification/1/claims-3.json",
-      thirdRow("late run", [
-        {
-          id: "A1.4",
-          req: "REQ-2",
-          claim: "needs a file",
-          grade: "inspected",
-          source: ["src/work.ts:2"],
-          evidence: ["verification/1/absent.txt"],
-        },
-      ])
-    );
-    put(f, "verification/1/claims-4.json", "{ not json");
+  // A row with a missing evidence file warns and is left out; the row beside it stays.
+  put(
+    f,
+    "verification/1/claims-3.json",
+    thirdRow("late run", [
+      {
+        id: "A1.4",
+        req: "REQ-2",
+        claim: "needs a file",
+        grade: "inspected",
+        source: ["src/work.ts:2"],
+        evidence: ["verification/1/absent.txt"],
+      },
+    ])
+  );
+  put(f, "verification/1/claims-4.json", "{ not json");
 
-    const { exit, brief, reply } = await render(
-      f,
-      values(f, { cycle: "1", specPath: "work.spec.md" })
-    );
+  const { exit, brief, reply } = await render(
+    f,
+    values(f, { cycle: "1", specPath: "work.spec.md" })
+  );
 
-    assert.equal(exit, 0);
-    assert.ok(brief.includes("- A1.1 REQ-1 failed: carried first"), brief);
-    assert.ok(brief.includes("- A1.3 REQ-2 inspected: late run"), brief);
-    assert.doesNotMatch(brief, /changed on disk|early run|needs a file/u);
+  assert.equal(exit, 0);
+  assert.ok(brief.includes("- A1.1 REQ-1 failed: carried first"), brief);
+  assert.ok(brief.includes("- A1.3 REQ-2 inspected: late run"), brief);
+  assert.doesNotMatch(brief, /changed on disk|early run|needs a file/u);
 
-    const warned = JSON.stringify(reply?.warnings);
+  const warned = JSON.stringify(reply?.warnings);
 
-    assert.match(warned, /verification\/1\/claims-4\.json not carried: /u);
-    assert.match(
-      warned,
-      /row 1 id A1\.4 field evidence: verification\/1\/absent\.txt/u
-    );
-    assert.doesNotMatch(warned, /the append refuses/u);
+  assert.match(warned, /verification\/1\/claims-4\.json not carried: /u);
+  assert.match(
+    warned,
+    /row 1 id A1\.4 field evidence: verification\/1\/absent\.txt/u
+  );
+  assert.doesNotMatch(warned, /the append refuses/u);
 
-    // The files hold runs 1 to 4, so the new lead takes run 5.
-    assert.ok(brief.includes(cycleDir(f, "1", "claims-5.json")), brief);
-  } finally {
-    f.cleanup();
-  }
+  // The files hold runs 1 to 4, so the new lead takes run 5.
+  assert.ok(brief.includes(cycleDir(f, "1", "claims-5.json")), brief);
 });
 
 test("an unrecorded claims file that reuses a carried row ID warns that the append refuses it, and the brief still renders", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    await recordFirstCycle(f, "carried first");
-    put(
-      f,
-      "verification/1/claims-2.json",
-      JSON.stringify({
-        rows: [
-          {
-            id: "A1.1",
-            req: "REQ-1",
-            claim: "another claim",
-            grade: "inspected",
-            source: ["src/work.ts:1"],
-          },
-        ],
-      })
-    );
+  await recordFirstCycle(f, "carried first");
+  put(
+    f,
+    "verification/1/claims-2.json",
+    JSON.stringify({
+      rows: [
+        {
+          id: "A1.1",
+          req: "REQ-1",
+          claim: "another claim",
+          grade: "inspected",
+          source: ["src/work.ts:1"],
+        },
+      ],
+    })
+  );
 
-    const { exit, reply } = await render(
-      f,
-      values(f, { cycle: "1", specPath: "work.spec.md" })
-    );
+  const { exit, reply } = await render(
+    f,
+    values(f, { cycle: "1", specPath: "work.spec.md" })
+  );
 
-    assert.equal(exit, 0);
-    assert.match(
-      JSON.stringify(reply?.warnings),
-      /row A1\.1 replaces a carried row of REQ-1: carried first; the append refuses this claims file until the claim gets a new row ID/u
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0);
+  assert.match(
+    JSON.stringify(reply?.warnings),
+    /row A1\.1 replaces a carried row of REQ-1: carried first; the append refuses this claims file until the claim gets a new row ID/u
+  );
 });
 
 const LINT_COMMAND =
@@ -933,34 +841,27 @@ const VALID_CLAIMS = JSON.stringify({
 const lintAsWritten = async (prefix: string) => {
   const f = sessionFixture({ memory: true, prefix });
 
-  try {
-    const { exit, brief } = await render(f, values(f));
-    const { cli, claims, session } = LINT_COMMAND.exec(brief)?.groups ?? {};
+  const { exit, brief } = await render(f, values(f));
+  const { cli, claims, session } = LINT_COMMAND.exec(brief)?.groups ?? {};
 
-    assert.equal(exit, 0);
-    assert.doesNotMatch(brief, /<claims\.json>|<session>/u);
+  assert.equal(exit, 0);
+  assert.doesNotMatch(brief, /<claims\.json>|<session>/u);
 
-    assert.equal(
-      cli,
-      slash(path.resolve("skills/dispatch/scripts/dispatch.ts"))
-    );
+  assert.equal(cli, slash(path.resolve("skills/dispatch/scripts/dispatch.ts")));
 
-    assert.equal(claims, `${slash(f.session)}/verification/1/claims.json`);
-    assert.equal(session, slash(f.session));
+  assert.equal(claims, `${slash(f.session)}/verification/1/claims.json`);
+  assert.equal(session, slash(f.session));
 
-    put(f, "verification/1/claims.json", VALID_CLAIMS);
-    put(f, "verification/1/report.txt", "# Report");
+  put(f, "verification/1/claims.json", VALID_CLAIMS);
+  put(f, "verification/1/report.txt", "# Report");
 
-    await expectCall(f, 0, [
-      "lint",
-      "run",
-      defined(claims),
-      "--session",
-      defined(session),
-    ]);
-  } finally {
-    f.cleanup();
-  }
+  await expectCall(f, 0, [
+    "lint",
+    "run",
+    defined(claims),
+    "--session",
+    defined(session),
+  ]);
 };
 
 test("the lint command has no placeholder, quotes its paths and passes as written, also when a path holds a space", async () => {
@@ -971,14 +872,10 @@ test("the lint command has no placeholder, quotes its paths and passes as writte
 test("the brief bans Git writes and the toolkit in the checkout and session", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const { brief } = await render(f, values(f));
+  const { brief } = await render(f, values(f));
 
-    // NOTE: anchor: the verifier brief ban that keeps checkouts and session records intact.
-    assert.match(brief, /Run no Git write commands or Dispatch toolkit/u);
-  } finally {
-    f.cleanup();
-  }
+  // NOTE: anchor: the verifier brief ban that keeps checkouts and session records intact.
+  assert.match(brief, /Run no Git write commands or Dispatch toolkit/u);
 });
 
 // SECTION: Re-check test files
@@ -1032,126 +929,103 @@ const diffCalls = (calls: string[][]) =>
 test("a re-check render lists the Test paths and conventional test files that its fix commits changed, not other files", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const calls = await recheckWorld(f, [
-      "src/work.ts",
-      "checks/declared.check.ts",
-      "tests/unit/other.test.ts",
-    ]);
+  const calls = await recheckWorld(f, [
+    "src/work.ts",
+    "checks/declared.check.ts",
+    "tests/unit/other.test.ts",
+  ]);
 
-    const { exit, brief } = await render(f, values(f));
+  const { exit, brief } = await render(f, values(f));
 
-    assert.equal(exit, 0);
-    assert.ok(
-      brief.includes(
-        // NOTE: anchor: the re-check line that tells the verifier which test files to read.
-        "Re-check: the covered fix commits changed these test files; read them before you grade their claims: `checks/declared.check.ts`, `tests/unit/other.test.ts`."
-      ),
-      brief
-    );
-    assert.equal(brief.includes("src/work.ts"), false);
-    assert.doesNotMatch(brief, /could not list/u);
+  assert.equal(exit, 0);
+  assert.ok(
+    brief.includes(
+      // NOTE: anchor: the re-check line that tells the verifier which test files to read.
+      "Re-check: the covered fix commits changed these test files; read them before you grade their claims: `checks/declared.check.ts`, `tests/unit/other.test.ts`."
+    ),
+    brief
+  );
+  assert.equal(brief.includes("src/work.ts"), false);
+  assert.doesNotMatch(brief, /could not list/u);
 
-    assert.ok(diffCalls(calls).length > 0);
+  assert.ok(diffCalls(calls).length > 0);
 
-    for (const argv of diffCalls(calls)) {
-      assert.ok(
-        argv.includes("diff-tree") && argv.includes(FIX),
-        argv.join(" ")
-      );
-    }
-  } finally {
-    f.cleanup();
+  for (const argv of diffCalls(calls)) {
+    assert.ok(argv.includes("diff-tree") && argv.includes(FIX), argv.join(" "));
   }
 });
 
 test("a re-check whose fix commits changed no test file lists none", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    await recheckWorld(f, ["src/work.ts"]);
+  await recheckWorld(f, ["src/work.ts"]);
 
-    const { exit, brief } = await render(f, values(f));
+  const { exit, brief } = await render(f, values(f));
 
-    assert.equal(exit, 0);
-    assert.doesNotMatch(brief, /Re-check: /u);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0);
+  assert.doesNotMatch(brief, /Re-check: /u);
 });
 
 test("a render that is no re-check runs no Git and lists no test file", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const calls = await recheckWorld(f, ["checks/declared.check.ts"]);
+  const calls = await recheckWorld(f, ["checks/declared.check.ts"]);
 
-    // A verification that covers the fix closes the re-check.
-    await appendRecords(
-      f.session,
-      recordInput({
-        kind: "integrate",
-        by: "orchestrator",
-        key: "closing",
-        data: {
-          phase: "verification",
-          cycle: 1,
-          outcome: "no-op",
-          head: FIX,
-          reason: "re-checked",
-          open: [],
-          covers: [FIX],
-        },
-      }),
-      f.deps
-    );
+  // A verification that covers the fix closes the re-check.
+  await appendRecords(
+    f.session,
+    recordInput({
+      kind: "integrate",
+      by: "orchestrator",
+      key: "closing",
+      data: {
+        phase: "verification",
+        cycle: 1,
+        outcome: "no-op",
+        head: FIX,
+        reason: "re-checked",
+        open: [],
+        covers: [FIX],
+      },
+    }),
+    f.deps
+  );
 
-    const { exit, brief } = await render(f, values(f));
+  const { exit, brief } = await render(f, values(f));
 
-    assert.equal(exit, 0);
-    assert.doesNotMatch(brief, /Re-check: /u);
-    assert.deepEqual(diffCalls(calls), []);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0);
+  assert.doesNotMatch(brief, /Re-check: /u);
+  assert.deepEqual(diffCalls(calls), []);
 });
 
 test("a re-check whose Git read fails renders no list and a limit line without refusing", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    await recheckWorld(f, "fail");
+  await recheckWorld(f, "fail");
 
-    const { exit, brief } = await render(f, values(f));
+  const { exit, brief } = await render(f, values(f));
 
-    assert.equal(exit, 0);
-    assert.ok(
-      brief.includes(
-        // NOTE: anchor: the re-check limit line that renders when Git cannot list the files.
-        "Re-check: report as a limit that Git could not list the covered fix commits' test files."
-      ),
-      brief
-    );
-    assert.doesNotMatch(brief, /read them before you grade/u);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0);
+  assert.ok(
+    brief.includes(
+      // NOTE: anchor: the re-check limit line that renders when Git cannot list the files.
+      "Re-check: report as a limit that Git could not list the covered fix commits' test files."
+    ),
+    brief
+  );
+  assert.doesNotMatch(brief, /read them before you grade/u);
 });
 
 test("a re-check with no bound plan renders no list, no limit line and no refusal", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const calls = await recheckWorld(f, ["tests/unit/other.test.ts"], {
-      bound: false,
-    });
+  const calls = await recheckWorld(f, ["tests/unit/other.test.ts"], {
+    bound: false,
+  });
 
-    const { exit, brief } = await render(f, values(f));
+  const { exit, brief } = await render(f, values(f));
 
-    assert.equal(exit, 0);
-    assert.doesNotMatch(brief, /Re-check: /u);
-    assert.deepEqual(diffCalls(calls), []);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0);
+  assert.doesNotMatch(brief, /Re-check: /u);
+  assert.deepEqual(diffCalls(calls), []);
 });

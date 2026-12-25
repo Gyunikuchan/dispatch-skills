@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { hashes } from "../../../scripts/generate-hashes.ts";
 import { hostRequired } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
+import { onRelease } from "../../helpers/release.ts";
 import { SPEC_SOURCE } from "./spec-fixture.ts";
 import { completedLaunch, recordedLaunches } from "./stub-provider.ts";
 import type { Scenario } from "./stub-provider.ts";
@@ -271,7 +272,7 @@ export const fixture = (scenario: Scenario = EMPTY_SCENARIO) => {
 
   const launches = () => recordedLaunches(scenarioPath);
 
-  const cleanup = () => {
+  onRelease(() => {
     for (const child of running) {
       child.kill("SIGKILL");
     }
@@ -292,7 +293,7 @@ export const fixture = (scenario: Scenario = EMPTY_SCENARIO) => {
       maxRetries: 5,
       retryDelay: 50,
     });
-  };
+  });
 
-  return { dir, repo, skill, entry, git, launch, launches, cleanup };
+  return { dir, repo, skill, entry, git, launch, launches };
 };

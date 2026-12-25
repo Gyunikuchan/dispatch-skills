@@ -723,7 +723,6 @@ test("OpenCode launch coverage and usage source name what the session and stdout
       h.ports
     );
 
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each row runs on its own harness in order.
     await flush();
     h.finish(
       ok({
@@ -734,7 +733,6 @@ test("OpenCode launch coverage and usage source name what the session and stdout
         }),
       })
     );
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each row runs on its own harness in order.
     const done = await pending;
     const [invocation] = done.invocations;
     const name = JSON.stringify([row.read, row.stdout]);
@@ -753,7 +751,6 @@ test("interrupted launch: a recovered window with an unrecorded step reports it,
     ],
     [[], "no usage", undefined],
   ] as const) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each case runs on its own harness in order.
     const { delivered } = await continueInterrupted(withSettings(opencode), {
       usageFs: {
         readDb: opencodeDb(INTERRUPTED_SESSION, () => ({

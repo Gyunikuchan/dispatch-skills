@@ -60,93 +60,89 @@ test("report complete, diagnostics render and the run measure agree on a deliver
   const s = await deliveredSession();
   const { f } = s;
 
-  try {
-    const skill = path.join(f.root, "private-skill");
+  const skill = path.join(f.root, "private-skill");
 
-    fs.mkdirSync(skill, { recursive: true });
-    fs.writeFileSync(
-      path.join(skill, "config.local.jsonc"),
-      JSON.stringify(minimalConfig({ diagnostics: true }))
-    );
-    f.deps.skillRoot = skill;
+  fs.mkdirSync(skill, { recursive: true });
+  fs.writeFileSync(
+    path.join(skill, "config.local.jsonc"),
+    JSON.stringify(minimalConfig({ diagnostics: true }))
+  );
+  f.deps.skillRoot = skill;
 
-    const call = async (...args: string[]) => {
-      const { output } = await expectCall(f, 0, args);
+  const call = async (...args: string[]) => {
+    const { output } = await expectCall(f, 0, args);
 
-      return output;
-    };
+    return output;
+  };
 
-    // The model has no `--name-status` listing, so the walkthrough diff names the one file the task changed.
-    s.git.fail((args) => args.includes("--name-status"), {
-      exit: 0,
-      stdout: "M\0src/file.ts\0",
-    });
+  // The model has no `--name-status` listing, so the walkthrough diff names the one file the task changed.
+  s.git.fail((args) => args.includes("--name-status"), {
+    exit: 0,
+    stdout: "M\0src/file.ts\0",
+  });
 
-    const complete = await call("report", "complete");
+  const complete = await call("report", "complete");
 
-    const completeValue = readJson(
-      defined(complete.path),
-      withFields({
-        statuses: listOf(withFields({ criterion: text })),
-      })
-    );
+  const completeValue = readJson(
+    defined(complete.path),
+    withFields({
+      statuses: listOf(withFields({ criterion: text })),
+    })
+  );
 
-    assert.ok(
-      completeValue.statuses.some((status) => status.criterion === "contract")
-    );
+  assert.ok(
+    completeValue.statuses.some((status) => status.criterion === "contract")
+  );
 
-    await call("diagnostics", "render");
+  await call("diagnostics", "render");
 
-    const machineReadable = narrow(
-      parseJson(
-        fs.readFileSync(path.join(f.session, "diagnostics.json"), "utf-8")
-      ),
-      withFields({
-        schemaVersion: numeric,
-      })
-    );
+  const machineReadable = narrow(
+    parseJson(
+      fs.readFileSync(path.join(f.session, "diagnostics.json"), "utf-8")
+    ),
+    withFields({
+      schemaVersion: numeric,
+    })
+  );
 
-    assert.equal(machineReadable.schemaVersion, 6);
+  assert.equal(machineReadable.schemaVersion, 6);
 
-    const pairs = parsePairs({
-      pairs: [
-        {
-          name: "delivered",
-          sides: [
-            {
-              label: "current",
-              session: f.session,
-              host: "codex",
-              reportComplete: path
-                .relative(f.session, defined(complete.path))
-                .split(path.sep)
-                .join("/"),
-            },
-          ],
-        },
-      ],
-    });
-
-    const comparison = measureRuns(pairs, {
-      baseDir: f.root,
-      home: f.root,
-      env: {},
-      pricing: {
-        path: "pricing.json",
-        text: fs.readFileSync(
-          path.resolve("skills/dispatch/references/pricing.json"),
-          "utf-8"
-        ),
+  const pairs = parsePairs({
+    pairs: [
+      {
+        name: "delivered",
+        sides: [
+          {
+            label: "current",
+            session: f.session,
+            host: "codex",
+            reportComplete: path
+              .relative(f.session, defined(complete.path))
+              .split(path.sep)
+              .join("/"),
+          },
+        ],
       },
-    });
+    ],
+  });
 
-    assert.deepEqual(
-      comparison.pairs[0]?.sides[0]?.efficiency.verification?.criteria,
-      [{ id: "SC1", state: "verified" }]
-    );
-  } finally {
-    f.cleanup();
-  }
+  const comparison = measureRuns(pairs, {
+    baseDir: f.root,
+    home: f.root,
+    env: {},
+    pricing: {
+      path: "pricing.json",
+      text: fs.readFileSync(
+        path.resolve("skills/dispatch/references/pricing.json"),
+        "utf-8"
+      ),
+    },
+  });
+
+  assert.deepEqual(
+    comparison.pairs[0]?.sides[0]?.efficiency.verification?.criteria,
+    [{ id: "SC1", state: "verified" }]
+  );
 });
 
 // SECTION: design and increment sessions share one host session
@@ -271,7 +267,6 @@ const designWithIncrements = async (windows: [number, number][]) => {
       createdAt: new Date(start).toISOString(),
     });
 
-    // oxlint-disable-next-line eslint/no-await-in-loop -- ledger appends run in order
     await appendRecords(
       dir,
       { kind: "bind", key: "bind", by: "tool", data: bind },
@@ -280,7 +275,6 @@ const designWithIncrements = async (windows: [number, number][]) => {
     capture(dir, "increment", start, end, [
       { role: "writer", file: launchDigest(".state/briefs/writer-1.md") },
     ]);
-    // oxlint-disable-next-line eslint/no-await-in-loop -- ledger appends run in order
     await appendRecords(
       design,
       {
@@ -343,71 +337,67 @@ test("a design report counts a host session once with its increment report and l
     [3000, 4000],
   ]);
 
-  try {
-    const [first] = increments;
+  const [first] = increments;
 
-    const files = {
-      [path.join(CLAUDE_DIR, `${HOST}.jsonl`)]: hostTranscript(),
-      [path.join(CLAUDE_DIR, HOST, "subagents", "agent-orchestrator.jsonl")]: [
-        prompt(`Read ${designName}/.state/briefs/child-orchestrator-1.md`),
-        assistant("o1", 3000, 60, 6),
-        assistant("o2", 4000, 70, 7),
-      ].join("\n"),
-      [path.join(CLAUDE_DIR, HOST, "subagents", "agent-writer.jsonl")]: [
-        prompt(`Read ${first?.name}/.state/briefs/writer-1.md`),
-        assistant("w1", 3600, 80, 8),
-        advised("w2", 3700),
-      ].join("\n"),
-    };
+  const files = {
+    [path.join(CLAUDE_DIR, `${HOST}.jsonl`)]: hostTranscript(),
+    [path.join(CLAUDE_DIR, HOST, "subagents", "agent-orchestrator.jsonl")]: [
+      prompt(`Read ${designName}/.state/briefs/child-orchestrator-1.md`),
+      assistant("o1", 3000, 60, 6),
+      assistant("o2", 4000, 70, 7),
+    ].join("\n"),
+    [path.join(CLAUDE_DIR, HOST, "subagents", "agent-writer.jsonl")]: [
+      prompt(`Read ${first?.name}/.state/briefs/writer-1.md`),
+      assistant("w1", 3600, 80, 8),
+      advised("w2", 3700),
+    ].join("\n"),
+  };
 
-    const standalone = await render(defined(first).dir, files, {});
+  const standalone = await render(defined(first).dir, files, {});
 
-    const combined = await render(f.session, files, {
-      CLAUDE_CODE_SESSION_ID: HOST,
-    });
+  const combined = await render(f.session, files, {
+    CLAUDE_CODE_SESSION_ID: HOST,
+  });
 
-    // Both window edges belong to the increment; the design keeps the rows outside the window (11 and 55 tokens).
-    assert.equal(stageTokens(standalone), 450);
-    assert.equal(stageTokens(combined), 66 + stageTokens(standalone));
+  // Both window edges belong to the increment; the design keeps the rows outside the window (11 and 55 tokens).
+  assert.equal(stageTokens(standalone), 450);
+  assert.equal(stageTokens(combined), 66 + stageTokens(standalone));
 
-    for (const [report, run] of [
-      [standalone, ""],
-      [combined, "run 2 "],
-    ] as const) {
-      assert.match(
-        report,
-        new RegExp(`\\| spec \\| host \\| ${run}host-1 \\| host \\|`, "u")
-      );
-      assert.match(
-        report,
-        new RegExp(
-          `\\| spec \\| subagent \\| ${run}subagent-1 \\| child-orchestrator \\|`,
-          "u"
-        )
-      );
-      assert.match(
-        report,
-        new RegExp(
-          `\\| spec \\| subagent \\| ${run}subagent-2 \\| writer \\| m \\| — \\| claude-assistant-message \\| 2 \\|`,
-          "u"
-        )
-      );
-      assert.match(
-        report,
-        /\| Orchestrator \|[^\n]*\| 143 \|[^\n]*child-orchestrator/u
-      );
+  for (const [report, run] of [
+    [standalone, ""],
+    [combined, "run 2 "],
+  ] as const) {
+    assert.match(
+      report,
+      new RegExp(`\\| spec \\| host \\| ${run}host-1 \\| host \\|`, "u")
+    );
+    assert.match(
+      report,
+      new RegExp(
+        `\\| spec \\| subagent \\| ${run}subagent-1 \\| child-orchestrator \\|`,
+        "u"
+      )
+    );
+    assert.match(
+      report,
+      new RegExp(
+        `\\| spec \\| subagent \\| ${run}subagent-2 \\| writer \\| m \\| — \\| claude-assistant-message \\| 2 \\|`,
+        "u"
+      )
+    );
+    assert.match(
+      report,
+      /\| Orchestrator \|[^\n]*\| 143 \|[^\n]*child-orchestrator/u
+    );
 
-      // The advisor call keeps its parent's agent, role and tier, and adds no turn.
-      assert.match(
-        report,
-        new RegExp(
-          `\\| ${run}subagent-2 \\| writer \\| coding \\| claude \\| [^|]*advisor-model \\(advisor\\) —`,
-          "u"
-        )
-      );
-    }
-  } finally {
-    f.cleanup();
+    // The advisor call keeps its parent's agent, role and tier, and adds no turn.
+    assert.match(
+      report,
+      new RegExp(
+        `\\| ${run}subagent-2 \\| writer \\| coding \\| claude \\| [^|]*advisor-model \\(advisor\\) —`,
+        "u"
+      )
+    );
   }
 });
 
@@ -417,22 +407,18 @@ test("parallel increments with overlapping windows count a shared row once", asy
     [3500, 4500],
   ]);
 
-  try {
-    // The row at 4400 belongs to the second window only; the rows at 3500 and 4000 sit in both.
-    const files = {
-      [path.join(CLAUDE_DIR, `${HOST}.jsonl`)]: hostTranscript(
-        assistant("late", 4400, 90, 9)
-      ),
-    };
+  // The row at 4400 belongs to the second window only; the rows at 3500 and 4000 sit in both.
+  const files = {
+    [path.join(CLAUDE_DIR, `${HOST}.jsonl`)]: hostTranscript(
+      assistant("late", 4400, 90, 9)
+    ),
+  };
 
-    const combined = await render(f.session, files, {
-      CLAUDE_CODE_SESSION_ID: HOST,
-    });
+  const combined = await render(f.session, files, {
+    CLAUDE_CODE_SESSION_ID: HOST,
+  });
 
-    // All six host rows count once: 11 + 22 + 33 + 44 + 99 + 55.
-    assert.equal(stageTokens(combined), 264);
-    assert.match(combined, /- Runs: 3 /u);
-  } finally {
-    f.cleanup();
-  }
+  // All six host rows count once: 11 + 22 + 33 + 44 + 99 + 55.
+  assert.equal(stageTokens(combined), 264);
+  assert.match(combined, /- Runs: 3 /u);
 });

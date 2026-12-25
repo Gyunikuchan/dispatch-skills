@@ -165,7 +165,6 @@ export const replyOf = (
   });
 
 export const oneReviewerDelegate =
-  // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
   (body: string) => async (platform: string) => ({
     outcome: {
       status: "ok" as const,

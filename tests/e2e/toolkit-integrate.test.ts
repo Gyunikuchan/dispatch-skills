@@ -72,61 +72,57 @@ describe("toolkit integrate step", () => {
   it("tells an applied pick from one that never ran by patch-id, and faults with the subcommand and cwd when patch-id fails", async () => {
     const r = await toolkitRepo();
 
-    try {
-      await candidate(r);
-      await r.approve();
+    await candidate(r);
+    await r.approve();
 
-      const base = r.deps.run;
-      let broken = "cherry-pick";
+    const base = r.deps.run;
+    let broken = "cherry-pick";
 
-      r.deps.run = async (argv, opts) =>
-        argv[1] === broken
-          ? { exit: 1, stdout: "", stderr: `${broken} broke` }
-          : await base(argv, opts);
+    r.deps.run = async (argv, opts) =>
+      argv[1] === broken
+        ? { exit: 1, stdout: "", stderr: `${broken} broke` }
+        : await base(argv, opts);
 
-      const unpicked = await integrateStep(r, "T1");
+    const unpicked = await integrateStep(r, "T1");
 
-      assert.equal(unpicked.exit, 2);
+    assert.equal(unpicked.exit, 2);
 
-      const start = r.git(["rev-parse", "HEAD"], r.integration);
+    const start = r.git(["rev-parse", "HEAD"], r.integration);
 
-      broken = "";
+    broken = "";
 
-      // The recorded start has no pick behind it, so the retry must pick instead of taking HEAD for the applied candidate.
-      const crashed = await integrateStep(r, "T1", {
-        hook: crashAt("integrate:after-pick"),
-      });
+    // The recorded start has no pick behind it, so the retry must pick instead of taking HEAD for the applied candidate.
+    const crashed = await integrateStep(r, "T1", {
+      hook: crashAt("integrate:after-pick"),
+    });
 
-      assert.equal(crashed.exit, 2);
-      assert.equal(r.git(["rev-parse", "HEAD^"], r.integration), start);
+    assert.equal(crashed.exit, 2);
+    assert.equal(r.git(["rev-parse", "HEAD^"], r.integration), start);
 
-      // Without Git's cherry-pick footer the reconcile compares patch IDs instead.
-      r.git(["commit", "--amend", "-m", "pick without footer"], r.integration);
-      broken = "patch-id";
+    // Without Git's cherry-pick footer the reconcile compares patch IDs instead.
+    r.git(["commit", "--amend", "-m", "pick without footer"], r.integration);
+    broken = "patch-id";
 
-      const failed = await integrateStep(r, "T1");
+    const failed = await integrateStep(r, "T1");
 
-      assert.equal(failed.exit, 2);
-      assert.equal(failed.output.reason, "fault");
-      assert.match(failed.output.summary, /patch-id broke/u);
-      assert.ok(
-        failed.output.summary.includes(`git patch-id in ${r.integration}`),
-        failed.output.summary
-      );
-      assert.equal(rows(r, "done").length, 0);
+    assert.equal(failed.exit, 2);
+    assert.equal(failed.output.reason, "fault");
+    assert.match(failed.output.summary, /patch-id broke/u);
+    assert.ok(
+      failed.output.summary.includes(`git patch-id in ${r.integration}`),
+      failed.output.summary
+    );
+    assert.equal(rows(r, "done").length, 0);
 
-      const head = r.git(["rev-parse", "HEAD"], r.integration);
+    const head = r.git(["rev-parse", "HEAD"], r.integration);
 
-      broken = "";
+    broken = "";
 
-      const recovered = await integrateStep(r, "T1");
+    const recovered = await integrateStep(r, "T1");
 
-      assert.equal(recovered.exit, 0, JSON.stringify(recovered.output));
-      assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head);
-      assert.equal(rows(r, "done").length, 1);
-    } finally {
-      r.cleanup();
-    }
+    assert.equal(recovered.exit, 0, JSON.stringify(recovered.output));
+    assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head);
+    assert.equal(rows(r, "done").length, 1);
   });
 
   // NOTE: both callers test the -z unmerged-path read only for emptiness; this regression case pins a quoted non-ASCII path through the conflict, continue and done records (a plan cannot declare a path with a space).
@@ -135,42 +131,38 @@ describe("toolkit integrate step", () => {
       [SPECIAL]: "base\n",
     });
 
-    try {
-      await r.approveLow();
-      await candidate(r, "T1", "writer\n", { [SPECIAL]: "writer\n" });
-      fs.writeFileSync(path.join(r.integration, SPECIAL), "integration\n");
+    await r.approveLow();
+    await candidate(r, "T1", "writer\n", { [SPECIAL]: "writer\n" });
+    fs.writeFileSync(path.join(r.integration, SPECIAL), "integration\n");
 
-      const prepared = await r.run([
-        "worktree",
-        "commit",
-        "--reason",
-        "prepare conflict",
-      ]);
+    const prepared = await r.run([
+      "worktree",
+      "commit",
+      "--reason",
+      "prepare conflict",
+    ]);
 
-      assert.equal(prepared.exit, 0);
+    assert.equal(prepared.exit, 0);
 
-      const conflict = await integrateStep(r, "T1");
+    const conflict = await integrateStep(r, "T1");
 
-      assert.equal(conflict.output.reason, "conflict");
-      assert.deepEqual(
-        narrow(conflict.value, withFields({ paths: listOf(text) })).paths,
-        [SPECIAL]
-      );
+    assert.equal(conflict.output.reason, "conflict");
+    assert.deepEqual(
+      narrow(conflict.value, withFields({ paths: listOf(text) })).paths,
+      [SPECIAL]
+    );
 
-      const unresolved = await r.run(["worktree", "continue", "T1"]);
+    const unresolved = await r.run(["worktree", "continue", "T1"]);
 
-      assert.equal(unresolved.output.reason, "unresolved-conflict");
+    assert.equal(unresolved.output.reason, "unresolved-conflict");
 
-      fs.writeFileSync(path.join(r.integration, SPECIAL), "resolved\n");
+    fs.writeFileSync(path.join(r.integration, SPECIAL), "resolved\n");
 
-      r.git(["add", SPECIAL], r.integration);
+    r.git(["add", SPECIAL], r.integration);
 
-      const resolved = await r.run(["worktree", "continue", "T1"]);
+    const resolved = await r.run(["worktree", "continue", "T1"]);
 
-      assert.equal(resolved.exit, 0, JSON.stringify(resolved.output));
-      assert.equal(rows(r, "done").length, 1);
-    } finally {
-      r.cleanup();
-    }
+    assert.equal(resolved.exit, 0, JSON.stringify(resolved.output));
+    assert.equal(rows(r, "done").length, 1);
   });
 });

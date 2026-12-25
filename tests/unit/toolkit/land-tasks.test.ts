@@ -51,88 +51,80 @@ describe("worktree land across tasks", () => {
   it("lands comma-separated tasks in order with one check run of the plan commands after the last", async () => {
     const r = await checkRepo(independentTasks);
 
-    try {
-      skipLowApproval(r);
-      await r.level();
-      await writeTo(r, "T1", "src/file.ts", "one\n");
-      await writeTo(r, "T2", "src/other.ts", "two\n");
+    skipLowApproval(r);
+    await r.level();
+    await writeTo(r, "T1", "src/file.ts", "one\n");
+    await writeTo(r, "T2", "src/other.ts", "two\n");
 
-      const both = await r.run(["worktree", "land", "T1,T2"]);
+    const both = await r.run(["worktree", "land", "T1,T2"]);
 
-      assert.equal(both.exit, 0, JSON.stringify(both));
-      assert.equal(both.output.ok, true);
+    assert.equal(both.exit, 0, JSON.stringify(both));
+    assert.equal(both.output.ok, true);
 
-      const value = narrow(defined(both.value), landValue);
+    const value = narrow(defined(both.value), landValue);
 
-      assert.deepEqual(
-        value.tasks.map((row) => [row.task, row.launch, row.steps]),
-        [
-          ["T1", 1, { submit: "done", integrate: "done" }],
-          ["T2", 1, { submit: "done", integrate: "done" }],
-        ]
-      );
-      assert.deepEqual(commandsOf(both.value), PLAN_COMMANDS);
-      assert.equal(summaryOf(both.output).check, "2 passed");
-      assert.deepEqual(
-        summaryOf(both.output).tasks.map((row) => row.task),
-        ["T1", "T2"]
-      );
-      assert.equal(
-        defined(value.tasks[1]).commit,
-        await r.gitOut(["rev-parse", "HEAD"], r.integration)
-      );
-      assert.deepEqual(
-        doneRows(r).map((row) => row.data.task),
-        ["T1", "T2"]
-      );
-      assert.deepEqual(
-        ledgerEvidence(r).map((row) => row.data.command),
-        PLAN_COMMANDS
-      );
-    } finally {
-      r.cleanup();
-    }
+    assert.deepEqual(
+      value.tasks.map((row) => [row.task, row.launch, row.steps]),
+      [
+        ["T1", 1, { submit: "done", integrate: "done" }],
+        ["T2", 1, { submit: "done", integrate: "done" }],
+      ]
+    );
+    assert.deepEqual(commandsOf(both.value), PLAN_COMMANDS);
+    assert.equal(summaryOf(both.output).check, "2 passed");
+    assert.deepEqual(
+      summaryOf(both.output).tasks.map((row) => row.task),
+      ["T1", "T2"]
+    );
+    assert.equal(
+      defined(value.tasks[1]).commit,
+      await r.gitOut(["rev-parse", "HEAD"], r.integration)
+    );
+    assert.deepEqual(
+      doneRows(r).map((row) => row.data.task),
+      ["T1", "T2"]
+    );
+    assert.deepEqual(
+      ledgerEvidence(r).map((row) => row.data.command),
+      PLAN_COMMANDS
+    );
   });
 
   it("keeps earlier tasks landed when a later task conflicts and resumes on rerun", async () => {
     const r = await checkRepo(twoTasks);
 
-    try {
-      skipLowApproval(r);
-      await r.level();
-      await write(r, "T1", "one\n");
-      await write(r, "T2", "two\n");
+    skipLowApproval(r);
+    await r.level();
+    await write(r, "T1", "one\n");
+    await write(r, "T2", "two\n");
 
-      const first = await r.run(["worktree", "land", "T1,T2"]);
+    const first = await r.run(["worktree", "land", "T1,T2"]);
 
-      assert.equal(first.exit, 0, JSON.stringify(first));
-      assert.equal(first.output.ok, false);
-      assert.equal(first.output.reason, "conflict");
-      assert.equal(first.output.step, "integrate");
-      assert.match(first.output.summary, /\bT2\b/u);
-      assert.deepEqual(
-        doneRows(r).map((row) => row.data.task),
-        ["T1"]
-      );
-      assert.equal(ledgerEvidence(r).length, 0);
+    assert.equal(first.exit, 0, JSON.stringify(first));
+    assert.equal(first.output.ok, false);
+    assert.equal(first.output.reason, "conflict");
+    assert.equal(first.output.step, "integrate");
+    assert.match(first.output.summary, /\bT2\b/u);
+    assert.deepEqual(
+      doneRows(r).map((row) => row.data.task),
+      ["T1"]
+    );
+    assert.equal(ledgerEvidence(r).length, 0);
 
-      fs.writeFileSync(path.join(r.integration, "src/file.ts"), "resolved\n");
-      await r.gitOut(["add", "src/file.ts"], r.integration);
-      assert.equal(await exited(r, ["worktree", "continue", "T2"]), 0);
+    fs.writeFileSync(path.join(r.integration, "src/file.ts"), "resolved\n");
+    await r.gitOut(["add", "src/file.ts"], r.integration);
+    assert.equal(await exited(r, ["worktree", "continue", "T2"]), 0);
 
-      const resumed = await r.run(["worktree", "land", "T1,T2"]);
+    const resumed = await r.run(["worktree", "land", "T1,T2"]);
 
-      assert.equal(resumed.exit, 0, JSON.stringify(resumed));
-      assert.deepEqual(
-        narrow(defined(resumed.value), landValue).tasks.map((row) => row.steps),
-        [
-          { submit: "skipped", integrate: "skipped" },
-          { submit: "skipped", integrate: "skipped" },
-        ]
-      );
-      assert.deepEqual(commandsOf(resumed.value), PLAN_COMMANDS);
-    } finally {
-      r.cleanup();
-    }
+    assert.equal(resumed.exit, 0, JSON.stringify(resumed));
+    assert.deepEqual(
+      narrow(defined(resumed.value), landValue).tasks.map((row) => row.steps),
+      [
+        { submit: "skipped", integrate: "skipped" },
+        { submit: "skipped", integrate: "skipped" },
+      ]
+    );
+    assert.deepEqual(commandsOf(resumed.value), PLAN_COMMANDS);
   });
 });

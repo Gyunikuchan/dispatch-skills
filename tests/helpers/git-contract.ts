@@ -163,7 +163,6 @@ const run = async (scenario: Scenario, driver: GitDriver) => {
     } else if ("remove" in step) {
       fs.rmSync(dir(step.remove), { recursive: true, force: true });
     } else if ("commit" in step) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- steps share one repository; sequential by design.
       const head = await driver.commit(dir("main"), step.commit);
 
       bind(step.as, head, where);
@@ -189,7 +188,6 @@ const run = async (scenario: Scenario, driver: GitDriver) => {
         ])
       );
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- steps share one repository; sequential by design.
       const result = await driver.run(args, {
         cwd: dir(step.cwd ?? "main"),
         env,

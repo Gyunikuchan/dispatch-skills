@@ -46,163 +46,152 @@ test("summary byte cap preserves large delegate answers review findings and nati
   for (const scenario of ["delegate", "findings", "native"] as const) {
     const f = sessionFixture({ memory: true });
 
-    try {
-      const skill = path.join(f.root, "skill");
-      copySkill(skill);
-      const native = scenario === "native";
-      fs.writeFileSync(
-        path.join(skill, "config.jsonc"),
-        JSON.stringify({
-          reasoning: {
-            codex: {
-              nativeSubagentsOnly: native,
-              // A native-only target needs its own model and an effort to pass config validation.
-              targets: Array.from({ length: native ? 20 : 1 }, (_, i) => ({
-                medium: {
-                  model: i === 0 ? "fixture" : `fixture-${i}`,
-                  ...(native && { effort: "high" }),
-                },
-              })),
-            },
-          },
-          phases: {
-            "plan-review": {
-              targets: { medium: native ? 20 : 1 },
-              rounds: { medium: 1 },
-            },
-          },
-        })
-      );
-      f.deps.skillRoot = skill;
-
-      if (native) {
-        f.caller.host = "codex";
-      }
-
-      const answer = "日本語😀".repeat(2000);
-
-      const findings = Array.from({ length: 300 }, (_, i) => ({
-        impact: "degrades",
-        trigger: "realistic",
-        tag: "correctness",
-        locus: `§ Work ${i}`,
-        defect: `日本語😀 defect ${i}`,
-        proposedFix: `修正 ${i}`,
-      }));
-
-      f.script(
-        "codex",
-        "fixture",
-        scenario === "delegate"
-          ? answer
-          : JSON.stringify({ status: "FINDINGS", findings })
-      );
-
-      const target = f.artifact(
-        scenario === "delegate" ? "question.md" : "work.plan.md",
-        planSource("日本語")
-      );
-
-      if (scenario === "delegate") {
-        f.artifact("work.plan.md", "# Work\n");
-      }
-
-      f.artifact("mission.spec.md", MISSION_SPEC);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
-      f.artifact("work.plan.context.md", "# Context map: work\n");
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await appendRecords(
-        f.session,
-        {
-          kind: "confirm",
-          by: "user",
-          quote: "Approved",
-          key: "confirm",
-          data: {
-            spec: currentHashes(f.root, binding(foldLedger(f.session))).spec,
+    const skill = path.join(f.root, "skill");
+    copySkill(skill);
+    const native = scenario === "native";
+    fs.writeFileSync(
+      path.join(skill, "config.jsonc"),
+      JSON.stringify({
+        reasoning: {
+          codex: {
+            nativeSubagentsOnly: native,
+            // A native-only target needs its own model and an effort to pass config validation.
+            targets: Array.from({ length: native ? 20 : 1 }, (_, i) => ({
+              medium: {
+                model: i === 0 ? "fixture" : `fixture-${i}`,
+                ...(native && { effort: "high" }),
+              },
+            })),
           },
         },
-        f.deps
-      );
+        phases: {
+          "plan-review": {
+            targets: { medium: native ? 20 : 1 },
+            rounds: { medium: 1 },
+          },
+        },
+      })
+    );
+    f.deps.skillRoot = skill;
 
-      const args =
-        scenario === "delegate"
-          ? ["delegate", "run", target]
-          : ["review", "run", target, "--kind", "plan"];
+    if (native) {
+      f.caller.host = "codex";
+    }
 
-      const host = f.caller.host ?? "claude";
+    const answer = "日本語😀".repeat(2000);
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const { output, value } = await expectCall(f, native ? 4 : 0, [
-        ...args,
-        "--host",
-        host,
-      ]);
+    const findings = Array.from({ length: 300 }, (_, i) => ({
+      impact: "degrades",
+      trigger: "realistic",
+      tag: "correctness",
+      locus: `§ Work ${i}`,
+      defect: `日本語😀 defect ${i}`,
+      proposedFix: `修正 ${i}`,
+    }));
 
-      assert.ok(
-        Buffer.byteLength(output.summary, "utf-8") <= SUMMARY_MAX_BYTES
-      );
-      assert.equal(output.ok, !native);
+    f.script(
+      "codex",
+      "fixture",
+      scenario === "delegate"
+        ? answer
+        : JSON.stringify({ status: "FINDINGS", findings })
+    );
 
-      if (!Object.hasOwn(output, "reason")) {
-        missingReasons.push(scenario);
-      }
+    const target = f.artifact(
+      scenario === "delegate" ? "question.md" : "work.plan.md",
+      planSource("日本語")
+    );
 
-      assert.ok((output.path ?? "") !== "");
+    if (scenario === "delegate") {
+      f.artifact("work.plan.md", "# Work\n");
+    }
 
-      if (scenario === "delegate") {
-        const result = narrow(value, withFields({ answers: listOf(anything) }));
+    f.artifact("mission.spec.md", MISSION_SPEC);
+    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+    f.artifact("work.plan.context.md", "# Context map: work\n");
+    await appendRecords(
+      f.session,
+      {
+        kind: "confirm",
+        by: "user",
+        quote: "Approved",
+        key: "confirm",
+        data: {
+          spec: currentHashes(f.root, binding(foldLedger(f.session))).spec,
+        },
+      },
+      f.deps
+    );
 
-        assert.deepEqual(defined(result.answers), [
-          {
+    const args =
+      scenario === "delegate"
+        ? ["delegate", "run", target]
+        : ["review", "run", target, "--kind", "plan"];
+
+    const host = f.caller.host ?? "claude";
+
+    const { output, value } = await expectCall(f, native ? 4 : 0, [
+      ...args,
+      "--host",
+      host,
+    ]);
+
+    assert.ok(Buffer.byteLength(output.summary, "utf-8") <= SUMMARY_MAX_BYTES);
+    assert.equal(output.ok, !native);
+
+    if (!Object.hasOwn(output, "reason")) {
+      missingReasons.push(scenario);
+    }
+
+    assert.ok((output.path ?? "") !== "");
+
+    if (scenario === "delegate") {
+      const result = narrow(value, withFields({ answers: listOf(anything) }));
+
+      assert.deepEqual(defined(result.answers), [
+        {
+          slot: "codex[0]",
+          platform: "codex",
+          responder: {
             slot: "codex[0]",
             platform: "codex",
-            responder: {
-              slot: "codex[0]",
-              platform: "codex",
-              model: "fixture",
-              native: false,
-            },
-            text: answer,
+            model: "fixture",
+            native: false,
           },
-        ]);
-      }
+          text: answer,
+        },
+      ]);
+    }
 
-      if (scenario === "findings") {
-        const result = narrow(value, withFields({ path: text }));
+    if (scenario === "findings") {
+      const result = narrow(value, withFields({ path: text }));
 
-        const captured = readJson(
-          defined(result.path),
-          withFields({ findings: listOf(withFields({ defect: text })) })
-        );
+      const captured = readJson(
+        defined(result.path),
+        withFields({ findings: listOf(withFields({ defect: text })) })
+      );
 
-        assert.equal(captured.findings.length, 300);
-        assert.deepEqual(
-          captured.findings.map((finding) => finding.defect),
-          findings.map((finding) => finding.defect)
-        );
-      }
+      assert.equal(captured.findings.length, 300);
+      assert.deepEqual(
+        captured.findings.map((finding) => finding.defect),
+        findings.map((finding) => finding.defect)
+      );
+    }
 
-      if (native) {
-        const result = narrow(
-          value,
-          withFields({
-            pending: listOf(
-              withFields({ slot: text, promptPath: text, replyPath: text })
-            ),
-          })
-        );
+    if (native) {
+      const result = narrow(
+        value,
+        withFields({
+          pending: listOf(
+            withFields({ slot: text, promptPath: text, replyPath: text })
+          ),
+        })
+      );
 
-        assert.equal(output.reason, "native-pending");
-        assert.equal(defined(result.pending.length), 20);
-        assert.equal(new Set(result.pending.map((slot) => slot.slot)).size, 20);
-        assert.ok(
-          result.pending.every((slot) => fs.existsSync(slot.promptPath))
-        );
-      }
-    } finally {
-      f.cleanup();
+      assert.equal(output.reason, "native-pending");
+      assert.equal(defined(result.pending.length), 20);
+      assert.equal(new Set(result.pending.map((slot) => slot.slot)).size, 20);
+      assert.ok(result.pending.every((slot) => fs.existsSync(slot.promptPath)));
     }
   }
 
@@ -210,7 +199,6 @@ test("summary byte cap preserves large delegate answers review findings and nati
 });
 
 test("summary byte cap includes marker and preserves multibyte code points", () => {
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   for (const text of [
     "a".repeat(SUMMARY_MAX_BYTES * 2),
     "a".repeat(SUMMARY_MAX_BYTES - 4) + "😀".repeat(600),
@@ -278,286 +266,265 @@ const multibytePlan = (ids: readonly string[]) =>
 test("summary byte cap keeps the full gated multibyte brief for two hundred criteria", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const ids = Array.from({ length: 200 }, (_, i) => `SC${i + 1}`);
+  const ids = Array.from({ length: 200 }, (_, i) => `SC${i + 1}`);
 
-    const source = multibytePlan(ids);
+  const source = multibytePlan(ids);
 
-    const plan = f.artifact("large-multibyte.plan.md", source);
-    f.artifact("mission.spec.md", cleanSpec());
-    const skill = path.join(f.root, "skill");
-    copySkill(skill);
+  const plan = f.artifact("large-multibyte.plan.md", source);
+  f.artifact("mission.spec.md", cleanSpec());
+  const skill = path.join(f.root, "skill");
+  copySkill(skill);
 
-    const add = async (
-      kind: string,
-      data: JsonObject,
-      extra: JsonObject = {}
-    ) =>
-      await appendRecords(
-        f.session,
-        { kind, by: "orchestrator", key: kind, data, ...extra },
-        f.deps
-      );
+  const add = async (kind: string, data: JsonObject, extra: JsonObject = {}) =>
+    await appendRecords(
+      f.session,
+      { kind, by: "orchestrator", key: kind, data, ...extra },
+      f.deps
+    );
 
-    await recordBound(f, {
-      spec: "mission.spec.md",
-      plan: "large-multibyte.plan.md",
-    });
-    await add(
-      "confirm",
-      {
-        spec: currentHashes(f.root, binding(foldLedger(f.session))).spec,
+  await recordBound(f, {
+    spec: "mission.spec.md",
+    plan: "large-multibyte.plan.md",
+  });
+  await add(
+    "confirm",
+    {
+      spec: currentHashes(f.root, binding(foldLedger(f.session))).spec,
+    },
+    { by: "user", quote: "Approved" }
+  );
+  await add("approval", currentHashes(f.root, binding(foldLedger(f.session))), {
+    by: "user",
+    quote: "Approved",
+  });
+  await add("writer", launchedWriter("T1"));
+
+  const { output } = await expectCall(
+    f,
+    0,
+    ["brief", "render", "T1", "--host", "codex"],
+    {
+      skillRoot: skill,
+      hook: (point) => {
+        if (point === "brief:after-gate") {
+          fs.writeFileSync(plan, "UNGATED");
+        }
       },
-      { by: "user", quote: "Approved" }
-    );
-    await add(
-      "approval",
-      currentHashes(f.root, binding(foldLedger(f.session))),
-      {
-        by: "user",
-        quote: "Approved",
-      }
-    );
-    await add("writer", launchedWriter("T1"));
+    }
+  );
 
-    const { output } = await expectCall(
-      f,
-      0,
-      ["brief", "render", "T1", "--host", "codex"],
-      {
-        skillRoot: skill,
-        hook: (point) => {
-          if (point === "brief:after-gate") {
-            fs.writeFileSync(plan, "UNGATED");
-          }
-        },
-      }
-    );
-
-    assert.ok(Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES);
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const result = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
-    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    const brief = fs.readFileSync(result.briefPath, "utf-8");
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(result.bytes, Buffer.byteLength(brief));
-    assert.match(brief, /\[SC200\] 日本語 works/u);
-    assert.ok(!brief.includes("UNGATED"));
-  } finally {
-    f.cleanup();
-  }
+  assert.ok(Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES);
+  // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
+  const result = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
+  // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+  const brief = fs.readFileSync(result.briefPath, "utf-8");
+  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+  assert.equal(result.bytes, Buffer.byteLength(brief));
+  assert.match(brief, /\[SC200\] 日本語 works/u);
+  assert.ok(!brief.includes("UNGATED"));
 });
 
 test("summary byte cap applies to every tool with full result files including refusals", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const records: unknown[] = Array.from({ length: 500 }, (_, i) => ({
-      seq: i + 1,
-      key: `n${i}`,
+  const records: unknown[] = Array.from({ length: 500 }, (_, i) => ({
+    seq: i + 1,
+    key: `n${i}`,
+    at: "now",
+    kind: "note",
+    by: "tool",
+    data: { text: "界".repeat(600) },
+  }));
+
+  records.push(
+    ...Array.from({ length: 100 }, (_, i) => ({
+      seq: 501 + i,
+      key: `e${i}`,
       at: "now",
+      kind: "escalation",
+      by: "tool",
+      data: { id: `e${i}`, state: "open", summary: "pending" },
+    }))
+  );
+  writeDb(f.session, (tx) => {
+    insertLedgerRows(tx, seedRows(records));
+  });
+
+  const input = f.artifact(
+    "record.json",
+    JSON.stringify({
       kind: "note",
+      key: "append",
       by: "tool",
       data: { text: "界".repeat(600) },
-    }));
+    })
+  );
 
-    records.push(
-      ...Array.from({ length: 100 }, (_, i) => ({
-        seq: 501 + i,
-        key: `e${i}`,
-        at: "now",
-        kind: "escalation",
-        by: "tool",
-        data: { id: `e${i}`, state: "open", summary: "pending" },
-      }))
-    );
-    writeDb(f.session, (tx) => {
-      insertLedgerRows(tx, seedRows(records));
-    });
+  const invalid = f.artifact("invalid.json", "{}");
 
-    const input = f.artifact(
-      "record.json",
-      JSON.stringify({
-        kind: "note",
-        key: "append",
-        by: "tool",
-        data: { text: "界".repeat(600) },
-      })
-    );
+  const plan = f.artifact(
+    "large.plan.md",
+    `## Success Criteria\n\n${Array.from(
+      { length: 200 },
+      (_, i) => `- [SC${i + 1}] File works (· check)`
+    ).join("\n")}\n`
+  );
 
-    const invalid = f.artifact("invalid.json", "{}");
-
-    const plan = f.artifact(
-      "large.plan.md",
-      `## Success Criteria\n\n${Array.from(
-        { length: 200 },
-        (_, i) => `- [SC${i + 1}] File works (· check)`
-      ).join("\n")}\n`
-    );
-
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-    fs.writeFileSync(
-      path.join(skill, "config.jsonc"),
-      JSON.stringify(
-        Object.fromEntries(
-          Array.from({ length: 200 }, (_, i) => [`bad${i}`, true])
-        )
+  const skill = path.join(f.root, "skill");
+  fs.mkdirSync(skill);
+  fs.writeFileSync(
+    path.join(skill, "config.jsonc"),
+    JSON.stringify(
+      Object.fromEntries(
+        Array.from({ length: 200 }, (_, i) => [`bad${i}`, true])
       )
+    )
+  );
+
+  for (const [args, exit] of [
+    [["ledger", "append", input], 0],
+    [["ledger", "query"], 0],
+    [["lint", "run", plan], 4],
+    [["doctor", "run", "--host", "codex"], 0],
+    [["status", "show"], 0],
+    [["ledger", "append", invalid], 1],
+    [["ledger", "query", "--kind", "unknown"], 1],
+    [["lint", "run", "missing.plan.md"], 1],
+  ] as const) {
+    const { output } = await expectCall(
+      f,
+      exit,
+      args,
+      // Only `doctor run` reports an invalid config; every other action refuses it, so it reads the default root.
+      args[0] === "doctor" ? { skillRoot: skill } : {}
     );
 
-    for (const [args, exit] of [
-      [["ledger", "append", input], 0],
-      [["ledger", "query"], 0],
-      [["lint", "run", plan], 4],
-      [["doctor", "run", "--host", "codex"], 0],
-      [["status", "show"], 0],
-      [["ledger", "append", invalid], 1],
-      [["ledger", "query", "--kind", "unknown"], 1],
-      [["lint", "run", "missing.plan.md"], 1],
-    ] as const) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const { output } = await expectCall(
-        f,
-        exit,
-        args,
-        // Only `doctor run` reports an invalid config; every other action refuses it, so it reads the default root.
-        args[0] === "doctor" ? { skillRoot: skill } : {}
-      );
+    // `doctor run` frames its JSON summary at the structured bound.
+    assert.ok(
+      Buffer.byteLength(output.summary) <=
+        (args[0] === "doctor"
+          ? STRUCTURED_SUMMARY_MAX_BYTES
+          : SUMMARY_MAX_BYTES)
+    );
+    assert.ok(fs.existsSync(defined(output.path)));
+    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
+    const result = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
 
-      // `doctor run` frames its JSON summary at the structured bound.
-      assert.ok(
-        Buffer.byteLength(output.summary) <=
-          (args[0] === "doctor"
-            ? STRUCTURED_SUMMARY_MAX_BYTES
-            : SUMMARY_MAX_BYTES)
-      );
-      assert.ok(fs.existsSync(defined(output.path)));
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      const result = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
-
-      if (args[0] === "lint" && exit === 4) {
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        assert.ok(result.warnings.length >= 200);
-      }
-
-      if (args[0] === "doctor") {
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        assert.ok(result.config.problems.length >= 200);
-      }
-
-      if (args[0] === "status") {
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        assert.equal(result.escalations.length, 100);
-      }
-
-      if (args[0] === "ledger" && args[1] === "query" && exit === 0) {
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        assert.equal(result.length, 601);
-      }
+    if (args[0] === "lint" && exit === 4) {
+      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+      assert.ok(result.warnings.length >= 200);
     }
-  } finally {
-    f.cleanup();
+
+    if (args[0] === "doctor") {
+      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+      assert.ok(result.config.problems.length >= 200);
+    }
+
+    if (args[0] === "status") {
+      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+      assert.equal(result.escalations.length, 100);
+    }
+
+    if (args[0] === "ledger" && args[1] === "query" && exit === 0) {
+      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+      assert.equal(result.length, 601);
+    }
   }
 });
 
 test("summary byte cap keeps all report rows in its result file", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const ids = Array.from({ length: 300 }, (_, i) => `SC${i + 1}`);
+  const ids = Array.from({ length: 300 }, (_, i) => `SC${i + 1}`);
 
-    const source = multibytePlan(ids);
+  const source = multibytePlan(ids);
 
-    f.artifact("report.spec.md", "# Mission\n");
-    f.artifact("report.plan.md", source);
-    await recordBound(f, { spec: "report.spec.md", plan: "report.plan.md" });
+  f.artifact("report.spec.md", "# Mission\n");
+  f.artifact("report.plan.md", source);
+  await recordBound(f, { spec: "report.spec.md", plan: "report.plan.md" });
 
-    const quotes = ids.map((_, i) => `由用户批准界😀 ${i}`);
+  const quotes = ids.map((_, i) => `由用户批准界😀 ${i}`);
 
-    const records = [
-      ...ids.map((_, i) => ({
-        seq: i + 2,
-        key: `waiver-${i + 1}`,
-        at: "now",
-        kind: "waiver",
-        by: "user",
-        quote: quotes[i],
-        data: {
-          command: `node check-${(i % 3) + 1}.ts`,
-          reason: `accepted with evidence ${i + 1}`,
-        },
-      })),
-      ...ids.map((criterion, i) => ({
-        seq: i + 302,
-        key: `edit-${i + 1}`,
-        at: "now",
-        kind: "edit",
-        by: "orchestrator",
-        data: {
-          artifact: "plan",
-          before: `sha256:${"a".repeat(64)}`,
-          after: `sha256:${"b".repeat(64)}`,
-          class: "non-intent",
-          affects: [criterion],
-          rationale: `revised plan entry ${i + 1}`,
-          diffRef: `diff-${i + 1}`,
-        },
-      })),
-    ];
+  const records = [
+    ...ids.map((_, i) => ({
+      seq: i + 2,
+      key: `waiver-${i + 1}`,
+      at: "now",
+      kind: "waiver",
+      by: "user",
+      quote: quotes[i],
+      data: {
+        command: `node check-${(i % 3) + 1}.ts`,
+        reason: `accepted with evidence ${i + 1}`,
+      },
+    })),
+    ...ids.map((criterion, i) => ({
+      seq: i + 302,
+      key: `edit-${i + 1}`,
+      at: "now",
+      kind: "edit",
+      by: "orchestrator",
+      data: {
+        artifact: "plan",
+        before: `sha256:${"a".repeat(64)}`,
+        after: `sha256:${"b".repeat(64)}`,
+        class: "non-intent",
+        affects: [criterion],
+        rationale: `revised plan entry ${i + 1}`,
+        diffRef: `diff-${i + 1}`,
+      },
+    })),
+  ];
 
-    writeDb(f.session, (tx) => {
-      insertLedgerRows(tx, seedRows(records));
-    });
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-    fs.writeFileSync(
-      path.join(skill, "config.jsonc"),
-      JSON.stringify({
-        diagnostics: false,
-        reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
-      })
-    );
+  writeDb(f.session, (tx) => {
+    insertLedgerRows(tx, seedRows(records));
+  });
+  const skill = path.join(f.root, "skill");
+  fs.mkdirSync(skill);
+  fs.writeFileSync(
+    path.join(skill, "config.jsonc"),
+    JSON.stringify({
+      diagnostics: false,
+      reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
+    })
+  );
 
-    const { output, value } = await expectCall(f, 0, ["report", "render"], {
-      skillRoot: skill,
-    });
+  const { output, value } = await expectCall(f, 0, ["report", "render"], {
+    skillRoot: skill,
+  });
 
-    assert.ok(Buffer.byteLength(output.summary, "utf-8") <= SUMMARY_MAX_BYTES);
-    assert.equal(output.ok, true);
-    assert.ok((output.path ?? "") !== "");
+  assert.ok(Buffer.byteLength(output.summary, "utf-8") <= SUMMARY_MAX_BYTES);
+  assert.equal(output.ok, true);
+  assert.ok((output.path ?? "") !== "");
 
-    const result = narrow(
-      value,
-      withFields({
-        statuses: listOf(withFields({ criterion: text, state: text })),
-        deviations: withFields({
-          edits: listOf(withFields({ affects: listOf(text) })),
-        }),
-        userRecords: listOf(withFields({ quote: text })),
-      })
-    );
+  const result = narrow(
+    value,
+    withFields({
+      statuses: listOf(withFields({ criterion: text, state: text })),
+      deviations: withFields({
+        edits: listOf(withFields({ affects: listOf(text) })),
+      }),
+      userRecords: listOf(withFields({ quote: text })),
+    })
+  );
 
-    const criteria = result.statuses.filter(
-      (row) => row.criterion !== "contract"
-    );
+  const criteria = result.statuses.filter(
+    (row) => row.criterion !== "contract"
+  );
 
-    assert.deepEqual(
-      criteria.map((row) => [row.criterion, row.state]),
-      ids.map((id) => [id, "waived"])
-    );
-    assert.equal(defined(result.deviations.edits.length), 300);
-    assert.deepEqual(
-      result.deviations.edits.map((edit) => edit.affects[0]),
-      ids
-    );
-    assert.deepEqual(
-      result.userRecords.map((record) => record.quote),
-      quotes
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.deepEqual(
+    criteria.map((row) => [row.criterion, row.state]),
+    ids.map((id) => [id, "waived"])
+  );
+  assert.equal(defined(result.deviations.edits.length), 300);
+  assert.deepEqual(
+    result.deviations.edits.map((edit) => edit.affects[0]),
+    ids
+  );
+  assert.deepEqual(
+    result.userRecords.map((record) => record.quote),
+    quotes
+  );
 });
 
 test("summary items keep totals and remaining count within the cap", () => {

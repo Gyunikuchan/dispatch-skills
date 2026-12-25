@@ -67,21 +67,17 @@ describe("session controller-capture refuses before any copy", () => {
   it("keeps an existing non-empty destination untouched", async () => {
     const f = captureFixture();
 
-    try {
-      const marker = path.join(f.controller, HEAD, "keep.txt");
-      fs.mkdirSync(path.dirname(marker), { recursive: true });
-      fs.writeFileSync(marker, "mine");
+    const marker = path.join(f.controller, HEAD, "keep.txt");
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    fs.writeFileSync(marker, "mine");
 
-      const { exit, out } = await f.capture();
+    const { exit, out } = await f.capture();
 
-      assert.equal(exit, 2);
-      assert.equal(out.reason, "fault");
-      assert.match(out.summary, /already exists/u);
-      assert.equal(fs.readFileSync(marker, "utf-8"), "mine");
-      assert.deepEqual(fs.readdirSync(f.controller), [HEAD]);
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(exit, 2);
+    assert.equal(out.reason, "fault");
+    assert.match(out.summary, /already exists/u);
+    assert.equal(fs.readFileSync(marker, "utf-8"), "mine");
+    assert.deepEqual(fs.readdirSync(f.controller), [HEAD]);
   });
 
   it("rejects a controller folder that links outside the session", async () => {
@@ -100,30 +96,25 @@ describe("session controller-capture refuses before any copy", () => {
       assert.deepEqual(fs.readdirSync(outside), []);
     } finally {
       fs.rmSync(f.controller, { recursive: true, force: true });
-      f.cleanup();
     }
   });
 
   it("rejects a session directory that belongs to another repository", async () => {
     const f = captureFixture(true);
 
-    try {
-      const other = path.join(f.root, "other-repository");
-      fs.mkdirSync(other);
-      patchManifest(f.session, {
-        repositoryRoot: fs.realpathSync.native(other),
-      });
+    const other = path.join(f.root, "other-repository");
+    fs.mkdirSync(other);
+    patchManifest(f.session, {
+      repositoryRoot: fs.realpathSync.native(other),
+    });
 
-      const { exit, out } = await f.capture();
+    const { exit, out } = await f.capture();
 
-      assert.equal(exit, 2);
-      assert.equal(out.reason, "fault");
-      assert.match(out.summary, /different repository/u);
-      assert.equal(fs.existsSync(f.controller), false);
-      assert.deepEqual(f.gitCalls, []);
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(exit, 2);
+    assert.equal(out.reason, "fault");
+    assert.match(out.summary, /different repository/u);
+    assert.equal(fs.existsSync(f.controller), false);
+    assert.deepEqual(f.gitCalls, []);
   });
 });
 
@@ -351,169 +342,138 @@ describe("session controller-capture over a modelled repository", () => {
   it("copies the committed tree with a matching inventory and a passing doctor", async () => {
     const f = modelFixture();
 
-    try {
-      const head = f.commit("first");
+    const head = f.commit("first");
 
-      // A dirty tracked config is not ignored, so the committed bytes stay.
-      f.writeConfig("config.jsonc", `${CONFIG}\n// dirty\n`);
+    // A dirty tracked config is not ignored, so the committed bytes stay.
+    f.writeConfig("config.jsonc", `${CONFIG}\n// dirty\n`);
 
-      const { exit, out, value } = await f.capture();
+    const { exit, out, value } = await f.capture();
 
-      assert.equal(exit, 0, JSON.stringify(out));
-      assert.equal(narrow(value, withFields({ commit: text })).commit, head);
+    assert.equal(exit, 0, JSON.stringify(out));
+    assert.equal(narrow(value, withFields({ commit: text })).commit, head);
 
-      const destination = path.join(f.controller, head);
+    const destination = path.join(f.controller, head);
 
-      assert.equal(out.path, destination);
-      assert.equal(
-        fs.readFileSync(path.join(destination, "config.jsonc"), "utf-8"),
-        CONFIG
-      );
-      assert.deepEqual(
-        JSON.parse(
-          fs.readFileSync(
-            path.join(f.controller, `inventory-${head}.json`),
-            "utf-8"
-          )
-        ),
-        generateSkillHashes(destination)
-      );
-      assert.deepEqual(f.leftovers().toSorted(), [
-        head,
-        `inventory-${head}.json`,
-      ]);
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(out.path, destination);
+    assert.equal(
+      fs.readFileSync(path.join(destination, "config.jsonc"), "utf-8"),
+      CONFIG
+    );
+    assert.deepEqual(
+      JSON.parse(
+        fs.readFileSync(
+          path.join(f.controller, `inventory-${head}.json`),
+          "utf-8"
+        )
+      ),
+      generateSkillHashes(destination)
+    );
+    assert.deepEqual(f.leftovers().toSorted(), [
+      head,
+      `inventory-${head}.json`,
+    ]);
   });
 
   it("captures an older ref beside a later one", async () => {
     const f = modelFixture();
 
-    try {
-      const first = f.commit("first");
-      const second = f.commit("second");
-      const older = await f.capture(["--ref", first]);
-      const newer = await f.capture();
+    const first = f.commit("first");
+    const second = f.commit("second");
+    const older = await f.capture(["--ref", first]);
+    const newer = await f.capture();
 
-      assert.equal(older.exit, 0, JSON.stringify(older.out));
-      assert.equal(newer.exit, 0, JSON.stringify(newer.out));
-      assert.equal(
-        narrow(older.value, withFields({ commit: text })).commit,
-        first
-      );
-      assert.equal(
-        narrow(newer.value, withFields({ commit: text })).commit,
-        second
-      );
-      assert.match(
-        fs.readFileSync(
-          path.join(f.controller, first, "scripts/dispatch.ts"),
-          "utf-8"
-        ),
-        /"first"/u
-      );
-      assert.match(
-        fs.readFileSync(
-          path.join(f.controller, second, "scripts/dispatch.ts"),
-          "utf-8"
-        ),
-        /"second"/u
-      );
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(older.exit, 0, JSON.stringify(older.out));
+    assert.equal(newer.exit, 0, JSON.stringify(newer.out));
+    assert.equal(
+      narrow(older.value, withFields({ commit: text })).commit,
+      first
+    );
+    assert.equal(
+      narrow(newer.value, withFields({ commit: text })).commit,
+      second
+    );
+    assert.match(
+      fs.readFileSync(
+        path.join(f.controller, first, "scripts/dispatch.ts"),
+        "utf-8"
+      ),
+      /"first"/u
+    );
+    assert.match(
+      fs.readFileSync(
+        path.join(f.controller, second, "scripts/dispatch.ts"),
+        "utf-8"
+      ),
+      /"second"/u
+    );
   });
 
   it("refuses a ref that resolves to no commit and a ref that reads as a Git option", async () => {
     const f = modelFixture();
 
-    try {
-      f.commit("first");
-      await f.refuse(["--ref", "no-such-ref"], /no-such-ref/u, "invalid-input");
-      await f.refuse(["--ref", "-x"], /-x/u, "invalid-input");
-    } finally {
-      f.cleanup();
-    }
+    f.commit("first");
+    await f.refuse(["--ref", "no-such-ref"], /no-such-ref/u, "invalid-input");
+    await f.refuse(["--ref", "-x"], /-x/u, "invalid-input");
   });
 
   it("refuses a tree entry that is not a regular file", async () => {
     const f = modelFixture();
 
-    try {
-      f.commit("first", {
-        extra: {
-          "scripts/link": { mode: "120000", bytes: Buffer.from("SKILL.md") },
-        },
-      });
-      await f.refuse([], /non-regular entry \(mode 120000\).*link/u, "fault");
-    } finally {
-      f.cleanup();
-    }
+    f.commit("first", {
+      extra: {
+        "scripts/link": { mode: "120000", bytes: Buffer.from("SKILL.md") },
+      },
+    });
+    await f.refuse([], /non-regular entry \(mode 120000\).*link/u, "fault");
   });
 
   it("refuses a copy whose doctor fails or whose manifest no longer matches its files", async () => {
     const f = modelFixture();
 
-    try {
-      f.commit("first");
-      // The committed config holds no entry for this host.
-      await f.refuse(["--host", "claude"], /Doctor refused.*claude/u, "fault");
+    f.commit("first");
+    // The committed config holds no entry for this host.
+    await f.refuse(["--host", "claude"], /Doctor refused.*claude/u, "fault");
 
-      f.commit("second", { stale: true });
-      await f.refuse([], /Doctor refused.*integrity/u, "fault");
-    } finally {
-      f.cleanup();
-    }
+    f.commit("second", { stale: true });
+    await f.refuse([], /Doctor refused.*integrity/u, "fault");
   });
 
   it("refuses an invalid ignored config", async () => {
     const f = modelFixture();
 
-    try {
-      f.commit("first");
-      f.writeConfig("config.local.jsonc", "{ not json");
-      f.ignored.add(`${SKILL}/config.local.jsonc`);
-      await f.refuse([], /config\.local\.jsonc/u, "fault");
-    } finally {
-      f.cleanup();
-    }
+    f.commit("first");
+    f.writeConfig("config.local.jsonc", "{ not json");
+    f.ignored.add(`${SKILL}/config.local.jsonc`);
+    await f.refuse([], /config\.local\.jsonc/u, "fault");
   });
 
   it("copies an ignored active config for doctor and keeps it out of the inventory", async () => {
     const f = modelFixture();
 
-    try {
-      const head = f.commit("first");
+    const head = f.commit("first");
 
-      f.writeConfig("config.local.jsonc", `// local\n${LOCAL_CONFIG}`);
-      f.ignored.add(`${SKILL}/config.local.jsonc`);
+    f.writeConfig("config.local.jsonc", `// local\n${LOCAL_CONFIG}`);
+    f.ignored.add(`${SKILL}/config.local.jsonc`);
 
-      const { exit, out, value } = await f.capture();
+    const { exit, out, value } = await f.capture();
 
-      assert.equal(exit, 0, JSON.stringify(out));
+    assert.equal(exit, 0, JSON.stringify(out));
 
-      const destination = path.join(f.controller, head);
+    const destination = path.join(f.controller, head);
 
-      assert.equal(
-        fs.readFileSync(path.join(destination, "config.local.jsonc"), "utf-8"),
-        `// local\n${LOCAL_CONFIG}`
-      );
-      assert.deepEqual(
-        narrow(value, withFields({ doctor: jsonObject })).doctor,
-        {
-          ok: true,
-        }
-      );
-      assert.doesNotMatch(
-        fs.readFileSync(
-          path.join(f.controller, `inventory-${head}.json`),
-          "utf-8"
-        ),
-        /config\.local\.jsonc/u
-      );
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(
+      fs.readFileSync(path.join(destination, "config.local.jsonc"), "utf-8"),
+      `// local\n${LOCAL_CONFIG}`
+    );
+    assert.deepEqual(narrow(value, withFields({ doctor: jsonObject })).doctor, {
+      ok: true,
+    });
+    assert.doesNotMatch(
+      fs.readFileSync(
+        path.join(f.controller, `inventory-${head}.json`),
+        "utf-8"
+      ),
+      /config\.local\.jsonc/u
+    );
   });
 });

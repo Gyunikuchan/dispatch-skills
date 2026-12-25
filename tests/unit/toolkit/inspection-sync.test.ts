@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { after, before, describe, test } from "node:test";
+import { before, describe, test } from "node:test";
 
 import { parsePlan } from "../../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
 import { preservedInspections } from "../../../skills/dispatch/scripts/toolkit/inspection-sync.ts";
@@ -273,10 +273,6 @@ describe("inspection carry across a clean sync", () => {
     ruled = git.commit(f.root);
   });
 
-  after(() => {
-    f.cleanup();
-  });
-
   const tree = async (commit: string) => {
     const result = await git.run(["git", "rev-parse", `${commit}^{tree}`], {
       cwd: f.root,
@@ -346,7 +342,6 @@ describe("inspection carry across a clean sync", () => {
   for (const [group, cases, expected] of table) {
     test(group, async () => {
       for (const item of cases) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- the cases share one checkout.
         assert.equal(await carries(item), expected, item.name);
       }
     });

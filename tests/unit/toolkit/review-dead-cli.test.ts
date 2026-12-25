@@ -103,36 +103,30 @@ test("dead-CLI breaker routes round 3 to the reserve", async () => {
   let step = 0;
   deadClaude(f, () => step);
 
-  try {
-    const claudeLaunches: number[] = [];
-    const reserveLaunches: number[] = [];
+  const claudeLaunches: number[] = [];
+  const reserveLaunches: number[] = [];
 
-    for (step = 1; step <= 3; step += 1) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const { providers, summary } = await deadRound(f);
-      claudeLaunches.push(count(providers, "claude"));
-      reserveLaunches.push(count(providers, "copilot"));
-      // The routed round launches no claude, so only the summary shows why the reserve answers.
-      assert.match(
-        summary,
-        step < 3
-          ? /; fallback claude\[0\]: \S+ took over from \S+ \(/u
-          : /; fallback claude\[0\]: \S+ took over from \S+ \(dead-cli-breaker\)/u
-      );
+  for (step = 1; step <= 3; step += 1) {
+    const { providers, summary } = await deadRound(f);
+    claudeLaunches.push(count(providers, "claude"));
+    reserveLaunches.push(count(providers, "copilot"));
+    // The routed round launches no claude, so only the summary shows why the reserve answers.
+    assert.match(
+      summary,
+      step < 3
+        ? /; fallback claude\[0\]: \S+ took over from \S+ \(/u
+        : /; fallback claude\[0\]: \S+ took over from \S+ \(dead-cli-breaker\)/u
+    );
 
-      if (step < 3) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await settleRound(f, step);
-      }
+    if (step < 3) {
+      await settleRound(f, step);
     }
-
-    assert.deepEqual(claudeLaunches, [1, 1, 0]);
-    assert.deepEqual(reserveLaunches, [1, 1, 1]);
-    // Only the two full-cascade rounds write verdicts; the routed round writes none.
-    assert.equal(deadCliVerdicts(f), 2);
-  } finally {
-    f.cleanup();
   }
+
+  assert.deepEqual(claudeLaunches, [1, 1, 0]);
+  assert.deepEqual(reserveLaunches, [1, 1, 1]);
+  // Only the two full-cascade rounds write verdicts; the routed round writes none.
+  assert.equal(deadCliVerdicts(f), 2);
 });
 
 test("a host reserve reports the failed CLI model while it is pending and after it answers", async () => {
@@ -174,23 +168,19 @@ test("a host reserve reports the failed CLI model while it is pending and after 
   const reported = ({ value }: Awaited<ReturnType<typeof call>>) =>
     value.fallbacks.map(({ slot, by }) => ({ slot, by }));
 
-  try {
-    const launched = await call();
-    assert.equal(launched.output.reason, "native-pending");
-    assert.match(launched.output.summary, note);
-    assert.deepEqual(reported(launched), taken);
+  const launched = await call();
+  assert.equal(launched.output.reason, "native-pending");
+  assert.match(launched.output.summary, note);
+  assert.deepEqual(reported(launched), taken);
 
-    fs.writeFileSync(
-      defined(launched.value.pending?.[0]).replyPath,
-      report("§ Work", "Reserve defect", "SHOULD")
-    );
-    const settled = await call();
-    assert.equal(settled.exit, 0, JSON.stringify(settled.output));
-    assert.match(settled.output.summary, note);
-    assert.deepEqual(reported(settled), taken);
-  } finally {
-    f.cleanup();
-  }
+  fs.writeFileSync(
+    defined(launched.value.pending?.[0]).replyPath,
+    report("§ Work", "Reserve defect", "SHOULD")
+  );
+  const settled = await call();
+  assert.equal(settled.exit, 0, JSON.stringify(settled.output));
+  assert.match(settled.output.summary, note);
+  assert.deepEqual(reported(settled), taken);
 });
 
 test("dead-CLI breaker is bypassed in round 3 by pins naming the target", async () => {
@@ -198,19 +188,13 @@ test("dead-CLI breaker is bypassed in round 3 by pins naming the target", async 
   let step = 0;
   deadClaude(f, () => step);
 
-  try {
-    for (step = 1; step <= 2; step += 1) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await deadRound(f);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await settleRound(f, step);
-    }
-
-    const pinned = await deadRound(f, "(claude, agy)");
-    assert.equal(count(pinned.providers, "claude"), 1);
-  } finally {
-    f.cleanup();
+  for (step = 1; step <= 2; step += 1) {
+    await deadRound(f);
+    await settleRound(f, step);
   }
+
+  const pinned = await deadRound(f, "(claude, agy)");
+  assert.equal(count(pinned.providers, "claude"), 1);
 });
 
 test("dead-CLI breaker holds in a later review", async () => {
@@ -218,36 +202,30 @@ test("dead-CLI breaker holds in a later review", async () => {
   let step = 0;
   deadClaude(f, () => step);
 
-  try {
-    for (step = 1; step <= 3; step += 1) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await deadRound(f);
+  for (step = 1; step <= 3; step += 1) {
+    await deadRound(f);
 
-      if (step < 3) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await settleRound(f, step);
-      }
+    if (step < 3) {
+      await settleRound(f, step);
     }
-
-    assert.equal(deadCliVerdicts(f), 2);
-
-    const design = f.artifact(
-      "strategy.design.md",
-      designSource("A boundary.", "Strategy")
-    );
-
-    f.artifact("strategy.design.context.md", CONTEXT_MAP);
-    f.launches.length = 0;
-    const second = await f.call("design", design);
-
-    assert.equal(second.exit, 0, JSON.stringify(second.output));
-    assert.deepEqual(f.launches.map((launch) => launch.platform).toSorted(), [
-      "agy",
-      "copilot",
-    ]);
-  } finally {
-    f.cleanup();
   }
+
+  assert.equal(deadCliVerdicts(f), 2);
+
+  const design = f.artifact(
+    "strategy.design.md",
+    designSource("A boundary.", "Strategy")
+  );
+
+  f.artifact("strategy.design.context.md", CONTEXT_MAP);
+  f.launches.length = 0;
+  const second = await f.call("design", design);
+
+  assert.equal(second.exit, 0, JSON.stringify(second.output));
+  assert.deepEqual(f.launches.map((launch) => launch.platform).toSorted(), [
+    "agy",
+    "copilot",
+  ]);
 });
 
 // SECTION: Dead-slot coverage
@@ -296,7 +274,6 @@ const deadCoverage = async (
 
   let head = "head-0";
 
-  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
   f.deps.run = (argv) =>
     Promise.resolve({
       exit: 0,
@@ -389,134 +366,113 @@ const deadSlot = (d: DeadCoverage) =>
 test("coverage: a continuation whose only open slot is dead runs the narrowed live target and names the skipped slot", async () => {
   const d = await deadCoverage(6);
 
-  try {
-    await reachDeadContinuation(d, "CONSIDER");
-    const third = await d.run();
-    assert.equal(third.result.exit, 0, JSON.stringify(third.result.output));
-    assert.deepEqual(third.platforms, ["claude"]);
-    assert.match(d.round(3).scope, /^Re-review round 3 \(narrowed\)/u);
-    assert.equal(d.round(3).coverage, undefined);
-    assert.ok(
-      third.result.output.summary.includes(
-        `${deadSlot(d)} skipped (dead-cli-breaker)`
-      ),
-      third.result.output.summary
-    );
+  await reachDeadContinuation(d, "CONSIDER");
+  const third = await d.run();
+  assert.equal(third.result.exit, 0, JSON.stringify(third.result.output));
+  assert.deepEqual(third.platforms, ["claude"]);
+  assert.match(d.round(3).scope, /^Re-review round 3 \(narrowed\)/u);
+  assert.equal(d.round(3).coverage, undefined);
+  assert.ok(
+    third.result.output.summary.includes(
+      `${deadSlot(d)} skipped (dead-cli-breaker)`
+    ),
+    third.result.output.summary
+  );
 
-    // A skipped slot stays open, so the decision that delivery reads is unchanged.
-    assert.ok(
-      third.result.output.summary.includes(
-        `coverage majority, open: ${deadSlot(d)}`
-      ),
-      third.result.output.summary
-    );
-  } finally {
-    d.f.cleanup();
-  }
+  // A skipped slot stays open, so the decision that delivery reads is unchanged.
+  assert.ok(
+    third.result.output.summary.includes(
+      `coverage majority, open: ${deadSlot(d)}`
+    ),
+    third.result.output.summary
+  );
 });
 
 test("coverage: a dead slot first in the previous roster is not the narrowed target", async () => {
   const d = await deadCoverage(6, ["agy"], ["agy", "claude", "codex"]);
 
-  try {
-    await reachDeadContinuation(d, "CONSIDER");
-    assert.equal(
-      d.round(2).roster.find((slot) => !slot.reserve)?.platform,
-      "agy"
-    );
-    const third = await d.run();
-    assert.equal(third.result.exit, 0, JSON.stringify(third.result.output));
-    assert.deepEqual(third.platforms, ["claude"]);
-    assert.match(d.round(3).scope, /^Re-review round 3 \(narrowed\)/u);
-  } finally {
-    d.f.cleanup();
-  }
+  await reachDeadContinuation(d, "CONSIDER");
+  assert.equal(
+    d.round(2).roster.find((slot) => !slot.reserve)?.platform,
+    "agy"
+  );
+  const third = await d.run();
+  assert.equal(third.result.exit, 0, JSON.stringify(third.result.output));
+  assert.deepEqual(third.platforms, ["claude"]);
+  assert.match(d.round(3).scope, /^Re-review round 3 \(narrowed\)/u);
 });
 
 test("coverage: a decisive finding keeps the full roster while the dead slot is skipped from coverage", async () => {
   const d = await deadCoverage(6);
 
-  try {
-    await reachDeadContinuation(d, "SHOULD");
-    const third = await d.run();
-    assert.equal(third.result.exit, 0, JSON.stringify(third.result.output));
-    assert.deepEqual(third.platforms, ["claude", "codex"]);
-    assert.deepEqual(
-      d.round(3).roster.map((slot) => slot.platform),
-      ["claude", "agy", "codex"]
-    );
-    assert.match(d.round(3).scope, /^Re-review round 3 \(full\)/u);
-    assert.equal(d.round(3).coverage, undefined);
-    assert.ok(
-      third.result.output.summary.includes(
-        `${deadSlot(d)} skipped (dead-cli-breaker)`
-      ),
-      third.result.output.summary
-    );
-  } finally {
-    d.f.cleanup();
-  }
+  await reachDeadContinuation(d, "SHOULD");
+  const third = await d.run();
+  assert.equal(third.result.exit, 0, JSON.stringify(third.result.output));
+  assert.deepEqual(third.platforms, ["claude", "codex"]);
+  assert.deepEqual(
+    d.round(3).roster.map((slot) => slot.platform),
+    ["claude", "agy", "codex"]
+  );
+  assert.match(d.round(3).scope, /^Re-review round 3 \(full\)/u);
+  assert.equal(d.round(3).coverage, undefined);
+  assert.ok(
+    third.result.output.summary.includes(
+      `${deadSlot(d)} skipped (dead-cli-breaker)`
+    ),
+    third.result.output.summary
+  );
 });
 
 test("coverage: past the cap a dead slot admits no free or granted coverage round", async () => {
   const d = await deadCoverage(2);
 
-  try {
-    const first = await d.run();
-    assert.equal(first.result.exit, 0);
+  const first = await d.run();
+  assert.equal(first.result.exit, 0);
 
-    const second = await d.run();
-    assert.equal(second.result.exit, 0, JSON.stringify(second.result.output));
-    assert.deepEqual(second.platforms, ["agy"]);
+  const second = await d.run();
+  assert.equal(second.result.exit, 0, JSON.stringify(second.result.output));
+  assert.deepEqual(second.platforms, ["agy"]);
 
-    const budget = () =>
-      admission(d.f.session, foldLedger(d.f.session), "code-integration")
-        .budget;
+  const budget = () =>
+    admission(d.f.session, foldLedger(d.f.session), "code-integration").budget;
 
-    assert.equal(budget().state, "optional");
+  assert.equal(budget().state, "optional");
 
-    await appendRecords(
-      d.f.session,
-      {
-        kind: "escalation",
-        by: "user",
-        quote: "one more try",
-        key: "coverage:code-integration:1",
-        data: {
-          id: "coverage:code-integration:1",
-          state: "resolved",
-          summary: "grant: platform restored",
-        },
+  await appendRecords(
+    d.f.session,
+    {
+      kind: "escalation",
+      by: "user",
+      quote: "one more try",
+      key: "coverage:code-integration:1",
+      data: {
+        id: "coverage:code-integration:1",
+        state: "resolved",
+        summary: "grant: platform restored",
       },
-      d.f.deps
-    );
+    },
+    d.f.deps
+  );
 
-    const { state, coverage } = budget();
+  const { state, coverage } = budget();
 
-    assert.equal(state, "optional", "a grant admits no dead slot");
-    assert.equal(coverage?.state === "readable" && coverage.use, undefined);
-  } finally {
-    d.f.cleanup();
-  }
+  assert.equal(state, "optional", "a grant admits no dead slot");
+  assert.equal(coverage?.state === "readable" && coverage.use, undefined);
 });
 
 test("coverage: when every open slot is dead and the decision is user, past the cap the round asks for the user's accept", async () => {
   // Only claude completes, so two dead slots leave no coverage majority.
   const d = await deadCoverage(2, ["agy", "codex"]);
 
-  try {
-    const first = await d.run();
-    assert.equal(first.result.exit, 0, JSON.stringify(first.result.output));
+  const first = await d.run();
+  assert.equal(first.result.exit, 0, JSON.stringify(first.result.output));
 
-    const second = await d.run();
-    assert.equal(second.result.exit, 0, JSON.stringify(second.result.output));
-    assert.deepEqual(second.platforms, ["agy", "codex"]);
+  const second = await d.run();
+  assert.equal(second.result.exit, 0, JSON.stringify(second.result.output));
+  assert.deepEqual(second.platforms, ["agy", "codex"]);
 
-    const stopped = await d.run();
-    assert.equal(stopped.result.output.reason, "coverage-decision");
-    assert.match(stopped.result.output.summary, /accept/u);
-    assert.deepEqual(stopped.platforms, []);
-  } finally {
-    d.f.cleanup();
-  }
+  const stopped = await d.run();
+  assert.equal(stopped.result.output.reason, "coverage-decision");
+  assert.match(stopped.result.output.summary, /accept/u);
+  assert.deepEqual(stopped.platforms, []);
 });

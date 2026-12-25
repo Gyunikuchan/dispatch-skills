@@ -107,7 +107,6 @@ test("probes every platform across supported and unsupported OS sandboxes", asyn
   assert.match(claudeRemediation, /use an OS that supports its sandbox/u);
 
   for (const os of ["linux", "darwin"] as const) {
-    // eslint-disable-next-line no-await-in-loop
     const outcome = await probePlatforms(
       probes.map((row) => target(row.platform, row.platform !== "agy")),
       deps(
@@ -148,7 +147,6 @@ test("establishes binaryFound via --version exit and fails broken CLI exits", as
   ] as const;
 
   for (const [output, category] of cases) {
-    // eslint-disable-next-line no-await-in-loop
     const row = await rows(
       "codex",
       // eslint-disable-next-line typescript/await-thenable, typescript/return-await -- mock value is wrapped by async on return.
@@ -253,11 +251,9 @@ test("probes OpenCode standalone readiness and Linux bwrapArgv", async () => {
   ] as const;
 
   for (const [output, readiness, failureCategory] of matrix) {
-    // eslint-disable-next-line no-await-in-loop
     const outcome = await rows(
       "opencode",
       deps(
-        // eslint-disable-next-line eslint/no-shadow -- fixture-local name intentionally mirrors the outer contract.
         async (_bin, args) =>
           // eslint-disable-next-line typescript/await-thenable, typescript/return-await -- mock value is wrapped by async on return.
           await (args.includes("debug") ? output : result()),
@@ -272,11 +268,9 @@ test("probes OpenCode standalone readiness and Linux bwrapArgv", async () => {
   }
 
   for (const output of [result("", 1), { ...result(), errorCode: "ENOENT" }]) {
-    // eslint-disable-next-line no-await-in-loop
     const outcome = await rows(
       "opencode",
       deps(
-        // eslint-disable-next-line eslint/no-shadow -- fixture-local name intentionally mirrors the outer contract.
         async (bin, args) =>
           // eslint-disable-next-line typescript/await-thenable, typescript/return-await -- mock value is wrapped by async on return.
           await (bin === "bwrap"
@@ -320,7 +314,6 @@ test("enforces platform budgets across queued and active timeouts", async () => 
       makeOsEnv("linux", true)
     );
 
-    // eslint-disable-next-line no-await-in-loop
     const { probes } = await probePlatforms(
       platforms.map((name) => target(name)),
       { ...options, now: () => now }

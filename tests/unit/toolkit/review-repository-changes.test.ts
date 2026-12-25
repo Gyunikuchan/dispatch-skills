@@ -277,14 +277,11 @@ const readFailures: [
 test("repository changes report an unavailable check and keep replies when a stat, read or readlink of the checkout fails", async (t) => {
   // Modes share the global fs mocks, so a parallel restore would drop another mode's patch.
   for (const [mode, patch] of readFailures) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential modes keep each fs patch isolated
     const task = await nativeTask(2);
 
     try {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- one task per mode
       await task.launch();
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- one task per mode
       const waved = await task.wave();
 
       task.edit(`edit for ${mode}\n`);
@@ -292,7 +289,6 @@ test("repository changes report an unavailable check and keep replies when a sta
 
       const restore = patch(t, path.join(task.f.root, "src/work.ts"));
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- one task per mode
       const done = await (async () => {
         try {
           return await task.finish();

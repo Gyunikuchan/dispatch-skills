@@ -159,7 +159,6 @@ test("deadline notice: continue-resume omits wrap-up time once wrap-up instant h
   for (let t = 0; t < 1_920_000; t += 60_000) {
     h.clock.advance(60_000);
     h.activity();
-    // eslint-disable-next-line no-await-in-loop
     await flush();
   }
 
@@ -208,7 +207,6 @@ test("wrap-up stop: Codex thread event stops and resumes with wrap-up inside fiv
   for (let t = 0; t < 1_500_000; t += 60_000) {
     h.clock.advance(60_000);
     h.activity();
-    // eslint-disable-next-line no-await-in-loop
     await flush();
   }
 
@@ -250,7 +248,6 @@ test("wrap-up stop: a run without a nameable session runs to the deadline kill",
   for (let t = 0; t < 1_500_000; t += 60_000) {
     h.clock.advance(60_000);
     h.activity();
-    // eslint-disable-next-line no-await-in-loop
     await flush();
   }
 
@@ -284,7 +281,6 @@ test("wrap-up stop: a run under ten minutes never stops early", async () => {
   for (let t = 0; t < 4 * 60_000; t += 60_000) {
     h.clock.advance(60_000);
     h.activity();
-    // eslint-disable-next-line no-await-in-loop
     await flush();
   }
 
@@ -438,12 +434,9 @@ test("wrap-up stop: stall-resumed launch reuses resume id when partial log names
       h.ports
     );
 
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     h.finish(ok({ exit: 1, stdout: "empty one" }));
-    // eslint-disable-next-line no-await-in-loop
     await flush();
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     assert.match(h.launches[1]?.argv[1] ?? "", /resume:sess-stall-1/u);
     h.fs.writeText("/r/log", "");
@@ -451,21 +444,18 @@ test("wrap-up stop: stall-resumed launch reuses resume id when partial log names
     for (let t = h.clock.now(); t < 1_500_000; t += 60_000) {
       h.clock.advance(60_000);
       h.activity();
-      // eslint-disable-next-line no-await-in-loop
       await flush();
     }
 
     assert.deepEqual(h.signals, ["-50:SIGTERM"]);
     h.finish(ok({ exit: null, stdout: "" }));
-    // eslint-disable-next-line no-await-in-loop
     await flush();
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     assert.equal(h.launches.length, 3);
     assert.match(h.launches[2]?.argv[1] ?? "", /resume:sess-stall-1/u);
     assert.ok((h.launches[2]?.argv[2] ?? "").includes("Wrap up"));
     h.finish(ok({ stdout: "FINAL" }));
-    // eslint-disable-next-line no-await-in-loop, unicorn/no-await-expression-member -- sequential settle await is required and asserted directly.
+    // eslint-disable-next-line unicorn/no-await-expression-member -- sequential settle await is required and asserted directly.
     assert.equal((await run).outcome.status, "ok");
   }
 });
@@ -486,7 +476,6 @@ test("wrap-up budget: wrap-up happens at most once per run", async () => {
   for (let t = 0; t < 1_500_000; t += 60_000) {
     h.clock.advance(60_000);
     h.activity();
-    // eslint-disable-next-line no-await-in-loop
     await flush();
   }
 
@@ -532,9 +521,7 @@ test("wrap-up budget: wrap-up after three stall resumes records nudge and wrapUp
         idleMs: IDLE_TIMEOUT_MS,
       })
     );
-    // eslint-disable-next-line no-await-in-loop
     await flush();
-    // eslint-disable-next-line no-await-in-loop
     await flush();
   }
 
@@ -545,7 +532,6 @@ test("wrap-up budget: wrap-up after three stall resumes records nudge and wrapUp
   for (let t = h.clock.now(); t < 1_500_000; t += 60_000) {
     h.clock.advance(60_000);
     h.activity();
-    // eslint-disable-next-line no-await-in-loop
     await flush();
   }
 
@@ -602,21 +588,16 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
       h.ports
     );
 
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     h.clock.advance(1_500_000);
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     h.finish(ok({ exit: 1, stdout: "first config" }));
-    // eslint-disable-next-line no-await-in-loop
     await flush();
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     assert.equal(h.launches.length, 2, String(reachesDeadline));
 
     if (reachesDeadline) {
       h.clock.advance(300_000);
-      // eslint-disable-next-line no-await-in-loop
       await flush();
     }
 
@@ -627,7 +608,6 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
           : { exit: 1, stdout: "resume empty" }
       )
     );
-    // eslint-disable-next-line no-await-in-loop
     const done = await run;
     assert.equal(h.launches.length, 2, String(reachesDeadline));
     assert.equal(
@@ -707,7 +687,6 @@ test("wrap-up stop: Copilot with streamed output stops and resumes with wrap-up"
   for (let t = 0; t < 1_500_000; t += 60_000) {
     h.clock.advance(60_000);
     h.activity();
-    // eslint-disable-next-line no-await-in-loop
     await flush();
   }
 
@@ -754,7 +733,6 @@ test("wrap-up stop: Copilot without streamed output runs to the deadline kill", 
   for (let t = 0; t < 1_500_000; t += 60_000) {
     h.clock.advance(60_000);
     h.activity();
-    // eslint-disable-next-line no-await-in-loop
     await flush();
   }
 
@@ -789,7 +767,6 @@ test("wrap-up stop: OpenCode session event stops and resumes with wrap-up", asyn
   for (let t = 0; t < 1_500_000; t += 60_000) {
     h.clock.advance(60_000);
     h.activity();
-    // eslint-disable-next-line no-await-in-loop
     await flush();
   }
 
@@ -873,7 +850,6 @@ test("wrap-up stop: teardown failure returns timeout with no resume", async () =
   for (let t = 0; t < 1_500_000; t += 60_000) {
     h.activity();
     h.clock.advance(60_000);
-    // eslint-disable-next-line no-await-in-loop
     await flush();
   }
 
@@ -1094,10 +1070,8 @@ test("windows launches keep the full guardrail without an inline nudge", async (
       h.ports
     );
 
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     h.finish(ok({ stdout: "FINAL" }));
-    // eslint-disable-next-line no-await-in-loop
     await run;
     const spilled = h.fs.files.get("/r/brief.md") ?? "";
     assert.ok(spilled.startsWith(GUARDRAIL_HEADER), name);
@@ -1230,7 +1204,6 @@ test("early stop: the latest armed time wins, earlier or later", async () => {
     [4, 10],
   ] as const) {
     const signal = earlyStop();
-    // eslint-disable-next-line no-await-in-loop -- each case runs its own harness in turn.
     const { h, run } = await startEarly(claude, signal);
     signal.arm(first * MINUTE);
     signal.arm(second * MINUTE);
@@ -1238,10 +1211,8 @@ test("early stop: the latest armed time wins, earlier or later", async () => {
     assert.deepEqual(h.signals, []);
     h.clock.advance(1);
     assert.deepEqual(h.signals, ["-50:SIGTERM"]);
-    // eslint-disable-next-line no-await-in-loop
     await settleStop(h);
     h.finish(ok({ stdout: claudeFinal }));
-    // eslint-disable-next-line no-await-in-loop
     await run;
   }
 });
@@ -1249,21 +1220,18 @@ test("early stop: the latest armed time wins, earlier or later", async () => {
 test("early stop: a disarmed time and one at the deadline wrap-up time leave the run unchanged", async () => {
   for (const second of [null, 25 * MINUTE]) {
     const signal = earlyStop();
-    // eslint-disable-next-line no-await-in-loop -- each case runs its own harness in turn.
     const { h, run } = await startEarly(claude, signal);
     signal.arm(8 * MINUTE);
     signal.arm(second);
     h.clock.advance(25 * MINUTE - 1);
     assert.deepEqual(h.signals, []);
     h.clock.advance(1);
-    // eslint-disable-next-line no-await-in-loop
     await settleStop(h);
     const prompt = h.launches[1]?.argv.join("\n") ?? "";
     assert.ok(
       prompt.includes(`[DEADLINE]: ${new Date(30 * MINUTE).toISOString()}`)
     );
     h.finish(ok({ stdout: claudeFinal }));
-    // eslint-disable-next-line no-await-in-loop
     await run;
     assert.deepEqual(signal.reports, []);
   }

@@ -61,35 +61,29 @@ test("hostOf accepts exactly the registry platform ids", () => {
 test("tool calls take the host from the manifest and ignore env platform markers", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const setHost = (host: string | number | undefined) => {
-      patchManifest(f.session, { host });
-    };
+  const setHost = (host: string | number | undefined) => {
+    patchManifest(f.session, { host });
+  };
 
-    const seen: unknown[] = [];
+  const seen: unknown[] = [];
 
-    // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-    const handler = async ({ host }: { host: string | null }) => {
-      seen.push(host);
+  const handler = async ({ host }: { host: string | null }) => {
+    seen.push(host);
 
-      return { ok: true, value: null, summary: "seen", exit: 0 as const };
-    };
+    return { ok: true, value: null, summary: "seen", exit: 0 as const };
+  };
 
-    const call = async (env: NodeJS.ProcessEnv) =>
-      await expectCall(f, 0, ["lint", "run", "x"], { handler, env });
+  const call = async (env: NodeJS.ProcessEnv) =>
+    await expectCall(f, 0, ["lint", "run", "x"], { handler, env });
 
-    setHost("copilot");
-    await call({ CLAUDECODE: "1" });
-    assert.equal(seen.pop(), "copilot");
+  setHost("copilot");
+  await call({ CLAUDECODE: "1" });
+  assert.equal(seen.pop(), "copilot");
 
-    // Absent or invalid stored hosts mean no host; env platform markers never fill it in.
-    for (const host of [undefined, "github-copilot", 3]) {
-      setHost(host);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await call({ CODEX_THREAD_ID: "t", CLAUDECODE: "1" });
-      assert.equal(seen.pop(), null, String(host));
-    }
-  } finally {
-    f.cleanup();
+  // Absent or invalid stored hosts mean no host; env platform markers never fill it in.
+  for (const host of [undefined, "github-copilot", 3]) {
+    setHost(host);
+    await call({ CODEX_THREAD_ID: "t", CLAUDECODE: "1" });
+    assert.equal(seen.pop(), null, String(host));
   }
 });

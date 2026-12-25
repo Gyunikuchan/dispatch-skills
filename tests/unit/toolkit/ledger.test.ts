@@ -47,114 +47,104 @@ const seqOf = (value: unknown) =>
 test("ledger records preserve retries and refuse a corrupt row", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const input = f.artifact("record.json", "");
+  const input = f.artifact("record.json", "");
 
-    const call = async (record: unknown) => {
-      fs.writeFileSync(input, JSON.stringify(record));
+  const call = async (record: unknown) => {
+    fs.writeFileSync(input, JSON.stringify(record));
 
-      return await callTool(f, ["ledger", "append", input]);
-    };
+    return await callTool(f, ["ledger", "append", input]);
+  };
 
-    const hello = note("a", "hello");
+  const hello = note("a", "hello");
 
-    const callResult = await call(hello);
+  const callResult = await call(hello);
 
-    assert.equal(seqOf(callResult.value), 1);
-    const callResult2 = await call(hello);
+  assert.equal(seqOf(callResult.value), 1);
+  const callResult2 = await call(hello);
 
-    assert.equal(
-      narrow(callResult2.value, withFields({ deduped: flag })).deduped,
-      true
-    );
-    assert.equal(foldLedger(f.session).records.length, 1);
-    const callResult3 = await call(note("a", "other"));
+  assert.equal(
+    narrow(callResult2.value, withFields({ deduped: flag })).deduped,
+    true
+  );
+  assert.equal(foldLedger(f.session).records.length, 1);
+  const callResult3 = await call(note("a", "other"));
 
-    assert.equal(callResult3.output.reason, "key-conflict");
-    const callResult5 = await call(note("b"));
+  assert.equal(callResult3.output.reason, "key-conflict");
+  const callResult5 = await call(note("b"));
 
-    assert.equal(seqOf(callResult5.value), 2);
+  assert.equal(seqOf(callResult5.value), 2);
 
-    const waiver = {
-      kind: "waiver",
-      by: "user",
-      quote: "approve",
-      data: { criterion: "SC1", reason: "ok" },
-    };
+  const waiver = {
+    kind: "waiver",
+    by: "user",
+    quote: "approve",
+    data: { criterion: "SC1", reason: "ok" },
+  };
 
-    const first = await call(waiver);
-    const callResult6 = await call(waiver);
+  const first = await call(waiver);
+  const callResult6 = await call(waiver);
 
-    assert.equal(seqOf(callResult6.value), seqOf(first.value));
-    writeDb(f.session, (tx) => {
-      tx.prepare(
-        "INSERT INTO ledger(seq, kind, key, by, at, record) VALUES (99, 'note', 'bad', 'orchestrator', 'x', 'not json')"
-      ).run();
-    });
-    const callResult7 = await call(note("c"));
+  assert.equal(seqOf(callResult6.value), seqOf(first.value));
+  writeDb(f.session, (tx) => {
+    tx.prepare(
+      "INSERT INTO ledger(seq, kind, key, by, at, record) VALUES (99, 'note', 'bad', 'orchestrator', 'x', 'not json')"
+    ).run();
+  });
+  const callResult7 = await call(note("c"));
 
-    assert.equal(callResult7.output.reason, "ledger-corrupt");
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(callResult7.output.reason, "ledger-corrupt");
 });
 
 test("a corrupt row names its sequence, its kind when readable and the failing field", () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const stored = {
-      seq: 7,
-      at: "2026-01-01T00:00:00.000Z",
-      by: "orchestrator",
-      key: "bad",
-    };
+  const stored = {
+    seq: 7,
+    at: "2026-01-01T00:00:00.000Z",
+    by: "orchestrator",
+    key: "bad",
+  };
 
-    const corrupt = (record: string) => {
-      writeDb(f.session, (tx) => {
-        tx.prepare("DELETE FROM ledger").run();
-        tx.prepare(
-          "INSERT INTO ledger(seq, kind, key, by, at, record) VALUES (7, 'note', 'bad', 'orchestrator', 'x', ?)"
-        ).run(record);
-      });
+  const corrupt = (record: string) => {
+    writeDb(f.session, (tx) => {
+      tx.prepare("DELETE FROM ledger").run();
+      tx.prepare(
+        "INSERT INTO ledger(seq, kind, key, by, at, record) VALUES (7, 'note', 'bad', 'orchestrator', 'x', ?)"
+      ).run(record);
+    });
 
-      try {
-        foldLedger(f.session);
-      } catch (error) {
-        return narrow(error, refusal);
-      }
-
-      return assert.fail("the fold read a corrupt row");
-    };
-
-    const field = corrupt(
-      JSON.stringify({ ...stored, kind: "note", data: {} })
-    );
-
-    assert.equal(field.reason, "ledger-corrupt");
-    assert.match(
-      field.message ?? "",
-      /^invalid record at seq 7, kind note: .*data\.text/u
-    );
-
-    // An unreadable kind stays out of the message.
-    for (const record of ["not json", JSON.stringify({ ...stored, kind: 5 })]) {
-      const unreadable = corrupt(record).message ?? "";
-
-      assert.match(unreadable, /^invalid record at seq 7: ./u, record);
+    try {
+      foldLedger(f.session);
+    } catch (error) {
+      return narrow(error, refusal);
     }
 
-    const moved = corrupt(
-      JSON.stringify({ ...stored, seq: 8, kind: "note", data: { text: "x" } })
-    );
+    return assert.fail("the fold read a corrupt row");
+  };
 
-    assert.match(
-      moved.message ?? "",
-      /^invalid record at seq 7, kind note: seq is 8/u
-    );
-  } finally {
-    f.cleanup();
+  const field = corrupt(JSON.stringify({ ...stored, kind: "note", data: {} }));
+
+  assert.equal(field.reason, "ledger-corrupt");
+  assert.match(
+    field.message ?? "",
+    /^invalid record at seq 7, kind note: .*data\.text/u
+  );
+
+  // An unreadable kind stays out of the message.
+  for (const record of ["not json", JSON.stringify({ ...stored, kind: 5 })]) {
+    const unreadable = corrupt(record).message ?? "";
+
+    assert.match(unreadable, /^invalid record at seq 7: ./u, record);
   }
+
+  const moved = corrupt(
+    JSON.stringify({ ...stored, seq: 8, kind: "note", data: { text: "x" } })
+  );
+
+  assert.match(
+    moved.message ?? "",
+    /^invalid record at seq 7, kind note: seq is 8/u
+  );
 });
 
 test("ledger append processes record arrays atomically", async () => {
@@ -189,62 +179,58 @@ test("ledger append processes record arrays atomically", async () => {
   // SECTION: sequential in-memory fold
   const f = sessionFixture({ memory: true });
 
-  try {
-    f.artifact("mission.spec.md", "# Mission\n");
-    f.artifact("work.plan.md", "# Work\n");
+  f.artifact("mission.spec.md", "# Mission\n");
+  f.artifact("work.plan.md", "# Work\n");
 
-    const bind = {
-      kind: "bind",
-      key: "bind",
+  const bind = {
+    kind: "bind",
+    key: "bind",
+    by: "orchestrator",
+    data: { spec: "mission.spec.md", plan: "work.plan.md" },
+  };
+
+  const hashes = currentHashes(f.root, bind.data);
+
+  const records = [
+    {
+      kind: "level",
+      key: "level-high",
       by: "orchestrator",
-      data: { spec: "mission.spec.md", plan: "work.plan.md" },
-    };
+      data: { level: "high" },
+    },
+    bind,
+    {
+      kind: "confirm",
+      key: "confirm-spec",
+      by: "user",
+      quote: "confirmed",
+      data: { spec: hashes.spec },
+    },
+    {
+      kind: "approval",
+      key: "approval-artifacts",
+      by: "user",
+      quote: "approved",
+      data: { spec: hashes.spec, plan: hashes.plan },
+    },
+  ];
 
-    const hashes = currentHashes(f.root, bind.data);
+  const appended = await appendRecords(f.session, records, f.deps);
 
-    const records = [
-      {
-        kind: "level",
-        key: "level-high",
-        by: "orchestrator",
-        data: { level: "high" },
-      },
-      bind,
-      {
-        kind: "confirm",
-        key: "confirm-spec",
-        by: "user",
-        quote: "confirmed",
-        data: { spec: hashes.spec },
-      },
-      {
-        kind: "approval",
-        key: "approval-artifacts",
-        by: "user",
-        quote: "approved",
-        data: { spec: hashes.spec, plan: hashes.plan },
-      },
-    ];
-
-    const appended = await appendRecords(f.session, records, f.deps);
-
-    assert.deepEqual(appended.warnings, []);
-    assert.deepEqual(appended.results, [
-      { seq: 1, deduped: false },
-      { seq: 2, deduped: false },
-      { seq: 3, deduped: false },
-      { seq: 4, deduped: false },
-    ]);
-    assert.deepEqual(leaseNames(f.session), []);
-    assert.deepEqual(foldLedger(f.session), appended.fold);
-  } finally {
-    f.cleanup();
-  }
+  assert.deepEqual(appended.warnings, []);
+  assert.deepEqual(appended.results, [
+    { seq: 1, deduped: false },
+    { seq: 2, deduped: false },
+    { seq: 3, deduped: false },
+    { seq: 4, deduped: false },
+  ]);
+  assert.deepEqual(leaseNames(f.session), []);
+  assert.deepEqual(foldLedger(f.session), appended.fold);
 
   // SECTION: bind validation rejects every batch item before any write
   const g = sessionFixture({ memory: true });
 
-  try {
+  {
     g.artifact("mission.spec.md", "# Mission\n");
     g.artifact("work.plan.md", "# Work\n");
     g.artifact("strategy.design.md", "# Strategy\n");
@@ -272,7 +258,6 @@ test("ledger append processes record arrays atomically", async () => {
     ];
 
     for (const [record, pattern] of cases) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await assert.rejects(
         appendRecords(g.session, [record, note("after-bind")], g.deps),
         (error) =>
@@ -281,284 +266,265 @@ test("ledger append processes record arrays atomically", async () => {
       );
       assert.equal(foldLedger(g.session).lastSeq, 0);
     }
-  } finally {
-    g.cleanup();
   }
 
   // SECTION: onCommit and AppendResult shapes
   const r = sessionFixture({ memory: true });
 
-  try {
-    const rulings = [
-      {
-        kind: "ruling",
-        key: "ruling-F001",
-        by: "orchestrator",
-        data: {
-          subject: "review:plan-work.plan:R1-F001",
-          ruling: "accepted",
-          fix: "proposed",
-          rationale: "Fixed",
-        },
+  const rulings = [
+    {
+      kind: "ruling",
+      key: "ruling-F001",
+      by: "orchestrator",
+      data: {
+        subject: "review:plan-work.plan:R1-F001",
+        ruling: "accepted",
+        fix: "proposed",
+        rationale: "Fixed",
       },
-      {
-        kind: "ruling",
-        key: "ruling-F002",
-        by: "orchestrator",
-        data: {
-          subject: "review:plan-work.plan:R1-F002",
-          ruling: "deferred",
-          rationale: "Later",
-        },
+    },
+    {
+      kind: "ruling",
+      key: "ruling-F002",
+      by: "orchestrator",
+      data: {
+        subject: "review:plan-work.plan:R1-F002",
+        ruling: "deferred",
+        rationale: "Later",
       },
-    ];
+    },
+  ];
 
-    const append = async (records: readonly unknown[]) => {
-      const { results, fold } = await appendRecords(r.session, records, r.deps);
+  const append = async (records: readonly unknown[]) => {
+    const { results, fold } = await appendRecords(r.session, records, r.deps);
 
-      return { results, lastSeq: fold.lastSeq };
-    };
+    return { results, lastSeq: fold.lastSeq };
+  };
 
-    const result = await append(rulings);
+  const result = await append(rulings);
 
-    assert.deepEqual(result, {
-      lastSeq: 2,
-      results: [
-        { seq: 1, deduped: false },
-        { seq: 2, deduped: false },
+  assert.deepEqual(result, {
+    lastSeq: 2,
+    results: [
+      { seq: 1, deduped: false },
+      { seq: 2, deduped: false },
+    ],
+  });
+
+  const retried = await append(rulings);
+
+  assert.deepEqual(retried, {
+    lastSeq: 2,
+    results: [
+      { seq: 1, deduped: true },
+      { seq: 2, deduped: true },
+    ],
+  });
+
+  const mixed = await append([rulings[0], note("mixed-note")]);
+
+  assert.deepEqual(mixed, {
+    lastSeq: 3,
+    results: [
+      { seq: 1, deduped: true },
+      { seq: 3, deduped: false },
+    ],
+  });
+  const single = await appendOne(r.session, note("single-note"), r.deps);
+  assert.deepEqual(single, { seq: 4, deduped: false });
+  assert.deepEqual(await appendOne(r.session, note("single-note"), r.deps), {
+    seq: 4,
+    deduped: true,
+  });
+
+  // SECTION: failed batches leave the ledger unchanged
+  const before = foldLedger(r.session).records;
+  await assert.rejects(
+    appendRecords(
+      r.session,
+      [note("conflict", "first"), note("conflict", "second")],
+      r.deps
+    ),
+    (error) => reasonOf(error) === "key-conflict"
+  );
+  assert.deepEqual(foldLedger(r.session).records, before);
+  await assert.rejects(
+    appendRecords(
+      r.session,
+      [
+        note("valid-then-invalid"),
+        { kind: "note", key: "bad", by: "orchestrator", data: {} },
       ],
-    });
+      r.deps
+    ),
+    (error) => reasonOf(error) === "invalid-record"
+  );
+  assert.deepEqual(foldLedger(r.session).records, before);
 
-    const retried = await append(rulings);
-
-    assert.deepEqual(retried, {
-      lastSeq: 2,
-      results: [
-        { seq: 1, deduped: true },
-        { seq: 2, deduped: true },
-      ],
-    });
-
-    const mixed = await append([rulings[0], note("mixed-note")]);
-
-    assert.deepEqual(mixed, {
-      lastSeq: 3,
-      results: [
-        { seq: 1, deduped: true },
-        { seq: 3, deduped: false },
-      ],
-    });
-    const single = await appendOne(r.session, note("single-note"), r.deps);
-    assert.deepEqual(single, { seq: 4, deduped: false });
-    assert.deepEqual(await appendOne(r.session, note("single-note"), r.deps), {
-      seq: 4,
-      deduped: true,
-    });
-
-    // SECTION: failed batches leave the ledger unchanged
-    const before = foldLedger(r.session).records;
-    await assert.rejects(
-      appendRecords(
-        r.session,
-        [note("conflict", "first"), note("conflict", "second")],
-        r.deps
-      ),
-      (error) => reasonOf(error) === "key-conflict"
+  // SECTION: a failing second insert rolls back the whole batch
+  writeDb(r.session, (tx) => {
+    tx.exec(
+      "CREATE TRIGGER abort_second BEFORE INSERT ON ledger WHEN NEW.key = 'trap' BEGIN SELECT RAISE(ABORT, 'trap'); END"
     );
-    assert.deepEqual(foldLedger(r.session).records, before);
-    await assert.rejects(
-      appendRecords(
-        r.session,
-        [
-          note("valid-then-invalid"),
-          { kind: "note", key: "bad", by: "orchestrator", data: {} },
-        ],
-        r.deps
-      ),
-      (error) => reasonOf(error) === "invalid-record"
-    );
-    assert.deepEqual(foldLedger(r.session).records, before);
+  });
+  await assert.rejects(
+    appendRecords(r.session, [note("before-trap"), note("trap")], r.deps),
+    (error) => reasonOf(error) === "state-unreadable"
+  );
+  assert.deepEqual(foldLedger(r.session).records, before);
+  assert.deepEqual(leaseNames(r.session), []);
+  writeDb(r.session, (tx) => {
+    tx.exec("DROP TRIGGER abort_second");
+  });
 
-    // SECTION: a failing second insert rolls back the whole batch
-    writeDb(r.session, (tx) => {
-      tx.exec(
-        "CREATE TRIGGER abort_second BEFORE INSERT ON ledger WHEN NEW.key = 'trap' BEGIN SELECT RAISE(ABORT, 'trap'); END"
-      );
-    });
-    await assert.rejects(
-      appendRecords(r.session, [note("before-trap"), note("trap")], r.deps),
-      (error) => reasonOf(error) === "state-unreadable"
-    );
-    assert.deepEqual(foldLedger(r.session).records, before);
-    assert.deepEqual(leaseNames(r.session), []);
-    writeDb(r.session, (tx) => {
-      tx.exec("DROP TRIGGER abort_second");
-    });
+  // SECTION: work after the append runs inside the lease, and its failure keeps the batch
+  await assert.rejects(
+    withLedger(r.session, r.deps, async ({ appendBatch }) => {
+      await appendBatch([note("kept-a"), note("kept-b")]);
+      assert.deepEqual(leaseNames(r.session), ["session"]);
+      throw new Error("later step failed");
+    }),
+    /later step failed/u
+  );
+  assert.deepEqual(
+    foldLedger(r.session)
+      .records.slice(-2)
+      .map((row) => row.key),
+    ["kept-a", "kept-b"]
+  );
+  assert.deepEqual(leaseNames(r.session), []);
 
-    // SECTION: work after the append runs inside the lease, and its failure keeps the batch
-    await assert.rejects(
-      withLedger(r.session, r.deps, async ({ appendBatch }) => {
-        await appendBatch([note("kept-a"), note("kept-b")]);
-        assert.deepEqual(leaseNames(r.session), ["session"]);
-        throw new Error("later step failed");
-      }),
-      /later step failed/u
-    );
-    assert.deepEqual(
-      foldLedger(r.session)
-        .records.slice(-2)
-        .map((row) => row.key),
-      ["kept-a", "kept-b"]
-    );
-    assert.deepEqual(leaseNames(r.session), []);
-
-    // SECTION: a same-host dead owner's lease yields one stale-lock note
-    writeDb(r.session, (tx) => {
-      tx.prepare(
-        "INSERT INTO leases(name, pid, host, at) VALUES ('session', 7, 'test-host', '2026-01-01T00:00:00.000Z')"
-      ).run();
-    });
-    await appendRecords(r.session, note("after-stale"), r.deps);
-    assert.deepEqual(
-      foldLedger(r.session)
-        .records.map((row) => row.key)
-        .filter((key) => key.startsWith("stale-lock:")),
-      ["stale-lock:test-host:7:2026-01-01T00:00:00.000Z"]
-    );
-    assert.deepEqual(leaseNames(r.session), []);
-  } finally {
-    r.cleanup();
-  }
+  // SECTION: a same-host dead owner's lease yields one stale-lock note
+  writeDb(r.session, (tx) => {
+    tx.prepare(
+      "INSERT INTO leases(name, pid, host, at) VALUES ('session', 7, 'test-host', '2026-01-01T00:00:00.000Z')"
+    ).run();
+  });
+  await appendRecords(r.session, note("after-stale"), r.deps);
+  assert.deepEqual(
+    foldLedger(r.session)
+      .records.map((row) => row.key)
+      .filter((key) => key.startsWith("stale-lock:")),
+    ["stale-lock:test-host:7:2026-01-01T00:00:00.000Z"]
+  );
+  assert.deepEqual(leaseNames(r.session), []);
 
   // SECTION: an empty or non-object batch is refused before any write
   const e = sessionFixture({ memory: true });
 
-  try {
-    const { output } = await expectCall(e, 1, [
-      "ledger",
-      "append",
-      "--json",
-      "[]",
-    ]);
+  const { output } = await expectCall(e, 1, [
+    "ledger",
+    "append",
+    "--json",
+    "[]",
+  ]);
 
-    assert.equal(output.reason, "invalid-record");
-    assert.match(output.summary, /non-empty array/u);
+  assert.equal(output.reason, "invalid-record");
+  assert.match(output.summary, /non-empty array/u);
 
-    for (const input of [[null], [1], ["note"]]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await assert.rejects(
-        appendRecords(e.session, input, e.deps),
-        (error) => reasonOf(error) === "invalid-record"
-      );
-    }
-
-    assert.equal(foldLedger(e.session).lastSeq, 0);
-  } finally {
-    e.cleanup();
+  for (const input of [[null], [1], ["note"]]) {
+    await assert.rejects(
+      appendRecords(e.session, input, e.deps),
+      (error) => reasonOf(error) === "invalid-record"
+    );
   }
+
+  assert.equal(foldLedger(e.session).lastSeq, 0);
 });
 
 test("severity correction and missing-bind approval rejections include current state within the summary cap", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    f.artifact("mission.spec.md", "# Mission\n");
+  f.artifact("mission.spec.md", "# Mission\n");
 
-    const specHash = currentHashes(f.root, { spec: "mission.spec.md" }).spec;
+  const specHash = currentHashes(f.root, { spec: "mission.spec.md" }).spec;
 
-    await assert.rejects(
-      appendRecords(
-        f.session,
-        {
-          kind: "approval",
-          key: "approval-before-bind",
-          by: "user",
-          quote: "approved",
-          data: { spec: specHash, plan: specHash },
-        },
-        f.deps
-      ),
-      (error) => {
-        const { message } = narrow(error, isError);
+  await assert.rejects(
+    appendRecords(
+      f.session,
+      {
+        kind: "approval",
+        key: "approval-before-bind",
+        by: "user",
+        quote: "approved",
+        data: { spec: specHash, plan: specHash },
+      },
+      f.deps
+    ),
+    (error) => {
+      const { message } = narrow(error, isError);
 
-        return (
-          reasonOf(error) === "invalid-record" &&
-          // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
-          /spec,\s*plan\?,\s*design\?/u.test(message) &&
-          /none/iu.test(message) &&
-          Buffer.byteLength(message, "utf-8") <= SUMMARY_MAX_BYTES
-        );
-      }
-    );
+      return (
+        reasonOf(error) === "invalid-record" &&
+        // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
+        /spec,\s*plan\?,\s*design\?/u.test(message) &&
+        /none/iu.test(message) &&
+        Buffer.byteLength(message, "utf-8") <= SUMMARY_MAX_BYTES
+      );
+    }
+  );
 
-    saveRound(f.session, "plan-work.plan", 1, {
-      findings: [
-        {
-          id: "R1-F001",
-          severity: "SHOULD",
+  saveRound(f.session, "plan-work.plan", 1, {
+    findings: [
+      {
+        id: "R1-F001",
+        severity: "SHOULD",
+        impact: "degrades",
+        trigger: "realistic",
+      },
+      {
+        id: "R1-F002",
+        severity: "MUST",
+        impact: "critical",
+        trigger: "realistic",
+      },
+    ],
+  });
+
+  const cases: [object, RegExp][] = [
+    [
+      {
+        kind: "ruling",
+        key: "ruling-unchanged",
+        by: "orchestrator",
+        data: {
+          subject: "review:plan-work.plan:R1-F001",
+          ruling: "accepted",
+          fix: "proposed",
+          rationale: "impact: unchanged",
           impact: "degrades",
           trigger: "realistic",
         },
-        {
-          id: "R1-F002",
-          severity: "MUST",
+      },
+      /current: impact=degrades, trigger=realistic/u,
+    ],
+    [
+      {
+        kind: "ruling",
+        key: "ruling-unchanged-lone",
+        by: "orchestrator",
+        data: {
+          subject: "review:plan-work.plan:R1-F002",
+          ruling: "accepted",
+          fix: "proposed",
+          rationale: "same impact",
           impact: "critical",
-          trigger: "realistic",
         },
-      ],
-    });
+      },
+      /current: impact=critical, trigger=realistic/u,
+    ],
+  ];
 
-    const cases: [object, RegExp][] = [
-      [
-        {
-          kind: "ruling",
-          key: "ruling-unchanged",
-          by: "orchestrator",
-          data: {
-            subject: "review:plan-work.plan:R1-F001",
-            ruling: "accepted",
-            fix: "proposed",
-            rationale: "impact: unchanged",
-            impact: "degrades",
-            trigger: "realistic",
-          },
-        },
-        /current: impact=degrades, trigger=realistic/u,
-      ],
-      [
-        {
-          kind: "ruling",
-          key: "ruling-unchanged-lone",
-          by: "orchestrator",
-          data: {
-            subject: "review:plan-work.plan:R1-F002",
-            ruling: "accepted",
-            fix: "proposed",
-            rationale: "same impact",
-            impact: "critical",
-          },
-        },
-        /current: impact=critical, trigger=realistic/u,
-      ],
-    ];
+  for (const [record, pattern] of cases) {
+    await assert.rejects(appendRecords(f.session, record, f.deps), (error) => {
+      const { message } = narrow(error, isError);
 
-    for (const [record, pattern] of cases) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await assert.rejects(
-        appendRecords(f.session, record, f.deps),
-        (error) => {
-          const { message } = narrow(error, isError);
-
-          return (
-            reasonOf(error) === "invalid-record" &&
-            pattern.test(message) &&
-            Buffer.byteLength(message, "utf-8") <= SUMMARY_MAX_BYTES
-          );
-        }
+      return (
+        reasonOf(error) === "invalid-record" &&
+        pattern.test(message) &&
+        Buffer.byteLength(message, "utf-8") <= SUMMARY_MAX_BYTES
       );
-    }
-  } finally {
-    f.cleanup();
+    });
   }
 });
 
@@ -583,51 +549,39 @@ test("external append refuses a mode=skipped lite note whoever the author and ke
   const hash = `sha256:${"a".repeat(64)}`;
   const skipped = `mode=skipped; hash=${hash}; reason=Glance only`;
 
-  try {
-    for (const [n, by] of [
-      [1, "tool"],
-      [2, "orchestrator"],
-    ] as const) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal runs against the one session
-      await assert.rejects(
-        appendHandWritten(f, [lite(n, by, skipped)]),
-        (error) => {
-          const failure = narrow(error, refusal);
-          assert.equal(failure.reason, "invalid-input");
-          assert.match(failure.message ?? "", /brief fix-review-lite --skip/u);
-
-          return true;
-        },
-        by
-      );
-    }
-
+  for (const [n, by] of [
+    [1, "tool"],
+    [2, "orchestrator"],
+  ] as const) {
     await assert.rejects(
-      appendHandWritten(f, [lite(3, "orchestrator", "MODE=Skipped; x")]),
-      (error) => narrow(error, refusal).reason === "invalid-input"
-    );
-    assert.deepEqual(foldLedger(f.session).records, []);
+      appendHandWritten(f, [lite(n, by, skipped)]),
+      (error) => {
+        const failure = narrow(error, refusal);
+        assert.equal(failure.reason, "invalid-input");
+        assert.match(failure.message ?? "", /brief fix-review-lite --skip/u);
 
-    await appendHandWritten(f, [
-      lite(
-        1,
-        "orchestrator",
-        `mode=reviewed; hash=${hash}; kind plan; raised 1`
-      ),
-    ]);
-    await withLedger(f.session, f.deps, async ({ append }) => {
-      await append(lite(2, "tool", skipped));
-    });
-    assert.deepEqual(
-      foldLedger(f.session).records.map((row) => row.key),
-      [
-        "fix-review-lite:plan-work.plan:1:1",
-        "fix-review-lite:plan-work.plan:1:2",
-      ]
+        return true;
+      },
+      by
     );
-  } finally {
-    f.cleanup();
   }
+
+  await assert.rejects(
+    appendHandWritten(f, [lite(3, "orchestrator", "MODE=Skipped; x")]),
+    (error) => narrow(error, refusal).reason === "invalid-input"
+  );
+  assert.deepEqual(foldLedger(f.session).records, []);
+
+  await appendHandWritten(f, [
+    lite(1, "orchestrator", `mode=reviewed; hash=${hash}; kind plan; raised 1`),
+  ]);
+  await withLedger(f.session, f.deps, async ({ append }) => {
+    await append(lite(2, "tool", skipped));
+  });
+  assert.deepEqual(
+    foldLedger(f.session).records.map((row) => row.key),
+    ["fix-review-lite:plan-work.plan:1:1", "fix-review-lite:plan-work.plan:1:2"]
+  );
 });
 
 const PLACEHOLDER_NOTES = [
@@ -642,82 +596,71 @@ const PLACEHOLDER_NOTES = [
 test("external append refuses a lite note with an unfilled placeholder and keeps a filled one, a bracket in code and a tool-minted note", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    for (const [key, unfilled, filled] of PLACEHOLDER_NOTES) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal runs against the one session
-      await assert.rejects(
-        appendHandWritten(f, [note(key, unfilled)]),
-        (error) => {
-          const failure = narrow(error, refusal);
-          assert.equal(failure.reason, "invalid-record");
-          assert.match(failure.message ?? "", /unfilled placeholder <n>/u);
+  for (const [key, unfilled, filled] of PLACEHOLDER_NOTES) {
+    await assert.rejects(
+      appendHandWritten(f, [note(key, unfilled)]),
+      (error) => {
+        const failure = narrow(error, refusal);
+        assert.equal(failure.reason, "invalid-record");
+        assert.match(failure.message ?? "", /unfilled placeholder <n>/u);
 
-          return true;
-        },
-        key
-      );
-      assert.ok(
-        !foldLedger(f.session).records.some((row) => row.key === key),
-        key
-      );
-
-      // oxlint-disable-next-line eslint/no-await-in-loop -- the filled note follows its refusal
-      await appendHandWritten(f, [note(key, filled)]);
-    }
-
-    assert.deepEqual(
-      foldLedger(f.session).records.map((row) => row.key),
-      PLACEHOLDER_NOTES.map(([key]) => key)
+        return true;
+      },
+      key
     );
-
-    // A note under another key may hold any text.
-    await appendHandWritten(f, [note("other-note", "raised <n>")]);
-
-    // The toolkit mints its own notes through the internal append, which no placeholder rule covers.
-    await withLedger(f.session, f.deps, async ({ append }) => {
-      await append({
-        ...note("sync-review:merge-1:2", "kind sync; <n>"),
-        by: "tool",
-      });
-    });
     assert.ok(
-      foldLedger(f.session).records.some(
-        (row) => row.key === "sync-review:merge-1:2"
-      )
+      !foldLedger(f.session).records.some((row) => row.key === key),
+      key
     );
-  } finally {
-    f.cleanup();
+
+    await appendHandWritten(f, [note(key, filled)]);
   }
+
+  assert.deepEqual(
+    foldLedger(f.session).records.map((row) => row.key),
+    PLACEHOLDER_NOTES.map(([key]) => key)
+  );
+
+  // A note under another key may hold any text.
+  await appendHandWritten(f, [note("other-note", "raised <n>")]);
+
+  // The toolkit mints its own notes through the internal append, which no placeholder rule covers.
+  await withLedger(f.session, f.deps, async ({ append }) => {
+    await append({
+      ...note("sync-review:merge-1:2", "kind sync; <n>"),
+      by: "tool",
+    });
+  });
+  assert.ok(
+    foldLedger(f.session).records.some(
+      (row) => row.key === "sync-review:merge-1:2"
+    )
+  );
 });
 
 test("external append refuses a lite note by tool and keeps the same note by orchestrator", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    for (const [key, , filled] of PLACEHOLDER_NOTES) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal runs against the one session
-      await assert.rejects(
-        appendHandWritten(f, [{ ...note(key, filled), by: "tool" }]),
-        (error) => {
-          const failure = narrow(error, refusal);
-          assert.equal(failure.reason, "invalid-input");
-          assert.match(failure.message ?? "", /by orchestrator/u);
+  for (const [key, , filled] of PLACEHOLDER_NOTES) {
+    await assert.rejects(
+      appendHandWritten(f, [{ ...note(key, filled), by: "tool" }]),
+      (error) => {
+        const failure = narrow(error, refusal);
+        assert.equal(failure.reason, "invalid-input");
+        assert.match(failure.message ?? "", /by orchestrator/u);
 
-          return true;
-        },
-        key
-      );
-    }
-
-    assert.deepEqual(foldLedger(f.session).records, []);
-
-    await appendHandWritten(f, [
-      note(defined(PLACEHOLDER_NOTES[0])[0], defined(PLACEHOLDER_NOTES[0])[2]),
-    ]);
-    assert.equal(foldLedger(f.session).records.length, 1);
-  } finally {
-    f.cleanup();
+        return true;
+      },
+      key
+    );
   }
+
+  assert.deepEqual(foldLedger(f.session).records, []);
+
+  await appendHandWritten(f, [
+    note(defined(PLACEHOLDER_NOTES[0])[0], defined(PLACEHOLDER_NOTES[0])[2]),
+  ]);
+  assert.equal(foldLedger(f.session).records.length, 1);
 });
 
 // SECTION: Lint gate on bind
@@ -763,38 +706,34 @@ test("a bind of a plan with a lint error stores nothing of its batch and the key
     "work.plan.md": "# Not a plan\n",
   });
 
-  try {
-    const batch = [
-      {
-        kind: "note",
-        key: "first",
-        by: "orchestrator",
-        data: { text: "before the bind" },
-      },
-      PLAN_BIND,
-    ];
+  const batch = [
+    {
+      kind: "note",
+      key: "first",
+      by: "orchestrator",
+      data: { text: "before the bind" },
+    },
+    PLAN_BIND,
+  ];
 
-    const refused = await f.append(batch);
+  const refused = await f.append(batch);
 
-    assert.equal(refused.exit, 4, refused.output.summary);
-    assert.equal(refused.output.reason, "lint-errors");
-    assert.deepEqual(foldLedger(f.session).records, []);
+  assert.equal(refused.exit, 4, refused.output.summary);
+  assert.equal(refused.output.reason, "lint-errors");
+  assert.deepEqual(foldLedger(f.session).records, []);
 
-    f.artifact("work.plan.md", cleanPlan());
-    const bound = await f.append(batch);
+  f.artifact("work.plan.md", cleanPlan());
+  const bound = await f.append(batch);
 
-    assert.equal(bound.exit, 0, bound.output.summary);
-    assert.equal(foldLedger(f.session).records.length, 2);
+  assert.equal(bound.exit, 0, bound.output.summary);
+  assert.equal(foldLedger(f.session).records.length, 2);
 
-    // A replay dedupes before any check, whatever the files hold now.
-    f.artifact("work.plan.md", "# Not a plan\n");
-    const replay = await f.append(PLAN_BIND);
+  // A replay dedupes before any check, whatever the files hold now.
+  f.artifact("work.plan.md", "# Not a plan\n");
+  const replay = await f.append(PLAN_BIND);
 
-    assert.equal(replay.exit, 0, replay.output.summary);
-    assert.equal(replay.value["deduped"], true);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(replay.exit, 0, replay.output.summary);
+  assert.equal(replay.value["deduped"], true);
 });
 
 test("a bind lints its design only when it names no plan", async () => {
@@ -804,23 +743,19 @@ test("a bind lints its design only when it names no plan", async () => {
     "work.design.md": "# Not a design\n",
   });
 
-  try {
-    const designOnly = await f.append(
-      bindOf({ spec: "mission.spec.md", design: "work.design.md" })
-    );
+  const designOnly = await f.append(
+    bindOf({ spec: "mission.spec.md", design: "work.design.md" })
+  );
 
-    assert.equal(designOnly.exit, 4, designOnly.output.summary);
-    assert.equal(designOnly.output.reason, "lint-errors");
-    assert.deepEqual(foldLedger(f.session).records, []);
+  assert.equal(designOnly.exit, 4, designOnly.output.summary);
+  assert.equal(designOnly.output.reason, "lint-errors");
+  assert.deepEqual(foldLedger(f.session).records, []);
 
-    const withPlan = await f.append(
-      bindOf({ ...PLAN_BIND.data, design: "work.design.md" })
-    );
+  const withPlan = await f.append(
+    bindOf({ ...PLAN_BIND.data, design: "work.design.md" })
+  );
 
-    assert.equal(withPlan.exit, 0, withPlan.output.summary);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(withPlan.exit, 0, withPlan.output.summary);
 });
 
 test("a bind returns every lint warning, and no key for a clean plan", async () => {
@@ -833,20 +768,15 @@ test("a bind returns every lint warning, and no key for a clean plan", async () 
       "work.plan.md": source,
     });
 
-    try {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const result = await f.append(PLAN_BIND);
+    const result = await f.append(PLAN_BIND);
 
-      assert.equal(result.exit, 0, result.output.summary);
-      assert.equal("lintWarnings" in result.value, codes.length > 0);
-      const lines = JSON.stringify(result.value["lintWarnings"] ?? []);
+    assert.equal(result.exit, 0, result.output.summary);
+    assert.equal("lintWarnings" in result.value, codes.length > 0);
+    const lines = JSON.stringify(result.value["lintWarnings"] ?? []);
 
-      for (const code of codes) {
-        assert.ok(lines.includes(` ${code}: `), code);
-        assert.ok(result.output.summary.includes(code), code);
-      }
-    } finally {
-      f.cleanup();
+    for (const code of codes) {
+      assert.ok(lines.includes(` ${code}: `), code);
+      assert.ok(result.output.summary.includes(code), code);
     }
   }
 });
@@ -854,42 +784,38 @@ test("a bind returns every lint warning, and no key for a clean plan", async () 
 test("ledger append stores a phase that the toolkit writes with a repair warning, and an agent phase without one", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const append = async (phase: string, data: JsonObject) => {
-      const { output } = await expectCall(f, 0, [
-        "ledger",
-        "append",
-        f.artifact(
-          `${phase}.json`,
-          JSON.stringify({
-            kind: "integrate",
-            by: "orchestrator",
-            data: { phase, ...data },
-          })
-        ),
-      ]);
+  const append = async (phase: string, data: JsonObject) => {
+    const { output } = await expectCall(f, 0, [
+      "ledger",
+      "append",
+      f.artifact(
+        `${phase}.json`,
+        JSON.stringify({
+          kind: "integrate",
+          by: "orchestrator",
+          data: { phase, ...data },
+        })
+      ),
+    ]);
 
-      return output.summary;
-    };
+    return output.summary;
+  };
 
-    const commit = "a".repeat(40);
+  const commit = "a".repeat(40);
 
-    assert.match(
-      await append("done", { task: "T1", commit }),
-      /the toolkit writes integrate:done; append it only to repair/u
-    );
-    assert.doesNotMatch(
-      await append("verification-recheck", {
-        cycle: 1,
-        head: commit,
-        reason: "late fix",
-      }),
-      /the toolkit writes/u
-    );
-    assert.equal(foldLedger(f.session).records.length, 2);
-  } finally {
-    f.cleanup();
-  }
+  assert.match(
+    await append("done", { task: "T1", commit }),
+    /the toolkit writes integrate:done; append it only to repair/u
+  );
+  assert.doesNotMatch(
+    await append("verification-recheck", {
+      cycle: 1,
+      head: commit,
+      reason: "late fix",
+    }),
+    /the toolkit writes/u
+  );
+  assert.equal(foldLedger(f.session).records.length, 2);
 });
 
 test("a tool event with equal data records again unless it follows the same row", async () => {
@@ -898,28 +824,24 @@ test("a tool event with equal data records again unless it follows the same row"
   const sync = { from: commit, to: commit, head: commit };
   const conflict = { to: commit, paths: ["src/file.ts"] };
 
-  try {
-    await withLedger(f.session, f.deps, async ({ event }) => {
-      await event("integrate", { phase: "sync-started", ...sync });
-      await event("integrate", { phase: "sync-started", ...sync });
+  await withLedger(f.session, f.deps, async ({ event }) => {
+    await event("integrate", { phase: "sync-started", ...sync });
+    await event("integrate", { phase: "sync-started", ...sync });
 
-      const first = { phase: "sync-conflict", ...conflict } as const;
+    const first = { phase: "sync-conflict", ...conflict } as const;
 
-      const recorded = await event("integrate", first, "2:x");
-      const rerun = await event("integrate", first, "2:x");
+    const recorded = await event("integrate", first, "2:x");
+    const rerun = await event("integrate", first, "2:x");
 
-      assert.equal(recorded.deduped, false);
-      assert.deepEqual(rerun, { seq: recorded.seq, deduped: true });
-    });
-    assert.deepEqual(
-      foldLedger(f.session).records.map(({ key }) => key),
-      [
-        "integrate:sync-started:0",
-        "integrate:sync-started:1",
-        "integrate:sync-conflict:2:x",
-      ]
-    );
-  } finally {
-    f.cleanup();
-  }
+    assert.equal(recorded.deduped, false);
+    assert.deepEqual(rerun, { seq: recorded.seq, deduped: true });
+  });
+  assert.deepEqual(
+    foldLedger(f.session).records.map(({ key }) => key),
+    [
+      "integrate:sync-started:0",
+      "integrate:sync-started:1",
+      "integrate:sync-conflict:2:x",
+    ]
+  );
 });

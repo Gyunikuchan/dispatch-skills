@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import type { GitResult } from "../../../skills/dispatch/scripts/toolkit/git.ts";
@@ -21,10 +21,6 @@ import { sessionFixture } from "../../helpers/session-world.ts";
 import { gitModel } from "./helpers/git-model.ts";
 
 const scoped = sessionFixture({ memory: true });
-
-after(() => {
-  scoped.cleanup();
-});
 
 // The repository holds four committed files; each case edits the working tree of the file it needs.
 const git = gitModel([".scratch"]);
@@ -142,7 +138,6 @@ describe("lint run on a context map", () => {
 
     for (const [label, source, line, asksGit] of cases) {
       calls.length = 0;
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe the shared call log
       const result = await lint(`commit-${label}.context.md`, source);
 
       assert.equal(result.exit, 4, label);
@@ -199,7 +194,6 @@ describe("lint run on a context map", () => {
 
     for (const file of ["untracked", "edited", "renamed"]) {
       const cited = `src/${file}.ts`;
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe the shared fixture
       const bare = await lint(`${file}.context.md`, contextMap(cited));
       assert.equal(bare.exit, 4, file);
       assert.deepEqual(codes(bare), sixTimes("context-uncommitted"), file);
@@ -208,7 +202,6 @@ describe("lint run on a context map", () => {
         new RegExp(cited, "u")
       );
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe the shared fixture
       const marked = await lint(
         `${file}-marked.context.md`,
         contextMap(cited, MARKED)
@@ -225,7 +218,6 @@ describe("lint run on a context map", () => {
 
     for (const file of ["gone", "old"]) {
       for (const tag of ["", MARKED]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe the shared fixture
         const result = await lint(
           `${file}.context.md`,
           contextMap(`src/${file}.ts`, tag)
@@ -378,7 +370,6 @@ describe("lint run on a context map", () => {
       tree = ["linked"];
 
       for (const tag of ["", MARKED]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe the shared fixture
         const escaped = await check(
           "link-outside.context.md",
           "linked/secret.ts",
@@ -391,7 +382,6 @@ describe("lint run on a context map", () => {
         });
       }
     } finally {
-      f.cleanup();
       fs.rmSync(outside, { recursive: true, force: true });
     }
   });
@@ -402,7 +392,6 @@ describe("lint run on a context map", () => {
       scoped.root,
       scoped.artifact("unknown.txt", "text"),
     ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const { output } = await expectCall(scoped, 1, ["lint", "run", artifact]);
       assert.match(fs.readFileSync(defined(output.path), "utf-8"), /artifact/u);
       assert.equal(output.reason, "invalid-input");

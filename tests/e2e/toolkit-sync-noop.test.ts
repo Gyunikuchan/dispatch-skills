@@ -22,58 +22,54 @@ describe("caller sync into integration, caller already holds the commit", () => 
   it("merges a commit that the caller already holds and ends as a no-op without a second caller commit", async () => {
     const r = await prepared();
 
-    try {
-      const start = head(r);
+    const start = head(r);
 
-      const stopped = await deliver(r, crashAt("deliver:after-commit"));
+    const stopped = await deliver(r, crashAt("deliver:after-commit"));
 
-      assert.equal(stopped.exit, 2, JSON.stringify(stopped));
+    assert.equal(stopped.exit, 2, JSON.stringify(stopped));
 
-      const made = head(r);
+    const made = head(r);
 
-      assert.equal(r.git(["rev-parse", "HEAD^"]), start);
+    assert.equal(r.git(["rev-parse", "HEAD^"]), start);
 
-      refused(await deliver(r), "checks-required");
-      assert.equal(head(r), made);
+    refused(await deliver(r), "checks-required");
+    assert.equal(head(r), made);
 
-      const merged = integrationHead(r);
+    const merged = integrationHead(r);
 
-      assert.deepEqual(parentsOf(r, merged).slice(2), [made]);
-      assert.equal(tree(r, merged, r.integration), tree(r, made));
+    assert.deepEqual(parentsOf(r, merged).slice(2), [made]);
+    assert.equal(tree(r, merged, r.integration), tree(r, made));
 
-      await checked(r);
+    await checked(r);
 
-      const landed = await deliver(r);
+    const landed = await deliver(r);
 
-      assert.equal(landed.exit, 0, JSON.stringify(landed));
+    assert.equal(landed.exit, 0, JSON.stringify(landed));
 
-      const val = narrow(landed.value, deliveredGuard);
+    const val = narrow(landed.value, deliveredGuard);
 
-      assert.deepEqual(
-        {
-          committed: val.committed,
-          noop: val.noop,
-          commit: val.commit,
-          source: val.source,
-          paths: val.paths,
-        },
-        {
-          committed: false,
-          noop: true,
-          commit: made,
-          source: merged,
-          paths: [],
-        }
-      );
-      assert.equal(r.git(["rev-list", "--count", `${start}..HEAD`]), "1");
-      assert.equal(head(r), made);
-      assert.equal(rows(r, "committed").length, 0);
-      assert.equal(
-        defined(rows(r, "delivered").at(-1), "noop record").data.noop,
-        true
-      );
-    } finally {
-      r.cleanup();
-    }
+    assert.deepEqual(
+      {
+        committed: val.committed,
+        noop: val.noop,
+        commit: val.commit,
+        source: val.source,
+        paths: val.paths,
+      },
+      {
+        committed: false,
+        noop: true,
+        commit: made,
+        source: merged,
+        paths: [],
+      }
+    );
+    assert.equal(r.git(["rev-list", "--count", `${start}..HEAD`]), "1");
+    assert.equal(head(r), made);
+    assert.equal(rows(r, "committed").length, 0);
+    assert.equal(
+      defined(rows(r, "delivered").at(-1), "noop record").data.noop,
+      true
+    );
   });
 });

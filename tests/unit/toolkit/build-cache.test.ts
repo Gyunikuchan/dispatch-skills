@@ -96,29 +96,21 @@ const fixture = () => {
 test("build cache: first call writes the cache and equals the uncached build", () => {
   const x = fixture();
 
-  try {
-    assert.equal(x.observedBuild(), uncachedBuild(x.skill).slice(0, 12));
-    const cache = x.readCache();
-    assert.equal(cache.schemaVersion, 1);
-    assert.equal(cache.skillRoot, x.skill);
-    assert.equal(cache.build, uncachedBuild(x.skill));
-  } finally {
-    x.f.cleanup();
-  }
+  assert.equal(x.observedBuild(), uncachedBuild(x.skill).slice(0, 12));
+  const cache = x.readCache();
+  assert.equal(cache.schemaVersion, 1);
+  assert.equal(cache.skillRoot, x.skill);
+  assert.equal(cache.build, uncachedBuild(x.skill));
 });
 
 test("build cache: an unchanged tree reuses the cached build without hashing", () => {
   const x = fixture();
 
-  try {
-    x.observedBuild();
-    // The sentinel build can only come from the cache row, so the capture reused it without hashing.
-    x.writeCache({ ...x.readCache(), build: SENTINEL });
+  x.observedBuild();
+  // The sentinel build can only come from the cache row, so the capture reused it without hashing.
+  x.writeCache({ ...x.readCache(), build: SENTINEL });
 
-    assert.equal(x.observedBuild(), SENTINEL.slice(0, 12));
-  } finally {
-    x.f.cleanup();
-  }
+  assert.equal(x.observedBuild(), SENTINEL.slice(0, 12));
 });
 
 for (const [label, change] of [
@@ -148,61 +140,49 @@ for (const [label, change] of [
   test(`build cache: ${label} refreshes the build`, () => {
     const x = fixture();
 
-    try {
-      const first = x.observedBuild();
-      change(x);
-      const second = x.observedBuild();
-      assert.notEqual(second, first);
-      assert.equal(second, uncachedBuild(x.skill).slice(0, 12));
-      assert.equal(x.readCache().build, uncachedBuild(x.skill));
-    } finally {
-      x.f.cleanup();
-    }
+    const first = x.observedBuild();
+    change(x);
+    const second = x.observedBuild();
+    assert.notEqual(second, first);
+    assert.equal(second, uncachedBuild(x.skill).slice(0, 12));
+    assert.equal(x.readCache().build, uncachedBuild(x.skill));
   });
 }
 
 test("build cache: a different skill root refreshes even with identical content", () => {
   const x = fixture();
 
-  try {
-    x.observedBuild();
-    x.writeCache({ ...x.readCache(), build: SENTINEL });
-    const other = path.join(x.f.root, "other-skill");
-    writeSkill(other);
-    x.f.deps.skillRoot = other;
+  x.observedBuild();
+  x.writeCache({ ...x.readCache(), build: SENTINEL });
+  const other = path.join(x.f.root, "other-skill");
+  writeSkill(other);
+  x.f.deps.skillRoot = other;
 
-    assert.equal(x.observedBuild(), uncachedBuild(other).slice(0, 12));
-    assert.equal(x.readCache().skillRoot, other);
-  } finally {
-    x.f.cleanup();
-  }
+  assert.equal(x.observedBuild(), uncachedBuild(other).slice(0, 12));
+  assert.equal(x.readCache().skillRoot, other);
 });
 
 test("build cache: a corrupt or foreign cache row falls back and is rewritten", () => {
   const x = fixture();
 
-  try {
-    x.observedBuild();
+  x.observedBuild();
 
-    for (const body of [
-      [],
-      "not an object",
-      { schemaVersion: 2, build: SENTINEL },
-    ]) {
-      x.writeCache(body);
-      assert.equal(x.observedBuild(), uncachedBuild(x.skill).slice(0, 12));
-      assert.equal(x.readCache().build, uncachedBuild(x.skill));
-    }
-
-    // A body that is no JSON at all fails the cache read; the build still comes from a fresh hash.
-    writeDb(x.f.session, (tx) => {
-      tx.exec("UPDATE docs SET body = '{not json' WHERE store = 'build_cache'");
-    });
+  for (const body of [
+    [],
+    "not an object",
+    { schemaVersion: 2, build: SENTINEL },
+  ]) {
+    x.writeCache(body);
     assert.equal(x.observedBuild(), uncachedBuild(x.skill).slice(0, 12));
     assert.equal(x.readCache().build, uncachedBuild(x.skill));
-  } finally {
-    x.f.cleanup();
   }
+
+  // A body that is no JSON at all fails the cache read; the build still comes from a fresh hash.
+  writeDb(x.f.session, (tx) => {
+    tx.exec("UPDATE docs SET body = '{not json' WHERE store = 'build_cache'");
+  });
+  assert.equal(x.observedBuild(), uncachedBuild(x.skill).slice(0, 12));
+  assert.equal(x.readCache().build, uncachedBuild(x.skill));
 });
 
 test("build cache: a failed cache write never fails the capture", () => {
@@ -214,12 +194,8 @@ test("build cache: a failed cache write never fails the capture", () => {
     );
   });
 
-  try {
-    assert.equal(x.observedBuild(), uncachedBuild(x.skill).slice(0, 12));
-    assert.equal(x.hasCache(), false);
-  } finally {
-    x.f.cleanup();
-  }
+  assert.equal(x.observedBuild(), uncachedBuild(x.skill).slice(0, 12));
+  assert.equal(x.hasCache(), false);
 });
 
 test("build cache: disabled diagnostics store no cache or capture row", () => {
@@ -228,17 +204,13 @@ test("build cache: disabled diagnostics store no cache or capture row", () => {
   writeSkill(skill, false);
   f.deps.skillRoot = skill;
 
-  try {
-    assert.equal(observe(f, "delegate run"), undefined);
-    assert.deepEqual(listCaptures(f.session), []);
-    assert.equal(
-      readDb(f.session, (db) => getDoc(db, "build_cache", CACHE_KEY)),
-      undefined
-    );
-    assert.equal(fs.existsSync(path.join(f.session, ".state")), false);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(observe(f, "delegate run"), undefined);
+  assert.deepEqual(listCaptures(f.session), []);
+  assert.equal(
+    readDb(f.session, (db) => getDoc(db, "build_cache", CACHE_KEY)),
+    undefined
+  );
+  assert.equal(fs.existsSync(path.join(f.session, ".state")), false);
 });
 
 test("config: an invalid diagnostics value disables capture and a missing file stays disabled", () => {
@@ -251,11 +223,7 @@ test("config: an invalid diagnostics value disables capture and a missing file s
   );
   f.deps.skillRoot = skill;
 
-  try {
-    assert.equal(observe(f, "delegate run"), undefined);
-    fs.rmSync(path.join(skill, "config.jsonc"));
-    assert.equal(observe(f, "delegate run"), undefined);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(observe(f, "delegate run"), undefined);
+  fs.rmSync(path.join(skill, "config.jsonc"));
+  assert.equal(observe(f, "delegate run"), undefined);
 });

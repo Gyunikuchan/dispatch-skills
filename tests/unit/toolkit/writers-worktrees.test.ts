@@ -85,11 +85,8 @@ const twoTaskPlan = (prerequisite: string) =>
   );
 
 describe("writer worktrees on the Git model", () => {
-  it("creates records, refuses duplicate work, restores missing paths and uses fresh abandoned paths", async (t) => {
+  it("creates records, refuses duplicate work, restores missing paths and uses fresh abandoned paths", async () => {
     const r = await checkRepo();
-
-    t.after(r.cleanup);
-
     const created = await r.run(["worktree", "create", "T1"]);
 
     assert.equal(created.exit, 0);
@@ -162,11 +159,8 @@ describe("writer worktrees on the Git model", () => {
     assert.notEqual(launchPath(r), cwd);
   });
 
-  it("adopts only the predicted crash worktree despite other ledger records and launches", async (t) => {
+  it("adopts only the predicted crash worktree despite other ledger records and launches", async () => {
     const r = await checkRepo(twoTaskPlan("none"));
-
-    t.after(r.cleanup);
-
     const first = await r.run(["worktree", "create", "T1"]);
 
     assert.equal(first.exit, 0);
@@ -252,10 +246,8 @@ describe("toolkit writer worktrees with a brief", () => {
     brief: withFields({ briefPath: text, task: text, launch: numeric }),
   });
 
-  it("creates the worktree, renders its brief and returns briefPath in one call", async (t) => {
+  it("creates the worktree, renders its brief and returns briefPath in one call", async () => {
     const r = await checkRepo();
-
-    t.after(r.cleanup);
     skipLowApproval(r);
     await r.level();
 
@@ -277,10 +269,8 @@ describe("toolkit writer worktrees with a brief", () => {
     );
   });
 
-  it("renders on rerun after a render failure without a second worktree or launch, and relaunches a launch that has its brief file", async (t) => {
+  it("renders on rerun after a render failure without a second worktree or launch, and relaunches a launch that has its brief file", async () => {
     const r = await checkRepo();
-
-    t.after(r.cleanup);
     skipLowApproval(r);
     await r.level();
 
@@ -306,10 +296,8 @@ describe("toolkit writer worktrees with a brief", () => {
     assert.deepEqual(briefFiles(r), ["T1-1.md"]);
   });
 
-  it("refuses a rerun whose directory moved on or went missing", async (t) => {
+  it("refuses a rerun whose directory moved on or went missing", async () => {
     const r = await checkRepo();
-
-    t.after(r.cleanup);
     skipLowApproval(r);
     await r.level();
     await r.run(BRIEF, failAfterGate);
@@ -345,11 +333,8 @@ describe("toolkit writer worktrees with a brief", () => {
     assert.equal(records(r).length, 1);
   });
 
-  it("refuses until prerequisites integrate except relaunch or restore of an open launch", async (t) => {
+  it("refuses until prerequisites integrate except relaunch or restore of an open launch", async () => {
     const r = await checkRepo(twoTaskPlan("none"));
-
-    t.after(r.cleanup);
-
     const created = await r.run(["worktree", "create", "T2"]);
 
     assert.equal(created.exit, 0);
@@ -422,10 +407,8 @@ describe("toolkit writer worktrees with a brief", () => {
     );
   });
 
-  it("refuses to adopt a crash worktree that predates a prerequisite and keeps it until removed", async (t) => {
+  it("refuses to adopt a crash worktree that predates a prerequisite and keeps it until removed", async () => {
     const r = await checkRepo(twoTaskPlan("none"));
-
-    t.after(r.cleanup);
 
     const crashed = await r.run(
       ["worktree", "create", "T2"],
@@ -476,11 +459,8 @@ describe("toolkit writer worktrees with a brief", () => {
     );
   });
 
-  it("refuses out of scope changes before committing and recovers committed submissions", async (t) => {
+  it("refuses out of scope changes before committing and recovers committed submissions", async () => {
     const r = await checkRepo();
-
-    t.after(r.cleanup);
-
     const created = await r.run(["worktree", "create", "T1"]);
 
     assert.equal(created.exit, 0);
@@ -547,11 +527,8 @@ describe("toolkit writer worktrees with a brief", () => {
     assert.notEqual(await r.gitOut(["status", "--porcelain"], cwd), "");
   });
 
-  it("soft resets an unrecorded submit whose committed diff exceeds ownership", async (t) => {
+  it("soft resets an unrecorded submit whose committed diff exceeds ownership", async () => {
     const r = await checkRepo();
-
-    t.after(r.cleanup);
-
     await r.run(["worktree", "create", "T1"]);
 
     const cwd = launchPath(r);
@@ -587,10 +564,8 @@ describe("toolkit writer worktrees with a brief", () => {
     );
   });
 
-  it("renders the brief of an open launch that has none on a briefed relaunch", async (t) => {
+  it("renders the brief of an open launch that has none on a briefed relaunch", async () => {
     const r = await checkRepo();
-
-    t.after(r.cleanup);
     skipLowApproval(r);
     await r.level();
 
@@ -647,11 +622,8 @@ const utilityRepo = async () => {
 };
 
 describe("writer tier escalation", () => {
-  it("launches a fresh utility task on coding and carries the tier past abandon", async (t) => {
+  it("launches a fresh utility task on coding and carries the tier past abandon", async () => {
     const r = await utilityRepo();
-
-    t.after(r.cleanup);
-
     const refused = await r.run(["worktree", "create", "T1", ...HOST]);
 
     assert.equal(refused.output.reason, "config-invalid");
@@ -673,10 +645,8 @@ describe("writer tier escalation", () => {
     assert.equal(lastTier(r), "coding");
   });
 
-  it("escalates on relaunch and a later relaunch keeps the tier without the flag", async (t) => {
+  it("escalates on relaunch and a later relaunch keeps the tier without the flag", async () => {
     const r = await utilityRepo();
-
-    t.after(r.cleanup);
     await r.run(["worktree", "create", "T1"]);
     assert.equal(lastTier(r), undefined);
 
@@ -691,14 +661,11 @@ describe("writer tier escalation", () => {
   });
 
   for (const extra of [[], ["--relaunch"]]) {
-    it(`supersedes the open launch once on a briefed rerun ${extra.join(" ")}`, async (t) => {
+    it(`supersedes the open launch once on a briefed rerun ${extra.join(" ")}`, async () => {
       const r = await utilityRepo();
-
-      t.after(r.cleanup);
       await r.run(["worktree", "create", "T1"]);
 
       for (let call = 0; call < 2; call += 1) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- the repeat follows the first call
         const rerun = await r.run([...TIER, ...HOST, ...(call ? [] : extra)]);
         const value = narrow(rerun.value, briefed);
 
@@ -713,15 +680,12 @@ describe("writer tier escalation", () => {
     });
   }
 
-  it("supersedes the launch once when it restores a missing directory", async (t) => {
+  it("supersedes the launch once when it restores a missing directory", async () => {
     const r = await utilityRepo();
-
-    t.after(r.cleanup);
     await r.run(["worktree", "create", "T1"]);
 
     for (let call = 0; call < 2; call += 1) {
       fs.rmSync(launchPath(r), { recursive: true, force: true });
-      // oxlint-disable-next-line eslint/no-await-in-loop -- the repeat follows the first call
       const restored = await r.run(TIER);
 
       const value = narrow(
@@ -736,10 +700,8 @@ describe("writer tier escalation", () => {
     }
   });
 
-  it("keeps the tier after an abort of a finished candidate", async (t) => {
+  it("keeps the tier after an abort of a finished candidate", async () => {
     const r = await utilityRepo();
-
-    t.after(r.cleanup);
     await r.run(TIER);
     fs.writeFileSync(path.join(launchPath(r), "src/file.ts"), "done\n");
     const submitted = await submitStep(r);
@@ -762,10 +724,8 @@ describe("writer tier escalation", () => {
     assert.equal(lastTier(r), "coding");
   });
 
-  it("refuses any other tier value before a worktree or record", async (t) => {
+  it("refuses any other tier value before a worktree or record", async () => {
     const r = await utilityRepo();
-
-    t.after(r.cleanup);
 
     const refused = await r.run([
       "worktree",
@@ -789,10 +749,8 @@ describe("worktree abandon keeps committed and uncommitted work", () => {
 
   for (const commits of [0, 1, 2]) {
     for (const dirty of [false, true]) {
-      it(`${commits} commits beyond base, ${dirty ? "dirty" : "clean"}`, async (t) => {
+      it(`${commits} commits beyond base, ${dirty ? "dirty" : "clean"}`, async () => {
         const r = await checkRepo();
-
-        t.after(r.cleanup);
         await r.run(["worktree", "create", "T1"]);
 
         const cwd = launchPath(r);
@@ -852,8 +810,6 @@ const lintWarned = withFields({
 
 const briefReady = async (t: TestContext, source: string, files = {}) => {
   const r = await checkRepo(source, files);
-
-  t.after(r.cleanup);
   skipLowApproval(r);
   await r.level();
 
@@ -885,14 +841,12 @@ describe("writer brief lint gate", () => {
       [warnedPlan(), ["missing-seams", "missing-section"]],
       [cleanPlan(), []],
     ] as const) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const r = await briefReady(t, source);
 
       for (const args of [
         briefedCreate("T1"),
         ["brief", "render", "T1", "--host", "codex"],
       ]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
         const result = await r.run(args);
 
         assert.equal(result.exit, 0, JSON.stringify(result));
@@ -973,9 +927,8 @@ describe("toolkit writer creation behind a plan review", () => {
   };
 
   for (const brief of [false, true]) {
-    it(`refuses the first writer while the review is open ${brief ? "with" : "without"} --brief and leaves nothing behind`, async (t) => {
+    it(`refuses the first writer while the review is open ${brief ? "with" : "without"} --brief and leaves nothing behind`, async () => {
       const r = await approvedRepo();
-      t.after(r.cleanup);
       planRound(r);
 
       const worktrees = await r.gitOut(["worktree", "list", "--porcelain"]);
@@ -1002,9 +955,8 @@ describe("toolkit writer creation behind a plan review", () => {
     });
   }
 
-  it("creates the writer after a ceiling is resolved with defer:", async (t) => {
+  it("creates the writer after a ceiling is resolved with defer:", async () => {
     const r = await approvedRepo();
-    t.after(r.cleanup);
     planRound(r, [
       {
         id: "R1-F001",
@@ -1056,10 +1008,8 @@ describe("toolkit writer creation behind a plan review", () => {
     assert.equal(launched.exit, 0);
   });
 
-  it("never refuses for an open review after the first launch", async (t) => {
+  it("never refuses for an open review after the first launch", async () => {
     const r = await approvedRepo();
-    t.after(r.cleanup);
-
     const first = await createT1(r);
     assert.equal(first.exit, 0);
     planRound(r);

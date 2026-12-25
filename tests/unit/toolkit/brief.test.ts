@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 
 import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
 import type { IncrementRow } from "../../../scripts/fixtures/brief-golden-inputs.ts";
@@ -143,12 +143,8 @@ const designPath = path.join(sharedFixture.root, "strategy.design.md");
 
 sharedFixture.artifact("mission.spec.md", cleanSpec());
 
-after(() => {
-  sharedFixture.cleanup();
-});
-
 const fixture = async (design = false, source = PLAN) => {
-  const f = { ...sharedFixture, cleanup: () => {} };
+  const f = sharedFixture;
 
   // Reset scenario state while retaining the same physical session and templates.
   const cachedRows = bindings.get(design);
@@ -308,7 +304,6 @@ const assertCompleteBrief = (
   assert.doesNotMatch(brief, /\{\{\w+\}\}/u);
   assert.doesNotMatch(brief, /\]\(/u);
 
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   for (const text of texts) {
     assert.ok(brief.includes(text), text);
   }
@@ -320,127 +315,112 @@ describe("writer brief", () => {
   test("approval chain and open launch govern rendering without Git", async () => {
     const f = await fixture();
 
-    try {
-      const missing = await f.call();
-      assert.equal(missing.exit, 4);
-      assert.equal(missing.output.reason, "missing-approval");
-      await f.approve();
-      await recordLevel(f, "medium");
-      const unknown = await f.call("UNKNOWN");
-      assert.equal(unknown.exit, 1);
-      assert.equal(unknown.output.reason, "invalid-input");
-      const unopened = await f.call();
-      assert.equal(unopened.exit, 4);
-      assert.equal(unopened.output.reason, "no-open-launch");
-      await f.launch();
-      fs.appendFileSync(f.planPath, "\nChanged intent.\n");
-      const refused = await f.call();
-      assert.equal(refused.exit, 4);
-      assert.equal(refused.output.reason, "unrecorded-change");
-      fs.writeFileSync(f.planPath, PLAN);
-      const callResult = await f.call();
+    const missing = await f.call();
+    assert.equal(missing.exit, 4);
+    assert.equal(missing.output.reason, "missing-approval");
+    await f.approve();
+    await recordLevel(f, "medium");
+    const unknown = await f.call("UNKNOWN");
+    assert.equal(unknown.exit, 1);
+    assert.equal(unknown.output.reason, "invalid-input");
+    const unopened = await f.call();
+    assert.equal(unopened.exit, 4);
+    assert.equal(unopened.output.reason, "no-open-launch");
+    await f.launch();
+    fs.appendFileSync(f.planPath, "\nChanged intent.\n");
+    const refused = await f.call();
+    assert.equal(refused.exit, 4);
+    assert.equal(refused.output.reason, "unrecorded-change");
+    fs.writeFileSync(f.planPath, PLAN);
+    const callResult = await f.call();
 
-      assert.equal(callResult.exit, 0);
-      await f.add(
-        "level",
-        { level: "xhigh" },
-        { by: "user", quote: "Use xhigh" }
-      );
-      const callResult2 = await f.call();
+    assert.equal(callResult.exit, 0);
+    await f.add(
+      "level",
+      { level: "xhigh" },
+      { by: "user", quote: "Use xhigh" }
+    );
+    const callResult2 = await f.call();
 
-      assert.equal(callResult2.exit, 0);
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(callResult2.exit, 0);
   });
 
   test("zero plan-review targets at low need no approval and design is included only when bound", async () => {
     for (const design of [false, true]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const f = await fixture(design);
 
-      try {
-        skipLowApproval(f);
-        const directory = path.join(f.session, "canonical inputs");
-        fs.mkdirSync(directory, { recursive: true });
-        const bound: Record<string, string> = {};
-        const originals: Record<string, string> = {};
+      skipLowApproval(f);
+      const directory = path.join(f.session, "canonical inputs");
+      fs.mkdirSync(directory, { recursive: true });
+      const bound: Record<string, string> = {};
+      const originals: Record<string, string> = {};
 
-        for (const [kind, name] of Object.entries({
-          spec: "mission.spec.md",
-          plan: "work.plan.md",
-          ...(design && { design: "strategy.design.md" }),
-        })) {
-          originals[kind] = fs.readFileSync(path.join(f.root, name), "utf-8");
-          fs.writeFileSync(path.join(directory, name), originals[kind]);
-          bound[kind] = slash(
-            path.relative(f.root, path.join(directory, name))
-          );
+      for (const [kind, name] of Object.entries({
+        spec: "mission.spec.md",
+        plan: "work.plan.md",
+        ...(design && { design: "strategy.design.md" }),
+      })) {
+        originals[kind] = fs.readFileSync(path.join(f.root, name), "utf-8");
+        fs.writeFileSync(path.join(directory, name), originals[kind]);
+        bound[kind] = slash(path.relative(f.root, path.join(directory, name)));
+      }
+
+      await f.add("bind", bound);
+      await recordLevel(f, "low");
+      await f.launch();
+      const worktree = path.join(f.session, ".state/worktrees/T1-1");
+      fs.mkdirSync(worktree, { recursive: true });
+      const result = await f.call();
+      assert.equal(result.exit, 0, JSON.stringify(result.output));
+      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+      const brief = fs.readFileSync(result.value.briefPath, "utf-8");
+
+      const addresses = {
+        spec: /Governing spec: `(?<g3>[^`]+)`/u.exec(brief)?.[1],
+        plan: /Governing plan: `(?<g4>[^`]+)`/u.exec(brief)?.[1],
+        design: design
+          ? /Governing design: `(?<g5>[^`]+)`/u.exec(brief)?.[1]
+          : undefined,
+      };
+
+      for (const kind of ["spec", "plan", "design"] as const) {
+        if (kind === "design" && !design) {
+          continue;
         }
 
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await f.add("bind", bound);
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await recordLevel(f, "low");
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await f.launch();
-        const worktree = path.join(f.session, ".state/worktrees/T1-1");
-        fs.mkdirSync(worktree, { recursive: true });
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const result = await f.call();
-        assert.equal(result.exit, 0, JSON.stringify(result.output));
-        // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        const brief = fs.readFileSync(result.value.briefPath, "utf-8");
+        const address = addresses[kind];
+        assert.ok((address ?? "").length > 0, `${kind} read address`);
+        assert.equal(
+          fs.readFileSync(path.resolve(worktree, defined(address)), "utf-8"),
+          originals[kind]
+        );
+        const hash = f.hashes[kind];
+        assert.ok((hash ?? "").length > 0);
+        assert.ok(brief.includes(defined(hash)));
+        const boundPath = bound[kind];
+        assert.ok((boundPath ?? "").length > 0);
+        assert.equal(
+          fs.existsSync(path.resolve(worktree, defined(boundPath))),
+          false
+        );
+      }
 
-        const addresses = {
-          spec: /Governing spec: `(?<g3>[^`]+)`/u.exec(brief)?.[1],
-          plan: /Governing plan: `(?<g4>[^`]+)`/u.exec(brief)?.[1],
-          design: design
-            ? /Governing design: `(?<g5>[^`]+)`/u.exec(brief)?.[1]
-            : undefined,
-        };
-
-        for (const kind of ["spec", "plan", "design"] as const) {
-          if (kind === "design" && !design) {
-            continue;
-          }
-
-          const address = addresses[kind];
-          assert.ok((address ?? "").length > 0, `${kind} read address`);
-          assert.equal(
-            fs.readFileSync(path.resolve(worktree, defined(address)), "utf-8"),
-            originals[kind]
-          );
-          const hash = f.hashes[kind];
-          assert.ok((hash ?? "").length > 0);
-          assert.ok(brief.includes(defined(hash)));
-          const boundPath = bound[kind];
-          assert.ok((boundPath ?? "").length > 0);
-          assert.equal(
-            fs.existsSync(path.resolve(worktree, defined(boundPath))),
-            false
-          );
-        }
-
-        if (design) {
-          assert.ok(brief.includes("strategy.design.md"));
-          assert.ok(brief.includes(defined(f.hashes.design)));
-          assert.ok(
-            brief.includes(`mission.spec.md\` (governed hash ${f.hashes.spec})`)
-          );
-          assert.ok(
-            brief.includes(`work.plan.md\` (governed hash ${f.hashes.plan})`)
-          );
-          assert.ok(
-            brief.includes(
-              `strategy.design.md\` (governed hash ${f.hashes.design})`
-            )
-          );
-        } else {
-          assert.doesNotMatch(brief, /Governing design:|strategy\.design\.md/u);
-        }
-      } finally {
-        f.cleanup();
+      if (design) {
+        assert.ok(brief.includes("strategy.design.md"));
+        assert.ok(brief.includes(defined(f.hashes.design)));
+        assert.ok(
+          brief.includes(`mission.spec.md\` (governed hash ${f.hashes.spec})`)
+        );
+        assert.ok(
+          brief.includes(`work.plan.md\` (governed hash ${f.hashes.plan})`)
+        );
+        assert.ok(
+          brief.includes(
+            `strategy.design.md\` (governed hash ${f.hashes.design})`
+          )
+        );
+      } else {
+        assert.doesNotMatch(brief, /Governing design:|strategy\.design\.md/u);
       }
     }
   });
@@ -448,160 +428,141 @@ describe("writer brief", () => {
   test("a zero low target does not skip approval at medium or without config", async () => {
     const f = await fixture();
 
-    try {
-      for (const level of ["low", "medium"]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await f.add("level", { level });
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await f.launch();
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const unconfigured = await f.call();
-        assert.equal(unconfigured.exit, 4, `${level} without config`);
-        assert.equal(unconfigured.output.reason, "missing-approval");
-      }
-
-      writePhasesConfig(f, {
-        "plan-review": { targets: { low: 0 }, rounds: { low: 1 } },
-      });
-      const medium = await f.call();
-      assert.equal(medium.exit, 4);
-      assert.equal(medium.output.reason, "missing-approval");
-    } finally {
-      f.cleanup();
+    for (const level of ["low", "medium"]) {
+      await f.add("level", { level });
+      await f.launch();
+      const unconfigured = await f.call();
+      assert.equal(unconfigured.exit, 4, `${level} without config`);
+      assert.equal(unconfigured.output.reason, "missing-approval");
     }
+
+    writePhasesConfig(f, {
+      "plan-review": { targets: { low: 0 }, rounds: { low: 1 } },
+    });
+    const medium = await f.call();
+    assert.equal(medium.exit, 4);
+    assert.equal(medium.output.reason, "missing-approval");
   });
 
   test("records a stale lock break once before rendering without caller ledger writes or Git", async () => {
     const f = await fixture();
 
-    try {
-      await f.approve();
-      await f.launch();
-      const before = foldLedger(f.session);
+    await f.approve();
+    await f.launch();
+    const before = foldLedger(f.session);
 
-      writeDb(f.session, (tx) => {
-        tx.prepare(
-          "INSERT INTO leases(name, pid, host, at) VALUES ('session', 99, ?, 'old')"
-        ).run(f.deps.host);
-      });
-      const callResult3 = await f.call();
+    writeDb(f.session, (tx) => {
+      tx.prepare(
+        "INSERT INTO leases(name, pid, host, at) VALUES ('session', 99, ?, 'old')"
+      ).run(f.deps.host);
+    });
+    const callResult3 = await f.call();
 
-      assert.equal(callResult3.exit, 0);
-      assert.deepEqual(leaseNames(f.session), []);
-      // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-      const after = foldLedger(f.session);
-      assert.equal(after.records.length, before.records.length + 1);
-      assert.deepEqual(
-        after.records.slice(0, before.records.length),
-        before.records
-      );
-      const note = defined(after.records.at(-1));
-      assert.equal(note.seq, before.lastSeq + 1);
-      assert.equal(note.key, `stale-lock:${f.deps.host}:99:old`);
-      assert.equal(note.kind, "note");
-      assert.equal(note.by, "tool");
-      assert.equal(
-        note.data.text,
-        `Broke stale lock from pid 99 on ${f.deps.host}`
-      );
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(callResult3.exit, 0);
+    assert.deepEqual(leaseNames(f.session), []);
+    const after = foldLedger(f.session);
+    assert.equal(after.records.length, before.records.length + 1);
+    assert.deepEqual(
+      after.records.slice(0, before.records.length),
+      before.records
+    );
+    const note = defined(after.records.at(-1));
+    assert.equal(note.seq, before.lastSeq + 1);
+    assert.equal(note.key, `stale-lock:${f.deps.host}:99:old`);
+    assert.equal(note.kind, "note");
+    assert.equal(note.by, "tool");
+    assert.equal(
+      note.data.text,
+      `Broke stale lock from pid 99 on ${f.deps.host}`
+    );
   });
 
   test("gated snapshot supplies scoped context criteria quality and short report", async () => {
     const f = await fixture(false);
 
-    try {
-      await f.approve();
-      await f.launch();
-      f.deps.hook = (point) => {
-        assert.equal(point, "brief:after-gate");
-        fs.writeFileSync(
-          f.planPath,
-          PLAN.replaceAll("node first-check", "node poison-check")
-        );
-      };
-
-      const result = await f.call();
-      assert.equal(result.exit, 0);
-      assert.equal(
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        result.value.briefPath,
-        path.join(f.session, ".state", "briefs", "T1-1.md")
+    await f.approve();
+    await f.launch();
+    f.deps.hook = (point) => {
+      assert.equal(point, "brief:after-gate");
+      fs.writeFileSync(
+        f.planPath,
+        PLAN.replaceAll("node first-check", "node poison-check")
       );
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.ok(result.output.summary.includes(result.value.briefPath));
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      const brief = fs.readFileSync(result.value.briefPath, "utf-8");
-      const embedded = defined(brief.split("\n## Quality\n\n")[1]).trimEnd();
-      assert.equal(embedded, briefQuality(f.deps.skillRoot, "writer"));
-      assert.ok(!brief.includes("quality-bar.md"));
+    };
 
-      for (const link of embedded.matchAll(
-        /\[[^\]]+\]\((?<target>[^)]+)\)/gu
-      )) {
-        assert.ok(
-          !isRelativeLinkTarget(defined(link.groups?.["target"])),
-          link[0]
-        );
-      }
-
-      assert.ok(
-        brief.includes(
-          `(governed hash ${defined(f.hashes.spec)}); read it whole. These`
-        )
-      );
-
-      // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-      for (const text of [
-        path.resolve(f.session, ".state/worktrees/T1-1"),
-        "mission.spec.md",
-        defined(f.hashes.spec),
-        "work.plan.md",
-        defined(f.hashes.plan),
-        "Shared gated context 日本語.",
-        "Shared interface detail.",
-        "Shared constraint detail.",
-        "## Task Map",
-        "| T2 | Second | Second works | T1 | SC2 |",
-        "### T1",
-        "Preserve the first invariant",
-        "First implementation detail",
-        "SC1",
-        "node first-check",
-        "node second-check",
-        "src/first.ts",
-        "node contract-check",
-      ]) {
-        assert.ok(brief.includes(text), text);
-      }
-
-      for (const forbidden of [
-        "poison-check",
-        "### T2",
-        "Private second detail",
-        "Private background detail.",
-        "Private open question.",
-        "Private out-of-scope detail.",
-        "# Scoped work",
-      ]) {
-        assert.ok(!brief.includes(forbidden), forbidden);
-      }
-
-      const reportPath = path.join(
-        f.session,
-        ".state",
-        "briefs",
-        "T1-1.report.md"
-      );
-
-      assert.ok(brief.includes(reportPath));
+    const result = await f.call();
+    assert.equal(result.exit, 0);
+    assert.equal(
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.equal(result.value.bytes, Buffer.byteLength(brief));
-    } finally {
-      f.cleanup();
+      result.value.briefPath,
+      path.join(f.session, ".state", "briefs", "T1-1.md")
+    );
+    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+    assert.ok(result.output.summary.includes(result.value.briefPath));
+    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+    const brief = fs.readFileSync(result.value.briefPath, "utf-8");
+    const embedded = defined(brief.split("\n## Quality\n\n")[1]).trimEnd();
+    assert.equal(embedded, briefQuality(f.deps.skillRoot, "writer"));
+    assert.ok(!brief.includes("quality-bar.md"));
+
+    for (const link of embedded.matchAll(/\[[^\]]+\]\((?<target>[^)]+)\)/gu)) {
+      assert.ok(
+        !isRelativeLinkTarget(defined(link.groups?.["target"])),
+        link[0]
+      );
     }
+
+    assert.ok(
+      brief.includes(
+        `(governed hash ${defined(f.hashes.spec)}); read it whole. These`
+      )
+    );
+
+    for (const text of [
+      path.resolve(f.session, ".state/worktrees/T1-1"),
+      "mission.spec.md",
+      defined(f.hashes.spec),
+      "work.plan.md",
+      defined(f.hashes.plan),
+      "Shared gated context 日本語.",
+      "Shared interface detail.",
+      "Shared constraint detail.",
+      "## Task Map",
+      "| T2 | Second | Second works | T1 | SC2 |",
+      "### T1",
+      "Preserve the first invariant",
+      "First implementation detail",
+      "SC1",
+      "node first-check",
+      "node second-check",
+      "src/first.ts",
+      "node contract-check",
+    ]) {
+      assert.ok(brief.includes(text), text);
+    }
+
+    for (const forbidden of [
+      "poison-check",
+      "### T2",
+      "Private second detail",
+      "Private background detail.",
+      "Private open question.",
+      "Private out-of-scope detail.",
+      "# Scoped work",
+    ]) {
+      assert.ok(!brief.includes(forbidden), forbidden);
+    }
+
+    const reportPath = path.join(
+      f.session,
+      ".state",
+      "briefs",
+      "T1-1.report.md"
+    );
+
+    assert.ok(brief.includes(reportPath));
+    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+    assert.equal(result.value.bytes, Buffer.byteLength(brief));
   });
 
   test("a spec above the whole-read size scopes the writer to its constraints, non-goals and the sorted REQ and DEC IDs the task cites", () => {
@@ -641,47 +602,43 @@ describe("writer brief", () => {
 
     const f = await fixture(false, source);
 
-    try {
-      await f.approve();
-      await f.launch("T2");
-      const result = await f.call("T2");
-      assert.equal(result.exit, 0, JSON.stringify(result.output));
+    await f.approve();
+    await f.launch("T2");
+    const result = await f.call("T2");
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
 
-      const brief = fs.readFileSync(
-        // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        result.value.briefPath,
-        "utf-8"
-      );
+    const brief = fs.readFileSync(
+      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+      result.value.briefPath,
+      "utf-8"
+    );
 
-      const shared = defined(
-        defined(brief.split("## Shared plan context\n\n")[1]).split(
-          "\n\n## Task scope"
-        )[0]
-      );
+    const shared = defined(
+      defined(brief.split("## Shared plan context\n\n")[1]).split(
+        "\n\n## Task scope"
+      )[0]
+    );
 
-      assert.equal(
-        shared,
+    assert.equal(
+      shared,
+      [
+        "## At a Glance\nShared gated context 日本語.",
+        "## Key Interfaces & Data\nShared interface detail.",
+        "### Constraints\nShared constraint detail.",
         [
-          "## At a Glance\nShared gated context 日本語.",
-          "## Key Interfaces & Data\nShared interface detail.",
-          "### Constraints\nShared constraint detail.",
-          [
-            "## Task Map",
-            "",
-            "| ID | Title | Outcome | Prerequisites | Criteria |",
-            "| --- | --- | --- | --- | --- |",
-            "| T1 | First | First works | none | SC1 |",
-            "| T2 | Second | Second works | T1 | SC2 |",
-            "| T4 | Fourth | Fourth works | T2 | SC4 |",
-          ].join("\n"),
-        ].join("\n\n")
-      );
+          "## Task Map",
+          "",
+          "| ID | Title | Outcome | Prerequisites | Criteria |",
+          "| --- | --- | --- | --- | --- |",
+          "| T1 | First | First works | none | SC1 |",
+          "| T2 | Second | Second works | T1 | SC2 |",
+          "| T4 | Fourth | Fourth works | T2 | SC4 |",
+        ].join("\n"),
+      ].join("\n\n")
+    );
 
-      for (const omitted of ["| T3 |", "Private background detail."]) {
-        assert.ok(!brief.includes(omitted), omitted);
-      }
-    } finally {
-      f.cleanup();
+    for (const omitted of ["| T3 |", "Private background detail."]) {
+      assert.ok(!brief.includes(omitted), omitted);
     }
   });
 });
@@ -740,7 +697,6 @@ const scenario = async (plan: string, spec: string, design = false) => {
   const restore = () => {
     fs.writeFileSync(specFile, original);
     fs.rmSync(mapFile, { force: true });
-    f.cleanup();
   };
 
   return { ...f, render, respec, restore, mapFile };
@@ -902,35 +858,30 @@ test("writer brief keeps the task behaviour and criterion line of collapsed plan
 
   const g = await fixture(false, collapsed);
 
-  try {
-    await g.approve();
-    await g.launch();
-    const collapsedRendered = await g.call();
-    assert.equal(
-      collapsedRendered.exit,
-      0,
-      JSON.stringify(collapsedRendered.output)
-    );
+  await g.approve();
+  await g.launch();
+  const collapsedRendered = await g.call();
+  assert.equal(
+    collapsedRendered.exit,
+    0,
+    JSON.stringify(collapsedRendered.output)
+  );
 
-    const collapsedBrief = fs.readFileSync(
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      collapsedRendered.value.briefPath,
-      "utf-8"
-    );
+  const collapsedBrief = fs.readFileSync(
+    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+    collapsedRendered.value.briefPath,
+    "utf-8"
+  );
 
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    for (const text of [
-      "#### [NEW] src/first.ts",
-      "- Purpose: First implementation detail.",
-      "- [SC1] First works (REQ-1 · check)",
-    ]) {
-      assert.ok(collapsedBrief.includes(text), text);
-    }
-
-    assert.equal(collapsedBrief.split(behaviour).length - 1, 1);
-  } finally {
-    g.cleanup();
+  for (const text of [
+    "#### [NEW] src/first.ts",
+    "- Purpose: First implementation detail.",
+    "- [SC1] First works (REQ-1 · check)",
+  ]) {
+    assert.ok(collapsedBrief.includes(text), text);
   }
+
+  assert.equal(collapsedBrief.split(behaviour).length - 1, 1);
 });
 
 test("diagnostics add only the friction request to each subagent reply list", async () => {
@@ -1014,12 +965,10 @@ test("diagnostics add only the friction request to each subagent reply list", as
     };
 
     for (const [label, render, anchors] of renders) {
-      /* oxlint-disable eslint/no-await-in-loop -- sequential awaits build and observe fixture state */
       setDiagnostics(false);
       const off = await render();
       setDiagnostics(true);
       const on = await render();
-      /* oxlint-enable eslint/no-await-in-loop */
 
       const request =
         /(?:; and |\n- )only when a Dispatch instruction [^\n]*?absolute path/gu;
@@ -1037,7 +986,6 @@ test("diagnostics add only the friction request to each subagent reply list", as
     }
   } finally {
     f.deps.skillRoot = skillRoot;
-    f.cleanup();
   }
 });
 
@@ -1059,83 +1007,75 @@ describe("explorer brief", () => {
   test("explorer map brief renders complete with no unfilled placeholder", async () => {
     const f = await fixture();
 
-    try {
-      await f.approve();
+    await f.approve();
 
-      const values = {
-        objective: "Map a shared interface change.",
-        questions: "- Which callers and tests cover the interface?",
-        outputPath: ".scratch/session/work.spec.context.md",
-      };
+    const values = {
+      objective: "Map a shared interface change.",
+      questions: "- Which callers and tests cover the interface?",
+      outputPath: ".scratch/session/work.spec.context.md",
+    };
 
-      const valuesPath = path.join(f.session, "explorer-values.json");
-      fs.writeFileSync(valuesPath, JSON.stringify(values));
+    const valuesPath = path.join(f.session, "explorer-values.json");
+    fs.writeFileSync(valuesPath, JSON.stringify(values));
 
-      const { output } = await expectCall(f, 0, [
-        "brief",
-        "explorer",
-        valuesPath,
-        "--host",
-        "codex",
-      ]);
+    const { output } = await expectCall(f, 0, [
+      "brief",
+      "explorer",
+      valuesPath,
+      "--host",
+      "codex",
+    ]);
 
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      const value = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.ok((value.briefPath ?? "") !== "");
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      const brief = fs.readFileSync(value.briefPath, "utf-8");
-      // eslint-disable-next-line typescript/no-unsafe-argument -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
-      assertCompleteBrief(brief, value, output.summary, [
-        values.objective,
-        values.questions,
-        values.outputPath,
-        "lint run",
-        "dispatch.ts",
-        "16,384",
-      ]);
-      assert.ok(
-        !brief.includes("Writer focus"),
-        "explorer quality carries no writer directive"
-      );
-    } finally {
-      f.cleanup();
-    }
+    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
+    const value = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
+    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+    assert.ok((value.briefPath ?? "") !== "");
+    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+    const brief = fs.readFileSync(value.briefPath, "utf-8");
+    // eslint-disable-next-line typescript/no-unsafe-argument -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
+    assertCompleteBrief(brief, value, output.summary, [
+      values.objective,
+      values.questions,
+      values.outputPath,
+      "lint run",
+      "dispatch.ts",
+      "16,384",
+    ]);
+    assert.ok(
+      !brief.includes("Writer focus"),
+      "explorer quality carries no writer directive"
+    );
   });
 
   test("explorer brief carries a double-brace token in a question verbatim", async () => {
     const f = await fixture();
 
-    try {
-      await f.approve();
+    await f.approve();
 
-      const values = {
-        objective: "Find the {{slot}} syntax users.",
-        questions: "- Where does `{{objective}}` appear in templates?",
-      };
+    const values = {
+      objective: "Find the {{slot}} syntax users.",
+      questions: "- Where does `{{objective}}` appear in templates?",
+    };
 
-      const valuesPath = path.join(f.session, "explorer-braces.json");
-      fs.writeFileSync(valuesPath, JSON.stringify(values));
+    const valuesPath = path.join(f.session, "explorer-braces.json");
+    fs.writeFileSync(valuesPath, JSON.stringify(values));
 
-      const { output } = await expectCall(f, 0, [
-        "brief",
-        "explorer",
-        valuesPath,
-        "--host",
-        "codex",
-      ]);
+    const { output } = await expectCall(f, 0, [
+      "brief",
+      "explorer",
+      valuesPath,
+      "--host",
+      "codex",
+    ]);
 
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      const value = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
+    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
+    const value = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
 
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      const brief = fs.readFileSync(value.briefPath, "utf-8");
+    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+    const brief = fs.readFileSync(value.briefPath, "utf-8");
 
-      assert.ok(brief.includes(values.objective));
-      assert.ok(brief.includes(values.questions));
-    } finally {
-      f.cleanup();
-    }
+    assert.ok(brief.includes(values.objective));
+    assert.ok(brief.includes(values.questions));
   });
 
   test("explorer brief renders the reading budget and utility launch values", async () => {
@@ -1257,7 +1197,6 @@ describe("explorer brief", () => {
     } finally {
       f.deps.skillRoot = skillRoot;
       f.caller.host = host;
-      f.cleanup();
     }
   });
 
@@ -1335,78 +1274,71 @@ describe("explorer brief", () => {
     } finally {
       f.deps.skillRoot = skillRoot;
       f.caller.host = host;
-      f.cleanup();
     }
   });
 
   test("refuses missing or unknown value without writing", async () => {
     const f = await fixture();
 
-    try {
-      await f.approve();
-      const briefs = path.join(f.session, ".state", "briefs");
+    await f.approve();
+    const briefs = path.join(f.session, ".state", "briefs");
 
-      const before = fs.existsSync(briefs)
-        ? fs.readdirSync(briefs).toSorted()
-        : [];
+    const before = fs.existsSync(briefs)
+      ? fs.readdirSync(briefs).toSorted()
+      : [];
 
-      const cases: Record<string, string>[] = [
-        { questions: "- Q?" },
-        {
-          objective: "Map.",
-          questions: "- Q?",
-          outputPath: "out.md",
-          extra: "x",
-        },
-        { objective: "   ", questions: "- Q?", outputPath: "out.md" },
-        { objective: "Map.", questions: "- Q?", outputPath: "   " },
-        // Only the `--solo` flag sets a solo brief.
-        {
-          objective: "Map.",
-          questions: "- Q?",
-          outputPath: "out.md",
-          solo: "true",
-        },
-      ];
+    const cases: Record<string, string>[] = [
+      { questions: "- Q?" },
+      {
+        objective: "Map.",
+        questions: "- Q?",
+        outputPath: "out.md",
+        extra: "x",
+      },
+      { objective: "   ", questions: "- Q?", outputPath: "out.md" },
+      { objective: "Map.", questions: "- Q?", outputPath: "   " },
+      // Only the `--solo` flag sets a solo brief.
+      {
+        objective: "Map.",
+        questions: "- Q?",
+        outputPath: "out.md",
+        solo: "true",
+      },
+    ];
 
-      for (const [index, values] of cases.entries()) {
-        const valuesPath = path.join(f.session, `explorer-bad-${index}.json`);
-        fs.writeFileSync(valuesPath, JSON.stringify(values));
+    for (const [index, values] of cases.entries()) {
+      const valuesPath = path.join(f.session, `explorer-bad-${index}.json`);
+      fs.writeFileSync(valuesPath, JSON.stringify(values));
 
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const { output } = await expectCall(f, 1, [
-          "brief",
-          "explorer",
-          valuesPath,
-          "--host",
-          "codex",
-        ]);
-
-        assert.equal(output.reason, "invalid-input");
-      }
-
-      const malformed = path.join(f.session, "explorer-malformed.json");
-      fs.writeFileSync(malformed, "{");
-
-      const { output: refused } = await expectCall(f, 1, [
+      const { output } = await expectCall(f, 1, [
         "brief",
         "explorer",
-        malformed,
+        valuesPath,
         "--host",
         "codex",
       ]);
 
-      assert.equal(refused.reason, "invalid-input");
-
-      // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-      const after = fs.existsSync(briefs)
-        ? fs.readdirSync(briefs).toSorted()
-        : [];
-
-      assert.deepEqual(after, before);
-    } finally {
-      f.cleanup();
+      assert.equal(output.reason, "invalid-input");
     }
+
+    const malformed = path.join(f.session, "explorer-malformed.json");
+    fs.writeFileSync(malformed, "{");
+
+    const { output: refused } = await expectCall(f, 1, [
+      "brief",
+      "explorer",
+      malformed,
+      "--host",
+      "codex",
+    ]);
+
+    assert.equal(refused.reason, "invalid-input");
+
+    const after = fs.existsSync(briefs)
+      ? fs.readdirSync(briefs).toSorted()
+      : [];
+
+    assert.deepEqual(after, before);
   });
 });
 
@@ -1477,244 +1409,220 @@ describe("explorer map brief selection", () => {
   test("pre-spec map brief omits the scope-round paragraph and fills the lint command and budget", async () => {
     const f = await fixture();
 
-    try {
-      await f.approve();
+    await f.approve();
 
-      const { exit, output, brief } = await renderExplorer(
-        f,
-        "explorer-nested-pre",
-        {
-          objective: "Map a shared interface change.",
-          questions: "- Which callers cover the interface?",
-          outputPath: ".scratch/session/work.spec.context.md",
-        }
-      );
+    const { exit, output, brief } = await renderExplorer(
+      f,
+      "explorer-nested-pre",
+      {
+        objective: "Map a shared interface change.",
+        questions: "- Which callers cover the interface?",
+        outputPath: ".scratch/session/work.spec.context.md",
+      }
+    );
 
-      assert.equal(exit, 0, JSON.stringify(output));
-      assert.doesNotMatch(brief, SCOPE_ROUND);
-      assert.doesNotMatch(brief, /<!--/u);
-      assert.match(brief, LEAD_SENTENCE);
-      assert.match(brief, /16,384/u);
-      assert.match(brief, /lint run "[^"]+" --session "[^"]+"/u);
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(exit, 0, JSON.stringify(output));
+    assert.doesNotMatch(brief, SCOPE_ROUND);
+    assert.doesNotMatch(brief, /<!--/u);
+    assert.match(brief, LEAD_SENTENCE);
+    assert.match(brief, /16,384/u);
+    assert.match(brief, /lint run "[^"]+" --session "[^"]+"/u);
   });
 
   test("each map brief holds one reply section that names every field it needs once and addresses you", async () => {
     const f = await fixture();
 
-    try {
-      await f.approve();
+    await f.approve();
 
-      // A field reads once in the whole brief and once in the reply section, or in neither.
-      const fields = {
-        path: /the map path/u,
-        lint: /the lint status/u,
-        counts: /counts of `Surprises` and `Not covered`/u,
-        explorers: /the model and tokens of each explorer/u,
-        delta: /no material delta/u,
-      };
+    // A field reads once in the whole brief and once in the reply section, or in neither.
+    const fields = {
+      path: /the map path/u,
+      lint: /the lint status/u,
+      counts: /counts of `Surprises` and `Not covered`/u,
+      explorers: /the model and tokens of each explorer/u,
+      delta: /no material delta/u,
+    };
 
-      for (const { phase, solo } of [
-        { phase: "spec", solo: false },
-        { phase: "spec", solo: true },
-        { phase: "plan", solo: false },
-        { phase: "plan", solo: true },
-      ]) {
-        const label = `${phase}${solo ? " solo" : " nesting"}`;
+    for (const { phase, solo } of [
+      { phase: "spec", solo: false },
+      { phase: "spec", solo: true },
+      { phase: "plan", solo: false },
+      { phase: "plan", solo: true },
+    ]) {
+      const label = `${phase}${solo ? " solo" : " nesting"}`;
 
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const { exit, brief } = await renderExplorer(
-          f,
-          `explorer-reply-${phase}-${solo ? "solo" : "nesting"}`,
-          {
-            objective: "Map.",
-            questions: "- Q?",
-            outputPath: `.scratch/session/work.${phase}.context.md`,
-          },
-          solo ? ["--solo"] : []
-        );
+      const { exit, brief } = await renderExplorer(
+        f,
+        `explorer-reply-${phase}-${solo ? "solo" : "nesting"}`,
+        {
+          objective: "Map.",
+          questions: "- Q?",
+          outputPath: `.scratch/session/work.${phase}.context.md`,
+        },
+        solo ? ["--solo"] : []
+      );
 
-        assert.equal(exit, 0, label);
+      assert.equal(exit, 0, label);
 
-        const headings = brief.match(/^## Reply$/gmu) ?? [];
-        assert.equal(headings.length, 1, label);
+      const headings = brief.match(/^## Reply$/gmu) ?? [];
+      assert.equal(headings.length, 1, label);
 
-        const reply = defined(
-          defined(brief.split(/^## Reply$/mu)[1]).split(/^## /mu)[0]
-        );
+      const reply = defined(
+        defined(brief.split(/^## Reply$/mu)[1]).split(/^## /mu)[0]
+      );
 
-        // Only a nesting render lists explorers, and only a scope round lists its delta.
-        const absent = new Set([
-          ...(solo ? ["explorers"] : []),
-          ...(phase === "spec" ? ["delta"] : []),
-        ]);
+      // Only a nesting render lists explorers, and only a scope round lists its delta.
+      const absent = new Set([
+        ...(solo ? ["explorers"] : []),
+        ...(phase === "spec" ? ["delta"] : []),
+      ]);
 
-        for (const [name, pattern] of Object.entries(fields)) {
-          const count = absent.has(name) ? 0 : 1;
+      for (const [name, pattern] of Object.entries(fields)) {
+        const count = absent.has(name) ? 0 : 1;
 
-          assert.equal(occurrences(brief, pattern), count, `${label}: ${name}`);
+        assert.equal(occurrences(brief, pattern), count, `${label}: ${name}`);
 
-          assert.equal(
-            occurrences(reply, pattern),
-            count,
-            `${label}: ${name} in reply`
-          );
-        }
-
-        assert.doesNotMatch(brief, /the explorer lead/iu, label);
-        assert.doesNotMatch(
-          brief.replace(`## Reply${reply}`, ""),
-          /Reply only|your reply|replies only/u,
-          label
+        assert.equal(
+          occurrences(reply, pattern),
+          count,
+          `${label}: ${name} in reply`
         );
       }
-    } finally {
-      f.cleanup();
+
+      assert.doesNotMatch(brief, /the explorer lead/iu, label);
+      assert.doesNotMatch(
+        brief.replace(`## Reply${reply}`, ""),
+        /Reply only|your reply|replies only/u,
+        label
+      );
     }
   });
 
   test("scope-round map briefs keep the scope-round paragraph", async () => {
     const f = await fixture();
 
-    try {
-      await f.approve();
+    await f.approve();
 
-      for (const suffix of ["plan", "design"]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const { exit, output, brief } = await renderExplorer(
-          f,
-          `explorer-scope-${suffix}`,
-          {
-            objective: "Map.",
-            questions: "- Q?",
-            outputPath: `.scratch/session/work.${suffix}.context.md`,
-          }
-        );
+    for (const suffix of ["plan", "design"]) {
+      const { exit, output, brief } = await renderExplorer(
+        f,
+        `explorer-scope-${suffix}`,
+        {
+          objective: "Map.",
+          questions: "- Q?",
+          outputPath: `.scratch/session/work.${suffix}.context.md`,
+        }
+      );
 
-        assert.equal(exit, 0, JSON.stringify(output));
+      assert.equal(exit, 0, JSON.stringify(output));
 
-        assert.match(brief, SCOPE_ROUND, suffix);
-        assert.match(brief, LEAD_SENTENCE, suffix);
-      }
-    } finally {
-      f.cleanup();
+      assert.match(brief, SCOPE_ROUND, suffix);
+      assert.match(brief, LEAD_SENTENCE, suffix);
     }
   });
 
   test("solo map and research briefs drop the nesting, consolidation and launch rules and keep the limit, lint and reply rules", async () => {
     const f = await fixture();
 
-    try {
-      await f.approve();
+    await f.approve();
 
-      const mapValues = {
-        objective: "Map.",
-        questions: "- Q?",
-        outputPath: ".scratch/session/work.plan.context.md",
-      };
+    const mapValues = {
+      objective: "Map.",
+      questions: "- Q?",
+      outputPath: ".scratch/session/work.plan.context.md",
+    };
 
-      const cases = [
-        { name: "map", values: mapValues },
-        {
-          name: "research",
-          values: { objective: "Research.", questions: "- Q?" },
-        },
-      ];
+    const cases = [
+      { name: "map", values: mapValues },
+      {
+        name: "research",
+        values: { objective: "Research.", questions: "- Q?" },
+      },
+    ];
 
-      for (const { name, values } of cases) {
-        /* oxlint-disable eslint/no-await-in-loop -- sequential awaits build and observe fixture state */
-        const full = await renderExplorer(f, `explorer-full-${name}`, values);
+    for (const { name, values } of cases) {
+      const full = await renderExplorer(f, `explorer-full-${name}`, values);
 
-        const solo = await renderExplorer(f, `explorer-solo-${name}`, values, [
-          "--solo",
-        ]);
-        /* oxlint-enable eslint/no-await-in-loop */
-
-        assert.equal(full.exit, 0, name);
-        assert.equal(solo.exit, 0, name);
-
-        for (const nesting of NESTING_TEXT) {
-          assert.match(full.brief, nesting, `${name}: non-solo ${nesting}`);
-          assert.doesNotMatch(solo.brief, nesting, `${name}: solo ${nesting}`);
-        }
-
-        assert.doesNotMatch(solo.brief, /<!--/u, name);
-        assert.match(
-          solo.brief,
-          /Reading budget for this host: .+ Finish the topic whole .+ past the budget/u,
-          name
-        );
-        assert.match(solo.brief, /launch no subagent/u, name);
-        assert.ok(solo.brief.length < full.brief.length, name);
-      }
-
-      const map = await renderExplorer(f, "explorer-solo-map-lint", mapValues, [
+      const solo = await renderExplorer(f, `explorer-solo-${name}`, values, [
         "--solo",
       ]);
 
-      assert.match(map.brief, LEAD_SENTENCE);
-      assert.match(map.brief, /Append `\(uncommitted\)` to each entry/u);
-      assert.match(map.brief, /16,384/u);
-      assert.match(map.brief, /## Tool order/u);
-      assert.match(map.brief, /## Coverage/u);
-    } finally {
-      f.cleanup();
+      assert.equal(full.exit, 0, name);
+      assert.equal(solo.exit, 0, name);
+
+      for (const nesting of NESTING_TEXT) {
+        assert.match(full.brief, nesting, `${name}: non-solo ${nesting}`);
+        assert.doesNotMatch(solo.brief, nesting, `${name}: solo ${nesting}`);
+      }
+
+      assert.doesNotMatch(solo.brief, /<!--/u, name);
+      assert.match(
+        solo.brief,
+        /Reading budget for this host: .+ Finish the topic whole .+ past the budget/u,
+        name
+      );
+      assert.match(solo.brief, /launch no subagent/u, name);
+      assert.ok(solo.brief.length < full.brief.length, name);
     }
+
+    const map = await renderExplorer(f, "explorer-solo-map-lint", mapValues, [
+      "--solo",
+    ]);
+
+    assert.match(map.brief, LEAD_SENTENCE);
+    assert.match(map.brief, /Append `\(uncommitted\)` to each entry/u);
+    assert.match(map.brief, /16,384/u);
+    assert.match(map.brief, /## Tool order/u);
+    assert.match(map.brief, /## Coverage/u);
   });
 
   test("--solo works from direct flags and from a values file", async () => {
     const f = await fixture();
 
-    try {
-      await f.approve();
+    await f.approve();
 
-      const direct = await runExplorer(f, [
-        "--objective",
-        "Map.",
-        "--questions",
-        "Which callers cover it?",
-        "--output-path",
-        "out.md",
-        "--solo",
-      ]);
+    const direct = await runExplorer(f, [
+      "--objective",
+      "Map.",
+      "--questions",
+      "Which callers cover it?",
+      "--output-path",
+      "out.md",
+      "--solo",
+    ]);
 
-      assert.equal(direct.exit, 0, JSON.stringify(direct.output));
+    assert.equal(direct.exit, 0, JSON.stringify(direct.output));
 
-      const withoutFlag = await runExplorer(f, [
-        "--objective",
-        "Map.",
-        "--questions",
-        "Which callers cover it?",
-        "--output-path",
-        "out.md",
-      ]);
+    const withoutFlag = await runExplorer(f, [
+      "--objective",
+      "Map.",
+      "--questions",
+      "Which callers cover it?",
+      "--output-path",
+      "out.md",
+    ]);
 
-      const fromFile = await renderExplorer(
-        f,
-        "explorer-solo-file",
-        {
-          objective: "Map.",
-          questions: "Which callers cover it?",
-          outputPath: "out.md",
-        },
-        ["--solo"]
-      );
+    const fromFile = await renderExplorer(
+      f,
+      "explorer-solo-file",
+      {
+        objective: "Map.",
+        questions: "Which callers cover it?",
+        outputPath: "out.md",
+      },
+      ["--solo"]
+    );
 
-      assert.equal(withoutFlag.exit, 0);
-      assert.equal(fromFile.exit, 0);
-      assert.match(direct.brief, /launch no subagent/u);
+    assert.equal(withoutFlag.exit, 0);
+    assert.equal(fromFile.exit, 0);
+    assert.match(direct.brief, /launch no subagent/u);
 
-      for (const nesting of NESTING_TEXT) {
-        assert.doesNotMatch(direct.brief, nesting);
-        assert.match(withoutFlag.brief, nesting);
-      }
-
-      assert.equal(fromFile.brief, direct.brief);
-    } finally {
-      f.cleanup();
+    for (const nesting of NESTING_TEXT) {
+      assert.doesNotMatch(direct.brief, nesting);
+      assert.match(withoutFlag.brief, nesting);
     }
+
+    assert.equal(fromFile.brief, direct.brief);
   });
 });
 
@@ -1947,7 +1855,6 @@ test("brief results name the host model and effort", async () => {
     assert.match(nullExplorer.summary, /; 1 warning/u);
   } finally {
     f.deps.skillRoot = skillRoot;
-    f.cleanup();
   }
 });
 
@@ -2049,7 +1956,6 @@ const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
   }[] = [];
 
   for (const [label, args, session = f.session] of calls) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits share one session
     const { exit, output: out } = await callTool(f, [
       ...args,
       "--session",
@@ -2089,7 +1995,6 @@ test("worker renders refuse an existing invalid config before any brief, directo
 
       const before = stored(f.session);
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each config renders against the one session
       const results = await renderWorkers(f);
 
       for (const { label, exit, out } of results) {
@@ -2117,7 +2022,6 @@ test("worker renders refuse an existing invalid config before any brief, directo
     f.deps.skillRoot = skillRoot;
     f.caller.host = host;
     delete f.caller.observer;
-    f.cleanup();
   }
 });
 
@@ -2177,7 +2081,6 @@ test("worker renders warn about a missing config, render null launch values and 
     f.deps.skillRoot = skillRoot;
     f.caller.host = host;
     delete f.caller.observer;
-    f.cleanup();
   }
 });
 
@@ -2206,7 +2109,6 @@ test("worker renders with a valid config add no warning", async () => {
   } finally {
     f.deps.skillRoot = skillRoot;
     f.caller.host = host;
-    f.cleanup();
   }
 });
 
@@ -2252,7 +2154,6 @@ const tierFixture = async (source: string, config: string) => {
     done: () => {
       f.deps.skillRoot = skillRoot;
       f.caller.host = host;
-      f.cleanup();
     },
   };
 };
@@ -2265,11 +2166,9 @@ test("a utility task launches on the utility entry regardless of level; coding a
   ] as const;
 
   for (const [source, tier, launchAs] of expected) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each plan renders in its own session state
     const { f, done } = await tierFixture(source, TIER_CONFIG);
 
     try {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each plan renders in its own session state
       const rendered = await f.call();
 
       assert.equal(rendered.exit, 0, tier);
@@ -2337,98 +2236,86 @@ test("task markdown and brief render preserve fenced heading blocks and file ent
 
   const f = await fixture(false, fencedHeadingPlan);
 
-  try {
-    await f.approve();
-    await f.launch();
-    const result = await f.call();
-    assert.equal(result.exit, 0);
-    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    const brief = fs.readFileSync(result.value.briefPath, "utf-8");
-    assert.match(brief, /## Fenced Heading Two/u);
-    assert.match(brief, /### Fenced Heading Three/u);
-    assert.match(brief, /#### \[NEW\] src\/first\.ts/u);
-    assert.match(brief, /- Purpose: First implementation detail\./u);
-  } finally {
-    f.cleanup();
-  }
+  await f.approve();
+  await f.launch();
+  const result = await f.call();
+  assert.equal(result.exit, 0);
+  // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+  const brief = fs.readFileSync(result.value.briefPath, "utf-8");
+  assert.match(brief, /## Fenced Heading Two/u);
+  assert.match(brief, /### Fenced Heading Three/u);
+  assert.match(brief, /#### \[NEW\] src\/first\.ts/u);
+  assert.match(brief, /- Purpose: First implementation detail\./u);
 });
 
 test("verifier brief renders the cycle, constraints and evidence paths, and blank constraints refuse before any write", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const values = {
-      checkoutPath: "checkout",
-      base: "base",
-      specPath: f.artifact("spec.md", cleanSpec(1)),
-      cycle: "2",
-      constraints: "Cycle 2. Re-check the proof. No test edits.",
-    };
+  const values = {
+    checkoutPath: "checkout",
+    base: "base",
+    specPath: f.artifact("spec.md", cleanSpec(1)),
+    cycle: "2",
+    constraints: "Cycle 2. Re-check the proof. No test edits.",
+  };
 
-    const file = path.join(f.session, "values.json");
-    fs.writeFileSync(file, JSON.stringify(values));
+  const file = path.join(f.session, "values.json");
+  fs.writeFileSync(file, JSON.stringify(values));
 
-    const { output } = await expectCall(f, 0, [
-      "brief",
-      "verifier",
-      file,
-      "--host",
-      "codex",
-    ]);
+  const { output } = await expectCall(f, 0, [
+    "brief",
+    "verifier",
+    file,
+    "--host",
+    "codex",
+  ]);
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const value = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
+  // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
+  const value = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
 
-    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.ok(fs.existsSync(value.evidenceDir));
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.ok((value.briefPath ?? "") !== "");
-    assert.ok("model" in value && "effort" in value);
-    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    const brief = fs.readFileSync(value.briefPath, "utf-8");
-    assert.ok(
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      brief.includes(slash(value.evidenceDir))
-    );
-    assert.ok(
-      brief.includes(slash(path.join(f.session, "verification", "2"))),
-      "the cycle directory is named"
-    );
+  // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+  assert.ok(fs.existsSync(value.evidenceDir));
+  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+  assert.ok((value.briefPath ?? "") !== "");
+  assert.ok("model" in value && "effort" in value);
+  // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+  const brief = fs.readFileSync(value.briefPath, "utf-8");
+  assert.ok(
+    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+    brief.includes(slash(value.evidenceDir))
+  );
+  assert.ok(
+    brief.includes(slash(path.join(f.session, "verification", "2"))),
+    "the cycle directory is named"
+  );
 
-    // NOTE: gate: an approval request the verifier cannot grant itself must return as NEEDS_APPROVAL; the constraints interpolate verbatim.
-    for (const phrase of ["NEEDS_APPROVAL", values.constraints]) {
-      assert.ok(brief.includes(phrase), phrase);
-    }
-
-    const before = fs.readdirSync(path.join(f.session, ".state", "briefs"));
-    fs.writeFileSync(file, JSON.stringify({ ...values, constraints: " " }));
-    await expectCall(f, 1, ["brief", "verifier", file, "--host", "codex"]);
-    assert.deepEqual(
-      fs.readdirSync(path.join(f.session, ".state", "briefs")),
-      before
-    );
-  } finally {
-    f.cleanup();
+  // NOTE: gate: an approval request the verifier cannot grant itself must return as NEEDS_APPROVAL; the constraints interpolate verbatim.
+  for (const phrase of ["NEEDS_APPROVAL", values.constraints]) {
+    assert.ok(brief.includes(phrase), phrase);
   }
+
+  const before = fs.readdirSync(path.join(f.session, ".state", "briefs"));
+  fs.writeFileSync(file, JSON.stringify({ ...values, constraints: " " }));
+  await expectCall(f, 1, ["brief", "verifier", file, "--host", "codex"]);
+  assert.deepEqual(
+    fs.readdirSync(path.join(f.session, ".state", "briefs")),
+    before
+  );
 });
 
 test("writer briefs state the Git-write rule", async () => {
   const f = await fixture();
 
-  try {
-    await f.approve();
-    await f.openIntegration();
-    await f.launch();
-    const writerResult = await f.call();
-    assert.equal(writerResult.exit, 0);
-    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    const writerBrief = fs.readFileSync(writerResult.value.briefPath, "utf-8");
+  await f.approve();
+  await f.openIntegration();
+  await f.launch();
+  const writerResult = await f.call();
+  assert.equal(writerResult.exit, 0);
+  // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+  const writerBrief = fs.readFileSync(writerResult.value.briefPath, "utf-8");
 
-    // NOTE: gate: delegates run no Git write commands; the integrating orchestrator owns Git state.
-    assert.match(writerBrief, /Git write commands/u);
-  } finally {
-    f.cleanup();
-  }
+  // NOTE: gate: delegates run no Git write commands; the integrating orchestrator owns Git state.
+  assert.match(writerBrief, /Git write commands/u);
 });
 
 // SECTION: verifier brief render paths
@@ -2576,236 +2463,204 @@ const briefRecords = (f: Fixture) =>
 test("brief record: the cycle value renders the cycle directory, the claims path and the cycle in every identifier", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const { exit, value, out } = await runVerifierBrief(f, {
-      cycle: "3",
-      constraints: "Cycle 7. Re-check the proof. No test edits.",
-    });
+  const { exit, value, out } = await runVerifierBrief(f, {
+    cycle: "3",
+    constraints: "Cycle 7. Re-check the proof. No test edits.",
+  });
 
-    assert.equal(exit, 0, out.summary);
-    const brief = fs.readFileSync(defined(value).briefPath, "utf-8");
-    const cycleDir = slash(path.join(f.session, "verification", "3"));
+  assert.equal(exit, 0, out.summary);
+  const brief = fs.readFileSync(defined(value).briefPath, "utf-8");
+  const cycleDir = slash(path.join(f.session, "verification", "3"));
 
-    assert.ok(brief.includes(`${cycleDir}/report.txt`), brief);
-    assert.ok(brief.includes(`${cycleDir}/claims.json`));
-    assert.ok(fs.existsSync(cycleDir));
-    assert.equal(
-      fs.existsSync(path.join(f.session, "verification", "7")),
-      false
-    );
-    assert.ok(brief.includes('"id":"A3.1"'));
-    assert.ok(brief.includes("`A3.<k>`"));
-    assert.ok(brief.includes("`3:V<k>`"));
-    assert.ok(brief.includes('"evidence":["verification/3/a.json"]'));
-    assert.match(brief, /`tested`: .*Requires `evidence`/u);
-  } finally {
-    f.cleanup();
-  }
+  assert.ok(brief.includes(`${cycleDir}/report.txt`), brief);
+  assert.ok(brief.includes(`${cycleDir}/claims.json`));
+  assert.ok(fs.existsSync(cycleDir));
+  assert.equal(fs.existsSync(path.join(f.session, "verification", "7")), false);
+  assert.ok(brief.includes('"id":"A3.1"'));
+  assert.ok(brief.includes("`A3.<k>`"));
+  assert.ok(brief.includes("`3:V<k>`"));
+  assert.ok(brief.includes('"evidence":["verification/3/a.json"]'));
+  assert.match(brief, /`tested`: .*Requires `evidence`/u);
 });
 
 test("brief record: a missing or malformed cycle refuses before any file or record is written", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const base = {
-      checkoutPath: "checkout",
-      base: "base",
-      specPath: f.artifact("spec.md", cleanSpec(1)),
-      constraints: "Cycle 2. Re-check the proof.",
-    };
+  const base = {
+    checkoutPath: "checkout",
+    base: "base",
+    specPath: f.artifact("spec.md", cleanSpec(1)),
+    constraints: "Cycle 2. Re-check the proof.",
+  };
 
-    const missing = await runVerifierValues(f, base);
-    assert.equal(missing.exit, 1);
-    assert.equal(missing.out.reason, "invalid-input");
+  const missing = await runVerifierValues(f, base);
+  assert.equal(missing.exit, 1);
+  assert.equal(missing.out.reason, "invalid-input");
+  assertNothingWritten(f);
+
+  for (const cycle of [
+    0,
+    -3,
+    1.5,
+    2 ** 53,
+    "03",
+    "0",
+    "1/2",
+    "..",
+    "3 ",
+    "9007199254740993",
+  ]) {
+    const { exit, out } = await runVerifierValues(f, { ...base, cycle });
+    assert.equal(exit, 1, String(cycle));
+    assert.equal(out.reason, "invalid-input", String(cycle));
     assertNothingWritten(f);
-
-    for (const cycle of [
-      0,
-      -3,
-      1.5,
-      2 ** 53,
-      "03",
-      "0",
-      "1/2",
-      "..",
-      "3 ",
-      "9007199254740993",
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const { exit, out } = await runVerifierValues(f, { ...base, cycle });
-      assert.equal(exit, 1, String(cycle));
-      assert.equal(out.reason, "invalid-input", String(cycle));
-      assertNothingWritten(f);
-      assert.equal(foldLedger(f.session).records.length, 0);
-    }
-  } finally {
-    f.cleanup();
+    assert.equal(foldLedger(f.session).records.length, 0);
   }
 });
 
 test("brief record: a valid call appends one tool record whose brief path resolves, and a second call adds a distinct key", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const first = await runVerifierBrief(f, { cycle: "2" });
-    assert.equal(first.exit, 0, first.out.summary);
+  const first = await runVerifierBrief(f, { cycle: "2" });
+  assert.equal(first.exit, 0, first.out.summary);
 
-    const [record, ...rest] = briefRecords(f);
-    assert.equal(rest.length, 0);
-    assert.equal(defined(record).kind, "integrate");
-    assert.equal(defined(record).by, "tool");
-    assert.equal(defined(record).key, "verification-brief:2:verifier-1.md");
+  const [record, ...rest] = briefRecords(f);
+  assert.equal(rest.length, 0);
+  assert.equal(defined(record).kind, "integrate");
+  assert.equal(defined(record).by, "tool");
+  assert.equal(defined(record).key, "verification-brief:2:verifier-1.md");
 
-    assert.deepEqual(defined(record).data, {
-      phase: "verification-brief",
-      cycle: 2,
-      briefs: [".state/briefs/verifier-1.md"],
-    });
+  assert.deepEqual(defined(record).data, {
+    phase: "verification-brief",
+    cycle: 2,
+    briefs: [".state/briefs/verifier-1.md"],
+  });
 
-    assert.equal(
-      path.join(f.session, ".state", "briefs", "verifier-1.md"),
-      defined(first.value).briefPath
-    );
-    assert.ok(fs.existsSync(defined(first.value).briefPath));
+  assert.equal(
+    path.join(f.session, ".state", "briefs", "verifier-1.md"),
+    defined(first.value).briefPath
+  );
+  assert.ok(fs.existsSync(defined(first.value).briefPath));
 
-    const second = await runVerifierBrief(f, { cycle: "2" });
-    assert.equal(second.exit, 0, second.out.summary);
+  const second = await runVerifierBrief(f, { cycle: "2" });
+  assert.equal(second.exit, 0, second.out.summary);
 
-    assert.deepEqual(
-      briefRecords(f).map((row) => row.key),
-      [
-        "verification-brief:2:verifier-1.md",
-        "verification-brief:2:verifier-2.md",
-      ]
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.deepEqual(
+    briefRecords(f).map((row) => row.key),
+    ["verification-brief:2:verifier-1.md", "verification-brief:2:verifier-2.md"]
+  );
 });
 
 test("brief record: a ledger write failure after the brief write keeps the brief, leaves the ledger and lets a retry write a new key", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    await appendRecords(
-      f.session,
-      { kind: "note", by: "orchestrator", key: "seed", data: { text: "seed" } },
-      f.deps
+  await appendRecords(
+    f.session,
+    { kind: "note", by: "orchestrator", key: "seed", data: { text: "seed" } },
+    f.deps
+  );
+
+  const before = foldLedger(f.session).records;
+
+  // Only the brief record insert fails; the atomic writes of the brief input and result still land.
+  writeDb(f.session, (tx) => {
+    tx.exec(
+      "CREATE TRIGGER abort_brief BEFORE INSERT ON ledger WHEN NEW.key LIKE 'verification-brief:%' BEGIN SELECT RAISE(ABORT, 'brief'); END"
     );
+  });
 
-    const before = foldLedger(f.session).records;
+  const failed = await runVerifierBrief(f, { cycle: "2" });
 
-    // Only the brief record insert fails; the atomic writes of the brief input and result still land.
-    writeDb(f.session, (tx) => {
-      tx.exec(
-        "CREATE TRIGGER abort_brief BEFORE INSERT ON ledger WHEN NEW.key LIKE 'verification-brief:%' BEGIN SELECT RAISE(ABORT, 'brief'); END"
-      );
-    });
+  writeDb(f.session, (tx) => {
+    tx.exec("DROP TRIGGER abort_brief");
+  });
 
-    const failed = await runVerifierBrief(f, { cycle: "2" });
+  assert.notEqual(failed.exit, 0);
+  assert.equal(failed.out.ok, false);
+  assert.deepEqual(foldLedger(f.session).records, before);
+  assert.equal(briefRecords(f).length, 0);
 
-    writeDb(f.session, (tx) => {
-      tx.exec("DROP TRIGGER abort_brief");
-    });
+  assert.ok(
+    fs.existsSync(path.join(f.session, ".state", "briefs", "verifier-1.md"))
+  );
 
-    assert.notEqual(failed.exit, 0);
-    assert.equal(failed.out.ok, false);
-    assert.deepEqual(foldLedger(f.session).records, before);
-    assert.equal(briefRecords(f).length, 0);
+  const retry = await runVerifierBrief(f, { cycle: "2" });
+  assert.equal(retry.exit, 0, retry.out.summary);
 
-    assert.ok(
-      fs.existsSync(path.join(f.session, ".state", "briefs", "verifier-1.md"))
-    );
-
-    const retry = await runVerifierBrief(f, { cycle: "2" });
-    assert.equal(retry.exit, 0, retry.out.summary);
-
-    assert.deepEqual(
-      briefRecords(f).map((row) => [row.key, row.data.briefs]),
-      [["verification-brief:2:verifier-2.md", [".state/briefs/verifier-2.md"]]]
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.deepEqual(
+    briefRecords(f).map((row) => [row.key, row.data.briefs]),
+    [["verification-brief:2:verifier-2.md", [".state/briefs/verifier-2.md"]]]
+  );
 });
 
 test("brief record: a cycle other than the next warns once and still writes the brief and the record", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const first = await runVerifierBrief(f, { cycle: "1" });
-    assert.equal(first.exit, 0);
-    assert.equal("warnings" in defined(first.value), false);
+  const first = await runVerifierBrief(f, { cycle: "1" });
+  assert.equal(first.exit, 0);
+  assert.equal("warnings" in defined(first.value), false);
 
-    await seedVerification(f, 2, { target: "other" });
+  await seedVerification(f, 2, { target: "other" });
 
-    const next = await runVerifierBrief(f, { cycle: "3" });
-    assert.equal("warnings" in defined(next.value), false);
+  const next = await runVerifierBrief(f, { cycle: "3" });
+  assert.equal("warnings" in defined(next.value), false);
 
-    for (const cycle of ["2", "5"]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const { exit, value } = await runVerifierBrief(f, { cycle });
-      assert.equal(exit, 0, cycle);
+  for (const cycle of ["2", "5"]) {
+    const { exit, value } = await runVerifierBrief(f, { cycle });
+    assert.equal(exit, 0, cycle);
 
-      assert.deepEqual(defined(value).warnings, [
-        `cycle ${cycle} is not the next cycle 3`,
-      ]);
-      assert.ok(fs.existsSync(defined(value).briefPath));
-    }
-
-    assert.equal(briefRecords(f).length, 4);
-  } finally {
-    f.cleanup();
+    assert.deepEqual(defined(value).warnings, [
+      `cycle ${cycle} is not the next cycle 3`,
+    ]);
+    assert.ok(fs.existsSync(defined(value).briefPath));
   }
+
+  assert.equal(briefRecords(f).length, 4);
 });
 
 // NOTE: closure by a later verification or ruling is `isRecheckClosed`'s own matrix in the integration-state tests; the brief only reads it.
 test("brief record: a cycle keeps its number while a verification-recheck is open", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    fs.mkdirSync(path.join(f.session, "verification"), { recursive: true });
-    fs.writeFileSync(path.join(f.session, "verification", "report.txt"), "r");
+  fs.mkdirSync(path.join(f.session, "verification"), { recursive: true });
+  fs.writeFileSync(path.join(f.session, "verification", "report.txt"), "r");
 
-    await seedVerification(f, 2, {
-      outcome: "partial",
-      open: ["2:V1"],
-      report: "verification/report.txt",
-    });
+  await seedVerification(f, 2, {
+    outcome: "partial",
+    open: ["2:V1"],
+    report: "verification/report.txt",
+  });
 
-    // A record without a re-check gives the cycle no second run.
-    const reused = await runVerifierBrief(f, { cycle: "2" });
-    assert.deepEqual(defined(reused.value).warnings, [
-      "cycle 2 is not the next cycle 3",
-    ]);
+  // A record without a re-check gives the cycle no second run.
+  const reused = await runVerifierBrief(f, { cycle: "2" });
+  assert.deepEqual(defined(reused.value).warnings, [
+    "cycle 2 is not the next cycle 3",
+  ]);
 
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "orchestrator",
-        key: "recheck:2",
-        data: {
-          phase: "verification-recheck",
-          cycle: 2,
-          head: "a".repeat(40),
-          reason: "late fix",
-        },
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      by: "orchestrator",
+      key: "recheck:2",
+      data: {
+        phase: "verification-recheck",
+        cycle: 2,
+        head: "a".repeat(40),
+        reason: "late fix",
       },
-      f.deps
-    );
+    },
+    f.deps
+  );
 
-    const recheck = await runVerifierBrief(f, { cycle: "2" });
-    assert.equal(recheck.exit, 0);
-    assert.equal("warnings" in defined(recheck.value), false);
+  const recheck = await runVerifierBrief(f, { cycle: "2" });
+  assert.equal(recheck.exit, 0);
+  assert.equal("warnings" in defined(recheck.value), false);
 
-    const other = await runVerifierBrief(f, { cycle: "1" });
-    assert.deepEqual(defined(other.value).warnings, [
-      "cycle 1 is not the next cycle 3",
-    ]);
-  } finally {
-    f.cleanup();
-  }
+  const other = await runVerifierBrief(f, { cycle: "1" });
+  assert.deepEqual(defined(other.value).warnings, [
+    "cycle 1 is not the next cycle 3",
+  ]);
 });
 
 // SECTION: verifier lead limits
@@ -2837,23 +2692,19 @@ const briefText = (file: string) => fs.readFileSync(file, "utf-8");
 const verifierLimitOf = async (config: unknown) => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    leadSkill(f, config);
+  leadSkill(f, config);
 
-    const run = await runVerifierBrief(f);
+  const run = await runVerifierBrief(f);
 
-    return {
-      exit: run.exit,
-      out: run.out,
-      warnings: run.value?.warnings ?? [],
-      limit: /at most (?<n>\d+) at once/u.exec(
-        run.value ? briefText(run.value.briefPath) : ""
-      )?.groups?.["n"],
-      written: fs.existsSync(path.join(f.session, "verification")),
-    };
-  } finally {
-    f.cleanup();
-  }
+  return {
+    exit: run.exit,
+    out: run.out,
+    warnings: run.value?.warnings ?? [],
+    limit: /at most (?<n>\d+) at once/u.exec(
+      run.value ? briefText(run.value.briefPath) : ""
+    )?.groups?.["n"],
+    written: fs.existsSync(path.join(f.session, "verification")),
+  };
 };
 
 test("verifier lead limits: write-concurrency sets the verifier limit, an omitted one gives 5, a missing config gives 5 and warns, and an invalid config refuses before any write", async () => {
@@ -3007,7 +2858,6 @@ const designFixture = async (
   const design = await seedDesignSession(f, f.session, rows, options);
 
   for (const [id, phase] of marks) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- records append in the order the scenario states
     await design.mark(id, phase);
   }
 
@@ -3078,76 +2928,70 @@ test("brief orchestrator derives every value from the design ledger, the bound d
     ["I02", "seeded"],
   ]);
 
-  try {
-    await append({
-      kind: "note",
-      key: "increment:I02:decision",
-      by: "orchestrator",
-      data: { text: "Keep the parser pure" },
-    });
-    await append({
-      kind: "note",
-      key: "increment:I03:decision",
-      by: "orchestrator",
-      data: { text: "Only the third increment" },
-    });
-    await mark("I03", "seeded");
+  await append({
+    kind: "note",
+    key: "increment:I02:decision",
+    by: "orchestrator",
+    data: { text: "Keep the parser pure" },
+  });
+  await append({
+    kind: "note",
+    key: "increment:I03:decision",
+    by: "orchestrator",
+    data: { text: "Only the third increment" },
+  });
+  await mark("I03", "seeded");
 
-    const brief = await renderedOrchestrator(f, "I02");
-    const { repositoryRoot } = readManifest(f.session);
-    const at = (relative: string) => path.join(repositoryRoot, relative);
+  const brief = await renderedOrchestrator(f, "I02");
+  const { repositoryRoot } = readManifest(f.session);
+  const at = (relative: string) => path.join(repositoryRoot, relative);
 
-    assert.ok(
-      brief.includes(
-        `- Repository and fixed controller paths: \`${repositoryRoot}\` (repository), \`${f.deps.skillRoot}\` (controller)`
-      ),
-      brief
-    );
-    assert.ok(
-      brief.includes(
-        `- Design session and artifact: \`${f.session}\` with \`${at("increments.design.md")}\``
-      )
-    );
-    assert.ok(brief.includes(`- Governing spec: ${at("mission.spec.md")}`));
-    assert.ok(
-      brief.includes(
-        `- Increment session and ID: \`${at(incrementFolder("I02"))}\` (increment \`I02\`)`
-      )
-    );
-    assert.ok(brief.includes("- Inherited level: high\n"));
-    assert.ok(
-      brief.includes("- Parent model and effort: claude-sonnet, high\n")
-    );
-    assert.ok(
-      brief.includes(
-        `- Prior walkthroughs: \`${at(walkthroughFile("I01"))}\` (I01)\n`
-      )
-    );
+  assert.ok(
+    brief.includes(
+      `- Repository and fixed controller paths: \`${repositoryRoot}\` (repository), \`${f.deps.skillRoot}\` (controller)`
+    ),
+    brief
+  );
+  assert.ok(
+    brief.includes(
+      `- Design session and artifact: \`${f.session}\` with \`${at("increments.design.md")}\``
+    )
+  );
+  assert.ok(brief.includes(`- Governing spec: ${at("mission.spec.md")}`));
+  assert.ok(
+    brief.includes(
+      `- Increment session and ID: \`${at(incrementFolder("I02"))}\` (increment \`I02\`)`
+    )
+  );
+  assert.ok(brief.includes("- Inherited level: high\n"));
+  assert.ok(brief.includes("- Parent model and effort: claude-sonnet, high\n"));
+  assert.ok(
+    brief.includes(
+      `- Prior walkthroughs: \`${at(walkthroughFile("I01"))}\` (I01)\n`
+    )
+  );
 
-    const facts = brief.slice(brief.indexOf("- Increment facts:\n"));
+  const facts = brief.slice(brief.indexOf("- Increment facts:\n"));
 
-    for (const fact of [
-      "- Summary: Step I02",
-      "- Paths: src/i02.ts",
-      "- Behaviour: I02 behaviour is implemented.",
-      "- Scope: src/i02.ts",
-      "- Parallel with: all",
-      "- Conflicts with: none",
-      "- Note: Keep the parser pure",
-    ]) {
-      assert.ok(facts.includes(`${fact}\n`), fact);
-    }
-
-    // Other increments' details and notes, and the increment records that share the note key prefix, stay out.
-    assert.doesNotMatch(
-      facts,
-      /I03 behaviour|Only the third increment|I01 behaviour/u
-    );
-    assert.doesNotMatch(brief, /\{\{\w+\}\}/u);
-    assert.doesNotMatch(brief, /\]\(\.\.\//u);
-  } finally {
-    f.cleanup();
+  for (const fact of [
+    "- Summary: Step I02",
+    "- Paths: src/i02.ts",
+    "- Behaviour: I02 behaviour is implemented.",
+    "- Scope: src/i02.ts",
+    "- Parallel with: all",
+    "- Conflicts with: none",
+    "- Note: Keep the parser pure",
+  ]) {
+    assert.ok(facts.includes(`${fact}\n`), fact);
   }
+
+  // Other increments' details and notes, and the increment records that share the note key prefix, stay out.
+  assert.doesNotMatch(
+    facts,
+    /I03 behaviour|Only the third increment|I01 behaviour/u
+  );
+  assert.doesNotMatch(brief, /\{\{\w+\}\}/u);
+  assert.doesNotMatch(brief, /\]\(\.\.\//u);
 });
 
 /** `incrementDesignSource` with approach bullets that map REQs to increments, which its default design lacks. */
@@ -3171,37 +3015,33 @@ test("brief orchestrator names the design revision, the inherited requirements a
     { source: requirementDesign() }
   );
 
-  try {
-    const revision = designRevision(f);
-    const map = (name: string) => path.join(f.session, name);
+  const revision = designRevision(f);
+  const map = (name: string) => path.join(f.session, name);
 
-    const brief1 = await renderedOrchestrator(f, "I02");
-    assert.ok(
-      brief1.includes(
-        `- Paths: src/i02.ts\n- Design revision: ${revision}\n- Inherited requirements: REQ-1, REQ-3\n- Design context maps: none\n`
-      )
-    );
+  const brief1 = await renderedOrchestrator(f, "I02");
+  assert.ok(
+    brief1.includes(
+      `- Paths: src/i02.ts\n- Design revision: ${revision}\n- Inherited requirements: REQ-1, REQ-3\n- Design context maps: none\n`
+    )
+  );
 
-    // A map keyed by the bound design only, then by the spec as well; the spec map comes first.
-    fs.writeFileSync(map("increments.design.context.md"), "design map");
-    const brief2 = await renderedOrchestrator(f, "I02");
-    assert.ok(
-      brief2.includes(
-        `- Design context maps: \`${map("increments.design.context.md")}\`\n`
-      )
-    );
+  // A map keyed by the bound design only, then by the spec as well; the spec map comes first.
+  fs.writeFileSync(map("increments.design.context.md"), "design map");
+  const brief2 = await renderedOrchestrator(f, "I02");
+  assert.ok(
+    brief2.includes(
+      `- Design context maps: \`${map("increments.design.context.md")}\`\n`
+    )
+  );
 
-    fs.writeFileSync(map("mission.spec.context.md"), "spec map");
-    fs.writeFileSync(map("other.plan.context.md"), "unrelated map");
-    const brief3 = await renderedOrchestrator(f, "I01");
-    assert.ok(
-      brief3.includes(
-        `- Inherited requirements: REQ-1\n- Design context maps: \`${map("mission.spec.context.md")}\`, \`${map("increments.design.context.md")}\`\n`
-      )
-    );
-  } finally {
-    f.cleanup();
-  }
+  fs.writeFileSync(map("mission.spec.context.md"), "spec map");
+  fs.writeFileSync(map("other.plan.context.md"), "unrelated map");
+  const brief3 = await renderedOrchestrator(f, "I01");
+  assert.ok(
+    brief3.includes(
+      `- Inherited requirements: REQ-1\n- Design context maps: \`${map("mission.spec.context.md")}\`, \`${map("increments.design.context.md")}\`\n`
+    )
+  );
 });
 
 test("brief orchestrator names the design revision of a design that needed no approval", async () => {
@@ -3210,74 +3050,59 @@ test("brief orchestrator names the design revision of a design that needed no ap
     level: "low",
   });
 
-  try {
-    skipLowApproval(f);
+  skipLowApproval(f);
 
-    const brief4 = await renderedOrchestrator(f, "I01");
-    assert.ok(brief4.includes(`- Design revision: ${designRevision(f)}\n`));
-  } finally {
-    f.cleanup();
-  }
+  const brief4 = await renderedOrchestrator(f, "I01");
+  assert.ok(brief4.includes(`- Design revision: ${designRevision(f)}\n`));
 });
 
 test("brief orchestrator takes the parent model and effort from the host that inherits it and refuses the flag's absence elsewhere", async () => {
   const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]]);
 
-  try {
-    const read = async (args: readonly string[], host: string) => {
-      const run = await runOrchestratorBrief(
-        f,
-        args,
-        f.deps.skillRoot,
-        undefined,
-        host
-      );
+  const read = async (args: readonly string[], host: string) => {
+    const run = await runOrchestratorBrief(
+      f,
+      args,
+      f.deps.skillRoot,
+      undefined,
+      host
+    );
 
-      return {
-        run,
-        brief:
-          run.value === undefined
-            ? ""
-            : fs.readFileSync(run.value.briefPath, "utf-8"),
-      };
+    return {
+      run,
+      brief:
+        run.value === undefined
+          ? ""
+          : fs.readFileSync(run.value.briefPath, "utf-8"),
     };
+  };
 
-    const inherited = await read(["--increment", "I01"], "claude");
-    assert.equal(inherited.run.exit, 0, inherited.run.out.summary);
-    assert.ok(
-      inherited.brief.includes("- Parent model and effort: inherited\n")
-    );
+  const inherited = await read(["--increment", "I01"], "claude");
+  assert.equal(inherited.run.exit, 0, inherited.run.out.summary);
+  assert.ok(inherited.brief.includes("- Parent model and effort: inherited\n"));
 
-    // A given value still wins on the host that inherits.
-    const given = await read(orchestratorFlags("I01"), "claude");
-    assert.ok(
-      given.brief.includes("- Parent model and effort: claude-sonnet, high\n")
-    );
+  // A given value still wins on the host that inherits.
+  const given = await read(orchestratorFlags("I01"), "claude");
+  assert.ok(
+    given.brief.includes("- Parent model and effort: claude-sonnet, high\n")
+  );
 
-    for (const host of ["agy", "codex", "copilot", "opencode"]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each host renders against the one design session
-      const { run } = await read(["--increment", "I01"], host);
+  for (const host of ["agy", "codex", "copilot", "opencode"]) {
+    const { run } = await read(["--increment", "I01"], host);
 
-      assert.equal(run.exit, 1, host);
-      assert.equal(run.out.reason, "invalid-input", host);
-      assert.ok(run.out.summary.includes("--parent-model-effort"), host);
-    }
-  } finally {
-    f.cleanup();
+    assert.equal(run.exit, 1, host);
+    assert.equal(run.out.reason, "invalid-input", host);
+    assert.ok(run.out.summary.includes("--parent-model-effort"), host);
   }
 });
 
 test("brief orchestrator states no prior walkthroughs when no increment is completed", async () => {
   const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]]);
 
-  try {
-    assert.match(
-      await renderedOrchestrator(f, "I01"),
-      /- Prior walkthroughs: none\n/u
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.match(
+    await renderedOrchestrator(f, "I01"),
+    /- Prior walkthroughs: none\n/u
+  );
 });
 
 // The template text names the opt-in for every brief, so only the launch authority line decides.
@@ -3297,28 +3122,22 @@ test("brief orchestrator names the all-increments plan approval authority only f
     approval: { allIncrements: true },
   });
 
-  try {
-    // A later approval without the flag replaces the opt-in, though an older one granted it.
-    await superseded.approve();
+  // A later approval without the flag replaces the opt-in, though an older one granted it.
+  await superseded.approve();
 
-    assert.equal(
-      await authority(granted.f),
-      "- Launch authority: Level high: the parent appends your plan approval under the all-increments opt-in."
-    );
+  assert.equal(
+    await authority(granted.f),
+    "- Launch authority: Level high: the parent appends your plan approval under the all-increments opt-in."
+  );
 
-    const returned = await Promise.all(
-      [withheld, superseded].map(async ({ f }) => await authority(f))
-    );
+  const returned = await Promise.all(
+    [withheld, superseded].map(async ({ f }) => await authority(f))
+  );
 
-    assert.deepEqual(returned, [
-      "- Launch authority: Level high: your plan returns to the user for approval.",
-      "- Launch authority: Level high: your plan returns to the user for approval.",
-    ]);
-  } finally {
-    granted.f.cleanup();
-    withheld.f.cleanup();
-    superseded.f.cleanup();
-  }
+  assert.deepEqual(returned, [
+    "- Launch authority: Level high: your plan returns to the user for approval.",
+    "- Launch authority: Level high: your plan returns to the user for approval.",
+  ]);
 });
 
 test("brief orchestrator follows the plan-review config: zero targets at the level need no approval, and any other level keeps the approval pause", async () => {
@@ -3334,40 +3153,30 @@ test("brief orchestrator follows the plan-review config: zero targets at the lev
       /^- Launch authority: Level medium: your plan returns to the user for approval\.$/u,
     ],
   ] as const) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each level has its own session
     const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]], {
       ...(approval === null && { approval }),
       level,
     });
 
-    try {
-      skipLowApproval(f);
+    skipLowApproval(f);
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each level has its own session
-      assert.match(await authority(f), expected, level);
-    } finally {
-      f.cleanup();
-    }
+    assert.match(await authority(f), expected, level);
   }
 });
 
 test("brief orchestrator takes the next number on each render", async () => {
   const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]]);
 
-  try {
-    const first = await runOrchestratorBrief(f, orchestratorFlags("I01"));
-    const second = await runOrchestratorBrief(f, orchestratorFlags("I01"));
+  const first = await runOrchestratorBrief(f, orchestratorFlags("I01"));
+  const second = await runOrchestratorBrief(f, orchestratorFlags("I01"));
 
-    assert.equal(first.exit, 0, first.out.summary);
-    assert.equal(second.exit, 0, second.out.summary);
-    assert.equal(
-      defined(second.value).briefPath,
-      path.join(orchestratorBriefs(f), "orchestrator-2.md")
-    );
-    assert.ok(fs.existsSync(defined(first.value).briefPath));
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(first.exit, 0, first.out.summary);
+  assert.equal(second.exit, 0, second.out.summary);
+  assert.equal(
+    defined(second.value).briefPath,
+    path.join(orchestratorBriefs(f), "orchestrator-2.md")
+  );
+  assert.ok(fs.existsSync(defined(first.value).briefPath));
 });
 
 test("brief orchestrator refuses an unusable request and writes no brief", async () => {
@@ -3387,107 +3196,100 @@ test("brief orchestrator refuses an unusable request and writes no brief", async
     ["I02", "seeded"],
   ]);
 
-  try {
-    // An approval of an earlier design hash is no current approval.
-    const designFile = path.join(editedDesign.f.root, "increments.design.md");
+  // An approval of an earlier design hash is no current approval.
+  const designFile = path.join(editedDesign.f.root, "increments.design.md");
 
-    fs.writeFileSync(
-      designFile,
-      fs
-        .readFileSync(designFile, "utf-8")
-        .replace("Run everything.", "Run all twice.")
+  fs.writeFileSync(
+    designFile,
+    fs
+      .readFileSync(designFile, "utf-8")
+      .replace("Run everything.", "Run all twice.")
+  );
+  fs.rmSync(path.join(lostWalkthrough.f.root, walkthroughFile("I01")));
+
+  const cases: [string, Fixture, string[], string, string][] = [
+    [
+      "no design approval",
+      noApproval.f,
+      orchestratorFlags("I01"),
+      "design-approval-pending",
+      "",
+    ],
+    [
+      "an edited design",
+      editedDesign.f,
+      orchestratorFlags("I01"),
+      "design-approval-pending",
+      "",
+    ],
+    [
+      "an increment without a seeded record",
+      unseeded.f,
+      orchestratorFlags("I01"),
+      "increment-not-seeded",
+      "I01",
+    ],
+    [
+      "an unknown increment",
+      unseeded.f,
+      orchestratorFlags("I09"),
+      "invalid-input",
+      "I09",
+    ],
+    [
+      "an unreadable prior walkthrough",
+      lostWalkthrough.f,
+      orchestratorFlags("I02"),
+      "invalid-input",
+      path.normalize(walkthroughFile("I01")),
+    ],
+    [
+      "a values file",
+      unseeded.f,
+      ["values.json", ...orchestratorFlags("I01")],
+      "invalid-input",
+      "",
+    ],
+    [
+      "stdin values",
+      unseeded.f,
+      ["-", ...orchestratorFlags("I01")],
+      "invalid-input",
+      "",
+    ],
+    [
+      "inline JSON",
+      unseeded.f,
+      ["--json", "{}", ...orchestratorFlags("I01")],
+      "invalid-input",
+      "",
+    ],
+    [
+      "a missing increment flag",
+      unseeded.f,
+      ["--parent-model-effort", "high"],
+      "invalid-input",
+      "increment",
+    ],
+    [
+      "a missing parent model effort",
+      unseeded.f,
+      ["--increment", "I01"],
+      "invalid-input",
+      "parent-model-effort",
+    ],
+  ];
+
+  for (const [label, f, args, reason, mention] of cases) {
+    const run = await runOrchestratorBrief(f, args);
+
+    assert.equal(run.exit, 1, label);
+    assert.equal(run.out.reason, reason, label);
+    assert.ok(
+      run.out.summary.includes(mention),
+      `${label}: ${run.out.summary}`
     );
-    fs.rmSync(path.join(lostWalkthrough.f.root, walkthroughFile("I01")));
-
-    const cases: [string, Fixture, string[], string, string][] = [
-      [
-        "no design approval",
-        noApproval.f,
-        orchestratorFlags("I01"),
-        "design-approval-pending",
-        "",
-      ],
-      [
-        "an edited design",
-        editedDesign.f,
-        orchestratorFlags("I01"),
-        "design-approval-pending",
-        "",
-      ],
-      [
-        "an increment without a seeded record",
-        unseeded.f,
-        orchestratorFlags("I01"),
-        "increment-not-seeded",
-        "I01",
-      ],
-      [
-        "an unknown increment",
-        unseeded.f,
-        orchestratorFlags("I09"),
-        "invalid-input",
-        "I09",
-      ],
-      [
-        "an unreadable prior walkthrough",
-        lostWalkthrough.f,
-        orchestratorFlags("I02"),
-        "invalid-input",
-        path.normalize(walkthroughFile("I01")),
-      ],
-      [
-        "a values file",
-        unseeded.f,
-        ["values.json", ...orchestratorFlags("I01")],
-        "invalid-input",
-        "",
-      ],
-      [
-        "stdin values",
-        unseeded.f,
-        ["-", ...orchestratorFlags("I01")],
-        "invalid-input",
-        "",
-      ],
-      [
-        "inline JSON",
-        unseeded.f,
-        ["--json", "{}", ...orchestratorFlags("I01")],
-        "invalid-input",
-        "",
-      ],
-      [
-        "a missing increment flag",
-        unseeded.f,
-        ["--parent-model-effort", "high"],
-        "invalid-input",
-        "increment",
-      ],
-      [
-        "a missing parent model effort",
-        unseeded.f,
-        ["--increment", "I01"],
-        "invalid-input",
-        "parent-model-effort",
-      ],
-    ];
-
-    for (const [label, f, args, reason, mention] of cases) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case runs against its own fixture session
-      const run = await runOrchestratorBrief(f, args);
-
-      assert.equal(run.exit, 1, label);
-      assert.equal(run.out.reason, reason, label);
-      assert.ok(
-        run.out.summary.includes(mention),
-        `${label}: ${run.out.summary}`
-      );
-      assert.equal(fs.existsSync(orchestratorBriefs(f)), false, label);
-    }
-  } finally {
-    for (const { f } of [noApproval, editedDesign, unseeded, lostWalkthrough]) {
-      f.cleanup();
-    }
+    assert.equal(fs.existsSync(orchestratorBriefs(f)), false, label);
   }
 });
 
@@ -3520,38 +3322,30 @@ test("brief orchestrator refuses increment-unsafe beside exactly the incompatibl
     ["I03", "seeded"],
   ]);
 
-  try {
-    const refused = await runOrchestratorBrief(
-      clash.f,
-      orchestratorFlags("I03")
-    );
+  const refused = await runOrchestratorBrief(clash.f, orchestratorFlags("I03"));
 
-    assert.equal(refused.exit, 1, refused.out.summary);
-    assert.equal(refused.out.reason, "increment-unsafe");
-    // The target leads the message; I05 is active and unnamed, so it stays out.
-    assert.deepEqual(refused.out.summary.match(/I\d{2,}/gu), [
-      "I03",
-      "I02",
-      "I04",
-    ]);
-    assert.match(
-      refused.out.summary,
-      /^I03 is unsafe beside I02, I04; rerun status show --resume after they complete or block$/u
-    );
-    assert.equal("blockedBy" in refused.out, false);
-    assert.equal(fs.existsSync(orchestratorBriefs(clash.f)), false);
+  assert.equal(refused.exit, 1, refused.out.summary);
+  assert.equal(refused.out.reason, "increment-unsafe");
+  // The target leads the message; I05 is active and unnamed, so it stays out.
+  assert.deepEqual(refused.out.summary.match(/I\d{2,}/gu), [
+    "I03",
+    "I02",
+    "I04",
+  ]);
+  assert.match(
+    refused.out.summary,
+    /^I03 is unsafe beside I02, I04; rerun status show --resume after they complete or block$/u
+  );
+  assert.equal("blockedBy" in refused.out, false);
+  assert.equal(fs.existsSync(orchestratorBriefs(clash.f)), false);
 
-    const rendered = await runOrchestratorBrief(
-      settled.f,
-      orchestratorFlags("I03")
-    );
+  const rendered = await runOrchestratorBrief(
+    settled.f,
+    orchestratorFlags("I03")
+  );
 
-    assert.equal(rendered.exit, 0, rendered.out.summary);
-    assert.ok(fs.existsSync(defined(rendered.value).briefPath));
-  } finally {
-    clash.f.cleanup();
-    settled.f.cleanup();
-  }
+  assert.equal(rendered.exit, 0, rendered.out.summary);
+  assert.ok(fs.existsSync(defined(rendered.value).briefPath));
 });
 
 test("brief orchestrator refuses a retried blocked increment beside an incompatible launched one", async () => {
@@ -3564,22 +3358,18 @@ test("brief orchestrator refuses a retried blocked increment beside an incompati
 
   const { f, mark } = await designFixture(UNSAFE_INCREMENTS, blocked);
 
-  try {
-    const refused = await runOrchestratorBrief(f, orchestratorFlags("I03"));
+  const refused = await runOrchestratorBrief(f, orchestratorFlags("I03"));
 
-    assert.equal(refused.out.reason, "increment-unsafe", refused.out.summary);
-    assert.match(
-      refused.out.summary,
-      /^I03 is unsafe beside I02; rerun status show --resume after they complete or block$/u
-    );
-    assert.equal(fs.existsSync(orchestratorBriefs(f)), false);
+  assert.equal(refused.out.reason, "increment-unsafe", refused.out.summary);
+  assert.match(
+    refused.out.summary,
+    /^I03 is unsafe beside I02; rerun status show --resume after they complete or block$/u
+  );
+  assert.equal(fs.existsSync(orchestratorBriefs(f)), false);
 
-    // The blocked increment keeps its seeded record, so it retries once the clash completes.
-    await mark("I02", "completed");
-    assert.match(await renderedOrchestrator(f, "I03"), /- Increment facts:\n/u);
-  } finally {
-    f.cleanup();
-  }
+  // The blocked increment keeps its seeded record, so it retries once the clash completes.
+  await mark("I02", "completed");
+  assert.match(await renderedOrchestrator(f, "I03"), /- Increment facts:\n/u);
 });
 
 test("brief orchestrator renders beside a blocked incompatible increment", async () => {
@@ -3591,130 +3381,112 @@ test("brief orchestrator renders beside a blocked incompatible increment", async
     ["I03", "seeded"],
   ]);
 
-  try {
-    assert.match(await renderedOrchestrator(f, "I03"), /- Increment facts:\n/u);
-  } finally {
-    f.cleanup();
-  }
+  assert.match(await renderedOrchestrator(f, "I03"), /- Increment facts:\n/u);
 });
 
 test("brief orchestrator embeds the diagnostics and Windows sections by config and injected OS", async () => {
   const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]]);
 
-  try {
-    const disabled = orchestratorSkillRoot(f, "skill-disabled");
+  const disabled = orchestratorSkillRoot(f, "skill-disabled");
 
-    const enabled = orchestratorSkillRoot(
+  const enabled = orchestratorSkillRoot(
+    f,
+    "skill-enabled",
+    JSON.stringify({
+      reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+      diagnostics: true,
+    })
+  );
+
+  const read = async (skillRoot: string, hostOs: NodeJS.Platform) => {
+    const run = await runOrchestratorBrief(
       f,
-      "skill-enabled",
-      JSON.stringify({
-        reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
-        diagnostics: true,
-      })
+      orchestratorFlags("I01"),
+      skillRoot,
+      hostOs
     );
 
-    const read = async (skillRoot: string, hostOs: NodeJS.Platform) => {
-      const run = await runOrchestratorBrief(
-        f,
-        orchestratorFlags("I01"),
-        skillRoot,
-        hostOs
-      );
+    assert.equal(run.exit, 0, run.out.summary);
 
-      assert.equal(run.exit, 0, run.out.summary);
+    return fs.readFileSync(defined(run.value).briefPath, "utf-8");
+  };
 
-      return fs.readFileSync(defined(run.value).briefPath, "utf-8");
-    };
+  const off = await read(disabled, "linux");
+  const on = await read(enabled, "win32");
 
-    const off = await read(disabled, "linux");
-    const on = await read(enabled, "win32");
+  // NOTE: diagnostics and Windows sections follow the config and the injected OS, never the machine that renders.
+  assert.doesNotMatch(off, /retro\.json|OutputEncoding/u);
+  assert.match(on, /retro\.json/u);
+  assert.match(on, /\$OutputEncoding = \[Text\.Encoding\]::UTF8/u);
 
-    // NOTE: diagnostics and Windows sections follow the config and the injected OS, never the machine that renders.
-    assert.doesNotMatch(off, /retro\.json|OutputEncoding/u);
-    assert.match(on, /retro\.json/u);
-    assert.match(on, /\$OutputEncoding = \[Text\.Encoding\]::UTF8/u);
+  const targets = [...on.matchAll(/\]\(<(?<target>[^>]+)>\)/gu)].map(
+    (match) => defined(match.groups?.["target"]).split("#")[0] ?? ""
+  );
 
-    const targets = [...on.matchAll(/\]\(<(?<target>[^>]+)>\)/gu)].map(
-      (match) => defined(match.groups?.["target"]).split("#")[0] ?? ""
+  assert.ok(targets.length > 0);
+
+  for (const file of targets) {
+    assert.ok(path.isAbsolute(file), `${file} is absolute`);
+    // NOTE: the copied skill root holds only the render's sources, so each link target is checked in the shipped skill at the same relative path.
+    assert.ok(
+      fs.existsSync(path.join(f.deps.skillRoot, path.relative(enabled, file))),
+      `${file} exists`
     );
-
-    assert.ok(targets.length > 0);
-
-    for (const file of targets) {
-      assert.ok(path.isAbsolute(file), `${file} is absolute`);
-      // NOTE: the copied skill root holds only the render's sources, so each link target is checked in the shipped skill at the same relative path.
-      assert.ok(
-        fs.existsSync(
-          path.join(f.deps.skillRoot, path.relative(enabled, file))
-        ),
-        `${file} exists`
-      );
-    }
-  } finally {
-    f.cleanup();
   }
 });
 
 test("brief orchestrator refuses and writes no brief when a host file is missing", async () => {
   const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]]);
 
-  try {
-    const root = orchestratorSkillRoot(f, "skill-no-host");
-    fs.rmSync(path.join(root, "references", "hosts", "codex.md"));
+  const root = orchestratorSkillRoot(f, "skill-no-host");
+  fs.rmSync(path.join(root, "references", "hosts", "codex.md"));
 
-    const run = await runOrchestratorBrief(f, orchestratorFlags("I01"), root);
+  const run = await runOrchestratorBrief(f, orchestratorFlags("I01"), root);
 
-    assert.notEqual(run.exit, 0);
-    assert.ok(
-      run.out.summary.includes(
-        path.join(root, "references", "hosts", "codex.md")
-      ),
-      run.out.summary
-    );
-    assert.equal(fs.existsSync(orchestratorBriefs(f)), false);
-  } finally {
-    f.cleanup();
-  }
+  assert.notEqual(run.exit, 0);
+  assert.ok(
+    run.out.summary.includes(
+      path.join(root, "references", "hosts", "codex.md")
+    ),
+    run.out.summary
+  );
+  assert.equal(fs.existsSync(orchestratorBriefs(f)), false);
 });
 
 test("brief value refusals name the accepted form", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const verifierBase = {
-      checkoutPath: "checkout",
-      base: "base",
-      specPath: f.artifact("spec.md", cleanSpec(1)),
-      cycle: "1",
-    };
+  const verifierBase = {
+    checkoutPath: "checkout",
+    base: "base",
+    specPath: f.artifact("spec.md", cleanSpec(1)),
+    cycle: "1",
+  };
 
-    const constraints = await runVerifierValues(f, {
-      ...verifierBase,
-      constraints: ["one", "two"],
-    });
+  const constraints = await runVerifierValues(f, {
+    ...verifierBase,
+    constraints: ["one", "two"],
+  });
 
-    assert.equal(constraints.exit, 1);
-    assert.match(constraints.out.summary, /^Malformed value constraints/u);
-    assert.match(constraints.out.summary, /constraints is one string/u);
+  assert.equal(constraints.exit, 1);
+  assert.match(constraints.out.summary, /^Malformed value constraints/u);
+  assert.match(constraints.out.summary, /constraints is one string/u);
 
-    // An unknown value, a JSON null and a blank flag each refuse as invalid input before any write.
-    const unknown = await runVerifierValues(f, { ...verifierBase, extra: "x" });
+  // An unknown value, a JSON null and a blank flag each refuse as invalid input before any write.
+  const unknown = await runVerifierValues(f, { ...verifierBase, extra: "x" });
 
-    assert.equal(unknown.exit, 1);
-    assert.equal(unknown.out.reason, "invalid-input");
-    assert.match(unknown.out.summary, /^Unknown value extra/u);
+  assert.equal(unknown.exit, 1);
+  assert.equal(unknown.out.reason, "invalid-input");
+  assert.match(unknown.out.summary, /^Unknown value extra/u);
 
-    const nulled = await runVerifierValues(f, null);
-    assert.equal(nulled.exit, 1);
-    assert.equal(nulled.out.reason, "invalid-input");
+  const nulled = await runVerifierValues(f, null);
+  assert.equal(nulled.exit, 1);
+  assert.equal(nulled.out.reason, "invalid-input");
 
-    const blank = await runVerifierValues(f, undefined, ["--constraints", " "]);
-    assert.equal(blank.exit, 1);
-    assert.equal(blank.out.reason, "invalid-input");
-    assertNothingWritten(f);
-  } finally {
-    f.cleanup();
-  }
+  const blank = await runVerifierValues(f, undefined, ["--constraints", " "]);
+  assert.equal(blank.exit, 1);
+  assert.equal(blank.out.reason, "invalid-input");
+  assertNothingWritten(f);
 });
 
 /** The CLI path that a brief's `node <cli> lint run` command names, with any double quotes dropped. */
@@ -3724,66 +3496,58 @@ const lintCliOf = (brief: string) =>
 test("verifier and explorer briefs name the same forward-slash CLI path for lint", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const spec = f.artifact("spec.md", cleanSpec(1));
-    const run = await runVerifierBrief(f, { specPath: spec });
-    assert.equal(run.exit, 0, run.out.summary);
+  const spec = f.artifact("spec.md", cleanSpec(1));
+  const run = await runVerifierBrief(f, { specPath: spec });
+  assert.equal(run.exit, 0, run.out.summary);
 
-    const valuesPath = path.join(f.session, "explorer-values.json");
+  const valuesPath = path.join(f.session, "explorer-values.json");
 
-    fs.writeFileSync(
-      valuesPath,
-      JSON.stringify({
-        objective: "Map.",
-        questions: "Which callers cover it?",
-        outputPath: "out.md",
-      })
-    );
+  fs.writeFileSync(
+    valuesPath,
+    JSON.stringify({
+      objective: "Map.",
+      questions: "Which callers cover it?",
+      outputPath: "out.md",
+    })
+  );
 
-    const { value } = await expectCall(f, 0, [
-      "brief",
-      "explorer",
-      valuesPath,
-      "--host",
-      "codex",
-    ]);
+  const { value } = await expectCall(f, 0, [
+    "brief",
+    "explorer",
+    valuesPath,
+    "--host",
+    "codex",
+  ]);
 
-    const explorer = narrow(value, withFields({ briefPath: text }));
+  const explorer = narrow(value, withFields({ briefPath: text }));
 
-    const cli = lintCliOf(briefText(defined(run.value).briefPath));
+  const cli = lintCliOf(briefText(defined(run.value).briefPath));
 
-    assert.equal(cli, lintCliOf(briefText(explorer.briefPath)));
-    assert.ok(cli.endsWith("/scripts/dispatch.ts"), cli);
-    assert.equal(cli.includes("\\"), false, cli);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(cli, lintCliOf(briefText(explorer.briefPath)));
+  assert.ok(cli.endsWith("/scripts/dispatch.ts"), cli);
+  assert.equal(cli.includes("\\"), false, cli);
 });
 
 test("brief verifier embeds the Windows shell block by injected OS", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const spec = f.artifact("spec.md", cleanSpec(1));
+  const spec = f.artifact("spec.md", cleanSpec(1));
 
-    const read = async (hostOs: NodeJS.Platform, cycle: string) => {
-      f.deps.hostOs = hostOs;
-      const run = await runVerifierBrief(f, { specPath: spec, cycle });
-      assert.equal(run.exit, 0, run.out.summary);
+  const read = async (hostOs: NodeJS.Platform, cycle: string) => {
+    f.deps.hostOs = hostOs;
+    const run = await runVerifierBrief(f, { specPath: spec, cycle });
+    assert.equal(run.exit, 0, run.out.summary);
 
-      return briefText(defined(run.value).briefPath);
-    };
+    return briefText(defined(run.value).briefPath);
+  };
 
-    const windows = await read("win32", "1");
-    const linux = await read("linux", "2");
+  const windows = await read("win32", "1");
+  const linux = await read("linux", "2");
 
-    assert.match(windows, /\$OutputEncoding = \[Text\.Encoding\]::UTF8/u);
-    assert.doesNotMatch(linux, /OutputEncoding/u);
-    assert.doesNotMatch(windows, /\{\{|retro\.json/u);
-    assert.doesNotMatch(linux, /\{\{/u);
-  } finally {
-    f.cleanup();
-  }
+  assert.match(windows, /\$OutputEncoding = \[Text\.Encoding\]::UTF8/u);
+  assert.doesNotMatch(linux, /OutputEncoding/u);
+  assert.doesNotMatch(windows, /\{\{|retro\.json/u);
+  assert.doesNotMatch(linux, /\{\{/u);
 });
 
 // SECTION: verifier values from records and assignment scaffold
@@ -3821,198 +3585,173 @@ const assertNothingWrittenOrRecorded = (f: Fixture, records = 0) => {
 test("verifier values: an omitted value comes from the open integration and the bind record, and a given value wins", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    await openVerifyIntegration(f);
+  await openVerifyIntegration(f);
 
-    const checkout = slash(fs.realpathSync(integrationDir(f.session)));
+  const checkout = slash(fs.realpathSync(integrationDir(f.session)));
 
-    const defaulted = await runDefaultedVerifier(f);
-    assert.equal(defaulted.exit, 0, defaulted.out.summary);
-    assert.deepEqual(defined(defaulted.value).warnings, [NO_CREDIT]);
+  const defaulted = await runDefaultedVerifier(f);
+  assert.equal(defaulted.exit, 0, defaulted.out.summary);
+  assert.deepEqual(defined(defaulted.value).warnings, [NO_CREDIT]);
 
-    const brief = fs.readFileSync(defined(defaulted.value).briefPath, "utf-8");
-    assert.ok(brief.includes(checkout), brief);
-    assert.ok(brief.includes(INTEGRATION_BASE), brief);
-    assert.ok(brief.includes(BOUND_SPEC), brief);
-    assert.ok(brief.includes(slash(path.join(f.session, "verification", "1"))));
-    assert.equal(briefRecords(f).at(-1)?.data.cycle, 1);
+  const brief = fs.readFileSync(defined(defaulted.value).briefPath, "utf-8");
+  assert.ok(brief.includes(checkout), brief);
+  assert.ok(brief.includes(INTEGRATION_BASE), brief);
+  assert.ok(brief.includes(BOUND_SPEC), brief);
+  assert.ok(brief.includes(slash(path.join(f.session, "verification", "1"))));
+  assert.equal(briefRecords(f).at(-1)?.data.cycle, 1);
 
-    const given = await runDefaultedVerifier(f, {
-      base: "d".repeat(40),
-      cycle: "4",
-    });
+  const given = await runDefaultedVerifier(f, {
+    base: "d".repeat(40),
+    cycle: "4",
+  });
 
-    const givenBrief = fs.readFileSync(defined(given.value).briefPath, "utf-8");
-    assert.ok(givenBrief.includes("d".repeat(40)));
-    assert.equal(givenBrief.includes(INTEGRATION_BASE), false);
-    assert.equal(briefRecords(f).at(-1)?.data.cycle, 4);
-  } finally {
-    f.cleanup();
-  }
+  const givenBrief = fs.readFileSync(defined(given.value).briefPath, "utf-8");
+  assert.ok(givenBrief.includes("d".repeat(40)));
+  assert.equal(givenBrief.includes(INTEGRATION_BASE), false);
+  assert.equal(briefRecords(f).at(-1)?.data.cycle, 4);
 });
 
 test("verifier values: a call with no input renders on the session defaults and states no constraints", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    await openVerifyIntegration(f);
+  await openVerifyIntegration(f);
 
-    const bare = await runVerifierValues(f, undefined);
-    assert.equal(bare.exit, 0, bare.out.summary);
+  const bare = await runVerifierValues(f, undefined);
+  assert.equal(bare.exit, 0, bare.out.summary);
 
-    const brief = fs.readFileSync(defined(bare.value).briefPath, "utf-8");
-    assert.ok(brief.includes(BOUND_SPEC), brief);
-    assert.doesNotMatch(brief, /Constraints:/u);
-    assert.equal(briefRecords(f).at(-1)?.data.cycle, 1);
-  } finally {
-    f.cleanup();
-  }
+  const brief = fs.readFileSync(defined(bare.value).briefPath, "utf-8");
+  assert.ok(brief.includes(BOUND_SPEC), brief);
+  assert.doesNotMatch(brief, /Constraints:/u);
+  assert.equal(briefRecords(f).at(-1)?.data.cycle, 1);
 });
 
 test("verifier values: the default cycle follows the latest recorded cycle and an open re-check keeps it", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    await openVerifyIntegration(f);
+  await openVerifyIntegration(f);
 
-    const cycleOf = async () => {
-      const run = await runDefaultedVerifier(f);
-      assert.equal(run.exit, 0, run.out.summary);
-      assert.deepEqual(defined(run.value).warnings, [NO_CREDIT]);
+  const cycleOf = async () => {
+    const run = await runDefaultedVerifier(f);
+    assert.equal(run.exit, 0, run.out.summary);
+    assert.deepEqual(defined(run.value).warnings, [NO_CREDIT]);
 
-      return briefRecords(f).at(-1)?.data.cycle;
-    };
+    return briefRecords(f).at(-1)?.data.cycle;
+  };
 
-    assert.equal(await cycleOf(), 1);
+  assert.equal(await cycleOf(), 1);
 
-    fs.mkdirSync(path.join(f.session, "verification"), { recursive: true });
-    fs.writeFileSync(path.join(f.session, "verification", "report.txt"), "r");
+  fs.mkdirSync(path.join(f.session, "verification"), { recursive: true });
+  fs.writeFileSync(path.join(f.session, "verification", "report.txt"), "r");
 
-    await seedVerification(f, 2, {
-      outcome: "partial",
-      open: ["2:V1"],
-      report: "verification/report.txt",
-    });
+  await seedVerification(f, 2, {
+    outcome: "partial",
+    open: ["2:V1"],
+    report: "verification/report.txt",
+  });
 
-    assert.equal(await cycleOf(), 3);
+  assert.equal(await cycleOf(), 3);
 
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "orchestrator",
-        key: "recheck:2",
-        data: {
-          phase: "verification-recheck",
-          cycle: 2,
-          head: "a".repeat(40),
-          reason: "late fix",
-        },
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      by: "orchestrator",
+      key: "recheck:2",
+      data: {
+        phase: "verification-recheck",
+        cycle: 2,
+        head: "a".repeat(40),
+        reason: "late fix",
       },
-      f.deps
-    );
+    },
+    f.deps
+  );
 
-    assert.equal(await cycleOf(), 2);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(await cycleOf(), 2);
 });
 
 test("verifier flags render the same brief as the JSON values, and flags beside a JSON input refuse before any write", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    await openVerifyIntegration(f);
+  await openVerifyIntegration(f);
 
-    const constraints = "Re-check the proof. No test edits.";
-    const viaJson = await runVerifierValues(f, { constraints });
+  const constraints = "Re-check the proof. No test edits.";
+  const viaJson = await runVerifierValues(f, { constraints });
 
-    const viaFlags = await runVerifierValues(f, undefined, [
-      "--constraints",
-      constraints,
-    ]);
+  const viaFlags = await runVerifierValues(f, undefined, [
+    "--constraints",
+    constraints,
+  ]);
 
-    assert.equal(viaFlags.exit, 0, viaFlags.out.summary);
+  assert.equal(viaFlags.exit, 0, viaFlags.out.summary);
 
-    assert.equal(
-      fs.readFileSync(defined(viaFlags.value).briefPath, "utf-8"),
-      fs.readFileSync(defined(viaJson.value).briefPath, "utf-8")
-    );
+  assert.equal(
+    fs.readFileSync(defined(viaFlags.value).briefPath, "utf-8"),
+    fs.readFileSync(defined(viaJson.value).briefPath, "utf-8")
+  );
 
-    const all = await runVerifierValues(f, undefined, [
-      "--constraints",
-      constraints,
-      "--cycle",
-      "4",
-      "--base",
-      "d".repeat(40),
-      "--checkout-path",
-      "other-checkout",
-    ]);
+  const all = await runVerifierValues(f, undefined, [
+    "--constraints",
+    constraints,
+    "--cycle",
+    "4",
+    "--base",
+    "d".repeat(40),
+    "--checkout-path",
+    "other-checkout",
+  ]);
 
-    assert.equal(all.exit, 0, all.out.summary);
-    assert.equal(briefRecords(f).at(-1)?.data.cycle, 4);
+  assert.equal(all.exit, 0, all.out.summary);
+  assert.equal(briefRecords(f).at(-1)?.data.cycle, 4);
 
-    const brief = fs.readFileSync(defined(all.value).briefPath, "utf-8");
+  const brief = fs.readFileSync(defined(all.value).briefPath, "utf-8");
 
-    assert.ok(brief.includes("d".repeat(40)));
-    assert.ok(brief.includes("other-checkout"));
-  } finally {
-    f.cleanup();
-  }
+  assert.ok(brief.includes("d".repeat(40)));
+  assert.ok(brief.includes("other-checkout"));
 
   const refusing = sessionFixture({ memory: true });
 
-  try {
-    await openVerifyIntegration(refusing);
+  await openVerifyIntegration(refusing);
 
-    const both = await runVerifierValues(refusing, { constraints: "f" }, [
-      "--constraints",
-      "f",
-    ]);
+  const both = await runVerifierValues(refusing, { constraints: "f" }, [
+    "--constraints",
+    "f",
+  ]);
 
-    assert.equal(both.exit, 1);
-    assert.match(both.out.summary, /accepts only one input form/u);
+  assert.equal(both.exit, 1);
+  assert.match(both.out.summary, /accepts only one input form/u);
 
-    assertNothingWrittenOrRecorded(refusing, 2);
-  } finally {
-    refusing.cleanup();
-  }
+  assertNothingWrittenOrRecorded(refusing, 2);
 });
 
 test("verifier values: a value with neither a given value nor a record refuses before any write", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const base = { checkoutPath: "checkout", base: "base", cycle: "1" };
+  const base = { checkoutPath: "checkout", base: "base", cycle: "1" };
 
-    // No bind record: only the spec lacks a default.
-    const noSpec = await runDefaultedVerifier(f, base);
-    assert.equal(noSpec.exit, 1);
-    assert.equal(noSpec.out.reason, "invalid-input");
-    assert.match(noSpec.out.summary, /^Missing value specPath/u);
-    assertNothingWrittenOrRecorded(f);
+  // No bind record: only the spec lacks a default.
+  const noSpec = await runDefaultedVerifier(f, base);
+  assert.equal(noSpec.exit, 1);
+  assert.equal(noSpec.out.reason, "invalid-input");
+  assert.match(noSpec.out.summary, /^Missing value specPath/u);
+  assertNothingWrittenOrRecorded(f);
 
-    // A bind record alone gives the spec but no checkout, base or cycle.
-    f.artifact(BOUND_SPEC, cleanSpec(3));
-    f.artifact("work.plan.md", "# Plan");
+  // A bind record alone gives the spec but no checkout, base or cycle.
+  f.artifact(BOUND_SPEC, cleanSpec(3));
+  f.artifact("work.plan.md", "# Plan");
 
-    await recordBound(f, { spec: BOUND_SPEC, plan: "work.plan.md" });
+  await recordBound(f, { spec: BOUND_SPEC, plan: "work.plan.md" });
 
-    for (const missing of ["checkoutPath", "base", "cycle"]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const run = await runDefaultedVerifier(f, {
-        ...base,
-        specPath: BOUND_SPEC,
-        [missing]: undefined,
-      });
+  for (const missing of ["checkoutPath", "base", "cycle"]) {
+    const run = await runDefaultedVerifier(f, {
+      ...base,
+      specPath: BOUND_SPEC,
+      [missing]: undefined,
+    });
 
-      assert.equal(run.exit, 1, missing);
-      assert.equal(run.out.reason, "invalid-input", missing);
-      assert.ok(run.out.summary.includes(`Missing value ${missing}`), missing);
-      assertNothingWrittenOrRecorded(f, 1);
-    }
-  } finally {
-    f.cleanup();
+    assert.equal(run.exit, 1, missing);
+    assert.equal(run.out.reason, "invalid-input", missing);
+    assert.ok(run.out.summary.includes(`Missing value ${missing}`), missing);
+    assertNothingWrittenOrRecorded(f, 1);
   }
 });

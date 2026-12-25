@@ -106,131 +106,112 @@ const bound = async () => {
 test("worktree commit and abort refuse a missing or blank reason before any Git call or record", async () => {
   const { f, records } = await bound();
 
-  try {
-    const before = records();
+  const before = records();
 
-    for (const args of [
-      ["commit"],
-      ["commit", "--reason", " "],
-      ["abort", "T1"],
-      ["abort", "T1", "--reason", ""],
-    ]) {
-      // The fixture's Git throws, so only a refusal that precedes every Git call exits with this reason.
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed alone
-      const { output } = await expectCall(f, 1, ["worktree", ...args]);
+  for (const args of [
+    ["commit"],
+    ["commit", "--reason", " "],
+    ["abort", "T1"],
+    ["abort", "T1", "--reason", ""],
+  ]) {
+    // The fixture's Git throws, so only a refusal that precedes every Git call exits with this reason.
+    const { output } = await expectCall(f, 1, ["worktree", ...args]);
 
-      assert.equal(output.reason, "invalid-input", args.join(" "));
-    }
-
-    assert.equal(records(), before);
-  } finally {
-    f.cleanup();
+    assert.equal(output.reason, "invalid-input", args.join(" "));
   }
+
+  assert.equal(records(), before);
 });
 
 test("the integrate step refuses an unapproved plan before it reads the candidate or touches Git", async () => {
-  const { f, confirm, launched, step, records } = await bound();
+  const { confirm, launched, step, records } = await bound();
 
-  try {
-    await confirm();
-    await launched("T1", true);
+  await confirm();
+  await launched("T1", true);
 
-    const before = records();
-    const refused = await step("T1");
+  const before = records();
+  const refused = await step("T1");
 
-    assert.equal(refused.exit, 4);
-    assert.equal(refused.reason, "missing-approval");
-    assert.equal(records(), before);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(refused.exit, 4);
+  assert.equal(refused.reason, "missing-approval");
+  assert.equal(records(), before);
 });
 
 test("the integrate step follows the plan-review config: zero low targets skip approval at low and keep it at medium", async () => {
   const { f, confirm, launched, step } = await bound();
 
-  try {
-    skipLowApproval(f);
-    await confirm();
-    await launched("T1", false);
+  skipLowApproval(f);
+  await confirm();
+  await launched("T1", false);
 
-    for (const [level, reason] of [
-      ["medium", "missing-approval"],
-      ["low", "no-candidate"],
-    ] as const) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- the later level record replaces the earlier one
-      await recordLevel(f, level);
+  for (const [level, reason] of [
+    ["medium", "missing-approval"],
+    ["low", "no-candidate"],
+  ] as const) {
+    await recordLevel(f, level);
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed alone
-      const refused = await step("T1");
+    const refused = await step("T1");
 
-      assert.equal(refused.exit, 4, level);
-      assert.equal(refused.reason, reason, level);
-    }
-  } finally {
-    f.cleanup();
+    assert.equal(refused.exit, 4, level);
+    assert.equal(refused.reason, reason, level);
   }
 });
 
 test("the integrate step refuses a task with no finished candidate and a second task while one pick is pending, both before Git", async () => {
   const { f, approve, launched, step, records } = await bound();
 
-  try {
-    await approve();
-    await launched("T1", false);
+  await approve();
+  await launched("T1", false);
 
-    const before = records();
-    const unfinished = await step("T1");
+  const before = records();
+  const unfinished = await step("T1");
 
-    assert.equal(unfinished.exit, 4);
-    assert.equal(unfinished.reason, "no-candidate");
+  assert.equal(unfinished.exit, 4);
+  assert.equal(unfinished.reason, "no-candidate");
 
-    // A started pick of T1 holds the integration worktree, so T2 waits even though its candidate is ready.
-    await launched("T2", true);
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "tool",
-        key: "integrate-started:T1",
-        data: { phase: "started", task: "T1", candidate: "c".repeat(40) },
-      },
-      f.deps
-    );
+  // A started pick of T1 holds the integration worktree, so T2 waits even though its candidate is ready.
+  await launched("T2", true);
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      key: "integrate-started:T1",
+      data: { phase: "started", task: "T1", candidate: "c".repeat(40) },
+    },
+    f.deps
+  );
 
-    const blocked = await step("T2");
+  const blocked = await step("T2");
 
-    assert.equal(blocked.exit, 4);
-    assert.equal(blocked.reason, "integration-pending");
-    assert.equal(records(), before + 3);
+  assert.equal(blocked.exit, 4);
+  assert.equal(blocked.reason, "integration-pending");
+  assert.equal(records(), before + 3);
 
-    // A pick that ended leaves no candidate to pick again.
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "tool",
-        key: "integrate-done:T1",
-        data: { phase: "done", task: "T1", commit: "d".repeat(40) },
-      },
-      f.deps
-    );
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "tool",
-        key: "integrate-done:T2",
-        data: { phase: "done", task: "T2", commit: "e".repeat(40) },
-      },
-      f.deps
-    );
+  // A pick that ended leaves no candidate to pick again.
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      key: "integrate-done:T1",
+      data: { phase: "done", task: "T1", commit: "d".repeat(40) },
+    },
+    f.deps
+  );
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      key: "integrate-done:T2",
+      data: { phase: "done", task: "T2", commit: "e".repeat(40) },
+    },
+    f.deps
+  );
 
-    const spent = await step("T2");
+  const spent = await step("T2");
 
-    assert.equal(spent.exit, 4);
-    assert.equal(spent.reason, "no-candidate");
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(spent.exit, 4);
+  assert.equal(spent.reason, "no-candidate");
 });

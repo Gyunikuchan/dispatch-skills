@@ -85,7 +85,6 @@ const gitStub = (
   })
 ) => {
   const calls: string[][] = [];
-  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
   f.deps.run = (argv) => {
     calls.push(argv);
 
@@ -189,33 +188,29 @@ const ALTITUDES = ["plan", "design"].map(barLine);
 test("fix-review-lite renders an accepted design fix and returns the design round note key", async () => {
   const f = await fixture();
 
-  try {
-    const design = f.artifact(
-      "work.design.md",
-      designSource("Single writer.", "Design")
-    );
+  const design = f.artifact(
+    "work.design.md",
+    designSource("Single writer.", "Design")
+  );
 
-    const callResult2 = await f.call("design", design);
+  const callResult2 = await f.call("design", design);
 
-    assert.equal(callResult2.exit, 0);
-    await f.add("ruling", {
-      subject: "review:design-work.design:R1-F001",
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Serialized writes fix it",
-    });
-    fs.appendFileSync(design, "\n## Fix\nWrites are serialized.\n");
-    gitStub(f, []);
+  assert.equal(callResult2.exit, 0);
+  await f.add("ruling", {
+    subject: "review:design-work.design:R1-F001",
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Serialized writes fix it",
+  });
+  fs.appendFileSync(design, "\n## Fix\nWrites are serialized.\n");
+  gitStub(f, []);
 
-    const { exit, text, value } = await brief(f, design);
-    assert.equal(exit, 0, text);
-    assert.match(text, /R1-F001.*Serialized writes fix it/u);
-    assert.equal(value?.["noteKey"], "fix-review-lite:design-work.design:1:1");
-    assert.ok(text.includes(barBlock("design")), "design altitude");
-    assert.ok(!text.includes(defined(ALTITUDES[0])), "no plan altitude");
-  } finally {
-    f.cleanup();
-  }
+  const { exit, text, value } = await brief(f, design);
+  assert.equal(exit, 0, text);
+  assert.match(text, /R1-F001.*Serialized writes fix it/u);
+  assert.equal(value?.["noteKey"], "fix-review-lite:design-work.design:1:1");
+  assert.ok(text.includes(barBlock("design")), "design altitude");
+  assert.ok(!text.includes(defined(ALTITUDES[0])), "no plan altitude");
 });
 
 const rootLine = (root: string) =>
@@ -233,45 +228,37 @@ const makeIntegrationCheckout = (f: Fixture) => {
 test("fix-review-lite brief: names the repository root, readable diff and artifact, and lists no round input", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, value, text } = await brief(f);
-    assert.equal(exit, 0);
-    assert.ok(
-      text.includes(rootLine(f.root)),
-      "a plan brief keeps the caller root"
-    );
-    const diffPath = narrow(value?.["diffPath"], textCheck);
-    assert.ok(text.includes(diffPath), "diff path is readable");
-    assert.ok(!text.includes("round-1.input.md"), "round input is not listed");
-    assert.equal(fs.readFileSync(diffPath, "utf-8"), DIFF);
-    assert.ok(text.includes(fs.realpathSync(f.plan)), "artifact is readable");
-    assert.doesNotMatch(text, /\{\{\w+\}\}/u);
-  } finally {
-    f.cleanup();
-  }
+  await reviewed(f);
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  const { exit, value, text } = await brief(f);
+  assert.equal(exit, 0);
+  assert.ok(
+    text.includes(rootLine(f.root)),
+    "a plan brief keeps the caller root"
+  );
+  const diffPath = narrow(value?.["diffPath"], textCheck);
+  assert.ok(text.includes(diffPath), "diff path is readable");
+  assert.ok(!text.includes("round-1.input.md"), "round input is not listed");
+  assert.equal(fs.readFileSync(diffPath, "utf-8"), DIFF);
+  assert.ok(text.includes(fs.realpathSync(f.plan)), "artifact is readable");
+  assert.doesNotMatch(text, /\{\{\w+\}\}/u);
 });
 
 test("fix-review-lite brief: renders the fix bar, proportionality, the altitude of its kind, then the grounding block", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, text } = await brief(f);
-    assert.equal(exit, 0);
+  await reviewed(f);
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  const { exit, text } = await brief(f);
+  assert.equal(exit, 0);
 
-    assert.ok(
-      text.includes(barBlock("plan")),
-      "bars, the plan altitude and grounding render in order"
-    );
-    assert.ok(!text.includes(defined(ALTITUDES[1])), "no design altitude");
-  } finally {
-    f.cleanup();
-  }
+  assert.ok(
+    text.includes(barBlock("plan")),
+    "bars, the plan altitude and grounding render in order"
+  );
+  assert.ok(!text.includes(defined(ALTITUDES[1])), "no design altitude");
 });
 
 const citingDiff = (...lines: string[]) =>
@@ -285,82 +272,70 @@ const citingDiff = (...lines: string[]) =>
 test("fix-review-lite citations: a path that the plan creates is neither listed nor counted, and an unplanned missing path is, also with a planned file name", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    gitStub(f, [], () => ({
-      exit: 1,
-      stderr: "",
-      stdout: citingDiff(
-        "Creates `src/work.ts:1` and `./src/work.ts`.",
-        "Misses `src/other.ts:2`, `lib/work.ts:3` and `work.ts`."
-      ),
-    }));
+  await reviewed(f);
+  gitStub(f, [], () => ({
+    exit: 1,
+    stderr: "",
+    stdout: citingDiff(
+      "Creates `src/work.ts:1` and `./src/work.ts`.",
+      "Misses `src/other.ts:2`, `lib/work.ts:3` and `work.ts`."
+    ),
+  }));
 
-    const { exit, output, value, text } = await brief(f);
-    assert.equal(exit, 0, text);
-    assert.equal(defined(value)["unresolved"], 3);
-    assert.ok(!text.includes("`src/work.ts"), "the planned path is left out");
+  const { exit, output, value, text } = await brief(f);
+  assert.equal(exit, 0, text);
+  assert.equal(defined(value)["unresolved"], 3);
+  assert.ok(!text.includes("`src/work.ts"), "the planned path is left out");
 
-    for (const missing of ["src/other.ts", "lib/work.ts", "work.ts"]) {
-      assert.ok(text.includes(`\`${missing}\`: no match`), missing);
-    }
-
-    assert.match(output.summary, /0 citations, 3 unresolved, 0 withheld/u);
-  } finally {
-    f.cleanup();
+  for (const missing of ["src/other.ts", "lib/work.ts", "work.ts"]) {
+    assert.ok(text.includes(`\`${missing}\`: no match`), missing);
   }
+
+  assert.match(output.summary, /0 citations, 3 unresolved, 0 withheld/u);
 });
 
 test("fix-review-lite citations: a planned path that exists is kept, and a design lists a missing path that a plan would create", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    put(f, "src/work.ts");
-    gitStub(f, ["src/work.ts"], () => ({
-      exit: 1,
-      stderr: "",
-      stdout: citingDiff("Reads `src/work.ts:1`."),
-    }));
+  await reviewed(f);
+  put(f, "src/work.ts");
+  gitStub(f, ["src/work.ts"], () => ({
+    exit: 1,
+    stderr: "",
+    stdout: citingDiff("Reads `src/work.ts:1`."),
+  }));
 
-    const kept = await brief(f);
-    assert.equal(kept.exit, 0, kept.text);
-    assert.equal(defined(kept.value)["citations"], 1);
-    assert.equal(defined(kept.value)["unresolved"], 0);
-  } finally {
-    f.cleanup();
-  }
+  const kept = await brief(f);
+  assert.equal(kept.exit, 0, kept.text);
+  assert.equal(defined(kept.value)["citations"], 1);
+  assert.equal(defined(kept.value)["unresolved"], 0);
 
   const g = await fixture();
 
-  try {
-    const design = g.artifact(
-      "work.design.md",
-      designSource("Single writer.", "Design")
-    );
+  const design = g.artifact(
+    "work.design.md",
+    designSource("Single writer.", "Design")
+  );
 
-    const opened = await g.call("design", design);
+  const opened = await g.call("design", design);
 
-    assert.equal(opened.exit, 0);
-    await g.add("ruling", {
-      subject: "review:design-work.design:R1-F001",
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Serialized writes fix it",
-    });
-    fs.appendFileSync(design, "\n## Fix\nWrites are serialized.\n");
-    gitStub(g, [], () => ({
-      exit: 1,
-      stderr: "",
-      stdout: citingDiff("Cites `src/work.ts:1`."),
-    }));
+  assert.equal(opened.exit, 0);
+  await g.add("ruling", {
+    subject: "review:design-work.design:R1-F001",
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Serialized writes fix it",
+  });
+  fs.appendFileSync(design, "\n## Fix\nWrites are serialized.\n");
+  gitStub(g, [], () => ({
+    exit: 1,
+    stderr: "",
+    stdout: citingDiff("Cites `src/work.ts:1`."),
+  }));
 
-    const listed = await brief(g, design);
-    assert.equal(listed.exit, 0, listed.text);
-    assert.equal(defined(listed.value)["unresolved"], 1);
-  } finally {
-    g.cleanup();
-  }
+  const listed = await brief(g, design);
+  assert.equal(listed.exit, 0, listed.text);
+  assert.equal(defined(listed.value)["unresolved"], 1);
 });
 
 test("planned new paths are the [NEW] paths of a plan that parses, and none otherwise", () => {
@@ -378,130 +353,113 @@ test("planned new paths are the [NEW] paths of a plan that parses, and none othe
 test("fix-review-lite brief: cites added-line references only and withholds nothing in the repository", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    put(f, "skills/context.ts");
-    gitStub(f, ["skills/writer.ts", "skills/context.ts"], () => ({
-      exit: 1,
-      stderr: "",
-      stdout: `${[
-        "--- a/work.plan.md",
-        "+++ b/work.plan.md",
-        "@@ -1,3 +1,3 @@",
-        " context `skills/context.ts:1`",
-        "-removed `skills/removed.ts:2`",
-        "+added `skills/writer.ts:12-30`",
-      ].join("\n")}\n`,
-    }));
-    const { exit, value, text } = await brief(f);
-    assert.equal(exit, 0);
-    assert.equal(defined(value)["citations"], 1);
-    assert.equal(defined(value)["withheld"], 0);
-    assert.ok(text.includes("`skills/writer.ts:12-30`"));
-    assert.ok(!text.includes("skills/context.ts"));
-    assert.ok(!text.includes("skills/removed.ts"));
-  } finally {
-    f.cleanup();
-  }
+  await reviewed(f);
+  put(f, "skills/writer.ts");
+  put(f, "skills/context.ts");
+  gitStub(f, ["skills/writer.ts", "skills/context.ts"], () => ({
+    exit: 1,
+    stderr: "",
+    stdout: `${[
+      "--- a/work.plan.md",
+      "+++ b/work.plan.md",
+      "@@ -1,3 +1,3 @@",
+      " context `skills/context.ts:1`",
+      "-removed `skills/removed.ts:2`",
+      "+added `skills/writer.ts:12-30`",
+    ].join("\n")}\n`,
+  }));
+  const { exit, value, text } = await brief(f);
+  assert.equal(exit, 0);
+  assert.equal(defined(value)["citations"], 1);
+  assert.equal(defined(value)["withheld"], 0);
+  assert.ok(text.includes("`skills/writer.ts:12-30`"));
+  assert.ok(!text.includes("skills/context.ts"));
+  assert.ok(!text.includes("skills/removed.ts"));
 });
 
 test("fix-review-lite brief: launch values come from the utility entry of the host", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    fs.writeFileSync(
-      path.join(f.deps.skillRoot, "config.jsonc"),
-      JSON.stringify({
-        reasoning: {
-          codex: { targets: [{ low: { model: "reader" } }] },
+  await reviewed(f);
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  fs.writeFileSync(
+    path.join(f.deps.skillRoot, "config.jsonc"),
+    JSON.stringify({
+      reasoning: {
+        codex: { targets: [{ low: { model: "reader" } }] },
+      },
+      utility: {
+        claude: {
+          model: "haiku",
+          effort: "medium",
+          "context-limit": 150_000,
         },
-        utility: {
-          claude: {
-            model: "haiku",
-            effort: "medium",
-            "context-limit": 150_000,
-          },
-        },
-      })
-    );
-    const { exit, value } = await brief(f);
-    assert.equal(exit, 0);
-    assert.deepEqual(defined(value)["model"], ["haiku"]);
-    assert.equal(defined(value)["effort"], "medium");
-    assert.equal(defined(value)["contextLimit"], 150_000);
-    assert.match(narrow(value?.["launchAs"], textCheck), /haiku/u);
-  } finally {
-    f.cleanup();
-  }
+      },
+    })
+  );
+  const { exit, value } = await brief(f);
+  assert.equal(exit, 0);
+  assert.deepEqual(defined(value)["model"], ["haiku"]);
+  assert.equal(defined(value)["effort"], "medium");
+  assert.equal(defined(value)["contextLimit"], 150_000);
+  assert.match(narrow(value?.["launchAs"], textCheck), /haiku/u);
 });
 
 test("fix-review-lite brief: an existing invalid config refuses and leaves no brief, diff, governed text or launch", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const launched: string[] = [];
+  await reviewed(f);
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  const launched: string[] = [];
 
-    f.caller.observer = {
-      launch: (_role, file) => {
-        launched.push(file);
-      },
-    };
+  f.caller.observer = {
+    launch: (_role, file) => {
+      launched.push(file);
+    },
+  };
 
-    for (const config of ["{", "[]", '{"unknown":true}']) {
-      fs.writeFileSync(path.join(f.deps.skillRoot, "config.jsonc"), config);
+  for (const config of ["{", "[]", '{"unknown":true}']) {
+    fs.writeFileSync(path.join(f.deps.skillRoot, "config.jsonc"), config);
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each config renders against the one session
-      const { exit, output, text } = await brief(f);
+    const { exit, output, text } = await brief(f);
 
-      assert.equal(exit, 2, config);
-      assert.equal(output.reason, "config-invalid", config);
-      assert.equal(text, "", config);
-      assert.deepEqual(briefFiles(f), [], config);
-      assert.deepEqual(launched, [], config);
-    }
-  } finally {
-    f.cleanup();
+    assert.equal(exit, 2, config);
+    assert.equal(output.reason, "config-invalid", config);
+    assert.equal(text, "", config);
+    assert.deepEqual(briefFiles(f), [], config);
+    assert.deepEqual(launched, [], config);
   }
 });
 
 test("fix-review-lite brief: a missing config renders null launch values and a warning that names the tried files", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    fs.rmSync(path.join(f.deps.skillRoot, "config.jsonc"));
+  await reviewed(f);
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  fs.rmSync(path.join(f.deps.skillRoot, "config.jsonc"));
 
-    const { exit, output, value } = await brief(f);
+  const { exit, output, value } = await brief(f);
 
-    assert.equal(exit, 0, output.summary);
-    assert.equal(defined(value)["model"], null);
-    assert.equal(defined(value)["contextLimit"], null);
+  assert.equal(exit, 0, output.summary);
+  assert.equal(defined(value)["model"], null);
+  assert.equal(defined(value)["contextLimit"], null);
 
-    const warnings = narrow(defined(value)["warnings"], listOf(textCheck));
+  const warnings = narrow(defined(value)["warnings"], listOf(textCheck));
 
-    assert.equal(warnings.length, 1);
-    assert.match(
-      defined(warnings[0]),
-      /^Config file not found: tried .*config\.local\.jsonc.*config\.jsonc\. Copy config\.sample\.jsonc to /u
-    );
-    assert.match(output.summary, /; 1 warning/u);
-    assert.ok(Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES);
-    assert.ok(
-      output.summary.includes("; skeleton {"),
-      "the note skeleton stays whole"
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(warnings.length, 1);
+  assert.match(
+    defined(warnings[0]),
+    /^Config file not found: tried .*config\.local\.jsonc.*config\.jsonc\. Copy config\.sample\.jsonc to /u
+  );
+  assert.match(output.summary, /; 1 warning/u);
+  assert.ok(Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES);
+  assert.ok(
+    output.summary.includes("; skeleton {"),
+    "the note skeleton stays whole"
+  );
 });
 
 test("fix-review-lite selection resolves the reviewed round across artifacts", async () => {
@@ -509,29 +467,25 @@ test("fix-review-lite selection resolves the reviewed round across artifacts", a
   {
     const f = await fixture();
 
-    try {
-      await reviewed(f);
-      const other = path.join(f.root, "other", "work.plan.md");
-      put(f, "other/work.plan.md", planSource("Another body."));
-      await expectCall(f, 0, [
-        "review",
-        "run",
-        other,
-        "--kind",
-        "plan",
-        "--level",
-        "medium",
-        "--host",
-        "opencode",
-      ]);
-      put(f, "skills/writer.ts");
-      gitStub(f, ["skills/writer.ts"]);
-      const { exit, value } = await brief(f);
-      assert.equal(exit, 0);
-      assert.equal(defined(value)["round"], 1);
-    } finally {
-      f.cleanup();
-    }
+    await reviewed(f);
+    const other = path.join(f.root, "other", "work.plan.md");
+    put(f, "other/work.plan.md", planSource("Another body."));
+    await expectCall(f, 0, [
+      "review",
+      "run",
+      other,
+      "--kind",
+      "plan",
+      "--level",
+      "medium",
+      "--host",
+      "opencode",
+    ]);
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    const { exit, value } = await brief(f);
+    assert.equal(exit, 0);
+    assert.equal(defined(value)["round"], 1);
   }
 
   // fix-review-lite selection: an artifact outside the repository renders and collides with no repository review
@@ -570,7 +524,6 @@ test("fix-review-lite selection resolves the reviewed round across artifacts", a
       assert.equal(defined(value)["round"], 1);
     } finally {
       fs.rmSync(outsideDir, { recursive: true, force: true });
-      f.cleanup();
     }
   }
 
@@ -578,35 +531,31 @@ test("fix-review-lite selection resolves the reviewed round across artifacts", a
   {
     const f = await fixture(false);
 
-    try {
-      await expectCall(f, 0, [
-        "review",
-        "run",
-        f.plan,
-        "--kind",
-        "plan",
-        "--level",
-        "medium",
-        "--host",
-        "opencode",
-        "--spec",
-        f.spec,
-      ]);
-      await f.add("ruling", {
-        subject: "review:plan-work.plan:R1-F001",
-        ruling: "accepted",
-        fix: "proposed",
-        rationale: "Serialized writes fix it",
-      });
-      fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-      put(f, "skills/writer.ts");
-      gitStub(f, ["skills/writer.ts"]);
-      const { exit, value } = await brief(f);
-      assert.equal(exit, 0);
-      assert.equal(defined(value)["round"], 1);
-    } finally {
-      f.cleanup();
-    }
+    await expectCall(f, 0, [
+      "review",
+      "run",
+      f.plan,
+      "--kind",
+      "plan",
+      "--level",
+      "medium",
+      "--host",
+      "opencode",
+      "--spec",
+      f.spec,
+    ]);
+    await f.add("ruling", {
+      subject: "review:plan-work.plan:R1-F001",
+      ruling: "accepted",
+      fix: "proposed",
+      rationale: "Serialized writes fix it",
+    });
+    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    const { exit, value } = await brief(f);
+    assert.equal(exit, 0);
+    assert.equal(defined(value)["round"], 1);
   }
 });
 
@@ -615,37 +564,30 @@ test("fix-review-lite refusals leave no file without reviewable accepted changes
   {
     const f = await fixture();
 
-    try {
-      await reviewed(f);
-      put(f, "skills/writer.ts");
-      gitStub(f, ["skills/writer.ts"]);
-      const roundFile = path.join(f.directory, "round-1", "round.json");
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      const metadata = JSON.parse(fs.readFileSync(roundFile, "utf-8"));
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      delete metadata.artifactPath;
-      fs.writeFileSync(roundFile, JSON.stringify(metadata));
-      const missing = await brief(f);
-      assert.equal(missing.exit, 4);
-      assert.equal(missing.output.reason, "nothing-to-review");
-      assert.deepEqual(briefFiles(f), []);
+    await reviewed(f);
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    const roundFile = path.join(f.directory, "round-1", "round.json");
+    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
+    const metadata = JSON.parse(fs.readFileSync(roundFile, "utf-8"));
+    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+    delete metadata.artifactPath;
+    fs.writeFileSync(roundFile, JSON.stringify(metadata));
+    const missing = await brief(f);
+    assert.equal(missing.exit, 4);
+    assert.equal(missing.output.reason, "nothing-to-review");
+    assert.deepEqual(briefFiles(f), []);
 
-      put(f, "unreviewed.plan.md", "# Unreviewed\n");
+    put(f, "unreviewed.plan.md", "# Unreviewed\n");
 
-      const unreviewed = await brief(
-        f,
-        path.join(f.root, "unreviewed.plan.md")
-      );
+    const unreviewed = await brief(f, path.join(f.root, "unreviewed.plan.md"));
 
-      assert.equal(unreviewed.output.reason, "nothing-to-review");
+    assert.equal(unreviewed.output.reason, "nothing-to-review");
 
-      put(f, "change.code.md", "# Code\n");
-      const code = await brief(f, path.join(f.root, "change.code.md"));
-      assert.equal(code.exit, 1);
-      assert.equal(code.output.reason, "invalid-input");
-    } finally {
-      f.cleanup();
-    }
+    put(f, "change.code.md", "# Code\n");
+    const code = await brief(f, path.join(f.root, "change.code.md"));
+    assert.equal(code.exit, 1);
+    assert.equal(code.output.reason, "invalid-input");
   }
 
   // fix-review-lite refusals: no accepted finding refuses
@@ -654,77 +596,61 @@ test("fix-review-lite refusals leave no file without reviewable accepted changes
 
     const callResult3 = await f.call();
 
-    try {
-      assert.equal(callResult3.exit, 0);
-      fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-      put(f, "skills/writer.ts");
-      gitStub(f, ["skills/writer.ts"]);
-      const { exit, output } = await brief(f);
-      assert.equal(exit, 4);
-      assert.equal(output.reason, "nothing-to-review");
-      assert.deepEqual(briefFiles(f), []);
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(callResult3.exit, 0);
+    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    const { exit, output } = await brief(f);
+    assert.equal(exit, 4);
+    assert.equal(output.reason, "nothing-to-review");
+    assert.deepEqual(briefFiles(f), []);
   }
 
   // fix-review-lite refusals: no change since the round input refuses and leaves no file
   {
     const f = await fixture();
 
-    try {
-      await reviewed(f);
-      put(f, "skills/writer.ts");
-      gitStub(f, ["skills/writer.ts"], () => ({
-        exit: 0,
-        stdout: "",
-        stderr: "",
-      }));
-      const { exit, output } = await brief(f);
-      assert.equal(exit, 4);
-      assert.equal(output.reason, "nothing-to-review");
-      assert.deepEqual(briefFiles(f), []);
-    } finally {
-      f.cleanup();
-    }
+    await reviewed(f);
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"], () => ({
+      exit: 0,
+      stdout: "",
+      stderr: "",
+    }));
+    const { exit, output } = await brief(f);
+    assert.equal(exit, 4);
+    assert.equal(output.reason, "nothing-to-review");
+    assert.deepEqual(briefFiles(f), []);
   }
 
   // fix-review-lite refusals: an unexpected diff exit is a fault and leaves no file
   {
     const f = await fixture();
 
-    try {
-      await reviewed(f);
-      put(f, "skills/writer.ts");
-      gitStub(f, ["skills/writer.ts"], () => ({
-        exit: 1,
-        stdout: "",
-        stderr: "access denied",
-      }));
-      const { exit, output } = await brief(f);
-      assert.equal(exit, 2);
-      assert.equal(output.reason, "fault");
-      assert.deepEqual(briefFiles(f), []);
-    } finally {
-      f.cleanup();
-    }
+    await reviewed(f);
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"], () => ({
+      exit: 1,
+      stdout: "",
+      stderr: "access denied",
+    }));
+    const { exit, output } = await brief(f);
+    assert.equal(exit, 2);
+    assert.equal(output.reason, "fault");
+    assert.deepEqual(briefFiles(f), []);
   }
 
   // fix-review-lite refusals: an unreadable spec refuses
   {
     const f = await fixture();
 
-    try {
-      await reviewed(f);
-      put(f, "skills/writer.ts");
-      gitStub(f, ["skills/writer.ts"]);
-      fs.unlinkSync(f.spec);
-      const { exit, output } = await brief(f);
-      assert.equal(exit, 1);
-      assert.equal(output.reason, "invalid-input");
-    } finally {
-      f.cleanup();
-    }
+    await reviewed(f);
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    fs.unlinkSync(f.spec);
+    const { exit, output } = await brief(f);
+    assert.equal(exit, 1);
+    assert.equal(output.reason, "invalid-input");
   }
 });
 
@@ -733,206 +659,177 @@ test("fix-review-lite spec states the reviewed text or its unavailability", asyn
   {
     const f = await fixture();
 
-    try {
-      await reviewed(f);
-      put(f, "skills/writer.ts");
-      gitStub(f, ["skills/writer.ts"]);
-      const { text } = await brief(f);
-      assert.ok(text.includes(fs.realpathSync(f.spec)));
-      assert.doesNotMatch(text, /unavailable/u);
-    } finally {
-      f.cleanup();
-    }
+    await reviewed(f);
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    const { text } = await brief(f);
+    assert.ok(text.includes(fs.realpathSync(f.spec)));
+    assert.doesNotMatch(text, /unavailable/u);
   }
 
   // fix-review-lite spec: drift names the reviewed snapshot as the reviewed text
   {
     const f = await fixture();
 
-    try {
-      await reviewed(f);
-      fs.appendFileSync(f.spec, "\n### REQ-2 — Added later\n");
-      put(f, "skills/writer.ts");
-      gitStub(f, ["skills/writer.ts"]);
-      const { exit, text } = await brief(f);
-      assert.equal(exit, 0);
-      assert.ok(
-        text.includes(path.join(f.directory, "round-1", "spec.snapshot.md"))
-      );
-      assert.doesNotMatch(text, /unavailable/u);
-    } finally {
-      f.cleanup();
-    }
+    await reviewed(f);
+    fs.appendFileSync(f.spec, "\n### REQ-2 — Added later\n");
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    const { exit, text } = await brief(f);
+    assert.equal(exit, 0);
+    assert.ok(
+      text.includes(path.join(f.directory, "round-1", "spec.snapshot.md"))
+    );
+    assert.doesNotMatch(text, /unavailable/u);
   }
 
   // fix-review-lite spec: drift without a snapshot states the reviewed spec text is unavailable
   {
     const f = await fixture();
 
-    try {
-      await reviewed(f);
-      fs.appendFileSync(f.spec, "\n### REQ-2 — Added later\n");
-      fs.rmSync(path.join(f.directory, "round-1", "spec.snapshot.md"), {
-        force: true,
-      });
-      put(f, "skills/writer.ts");
-      gitStub(f, ["skills/writer.ts"]);
-      const { exit, text } = await brief(f);
-      assert.equal(exit, 0);
-      assert.match(text, /reviewed spec text is unavailable/u);
-    } finally {
-      f.cleanup();
-    }
+    await reviewed(f);
+    fs.appendFileSync(f.spec, "\n### REQ-2 — Added later\n");
+    fs.rmSync(path.join(f.directory, "round-1", "spec.snapshot.md"), {
+      force: true,
+    });
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    const { exit, text } = await brief(f);
+    assert.equal(exit, 0);
+    assert.match(text, /reviewed spec text is unavailable/u);
   }
 
   // fix-review-lite spec: a rewritten snapshot that no longer matches the round hash is unavailable
   {
     const f = await fixture();
 
-    try {
-      await reviewed(f);
-      fs.appendFileSync(f.spec, "\n### REQ-2 — Added later\n");
-      fs.writeFileSync(
-        path.join(f.directory, "round-1", "spec.snapshot.md"),
-        "# Rewritten\n"
-      );
-      put(f, "skills/writer.ts");
-      gitStub(f, ["skills/writer.ts"]);
-      const { exit, text } = await brief(f);
-      assert.equal(exit, 0);
-      assert.match(text, /reviewed spec text is unavailable/u);
-      assert.ok(
-        !text.includes(path.join(f.directory, "round-1", "spec.snapshot.md"))
-      );
-    } finally {
-      f.cleanup();
-    }
+    await reviewed(f);
+    fs.appendFileSync(f.spec, "\n### REQ-2 — Added later\n");
+    fs.writeFileSync(
+      path.join(f.directory, "round-1", "spec.snapshot.md"),
+      "# Rewritten\n"
+    );
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    const { exit, text } = await brief(f);
+    assert.equal(exit, 0);
+    assert.match(text, /reviewed spec text is unavailable/u);
+    assert.ok(
+      !text.includes(path.join(f.directory, "round-1", "spec.snapshot.md"))
+    );
   }
 
   // fix-review-lite spec: a snapshot that exists but cannot be read fails instead of reading as unavailable
   {
     const f = await fixture();
 
-    try {
-      await reviewed(f);
-      fs.appendFileSync(f.spec, "\n### REQ-2 — Added later\n");
-      const snapshot = path.join(f.directory, "round-1", "spec.snapshot.md");
-      fs.rmSync(snapshot, { force: true });
-      fs.mkdirSync(snapshot);
-      put(f, "skills/writer.ts");
-      gitStub(f, ["skills/writer.ts"]);
-      const { exit, output, text } = await brief(f);
-      assert.notEqual(exit, 0);
-      assert.equal(text, "");
-      assert.match(output.summary, /EISDIR/u);
-    } finally {
-      f.cleanup();
-    }
+    await reviewed(f);
+    fs.appendFileSync(f.spec, "\n### REQ-2 — Added later\n");
+    const snapshot = path.join(f.directory, "round-1", "spec.snapshot.md");
+    fs.rmSync(snapshot, { force: true });
+    fs.mkdirSync(snapshot);
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    const { exit, output, text } = await brief(f);
+    assert.notEqual(exit, 0);
+    assert.equal(text, "");
+    assert.match(output.summary, /EISDIR/u);
   }
 });
 
 test("fix-review-lite withholding: sensitive, outside, session and unlisted citations are withheld with reasons", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
+  await reviewed(f);
 
-    const sensitive = [
-      ".env",
-      "deploy/service-account.json",
-      ".ssh/config",
-      "src/secrets.yaml",
-      "Config/API_TOKEN.txt",
-    ];
+  const sensitive = [
+    ".env",
+    "deploy/service-account.json",
+    ".ssh/config",
+    "src/secrets.yaml",
+    "Config/API_TOKEN.txt",
+  ];
 
-    for (const file of sensitive) {
-      put(f, file);
-    }
-
-    put(f, "skills/writer.ts");
-    put(f, "ignored/y.ts");
-
-    const sessionRel = path
-      .relative(f.root, f.session)
-      .split(path.sep)
-      .join("/");
-
-    put(f, `${sessionRel}/notes.md`);
-    put(f, ".scratch/dispatch-skills/20261022T0000Z-other/a.md");
-    put(f, `${sessionRel}/.state/briefs/x.md`);
-
-    const listing = [
-      ...sensitive,
-      "skills/writer.ts",
-      `${sessionRel}/notes.md`,
-      ".scratch/dispatch-skills/20261022T0000Z-other/a.md",
-      `${sessionRel}/.state/briefs/x.md`,
-    ];
-
-    const cited = [
-      ...sensitive,
-      "skills/writer.ts",
-      "ignored/y.ts",
-      "missing.ts",
-      "../x.md",
-      ".scratch/dispatch-skills/20261022T0000Z-other/a.md",
-      `${sessionRel}/notes.md`,
-      `${sessionRel}/.state/briefs/x.md`,
-    ];
-
-    const diff = `${[
-      "--- a/work.plan.md",
-      "+++ b/work.plan.md",
-      "@@ -1 +1,20 @@",
-      ...cited.map((file) => `+Cites \`${file}:1\`.`),
-    ].join("\n")}\n`;
-
-    gitStub(f, listing, () => ({ exit: 1, stdout: diff, stderr: "" }));
-    const { exit, value, text } = await brief(f);
-    assert.equal(exit, 0);
-
-    for (const file of sensitive) {
-      assert.ok(text.includes(`\`${file}\`: sensitive`), file);
-    }
-
-    assert.ok(text.includes("`../x.md`: outside repository"));
-    assert.ok(
-      text.includes(
-        "`.scratch/dispatch-skills/20261022T0000Z-other/a.md`: session"
-      )
-    );
-    assert.ok(text.includes(`\`${sessionRel}/.state/briefs/x.md\`: session`));
-    assert.ok(text.includes("`ignored/y.ts`: not listed"));
-    assert.ok(text.includes("`missing.ts`: no match"));
-
-    const unresolved = text
-      .split("- Unresolved citations. You may read their listed matches:")[1]
-      ?.split(
-        "\n\n- Withheld paths. Never read them, even as a search hit:"
-      )[0];
-
-    const withheld = text
-      .split("- Withheld paths. Never read them, even as a search hit:")[1]
-      ?.split("\n\n## Reading bound")[0];
-
-    assert.ok(
-      unresolved?.includes("`missing.ts`: no match") === true,
-      unresolved
-    );
-    assert.ok(
-      withheld?.includes("`../x.md`: outside repository") === true,
-      withheld
-    );
-    assert.ok(
-      text.includes(`\`${sessionRel}/notes.md:1\``),
-      "current session artifact is kept"
-    );
-    assert.ok(text.includes("`skills/writer.ts:1`"));
-    assert.equal(defined(value)["unresolved"], 1);
-    assert.equal(defined(value)["withheld"], sensitive.length + 4);
-  } finally {
-    f.cleanup();
+  for (const file of sensitive) {
+    put(f, file);
   }
+
+  put(f, "skills/writer.ts");
+  put(f, "ignored/y.ts");
+
+  const sessionRel = path.relative(f.root, f.session).split(path.sep).join("/");
+
+  put(f, `${sessionRel}/notes.md`);
+  put(f, ".scratch/dispatch-skills/20261022T0000Z-other/a.md");
+  put(f, `${sessionRel}/.state/briefs/x.md`);
+
+  const listing = [
+    ...sensitive,
+    "skills/writer.ts",
+    `${sessionRel}/notes.md`,
+    ".scratch/dispatch-skills/20261022T0000Z-other/a.md",
+    `${sessionRel}/.state/briefs/x.md`,
+  ];
+
+  const cited = [
+    ...sensitive,
+    "skills/writer.ts",
+    "ignored/y.ts",
+    "missing.ts",
+    "../x.md",
+    ".scratch/dispatch-skills/20261022T0000Z-other/a.md",
+    `${sessionRel}/notes.md`,
+    `${sessionRel}/.state/briefs/x.md`,
+  ];
+
+  const diff = `${[
+    "--- a/work.plan.md",
+    "+++ b/work.plan.md",
+    "@@ -1 +1,20 @@",
+    ...cited.map((file) => `+Cites \`${file}:1\`.`),
+  ].join("\n")}\n`;
+
+  gitStub(f, listing, () => ({ exit: 1, stdout: diff, stderr: "" }));
+  const { exit, value, text } = await brief(f);
+  assert.equal(exit, 0);
+
+  for (const file of sensitive) {
+    assert.ok(text.includes(`\`${file}\`: sensitive`), file);
+  }
+
+  assert.ok(text.includes("`../x.md`: outside repository"));
+  assert.ok(
+    text.includes(
+      "`.scratch/dispatch-skills/20261022T0000Z-other/a.md`: session"
+    )
+  );
+  assert.ok(text.includes(`\`${sessionRel}/.state/briefs/x.md\`: session`));
+  assert.ok(text.includes("`ignored/y.ts`: not listed"));
+  assert.ok(text.includes("`missing.ts`: no match"));
+
+  const unresolved = text
+    .split("- Unresolved citations. You may read their listed matches:")[1]
+    ?.split("\n\n- Withheld paths. Never read them, even as a search hit:")[0];
+
+  const withheld = text
+    .split("- Withheld paths. Never read them, even as a search hit:")[1]
+    ?.split("\n\n## Reading bound")[0];
+
+  assert.ok(
+    unresolved?.includes("`missing.ts`: no match") === true,
+    unresolved
+  );
+  assert.ok(
+    withheld?.includes("`../x.md`: outside repository") === true,
+    withheld
+  );
+  assert.ok(
+    text.includes(`\`${sessionRel}/notes.md:1\``),
+    "current session artifact is kept"
+  );
+  assert.ok(text.includes("`skills/writer.ts:1`"));
+  assert.equal(defined(value)["unresolved"], 1);
+  assert.equal(defined(value)["withheld"], sensitive.length + 4);
 });
 
 const citationCases = [
@@ -1023,56 +920,49 @@ test(`fix-review-lite citation resolution resolves, lists, withholds and unresol
     expected,
     counts,
   } of citationCases) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     const f = await fixture();
 
-    try {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await reviewed(f);
+    await reviewed(f);
 
-      for (const file of files) {
-        put(f, file);
-      }
-
-      gitStub(
-        f,
-        defined((deleted ?? "").length) > 0
-          ? [...files, defined(deleted)]
-          : files,
-        () => ({
-          exit: 1,
-          stderr: "",
-          stdout: `+Cites \`${cited}:1-3\`.\n`,
-        })
-      );
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const { exit, value, text } = await brief(f);
-      assert.equal(exit, 0, name);
-
-      let section: string;
-
-      if (Math.abs(counts[0] ?? 0) > 0) {
-        section = "Citations from";
-      } else if (Math.abs(counts[1] ?? 0) > 0) {
-        section = "Unresolved citations";
-      } else {
-        section = "Withheld paths";
-      }
-
-      const body = text.split(`- ${section}`)[1]?.split("\n\n")[1];
-      assert.ok(body?.split("\n").includes(expected) === true, body);
-      assert.deepEqual(
-        [
-          defined(value)["citations"],
-          defined(value)["unresolved"],
-          defined(value)["withheld"],
-        ],
-        counts,
-        name
-      );
-    } finally {
-      f.cleanup();
+    for (const file of files) {
+      put(f, file);
     }
+
+    gitStub(
+      f,
+      defined((deleted ?? "").length) > 0
+        ? [...files, defined(deleted)]
+        : files,
+      () => ({
+        exit: 1,
+        stderr: "",
+        stdout: `+Cites \`${cited}:1-3\`.\n`,
+      })
+    );
+    const { exit, value, text } = await brief(f);
+    assert.equal(exit, 0, name);
+
+    let section: string;
+
+    if (Math.abs(counts[0] ?? 0) > 0) {
+      section = "Citations from";
+    } else if (Math.abs(counts[1] ?? 0) > 0) {
+      section = "Unresolved citations";
+    } else {
+      section = "Withheld paths";
+    }
+
+    const body = text.split(`- ${section}`)[1]?.split("\n\n")[1];
+    assert.ok(body?.split("\n").includes(expected) === true, body);
+    assert.deepEqual(
+      [
+        defined(value)["citations"],
+        defined(value)["unresolved"],
+        defined(value)["withheld"],
+      ],
+      counts,
+      name
+    );
   }
 });
 
@@ -1083,29 +973,25 @@ for (const aliases of [
   test(`fix-review-lite citation resolution: keeps one span when ${aliases[0]} appears first`, async () => {
     const f = await fixture();
 
-    try {
-      await reviewed(f);
-      put(f, "lib/writer.ts");
-      const citations = aliases.map((alias) => `\`${alias}:1-3\``);
-      gitStub(f, ["lib/writer.ts"], () => ({
-        exit: 1,
-        stderr: "",
-        stdout: `+Cites ${citations.join(" and ")}.\n`,
-      }));
-      const { exit, value, text } = await brief(f);
-      assert.equal(exit, 0);
-      assert.equal(text.split("- `lib/writer.ts:1-3`").length - 1, 1);
-      assert.deepEqual(
-        [
-          defined(value)["citations"],
-          defined(value)["unresolved"],
-          defined(value)["withheld"],
-        ],
-        [1, 0, 0]
-      );
-    } finally {
-      f.cleanup();
-    }
+    await reviewed(f);
+    put(f, "lib/writer.ts");
+    const citations = aliases.map((alias) => `\`${alias}:1-3\``);
+    gitStub(f, ["lib/writer.ts"], () => ({
+      exit: 1,
+      stderr: "",
+      stdout: `+Cites ${citations.join(" and ")}.\n`,
+    }));
+    const { exit, value, text } = await brief(f);
+    assert.equal(exit, 0);
+    assert.equal(text.split("- `lib/writer.ts:1-3`").length - 1, 1);
+    assert.deepEqual(
+      [
+        defined(value)["citations"],
+        defined(value)["unresolved"],
+        defined(value)["withheld"],
+      ],
+      [1, 0, 0]
+    );
   });
 }
 
@@ -1114,96 +1000,84 @@ test("fix-review-lite consumer search excludes sessions roots and unlisted paths
   {
     const f = await fixture();
 
-    try {
-      await reviewed(f);
-      put(f, "skills/writer.ts");
-      put(f, ".env");
-      put(f, "src/secrets.yaml");
-      put(f, "weird secret.txt");
-      gitStub(f, [
-        "skills/writer.ts",
-        ".env",
-        "src/secrets.yaml",
-        "weird secret.txt",
-      ]);
-      const { exit, text } = await brief(f);
-      assert.equal(exit, 0);
-      assert.match(text, /git grep -n -I -F --untracked -e <name> -- \. /u);
-      assert.ok(!text.includes("-l -I"), "no names-only fallback");
-      assert.ok(text.includes('":(exclude,literal).scratch/dispatch-skills"'));
-      assert.ok(text.includes('":(exclude,literal).env"'));
-      assert.ok(text.includes('":(exclude,literal)src/secrets.yaml"'));
-      assert.ok(text.includes('":(exclude,glob)weird?secret.txt"'));
-      assert.ok(text.includes("`weird secret.txt`: sensitive"));
-    } finally {
-      f.cleanup();
-    }
+    await reviewed(f);
+    put(f, "skills/writer.ts");
+    put(f, ".env");
+    put(f, "src/secrets.yaml");
+    put(f, "weird secret.txt");
+    gitStub(f, [
+      "skills/writer.ts",
+      ".env",
+      "src/secrets.yaml",
+      "weird secret.txt",
+    ]);
+    const { exit, text } = await brief(f);
+    assert.equal(exit, 0);
+    assert.match(text, /git grep -n -I -F --untracked -e <name> -- \. /u);
+    assert.ok(!text.includes("-l -I"), "no names-only fallback");
+    assert.ok(text.includes('":(exclude,literal).scratch/dispatch-skills"'));
+    assert.ok(text.includes('":(exclude,literal).env"'));
+    assert.ok(text.includes('":(exclude,literal)src/secrets.yaml"'));
+    assert.ok(text.includes('":(exclude,glob)weird?secret.txt"'));
+    assert.ok(text.includes("`weird secret.txt`: sensitive"));
   }
 
   // fix-review-lite consumer search: a session outside the repository adds no sessions-root exclude
   {
     const f = await fixture();
 
-    try {
-      await reviewed(f);
-      // The repository is a subfolder of the virtual root, so the session and its sessions root sit outside it.
-      const repo = path.join(f.root, "repo");
-      fs.mkdirSync(repo, { recursive: true });
-      patchManifest(f.session, { repositoryRoot: fs.realpathSync(repo) });
-      put(f, "repo/skills/writer.ts");
-      gitStub(f, ["skills/writer.ts"]);
-      const { exit, text } = await brief(f);
-      assert.equal(exit, 0);
-      assert.ok(
-        text.includes("`skills/writer.ts:12-30`"),
-        "repository citation kept"
-      );
-      assert.ok(
-        !text.includes(":(exclude"),
-        "no exclude for the outside sessions root"
-      );
-    } finally {
-      f.cleanup();
-    }
+    await reviewed(f);
+    // The repository is a subfolder of the virtual root, so the session and its sessions root sit outside it.
+    const repo = path.join(f.root, "repo");
+    fs.mkdirSync(repo, { recursive: true });
+    patchManifest(f.session, { repositoryRoot: fs.realpathSync(repo) });
+    put(f, "repo/skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    const { exit, text } = await brief(f);
+    assert.equal(exit, 0);
+    assert.ok(
+      text.includes("`skills/writer.ts:12-30`"),
+      "repository citation kept"
+    );
+    assert.ok(
+      !text.includes(":(exclude"),
+      "no exclude for the outside sessions root"
+    );
   }
 
   // fix-review-lite consumer search: a listed path cited as unrenderable gets one glob exclude, an unlisted one none
   {
     const f = await fixture();
 
-    try {
-      await reviewed(f);
-      put(f, "{{x}}/a.md");
-      put(f, "{{x}}/.env");
-      put(f, "skills/writer.ts");
+    await reviewed(f);
+    put(f, "{{x}}/a.md");
+    put(f, "{{x}}/.env");
+    put(f, "skills/writer.ts");
 
-      const diff = `${[
-        "--- a/work.plan.md",
-        "+++ b/work.plan.md",
-        "@@ -1 +1,3 @@",
-        " # Work",
-        "+Cites `{{x}}/a.md:1`, `{{x}}/.env:1` and `{{y}}/b.md:1`.",
-      ].join("\n")}\n`;
+    const diff = `${[
+      "--- a/work.plan.md",
+      "+++ b/work.plan.md",
+      "@@ -1 +1,3 @@",
+      " # Work",
+      "+Cites `{{x}}/a.md:1`, `{{x}}/.env:1` and `{{y}}/b.md:1`.",
+    ].join("\n")}\n`;
 
-      gitStub(f, ["{{x}}/a.md", "{{x}}/.env", "skills/writer.ts"], () => ({
-        exit: 1,
-        stdout: diff,
-        stderr: "",
-      }));
-      const { exit, text } = await brief(f);
-      assert.equal(exit, 0);
-      assert.ok(text.includes("`{ {x} }/a.md`: unrenderable name"));
-      assert.ok(text.includes("`{ {y} }/b.md`: unrenderable name"));
-      assert.equal(text.split('":(exclude,glob)??x??/a.md"').length - 1, 1);
-      // Sensitive and cited as unrenderable: one exclude, not one per reason.
-      assert.equal(text.split('":(exclude,glob)??x??/.env"').length - 1, 1);
-      assert.ok(
-        !text.includes("??y??"),
-        "unlisted unrenderable citation adds no exclude"
-      );
-    } finally {
-      f.cleanup();
-    }
+    gitStub(f, ["{{x}}/a.md", "{{x}}/.env", "skills/writer.ts"], () => ({
+      exit: 1,
+      stdout: diff,
+      stderr: "",
+    }));
+    const { exit, text } = await brief(f);
+    assert.equal(exit, 0);
+    assert.ok(text.includes("`{ {x} }/a.md`: unrenderable name"));
+    assert.ok(text.includes("`{ {y} }/b.md`: unrenderable name"));
+    assert.equal(text.split('":(exclude,glob)??x??/a.md"').length - 1, 1);
+    // Sensitive and cited as unrenderable: one exclude, not one per reason.
+    assert.equal(text.split('":(exclude,glob)??x??/.env"').length - 1, 1);
+    assert.ok(
+      !text.includes("??y??"),
+      "unlisted unrenderable citation adds no exclude"
+    );
   }
 });
 
@@ -1229,31 +1103,27 @@ const gitRuns = (result: GitResult | Error) => async () => {
 test("fix-review-lite consumer search: an unrenderable exclude from one diff never reaches the brief of a later diff", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    put(f, "{{x}}/a.md");
-    put(f, "skills/writer.ts");
-    let current = diffCiting("{{x}}/a.md:1");
+  await reviewed(f);
+  put(f, "{{x}}/a.md");
+  put(f, "skills/writer.ts");
+  let current = diffCiting("{{x}}/a.md:1");
 
-    gitStub(f, ["{{x}}/a.md", "skills/writer.ts"], () => ({
-      exit: 1,
-      stdout: current,
-      stderr: "",
-    }));
-    const first = await brief(f);
-    assert.equal(first.exit, 0);
-    assert.ok(first.text.includes('":(exclude,glob)??x??/a.md"'));
+  gitStub(f, ["{{x}}/a.md", "skills/writer.ts"], () => ({
+    exit: 1,
+    stdout: current,
+    stderr: "",
+  }));
+  const first = await brief(f);
+  assert.equal(first.exit, 0);
+  assert.ok(first.text.includes('":(exclude,glob)??x??/a.md"'));
 
-    current = diffCiting("skills/writer.ts:1");
-    fs.appendFileSync(f.plan, "\nAnother edit.\n");
-    const second = await brief(f);
-    assert.equal(second.exit, 0);
-    assert.ok(second.text.includes("`skills/writer.ts:1`"));
-    assert.ok(!second.text.includes("??x??"));
-    assert.ok(!second.text.includes("unrenderable name"));
-  } finally {
-    f.cleanup();
-  }
+  current = diffCiting("skills/writer.ts:1");
+  fs.appendFileSync(f.plan, "\nAnother edit.\n");
+  const second = await brief(f);
+  assert.equal(second.exit, 0);
+  assert.ok(second.text.includes("`skills/writer.ts:1`"));
+  assert.ok(!second.text.includes("??x??"));
+  assert.ok(!second.text.includes("unrenderable name"));
 });
 
 test("input diff: a Git failure comes back as a result and never throws", async () => {
@@ -1290,223 +1160,197 @@ test("input diff: a Git failure comes back as a result and never throws", async 
     },
   ];
 
-  try {
-    const results = await Promise.all(
-      inputs.map(
-        async ({ result }) =>
-          await inputDiff(
-            { ...f.deps, run: gitRuns(result) },
-            f.root,
-            "before.md",
-            "after.md"
-          )
-      )
-    );
+  const results = await Promise.all(
+    inputs.map(
+      async ({ result }) =>
+        await inputDiff(
+          { ...f.deps, run: gitRuns(result) },
+          f.root,
+          "before.md",
+          "after.md"
+        )
+    )
+  );
 
-    for (const [index, { name, expected }] of inputs.entries()) {
-      assert.deepEqual(results[index], expected, name);
-    }
-  } finally {
-    f.cleanup();
+  for (const [index, { name, expected }] of inputs.entries()) {
+    assert.deepEqual(results[index], expected, name);
   }
 });
 
 test("fix-review-lite citations: a leading ./ normalizes to the repository path, so one citation is kept once", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    put(f, "skills/writer.ts");
+  await reviewed(f);
+  put(f, "skills/writer.ts");
 
-    const diff = `${[
-      "--- a/work.plan.md",
-      "+++ b/work.plan.md",
-      "@@ -1 +1,3 @@",
-      " # Work",
-      "+Cites `./skills/writer.ts:12` and `skills/writer.ts:12`.",
-    ].join("\n")}\n`;
+  const diff = `${[
+    "--- a/work.plan.md",
+    "+++ b/work.plan.md",
+    "@@ -1 +1,3 @@",
+    " # Work",
+    "+Cites `./skills/writer.ts:12` and `skills/writer.ts:12`.",
+  ].join("\n")}\n`;
 
-    gitStub(f, ["skills/writer.ts"], () => ({
-      exit: 1,
-      stdout: diff,
-      stderr: "",
-    }));
-    const { exit, value, text } = await brief(f);
-    assert.equal(exit, 0);
-    assert.ok(!text.includes("./skills"), "no unnormalized path");
-    assert.equal(text.split("`skills/writer.ts:12`").length - 1, 1);
-    assert.equal(defined(value)["citations"], 1);
-  } finally {
-    f.cleanup();
-  }
+  gitStub(f, ["skills/writer.ts"], () => ({
+    exit: 1,
+    stdout: diff,
+    stderr: "",
+  }));
+  const { exit, value, text } = await brief(f);
+  assert.equal(exit, 0);
+  assert.ok(!text.includes("./skills"), "no unnormalized path");
+  assert.equal(text.split("`skills/writer.ts:12`").length - 1, 1);
+  assert.equal(defined(value)["citations"], 1);
 });
 
 test("fix-review-lite withholding: a sensitive listed path with braces renders withheld and as a glob exclude", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    const rel = "{{cookiecutter.slug}}/.env";
-    put(f, rel);
-    put(f, "skills/writer.ts");
-    gitStub(f, [rel, "skills/writer.ts"]);
-    const { exit, text } = await brief(f);
-    assert.equal(exit, 0);
-    assert.ok(text.includes("`{ {cookiecutter.slug} }/.env`: sensitive"));
-    assert.ok(text.includes(":(exclude,glob)??cookiecutter.slug??/.env"));
-    assert.doesNotMatch(text, /\{\{cookiecutter/u);
-  } finally {
-    f.cleanup();
-  }
+  await reviewed(f);
+  const rel = "{{cookiecutter.slug}}/.env";
+  put(f, rel);
+  put(f, "skills/writer.ts");
+  gitStub(f, [rel, "skills/writer.ts"]);
+  const { exit, text } = await brief(f);
+  assert.equal(exit, 0);
+  assert.ok(text.includes("`{ {cookiecutter.slug} }/.env`: sensitive"));
+  assert.ok(text.includes(":(exclude,glob)??cookiecutter.slug??/.env"));
+  assert.doesNotMatch(text, /\{\{cookiecutter/u);
 });
 
 test("fix-review-lite citations: a name with braces or a link opener is withheld as unrenderable and the brief renders", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    put(f, "skills/writer.ts");
+  await reviewed(f);
+  put(f, "skills/writer.ts");
 
-    const diff = `${[
-      "--- a/work.plan.md",
-      "+++ b/work.plan.md",
-      "@@ -1 +1,3 @@",
-      " # Work",
-      "+Cites `{{x}}/a.md:1`, `[a](b).md:1` and `skills/writer.ts:12`.",
-    ].join("\n")}\n`;
+  const diff = `${[
+    "--- a/work.plan.md",
+    "+++ b/work.plan.md",
+    "@@ -1 +1,3 @@",
+    " # Work",
+    "+Cites `{{x}}/a.md:1`, `[a](b).md:1` and `skills/writer.ts:12`.",
+  ].join("\n")}\n`;
 
-    gitStub(f, ["skills/writer.ts"], () => ({
-      exit: 1,
-      stdout: diff,
-      stderr: "",
-    }));
-    const { exit, value, text } = await brief(f);
-    assert.equal(exit, 0);
-    assert.ok(text.includes("`{ {x} }/a.md`: unrenderable name"));
-    assert.ok(text.includes("`[a] (b).md`: unrenderable name"));
-    assert.ok(text.includes("`skills/writer.ts:12`"));
-    assert.equal(defined(value)["citations"], 1);
-  } finally {
-    f.cleanup();
-  }
+  gitStub(f, ["skills/writer.ts"], () => ({
+    exit: 1,
+    stdout: diff,
+    stderr: "",
+  }));
+  const { exit, value, text } = await brief(f);
+  assert.equal(exit, 0);
+  assert.ok(text.includes("`{ {x} }/a.md`: unrenderable name"));
+  assert.ok(text.includes("`[a] (b).md`: unrenderable name"));
+  assert.ok(text.includes("`skills/writer.ts:12`"));
+  assert.equal(defined(value)["citations"], 1);
 });
 
 test("fix-review-lite questions: list only accepted findings and neutralize reviewer text on one line", async () => {
   const f = await fixture();
 
-  try {
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = () =>
-      Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: JSON.stringify({
-            status: "FINDINGS",
-            findings: [
-              {
-                impact: "degrades",
-                trigger: "realistic",
-                tag: "reliability",
-                locus: "§ Work",
-                defect:
-                  "Line one\n## Heading <!-- hidden --> {{slot}} [text](docs/a.md)",
-                proposedFix: "Keep writes isolated",
-              },
-              {
-                impact: "degrades",
-                trigger: "realistic",
-                tag: "reliability",
-                locus: "§ Other",
-                defect: "Rejected defect",
-                proposedFix: "Not applied",
-              },
-            ],
-          }),
-          resume: null,
-          sessionId: null,
-        },
-        invocations: [],
-      });
-    const callResult4 = await f.call();
+  f.deps.delegate = () =>
+    Promise.resolve({
+      outcome: {
+        status: "ok",
+        text: JSON.stringify({
+          status: "FINDINGS",
+          findings: [
+            {
+              impact: "degrades",
+              trigger: "realistic",
+              tag: "reliability",
+              locus: "§ Work",
+              defect:
+                "Line one\n## Heading <!-- hidden --> {{slot}} [text](docs/a.md)",
+              proposedFix: "Keep writes isolated",
+            },
+            {
+              impact: "degrades",
+              trigger: "realistic",
+              tag: "reliability",
+              locus: "§ Other",
+              defect: "Rejected defect",
+              proposedFix: "Not applied",
+            },
+          ],
+        }),
+        resume: null,
+        sessionId: null,
+      },
+      invocations: [],
+    });
+  const callResult4 = await f.call();
 
-    assert.equal(callResult4.exit, 0);
-    await f.add("ruling", {
-      subject: "review:plan-work.plan:R1-F001",
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Applied",
-    });
-    await f.add("ruling", {
-      subject: "review:plan-work.plan:R1-F002",
-      ruling: "rejected",
-      rationale: "Not needed",
-    });
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, text } = await brief(f);
-    assert.equal(exit, 0);
-    assert.ok(text.includes("R1-F001"));
-    assert.ok(text.includes("Proposed fix: Keep writes isolated"));
-    assert.ok(!text.includes("Not applied"));
-    assert.ok(!text.includes("R1-F002"));
-    assert.ok(!text.includes("Rejected defect"));
-    assert.ok(!text.split("\n").some((line) => line.startsWith("## Heading")));
-    assert.ok(!text.includes("<!-- hidden -->"));
-    assert.ok(text.includes("{ {slot} }"));
-    assert.ok(text.includes("] (docs/a.md)"));
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(callResult4.exit, 0);
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Applied",
+  });
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F002",
+    ruling: "rejected",
+    rationale: "Not needed",
+  });
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  const { exit, text } = await brief(f);
+  assert.equal(exit, 0);
+  assert.ok(text.includes("R1-F001"));
+  assert.ok(text.includes("Proposed fix: Keep writes isolated"));
+  assert.ok(!text.includes("Not applied"));
+  assert.ok(!text.includes("R1-F002"));
+  assert.ok(!text.includes("Rejected defect"));
+  assert.ok(!text.split("\n").some((line) => line.startsWith("## Heading")));
+  assert.ok(!text.includes("<!-- hidden -->"));
+  assert.ok(text.includes("{ {slot} }"));
+  assert.ok(text.includes("] (docs/a.md)"));
 });
 
 test("fix-review-lite questions: a trigger-only ruling lowers the accepted finding severity", async () => {
   const f = await fixture();
 
-  try {
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = () =>
-      Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: JSON.stringify({
-            status: "FINDINGS",
-            findings: [
-              {
-                impact: "blocks",
-                trigger: "realistic",
-                tag: "reliability",
-                locus: "§ Work",
-                defect: "Writes are lost",
-                proposedFix: "Keep writes isolated",
-              },
-            ],
-          }),
-          resume: null,
-          sessionId: null,
-        },
-        invocations: [],
-      });
-    const callResult = await f.call();
-
-    assert.equal(callResult.exit, 0);
-    await f.add("ruling", {
-      subject: "review:plan-work.plan:R1-F001",
-      ruling: "accepted",
-      trigger: "contrived",
-      fix: "proposed",
-      rationale: "trigger: only a contrived path loses writes",
+  f.deps.delegate = () =>
+    Promise.resolve({
+      outcome: {
+        status: "ok",
+        text: JSON.stringify({
+          status: "FINDINGS",
+          findings: [
+            {
+              impact: "blocks",
+              trigger: "realistic",
+              tag: "reliability",
+              locus: "§ Work",
+              defect: "Writes are lost",
+              proposedFix: "Keep writes isolated",
+            },
+          ],
+        }),
+        resume: null,
+        sessionId: null,
+      },
+      invocations: [],
     });
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, text } = await brief(f);
+  const callResult = await f.call();
 
-    assert.equal(exit, 0);
-    assert.ok(text.includes("- R1-F001 SHOULD § Work: Writes are lost"));
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(callResult.exit, 0);
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "accepted",
+    trigger: "contrived",
+    fix: "proposed",
+    rationale: "trigger: only a contrived path loses writes",
+  });
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  const { exit, text } = await brief(f);
+
+  assert.equal(exit, 0);
+  assert.ok(text.includes("- R1-F001 SHOULD § Work: Writes are lost"));
 });
 
 const singleReviewReply = (proposedFix: string) =>
@@ -1527,73 +1371,68 @@ const singleReviewReply = (proposedFix: string) =>
 test("fix-review-lite questions: alternate fixes keep every line when the question clips", async () => {
   const f = await fixture();
 
-  try {
-    const alpha = `Alpha fix ${"a".repeat(240)}`;
-    const beta = `Beta fix ${"b".repeat(240)}`;
+  const alpha = `Alpha fix ${"a".repeat(240)}`;
+  const beta = `Beta fix ${"b".repeat(240)}`;
 
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = () =>
-      Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: JSON.stringify({
-            status: "FINDINGS",
-            findings: [
-              {
-                impact: "degrades",
-                trigger: "realistic",
-                tag: "reliability",
-                locus: "§ Work",
-                defect: "Writes are lost",
-                proposedFix: "Serialize all writes with a queue",
-              },
-              {
-                impact: "degrades",
-                trigger: "realistic",
-                tag: "reliability",
-                locus: "§ Work",
-                defect: "Writes are lost",
-                proposedFix: alpha,
-              },
-              {
-                impact: "degrades",
-                trigger: "realistic",
-                tag: "reliability",
-                locus: "§ Work",
-                defect: "Writes are lost",
-                proposedFix: beta,
-              },
-            ],
-          }),
-          resume: null,
-          sessionId: null,
-        },
-        invocations: [],
-      });
-    const callResult = await f.call();
-
-    assert.equal(callResult.exit, 0);
-    await f.add("ruling", {
-      subject: "review:plan-work.plan:R1-F001",
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Long ruling ".concat("r".repeat(2100)),
+  f.deps.delegate = () =>
+    Promise.resolve({
+      outcome: {
+        status: "ok",
+        text: JSON.stringify({
+          status: "FINDINGS",
+          findings: [
+            {
+              impact: "degrades",
+              trigger: "realistic",
+              tag: "reliability",
+              locus: "§ Work",
+              defect: "Writes are lost",
+              proposedFix: "Serialize all writes with a queue",
+            },
+            {
+              impact: "degrades",
+              trigger: "realistic",
+              tag: "reliability",
+              locus: "§ Work",
+              defect: "Writes are lost",
+              proposedFix: alpha,
+            },
+            {
+              impact: "degrades",
+              trigger: "realistic",
+              tag: "reliability",
+              locus: "§ Work",
+              defect: "Writes are lost",
+              proposedFix: beta,
+            },
+          ],
+        }),
+        resume: null,
+        sessionId: null,
+      },
+      invocations: [],
     });
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, text } = await brief(f);
+  const callResult = await f.call();
 
-    assert.equal(exit, 0);
-    const lines = text.split("\n");
-    const question = lines.findIndex((line) => line.startsWith("- R1-F001 "));
-    assert.notEqual(question, -1);
-    assert.equal(Buffer.byteLength(lines[question] ?? "", "utf-8"), 2048);
-    assert.equal(lines[question + 1], `  - Alternate fix: ${alpha}`);
-    assert.equal(lines[question + 2], `  - Alternate fix: ${beta}`);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(callResult.exit, 0);
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Long ruling ".concat("r".repeat(2100)),
+  });
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  const { exit, text } = await brief(f);
+
+  assert.equal(exit, 0);
+  const lines = text.split("\n");
+  const question = lines.findIndex((line) => line.startsWith("- R1-F001 "));
+  assert.notEqual(question, -1);
+  assert.equal(Buffer.byteLength(lines[question] ?? "", "utf-8"), 2048);
+  assert.equal(lines[question + 1], `  - Alternate fix: ${alpha}`);
+  assert.equal(lines[question + 2], `  - Alternate fix: ${beta}`);
 });
 
 const findingReply = (defect: string) =>
@@ -1613,7 +1452,6 @@ const findingReply = (defect: string) =>
 
 // One plan review whose single finding has `defect`; its accepted ruling stores `fix`, then the plan gains a fix.
 const acceptedFinding = async (f: Fixture, defect: string, fix: string) => {
-  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
   f.deps.delegate = () =>
     Promise.resolve({
       outcome: {
@@ -1652,110 +1490,90 @@ const FINDING_LINE =
 test("fix choice: an alternative choice adds its line after the finding line, which holds the whole defect once", async () => {
   const f = await fixture();
 
-  try {
-    const defect = "Writes are lost. ".padEnd(800, "w");
-    const choice = "alternative: atomic rename covers both writers";
-    await acceptedFinding(f, defect, choice);
-    const { exit, output, text } = await brief(f);
+  const defect = "Writes are lost. ".padEnd(800, "w");
+  const choice = "alternative: atomic rename covers both writers";
+  await acceptedFinding(f, defect, choice);
+  const { exit, output, text } = await brief(f);
 
-    assert.equal(exit, 0);
-    const { lines, question } = questionLines(text);
-    assert.equal(
-      lines[question],
-      `- R1-F001 SHOULD § Work: ${defect} — Proposed fix: Serialize all writes with a queue — ruling: Applied`
-    );
-    assert.equal(lines[question + 1], `  - Fix choice: ${choice}`);
-    assert.equal(text.split(defect).length, 2);
-    assert.match(output.summary, /1 accepted, /u);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0);
+  const { lines, question } = questionLines(text);
+  assert.equal(
+    lines[question],
+    `- R1-F001 SHOULD § Work: ${defect} — Proposed fix: Serialize all writes with a queue — ruling: Applied`
+  );
+  assert.equal(lines[question + 1], `  - Fix choice: ${choice}`);
+  assert.equal(text.split(defect).length, 2);
+  assert.match(output.summary, /1 accepted, /u);
 });
 
 test("fix choice: a proposed choice renders its line", async () => {
   const f = await fixture();
 
-  try {
-    await acceptedFinding(f, "Writes are lost", "proposed");
-    const { exit, text } = await brief(f);
+  await acceptedFinding(f, "Writes are lost", "proposed");
+  const { exit, text } = await brief(f);
 
-    assert.equal(exit, 0);
-    const { lines, question } = questionLines(text);
-    assert.equal(lines[question], FINDING_LINE);
-    assert.equal(lines[question + 1], "  - Fix choice: proposed");
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0);
+  const { lines, question } = questionLines(text);
+  assert.equal(lines[question], FINDING_LINE);
+  assert.equal(lines[question + 1], "  - Fix choice: proposed");
 });
 
 test("fix choice: a choice over 400 bytes clips to 400 bytes and the finding line keeps its defect", async () => {
   const f = await fixture();
 
-  try {
-    await acceptedFinding(
-      f,
-      "Writes are lost",
-      `alternative: ${"x".repeat(450)}`
-    );
-    const { exit, text } = await brief(f);
+  await acceptedFinding(
+    f,
+    "Writes are lost",
+    `alternative: ${"x".repeat(450)}`
+  );
+  const { exit, text } = await brief(f);
 
-    assert.equal(exit, 0);
-    const { lines, question } = questionLines(text);
-    const choice = defined(lines[question + 1]);
-    assert.ok(choice.startsWith("  - Fix choice: alternative: xxx"));
-    assert.equal(Buffer.byteLength(choice, "utf-8"), 400);
-    assert.equal(lines[question], FINDING_LINE);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0);
+  const { lines, question } = questionLines(text);
+  const choice = defined(lines[question + 1]);
+  assert.ok(choice.startsWith("  - Fix choice: alternative: xxx"));
+  assert.equal(Buffer.byteLength(choice, "utf-8"), 400);
+  assert.equal(lines[question], FINDING_LINE);
 });
 
 test("fix choice: the choice line follows the alternate lines", async () => {
   const f = await fixture();
 
-  try {
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (provider) =>
-      Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: singleReviewReply(
-            provider === "agy"
-              ? "Use an atomic rename"
-              : "Serialize all writes with a queue"
-          ),
-          resume: null,
-          sessionId: null,
-        },
-        invocations: [],
-      });
-    const callResult = await f.call();
-
-    assert.equal(callResult.exit, 0);
-    await f.add("ruling", {
-      subject: "review:plan-work.plan:R1-F001",
-      ruling: "accepted",
-      fix: "alternative: atomic rename covers both writers",
-      rationale: "Applied",
+  f.deps.delegate = (provider) =>
+    Promise.resolve({
+      outcome: {
+        status: "ok",
+        text: singleReviewReply(
+          provider === "agy"
+            ? "Use an atomic rename"
+            : "Serialize all writes with a queue"
+        ),
+        resume: null,
+        sessionId: null,
+      },
+      invocations: [],
     });
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, text } = await brief(f);
+  const callResult = await f.call();
 
-    assert.equal(exit, 0);
-    const { lines, question } = questionLines(text);
-    assert.equal(
-      lines[question + 1],
-      "  - Alternate fix: Use an atomic rename"
-    );
-    assert.equal(
-      lines[question + 2],
-      "  - Fix choice: alternative: atomic rename covers both writers"
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(callResult.exit, 0);
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "accepted",
+    fix: "alternative: atomic rename covers both writers",
+    rationale: "Applied",
+  });
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  const { exit, text } = await brief(f);
+
+  assert.equal(exit, 0);
+  const { lines, question } = questionLines(text);
+  assert.equal(lines[question + 1], "  - Alternate fix: Use an atomic rename");
+  assert.equal(
+    lines[question + 2],
+    "  - Fix choice: alternative: atomic rename covers both writers"
+  );
 });
 
 const editBar = (f: Fixture, edit: (bar: string) => string) => {
@@ -1772,202 +1590,180 @@ const editBar = (f: Fixture, edit: (bar: string) => string) => {
 test("shared bar: a quality bar without an anchor faults and names it", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    editBar(f, (bar) => bar.replace("<!-- slot:proportionality -->", ""));
-    const { exit, output } = await brief(f);
+  await reviewed(f);
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  editBar(f, (bar) => bar.replace("<!-- slot:proportionality -->", ""));
+  const { exit, output } = await brief(f);
 
-    assert.notEqual(exit, 0);
-    assert.ok(output.summary.includes("proportionality"), output.summary);
-  } finally {
-    f.cleanup();
-  }
+  assert.notEqual(exit, 0);
+  assert.ok(output.summary.includes("proportionality"), output.summary);
 });
 
 test("fix-review-lite repeat: a repeat after a further edit diffs from the same round input with the same note key", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    const calls = gitStub(f, ["skills/writer.ts"]);
-    const first = await brief(f);
-    assert.equal(first.exit, 0);
-    fs.appendFileSync(f.plan, "\nAnother edit.\n");
-    const second = await brief(f);
-    assert.equal(second.exit, 0);
-    const diffs = calls.filter((argv) => argv[1] === "diff");
-    assert.equal(diffs.length, 2);
-    const input = path.join(f.directory, "round-1.input.md");
-    assert.equal(defined(diffs[0]).at(-2), input);
-    assert.equal(defined(diffs[1]).at(-2), input);
-    assert.equal(
-      defined(first.value)["noteKey"],
-      defined(second.value)["noteKey"]
-    );
-  } finally {
-    f.cleanup();
-  }
+  await reviewed(f);
+  put(f, "skills/writer.ts");
+  const calls = gitStub(f, ["skills/writer.ts"]);
+  const first = await brief(f);
+  assert.equal(first.exit, 0);
+  fs.appendFileSync(f.plan, "\nAnother edit.\n");
+  const second = await brief(f);
+  assert.equal(second.exit, 0);
+  const diffs = calls.filter((argv) => argv[1] === "diff");
+  assert.equal(diffs.length, 2);
+  const input = path.join(f.directory, "round-1.input.md");
+  assert.equal(defined(diffs[0]).at(-2), input);
+  assert.equal(defined(diffs[1]).at(-2), input);
+  assert.equal(
+    defined(first.value)["noteKey"],
+    defined(second.value)["noteKey"]
+  );
 });
 
 test("fix-review-lite verification: an accepted MUST renders, launches the utility explorer and carries its question on a first, repeat and later-batch render", async () => {
   const f = await fixture();
 
-  try {
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = () =>
-      Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: findingsReport("§ Work", "Writes are lost", "MUST"),
-          sessionId: null,
-        },
-        invocations: [],
-      });
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const launched: [string, string][] = [];
-
-    f.caller.observer = {
-      launch: (role, file) => {
-        launched.push([role, file]);
+  f.deps.delegate = () =>
+    Promise.resolve({
+      outcome: {
+        status: "ok",
+        text: findingsReport("§ Work", "Writes are lost", "MUST"),
+        sessionId: null,
       },
-    };
+      invocations: [],
+    });
+  await reviewed(f);
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  const launched: [string, string][] = [];
 
-    const renders = [];
-    renders.push(await brief(f));
-    fs.appendFileSync(f.plan, "\nAnother edit.\n");
-    renders.push(await brief(f));
-    const { noteKey } = defined(renders[1]?.value);
+  f.caller.observer = {
+    launch: (role, file) => {
+      launched.push([role, file]);
+    },
+  };
 
-    await appendRecords(
-      f.session,
-      {
-        kind: "note",
-        by: "orchestrator",
-        key: narrow(noteKey, textCheck),
-        data: { text: "Checked" },
-      },
-      f.deps
-    );
+  const renders = [];
+  renders.push(await brief(f));
+  fs.appendFileSync(f.plan, "\nAnother edit.\n");
+  renders.push(await brief(f));
+  const { noteKey } = defined(renders[1]?.value);
 
-    renders.push(await brief(f));
+  await appendRecords(
+    f.session,
+    {
+      kind: "note",
+      by: "orchestrator",
+      key: narrow(noteKey, textCheck),
+      data: { text: "Checked" },
+    },
+    f.deps
+  );
 
-    assert.deepEqual(
-      renders.map(({ exit }) => exit),
-      [0, 0, 0]
-    );
+  renders.push(await brief(f));
 
-    assert.equal(
-      defined(renders[0]?.value)["noteKey"],
-      defined(renders[1]?.value)["noteKey"]
-    );
+  assert.deepEqual(
+    renders.map(({ exit }) => exit),
+    [0, 0, 0]
+  );
 
-    assert.match(
-      narrow(defined(renders[2]?.value)["noteKey"], textCheck),
-      /:2$/u
-    );
-    assert.deepEqual(
-      launched,
-      renders.map(({ value }) => [
-        "utility",
-        narrow(defined(value)["briefPath"], textCheck),
-      ])
-    );
+  assert.equal(
+    defined(renders[0]?.value)["noteKey"],
+    defined(renders[1]?.value)["noteKey"]
+  );
 
-    for (const { text } of renders) {
-      assert.ok(text.includes("- R1-F001 MUST § Work: Writes are lost"));
-    }
-  } finally {
-    f.cleanup();
+  assert.match(
+    narrow(defined(renders[2]?.value)["noteKey"], textCheck),
+    /:2$/u
+  );
+  assert.deepEqual(
+    launched,
+    renders.map(({ value }) => [
+      "utility",
+      narrow(defined(value)["briefPath"], textCheck),
+    ])
+  );
+
+  for (const { text } of renders) {
+    assert.ok(text.includes("- R1-F001 MUST § Work: Writes are lost"));
   }
 });
 
 test("fix-review-lite advisory notes: the ordinal skips past existing keys, ignores other keys and a note under it appends", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const prefix = "fix-review-lite:plan-work.plan:1:";
+  await reviewed(f);
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
+  const prefix = "fix-review-lite:plan-work.plan:1:";
 
-    for (const suffix of ["1", "3", "x", "0"]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await appendRecords(
-        f.session,
-        {
-          kind: "note",
-          by: "orchestrator",
-          key: prefix + suffix,
-          data: { text: "Checked <!-- odd --> text" },
-        },
-        f.deps
-      );
-    }
-
-    const { exit, value } = await brief(f);
-    assert.equal(exit, 0);
-    assert.equal(defined(value)["noteKey"], `${prefix}4`);
-
-    const appendRecordResult = await appendOne(
+  for (const suffix of ["1", "3", "x", "0"]) {
+    await appendRecords(
       f.session,
       {
         kind: "note",
         by: "orchestrator",
-        key: defined(value)["noteKey"],
-        data: { text: "Advisory result" },
+        key: prefix + suffix,
+        data: { text: "Checked <!-- odd --> text" },
       },
       f.deps
     );
-
-    assert.equal(appendRecordResult.deduped, false);
-  } finally {
-    f.cleanup();
   }
+
+  const { exit, value } = await brief(f);
+  assert.equal(exit, 0);
+  assert.equal(defined(value)["noteKey"], `${prefix}4`);
+
+  const appendRecordResult = await appendOne(
+    f.session,
+    {
+      kind: "note",
+      by: "orchestrator",
+      key: defined(value)["noteKey"],
+      data: { text: "Advisory result" },
+    },
+    f.deps
+  );
+
+  assert.equal(appendRecordResult.deduped, false);
 });
 
 test("note skeleton: the summary keeps the absolute path and the filled note appends under the displayed key", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, output, value } = await brief(f);
-    assert.equal(exit, 0);
-    const [head, json] = output.summary.split("; skeleton ");
-    assert.match(
-      defined(head),
-      /1 accepted, 0 citations, 1 unresolved, 0 withheld/u
-    );
-    assert.ok(defined(head).includes(narrow(value?.["briefPath"], textCheck)));
-    assert.ok((json ?? "").length > 0, "summary must include a note skeleton");
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const skeleton = JSON.parse(defined(json));
-    assert.deepEqual(skeleton, {
-      kind: "note",
-      by: "orchestrator",
-      key: defined(value)["noteKey"],
-      data: {
-        text: `mode=reviewed; hash=${artifactHash("plan", fs.readFileSync(f.plan, "utf-8"))}; kind plan`,
-      },
-    });
-    assert.deepEqual(defined(value)["noteSkeleton"], skeleton);
+  await reviewed(f);
+  gitStub(f, ["skills/writer.ts"]);
+  const { exit, output, value } = await brief(f);
+  assert.equal(exit, 0);
+  const [head, json] = output.summary.split("; skeleton ");
+  assert.match(
+    defined(head),
+    /1 accepted, 0 citations, 1 unresolved, 0 withheld/u
+  );
+  assert.ok(defined(head).includes(narrow(value?.["briefPath"], textCheck)));
+  assert.ok((json ?? "").length > 0, "summary must include a note skeleton");
+  // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
+  const skeleton = JSON.parse(defined(json));
+  assert.deepEqual(skeleton, {
+    kind: "note",
+    by: "orchestrator",
+    key: defined(value)["noteKey"],
+    data: {
+      text: `mode=reviewed; hash=${artifactHash("plan", fs.readFileSync(f.plan, "utf-8"))}; kind plan`,
+    },
+  });
+  assert.deepEqual(defined(value)["noteSkeleton"], skeleton);
 
-    const filled = {
-      ...skeleton,
-      data: { text: `${skeleton.data.text}; rejected R1-F001: read at source` },
-    };
+  const filled = {
+    ...skeleton,
+    data: { text: `${skeleton.data.text}; rejected R1-F001: read at source` },
+  };
 
-    const appended = await appendOne(f.session, filled, f.deps);
-    assert.equal(appended.deduped, false);
-    assert.equal(foldLedger(f.session).records.at(-1)?.key, skeleton.key);
-  } finally {
-    f.cleanup();
-  }
+  const appended = await appendOne(f.session, filled, f.deps);
+  assert.equal(appended.deduped, false);
+  assert.equal(foldLedger(f.session).records.at(-1)?.key, skeleton.key);
 });
 
 for (const [label, basename, model, keepLaunch, sessionBytes] of [
@@ -1990,132 +1786,119 @@ for (const [label, basename, model, keepLaunch, sessionBytes] of [
   test(`note skeleton: ${label}`, async () => {
     const f = await fixture();
 
-    try {
-      const folder = path.basename(f.session);
+    const folder = path.basename(f.session);
 
-      const parentOf = (count: number) =>
-        path.join(
-          f.root,
-          ...Array.from({ length: count }, () => "s".repeat(180))
-        );
-
-      // Whole 180-byte segments leave a final segment of at most 255 bytes, the component limit.
-      let count = 0;
-
-      while (
-        sessionBytes - 2 - Buffer.byteLength(parentOf(count) + folder) >
-        255
-      ) {
-        count += 1;
-      }
-
-      const parent = parentOf(count);
-
-      const session = path.join(
-        parent,
-        "s".repeat(sessionBytes - 2 - Buffer.byteLength(parent + folder)),
-        folder
+    const parentOf = (count: number) =>
+      path.join(
+        f.root,
+        ...Array.from({ length: count }, () => "s".repeat(180))
       );
 
-      fs.mkdirSync(session, { recursive: true });
+    // Whole 180-byte segments leave a final segment of at most 255 bytes, the component limit.
+    let count = 0;
 
-      createSessionDb(session, {
-        manifest: {
-          ...readManifest(f.session),
-          folderName: path.basename(session),
+    while (
+      sessionBytes - 2 - Buffer.byteLength(parentOf(count) + folder) >
+      255
+    ) {
+      count += 1;
+    }
+
+    const parent = parentOf(count);
+
+    const session = path.join(
+      parent,
+      "s".repeat(sessionBytes - 2 - Buffer.byteLength(parent + folder)),
+      folder
+    );
+
+    fs.mkdirSync(session, { recursive: true });
+
+    createSessionDb(session, {
+      manifest: {
+        ...readManifest(f.session),
+        folderName: path.basename(session),
+      },
+    });
+
+    const artifact = f.artifact(`${basename}.md`, planSource("Original body."));
+
+    const review = `plan-${basename}`;
+    const target = { ...f, session };
+    await reviewed(f);
+
+    saveRound(session, review, 1, {
+      metadata: {
+        ...narrow(f.read(1, "round.json"), jsonObject),
+        artifactPath: artifact,
+      },
+      findings: narrow(
+        f.read(1, "findings.json"),
+        withFields({ findings: listOf(jsonObject) })
+      ).findings,
+    });
+    await appendRecords(
+      session,
+      {
+        kind: "ruling",
+        by: "orchestrator",
+        key: "accepted-finding",
+        data: {
+          subject: `review:${review}:R1-F001`,
+          ruling: "accepted",
+          fix: "proposed",
+          rationale: "Applied",
         },
-      });
-
-      const artifact = f.artifact(
-        `${basename}.md`,
-        planSource("Original body.")
-      );
-
-      const review = `plan-${basename}`;
-      const target = { ...f, session };
-      await reviewed(f);
-
-      saveRound(session, review, 1, {
-        metadata: {
-          ...narrow(f.read(1, "round.json"), jsonObject),
-          artifactPath: artifact,
+      },
+      f.deps
+    );
+    fs.appendFileSync(artifact, "\n## Fix\nChanged.\n");
+    gitStub(f, ["skills/writer.ts"]);
+    fs.writeFileSync(
+      path.join(f.deps.skillRoot, "config.jsonc"),
+      JSON.stringify({
+        reasoning: {
+          codex: { targets: [{ low: { model: "reader" } }] },
         },
-        findings: narrow(
-          f.read(1, "findings.json"),
-          withFields({ findings: listOf(jsonObject) })
-        ).findings,
-      });
-      await appendRecords(
-        session,
-        {
-          kind: "ruling",
-          by: "orchestrator",
-          key: "accepted-finding",
-          data: {
-            subject: `review:${review}:R1-F001`,
-            ruling: "accepted",
-            fix: "proposed",
-            rationale: "Applied",
-          },
+        utility: {
+          claude: { model, effort: "medium", "context-limit": 150_000 },
         },
-        f.deps
-      );
-      fs.appendFileSync(artifact, "\n## Fix\nChanged.\n");
-      gitStub(f, ["skills/writer.ts"]);
-      fs.writeFileSync(
-        path.join(f.deps.skillRoot, "config.jsonc"),
-        JSON.stringify({
-          reasoning: {
-            codex: { targets: [{ low: { model: "reader" } }] },
-          },
-          utility: {
-            claude: { model, effort: "medium", "context-limit": 150_000 },
-          },
-        })
-      );
-      const { exit, output, value } = await brief(target, artifact);
-      assert.equal(exit, 0);
-      const [head, json] = output.summary.split("; skeleton ");
-      assert.ok(
-        (json ?? "").length > 0,
-        "summary must include a note skeleton"
-      );
-      assert.ok(Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES);
-      assert.deepEqual(
-        JSON.parse(defined(json)),
-        defined(value)["noteSkeleton"]
-      );
-      assert.equal(
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        JSON.parse(defined(json)).key,
-        `fix-review-lite:${review}:1:1`
-      );
+      })
+    );
+    const { exit, output, value } = await brief(target, artifact);
+    assert.equal(exit, 0);
+    const [head, json] = output.summary.split("; skeleton ");
+    assert.ok((json ?? "").length > 0, "summary must include a note skeleton");
+    assert.ok(Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES);
+    assert.deepEqual(JSON.parse(defined(json)), defined(value)["noteSkeleton"]);
+    assert.equal(
+      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+      JSON.parse(defined(json)).key,
+      `fix-review-lite:${review}:1:1`
+    );
 
-      const rel = /session-relative (?<g1>\S+) \(\d+ bytes\)$/u.exec(
-        defined(head)
-      )?.[1];
+    const rel = /session-relative (?<g1>\S+) \(\d+ bytes\)$/u.exec(
+      defined(head)
+    )?.[1];
 
-      assert.ok((rel ?? "").length > 0);
-      const briefPath = narrow(value?.["briefPath"], textCheck);
-      assert.equal(path.resolve(session, defined(rel)), briefPath);
-      assert.ok(fs.existsSync(briefPath));
-      assert.equal(
-        defined(head).includes(narrow(value?.["launchAs"], textCheck)),
-        keepLaunch
+    assert.ok((rel ?? "").length > 0);
+    const briefPath = narrow(value?.["briefPath"], textCheck);
+    assert.equal(path.resolve(session, defined(rel)), briefPath);
+    assert.ok(fs.existsSync(briefPath));
+    assert.equal(
+      defined(head).includes(narrow(value?.["launchAs"], textCheck)),
+      keepLaunch
+    );
+
+    if (keepLaunch && basename.length === 250) {
+      assert.match(
+        defined(head),
+        /^fix-review-lite brief .*…: launch: model /u
       );
+    }
 
-      if (keepLaunch && basename.length === 250) {
-        assert.match(
-          defined(head),
-          /^fix-review-lite brief .*…: launch: model /u
-        );
-      }
-
-      if (!keepLaunch) {
-        assert.match(defined(head), /^launch: model 界+…; /u);
-      }
-    } finally {
-      f.cleanup();
+    if (!keepLaunch) {
+      assert.match(defined(head), /^launch: model 界+…; /u);
     }
   });
 }
@@ -2190,41 +1973,32 @@ const runOther = async (f: Fixture, other: string) =>
 test("owed lite round: the newest completed round with an accepted ruling and no lite note is owed until a note lands", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    withoutNextRound(f);
-    assert.deepEqual(owedNow(f), {
-      owed: { review: "plan-work.plan", round: 1 },
-    });
-    await liteNote(f, "plan-work.plan", 1, 2, reviewedText(f));
-    assert.deepEqual(owedNow(f), {});
-  } finally {
-    f.cleanup();
-  }
+  await reviewed(f);
+  withoutNextRound(f);
+  assert.deepEqual(owedNow(f), {
+    owed: { review: "plan-work.plan", round: 1 },
+  });
+  await liteNote(f, "plan-work.plan", 1, 2, reviewedText(f));
+  assert.deepEqual(owedNow(f), {});
 });
 
 test("owed lite round: a SHOULD-only batch that an admitted round 2 re-reviews is a followup and owes no lite review", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    assert.deepEqual(owedNow(f), {
-      followup: { review: "plan-work.plan", round: 1 },
-    });
-    assert.deepEqual(owedLite(f.session, foldLedger(f.session)), {});
+  await reviewed(f);
+  assert.deepEqual(owedNow(f), {
+    followup: { review: "plan-work.plan", round: 1 },
+  });
+  assert.deepEqual(owedLite(f.session, foldLedger(f.session)), {});
 
-    withoutNextRound(f);
-    assert.deepEqual(owedNow(f), {
-      owed: { review: "plan-work.plan", round: 1 },
-    });
-  } finally {
-    f.cleanup();
-  }
+  withoutNextRound(f);
+  assert.deepEqual(owedNow(f), {
+    owed: { review: "plan-work.plan", round: 1 },
+  });
 });
 
 // A reviewer that rates every finding MUST, so an accepted fix is a MUST batch.
 const mustReviewer = (f: Fixture) => {
-  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
   f.deps.delegate = () =>
     Promise.resolve({
       outcome: {
@@ -2260,277 +2034,221 @@ const secondMustBatch = async (f: Fixture, cap: number) => {
 test("owed lite round: a MUST batch that an admitted round 2 re-reviews is a followup and owes no lite review", async () => {
   const f = await fixture();
 
-  try {
-    mustReviewer(f);
-    await reviewed(f);
-    assert.deepEqual(owedNow(f), {
-      followup: { review: "plan-work.plan", round: 1 },
-    });
-    assert.deepEqual(owedLite(f.session, foldLedger(f.session)), {});
-  } finally {
-    f.cleanup();
-  }
+  mustReviewer(f);
+  await reviewed(f);
+  assert.deepEqual(owedNow(f), {
+    followup: { review: "plan-work.plan", round: 1 },
+  });
+  assert.deepEqual(owedLite(f.session, foldLedger(f.session)), {});
 });
 
 test("owed lite round: a MUST batch above the saved cap and within the ceiling is a followup", async () => {
   const f = await fixture();
 
-  try {
-    await secondMustBatch(f, 1);
-    assert.deepEqual(owedNow(f), {
-      followup: { review: "plan-work.plan", round: 2 },
-    });
-  } finally {
-    f.cleanup();
-  }
+  await secondMustBatch(f, 1);
+  assert.deepEqual(owedNow(f), {
+    followup: { review: "plan-work.plan", round: 2 },
+  });
 });
 
 test("owed lite round: a MUST batch whose next round lies past the ceiling stays owed", async () => {
   const f = await fixture();
 
-  try {
-    await secondMustBatch(f, 0);
-    assert.deepEqual(owedNow(f), {
-      owed: { review: "plan-work.plan", round: 2 },
-    });
-  } finally {
-    f.cleanup();
-  }
+  await secondMustBatch(f, 0);
+  assert.deepEqual(owedNow(f), {
+    owed: { review: "plan-work.plan", round: 2 },
+  });
 });
 
 test("owed lite round: a round 1 with no saved cap keeps its MUST batch owed", async () => {
   const f = await fixture();
 
-  try {
-    await secondMustBatch(f, 1);
-    assert.deepEqual(owedNow(f), {
-      followup: { review: "plan-work.plan", round: 2 },
-    });
+  await secondMustBatch(f, 1);
+  assert.deepEqual(owedNow(f), {
+    followup: { review: "plan-work.plan", round: 2 },
+  });
 
-    fs.rmSync(path.join(f.directory, "round-1", "round.json"));
-    assert.deepEqual(owedNow(f), {
-      owed: { review: "plan-work.plan", round: 2 },
-    });
-  } finally {
-    f.cleanup();
-  }
+  fs.rmSync(path.join(f.directory, "round-1", "round.json"));
+  assert.deepEqual(owedNow(f), {
+    owed: { review: "plan-work.plan", round: 2 },
+  });
 });
 
 test("owed lite round: only the newest completed round can be owed", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    put(f, "skills/writer.ts", "line\n".repeat(40));
-    const second = await f.call();
-    assert.equal(second.exit, 0, JSON.stringify(second.output));
-    // Round 2 has findings and no ruling, so the unnoted round 1 behind it is not owed.
-    assert.deepEqual(owedNow(f), {});
+  await reviewed(f);
+  put(f, "skills/writer.ts", "line\n".repeat(40));
+  const second = await f.call();
+  assert.equal(second.exit, 0, JSON.stringify(second.output));
+  // Round 2 has findings and no ruling, so the unnoted round 1 behind it is not owed.
+  assert.deepEqual(owedNow(f), {});
 
-    await accept(f, "plan-work.plan", "R2-F001");
-    fs.appendFileSync(f.plan, "\nSecond fix.\n");
-    assert.deepEqual(owedNow(f), {
-      owed: { review: "plan-work.plan", round: 2 },
-    });
+  await accept(f, "plan-work.plan", "R2-F001");
+  fs.appendFileSync(f.plan, "\nSecond fix.\n");
+  assert.deepEqual(owedNow(f), {
+    owed: { review: "plan-work.plan", round: 2 },
+  });
 
-    await liteNote(f, "plan-work.plan", 2, 1, reviewedText(f));
-    assert.deepEqual(owedNow(f), {});
-  } finally {
-    f.cleanup();
-  }
+  await liteNote(f, "plan-work.plan", 2, 1, reviewedText(f));
+  assert.deepEqual(owedNow(f), {});
 });
 
 test("owed lite round: a session with no bound plan or design owes nothing", async () => {
   const f = await fixture(false);
 
-  try {
-    await expectCall(f, 0, [
-      "review",
-      "run",
-      f.plan,
-      "--kind",
-      "plan",
-      "--level",
-      "medium",
-      "--host",
-      "opencode",
-      "--spec",
-      f.spec,
-    ]);
-    await accept(f, "plan-work.plan", "R1-F001");
-    assert.deepEqual(owedNow(f), {});
-  } finally {
-    f.cleanup();
-  }
+  await expectCall(f, 0, [
+    "review",
+    "run",
+    f.plan,
+    "--kind",
+    "plan",
+    "--level",
+    "medium",
+    "--host",
+    "opencode",
+    "--spec",
+    f.spec,
+  ]);
+  await accept(f, "plan-work.plan", "R1-F001");
+  assert.deepEqual(owedNow(f), {});
 });
 
 test("owed lite round: a round recorded for another artifact path with the same basename is not the bound artifact's round", async () => {
   {
     const f = await fixture();
 
-    try {
-      put(f, "other/work.plan.md", planSource("Another body."));
-      await runOther(f, path.join(f.root, "other/work.plan.md"));
-      await accept(f, "plan-work.plan", "R1-F001");
-      assert.deepEqual(owedNow(f), {});
-    } finally {
-      f.cleanup();
-    }
+    put(f, "other/work.plan.md", planSource("Another body."));
+    await runOther(f, path.join(f.root, "other/work.plan.md"));
+    await accept(f, "plan-work.plan", "R1-F001");
+    assert.deepEqual(owedNow(f), {});
   }
 
   // The brief picks the newest round of the bound artifact, so a later round of the other artifact does not hide it.
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    put(f, "other/work.plan.md", planSource("Another body."));
-    await runOther(f, path.join(f.root, "other/work.plan.md"));
-    assert.deepEqual(owedNow(f), {
-      owed: { review: "plan-work.plan", round: 1 },
-    });
-  } finally {
-    f.cleanup();
-  }
+  await reviewed(f);
+  put(f, "other/work.plan.md", planSource("Another body."));
+  await runOther(f, path.join(f.root, "other/work.plan.md"));
+  assert.deepEqual(owedNow(f), {
+    owed: { review: "plan-work.plan", round: 1 },
+  });
 });
 
 test("owed lite round: a bind holding a plan and a design matches the plan", async () => {
   const f = await fixture();
 
-  try {
-    const design = f.artifact(
-      "work.design.md",
-      designSource("Single writer.", "Design")
-    );
+  const design = f.artifact(
+    "work.design.md",
+    designSource("Single writer.", "Design")
+  );
 
-    await recordBound(f, {
-      spec: "mission.spec.md",
-      plan: "work.plan.md",
-      design: "work.design.md",
-    });
+  await recordBound(f, {
+    spec: "mission.spec.md",
+    plan: "work.plan.md",
+    design: "work.design.md",
+  });
 
-    const designRound = await f.call("design", design);
-    assert.equal(designRound.exit, 0);
-    await accept(f, "design-work.design", "R1-F001");
-    // The design round is accepted and unnoted, but the plan has no round.
-    assert.deepEqual(owedNow(f), {});
+  const designRound = await f.call("design", design);
+  assert.equal(designRound.exit, 0);
+  await accept(f, "design-work.design", "R1-F001");
+  // The design round is accepted and unnoted, but the plan has no round.
+  assert.deepEqual(owedNow(f), {});
 
-    const planRound = await f.call();
-    assert.equal(planRound.exit, 0);
-    await accept(f, "plan-work.plan", "R1-F001");
-    withoutNextRound(f);
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    assert.deepEqual(owedNow(f), {
-      owed: { review: "plan-work.plan", round: 1 },
-    });
-  } finally {
-    f.cleanup();
-  }
+  const planRound = await f.call();
+  assert.equal(planRound.exit, 0);
+  await accept(f, "plan-work.plan", "R1-F001");
+  withoutNextRound(f);
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  assert.deepEqual(owedNow(f), {
+    owed: { review: "plan-work.plan", round: 1 },
+  });
 });
 
 test("owed lite round: a design bind owes its newest accepted design round", async () => {
   const f = await fixture(false);
 
-  try {
-    const design = f.artifact(
-      "work.design.md",
-      designSource("Single writer.", "Design")
-    );
+  const design = f.artifact(
+    "work.design.md",
+    designSource("Single writer.", "Design")
+  );
 
-    await recordBound(f, { spec: "mission.spec.md", design: "work.design.md" });
-    await f.confirm();
+  await recordBound(f, { spec: "mission.spec.md", design: "work.design.md" });
+  await f.confirm();
 
-    const designRound = await f.call("design", design);
-    assert.equal(designRound.exit, 0);
-    await accept(f, "design-work.design", "R1-F001");
-    withoutNextRound(f, "design-work.design");
-    fs.appendFileSync(design, "\n## Fix\nWrites are serialized.\n");
-    assert.deepEqual(owedNow(f), {
-      owed: { review: "design-work.design", round: 1 },
-    });
-  } finally {
-    f.cleanup();
-  }
+  const designRound = await f.call("design", design);
+  assert.equal(designRound.exit, 0);
+  await accept(f, "design-work.design", "R1-F001");
+  withoutNextRound(f, "design-work.design");
+  fs.appendFileSync(design, "\n## Fix\nWrites are serialized.\n");
+  assert.deepEqual(owedNow(f), {
+    owed: { review: "design-work.design", round: 1 },
+  });
 });
 
 test("owed lite round: a round the brief cannot render is not owed and its warning names the round and the reason", async () => {
   {
     const f = await fixture();
 
-    try {
-      await reviewed(f);
-      rewriteRound(f, 1, (metadata) => {
-        delete metadata["spec"];
-      });
-
-      const result = owedNow(f);
-      assert.equal(result.owed, undefined);
-      assert.match(
-        defined(result.warning),
-        /round 1 of plan-work.plan.*Round records no spec path and hash/u
-      );
-    } finally {
-      f.cleanup();
-    }
-  }
-
-  const f = await fixture();
-
-  try {
     await reviewed(f);
-    fs.rmSync(f.spec);
+    rewriteRound(f, 1, (metadata) => {
+      delete metadata["spec"];
+    });
 
     const result = owedNow(f);
     assert.equal(result.owed, undefined);
     assert.match(
       defined(result.warning),
-      /round 1 of plan-work.plan.*Cannot read spec/u
+      /round 1 of plan-work.plan.*Round records no spec path and hash/u
     );
-  } finally {
-    f.cleanup();
   }
+
+  const f = await fixture();
+
+  await reviewed(f);
+  fs.rmSync(f.spec);
+
+  const result = owedNow(f);
+  assert.equal(result.owed, undefined);
+  assert.match(
+    defined(result.warning),
+    /round 1 of plan-work.plan.*Cannot read spec/u
+  );
 });
 
 test("owed lite round: a round whose governed text is unchanged since its input is not owed and yields the no-change warning", async () => {
   const f = await fixture();
 
-  try {
-    const first = await f.call();
-    assert.equal(first.exit, 0);
-    await accept(f, "plan-work.plan", "R1-F001");
+  const first = await f.call();
+  assert.equal(first.exit, 0);
+  await accept(f, "plan-work.plan", "R1-F001");
 
-    const result = owedNow(f);
-    assert.equal(result.owed, undefined);
-    assert.match(
-      defined(result.warning),
-      /round 1 of plan-work.plan.*No change since the reviewed round input/u
-    );
+  const result = owedNow(f);
+  assert.equal(result.owed, undefined);
+  assert.match(
+    defined(result.warning),
+    /round 1 of plan-work.plan.*No change since the reviewed round input/u
+  );
 
-    // An edit to the governed text makes the check owed again.
-    withoutNextRound(f);
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    assert.deepEqual(owedNow(f), {
-      owed: { review: "plan-work.plan", round: 1 },
-    });
-  } finally {
-    f.cleanup();
-  }
+  // An edit to the governed text makes the check owed again.
+  withoutNextRound(f);
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  assert.deepEqual(owedNow(f), {
+    owed: { review: "plan-work.plan", round: 1 },
+  });
 });
 
 test("owed lite round: an unreadable newest round falls back to the newest readable round", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    put(f, "skills/writer.ts", "line\n".repeat(40));
-    const second = await f.call();
-    assert.equal(second.exit, 0);
-    fs.writeFileSync(path.join(f.directory, "round-2", "findings.json"), "{");
-    assert.deepEqual(owedNow(f), {
-      owed: { review: "plan-work.plan", round: 1 },
-    });
-  } finally {
-    f.cleanup();
-  }
+  await reviewed(f);
+  put(f, "skills/writer.ts", "line\n".repeat(40));
+  const second = await f.call();
+  assert.equal(second.exit, 0);
+  fs.writeFileSync(path.join(f.directory, "round-2", "findings.json"), "{");
+  assert.deepEqual(owedNow(f), {
+    owed: { review: "plan-work.plan", round: 1 },
+  });
 });
 
 // SECTION: no-target resolver
@@ -2565,118 +2283,93 @@ const syncedIntegration = async (f: Fixture, closed = false) => {
 test("fix-review-lite without a target renders the owed plan round and returns its note key", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    withoutNextRound(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
+  await reviewed(f);
+  withoutNextRound(f);
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
 
-    const { exit, value, text } = await brief(f, null);
+  const { exit, value, text } = await brief(f, null);
 
-    assert.equal(exit, 0, text);
-    assert.equal(value?.["noteKey"], "fix-review-lite:plan-work.plan:1:1");
-    assert.equal(value?.["round"], 1);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0, text);
+  assert.equal(value?.["noteKey"], "fix-review-lite:plan-work.plan:1:1");
+  assert.equal(value?.["round"], 1);
 });
 
 test("fix-review-lite without a target refuses nothing-to-review and writes no file when nothing is owed", async () => {
   const f = await fixture();
 
-  try {
-    gitStub(f, []);
+  gitStub(f, []);
 
-    const { exit, output } = await brief(f, null);
+  const { exit, output } = await brief(f, null);
 
-    assert.equal(exit, 4);
-    assert.equal(output.reason, "nothing-to-review");
-    assert.deepEqual(briefFiles(f), []);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 4);
+  assert.equal(output.reason, "nothing-to-review");
+  assert.deepEqual(briefFiles(f), []);
 });
 
 test("fix-review-lite refuses a second target as invalid-input", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    gitStub(f, []);
+  await reviewed(f);
+  gitStub(f, []);
 
-    const { exit, output } = await brief(f, f.plan, f.plan);
+  const { exit, output } = await brief(f, f.plan, f.plan);
 
-    assert.equal(exit, 1);
-    assert.equal(output.reason, "invalid-input");
-    assert.deepEqual(briefFiles(f), []);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 1);
+  assert.equal(output.reason, "invalid-input");
+  assert.deepEqual(briefFiles(f), []);
 });
 
 test("fix-review-lite without a target after a sync refuses invalid-input naming the plan when the bound plan is unreadable, and writes no file", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    await syncedIntegration(f);
-    fs.rmSync(f.plan);
-    gitStub(f, []);
+  await reviewed(f);
+  await syncedIntegration(f);
+  fs.rmSync(f.plan);
+  gitStub(f, []);
 
-    const { exit, output } = await brief(f, null);
+  const { exit, output } = await brief(f, null);
 
-    assert.equal(exit, 1);
-    assert.equal(output.reason, "invalid-input");
-    assert.match(output.summary, /work\.plan\.md/u);
-    assert.deepEqual(briefFiles(f), []);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 1);
+  assert.equal(output.reason, "invalid-input");
+  assert.match(output.summary, /work\.plan\.md/u);
+  assert.deepEqual(briefFiles(f), []);
 });
 
 test("fix-review-lite without a target after a sync refuses lint-errors when the bound plan is defective, and writes no file", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    await syncedIntegration(f);
-    fs.writeFileSync(f.plan, "not a plan\n");
-    gitStub(f, []);
+  await reviewed(f);
+  await syncedIntegration(f);
+  fs.writeFileSync(f.plan, "not a plan\n");
+  gitStub(f, []);
 
-    const { exit, output } = await brief(f, null);
+  const { exit, output } = await brief(f, null);
 
-    assert.equal(exit, 4);
-    assert.equal(output.reason, "lint-errors");
-    assert.deepEqual(briefFiles(f), []);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 4);
+  assert.equal(output.reason, "lint-errors");
+  assert.deepEqual(briefFiles(f), []);
 });
 
 test("fix-review-lite without a target owes no sync debt after the integration closes and renders the plan round instead", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    withoutNextRound(f);
-    await syncedIntegration(f, true);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
+  await reviewed(f);
+  withoutNextRound(f);
+  await syncedIntegration(f, true);
+  put(f, "skills/writer.ts");
+  gitStub(f, ["skills/writer.ts"]);
 
-    const { exit, value, text } = await brief(f, null);
+  const { exit, value, text } = await brief(f, null);
 
-    assert.equal(exit, 0, text);
-    assert.equal(value?.["noteKey"], "fix-review-lite:plan-work.plan:1:1");
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0, text);
+  assert.equal(value?.["noteKey"], "fix-review-lite:plan-work.plan:1:1");
 });
 
 // Scripts the Git reads of one sync brief: a two-parent merge, its merge base, an empty repository listing and one diff.
 const out = (stdout: string) => ({ exit: 0, stdout, stderr: "" });
 
 const syncGitStub = (f: Fixture, diff: GitResult) => {
-  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
   f.deps.run = (argv) => {
     const [, subcommand] = argv;
 
@@ -2703,59 +2396,51 @@ const syncGitStub = (f: Fixture, diff: GitResult) => {
 test("fix-review-lite without a target renders the owed sync review before an owed plan round", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    await syncedIntegration(f);
-    syncGitStub(f, { exit: 0, stdout: "diff text\n", stderr: "" });
+  await reviewed(f);
+  await syncedIntegration(f);
+  syncGitStub(f, { exit: 0, stdout: "diff text\n", stderr: "" });
 
-    const checkout = makeIntegrationCheckout(f);
-    const { exit, value, text } = await brief(f, null);
+  const checkout = makeIntegrationCheckout(f);
+  const { exit, value, text } = await brief(f, null);
 
-    assert.equal(exit, 0, text);
-    assert.equal(value?.["merge"], SHA("c"));
-    assert.equal(value?.["noteKey"], `sync-review:${SHA("c")}:1`);
-    assert.equal(value?.["review"], undefined);
-    assert.deepEqual(narrow(value?.["noteSkeleton"], jsonObject)["data"], {
-      text: `kind sync; commits=${SHA("c")}`,
-    });
-    assert.ok(text.includes(barBlock()), "a sync brief has no altitude line");
-    assert.ok(ALTITUDES.every((line) => !text.includes(line)));
-    assert.ok(text.includes(SHA("d")), "merge base is named");
-    assert.ok(text.includes("`src/work.ts`"), "resolved path is named");
+  assert.equal(exit, 0, text);
+  assert.equal(value?.["merge"], SHA("c"));
+  assert.equal(value?.["noteKey"], `sync-review:${SHA("c")}:1`);
+  assert.equal(value?.["review"], undefined);
+  assert.deepEqual(narrow(value?.["noteSkeleton"], jsonObject)["data"], {
+    text: `kind sync; commits=${SHA("c")}`,
+  });
+  assert.ok(text.includes(barBlock()), "a sync brief has no altitude line");
+  assert.ok(ALTITUDES.every((line) => !text.includes(line)));
+  assert.ok(text.includes(SHA("d")), "merge base is named");
+  assert.ok(text.includes("`src/work.ts`"), "resolved path is named");
 
-    assert.ok(
-      text.includes(rootLine(checkout)),
-      "a sync brief resolves reads against the integration checkout"
-    );
-    assert.ok(!text.includes(rootLine(f.root)));
+  assert.ok(
+    text.includes(rootLine(checkout)),
+    "a sync brief resolves reads against the integration checkout"
+  );
+  assert.ok(!text.includes(rootLine(f.root)));
 
-    const sections = fs
-      .readFileSync(narrow(value?.["diffPath"], textCheck), "utf-8")
-      .split("\n")
-      .filter((line) => line.startsWith("=== "));
+  const sections = fs
+    .readFileSync(narrow(value?.["diffPath"], textCheck), "utf-8")
+    .split("\n")
+    .filter((line) => line.startsWith("=== "));
 
-    assert.equal(sections.length, 3, "one side section per range of the path");
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(sections.length, 3, "one side section per range of the path");
 });
 
 test("fix-review-lite sync brief: a Git fault refuses invalid-input naming the merge and writes no file", async () => {
   const f = await fixture();
 
-  try {
-    await syncedIntegration(f);
-    syncGitStub(f, { exit: 128, stdout: "", stderr: "bad object" });
+  await syncedIntegration(f);
+  syncGitStub(f, { exit: 128, stdout: "", stderr: "bad object" });
 
-    const { exit, output } = await brief(f, null);
+  const { exit, output } = await brief(f, null);
 
-    assert.equal(exit, 1);
-    assert.equal(output.reason, "invalid-input");
-    assert.match(output.summary, new RegExp(SHA("c"), "u"));
-    assert.deepEqual(briefFiles(f), []);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 1);
+  assert.equal(output.reason, "invalid-input");
+  assert.match(output.summary, new RegExp(SHA("c"), "u"));
+  assert.deepEqual(briefFiles(f), []);
 });
 
 // SECTION: code lite debt
@@ -2894,36 +2579,31 @@ const startedNow = (f: Fixture) => foldLedger(f.session).lastSeq;
 test("owed lite code: a fix of the reviewed round is owed until a note lands, and a later confirmation-only round leaves it owed", async () => {
   const f = await fixture();
 
-  try {
-    await openIntegration(f);
-    seedCodeRound(f, 1);
-    assert.deepEqual(owedCode(f), {});
+  await openIntegration(f);
+  seedCodeRound(f, 1);
+  assert.deepEqual(owedCode(f), {});
 
-    await recordFix(f, SHA("e"), {});
-    assert.deepEqual(owedCode(f), CODE_OWED);
+  await recordFix(f, SHA("e"), {});
+  assert.deepEqual(owedCode(f), CODE_OWED);
 
-    seedCodeRound(f, 2, { mode: "confirmation" });
-    assert.deepEqual(owedCode(f), CODE_OWED);
+  seedCodeRound(f, 2, { mode: "confirmation" });
+  assert.deepEqual(owedCode(f), CODE_OWED);
 
-    // A bare note, a malformed list, an unrecorded commit and a note of the other kind clear nothing.
-    for (const [index, text] of [
-      "kind code",
-      "checked",
-      `kind code; commits=${SHA("e")},`,
-      codeNote(SHA("1")),
-      `kind sync; commits=${SHA("e")}`,
-    ].entries()) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
-      await liteNote(f, CODE_REVIEW, 1, index + 1, text);
-      assert.deepEqual(owedCode(f), CODE_OWED, text);
-    }
-
-    // An unrecorded commit beside a recorded one does not stop the recorded one from clearing.
-    await liteNote(f, CODE_REVIEW, 1, 9, codeNote(SHA("1"), SHA("e")));
-    assert.deepEqual(owedCode(f), {});
-  } finally {
-    f.cleanup();
+  // A bare note, a malformed list, an unrecorded commit and a note of the other kind clear nothing.
+  for (const [index, text] of [
+    "kind code",
+    "checked",
+    `kind code; commits=${SHA("e")},`,
+    codeNote(SHA("1")),
+    `kind sync; commits=${SHA("e")}`,
+  ].entries()) {
+    await liteNote(f, CODE_REVIEW, 1, index + 1, text);
+    assert.deepEqual(owedCode(f), CODE_OWED, text);
   }
+
+  // An unrecorded commit beside a recorded one does not stop the recorded one from clearing.
+  await liteNote(f, CODE_REVIEW, 1, 9, codeNote(SHA("1"), SHA("e")));
+  assert.deepEqual(owedCode(f), {});
 });
 
 for (const [label, later, owes] of [
@@ -2947,103 +2627,79 @@ for (const [label, later, owes] of [
   test(`owed lite code: ${label}`, async () => {
     const f = await fixture();
 
-    try {
-      await openIntegration(f);
-      seedCodeRound(f, 1);
-      await recordFix(f, SHA("e"), {});
-      seedCodeRound(f, 2, { ...later, startSeq: startedNow(f) });
-      assert.deepEqual(owedCode(f), owes ? CODE_OWED : {});
-    } finally {
-      f.cleanup();
-    }
+    await openIntegration(f);
+    seedCodeRound(f, 1);
+    await recordFix(f, SHA("e"), {});
+    seedCodeRound(f, 2, { ...later, startSeq: startedNow(f) });
+    assert.deepEqual(owedCode(f), owes ? CODE_OWED : {});
   });
 }
 
 test("owed lite code: every fix after the reviewed round's start is owed, plain or not, until a note names it", async () => {
   const f = await fixture();
 
-  try {
-    await openIntegration(f);
-    await recordFix(f, SHA("e"), {});
+  await openIntegration(f);
+  await recordFix(f, SHA("e"), {});
 
-    // The round started before the next fix landed and finalized after it, so only the earlier fix was read.
-    const startSeq = startedNow(f);
+  // The round started before the next fix landed and finalized after it, so only the earlier fix was read.
+  const startSeq = startedNow(f);
 
-    await recordFix(f, SHA("f"));
-    seedCodeRound(f, 1, { startSeq });
-    await recordFix(f, SHA("d"), {});
-    assert.deepEqual(owedCode(f), {
-      ...codeOwed(1, SHA("f"), SHA("d")),
-      reviewedSeq: startSeq,
-    });
+  await recordFix(f, SHA("f"));
+  seedCodeRound(f, 1, { startSeq });
+  await recordFix(f, SHA("d"), {});
+  assert.deepEqual(owedCode(f), {
+    ...codeOwed(1, SHA("f"), SHA("d")),
+    reviewedSeq: startSeq,
+  });
 
-    await liteNote(f, CODE_REVIEW, 1, 1, codeNote(SHA("f")));
-    assert.deepEqual(owedCode(f), {
-      ...codeOwed(1, SHA("d")),
-      reviewedSeq: startSeq,
-    });
-  } finally {
-    f.cleanup();
-  }
+  await liteNote(f, CODE_REVIEW, 1, 1, codeNote(SHA("f")));
+  assert.deepEqual(owedCode(f), {
+    ...codeOwed(1, SHA("d")),
+    reviewedSeq: startSeq,
+  });
 });
 
 test("owed lite code: a closed integration or none owes nothing", async () => {
   const closed = await fixture();
 
-  try {
-    await openIntegration(closed, true);
-    seedCodeRound(closed, 1);
-    await recordFix(closed, SHA("e"), {});
-    assert.deepEqual(owedCode(closed), {});
-  } finally {
-    closed.cleanup();
-  }
+  await openIntegration(closed, true);
+  seedCodeRound(closed, 1);
+  await recordFix(closed, SHA("e"), {});
+  assert.deepEqual(owedCode(closed), {});
 
   const none = await fixture();
 
-  try {
-    seedCodeRound(none, 1);
-    assert.deepEqual(owedCode(none), {});
-  } finally {
-    none.cleanup();
-  }
+  seedCodeRound(none, 1);
+  assert.deepEqual(owedCode(none), {});
 });
 
 test("owed lite code: an unreadable round file owes nothing and warns", async () => {
   const f = await fixture();
 
-  try {
-    await openIntegration(f);
-    seedCodeRound(f, 1, { roundFile: "directory" });
-    await recordFix(f, SHA("e"), {});
+  await openIntegration(f);
+  seedCodeRound(f, 1, { roundFile: "directory" });
+  await recordFix(f, SHA("e"), {});
 
-    const result = owedCode(f);
+  const result = owedCode(f);
 
-    assert.equal(result.owed, undefined);
-    assert.match(defined(result.warning), /code-integration/u);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(result.owed, undefined);
+  assert.match(defined(result.warning), /code-integration/u);
 });
 
 test("owed lite: code debt comes first, else the bound plan or design round with its kind", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    withoutNextRound(f);
-    assert.deepEqual(owedCode(f), {
-      owed: { kind: "plan", review: "plan-work.plan", round: 1 },
-      artifact: boundPlanFile(f),
-    });
+  await reviewed(f);
+  withoutNextRound(f);
+  assert.deepEqual(owedCode(f), {
+    owed: { kind: "plan", review: "plan-work.plan", round: 1 },
+    artifact: boundPlanFile(f),
+  });
 
-    await openIntegration(f);
-    seedCodeRound(f, 1);
-    await recordFix(f, SHA("e"), {});
-    assert.deepEqual(owedCode(f), CODE_OWED);
-  } finally {
-    f.cleanup();
-  }
+  await openIntegration(f);
+  seedCodeRound(f, 1);
+  await recordFix(f, SHA("e"), {});
+  assert.deepEqual(owedCode(f), CODE_OWED);
 });
 
 // SECTION: code brief
@@ -3051,7 +2707,6 @@ test("owed lite: code debt comes first, else the bound plan or design round with
 // Scripts the Git reads of a code brief: each fix commit's paths and diff, and an empty repository listing.
 const codeGitStub = (f: Fixture, fault = false) => {
   const calls: string[][] = [];
-  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
   f.deps.run = (argv) => {
     calls.push(argv);
     const [, subcommand] = argv;
@@ -3085,73 +2740,65 @@ const sectionLines = (value: { [key: string]: JsonValue } | null) =>
 test("fix-review-lite without a target renders owed code debt with one diff section per fix commit and a note skeleton that clears only those", async () => {
   const f = await fixture();
 
-  try {
-    await openIntegration(f);
-    seedCodeRound(f, 1);
-    await recordFix(f, SHA("e"), {});
-    await recordFix(f, SHA("f"));
-    codeGitStub(f);
+  await openIntegration(f);
+  seedCodeRound(f, 1);
+  await recordFix(f, SHA("e"), {});
+  await recordFix(f, SHA("f"));
+  codeGitStub(f);
 
-    const { exit, value, text } = await brief(f, null);
+  const { exit, value, text } = await brief(f, null);
 
-    assert.equal(exit, 0, text);
-    assert.equal(value?.["review"], CODE_REVIEW);
-    assert.equal(value?.["round"], 1);
-    assert.equal(value?.["noteKey"], "fix-review-lite:code-integration:1:1");
+  assert.equal(exit, 0, text);
+  assert.equal(value?.["review"], CODE_REVIEW);
+  assert.equal(value?.["round"], 1);
+  assert.equal(value?.["noteKey"], "fix-review-lite:code-integration:1:1");
 
-    const skeleton = narrow(
-      narrow(value?.["noteSkeleton"], jsonObject)["data"],
-      withTextField
-    ).text;
+  const skeleton = narrow(
+    narrow(value?.["noteSkeleton"], jsonObject)["data"],
+    withTextField
+  ).text;
 
-    assert.equal(skeleton, codeNote(SHA("e"), SHA("f")));
+  assert.equal(skeleton, codeNote(SHA("e"), SHA("f")));
 
-    const sections = sectionLines(value);
+  const sections = sectionLines(value);
 
-    assert.equal(sections.length, 2, sections.join("\n"));
-    assert.equal(sections[0]?.includes(`${SHA("e")} against its first`), true);
-    assert.equal(sections[1]?.includes(`${SHA("f")} against its first`), true);
+  assert.equal(sections.length, 2, sections.join("\n"));
+  assert.equal(sections[0]?.includes(`${SHA("e")} against its first`), true);
+  assert.equal(sections[1]?.includes(`${SHA("f")} against its first`), true);
 
-    // A fix that lands between the render and the note stays owed.
-    await recordFix(f, SHA("c"));
-    await liteNote(f, CODE_REVIEW, 1, 1, skeleton);
-    assert.deepEqual(owedCode(f), codeOwed(1, SHA("c")));
+  // A fix that lands between the render and the note stays owed.
+  await recordFix(f, SHA("c"));
+  await liteNote(f, CODE_REVIEW, 1, 1, skeleton);
+  assert.deepEqual(owedCode(f), codeOwed(1, SHA("c")));
 
-    // A note that also names the commit made for the pass's claims clears it.
-    await liteNote(f, CODE_REVIEW, 1, 2, codeNote(SHA("e"), SHA("c")));
-    assert.deepEqual(owedCode(f), {});
-  } finally {
-    f.cleanup();
-  }
+  // A note that also names the commit made for the pass's claims clears it.
+  await liteNote(f, CODE_REVIEW, 1, 2, codeNote(SHA("e"), SHA("c")));
+  assert.deepEqual(owedCode(f), {});
 });
 
 test("fix-review-lite integration code brief: lists the review-fix commits with the git show line, no snapshot line, and names the integration checkout as root", async () => {
   const f = await fixture();
 
-  try {
-    await openIntegration(f);
-    seedCodeRound(f, 1);
-    await recordFix(f, SHA("e"), {});
-    await recordFix(f, SHA("f"), {});
+  await openIntegration(f);
+  seedCodeRound(f, 1);
+  await recordFix(f, SHA("e"), {});
+  await recordFix(f, SHA("f"), {});
 
-    const checkout = makeIntegrationCheckout(f);
+  const checkout = makeIntegrationCheckout(f);
 
-    codeGitStub(f);
+  codeGitStub(f);
 
-    const { exit, text } = await brief(f, null);
+  const { exit, text } = await brief(f, null);
 
-    assert.equal(exit, 0, text);
-    assert.ok(text.includes(`- \`${SHA("e")}\``));
-    assert.ok(text.includes(`- \`${SHA("f")}\``));
-    assert.ok(text.includes("git show <commit>:<path>"));
-    assert.ok(!text.includes("Reviewed snapshot"));
-    assert.ok(text.includes(rootLine(checkout)));
-    assert.ok(!text.includes(rootLine(f.root)));
-    assert.ok(text.includes(barBlock()), "a code brief has no altitude line");
-    assert.ok(ALTITUDES.every((line) => !text.includes(line)));
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0, text);
+  assert.ok(text.includes(`- \`${SHA("e")}\``));
+  assert.ok(text.includes(`- \`${SHA("f")}\``));
+  assert.ok(text.includes("git show <commit>:<path>"));
+  assert.ok(!text.includes("Reviewed snapshot"));
+  assert.ok(text.includes(rootLine(checkout)));
+  assert.ok(!text.includes(rootLine(f.root)));
+  assert.ok(text.includes(barBlock()), "a code brief has no altitude line");
+  assert.ok(ALTITUDES.every((line) => !text.includes(line)));
 });
 
 // Lists extra paths for the integration checkout only: the caller listing stays empty, so only a scan of the checkout sees them.
@@ -3159,7 +2806,6 @@ const listCheckout = (f: Fixture, checkout: string, listing: string[]) => {
   const inner = f.deps.run;
   const real = fs.realpathSync.native(checkout);
 
-  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
   f.deps.run = (argv, options) =>
     argv[1] === "ls-files" && fs.realpathSync.native(options.cwd) === real
       ? Promise.resolve(out(listing.map((file) => `${file}\0`).join("")))
@@ -3171,47 +2817,42 @@ for (const kind of ["integration code", "sync"] as const) {
     test(`fix-review-lite ${kind} brief: a sensitive path only the integration checkout lists leaves the consumer search and is ${changed ? "withheld when changed" : "not withheld when unchanged"}`, async () => {
       const f = await fixture();
 
-      try {
-        if (kind === "sync") {
-          await reviewed(f);
-          await syncedIntegration(f);
+      if (kind === "sync") {
+        await reviewed(f);
+        await syncedIntegration(f);
 
-          // A repair commit after the sync is where a changed path enters a sync brief.
-          await recordFix(f, SHA("9"));
-          syncGitStub(f, { exit: 0, stdout: "diff text\n", stderr: "" });
-        } else {
-          await openIntegration(f);
-          seedCodeRound(f, 1);
-          await recordFix(f, SHA("e"), {});
-          codeGitStub(f);
-        }
-
-        const checkout = makeIntegrationCheckout(f);
-
-        fs.writeFileSync(path.join(checkout, ".env"), "TOKEN=1\n");
-
-        const inner = f.deps.run;
-
-        // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-        f.deps.run = (argv, options) =>
-          changed && argv.includes("--name-only")
-            ? Promise.resolve(out(".env\0src/work.ts\0"))
-            : inner(argv, options);
-
-        listCheckout(f, checkout, ["src/work.ts", ".env"]);
-
-        const { exit, text } = await brief(f, null);
-
-        assert.equal(exit, 0, text);
-        assert.ok(text.includes(rootLine(checkout)));
-        assert.ok(
-          text.includes('":(exclude,literal).env"'),
-          "the consumer search excludes the checkout-only sensitive path"
-        );
-        assert.equal(text.includes("`.env`: sensitive"), changed);
-      } finally {
-        f.cleanup();
+        // A repair commit after the sync is where a changed path enters a sync brief.
+        await recordFix(f, SHA("9"));
+        syncGitStub(f, { exit: 0, stdout: "diff text\n", stderr: "" });
+      } else {
+        await openIntegration(f);
+        seedCodeRound(f, 1);
+        await recordFix(f, SHA("e"), {});
+        codeGitStub(f);
       }
+
+      const checkout = makeIntegrationCheckout(f);
+
+      fs.writeFileSync(path.join(checkout, ".env"), "TOKEN=1\n");
+
+      const inner = f.deps.run;
+
+      f.deps.run = (argv, options) =>
+        changed && argv.includes("--name-only")
+          ? Promise.resolve(out(".env\0src/work.ts\0"))
+          : inner(argv, options);
+
+      listCheckout(f, checkout, ["src/work.ts", ".env"]);
+
+      const { exit, text } = await brief(f, null);
+
+      assert.equal(exit, 0, text);
+      assert.ok(text.includes(rootLine(checkout)));
+      assert.ok(
+        text.includes('":(exclude,literal).env"'),
+        "the consumer search excludes the checkout-only sensitive path"
+      );
+      assert.equal(text.includes("`.env`: sensitive"), changed);
     });
   }
 }
@@ -3219,160 +2860,138 @@ for (const kind of ["integration code", "sync"] as const) {
 test("fix-review-lite renders the integration review again after a note, with the next ordinal", async () => {
   const f = await fixture();
 
-  try {
-    await openIntegration(f);
-    seedCodeRound(f, 1);
-    await recordFix(f, SHA("e"), {});
-    await liteNote(f, CODE_REVIEW, 1, 1, codeNote(SHA("e")));
-    codeGitStub(f);
+  await openIntegration(f);
+  seedCodeRound(f, 1);
+  await recordFix(f, SHA("e"), {});
+  await liteNote(f, CODE_REVIEW, 1, 1, codeNote(SHA("e")));
+  codeGitStub(f);
 
-    const none = await brief(f, null);
+  const none = await brief(f, null);
 
-    assert.equal(none.output.reason, "nothing-to-review");
+  assert.equal(none.output.reason, "nothing-to-review");
 
-    const { exit, value, text } = await brief(f, CODE_REVIEW);
+  const { exit, value, text } = await brief(f, CODE_REVIEW);
 
-    assert.equal(exit, 0, text);
-    assert.equal(value?.["noteKey"], "fix-review-lite:code-integration:1:2");
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0, text);
+  assert.equal(value?.["noteKey"], "fix-review-lite:code-integration:1:2");
 });
 
 test("fix-review-lite refuses an unknown code review as nothing-to-review and writes no file", async () => {
   const f = await fixture();
 
-  try {
-    await openIntegration(f);
-    codeGitStub(f);
+  await openIntegration(f);
+  codeGitStub(f);
 
-    const unknown = await brief(f, "code-unknown");
+  const unknown = await brief(f, "code-unknown");
 
-    assert.equal(unknown.exit, 4);
-    assert.equal(unknown.output.reason, "nothing-to-review");
-    assert.deepEqual(briefFiles(f), []);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(unknown.exit, 4);
+  assert.equal(unknown.output.reason, "nothing-to-review");
+  assert.deepEqual(briefFiles(f), []);
 });
 
 test("fix-review-lite code brief: a Git fault refuses invalid-input naming the round and writes no file", async () => {
   const f = await fixture();
 
-  try {
-    await openIntegration(f);
-    seedCodeRound(f, 1);
-    await recordFix(f, SHA("e"), {});
-    codeGitStub(f, true);
+  await openIntegration(f);
+  seedCodeRound(f, 1);
+  await recordFix(f, SHA("e"), {});
+  codeGitStub(f, true);
 
-    const { exit, output } = await brief(f, null);
+  const { exit, output } = await brief(f, null);
 
-    assert.equal(exit, 1);
-    assert.equal(output.reason, "invalid-input");
-    assert.match(output.summary, /code-integration round 1/u);
-    assert.deepEqual(briefFiles(f), []);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 1);
+  assert.equal(output.reason, "invalid-input");
+  assert.match(output.summary, /code-integration round 1/u);
+  assert.deepEqual(briefFiles(f), []);
 });
 
 test("fix-review-lite worktree brief: a snapshot Git fault refuses invalid-input naming the round and writes no file", async () => {
   const f = await fixture();
 
-  try {
-    const id = reviewId("code", "worktree", `@${SHA("a")}`);
+  const id = reviewId("code", "worktree", `@${SHA("a")}`);
 
-    seedCodeRound(f, 1, { review: id });
-    codeGitStub(f, true);
+  seedCodeRound(f, 1, { review: id });
+  codeGitStub(f, true);
 
-    const { exit, output } = await brief(f, id);
+  const { exit, output } = await brief(f, id);
 
-    assert.equal(exit, 1);
-    assert.equal(output.reason, "invalid-input");
-    assert.ok(output.summary.includes(id));
-    assert.deepEqual(briefFiles(f), []);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 1);
+  assert.equal(output.reason, "invalid-input");
+  assert.ok(output.summary.includes(id));
+  assert.deepEqual(briefFiles(f), []);
 });
 
 test("fix-review-lite code brief: only an integration or worktree review is checked, so a revision, task or range review refuses invalid-input and writes no file", async () => {
   const f = await fixture();
 
-  try {
-    const worktree = reviewId("code", "worktree", `@${SHA("a")}`);
+  const worktree = reviewId("code", "worktree", `@${SHA("a")}`);
 
-    // A revision review of a branch named worktree-foo, a task review and a range review save a round of the same shape.
-    const refused = [
-      reviewId("code", "worktree-foo", `@${SHA("a")}`),
-      reviewId("code", "T1"),
-      reviewId("code", "a..b", ""),
-    ];
+  // A revision review of a branch named worktree-foo, a task review and a range review save a round of the same shape.
+  const refused = [
+    reviewId("code", "worktree-foo", `@${SHA("a")}`),
+    reviewId("code", "T1"),
+    reviewId("code", "a..b", ""),
+  ];
 
-    for (const review of [worktree, ...refused]) {
-      seedCodeRound(f, 1, { review });
-    }
-
-    // The worktree review reads HEAD and the staged snapshot of the working tree, then the diff between the snapshots.
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.run = (argv) => {
-      const subcommand = argv[1] ?? "";
-
-      switch (subcommand) {
-        case "rev-parse": {
-          return Promise.resolve(out(`${SHA("a")}\n`));
-        }
-
-        case "write-tree": {
-          return Promise.resolve(out(`${SHA("d")}\n`));
-        }
-
-        case "commit-tree": {
-          return Promise.resolve(out(`${SHA("c")}\n`));
-        }
-
-        case "read-tree":
-        case "add":
-        case "reset":
-        case "ls-files": {
-          return Promise.resolve(out(""));
-        }
-
-        case "diff": {
-          return Promise.resolve(
-            argv.includes("--name-only")
-              ? out("after-review.txt\0")
-              : out("diff text\n")
-          );
-        }
-
-        default: {
-          throw new Error(`Unexpected Git argv ${JSON.stringify(argv)}`);
-        }
-      }
-    };
-
-    for (const review of refused) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal reads the one session
-      const { exit, output } = await brief(f, review);
-
-      assert.equal(exit, 1, `${review}: ${output.summary}`);
-      assert.equal(output.reason, "invalid-input", review);
-    }
-
-    assert.deepEqual(briefFiles(f), []);
-
-    const rendered = await brief(f, worktree);
-
-    assert.equal(rendered.exit, 0, rendered.output.summary);
-    assert.equal(rendered.value?.["review"], worktree);
-    assert.deepEqual(
-      narrow(rendered.value?.["noteSkeleton"], jsonObject)["data"],
-      { text: "kind code" }
-    );
-  } finally {
-    f.cleanup();
+  for (const review of [worktree, ...refused]) {
+    seedCodeRound(f, 1, { review });
   }
+
+  // The worktree review reads HEAD and the staged snapshot of the working tree, then the diff between the snapshots.
+  f.deps.run = (argv) => {
+    const subcommand = argv[1] ?? "";
+
+    switch (subcommand) {
+      case "rev-parse": {
+        return Promise.resolve(out(`${SHA("a")}\n`));
+      }
+
+      case "write-tree": {
+        return Promise.resolve(out(`${SHA("d")}\n`));
+      }
+
+      case "commit-tree": {
+        return Promise.resolve(out(`${SHA("c")}\n`));
+      }
+
+      case "read-tree":
+      case "add":
+      case "reset":
+      case "ls-files": {
+        return Promise.resolve(out(""));
+      }
+
+      case "diff": {
+        return Promise.resolve(
+          argv.includes("--name-only")
+            ? out("after-review.txt\0")
+            : out("diff text\n")
+        );
+      }
+
+      default: {
+        throw new Error(`Unexpected Git argv ${JSON.stringify(argv)}`);
+      }
+    }
+  };
+
+  for (const review of refused) {
+    const { exit, output } = await brief(f, review);
+
+    assert.equal(exit, 1, `${review}: ${output.summary}`);
+    assert.equal(output.reason, "invalid-input", review);
+  }
+
+  assert.deepEqual(briefFiles(f), []);
+
+  const rendered = await brief(f, worktree);
+
+  assert.equal(rendered.exit, 0, rendered.output.summary);
+  assert.equal(rendered.value?.["review"], worktree);
+  assert.deepEqual(
+    narrow(rendered.value?.["noteSkeleton"], jsonObject)["data"],
+    { text: "kind code" }
+  );
 });
 
 // SECTION: fix commit questions
@@ -3435,153 +3054,135 @@ for (const route of ["code", "sync"] as const) {
   test(`fix-review-lite ${route} brief: a plain fix asks its reason and the current cycle's accepted issues with their reports`, async () => {
     const f = await fixture();
 
-    try {
-      if (route === "sync") {
-        await reviewed(f);
-        await syncedIntegration(f);
-      } else {
-        await openIntegration(f);
-        seedCodeRound(f, 1);
-      }
-
-      await openCycle(f);
-      await otherTreeCycle(f);
-      await recordFix(f, SHA("9"), undefined, "guard the empty list");
-
-      if (route === "sync") {
-        syncGitStub(f, { exit: 0, stdout: "diff text\n", stderr: "" });
-      } else {
-        codeGitStub(f);
-      }
-
-      const { exit, value, text } = await brief(f, null);
-
-      assert.equal(exit, 0, text);
-      assert.ok(text.includes(`- verification:2:V1: ${TERSE}`), text);
-      assert.ok(!text.includes("verification:2:V2"));
-      assert.ok(!text.includes("verification:3:V1"));
-      assert.ok(
-        text.includes(`- Plain fix \`${SHA("9")}\`: guard the empty list`)
-      );
-      assert.ok(
-        text.includes(path.join(f.session, "verification/2/report.txt"))
-      );
-      assert.ok(
-        sectionLines(value).some((line) =>
-          line.includes(`${SHA("9")} against its first parent`)
-        )
-      );
-    } finally {
-      f.cleanup();
+    if (route === "sync") {
+      await reviewed(f);
+      await syncedIntegration(f);
+    } else {
+      await openIntegration(f);
+      seedCodeRound(f, 1);
     }
+
+    await openCycle(f);
+    await otherTreeCycle(f);
+    await recordFix(f, SHA("9"), undefined, "guard the empty list");
+
+    if (route === "sync") {
+      syncGitStub(f, { exit: 0, stdout: "diff text\n", stderr: "" });
+    } else {
+      codeGitStub(f);
+    }
+
+    const { exit, value, text } = await brief(f, null);
+
+    assert.equal(exit, 0, text);
+    assert.ok(text.includes(`- verification:2:V1: ${TERSE}`), text);
+    assert.ok(!text.includes("verification:2:V2"));
+    assert.ok(!text.includes("verification:3:V1"));
+    assert.ok(
+      text.includes(`- Plain fix \`${SHA("9")}\`: guard the empty list`)
+    );
+    assert.ok(text.includes(path.join(f.session, "verification/2/report.txt")));
+    assert.ok(
+      sectionLines(value).some((line) =>
+        line.includes(`${SHA("9")} against its first parent`)
+      )
+    );
   });
 }
 
 test("fix-review-lite code brief: a batched review fix asks its named finding and the cycle's issues", async () => {
   const f = await fixture();
 
-  try {
-    await openIntegration(f);
-    seedCodeRound(f, 1, {
-      findings: [
-        {
-          id: "R1-F001",
-          severity: "SHOULD",
-          locus: "src/work.ts:L1",
-          defect: "The list is unchecked",
-          proposedFix: "Check the list",
-          sources: ["reviewer"],
-        },
-      ],
-    });
-    await rule(f, `review:${CODE_REVIEW}:R1-F001`);
-    await openCycle(f);
-    await recordFix(f, SHA("e"), {});
-    codeGitStub(f);
+  await openIntegration(f);
+  seedCodeRound(f, 1, {
+    findings: [
+      {
+        id: "R1-F001",
+        severity: "SHOULD",
+        locus: "src/work.ts:L1",
+        defect: "The list is unchecked",
+        proposedFix: "Check the list",
+        sources: ["reviewer"],
+      },
+    ],
+  });
+  await rule(f, `review:${CODE_REVIEW}:R1-F001`);
+  await openCycle(f);
+  await recordFix(f, SHA("e"), {});
+  codeGitStub(f);
 
-    const { exit, text } = await brief(f, null);
+  const { exit, text } = await brief(f, null);
 
-    assert.equal(exit, 0, text);
-    assert.ok(text.includes("- R1-F001 SHOULD"), text);
-    assert.ok(text.includes("- verification:2:V1"));
-    assert.ok(!text.includes("- Plain fix"));
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0, text);
+  assert.ok(text.includes("- R1-F001 SHOULD"), text);
+  assert.ok(text.includes("- verification:2:V1"));
+  assert.ok(!text.includes("- Plain fix"));
 });
 
 test("fix-review-lite sync brief: a repair is briefed alone once the merge and an earlier repair are named", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    await syncedIntegration(f);
-    await recordFix(f, SHA("8"));
-    await appendRecords(
-      f.session,
-      {
-        kind: "note",
-        by: "orchestrator",
-        key: `sync-review:${SHA("c")}:1`,
-        data: { text: `kind sync; commits=${SHA("c")},${SHA("8")}` },
-      },
-      f.deps
-    );
-    await recordFix(f, SHA("9"));
-    syncGitStub(f, { exit: 0, stdout: "diff text\n", stderr: "" });
+  await reviewed(f);
+  await syncedIntegration(f);
+  await recordFix(f, SHA("8"));
+  await appendRecords(
+    f.session,
+    {
+      kind: "note",
+      by: "orchestrator",
+      key: `sync-review:${SHA("c")}:1`,
+      data: { text: `kind sync; commits=${SHA("c")},${SHA("8")}` },
+    },
+    f.deps
+  );
+  await recordFix(f, SHA("9"));
+  syncGitStub(f, { exit: 0, stdout: "diff text\n", stderr: "" });
 
-    const { exit, value, text } = await brief(f, null);
+  const { exit, value, text } = await brief(f, null);
 
-    assert.equal(exit, 0, text);
-    assert.equal(value?.["noteKey"], `sync-review:${SHA("c")}:2`);
-    assert.deepEqual(narrow(value?.["noteSkeleton"], jsonObject)["data"], {
-      text: `kind sync; commits=${SHA("9")}`,
-    });
-    assert.equal(sectionLines(value).length, 1);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0, text);
+  assert.equal(value?.["noteKey"], `sync-review:${SHA("c")}:2`);
+  assert.deepEqual(narrow(value?.["noteSkeleton"], jsonObject)["data"], {
+    text: `kind sync; commits=${SHA("9")}`,
+  });
+  assert.equal(sectionLines(value).length, 1);
 });
 
 test("fix-review-lite sync brief: a repair after a sync that the integration already held names no merge base", async () => {
   const f = await fixture();
 
-  try {
-    await recordOpened(f, SHA("a"));
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "tool",
-        data: {
-          phase: "synced",
-          from: SHA("a"),
-          to: SHA("b"),
-          head: SHA("c"),
-          merge: SHA("c"),
-        },
+  await recordOpened(f, SHA("a"));
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      data: {
+        phase: "synced",
+        from: SHA("a"),
+        to: SHA("b"),
+        head: SHA("c"),
+        merge: SHA("c"),
       },
-      f.deps
-    );
-    await recordFix(f, SHA("9"));
-    syncGitStub(f, { exit: 0, stdout: "diff text\n", stderr: "" });
+    },
+    f.deps
+  );
+  await recordFix(f, SHA("9"));
+  syncGitStub(f, { exit: 0, stdout: "diff text\n", stderr: "" });
 
-    const { run } = f.deps;
+  const { run } = f.deps;
 
-    f.deps.run = async (argv, options) =>
-      argv[1] === "rev-list"
-        ? out(`${SHA("c")} ${SHA("b")}\n`)
-        : await run(argv, options);
+  f.deps.run = async (argv, options) =>
+    argv[1] === "rev-list"
+      ? out(`${SHA("c")} ${SHA("b")}\n`)
+      : await run(argv, options);
 
-    const { exit, value, text } = await brief(f, null);
+  const { exit, value, text } = await brief(f, null);
 
-    assert.equal(exit, 0, text);
-    assert.equal(value?.["merge"], SHA("c"));
-    assert.doesNotMatch(text, /merge base/iu);
-    assert.equal(sectionLines(value).length, 1);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0, text);
+  assert.equal(value?.["merge"], SHA("c"));
+  assert.doesNotMatch(text, /merge base/iu);
+  assert.equal(sectionLines(value).length, 1);
 });
 
 // SECTION: combined forms: lint run --fix-review-lite and review run --note
@@ -3745,133 +3346,115 @@ const liteFixture = async ({
 test("lint run --fix-review-lite appends the edit and renders the brief in one call, and a twin running the separate calls holds the same records", async () => {
   const { f, twin } = await liteFixture({ twin: true });
 
-  try {
-    const fields = fixPlan(f);
-    const one = await call(f, f.session, combined(f, fields));
+  const fields = fixPlan(f);
+  const one = await call(f, f.session, combined(f, fields));
 
-    assert.equal(one.exit, 0, JSON.stringify(one.output));
-    assert.equal(one.output.ok, true);
-    assert.equal(one.output.step, undefined);
-    assert.equal(one.output.help, undefined);
+  assert.equal(one.exit, 0, JSON.stringify(one.output));
+  assert.equal(one.output.ok, true);
+  assert.equal(one.output.step, undefined);
+  assert.equal(one.output.help, undefined);
 
-    const [edit] = rowsOf(f.session, "edit");
+  const [edit] = rowsOf(f.session, "edit");
 
-    const value = narrow(
-      defined(one.value),
-      withFields({
-        brief: withFields({
-          briefPath: textCheck,
-          noteKey: textCheck,
-          launchAs: textCheck,
-        }),
-      })
-    );
+  const value = narrow(
+    defined(one.value),
+    withFields({
+      brief: withFields({
+        briefPath: textCheck,
+        noteKey: textCheck,
+        launchAs: textCheck,
+      }),
+    })
+  );
 
-    assert.match(
-      one.output.summary,
-      new RegExp(
-        `0 errors, \\d+ warnings; .*edit seq ${defined(edit).seq} appended`,
-        "u"
-      )
-    );
-    assert.ok(one.output.summary.includes(value.brief.launchAs));
-    assert.ok(one.output.summary.includes(`"key":"${KEY}"`));
-    assert.equal(value.brief.noteKey, KEY);
-    assert.ok(fs.existsSync(value.brief.briefPath));
+  assert.match(
+    one.output.summary,
+    new RegExp(
+      `0 errors, \\d+ warnings; .*edit seq ${defined(edit).seq} appended`,
+      "u"
+    )
+  );
+  assert.ok(one.output.summary.includes(value.brief.launchAs));
+  assert.ok(one.output.summary.includes(`"key":"${KEY}"`));
+  assert.equal(value.brief.noteKey, KEY);
+  assert.ok(fs.existsSync(value.brief.briefPath));
 
-    const retry = await call(f, f.session, combined(f, fields));
+  const retry = await call(f, f.session, combined(f, fields));
 
-    assert.equal(retry.exit, 0);
-    assert.match(retry.output.summary, /edit seq \d+ deduped/u);
-    assert.equal(rowsOf(f.session, "edit").length, 1);
+  assert.equal(retry.exit, 0);
+  assert.match(retry.output.summary, /edit seq \d+ deduped/u);
+  assert.equal(rowsOf(f.session, "edit").length, 1);
 
-    const two = await separate(f, twin, fields);
+  const two = await separate(f, twin, fields);
 
-    assert.equal(two.edited.exit, 0);
-    assert.equal(two.brief.exit, 0);
-    assert.deepEqual(stored(twin), stored(f.session));
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(two.edited.exit, 0);
+  assert.equal(two.brief.exit, 0);
+  assert.deepEqual(stored(twin), stored(f.session));
 });
 
 test("lint run --fix-review-lite stops at lint errors with step edit and renders no brief", async () => {
   const { f, twin } = await liteFixture({ twin: true });
 
-  try {
-    const fields = fixPlan(f);
+  const fields = fixPlan(f);
 
-    fs.writeFileSync(
-      f.plan,
-      fs.readFileSync(f.plan, "utf-8").replace("(REQ-1 · check)", "(REQ-1)")
-    );
+  fs.writeFileSync(
+    f.plan,
+    fs.readFileSync(f.plan, "utf-8").replace("(REQ-1 · check)", "(REQ-1)")
+  );
 
-    const before = stored(f.session);
-    const briefsBefore = briefFiles(f);
-    const one = await call(f, f.session, combined(f, fields));
+  const before = stored(f.session);
+  const briefsBefore = briefFiles(f);
+  const one = await call(f, f.session, combined(f, fields));
 
-    assert.equal(one.exit, 4, JSON.stringify(one.output));
-    assert.equal(one.output.ok, false);
-    assert.equal(one.output.reason, "lint-errors");
-    assert.equal(one.output.step, "edit");
-    assert.equal(one.output.help, "lint run");
-    assert.ok(one.output.summary.startsWith("edit: lint-errors; "));
-    assert.deepEqual(stored(f.session), before);
-    assert.deepEqual(briefFiles(f), briefsBefore);
+  assert.equal(one.exit, 4, JSON.stringify(one.output));
+  assert.equal(one.output.ok, false);
+  assert.equal(one.output.reason, "lint-errors");
+  assert.equal(one.output.step, "edit");
+  assert.equal(one.output.help, "lint run");
+  assert.ok(one.output.summary.startsWith("edit: lint-errors; "));
+  assert.deepEqual(stored(f.session), before);
+  assert.deepEqual(briefFiles(f), briefsBefore);
 
-    const plain = await call(f, twin, [
-      "lint",
-      "run",
-      f.plan,
-      "--edit",
-      fields,
-    ]);
+  const plain = await call(f, twin, ["lint", "run", f.plan, "--edit", fields]);
 
-    assert.equal(plain.exit, 4);
-    assert.equal(plain.output.step, undefined);
-    assert.deepEqual(stored(twin), stored(f.session));
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(plain.exit, 4);
+  assert.equal(plain.output.step, undefined);
+  assert.deepEqual(stored(twin), stored(f.session));
 });
 
 test("a brief refusal after the edit keeps the edit durable and a retry dedupes it", async () => {
   const { f, twin } = await liteFixture({ twin: true, reviewed: false });
 
-  try {
-    const fields = fixPlan(f);
-    const one = await call(f, f.session, combined(f, fields));
+  const fields = fixPlan(f);
+  const one = await call(f, f.session, combined(f, fields));
 
-    assert.equal(one.exit, 4, JSON.stringify(one.output));
-    assert.equal(one.output.reason, "nothing-to-review");
-    assert.equal(one.output.step, "fix-review-lite");
-    assert.equal(one.output.help, "brief fix-review-lite");
-    assert.ok(
-      one.output.summary.startsWith("fix-review-lite: nothing-to-review: ")
-    );
+  assert.equal(one.exit, 4, JSON.stringify(one.output));
+  assert.equal(one.output.reason, "nothing-to-review");
+  assert.equal(one.output.step, "fix-review-lite");
+  assert.equal(one.output.help, "brief fix-review-lite");
+  assert.ok(
+    one.output.summary.startsWith("fix-review-lite: nothing-to-review: ")
+  );
 
-    const [edit] = rowsOf(f.session, "edit");
+  const [edit] = rowsOf(f.session, "edit");
 
-    assert.ok(
-      one.output.summary.includes(`edit seq ${defined(edit).seq} appended`)
-    );
+  assert.ok(
+    one.output.summary.includes(`edit seq ${defined(edit).seq} appended`)
+  );
 
-    const retry = await call(f, f.session, combined(f, fields));
+  const retry = await call(f, f.session, combined(f, fields));
 
-    assert.equal(retry.exit, 4);
-    assert.equal(retry.output.step, "fix-review-lite");
-    assert.ok(retry.output.summary.includes("deduped"));
-    assert.equal(rowsOf(f.session, "edit").length, 1);
+  assert.equal(retry.exit, 4);
+  assert.equal(retry.output.step, "fix-review-lite");
+  assert.ok(retry.output.summary.includes("deduped"));
+  assert.equal(rowsOf(f.session, "edit").length, 1);
 
-    const two = await separate(f, twin, fields);
+  const two = await separate(f, twin, fields);
 
-    assert.equal(two.edited.exit, 0);
-    assert.equal(two.brief.exit, 4);
-    assert.equal(two.brief.output.step, undefined);
-    assert.deepEqual(stored(twin), stored(f.session));
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(two.edited.exit, 0);
+  assert.equal(two.brief.exit, 4);
+  assert.equal(two.brief.output.step, undefined);
+  assert.deepEqual(stored(twin), stored(f.session));
 });
 
 const nextRound = (f: Fixture, level = "medium") => [
@@ -3892,162 +3475,141 @@ const notesUnder = (session: string, key: string) =>
 test("review run --note appends the note before the next round and a final batch uses ledger append", async () => {
   const { f, twin } = await liteFixture({ twin: true });
 
-  try {
-    const fields = fixPlan(f);
+  const fields = fixPlan(f);
 
-    await call(f, f.session, combined(f, fields));
-    await separate(f, twin, fields);
+  await call(f, f.session, combined(f, fields));
+  await separate(f, twin, fields);
 
-    const file = noteFile(f, KEY);
-    const one = await call(f, f.session, [...nextRound(f), "--note", file]);
+  const file = noteFile(f, KEY);
+  const one = await call(f, f.session, [...nextRound(f), "--note", file]);
 
-    assert.equal(one.exit, 0, JSON.stringify(one.output));
-    assert.equal(one.output.step, undefined);
-    assert.equal(notesUnder(f.session, KEY).length, 1);
-    assert.ok(fs.existsSync(path.join(f.directory, "round-2")));
+  assert.equal(one.exit, 0, JSON.stringify(one.output));
+  assert.equal(one.output.step, undefined);
+  assert.equal(notesUnder(f.session, KEY).length, 1);
+  assert.ok(fs.existsSync(path.join(f.directory, "round-2")));
 
-    const appended = await call(f, twin, ["ledger", "append", file]);
-    const plain = await call(f, twin, nextRound(f));
+  const appended = await call(f, twin, ["ledger", "append", file]);
+  const plain = await call(f, twin, nextRound(f));
 
-    assert.equal(appended.exit, 0);
-    assert.equal(plain.exit, 0);
-    assert.deepEqual(stored(twin), stored(f.session));
+  assert.equal(appended.exit, 0);
+  assert.equal(plain.exit, 0);
+  assert.deepEqual(stored(twin), stored(f.session));
 
-    // A final batch has no further round, so its note stays a plain append.
-    const final = await call(f, f.session, [
-      "ledger",
-      "append",
-      noteFile(f, "fix-review-lite:plan-work.plan:2:1"),
-    ]);
+  // A final batch has no further round, so its note stays a plain append.
+  const final = await call(f, f.session, [
+    "ledger",
+    "append",
+    noteFile(f, "fix-review-lite:plan-work.plan:2:1"),
+  ]);
 
-    assert.equal(final.exit, 0);
-    assert.equal(final.output.step, undefined);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(final.exit, 0);
+  assert.equal(final.output.step, undefined);
 });
 
 test("review run --note refuses a foreign review, stale round, bad ordinal or same-basename artifact with step note", async () => {
   const { f } = await liteFixture();
 
-  try {
-    const sub = path.join(f.root, "sub", "work.plan.md");
+  const sub = path.join(f.root, "sub", "work.plan.md");
 
-    fs.mkdirSync(path.dirname(sub));
-    fs.copyFileSync(f.plan, sub);
+  fs.mkdirSync(path.dirname(sub));
+  fs.copyFileSync(f.plan, sub);
 
-    const before = stored(f.session);
+  const before = stored(f.session);
 
-    const cases: [string, string, string][] = [
-      ["foreign review", f.plan, "fix-review-lite:plan-other.plan:1:1"],
-      ["stale round", f.plan, "fix-review-lite:plan-work.plan:2:1"],
-      ["zero ordinal", f.plan, "fix-review-lite:plan-work.plan:1:0"],
-      ["same basename at another path", sub, KEY],
-    ];
+  const cases: [string, string, string][] = [
+    ["foreign review", f.plan, "fix-review-lite:plan-other.plan:1:1"],
+    ["stale round", f.plan, "fix-review-lite:plan-work.plan:2:1"],
+    ["zero ordinal", f.plan, "fix-review-lite:plan-work.plan:1:0"],
+    ["same basename at another path", sub, KEY],
+  ];
 
-    for (const [label, target, key] of cases) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits keep one envelope per call
-      const refused = await call(f, f.session, [
-        "review",
-        "run",
-        target,
-        "--kind",
-        "plan",
-        "--host",
-        "opencode",
-        "--note",
-        noteFile(f, key),
-      ]);
+  for (const [label, target, key] of cases) {
+    const refused = await call(f, f.session, [
+      "review",
+      "run",
+      target,
+      "--kind",
+      "plan",
+      "--host",
+      "opencode",
+      "--note",
+      noteFile(f, key),
+    ]);
 
-      assert.equal(refused.exit, 1, label);
-      assert.equal(refused.output.reason, "invalid-input", label);
-      assert.equal(refused.output.step, "note", label);
-      assert.equal(refused.output.help, "ledger append", label);
-      assert.deepEqual(stored(f.session), before, label);
-    }
-  } finally {
-    f.cleanup();
+    assert.equal(refused.exit, 1, label);
+    assert.equal(refused.output.reason, "invalid-input", label);
+    assert.equal(refused.output.step, "note", label);
+    assert.equal(refused.output.help, "ledger append", label);
+    assert.deepEqual(stored(f.session), before, label);
   }
 });
 
 test("a gate refusal after the note append carries step review and the note seq, and a retry dedupes", async () => {
   const { f, twin } = await liteFixture({ twin: true });
 
-  try {
-    const file = noteFile(f, KEY);
-    const gated = nextRound(f, "xhigh");
-    const one = await call(f, f.session, [...gated, "--note", file]);
+  const file = noteFile(f, KEY);
+  const gated = nextRound(f, "xhigh");
+  const one = await call(f, f.session, [...gated, "--note", file]);
 
-    assert.equal(one.exit, 4, JSON.stringify(one.output));
-    assert.equal(one.output.reason, "level-unapproved");
-    assert.equal(one.output.step, "review");
-    assert.equal(one.output.help, "review run recovery");
+  assert.equal(one.exit, 4, JSON.stringify(one.output));
+  assert.equal(one.output.reason, "level-unapproved");
+  assert.equal(one.output.step, "review");
+  assert.equal(one.output.help, "review run recovery");
 
-    const [row] = notesUnder(f.session, KEY);
+  const [row] = notesUnder(f.session, KEY);
 
-    assert.ok(
-      one.output.summary.startsWith(
-        `review: level-unapproved: note seq ${defined(row).seq} appended`
-      )
-    );
+  assert.ok(
+    one.output.summary.startsWith(
+      `review: level-unapproved: note seq ${defined(row).seq} appended`
+    )
+  );
 
-    const retry = await call(f, f.session, [...gated, "--note", file]);
+  const retry = await call(f, f.session, [...gated, "--note", file]);
 
-    assert.equal(retry.output.step, "review");
-    assert.ok(retry.output.summary.includes("deduped"));
-    assert.equal(notesUnder(f.session, KEY).length, 1);
+  assert.equal(retry.output.step, "review");
+  assert.ok(retry.output.summary.includes("deduped"));
+  assert.equal(notesUnder(f.session, KEY).length, 1);
 
-    await call(f, twin, ["ledger", "append", file]);
+  await call(f, twin, ["ledger", "append", file]);
 
-    const plain = await call(f, twin, gated);
+  const plain = await call(f, twin, gated);
 
-    assert.equal(plain.exit, 4);
-    assert.equal(plain.output.step, undefined);
-    assert.deepEqual(stored(twin), stored(f.session));
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(plain.exit, 4);
+  assert.equal(plain.output.step, undefined);
+  assert.deepEqual(stored(twin), stored(f.session));
 });
 
 test("review run --note retried after its round completed dedupes the note instead of refusing it as stale", async () => {
   const { f } = await liteFixture();
 
-  try {
-    const file = noteFile(f, KEY);
-    const one = await call(f, f.session, [...nextRound(f), "--note", file]);
+  const file = noteFile(f, KEY);
+  const one = await call(f, f.session, [...nextRound(f), "--note", file]);
 
-    assert.equal(one.exit, 0, JSON.stringify(one.output));
-    assert.ok(fs.existsSync(path.join(f.directory, "round-2")));
+  assert.equal(one.exit, 0, JSON.stringify(one.output));
+  assert.ok(fs.existsSync(path.join(f.directory, "round-2")));
 
-    // Round 2 is now the latest, so the recorded round-1 note would be stale if it were new.
-    const retry = await call(f, f.session, [...nextRound(f), "--note", file]);
+  // Round 2 is now the latest, so the recorded round-1 note would be stale if it were new.
+  const retry = await call(f, f.session, [...nextRound(f), "--note", file]);
 
-    assert.notEqual(retry.output.step, "note", JSON.stringify(retry.output));
-    assert.equal(notesUnder(f.session, KEY).length, 1);
+  assert.notEqual(retry.output.step, "note", JSON.stringify(retry.output));
+  assert.equal(notesUnder(f.session, KEY).length, 1);
 
-    const other = path.join(f.root, "other-note.json");
+  const other = path.join(f.root, "other-note.json");
 
-    fs.writeFileSync(
-      other,
-      JSON.stringify({
-        kind: "note",
-        by: "orchestrator",
-        key: KEY,
-        data: { text: "different content" },
-      })
-    );
+  fs.writeFileSync(
+    other,
+    JSON.stringify({
+      kind: "note",
+      by: "orchestrator",
+      key: KEY,
+      data: { text: "different content" },
+    })
+  );
 
-    const conflict = await call(f, f.session, [
-      ...nextRound(f),
-      "--note",
-      other,
-    ]);
+  const conflict = await call(f, f.session, [...nextRound(f), "--note", other]);
 
-    assert.equal(conflict.output.reason, "key-conflict");
-    assert.equal(conflict.output.step, "note");
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(conflict.output.reason, "key-conflict");
+  assert.equal(conflict.output.step, "note");
 });
 
 // SECTION: step naming for faults and payload failures
@@ -4076,81 +3638,67 @@ test("lint run --fix-review-lite names step edit when the edit append faults", a
   const { f } = await liteFixture();
   failRecordWrite(f, "edit", "simulated edit write failure");
 
-  try {
-    const fields = fixPlan(f);
-    const before = stored(f.session);
-    const one = await call(f, f.session, combined(f, fields));
+  const fields = fixPlan(f);
+  const before = stored(f.session);
+  const one = await call(f, f.session, combined(f, fields));
 
-    assert.equal(one.exit, 2, JSON.stringify(one.output));
-    assert.equal(one.output.reason, "state-unreadable");
-    assert.equal(one.output.step, "edit");
-    assert.ok(one.output.summary.includes("simulated edit write failure"));
-    assert.deepEqual(stored(f.session), before);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(one.exit, 2, JSON.stringify(one.output));
+  assert.equal(one.output.reason, "state-unreadable");
+  assert.equal(one.output.step, "edit");
+  assert.ok(one.output.summary.includes("simulated edit write failure"));
+  assert.deepEqual(stored(f.session), before);
 });
 
 test("review run --note names step note when the note append faults", async () => {
   const { f } = await liteFixture();
   failRecordWrite(f, "note", "simulated note write failure");
 
-  try {
-    const file = noteFile(f, KEY);
-    const before = stored(f.session);
-    const one = await call(f, f.session, noteRun(f, file));
+  const file = noteFile(f, KEY);
+  const before = stored(f.session);
+  const one = await call(f, f.session, noteRun(f, file));
 
-    assert.equal(one.exit, 2, JSON.stringify(one.output));
-    assert.equal(one.output.reason, "state-unreadable");
-    assert.equal(one.output.step, "note");
-    assert.ok(one.output.summary.includes("simulated note write failure"));
-    assert.deepEqual(stored(f.session), before);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(one.exit, 2, JSON.stringify(one.output));
+  assert.equal(one.output.reason, "state-unreadable");
+  assert.equal(one.output.step, "note");
+  assert.ok(one.output.summary.includes("simulated note write failure"));
+  assert.deepEqual(stored(f.session), before);
 });
 
 test("lint run --fix-review-lite names step edit for a malformed, unreadable or schema-invalid payload", async () => {
   const { f } = await liteFixture();
 
-  try {
-    const before = stored(f.session);
-    const malformed = path.join(f.root, "malformed.json");
-    const invalid = path.join(f.root, "invalid.json");
+  const before = stored(f.session);
+  const malformed = path.join(f.root, "malformed.json");
+  const invalid = path.join(f.root, "invalid.json");
 
-    fs.writeFileSync(malformed, "{not json");
-    fs.writeFileSync(invalid, JSON.stringify({ class: "non-intent" }));
+  fs.writeFileSync(malformed, "{not json");
+  fs.writeFileSync(invalid, JSON.stringify({ class: "non-intent" }));
 
-    const cases: [string, string][] = [
-      ["malformed", malformed],
-      ["unreadable", path.join(f.root, "missing.json")],
-      ["schema-invalid", invalid],
-    ];
+  const cases: [string, string][] = [
+    ["malformed", malformed],
+    ["unreadable", path.join(f.root, "missing.json")],
+    ["schema-invalid", invalid],
+  ];
 
-    for (const [label, payload] of cases) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits keep one envelope per call
-      const refused = await call(f, f.session, combined(f, payload));
+  for (const [label, payload] of cases) {
+    const refused = await call(f, f.session, combined(f, payload));
 
-      assert.equal(refused.exit, 1, label);
-      assert.equal(refused.output.reason, "invalid-input", label);
-      assert.equal(refused.output.step, "edit", label);
-      assert.equal(refused.output.help, "lint run", label);
-      assert.deepEqual(stored(f.session), before, label);
+    assert.equal(refused.exit, 1, label);
+    assert.equal(refused.output.reason, "invalid-input", label);
+    assert.equal(refused.output.step, "edit", label);
+    assert.equal(refused.output.help, "lint run", label);
+    assert.deepEqual(stored(f.session), before, label);
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits keep one envelope per call
-      const plain = await call(f, f.session, [
-        "lint",
-        "run",
-        f.plan,
-        "--edit",
-        payload,
-      ]);
+    const plain = await call(f, f.session, [
+      "lint",
+      "run",
+      f.plan,
+      "--edit",
+      payload,
+    ]);
 
-      assert.equal(plain.exit, 1, label);
-      assert.equal(plain.output.step, undefined, label);
-    }
-  } finally {
-    f.cleanup();
+    assert.equal(plain.exit, 1, label);
+    assert.equal(plain.output.step, undefined, label);
   }
 });
 
@@ -4158,67 +3706,59 @@ test("lint run --fix-review-lite names step edit for a malformed, unreadable or 
 test("review run --note dedupes an existing key only for the artifact its round recorded", async () => {
   const { f } = await liteFixture();
 
-  try {
-    const sub = path.join(f.root, "sub", "work.plan.md");
+  const sub = path.join(f.root, "sub", "work.plan.md");
 
-    fs.mkdirSync(path.dirname(sub));
-    fs.copyFileSync(f.plan, sub);
+  fs.mkdirSync(path.dirname(sub));
+  fs.copyFileSync(f.plan, sub);
 
-    const file = noteFile(f, KEY);
-    const recorded = await call(f, f.session, ["ledger", "append", file]);
+  const file = noteFile(f, KEY);
+  const recorded = await call(f, f.session, ["ledger", "append", file]);
 
-    assert.equal(recorded.exit, 0, JSON.stringify(recorded.output));
+  assert.equal(recorded.exit, 0, JSON.stringify(recorded.output));
 
-    const before = stored(f.session);
+  const before = stored(f.session);
 
-    const refused = await call(f, f.session, [
-      "review",
-      "run",
-      sub,
-      "--kind",
-      "plan",
-      "--host",
-      "opencode",
-      "--note",
-      file,
-    ]);
+  const refused = await call(f, f.session, [
+    "review",
+    "run",
+    sub,
+    "--kind",
+    "plan",
+    "--host",
+    "opencode",
+    "--note",
+    file,
+  ]);
 
-    assert.equal(refused.exit, 1, JSON.stringify(refused.output));
-    assert.equal(refused.output.reason, "invalid-input");
-    assert.equal(refused.output.step, "note");
-    assert.deepEqual(stored(f.session), before);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(refused.exit, 1, JSON.stringify(refused.output));
+  assert.equal(refused.output.reason, "invalid-input");
+  assert.equal(refused.output.step, "note");
+  assert.deepEqual(stored(f.session), before);
 });
 
 test("review run --note with malformed --pins refuses before any append", async () => {
   const { f } = await liteFixture();
 
-  try {
-    const before = stored(f.session);
+  const before = stored(f.session);
 
-    const refused = await call(f, f.session, [
-      "review",
-      "run",
-      f.plan,
-      "--kind",
-      "plan",
-      "--host",
-      "opencode",
-      "--pins",
-      "not-pins",
-      "--note",
-      noteFile(f, KEY),
-    ]);
+  const refused = await call(f, f.session, [
+    "review",
+    "run",
+    f.plan,
+    "--kind",
+    "plan",
+    "--host",
+    "opencode",
+    "--pins",
+    "not-pins",
+    "--note",
+    noteFile(f, KEY),
+  ]);
 
-    assert.equal(refused.exit, 1, JSON.stringify(refused.output));
-    assert.equal(refused.output.reason, "invalid-input");
-    assert.equal(refused.output.step, undefined);
-    assert.deepEqual(stored(f.session), before);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(refused.exit, 1, JSON.stringify(refused.output));
+  assert.equal(refused.output.reason, "invalid-input");
+  assert.equal(refused.output.step, undefined);
+  assert.deepEqual(stored(f.session), before);
 });
 
 test("a fault after the note or edit append names its step and keeps the receipt ahead of an oversized message", async () => {
@@ -4231,81 +3771,72 @@ test("a fault after the note or edit append names its step and keeps the receipt
     }
   };
 
-  try {
-    const noted = await call(f, f.session, noteRun(f, noteFile(f, KEY)));
+  const noted = await call(f, f.session, noteRun(f, noteFile(f, KEY)));
 
-    const [row] = rowsOf(f.session, "note");
+  const [row] = rowsOf(f.session, "note");
 
-    assert.equal(noted.exit, 2, noted.output.summary);
-    assert.equal(noted.output.reason, "fault");
-    assert.equal(noted.output.step, "review");
-    assert.ok(
-      noted.output.summary.startsWith(
-        `review: fault: note seq ${defined(row).seq} appended; simulated`
-      ),
-      noted.output.summary
-    );
+  assert.equal(noted.exit, 2, noted.output.summary);
+  assert.equal(noted.output.reason, "fault");
+  assert.equal(noted.output.step, "review");
+  assert.ok(
+    noted.output.summary.startsWith(
+      `review: fault: note seq ${defined(row).seq} appended; simulated`
+    ),
+    noted.output.summary
+  );
 
-    const fields = fixPlan(f);
+  const fields = fixPlan(f);
 
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.run = () => Promise.reject(new Error(huge));
+  f.deps.run = () => Promise.reject(new Error(huge));
 
-    const edited = await call(f, f.session, combined(f, fields));
+  const edited = await call(f, f.session, combined(f, fields));
 
-    const [edit] = rowsOf(f.session, "edit");
+  const [edit] = rowsOf(f.session, "edit");
 
-    assert.equal(edited.exit, 2, edited.output.summary);
-    assert.equal(edited.output.reason, "fault");
-    assert.equal(edited.output.step, "fix-review-lite");
-    assert.ok(
-      edited.output.summary.startsWith(
-        `fix-review-lite: fault: edit seq ${defined(edit).seq} appended; simulated`
-      ),
-      edited.output.summary
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(edited.exit, 2, edited.output.summary);
+  assert.equal(edited.output.reason, "fault");
+  assert.equal(edited.output.step, "fix-review-lite");
+  assert.ok(
+    edited.output.summary.startsWith(
+      `fix-review-lite: fault: edit seq ${defined(edit).seq} appended; simulated`
+    ),
+    edited.output.summary
+  );
 });
 
 test("review run accepts a one-item note array and refuses a longer one with the shape", async () => {
   const { f } = await liteFixture();
 
-  try {
-    await call(f, f.session, combined(f, fixPlan(f)));
+  await call(f, f.session, combined(f, fixPlan(f)));
 
-    const file = noteFile(f, KEY);
-    const record: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
+  const file = noteFile(f, KEY);
+  const record: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
 
-    const wrap = (...items: unknown[]) => {
-      fs.writeFileSync(file, JSON.stringify(items));
+  const wrap = (...items: unknown[]) => {
+    fs.writeFileSync(file, JSON.stringify(items));
 
-      return file;
-    };
+    return file;
+  };
 
-    const two = await call(f, f.session, [
-      ...nextRound(f),
-      "--note",
-      wrap(record, record),
-    ]);
+  const two = await call(f, f.session, [
+    ...nextRound(f),
+    "--note",
+    wrap(record, record),
+  ]);
 
-    assert.equal(two.exit, 1, JSON.stringify(two.output));
-    assert.equal(two.output.step, "note");
-    assert.match(two.output.summary, /a JSON object or a one-item array/u);
-    assert.equal(rowsOf(f.session, "note").length, 0);
+  assert.equal(two.exit, 1, JSON.stringify(two.output));
+  assert.equal(two.output.step, "note");
+  assert.match(two.output.summary, /a JSON object or a one-item array/u);
+  assert.equal(rowsOf(f.session, "note").length, 0);
 
-    const one = await call(f, f.session, [
-      ...nextRound(f),
-      "--note",
-      wrap(record),
-    ]);
+  const one = await call(f, f.session, [
+    ...nextRound(f),
+    "--note",
+    wrap(record),
+  ]);
 
-    assert.equal(one.exit, 0, JSON.stringify(one.output));
-    assert.equal(notesUnder(f.session, KEY).length, 1);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(one.exit, 0, JSON.stringify(one.output));
+  assert.equal(notesUnder(f.session, KEY).length, 1);
 });
 
 // SECTION: lite note clearance and skip proof
@@ -4321,85 +3852,72 @@ const planHash = (f: Fixture) =>
 test("owed lite round: only a reviewed note with the current hash clears the debt, and the newest note decides", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    withoutNextRound(f);
-    const owed = { owed: { review: PLAN_REVIEW, round: 1 } };
+  await reviewed(f);
+  withoutNextRound(f);
+  const owed = { owed: { review: PLAN_REVIEW, round: 1 } };
 
-    await liteNote(f, PLAN_REVIEW, 1, 1, LEGACY_NOTE);
-    assert.deepEqual(owedNow(f), owed, "a note without mode clears nothing");
+  await liteNote(f, PLAN_REVIEW, 1, 1, LEGACY_NOTE);
+  assert.deepEqual(owedNow(f), owed, "a note without mode clears nothing");
 
-    await liteNote(f, PLAN_REVIEW, 1, 2, reviewedText(f));
-    assert.deepEqual(owedNow(f), {});
+  await liteNote(f, PLAN_REVIEW, 1, 2, reviewedText(f));
+  assert.deepEqual(owedNow(f), {});
 
-    fs.appendFileSync(f.plan, "\nLater edit.\n");
-    assert.deepEqual(owedNow(f), owed, "an edit after the note reopens it");
+  fs.appendFileSync(f.plan, "\nLater edit.\n");
+  assert.deepEqual(owedNow(f), owed, "an edit after the note reopens it");
 
-    await liteNote(f, PLAN_REVIEW, 1, 3, reviewedText(f));
-    assert.deepEqual(owedNow(f), {});
+  await liteNote(f, PLAN_REVIEW, 1, 3, reviewedText(f));
+  assert.deepEqual(owedNow(f), {});
 
-    await liteNote(f, PLAN_REVIEW, 1, 4, LEGACY_NOTE);
-    assert.deepEqual(owedNow(f), owed, "the newest note alone decides");
-  } finally {
-    f.cleanup();
-  }
+  await liteNote(f, PLAN_REVIEW, 1, 4, LEGACY_NOTE);
+  assert.deepEqual(owedNow(f), owed, "the newest note alone decides");
 });
 
 test("owed lite round: a reviewed note clears with free text after the kind, with the old counts, and with bracketed code text", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    withoutNextRound(f);
+  await reviewed(f);
+  withoutNextRound(f);
 
-    for (const [n, tail] of [
-      [1, ""],
-      [2, "; rejected R1-F001: `Map<string, T>` is read at `src/a.ts:3`"],
-      [3, "; raised 1; confirmed 1; unhandled mechanism 0/0; rejected none"],
-    ] as const) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each note is the newest of its round in turn
-      await liteNote(f, PLAN_REVIEW, 1, n, `${reviewedText(f)}${tail}`);
-      assert.deepEqual(owedNow(f), {}, tail);
-    }
-  } finally {
-    f.cleanup();
+  for (const [n, tail] of [
+    [1, ""],
+    [2, "; rejected R1-F001: `Map<string, T>` is read at `src/a.ts:3`"],
+    [3, "; raised 1; confirmed 1; unhandled mechanism 0/0; rejected none"],
+  ] as const) {
+    await liteNote(f, PLAN_REVIEW, 1, n, `${reviewedText(f)}${tail}`);
+    assert.deepEqual(owedNow(f), {}, tail);
   }
 });
 
 test("owed lite round: a skipped note clears the debt only when the tool authored it", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    withoutNextRound(f);
+  await reviewed(f);
+  withoutNextRound(f);
 
-    for (const [by, cleared] of [
-      ["tool", true],
-      ["orchestrator", false],
-    ] as const) {
-      const fold = foldLedger(f.session);
+  for (const [by, cleared] of [
+    ["tool", true],
+    ["orchestrator", false],
+  ] as const) {
+    const fold = foldLedger(f.session);
 
-      fold.records.push(
-        ledgerRow({
-          seq: fold.lastSeq + 1,
-          kind: "note",
-          by,
-          key: `fix-review-lite:${PLAN_REVIEW}:1:1`,
-          at: "2026-01-01T00:00:00.000Z",
-          data: {
-            text: `mode=skipped; hash=${planHash(f)}; reason=Glance; only`,
-          },
-        })
-      );
+    fold.records.push(
+      ledgerRow({
+        seq: fold.lastSeq + 1,
+        kind: "note",
+        by,
+        key: `fix-review-lite:${PLAN_REVIEW}:1:1`,
+        at: "2026-01-01T00:00:00.000Z",
+        data: {
+          text: `mode=skipped; hash=${planHash(f)}; reason=Glance; only`,
+        },
+      })
+    );
 
-      assert.equal(
-        owedLiteRound(f.session, fold).owed === undefined,
-        cleared,
-        by
-      );
-    }
-  } finally {
-    f.cleanup();
+    assert.equal(
+      owedLiteRound(f.session, fold).owed === undefined,
+      cleared,
+      by
+    );
   }
 });
 
@@ -4424,126 +3942,103 @@ const noteRows = (f: Fixture) => rowsOf(f.session, "note");
 test("brief fix-review-lite --skip mints a tool note for allowlisted edits, also with brackets in its reason, renders no brief and resolves no host", async () => {
   const f = await fixture();
 
-  try {
-    await ruledRound(f);
-    // A brief with no config carries a warning and launch fields; a skip resolves no host, so it carries neither.
-    fs.rmSync(path.join(f.deps.skillRoot, "config.jsonc"));
-    // The glance section and the ruling log are skippable; the log is outside the governed text.
-    fs.writeFileSync(
-      f.plan,
-      `${fs.readFileSync(f.plan, "utf-8").replace("## Review Findings & Resolutions\n", "$&Ruled.\n")}\n## At a Glance\n- Summary.\n`
-    );
+  await ruledRound(f);
+  // A brief with no config carries a warning and launch fields; a skip resolves no host, so it carries neither.
+  fs.rmSync(path.join(f.deps.skillRoot, "config.jsonc"));
+  // The glance section and the ruling log are skippable; the log is outside the governed text.
+  fs.writeFileSync(
+    f.plan,
+    `${fs.readFileSync(f.plan, "utf-8").replace("## Review Findings & Resolutions\n", "$&Ruled.\n")}\n## At a Glance\n- Summary.\n`
+  );
 
-    // The reason is the user's own text: a bracketed word in it passes the tool's own note where an agent's append would refuse it.
-    const first = await skip(
-      f,
-      f.plan,
-      "--reason",
-      "Glance only; no contract; moved <old> to <new>"
-    );
+  // The reason is the user's own text: a bracketed word in it passes the tool's own note where an agent's append would refuse it.
+  const first = await skip(
+    f,
+    f.plan,
+    "--reason",
+    "Glance only; no contract; moved <old> to <new>"
+  );
 
-    assert.equal(first.exit, 0, first.output.summary);
+  assert.equal(first.exit, 0, first.output.summary);
 
-    assert.equal(first.value?.["warnings"], undefined);
-    assert.deepEqual(first.value, {
-      skipped: true,
-      review: PLAN_REVIEW,
-      round: 1,
-      noteKey: `fix-review-lite:${PLAN_REVIEW}:1:1`,
-      hash: planHash(f),
-      seq: foldLedger(f.session).lastSeq,
-    });
+  assert.equal(first.value?.["warnings"], undefined);
+  assert.deepEqual(first.value, {
+    skipped: true,
+    review: PLAN_REVIEW,
+    round: 1,
+    noteKey: `fix-review-lite:${PLAN_REVIEW}:1:1`,
+    hash: planHash(f),
+    seq: foldLedger(f.session).lastSeq,
+  });
 
-    const [note] = noteRows(f);
-    assert.equal(note?.by, "tool");
+  const [note] = noteRows(f);
+  assert.equal(note?.by, "tool");
 
-    assert.deepEqual(note?.data, {
-      text: `mode=skipped; hash=${planHash(f)}; reason=Glance only; no contract; moved <old> to <new>`,
-    });
-    assert.deepEqual(briefFiles(f), []);
-    assert.deepEqual(owedNow(f), {});
+  assert.deepEqual(note?.data, {
+    text: `mode=skipped; hash=${planHash(f)}; reason=Glance only; no contract; moved <old> to <new>`,
+  });
+  assert.deepEqual(briefFiles(f), []);
+  assert.deepEqual(owedNow(f), {});
 
-    fs.appendFileSync(f.plan, "\n## Background\n- More.\n");
-    assert.deepEqual(owedNow(f), { owed: { review: PLAN_REVIEW, round: 1 } });
+  fs.appendFileSync(f.plan, "\n## Background\n- More.\n");
+  assert.deepEqual(owedNow(f), { owed: { review: PLAN_REVIEW, round: 1 } });
 
-    const second = await skip(f, null, "--reason", "Background only");
-    assert.equal(second.exit, 0, second.output.summary);
-    assert.equal(
-      second.value?.["noteKey"],
-      `fix-review-lite:${PLAN_REVIEW}:1:2`
-    );
-  } finally {
-    f.cleanup();
-  }
+  const second = await skip(f, null, "--reason", "Background only");
+  assert.equal(second.exit, 0, second.output.summary);
+  assert.equal(second.value?.["noteKey"], `fix-review-lite:${PLAN_REVIEW}:1:2`);
 });
 
 test("brief fix-review-lite --skip refuses a change outside the allowlist and appends nothing", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    withoutNextRound(f);
-    const before = foldLedger(f.session).lastSeq;
-    const refused = await skip(f, null, "--reason", "Glance only");
+  await reviewed(f);
+  withoutNextRound(f);
+  const before = foldLedger(f.session).lastSeq;
+  const refused = await skip(f, null, "--reason", "Glance only");
 
-    assert.equal(refused.exit, 4);
-    assert.equal(refused.output.reason, "review-required");
-    assert.match(refused.output.summary, /## Fix/u);
-    assert.equal(foldLedger(f.session).lastSeq, before);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(refused.exit, 4);
+  assert.equal(refused.output.reason, "review-required");
+  assert.match(refused.output.summary, /## Fix/u);
+  assert.equal(foldLedger(f.session).lastSeq, before);
 });
 
 test("brief fix-review-lite --skip reports no owed review when none is owed or the text is unchanged", async () => {
   for (const ruled of [false, true]) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own session
     const f = await fixture();
 
-    try {
-      if (ruled) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- see above
-        await ruledRound(f);
-      }
-
-      // oxlint-disable-next-line eslint/no-await-in-loop -- see above
-      const refused = await skip(f, null, "--reason", "Glance only");
-
-      assert.equal(refused.exit, 4, String(ruled));
-      assert.equal(refused.output.reason, "nothing-to-review");
-      assert.deepEqual(noteRows(f), []);
-    } finally {
-      f.cleanup();
+    if (ruled) {
+      await ruledRound(f);
     }
+
+    const refused = await skip(f, null, "--reason", "Glance only");
+
+    assert.equal(refused.exit, 4, String(ruled));
+    assert.equal(refused.output.reason, "nothing-to-review");
+    assert.deepEqual(noteRows(f), []);
   }
 });
 
 test("brief fix-review-lite --skip refuses a code review, another artifact and a missing or misplaced reason", async () => {
   const f = await fixture();
 
-  try {
-    await reviewed(f);
-    withoutNextRound(f);
+  await reviewed(f);
+  withoutNextRound(f);
 
-    const cases: [string | null, string[]][] = [
-      ["code-integration", ["--skip", "--reason", "x"]],
-      ["other.plan.md", ["--skip", "--reason", "x"]],
-      [null, ["--skip"]],
-      [null, ["--skip", "--reason", "  "]],
-      [null, ["--skip", "--reason", "two\nlines"]],
-      [null, ["--reason", "x"]],
-    ];
+  const cases: [string | null, string[]][] = [
+    ["code-integration", ["--skip", "--reason", "x"]],
+    ["other.plan.md", ["--skip", "--reason", "x"]],
+    [null, ["--skip"]],
+    [null, ["--skip", "--reason", "  "]],
+    [null, ["--skip", "--reason", "two\nlines"]],
+    [null, ["--reason", "x"]],
+  ];
 
-    for (const [target, more] of cases) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal runs against the one session
-      const refused = await brief(f, target, ...more);
+  for (const [target, more] of cases) {
+    const refused = await brief(f, target, ...more);
 
-      assert.equal(refused.exit, 1, `${target} ${more.join(" ")}`);
-      assert.equal(refused.output.reason, "invalid-input");
-    }
-
-    assert.deepEqual(noteRows(f), []);
-  } finally {
-    f.cleanup();
+    assert.equal(refused.exit, 1, `${target} ${more.join(" ")}`);
+    assert.equal(refused.output.reason, "invalid-input");
   }
+
+  assert.deepEqual(noteRows(f), []);
 });

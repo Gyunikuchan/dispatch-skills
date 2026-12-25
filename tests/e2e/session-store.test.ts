@@ -87,293 +87,288 @@ describe("session store across processes", () => {
   test("keeps ledger, quota, breaker and diagnostics rows whole when processes share one session", async () => {
     const f = await toolkitRepo();
 
-    try {
-      // The quota store accepts only a session under the workspace session root, which the fixture's first session is not.
-      const mixed = await f.second("mixed-workload");
-      const { session } = mixed;
+    // The quota store accepts only a session under the workspace session root, which the fixture's first session is not.
+    const mixed = await f.second("mixed-workload");
+    const { session } = mixed;
 
-      // A session-private skill copy turns diagnostics on, so no check depends on the checkout's git-ignored config.
-      const skill = path.join(session, "private-skill");
+    // A session-private skill copy turns diagnostics on, so no check depends on the checkout's git-ignored config.
+    const skill = path.join(session, "private-skill");
 
-      fs.cpSync(f.deps.skillRoot, skill, { recursive: true });
-      fs.writeFileSync(
-        path.join(skill, "config.local.jsonc"),
-        JSON.stringify({
-          diagnostics: true,
-          reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
-        })
+    fs.cpSync(f.deps.skillRoot, skill, { recursive: true });
+    fs.writeFileSync(
+      path.join(skill, "config.local.jsonc"),
+      JSON.stringify({
+        diagnostics: true,
+        reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
+      })
+    );
+
+    const {
+      OPENCODE_CONFIG: _dropConfig,
+      OPENCODE_CONFIG_DIR: _dropConfigDir,
+      NODE_OPTIONS: _dropNodeOptions,
+      NODE_TEST_CONTEXT: _dropTestContext,
+      ...env
+    } = process.env;
+
+    const entry = path.join(skill, "scripts/dispatch.ts");
+    const diagnosticsCalls = { count: 0 };
+
+    const cli = async (args: string[]) => {
+      diagnosticsCalls.count += 1;
+
+      return await mixed.concurrent(args, entry, env);
+    };
+
+    const captures = () =>
+      viewRows(session, "diagnostics").filter(({ key }) =>
+        CAPTURE_KEY.test(key)
       );
 
-      const {
-        OPENCODE_CONFIG: _dropConfig,
-        OPENCODE_CONFIG_DIR: _dropConfigDir,
-        NODE_OPTIONS: _dropNodeOptions,
-        NODE_TEST_CONTEXT: _dropTestContext,
-        ...env
-      } = process.env;
+    // One uncontended diagnostics-on call leaves its capture and the build cache, so the fan-out cannot pass with zero rows.
+    const serial = await cli([
+      "ledger",
+      "append",
+      appendFile(f, "serial", [note("serial")]),
+    ]);
 
-      const entry = path.join(skill, "scripts/dispatch.ts");
-      const diagnosticsCalls = { count: 0 };
+    assert.equal(serial.exit, 0, JSON.stringify(serial.output));
 
-      const cli = async (args: string[]) => {
-        diagnosticsCalls.count += 1;
+    const [serialCapture, ...otherCaptures] = captures();
 
-        return await mixed.concurrent(args, entry, env);
-      };
+    assert.deepEqual(otherCaptures, []);
+    assert.equal(
+      narrow(
+        defined(serialCapture).body,
+        withFields({ result: withFields({ outcome: text }) })
+      ).result.outcome,
+      "ok"
+    );
+    assert.equal(viewRows(session, "build_cache").length, 1);
 
-      const captures = () =>
-        viewRows(session, "diagnostics").filter(({ key }) =>
-          CAPTURE_KEY.test(key)
-        );
+    const seeded = foldLedger(session).lastSeq;
 
-      // One uncontended diagnostics-on call leaves its capture and the build cache, so the fan-out cannot pass with zero rows.
-      const serial = await cli([
-        "ledger",
-        "append",
-        appendFile(f, "serial", [note("serial")]),
-      ]);
+    // One process per batch; the sizes mix single records with multi-record batches.
+    const sizes = [1, 3, 2, 4, 1, 2, 3, 1, 2, 3, 4, 1];
 
-      assert.equal(serial.exit, 0, JSON.stringify(serial.output));
+    const batchKeys = (writer: number) =>
+      Array.from({ length: sizes[writer] ?? 0 }, (_, i) => `w${writer}-${i}`);
 
-      const [serialCapture, ...otherCaptures] = captures();
+    const files = sizes.map((_, writer) =>
+      appendFile(
+        f,
+        `batch-${writer}`,
+        batchKeys(writer).map((key) => note(key))
+      )
+    );
 
-      assert.deepEqual(otherCaptures, []);
-      assert.equal(
-        narrow(
-          defined(serialCapture).body,
-          withFields({ result: withFields({ outcome: text }) })
-        ).result.outcome,
-        "ok"
-      );
-      assert.equal(viewRows(session, "build_cache").length, 1);
+    // Publishers write through the stores' own API in their own processes; a refused write retries up to 3 times.
+    const bucketWidth = 3_600_000;
+    const platform = "codex";
+    const slot = "codex[0]";
+    const model = "model-a";
+    const quotaModels = ["model-q0", "model-q1"];
+    const publishes = [1, 2, 3, 4];
 
-      const seeded = foldLedger(session).lastSeq;
-
-      // One process per batch; the sizes mix single records with multi-record batches.
-      const sizes = [1, 3, 2, 4, 1, 2, 3, 1, 2, 3, 4, 1];
-
-      const batchKeys = (writer: number) =>
-        Array.from({ length: sizes[writer] ?? 0 }, (_, i) => `w${writer}-${i}`);
-
-      const files = sizes.map((_, writer) =>
-        appendFile(
-          f,
-          `batch-${writer}`,
-          batchKeys(writer).map((key) => note(key))
-        )
-      );
-
-      // Publishers write through the stores' own API in their own processes; a refused write retries up to 3 times.
-      const bucketWidth = 3_600_000;
-      const platform = "codex";
-      const slot = "codex[0]";
-      const model = "model-a";
-      const quotaModels = ["model-q0", "model-q1"];
-      const publishes = [1, 2, 3, 4];
-
-      const publisherJobs = [
-        ...publishes.map((n) => ({
-          kind: "dead-cli",
+    const publisherJobs = [
+      ...publishes.map((n) => ({
+        kind: "dead-cli",
+        platform,
+        name: slot,
+        at: n,
+      })),
+      ...publishes.map((n) => ({
+        kind: "empty-output",
+        platform,
+        name: model,
+        at: n,
+      })),
+      // Two processes publish each quota key in one bucket, so one of them finds the failure already stored.
+      ...quotaModels.flatMap((name) =>
+        [0, 1].map(() => ({
+          kind: "quota",
           platform,
-          name: slot,
-          at: n,
-        })),
-        ...publishes.map((n) => ({
-          kind: "empty-output",
-          platform,
-          name: model,
-          at: n,
-        })),
-        // Two processes publish each quota key in one bucket, so one of them finds the failure already stored.
-        ...quotaModels.flatMap((name) =>
-          [0, 1].map(() => ({
-            kind: "quota",
-            platform,
-            name,
-            at: 100 * bucketWidth + 7,
-          }))
-        ),
-      ];
+          name,
+          at: 100 * bucketWidth + 7,
+        }))
+      ),
+    ];
 
-      const progress = { writing: true };
+    const progress = { writing: true };
 
-      const appended = Promise.all(
-        files.map(async (file) => await cli(["ledger", "append", file]))
+    const appended = Promise.all(
+      files.map(async (file) => await cli(["ledger", "append", file]))
+    );
+
+    const published = Promise.all(
+      publisherJobs.map(async (job) => await mixed.publish(PUBLISHER, job))
+    );
+
+    const writing = Promise.all([appended, published]).finally(() => {
+      progress.writing = false;
+    });
+
+    const snapshots: { seq: number; key: string }[][] = [];
+
+    const read = async () => {
+      const query = await cli(["ledger", "query"]);
+
+      assert.equal(query.exit, 0, JSON.stringify(query.output));
+      snapshots.push(narrow(query.value, listOf(isRow)));
+    };
+
+    // Several readers poll together, so some reads land between two batch commits.
+    const poll = async () => {
+      do {
+        await read();
+      } while (progress.writing);
+    };
+
+    await Promise.all([poll(), poll(), poll()]);
+    await writing;
+
+    const results = await appended;
+    const publishResults = await published;
+
+    assert.deepEqual(
+      results.map((r) => r.exit),
+      sizes.map(() => 0)
+    );
+    assert.deepEqual(
+      publishResults.map((r) => `${r.exit} ${r.stderr}`),
+      publisherJobs.map(() => "0 ")
+    );
+
+    await read();
+
+    const expectedKeys = sizes.flatMap((_, writer) => batchKeys(writer));
+
+    const final = narrow(snapshots.at(-1), listOf(isRow));
+
+    assert.deepEqual(
+      final.map((row) => row.seq),
+      Array.from({ length: seeded + expectedKeys.length }, (_, i) => i + 1)
+    );
+    assert.deepEqual(
+      final
+        .slice(seeded)
+        .map((row) => row.key)
+        .toSorted(),
+      expectedKeys.toSorted()
+    );
+
+    // Each batch holds consecutive seqs in its own order.
+    for (const [writer] of sizes.entries()) {
+      const seqs = batchKeys(writer).map(
+        (key) => final.find((row) => row.key === key)?.seq
       );
 
-      const published = Promise.all(
-        publisherJobs.map(async (job) => await mixed.publish(PUBLISHER, job))
-      );
+      const [first] = seqs;
 
-      const writing = Promise.all([appended, published]).finally(() => {
-        progress.writing = false;
-      });
-
-      const snapshots: { seq: number; key: string }[][] = [];
-
-      const read = async () => {
-        const query = await cli(["ledger", "query"]);
-
-        assert.equal(query.exit, 0, JSON.stringify(query.output));
-        snapshots.push(narrow(query.value, listOf(isRow)));
-      };
-
-      // Several readers poll together, so some reads land between two batch commits.
-      const poll = async () => {
-        do {
-          // oxlint-disable-next-line eslint/no-await-in-loop -- a reader polls one query at a time while the writers run
-          await read();
-        } while (progress.writing);
-      };
-
-      await Promise.all([poll(), poll(), poll()]);
-      await writing;
-
-      const results = await appended;
-      const publishResults = await published;
-
+      assert.ok(first !== undefined);
       assert.deepEqual(
-        results.map((r) => r.exit),
-        sizes.map(() => 0)
+        seqs,
+        seqs.map((_, i) => first + i),
+        `batch ${writer} is contiguous`
       );
-      assert.deepEqual(
-        publishResults.map((r) => `${r.exit} ${r.stderr}`),
-        publisherJobs.map(() => "0 ")
-      );
-
-      await read();
-
-      const expectedKeys = sizes.flatMap((_, writer) => batchKeys(writer));
-
-      const final = narrow(snapshots.at(-1), listOf(isRow));
-
-      assert.deepEqual(
-        final.map((row) => row.seq),
-        Array.from({ length: seeded + expectedKeys.length }, (_, i) => i + 1)
-      );
-      assert.deepEqual(
-        final
-          .slice(seeded)
-          .map((row) => row.key)
-          .toSorted(),
-        expectedKeys.toSorted()
-      );
-
-      // Each batch holds consecutive seqs in its own order.
-      for (const [writer] of sizes.entries()) {
-        const seqs = batchKeys(writer).map(
-          (key) => final.find((row) => row.key === key)?.seq
-        );
-
-        const [first] = seqs;
-
-        assert.ok(first !== undefined);
-        assert.deepEqual(
-          seqs,
-          seqs.map((_, i) => first + i),
-          `batch ${writer} is contiguous`
-        );
-      }
-
-      // A reader sees a batch whole or not at all, and `seq` never skips.
-      for (const snapshot of snapshots) {
-        assert.deepEqual(
-          snapshot.map((row) => row.seq),
-          snapshot.map((_, i) => i + 1)
-        );
-
-        for (const [writer, size] of sizes.entries()) {
-          const seen = batchKeys(writer).filter((key) =>
-            snapshot.some((row) => row.key === key)
-          ).length;
-
-          assert.ok(
-            seen === 0 || seen === size,
-            `batch ${writer} seen ${seen} of ${size}`
-          );
-        }
-      }
-
-      // Each breaker store holds 1..n with one body per publish.
-      const deadCli = sequenceRows(
-        session,
-        "dead_cli",
-        `.state/quota/dead-cli/${sha256(keyTuple(platform, slot))}/`
-      );
-
-      assert.deepEqual(
-        deadCli.map((row) => row.seq),
-        publishes.map((_, i) => i + 1)
-      );
-      assert.deepEqual(
-        deadCli
-          .map(({ body }) => narrow(body, withFields({ review: text })).review)
-          .toSorted(),
-        publishes.map((n) => `review-${n}`)
-      );
-
-      const emptyOutput = sequenceRows(
-        session,
-        "empty_output",
-        `.state/quota/empty-output-${sha256(keyTuple(platform, model))}/`
-      );
-
-      assert.deepEqual(
-        emptyOutput.map((row) => row.seq),
-        publishes.map((_, i) => i + 1)
-      );
-      assert.deepEqual(
-        emptyOutput
-          .map(
-            ({ body }) =>
-              narrow(body, withFields({ observedAt: numeric })).observedAt
-          )
-          .toSorted((a, b) => a - b),
-        publishes
-      );
-
-      // Each quota key holds its generation marker and exactly one failure row.
-      const quotaRows = viewRows(session, "quota");
-
-      assert.equal(quotaRows.length, quotaModels.length * 2);
-
-      for (const name of quotaModels) {
-        const base = `.state/quota/${sha256(quotaKeyTuple({ platform, model: name, mode: "cli" }))}/`;
-        const rows = quotaRows.filter(({ key }) => key.startsWith(base));
-
-        assert.equal(rows.length, 2, name);
-        assert.ok(rows.some(({ key }) => key === `${base}generation.json`));
-
-        const stored = publishResults
-          .filter((_, i) => publisherJobs[i]?.name === name)
-          .map(
-            ({ stdout }) =>
-              parseJson(stdout, withFields({ published: flag })).published
-          );
-
-        assert.deepEqual(stored.filter(Boolean).length, 1, name);
-        assert.equal(stored.length, 2, name);
-      }
-
-      // Capture persistence is fail-open, so a lost capture is allowed and an extra or invalid one is not.
-      const finalCaptures = captures();
-
-      assert.ok(finalCaptures.length >= 1);
-      assert.ok(
-        finalCaptures.length <= diagnosticsCalls.count,
-        `${finalCaptures.length} captures for ${diagnosticsCalls.count} calls`
-      );
-
-      for (const { key, body } of finalCaptures) {
-        assert.notEqual(narrow(body, isCapture).tool, "", key);
-      }
-
-      assert.equal(viewRows(session, "build_cache").length, 1);
-
-      assert.deepEqual(sideFiles(session), []);
-    } finally {
-      f.cleanup();
     }
+
+    // A reader sees a batch whole or not at all, and `seq` never skips.
+    for (const snapshot of snapshots) {
+      assert.deepEqual(
+        snapshot.map((row) => row.seq),
+        snapshot.map((_, i) => i + 1)
+      );
+
+      for (const [writer, size] of sizes.entries()) {
+        const seen = batchKeys(writer).filter((key) =>
+          snapshot.some((row) => row.key === key)
+        ).length;
+
+        assert.ok(
+          seen === 0 || seen === size,
+          `batch ${writer} seen ${seen} of ${size}`
+        );
+      }
+    }
+
+    // Each breaker store holds 1..n with one body per publish.
+    const deadCli = sequenceRows(
+      session,
+      "dead_cli",
+      `.state/quota/dead-cli/${sha256(keyTuple(platform, slot))}/`
+    );
+
+    assert.deepEqual(
+      deadCli.map((row) => row.seq),
+      publishes.map((_, i) => i + 1)
+    );
+    assert.deepEqual(
+      deadCli
+        .map(({ body }) => narrow(body, withFields({ review: text })).review)
+        .toSorted(),
+      publishes.map((n) => `review-${n}`)
+    );
+
+    const emptyOutput = sequenceRows(
+      session,
+      "empty_output",
+      `.state/quota/empty-output-${sha256(keyTuple(platform, model))}/`
+    );
+
+    assert.deepEqual(
+      emptyOutput.map((row) => row.seq),
+      publishes.map((_, i) => i + 1)
+    );
+    assert.deepEqual(
+      emptyOutput
+        .map(
+          ({ body }) =>
+            narrow(body, withFields({ observedAt: numeric })).observedAt
+        )
+        .toSorted((a, b) => a - b),
+      publishes
+    );
+
+    // Each quota key holds its generation marker and exactly one failure row.
+    const quotaRows = viewRows(session, "quota");
+
+    assert.equal(quotaRows.length, quotaModels.length * 2);
+
+    for (const name of quotaModels) {
+      const base = `.state/quota/${sha256(quotaKeyTuple({ platform, model: name, mode: "cli" }))}/`;
+      const rows = quotaRows.filter(({ key }) => key.startsWith(base));
+
+      assert.equal(rows.length, 2, name);
+      assert.ok(rows.some(({ key }) => key === `${base}generation.json`));
+
+      const stored = publishResults
+        .filter((_, i) => publisherJobs[i]?.name === name)
+        .map(
+          ({ stdout }) =>
+            parseJson(stdout, withFields({ published: flag })).published
+        );
+
+      assert.deepEqual(stored.filter(Boolean).length, 1, name);
+      assert.equal(stored.length, 2, name);
+    }
+
+    // Capture persistence is fail-open, so a lost capture is allowed and an extra or invalid one is not.
+    const finalCaptures = captures();
+
+    assert.ok(finalCaptures.length >= 1);
+    assert.ok(
+      finalCaptures.length <= diagnosticsCalls.count,
+      `${finalCaptures.length} captures for ${diagnosticsCalls.count} calls`
+    );
+
+    for (const { key, body } of finalCaptures) {
+      assert.notEqual(narrow(body, isCapture).tool, "", key);
+    }
+
+    assert.equal(viewRows(session, "build_cache").length, 1);
+
+    assert.deepEqual(sideFiles(session), []);
   });
 
   test("closes the database after a call that succeeds, a call that fails and a refusal of a file that is not a database", async () => {
@@ -388,7 +383,6 @@ describe("session store across processes", () => {
 
     const calls = async (all: string[][], exit: number) => {
       for (const args of all) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- the calls share one database file
         const { output, ...result } = await f.run(args);
 
         assert.equal(result.exit, exit, JSON.stringify(output));
@@ -400,27 +394,20 @@ describe("session store across processes", () => {
       }
     };
 
-    try {
-      await calls([["status", "show"]], 0);
-      await calls([["ledger", "append", invalid]], 1);
+    await calls([["status", "show"]], 0);
+    await calls([["ledger", "append", invalid]], 1);
 
-      fs.writeFileSync(
-        path.join(f.session, SESSION_DB),
-        "this is not sqlite\n"
-      );
-      await calls(
-        [
-          ["status", "show"],
-          ["ledger", "query"],
-          ["doctor", "run"],
-        ],
-        2
-      );
+    fs.writeFileSync(path.join(f.session, SESSION_DB), "this is not sqlite\n");
+    await calls(
+      [
+        ["status", "show"],
+        ["ledger", "query"],
+        ["doctor", "run"],
+      ],
+      2
+    );
 
-      // An open handle makes this removal fail on Windows.
-      fs.rmSync(f.session, { recursive: true });
-    } finally {
-      f.cleanup();
-    }
+    // An open handle makes this removal fail on Windows.
+    fs.rmSync(f.session, { recursive: true });
   });
 });

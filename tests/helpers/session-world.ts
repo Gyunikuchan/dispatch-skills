@@ -16,6 +16,7 @@ import type { SlotRequest } from "../../skills/dispatch/scripts/toolkit/handler.
 import type { Caller } from "./call-context.ts";
 import { stubDeps } from "./cli-deps.ts";
 import { memoryFs } from "./memory-fs.ts";
+import { onRelease } from "./release.ts";
 import { readReply } from "./session-call.ts";
 import { useMemorySessionDb } from "./session-db.ts";
 
@@ -54,7 +55,7 @@ export const createSession = (
   return session;
 };
 
-/** One bound-to-nothing session of a throwaway repository with scripted ports; `memory` keeps the repository off the disk, under a shallow root so ancestor probes stay cheap; `prefix` starts its folder name. */
+/** One bound-to-nothing session of a throwaway repository with scripted ports, released when the test ends; `memory` keeps the repository off the disk, under a shallow root so ancestor probes stay cheap; `prefix` starts its folder name. */
 export const sessionFixture = ({
   memory = false,
   prefix = "toolkit-",
@@ -63,9 +64,15 @@ export const sessionFixture = ({
     ? path.join(path.parse(os.tmpdir()).root, `${prefix}${randomUUID()}`)
     : fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 
-  const restore = memory ? memoryFs(root) : null;
+  onRelease(
+    memory
+      ? memoryFs(root)
+      : () => {
+          fs.rmSync(root, { recursive: true, force: true });
+        }
+  );
+  onRelease(useMemorySessionDb(root));
 
-  const restoreDb = useMemorySessionDb(root);
   const session = createSession(root);
   const lines: string[] = [];
   const sleeps: number[] = [];
@@ -125,14 +132,5 @@ export const sessionFixture = ({
     launches,
     /** The one reply printed since the test last emptied `lines`; `callTool` reads its own. */
     output: () => readReply(lines).output,
-    cleanup: () => {
-      restoreDb();
-
-      if (restore) {
-        restore();
-      } else {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
-    },
   };
 };

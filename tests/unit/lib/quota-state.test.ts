@@ -32,6 +32,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/cli-health.ts";
 import { defined } from "../../helpers/guards.ts";
 import { memoryFs } from "../../helpers/memory-fs.ts";
+import { onRelease } from "../../helpers/release.ts";
 import { memorySessionDbFactory } from "../../helpers/session-db.ts";
 import { createSession } from "../../helpers/session-world.ts";
 
@@ -72,10 +73,14 @@ const setup = () => {
     `quota-state-${crypto.randomUUID()}`
   );
 
-  const restoreFs = memoryFs(root);
+  onRelease(memoryFs(root));
   const memory = memorySessionDbFactory();
 
   setSessionDbFactory(memory.factory);
+  onRelease(() => {
+    setSessionDbFactory(null);
+    memory.dispose();
+  });
 
   const repo = path.join(root, "repo");
 
@@ -109,11 +114,6 @@ const setup = () => {
     fail,
     docs,
     put,
-    cleanup: () => {
-      setSessionDbFactory(null);
-      memory.dispose();
-      restoreFs();
-    },
   };
 };
 
@@ -123,11 +123,7 @@ type Fixture = ReturnType<typeof setup>;
 const withFixture = (body: (f: Fixture) => void) => () => {
   const f = setup();
 
-  try {
-    body(f);
-  } finally {
-    f.cleanup();
-  }
+  body(f);
 };
 
 const emptyOutput = (f: Fixture, target: EmptyOutputKey = emptyKey) =>
@@ -201,21 +197,17 @@ const competeFor = (
 test("a legacy session without session.db refuses quota access and skips no launch", () => {
   const f = setup();
 
-  try {
-    const legacy = path.join(f.root, "legacy-session");
-    fs.mkdirSync(legacy, { recursive: true });
-    fs.writeFileSync(path.join(legacy, "manifest.json"), "{}");
+  const legacy = path.join(f.root, "legacy-session");
+  fs.mkdirSync(legacy, { recursive: true });
+  fs.writeFileSync(path.join(legacy, "manifest.json"), "{}");
 
-    const store = quotaStore(legacy);
+  const store = quotaStore(legacy);
 
-    assert.throws(() => store.generation(key), {
-      reason: "state-unreadable",
-      exit: 2,
-    });
-    assert.equal(cliHealth(store).quotaCooling(key, now), false);
-  } finally {
-    f.cleanup();
-  }
+  assert.throws(() => store.generation(key), {
+    reason: "state-unreadable",
+    exit: 2,
+  });
+  assert.equal(cliHealth(store).quotaCooling(key, now), false);
 });
 
 test(

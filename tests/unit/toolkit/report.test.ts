@@ -80,7 +80,6 @@ const completeFixture = async (f: Awaited<ReturnType<typeof fixture>>) => {
   ];
 
   for (const subject of waived) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     await appendRecords(
       f.session,
       {
@@ -101,245 +100,219 @@ const completeFixture = async (f: Awaited<ReturnType<typeof fixture>>) => {
 test("report render writes every missing criterion without Git and rewrites the same walkthrough", async () => {
   const f = await fixture();
 
-  try {
-    const first = await invoke(f, "report", "render");
-    assert.equal(first.exit, 0);
-    const walkthrough = path.join(f.session, "report.walkthrough.md");
-    const initial = fs.readFileSync(walkthrough, "utf-8");
-    assert.match(initial, /- \*\*Runtime proof:\*\* Not recorded\./u);
+  const first = await invoke(f, "report", "render");
+  assert.equal(first.exit, 0);
+  const walkthrough = path.join(f.session, "report.walkthrough.md");
+  const initial = fs.readFileSync(walkthrough, "utf-8");
+  assert.match(initial, /- \*\*Runtime proof:\*\* Not recorded\./u);
 
-    const verification = initial.slice(
-      initial.indexOf("## Verification"),
-      initial.indexOf("## Deviations & Follow-ups")
-    );
+  const verification = initial.slice(
+    initial.indexOf("## Verification"),
+    initial.indexOf("## Deviations & Follow-ups")
+  );
 
-    for (const id of ["SC1", "SC2", "SC3", "SC4", "contract"]) {
-      assert.match(
-        verification,
-        new RegExp(`- ${id} · No pass or waiver`, "u")
-      );
-    }
-
-    assert.match(initial, /- \*\*Missing \(5\):\*\*/u);
-
-    // Nothing ran: every plan check is declared but unrun, and none reads as executed.
-    assert.match(initial, / {2}- Checks run \(0\): none\n/u);
-    assert.match(
-      initial,
-      / {2}- Declared but not run \(5\): `node verify-1\.js` · .*`node contract-check\.js`\n/u
-    );
-    assert.match(
-      initial,
-      /## Behaviour Changes\n\n\| Task \| Outcome \| Files \|\n\| --- \| --- \| --- \|\n\| \[T1 — Task 1\]\(.+#t1--task-1\) \| Works \| 0 \|/u
-    );
-    assert.doesNotMatch(initial, /Changed files/u);
-    assert.doesNotMatch(initial, /## Visuals|\*\*What:\*\*/u);
-    assert.match(initial, /- \*\*Delivery:\*\* not delivered\n/u);
-    fs.writeFileSync(walkthrough, "stale");
-    const second = await invoke(f, "report", "render");
-    assert.equal(second.exit, 0);
-    assert.equal(fs.readFileSync(walkthrough, "utf-8"), initial);
-
-    // A waived command reads as waived, never as run, while other commands are still missing.
-    await appendRecords(
-      f.session,
-      {
-        kind: "waiver",
-        by: "user",
-        quote: "skip that one",
-        data: { command: "node verify-1.js", reason: "known flake" },
-      },
-      f.deps
-    );
-    await invoke(f, "report", "render");
-    const waived = fs.readFileSync(walkthrough, "utf-8");
-    assert.match(waived, / {2}- Checks run \(0\): none\n/u);
-    assert.match(
-      waived,
-      /Waived by the user, not passing \(1\): `node verify-1\.js`\n/u
-    );
-    assert.match(
-      waived,
-      /- contract · node verify-1\.js · Reason: known flake; quote: skip that one/u
-    );
-  } finally {
-    f.cleanup();
+  for (const id of ["SC1", "SC2", "SC3", "SC4", "contract"]) {
+    assert.match(verification, new RegExp(`- ${id} · No pass or waiver`, "u"));
   }
+
+  assert.match(initial, /- \*\*Missing \(5\):\*\*/u);
+
+  // Nothing ran: every plan check is declared but unrun, and none reads as executed.
+  assert.match(initial, / {2}- Checks run \(0\): none\n/u);
+  assert.match(
+    initial,
+    / {2}- Declared but not run \(5\): `node verify-1\.js` · .*`node contract-check\.js`\n/u
+  );
+  assert.match(
+    initial,
+    /## Behaviour Changes\n\n\| Task \| Outcome \| Files \|\n\| --- \| --- \| --- \|\n\| \[T1 — Task 1\]\(.+#t1--task-1\) \| Works \| 0 \|/u
+  );
+  assert.doesNotMatch(initial, /Changed files/u);
+  assert.doesNotMatch(initial, /## Visuals|\*\*What:\*\*/u);
+  assert.match(initial, /- \*\*Delivery:\*\* not delivered\n/u);
+  fs.writeFileSync(walkthrough, "stale");
+  const second = await invoke(f, "report", "render");
+  assert.equal(second.exit, 0);
+  assert.equal(fs.readFileSync(walkthrough, "utf-8"), initial);
+
+  // A waived command reads as waived, never as run, while other commands are still missing.
+  await appendRecords(
+    f.session,
+    {
+      kind: "waiver",
+      by: "user",
+      quote: "skip that one",
+      data: { command: "node verify-1.js", reason: "known flake" },
+    },
+    f.deps
+  );
+  await invoke(f, "report", "render");
+  const waived = fs.readFileSync(walkthrough, "utf-8");
+  assert.match(waived, / {2}- Checks run \(0\): none\n/u);
+  assert.match(
+    waived,
+    /Waived by the user, not passing \(1\): `node verify-1\.js`\n/u
+  );
+  assert.match(
+    waived,
+    /- contract · node verify-1\.js · Reason: known flake; quote: skip that one/u
+  );
 });
 
 test("report deferral renders only the latest ceiling deferrals as follow-ups", async () => {
   {
     const f = await fixture();
 
-    try {
-      const deferId = "ceiling:plan-report.plan:1";
-      const settledId = "ceiling:plan-report.plan:2";
+    const deferId = "ceiling:plan-report.plan:1";
+    const settledId = "ceiling:plan-report.plan:2";
 
-      for (const [id, step, summary] of [
-        [deferId, "initial", "re-author: separate the change"],
-        [deferId, "final", "defer: revisit next release"],
-        [settledId, "initial", "defer: revisit the split"],
-        [settledId, "final", "re-author: split the change"],
-        ["ceiling:plan-report.plan:3", "final", "close: proceed with fixes"],
-      ]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await appendRecords(
-          f.session,
-          {
-            kind: "escalation",
-            by: "user",
-            quote: summary,
-            key: `${id}:${step}`,
-            data: { id, state: "resolved", summary },
-          },
-          f.deps
-        );
-      }
-
-      const result = await invoke(f, "report", "render");
-      assert.equal(result.exit, 0, result.output.summary);
-
-      const walkthrough = fs.readFileSync(
-        path.join(f.session, "report.walkthrough.md"),
-        "utf-8"
+    for (const [id, step, summary] of [
+      [deferId, "initial", "re-author: separate the change"],
+      [deferId, "final", "defer: revisit next release"],
+      [settledId, "initial", "defer: revisit the split"],
+      [settledId, "final", "re-author: split the change"],
+      ["ceiling:plan-report.plan:3", "final", "close: proceed with fixes"],
+    ]) {
+      await appendRecords(
+        f.session,
+        {
+          kind: "escalation",
+          by: "user",
+          quote: summary,
+          key: `${id}:${step}`,
+          data: { id, state: "resolved", summary },
+        },
+        f.deps
       );
-
-      assert.match(walkthrough, /; 1 deferred escalation;/u);
-      assert.deepEqual(
-        walkthrough.match(/^- Follow-up: deferred escalation .*$/gmu),
-        [
-          `- Follow-up: deferred escalation ${deferId}: defer: revisit next release`,
-        ]
-      );
-    } finally {
-      f.cleanup();
     }
+
+    const result = await invoke(f, "report", "render");
+    assert.equal(result.exit, 0, result.output.summary);
+
+    const walkthrough = fs.readFileSync(
+      path.join(f.session, "report.walkthrough.md"),
+      "utf-8"
+    );
+
+    assert.match(walkthrough, /; 1 deferred escalation;/u);
+    assert.deepEqual(
+      walkthrough.match(/^- Follow-up: deferred escalation .*$/gmu),
+      [
+        `- Follow-up: deferred escalation ${deferId}: defer: revisit next release`,
+      ]
+    );
   }
 
   // report deferral: excludes non-ceiling defer escalations
   {
     const f = await fixture();
 
-    try {
-      const id = "review-readiness";
-      await appendRecords(
-        f.session,
-        {
-          kind: "escalation",
-          by: "user",
-          quote: "Revisit later",
-          key: `${id}:resolved`,
-          data: { id, state: "resolved", summary: "defer: revisit later" },
-        },
-        f.deps
-      );
-      const result = await invoke(f, "report", "render");
-      assert.equal(result.exit, 0, result.output.summary);
+    const id = "review-readiness";
+    await appendRecords(
+      f.session,
+      {
+        kind: "escalation",
+        by: "user",
+        quote: "Revisit later",
+        key: `${id}:resolved`,
+        data: { id, state: "resolved", summary: "defer: revisit later" },
+      },
+      f.deps
+    );
+    const result = await invoke(f, "report", "render");
+    assert.equal(result.exit, 0, result.output.summary);
 
-      const walkthrough = fs.readFileSync(
-        path.join(f.session, "report.walkthrough.md"),
-        "utf-8"
-      );
+    const walkthrough = fs.readFileSync(
+      path.join(f.session, "report.walkthrough.md"),
+      "utf-8"
+    );
 
-      assert.doesNotMatch(walkthrough, /^- Follow-up: deferred escalation /mu);
-    } finally {
-      f.cleanup();
-    }
+    assert.doesNotMatch(walkthrough, /^- Follow-up: deferred escalation /mu);
   }
 });
 
 test("report edit scope: reports the bound plan and spec edits when plans share a hash", async () => {
   const f = await fixture();
 
-  try {
-    const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
+  const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
 
-    const edit = async (
-      artifact: "spec" | "plan",
-      before: string,
-      after: string,
-      rationale: string
-    ) =>
-      await appendRecords(
-        f.session,
-        {
-          kind: "edit",
-          by: "tool",
-          key: `edit:${rationale}`,
-          data: {
-            artifact,
-            before,
-            after,
-            class: "intent",
-            rationale,
-            diffRef: "edit.diff",
-            affects: [],
-          },
+  const edit = async (
+    artifact: "spec" | "plan",
+    before: string,
+    after: string,
+    rationale: string
+  ) =>
+    await appendRecords(
+      f.session,
+      {
+        kind: "edit",
+        by: "tool",
+        key: `edit:${rationale}`,
+        data: {
+          artifact,
+          before,
+          after,
+          class: "intent",
+          rationale,
+          diffRef: "edit.diff",
+          affects: [],
         },
-        f.deps
-      );
-
-    const initial = hashes();
-
-    const editedPlan = reportPlan().replace(
-      "# Report fixture",
-      "# First plan edited"
+      },
+      f.deps
     );
 
-    f.artifact("report.plan.md", editedPlan);
-    f.artifact("brief.spec.md", "# Brief updated\n");
-    const updated = hashes();
-    await edit(
-      "plan",
-      defined(initial.plan),
-      defined(updated.plan),
-      "updated the first plan"
-    );
-    await edit(
-      "spec",
-      defined(initial.spec),
-      defined(updated.spec),
-      "updated the shared spec"
-    );
+  const initial = hashes();
 
-    f.artifact("next.plan.md", editedPlan);
-    await recordBound(f, { spec: "./brief.spec.md", plan: "next.plan.md" });
-    assert.equal(hashes().plan, updated.plan);
-    f.artifact(
-      "next.plan.md",
-      editedPlan.replace("# First plan edited", "# Next plan edited")
-    );
-    await edit(
-      "plan",
-      defined(updated.plan),
-      defined(hashes().plan),
-      "updated the second plan"
-    );
+  const editedPlan = reportPlan().replace(
+    "# Report fixture",
+    "# First plan edited"
+  );
 
-    const result = await invoke(f, "report", "render");
-    assert.equal(result.exit, 0, result.output.summary);
+  f.artifact("report.plan.md", editedPlan);
+  f.artifact("brief.spec.md", "# Brief updated\n");
+  const updated = hashes();
+  await edit(
+    "plan",
+    defined(initial.plan),
+    defined(updated.plan),
+    "updated the first plan"
+  );
+  await edit(
+    "spec",
+    defined(initial.spec),
+    defined(updated.spec),
+    "updated the shared spec"
+  );
 
-    const walkthrough = fs.readFileSync(
-      path.join(f.session, "next.walkthrough.md"),
-      "utf-8"
-    );
+  f.artifact("next.plan.md", editedPlan);
+  await recordBound(f, { spec: "./brief.spec.md", plan: "next.plan.md" });
+  assert.equal(hashes().plan, updated.plan);
+  f.artifact(
+    "next.plan.md",
+    editedPlan.replace("# First plan edited", "# Next plan edited")
+  );
+  await edit(
+    "plan",
+    defined(updated.plan),
+    defined(hashes().plan),
+    "updated the second plan"
+  );
 
-    assert.match(
-      walkthrough,
-      /Deviation: spec edit .*updated the shared spec/u
-    );
-    assert.match(
-      walkthrough,
-      /Deviation: plan edit .*updated the second plan/u
-    );
-    assert.doesNotMatch(
-      walkthrough,
-      /Deviation: plan edit .*updated the first plan/u
-    );
-    assert.match(walkthrough, /; 2 recorded edits;/u);
-  } finally {
-    f.cleanup();
-  }
+  const result = await invoke(f, "report", "render");
+  assert.equal(result.exit, 0, result.output.summary);
+
+  const walkthrough = fs.readFileSync(
+    path.join(f.session, "next.walkthrough.md"),
+    "utf-8"
+  );
+
+  assert.match(walkthrough, /Deviation: spec edit .*updated the shared spec/u);
+  assert.match(walkthrough, /Deviation: plan edit .*updated the second plan/u);
+  assert.doesNotMatch(
+    walkthrough,
+    /Deviation: plan edit .*updated the first plan/u
+  );
+  assert.match(walkthrough, /; 2 recorded edits;/u);
 });
 
 test("report render keeps tool evidence for review criteria in the missing section", async () => {
@@ -350,97 +323,75 @@ test("report render keeps tool evidence for review criteria in the missing secti
 
   const f = await fixture(1, source);
 
-  try {
-    const { tree } = await openIntegration(f);
-    await recordPlanChecks(f, tree);
+  const { tree } = await openIntegration(f);
+  await recordPlanChecks(f, tree);
 
-    const result = await invoke(f, "report", "render");
-    assert.match(
-      result.output.summary,
-      /SC verified 1, manual 0, waived 0, missing 1/u
-    );
+  const result = await invoke(f, "report", "render");
+  assert.match(
+    result.output.summary,
+    /SC verified 1, manual 0, waived 0, missing 1/u
+  );
 
-    const walkthrough = fs.readFileSync(
-      path.join(f.session, "report.walkthrough.md"),
-      "utf-8"
-    );
+  const walkthrough = fs.readFileSync(
+    path.join(f.session, "report.walkthrough.md"),
+    "utf-8"
+  );
 
-    assert.match(walkthrough, /- SC1 · no eligible evidence/u);
-  } finally {
-    f.cleanup();
-  }
+  assert.match(walkthrough, /- SC1 · no eligible evidence/u);
 });
 
 test("report render shows each completed review round link", async () => {
   const f = await fixture();
 
-  try {
-    for (const [round, id] of [
-      [1, "F001"],
-      [2, "F002"],
-    ] as const) {
-      saveRound(f.session, "review-alpha", round, {
-        findings: [{ id, severity: "SHOULD" }],
-      });
-    }
-
-    const result = await invoke(f, "report", "render");
-    assert.equal(result.exit, 0, result.output.summary);
-
-    const walkthrough = fs.readFileSync(
-      path.join(f.session, "report.walkthrough.md"),
-      "utf-8"
-    );
-
-    assert.match(
-      walkthrough,
-      /^ {2}\| F001 \| SHOULD \| — \| Open \| {2}\|$/mu
-    );
-    assert.match(
-      walkthrough,
-      /^ {2}\| F002 \| SHOULD \| — \| Open \| {2}\|$/mu
-    );
-
-    // One review: no review label on the round lines; each open round opens its fold.
-    assert.deepEqual(walkthrough.match(/^- \*\*Round \d+\*\*.*$/gmu), [
-      "- **Round 1**: 1 finding (1 SHOULD · 1 open) — [full findings](.state/reviews/review-alpha/round-1/findings.json)",
-      "- **Round 2**: 1 finding (1 SHOULD · 1 open) — [full findings](.state/reviews/review-alpha/round-2/findings.json)",
-    ]);
-    assert.equal(walkthrough.match(/^ {2}<details open>$/gmu)?.length, 2);
-  } finally {
-    f.cleanup();
+  for (const [round, id] of [
+    [1, "F001"],
+    [2, "F002"],
+  ] as const) {
+    saveRound(f.session, "review-alpha", round, {
+      findings: [{ id, severity: "SHOULD" }],
+    });
   }
+
+  const result = await invoke(f, "report", "render");
+  assert.equal(result.exit, 0, result.output.summary);
+
+  const walkthrough = fs.readFileSync(
+    path.join(f.session, "report.walkthrough.md"),
+    "utf-8"
+  );
+
+  assert.match(walkthrough, /^ {2}\| F001 \| SHOULD \| — \| Open \| {2}\|$/mu);
+  assert.match(walkthrough, /^ {2}\| F002 \| SHOULD \| — \| Open \| {2}\|$/mu);
+
+  // One review: no review label on the round lines; each open round opens its fold.
+  assert.deepEqual(walkthrough.match(/^- \*\*Round \d+\*\*.*$/gmu), [
+    "- **Round 1**: 1 finding (1 SHOULD · 1 open) — [full findings](.state/reviews/review-alpha/round-1/findings.json)",
+    "- **Round 2**: 1 finding (1 SHOULD · 1 open) — [full findings](.state/reviews/review-alpha/round-2/findings.json)",
+  ]);
+  assert.equal(walkthrough.match(/^ {2}<details open>$/gmu)?.length, 2);
 });
 
 test("report render rejects early complete, unbound and positional input cases", async () => {
   const f = await fixture();
 
-  try {
-    const complete = await invoke(f, "report", "complete");
-    assert.equal(complete.exit, 4);
-    assert.equal(complete.output.reason, "no-integration");
-    assert.equal(
-      fs.existsSync(path.join(f.session, "report.walkthrough.md")),
-      false
-    );
+  const complete = await invoke(f, "report", "complete");
+  assert.equal(complete.exit, 4);
+  assert.equal(complete.output.reason, "no-integration");
+  assert.equal(
+    fs.existsSync(path.join(f.session, "report.walkthrough.md")),
+    false
+  );
 
-    const unbound = sessionFixture({ memory: true });
+  const unbound = sessionFixture({ memory: true });
 
-    try {
-      unbound.deps.skillRoot = f.skillRoot;
-      const result = await invoke(unbound, "report", "render");
-      assert.equal(result.exit, 4);
-      assert.equal(result.output.reason, "lint-errors");
-    } finally {
-      unbound.cleanup();
-    }
+  unbound.deps.skillRoot = f.skillRoot;
+  const result = await invoke(unbound, "report", "render");
+  assert.equal(result.exit, 4);
+  assert.equal(result.output.reason, "lint-errors");
 
-    const positional = await invoke(f, "report", "render", "unexpected");
-    assert.equal(positional.exit, 1);
-    assert.equal(positional.output.reason, "invalid-input");
-  } finally {
-    f.cleanup();
-  }
+  const positional = await invoke(f, "report", "render", "unexpected");
+  assert.equal(positional.exit, 1);
+  assert.equal(positional.output.reason, "invalid-input");
 });
 
 // The warning lives in the result file that the output names, not in the summary line.
@@ -454,59 +405,51 @@ const diagnosticsJsonPath = (f: { session: string }) =>
 test("report render diagnostics toggle honors config setting for render and complete", async () => {
   const fEnabled = await fixture(1);
 
-  try {
-    fs.writeFileSync(
-      path.join(fEnabled.skillRoot, "config.local.jsonc"),
-      JSON.stringify(minimalConfig({ diagnostics: true }))
-    );
-    const rendered = await invoke(fEnabled, "report", "render");
-    assert.equal(rendered.exit, 0);
-    assert.equal(
-      fs.existsSync(path.join(fEnabled.session, "diagnostics.md")),
-      true
-    );
+  fs.writeFileSync(
+    path.join(fEnabled.skillRoot, "config.local.jsonc"),
+    JSON.stringify(minimalConfig({ diagnostics: true }))
+  );
+  const rendered = await invoke(fEnabled, "report", "render");
+  assert.equal(rendered.exit, 0);
+  assert.equal(
+    fs.existsSync(path.join(fEnabled.session, "diagnostics.md")),
+    true
+  );
 
-    fs.rmSync(path.join(fEnabled.session, "diagnostics.md"));
-    await completeFixture(fEnabled);
-    const completed = await invoke(fEnabled, "report", "complete");
-    assert.equal(completed.exit, 0);
-    assert.equal(
-      fs.existsSync(path.join(fEnabled.session, "diagnostics.md")),
-      true
-    );
-  } finally {
-    fEnabled.cleanup();
-  }
+  fs.rmSync(path.join(fEnabled.session, "diagnostics.md"));
+  await completeFixture(fEnabled);
+  const completed = await invoke(fEnabled, "report", "complete");
+  assert.equal(completed.exit, 0);
+  assert.equal(
+    fs.existsSync(path.join(fEnabled.session, "diagnostics.md")),
+    true
+  );
 
   const fDisabled = await fixture();
 
-  try {
-    fs.writeFileSync(
-      path.join(fDisabled.skillRoot, "config.local.jsonc"),
-      JSON.stringify(minimalConfig({ diagnostics: false }))
-    );
-    fs.writeFileSync(diagnosticsJsonPath(fDisabled), "keep\n");
-    const result = await invoke(fDisabled, "report", "render");
-    assert.equal(result.exit, 0);
-    assert.equal(
-      fs.existsSync(path.join(fDisabled.session, "diagnostics.md")),
-      false
-    );
-    await completeFixture(fDisabled);
-    const complete = await invoke(fDisabled, "report", "complete");
-    assert.equal(complete.exit, 0, complete.output.summary);
-    assert.equal(warningOf(complete.output), undefined);
-    assert.equal(
-      fs.existsSync(path.join(fDisabled.session, "diagnostics.md")),
-      false
-    );
-    assert.equal(
-      fs.readFileSync(diagnosticsJsonPath(fDisabled), "utf-8"),
-      "keep\n"
-    );
-  } finally {
-    fDisabled.cleanup();
-  }
+  fs.writeFileSync(
+    path.join(fDisabled.skillRoot, "config.local.jsonc"),
+    JSON.stringify(minimalConfig({ diagnostics: false }))
+  );
+  fs.writeFileSync(diagnosticsJsonPath(fDisabled), "keep\n");
+  const result = await invoke(fDisabled, "report", "render");
+  assert.equal(result.exit, 0);
+  assert.equal(
+    fs.existsSync(path.join(fDisabled.session, "diagnostics.md")),
+    false
+  );
+  await completeFixture(fDisabled);
+  const complete = await invoke(fDisabled, "report", "complete");
+  assert.equal(complete.exit, 0, complete.output.summary);
+  assert.equal(warningOf(complete.output), undefined);
+  assert.equal(
+    fs.existsSync(path.join(fDisabled.session, "diagnostics.md")),
+    false
+  );
+  assert.equal(
+    fs.readFileSync(diagnosticsJsonPath(fDisabled), "utf-8"),
+    "keep\n"
+  );
 });
 
 const enableDiagnostics = (f: { skillRoot: string }) => {
@@ -555,7 +498,6 @@ test("json write: report complete keeps its gate result and puts the JSON warnin
     );
   } finally {
     t.mock.restoreAll();
-    f.cleanup();
   }
 });
 
@@ -575,7 +517,6 @@ test("report complete names the error code of a failed diagnostics render", asyn
     );
   } finally {
     t.mock.restoreAll();
-    f.cleanup();
   }
 });
 
@@ -592,198 +533,170 @@ const ruledNote = (id: string, rule: string) => ({
 test("report complete returns the note warnings of the render, checked against the shipped headings", async () => {
   const f = await fixture(1);
 
-  try {
-    enableDiagnostics(f);
-    await completeFixture(f);
-    fs.mkdirSync(path.join(f.skillRoot, "references"), { recursive: true });
-    fs.writeFileSync(
-      path.join(f.skillRoot, "references", "review-rules.md"),
-      "# Rules\n\n## Adjudicate\n"
-    );
+  enableDiagnostics(f);
+  await completeFixture(f);
+  fs.mkdirSync(path.join(f.skillRoot, "references"), { recursive: true });
+  fs.writeFileSync(
+    path.join(f.skillRoot, "references", "review-rules.md"),
+    "# Rules\n\n## Adjudicate\n"
+  );
 
-    writeJson(path.join(f.session, ".state", "retro.json"), [
-      { id: "readme", component: "README.md" },
-      ruledNote("kept", "references/review-rules.md#adjudicate"),
-      ruledNote("stale", "references/review-rules.md#private-heading"),
-    ]);
-    const completed = await invoke(f, "report", "complete");
-    assert.equal(completed.exit, 0, completed.output.summary);
-    const warning = defined(warningOf(completed.output));
+  writeJson(path.join(f.session, ".state", "retro.json"), [
+    { id: "readme", component: "README.md" },
+    ruledNote("kept", "references/review-rules.md#adjudicate"),
+    ruledNote("stale", "references/review-rules.md#private-heading"),
+  ]);
+  const completed = await invoke(f, "report", "complete");
+  assert.equal(completed.exit, 0, completed.output.summary);
+  const warning = defined(warningOf(completed.output));
 
-    const rendered = await invoke(f, "diagnostics", "render");
-    assert.equal(rendered.exit, 0, rendered.output.summary);
-    assert.equal(warning, warningOf(rendered.output));
-    assert.ok(warning.includes("readme (unknown component)"), warning);
-    assert.match(warning, /Retro notes without a valid rule: stale\. /u);
-    assert.doesNotMatch(warning, /private/u);
-  } finally {
-    f.cleanup();
-  }
+  const rendered = await invoke(f, "diagnostics", "render");
+  assert.equal(rendered.exit, 0, rendered.output.summary);
+  assert.equal(warning, warningOf(rendered.output));
+  assert.ok(warning.includes("readme (unknown component)"), warning);
+  assert.match(warning, /Retro notes without a valid rule: stale\. /u);
+  assert.doesNotMatch(warning, /private/u);
 });
 
 test("report render leaves the retro warning to report complete", async () => {
   const f = await fixture(1);
 
-  try {
-    enableDiagnostics(f);
-    await completeFixture(f);
-    const rendered = await invoke(f, "report", "render");
-    assert.equal(rendered.exit, 0, rendered.output.summary);
-    assert.equal(warningOf(rendered.output), undefined);
-    assert.doesNotMatch(rendered.output.summary, /retro/iu);
+  enableDiagnostics(f);
+  await completeFixture(f);
+  const rendered = await invoke(f, "report", "render");
+  assert.equal(rendered.exit, 0, rendered.output.summary);
+  assert.equal(warningOf(rendered.output), undefined);
+  assert.doesNotMatch(rendered.output.summary, /retro/iu);
 
-    const completed = await invoke(f, "report", "complete");
-    assert.match(
-      defined(warningOf(completed.output)),
-      /^Host retro missing: /u
-    );
-  } finally {
-    f.cleanup();
-  }
+  const completed = await invoke(f, "report", "complete");
+  assert.match(defined(warningOf(completed.output)), /^Host retro missing: /u);
 });
 
 test("report render names each integration change as a new, edited or deleted file", async () => {
   const f = await fixture(1);
 
-  try {
-    f.artifact("edited.txt", "before\n");
-    f.artifact("removed.txt", "before\n");
-    const repo = await openIntegration(f);
-    fs.rmSync(path.join(repo.checkout, "removed.txt"));
-    await repo.commit({ "edited.txt": "after\n" });
+  f.artifact("edited.txt", "before\n");
+  f.artifact("removed.txt", "before\n");
+  const repo = await openIntegration(f);
+  fs.rmSync(path.join(repo.checkout, "removed.txt"));
+  await repo.commit({ "edited.txt": "after\n" });
 
-    const rendered = await invoke(f, "report", "render");
-    assert.equal(rendered.exit, 0, rendered.output.summary);
+  const rendered = await invoke(f, "report", "render");
+  assert.equal(rendered.exit, 0, rendered.output.summary);
 
-    const { changes } = readJson(
-      defined(rendered.output.path),
-      withFields({
-        changes: listOf(withFields({ action: jsonText, path: jsonText })),
-      })
-    );
+  const { changes } = readJson(
+    defined(rendered.output.path),
+    withFields({
+      changes: listOf(withFields({ action: jsonText, path: jsonText })),
+    })
+  );
 
-    assert.deepEqual(
-      changes.map(({ action, path: file }) => `${action} ${file}`),
-      ["MODIFY edited.txt", "DELETE removed.txt", "NEW src/task-1.ts"]
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.deepEqual(
+    changes.map(({ action, path: file }) => `${action} ${file}`),
+    ["MODIFY edited.txt", "DELETE removed.txt", "NEW src/task-1.ts"]
+  );
 });
 
 test("report render maps invalid or unreadable config to config-invalid", async () => {
   const f = await fixture();
 
-  try {
-    for (const config of ['{"diagnostics":"yes"}\n', "{broken"]) {
-      fs.writeFileSync(path.join(f.skillRoot, "config.local.jsonc"), config);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const result = await invoke(f, "report", "render");
-      assert.equal(result.exit, 2);
-      assert.equal(result.output.reason, "config-invalid");
-      assert.equal(
-        fs.existsSync(path.join(f.session, "report.walkthrough.md")),
-        false
-      );
-    }
-
-    // Higher-precedence config read error does not fall through
-    fs.rmSync(path.join(f.skillRoot, "config.local.jsonc"));
-    fs.mkdirSync(path.join(f.skillRoot, "config.local.jsonc"));
-    fs.writeFileSync(
-      path.join(f.skillRoot, "config.jsonc"),
-      JSON.stringify(minimalConfig({ diagnostics: true }))
-    );
+  for (const config of ['{"diagnostics":"yes"}\n', "{broken"]) {
+    fs.writeFileSync(path.join(f.skillRoot, "config.local.jsonc"), config);
     const result = await invoke(f, "report", "render");
     assert.equal(result.exit, 2);
     assert.equal(result.output.reason, "config-invalid");
-    assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), false);
-  } finally {
-    f.cleanup();
+    assert.equal(
+      fs.existsSync(path.join(f.session, "report.walkthrough.md")),
+      false
+    );
   }
+
+  // Higher-precedence config read error does not fall through
+  fs.rmSync(path.join(f.skillRoot, "config.local.jsonc"));
+  fs.mkdirSync(path.join(f.skillRoot, "config.local.jsonc"));
+  fs.writeFileSync(
+    path.join(f.skillRoot, "config.jsonc"),
+    JSON.stringify(minimalConfig({ diagnostics: true }))
+  );
+  const result = await invoke(f, "report", "render");
+  assert.equal(result.exit, 2);
+  assert.equal(result.output.reason, "config-invalid");
+  assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), false);
 });
 
 test("diagnostics damage cannot suppress successful report completion", async () => {
   const f = await fixture(1);
 
-  try {
-    fs.writeFileSync(
-      path.join(f.skillRoot, "config.local.jsonc"),
-      JSON.stringify(minimalConfig({ diagnostics: true }))
-    );
-    await completeFixture(f);
-    fs.writeFileSync(path.join(f.session, ".state", "retro.json"), "{bad");
-    writeCapture(f.session, "broken.json", { notACapture: true });
-    const rendered = await invoke(f, "report", "render");
-    assert.equal(rendered.exit, 0);
-    assert.match(
-      fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
-      /Collection health: partial/u
-    );
-    fs.rmSync(path.join(f.session, "diagnostics.md"));
-    fs.mkdirSync(path.join(f.session, "diagnostics.md"));
-    const result = await invoke(f, "report", "complete");
-    assert.equal(result.exit, 0, result.output.summary);
-    assert.equal(result.output.ok, true);
+  fs.writeFileSync(
+    path.join(f.skillRoot, "config.local.jsonc"),
+    JSON.stringify(minimalConfig({ diagnostics: true }))
+  );
+  await completeFixture(f);
+  fs.writeFileSync(path.join(f.session, ".state", "retro.json"), "{bad");
+  writeCapture(f.session, "broken.json", { notACapture: true });
+  const rendered = await invoke(f, "report", "render");
+  assert.equal(rendered.exit, 0);
+  assert.match(
+    fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
+    /Collection health: partial/u
+  );
+  fs.rmSync(path.join(f.session, "diagnostics.md"));
+  fs.mkdirSync(path.join(f.session, "diagnostics.md"));
+  const result = await invoke(f, "report", "complete");
+  assert.equal(result.exit, 0, result.output.summary);
+  assert.equal(result.output.ok, true);
 
-    assert.equal(
-      "diagnostics" in readJson(defined(result.output.path), withFields({})),
-      false
-    );
-    assert.ok(fs.existsSync(path.join(f.session, "report.walkthrough.md")));
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(
+    "diagnostics" in readJson(defined(result.output.path), withFields({})),
+    false
+  );
+  assert.ok(fs.existsSync(path.join(f.session, "report.walkthrough.md")));
 });
 
 test("a landed delivery renders its caller commit from source with its retained ref", async () => {
   const f = await fixture(1);
 
-  try {
-    const { base, head } = await completeFixture(f);
+  const { base, head } = await completeFixture(f);
 
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "tool",
-        data: {
-          phase: "delivered",
-          dest: { path: f.root, branch: "main" },
-          from: base,
-          source: head,
-        },
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      data: {
+        phase: "delivered",
+        dest: { path: f.root, branch: "main" },
+        from: base,
+        source: head,
       },
-      f.deps
-    );
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "tool",
-        data: { phase: "committed", commit: "d".repeat(40), source: head },
-      },
-      f.deps
-    );
-    const result = await invoke(f, "report", "render");
-    assert.equal(result.exit, 0);
+    },
+    f.deps
+  );
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      data: { phase: "committed", commit: "d".repeat(40), source: head },
+    },
+    f.deps
+  );
+  const result = await invoke(f, "report", "render");
+  assert.equal(result.exit, 0);
 
-    const text = fs.readFileSync(
-      path.join(f.session, "report.walkthrough.md"),
-      "utf-8"
-    );
+  const text = fs.readFileSync(
+    path.join(f.session, "report.walkthrough.md"),
+    "utf-8"
+  );
 
-    assert.match(text, /\n- \*\*Delivery:\*\* main · dddddddddddd\n/u);
-    assert.match(
-      text,
-      new RegExp(
-        `- Integration: source ${head} · commit d{40} · branch main · ref refs/dispatch/[^\\s/]+/delivered-source`,
-        "u"
-      )
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.match(text, /\n- \*\*Delivery:\*\* main · dddddddddddd\n/u);
+  assert.match(
+    text,
+    new RegExp(
+      `- Integration: source ${head} · commit d{40} · branch main · ref refs/dispatch/[^\\s/]+/delivered-source`,
+      "u"
+    )
+  );
 });
 
 const commitReviewFix = async (
@@ -825,58 +738,54 @@ const commitReviewFix = async (
 test("review fix status: no current verification leaves the fix not verified", async () => {
   const f = await fixture(1);
 
-  try {
-    const repo = await completeFixture(f);
+  const repo = await completeFixture(f);
 
-    const { head, reviewFix } = await commitReviewFix(
-      f,
-      repo,
-      3,
-      "repair accepted SHOULD"
-    );
+  const { head, reviewFix } = await commitReviewFix(
+    f,
+    repo,
+    3,
+    "repair accepted SHOULD"
+  );
 
-    const result = await invoke(f, "report", "render");
-    assert.equal(result.exit, 0);
+  const result = await invoke(f, "report", "render");
+  assert.equal(result.exit, 0);
 
-    const value = readJson(
-      defined(result.output.path),
-      withFields({
-        reviewFixes: listOf(
-          withFields({
-            commit: jsonText,
-            metadata: anything,
-            status: jsonText,
-          })
-        ),
-      })
-    );
+  const value = readJson(
+    defined(result.output.path),
+    withFields({
+      reviewFixes: listOf(
+        withFields({
+          commit: jsonText,
+          metadata: anything,
+          status: jsonText,
+        })
+      ),
+    })
+  );
 
-    assert.equal(value.reviewFixes.length, 1);
-    const fix = defined(value.reviewFixes[0]);
-    assert.equal(fix.commit, head);
-    assert.deepEqual(fix.metadata, reviewFix);
-    assert.equal(fix.status, "not verified");
+  assert.equal(value.reviewFixes.length, 1);
+  const fix = defined(value.reviewFixes[0]);
+  assert.equal(fix.commit, head);
+  assert.deepEqual(fix.metadata, reviewFix);
+  assert.equal(fix.status, "not verified");
 
-    const text = fs.readFileSync(
-      path.join(f.session, "report.walkthrough.md"),
-      "utf-8"
-    );
+  const text = fs.readFileSync(
+    path.join(f.session, "report.walkthrough.md"),
+    "utf-8"
+  );
 
-    assert.match(text, /R3-F001/u);
-    assert.match(text, /not verified/iu);
-    assert.doesNotMatch(text, /verified but not re-reviewed/iu);
+  assert.match(text, /R3-F001/u);
+  assert.match(text, /not verified/iu);
+  assert.doesNotMatch(text, /verified but not re-reviewed/iu);
 
-    // Without its paths the fix would look empty, so a failed read stops the render.
-    repo.git.fail((args) => args[0] === "diff-tree", {
-      exit: 128,
-      stderr: "fatal: unreadable commit",
-    });
-    const failed = await invoke(f, "report", "render");
-    assert.equal(failed.exit, 2);
-    assert.match(failed.output.summary, /fatal: unreadable commit/u);
-  } finally {
-    f.cleanup();
-  }
+  // Without its paths the fix would look empty, so a failed read stops the render.
+  repo.git.fail((args) => args[0] === "diff-tree", {
+    exit: 128,
+    stderr: "fatal: unreadable commit",
+  });
+  const failed = await invoke(f, "report", "render");
+  assert.equal(failed.exit, 2);
+  assert.match(failed.output.summary, /fatal: unreadable commit/u);
 });
 
 test("report render states the plan risk tier alone when its Risk field has no em-dash reason", async () => {
@@ -887,26 +796,20 @@ test("report render states the plan risk tier alone when its Risk field has no e
       /^- \*\*Merge risk:\*\* low — keeps old layout — and more$/mu,
     ],
   ] as const) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     const f = await fixture(1);
 
-    try {
-      fs.writeFileSync(
-        path.join(f.root, "report.plan.md"),
-        withHeader(reportPlan(1), { risk })
-      );
+    fs.writeFileSync(
+      path.join(f.root, "report.plan.md"),
+      withHeader(reportPlan(1), { risk })
+    );
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const result = await invoke(f, "report", "render");
-      assert.equal(result.exit, 0, result.output.summary);
+    const result = await invoke(f, "report", "render");
+    assert.equal(result.exit, 0, result.output.summary);
 
-      assert.match(
-        fs.readFileSync(path.join(f.session, "report.walkthrough.md"), "utf-8"),
-        expected
-      );
-    } finally {
-      f.cleanup();
-    }
+    assert.match(
+      fs.readFileSync(path.join(f.session, "report.walkthrough.md"), "utf-8"),
+      expected
+    );
   }
 });
 
@@ -925,351 +828,343 @@ const reviewedFixOf = (output: { path: string | null }) =>
 test("review fix status: completed re-review retains earlier fixes and their paths", async () => {
   const f = await fixture(1);
 
-  try {
-    const source = withHeader(reportPlan(1), {
-      risk: "med — inspect the delivered behavior",
-    }).replace(
+  const source = withHeader(reportPlan(1), {
+    risk: "med — inspect the delivered behavior",
+  }).replace(
+    "## Task Map",
+    [
+      "## At a Glance",
+      "- **What:** Plan output is delivered without a legacy summary.",
+      "- **How it works:** The renderer joins the bound plan with ledger facts.",
+      "",
       "## Task Map",
-      [
-        "## At a Glance",
-        "- **What:** Plan output is delivered without a legacy summary.",
-        "- **How it works:** The renderer joins the bound plan with ledger facts.",
-        "",
-        "## Task Map",
-      ].join("\n")
-    );
+    ].join("\n")
+  );
 
-    fs.writeFileSync(path.join(f.root, "report.plan.md"), source);
-    f.artifact(
-      "parent.design.md",
-      [
-        "# Parent design",
-        "",
-        "## At a Glance",
-        "- **What:** Requests pass through the gateway to storage.",
-        "- **How it works:** The gateway validates requests before storage.",
-        "",
-        "- Text summary: The map shows the request boundary.",
-        "",
-        "| Component | Boundary |",
-        "| --- | --- |",
-        "| Gateway | Validates requests |",
-        "| Store | Persists responses |",
-        "",
-        "```mermaid",
-        "flowchart LR",
-        "  Gateway --> Store",
-        "```",
-        "",
-      ].join("\n")
-    );
-    await recordBound(f, {
-      spec: "brief.spec.md",
-      plan: "report.plan.md",
-      design: "parent.design.md",
-    });
-    await appendRecords(
-      f.session,
-      {
-        kind: "focus",
-        by: "orchestrator",
-        key: "focus:report",
-        data: {
-          bullets: [
+  fs.writeFileSync(path.join(f.root, "report.plan.md"), source);
+  f.artifact(
+    "parent.design.md",
+    [
+      "# Parent design",
+      "",
+      "## At a Glance",
+      "- **What:** Requests pass through the gateway to storage.",
+      "- **How it works:** The gateway validates requests before storage.",
+      "",
+      "- Text summary: The map shows the request boundary.",
+      "",
+      "| Component | Boundary |",
+      "| --- | --- |",
+      "| Gateway | Validates requests |",
+      "| Store | Persists responses |",
+      "",
+      "```mermaid",
+      "flowchart LR",
+      "  Gateway --> Store",
+      "```",
+      "",
+    ].join("\n")
+  );
+  await recordBound(f, {
+    spec: "brief.spec.md",
+    plan: "report.plan.md",
+    design: "parent.design.md",
+  });
+  await appendRecords(
+    f.session,
+    {
+      kind: "focus",
+      by: "orchestrator",
+      key: "focus:report",
+      data: {
+        bullets: [
+          {
+            text: "Inspect the delivered retry boundary.",
+            evidence: "evidence/retry-boundary.md",
+          },
+        ],
+      },
+    },
+    f.deps
+  );
+
+  saveRound(f.session, "review-alpha", 1, {
+    metadata: {
+      cap: 3,
+      spec: { path: "/work.spec.md", hash: "x" },
+      target: { base: "c".repeat(40), head: "d".repeat(40) },
+    },
+    findings: [
+      { id: "R1-F001", severity: "SHOULD" },
+      { id: "R1-F002", severity: "SHOULD" },
+    ],
+  });
+  await appendRecords(
+    f.session,
+    {
+      kind: "ruling",
+      by: "orchestrator",
+      key: "reject-prior-should",
+      data: {
+        subject: "review:review-alpha:R1-F001",
+        ruling: "rejected",
+        rationale: "The change is not needed",
+      },
+    },
+    f.deps
+  );
+  await appendRecords(
+    f.session,
+    {
+      kind: "ruling",
+      by: "orchestrator",
+      key: "defer-prior-should",
+      data: {
+        subject: "review:review-alpha:R1-F002",
+        ruling: "deferred",
+        rationale: "More evidence is needed",
+      },
+    },
+    f.deps
+  );
+
+  const repo = await completeFixture(f);
+  const { base, head: baseline } = repo;
+
+  const { head: commit, tree } = await commitReviewFix(
+    f,
+    repo,
+    3,
+    "repair accepted SHOULD"
+  );
+
+  const fold = foldLedger(f.session);
+  const artifacts = currentHashes(f.root, binding(fold));
+
+  const finding = {
+    id: "R3-F001",
+    severity: "SHOULD",
+    category: "correctness",
+    locus: "src/task-1.ts:L1",
+    defect: "The assertion is wrong",
+    proposedFix: "Correct the assertion",
+    sources: ["reviewer"],
+    scope: "in",
+  };
+
+  const integrationRound = (head: string) => ({
+    cap: 3,
+    startSeq: foldLedger(f.session).lastSeq,
+    target: { base, head },
+    artifacts,
+    spec: { path: "/work.spec.md", hash: artifacts.spec },
+    roster: [{ slot: "reviewer", reserve: false }],
+  });
+
+  saveRound(f.session, "code-integration", 3, {
+    metadata: { ...integrationRound(baseline), scope: "Full review" },
+    slots: [
+      doneSlot("reviewer", {
+        text: JSON.stringify({
+          status: "FINDINGS",
+          findings: [
             {
-              text: "Inspect the delivered retry boundary.",
-              evidence: "evidence/retry-boundary.md",
+              impact: "degrades",
+              trigger: "realistic",
+              locus: "src/task-1.ts:L1",
+              tag: "correctness",
+              defect: finding.defect,
+              proposedFix: finding.proposedFix,
             },
           ],
-        },
-      },
-      f.deps
-    );
-
-    saveRound(f.session, "review-alpha", 1, {
-      metadata: {
-        cap: 3,
-        spec: { path: "/work.spec.md", hash: "x" },
-        target: { base: "c".repeat(40), head: "d".repeat(40) },
-      },
-      findings: [
-        { id: "R1-F001", severity: "SHOULD" },
-        { id: "R1-F002", severity: "SHOULD" },
-      ],
-    });
-    await appendRecords(
-      f.session,
-      {
-        kind: "ruling",
-        by: "orchestrator",
-        key: "reject-prior-should",
-        data: {
-          subject: "review:review-alpha:R1-F001",
-          ruling: "rejected",
-          rationale: "The change is not needed",
-        },
-      },
-      f.deps
-    );
-    await appendRecords(
-      f.session,
-      {
-        kind: "ruling",
-        by: "orchestrator",
-        key: "defer-prior-should",
-        data: {
-          subject: "review:review-alpha:R1-F002",
-          ruling: "deferred",
-          rationale: "More evidence is needed",
-        },
-      },
-      f.deps
-    );
-
-    const repo = await completeFixture(f);
-    const { base, head: baseline } = repo;
-
-    const { head: commit, tree } = await commitReviewFix(
-      f,
-      repo,
-      3,
-      "repair accepted SHOULD"
-    );
-
-    const fold = foldLedger(f.session);
-    const artifacts = currentHashes(f.root, binding(fold));
-
-    const finding = {
-      id: "R3-F001",
-      severity: "SHOULD",
-      category: "correctness",
-      locus: "src/task-1.ts:L1",
-      defect: "The assertion is wrong",
-      proposedFix: "Correct the assertion",
-      sources: ["reviewer"],
-      scope: "in",
-    };
-
-    const integrationRound = (head: string) => ({
-      cap: 3,
-      startSeq: foldLedger(f.session).lastSeq,
-      target: { base, head },
-      artifacts,
-      spec: { path: "/work.spec.md", hash: artifacts.spec },
-      roster: [{ slot: "reviewer", reserve: false }],
-    });
-
-    saveRound(f.session, "code-integration", 3, {
-      metadata: { ...integrationRound(baseline), scope: "Full review" },
-      slots: [
-        doneSlot("reviewer", {
-          text: JSON.stringify({
-            status: "FINDINGS",
-            findings: [
-              {
-                impact: "degrades",
-                trigger: "realistic",
-                locus: "src/task-1.ts:L1",
-                tag: "correctness",
-                defect: finding.defect,
-                proposedFix: finding.proposedFix,
-              },
-            ],
-          }),
         }),
-      ],
-      findings: [finding],
-    });
-    await appendRecords(
-      f.session,
-      {
-        kind: "ruling",
-        by: "orchestrator",
-        key: "accept-bounded-should",
-        data: {
-          subject: "review:code-integration:R3-F001",
-          ruling: "accepted",
-          fix: "proposed",
-          rationale: "The bounded correction is needed",
-        },
+      }),
+    ],
+    findings: [finding],
+  });
+  await appendRecords(
+    f.session,
+    {
+      kind: "ruling",
+      by: "orchestrator",
+      key: "accept-bounded-should",
+      data: {
+        subject: "review:code-integration:R3-F001",
+        ruling: "accepted",
+        fix: "proposed",
+        rationale: "The bounded correction is needed",
       },
-      f.deps
-    );
-    await recordPlanChecks(f, tree);
+    },
+    f.deps
+  );
+  await recordPlanChecks(f, tree);
 
-    const result = await invoke(f, "report", "render");
-    assert.equal(result.exit, 0);
+  const result = await invoke(f, "report", "render");
+  assert.equal(result.exit, 0);
 
-    const value = readJson(
-      defined(result.output.path),
-      withFields({
-        reviewFixes: listOf(
-          withFields({
-            status: jsonText,
-            verification: optional(
-              withFields({
-                criteria: listOf(jsonText),
-                contract: listOf(jsonText),
-                tree: jsonText,
-              })
-            ),
-          })
-        ),
-      })
-    );
+  const value = readJson(
+    defined(result.output.path),
+    withFields({
+      reviewFixes: listOf(
+        withFields({
+          status: jsonText,
+          verification: optional(
+            withFields({
+              criteria: listOf(jsonText),
+              contract: listOf(jsonText),
+              tree: jsonText,
+            })
+          ),
+        })
+      ),
+    })
+  );
 
-    assert.equal(
-      defined(defined(value.reviewFixes[0])).status,
-      "verified but not re-reviewed"
-    );
-    assert.deepEqual(
-      defined(defined(value.reviewFixes[0])).verification?.criteria,
-      ["SC1"]
-    );
-    assert.deepEqual(
-      defined(defined(value.reviewFixes[0])).verification?.contract,
-      ["contract"]
-    );
-    assert.equal(
-      defined(defined(value.reviewFixes[0])).verification?.tree,
-      tree
-    );
+  assert.equal(
+    defined(defined(value.reviewFixes[0])).status,
+    "verified but not re-reviewed"
+  );
+  assert.deepEqual(
+    defined(defined(value.reviewFixes[0])).verification?.criteria,
+    ["SC1"]
+  );
+  assert.deepEqual(
+    defined(defined(value.reviewFixes[0])).verification?.contract,
+    ["contract"]
+  );
+  assert.equal(defined(defined(value.reviewFixes[0])).verification?.tree, tree);
 
-    const text = fs.readFileSync(
+  const text = fs.readFileSync(
+    path.join(f.session, "report.walkthrough.md"),
+    "utf-8"
+  );
+
+  assert.match(
+    text,
+    /- \*\*What:\*\* Plan output is delivered without a legacy summary\./u
+  );
+
+  const focus = text.slice(
+    text.indexOf("## Review Focus"),
+    text.indexOf("## Behaviour Changes")
+  );
+
+  assert.match(
+    focus,
+    /- \*\*Merge risk:\*\* med — inspect the delivered behavior/u
+  );
+  assert.match(focus, /Rejected SHOULD finding review-alpha:R1-F001/u);
+  assert.match(
+    focus,
+    /Deferred finding review-alpha:R1-F002 — see Deviations & Follow-ups/u
+  );
+  assert.doesNotMatch(focus, /More evidence is needed/iu);
+  assert.match(
+    focus,
+    /Inspect the delivered retry boundary\. — Evidence: \[evidence\/retry-boundary\.md\]\(evidence\/retry-boundary\.md\)/u
+  );
+
+  const deviations = text.slice(
+    text.indexOf("## Deviations & Follow-ups"),
+    text.indexOf("## Review Findings & Resolutions")
+  );
+
+  assert.match(deviations, /- Follow-up: deferred review-alpha:R1-F002/u);
+
+  const visuals = text.slice(
+    text.indexOf("## Visuals"),
+    text.indexOf("## Behaviour Changes")
+  );
+
+  assert.match(visuals, /\[design visuals\]\(/u);
+  assert.doesNotMatch(visuals, /\| Component \| Boundary \|/u);
+  const bind = defined(binding(foldLedger(f.session)));
+
+  const hashes = currentHashes(f.root, bind);
+  const appendix = defined(text.split("## Appendix")[1]);
+
+  assert.ok(
+    appendix.includes(
+      `Spec: [brief.spec.md](${path.relative(f.session, path.join(f.root, "brief.spec.md")).replaceAll("\\", "/")}) · sha256:${defined(hashes.spec).slice(7, 19)}`
+    )
+  );
+  assert.ok(
+    appendix.includes(
+      `Plan: [report.plan.md](${path.relative(f.session, path.join(f.root, "report.plan.md")).replaceAll("\\", "/")}) · sha256:${defined(hashes.plan).slice(7, 19)}`
+    )
+  );
+
+  saveRound(f.session, "code-integration", 4, {
+    metadata: {
+      ...integrationRound(commit),
+      mode: "rereview",
+      scope: "Re-review round 4 (full)",
+    },
+    slots: [doneSlot("reviewer")],
+    findings: [],
+  });
+  const reviewed = await invoke(f, "report", "render");
+  assert.equal(reviewed.exit, 0);
+
+  assert.equal(
+    reviewedFixOf(reviewed.output).status,
+    "re-reviewed",
+    "Retain the fix after the integration review starts after it"
+  );
+  assert.match(
+    focus,
+    /Review fix R3-F001: verified but not re-reviewed — see Deviations & Follow-ups/u
+  );
+  assert.match(
+    deviations,
+    new RegExp(
+      `- Deviation: review fix R3-F001: verified but not re-reviewed; commit ${commit.slice(0, 12)}; paths src/shared\\.ts, src/task-1\\.ts`,
+      "u"
+    )
+  );
+
+  saveRound(f.session, "code-integration", 5, {
+    metadata: {
+      generation: 2,
+      target: { head: commit },
+      mode: "rereview",
+      scope: "Re-review round 5 (full)",
+    },
+  });
+
+  for (const removed of [false, true]) {
+    if (removed) {
+      fs.rmSync(integrationDir(f.session), {
+        recursive: true,
+      });
+    }
+
+    const rendered = await invoke(f, "report", "render");
+    assert.equal(rendered.exit, 0, rendered.output.summary);
+
+    const fix = reviewedFixOf(rendered.output);
+    assert.equal(fix.status, "re-reviewed");
+    assert.deepEqual(fix.paths, ["src/shared.ts", "src/task-1.ts"]);
+
+    const retained = fs.readFileSync(
       path.join(f.session, "report.walkthrough.md"),
       "utf-8"
     );
 
-    assert.match(
-      text,
-      /- \*\*What:\*\* Plan output is delivered without a legacy summary\./u
-    );
-
-    const focus = text.slice(
-      text.indexOf("## Review Focus"),
-      text.indexOf("## Behaviour Changes")
-    );
-
-    assert.match(
-      focus,
-      /- \*\*Merge risk:\*\* med — inspect the delivered behavior/u
-    );
-    assert.match(focus, /Rejected SHOULD finding review-alpha:R1-F001/u);
-    assert.match(
-      focus,
-      /Deferred finding review-alpha:R1-F002 — see Deviations & Follow-ups/u
-    );
-    assert.doesNotMatch(focus, /More evidence is needed/iu);
-    assert.match(
-      focus,
-      /Inspect the delivered retry boundary\. — Evidence: \[evidence\/retry-boundary\.md\]\(evidence\/retry-boundary\.md\)/u
-    );
-
-    const deviations = text.slice(
-      text.indexOf("## Deviations & Follow-ups"),
-      text.indexOf("## Review Findings & Resolutions")
-    );
-
-    assert.match(deviations, /- Follow-up: deferred review-alpha:R1-F002/u);
-
-    const visuals = text.slice(
-      text.indexOf("## Visuals"),
-      text.indexOf("## Behaviour Changes")
-    );
-
-    assert.match(visuals, /\[design visuals\]\(/u);
-    assert.doesNotMatch(visuals, /\| Component \| Boundary \|/u);
-    const bind = defined(binding(foldLedger(f.session)));
-
-    const hashes = currentHashes(f.root, bind);
-    const appendix = defined(text.split("## Appendix")[1]);
-
-    assert.ok(
-      appendix.includes(
-        `Spec: [brief.spec.md](${path.relative(f.session, path.join(f.root, "brief.spec.md")).replaceAll("\\", "/")}) · sha256:${defined(hashes.spec).slice(7, 19)}`
-      )
-    );
-    assert.ok(
-      appendix.includes(
-        `Plan: [report.plan.md](${path.relative(f.session, path.join(f.root, "report.plan.md")).replaceAll("\\", "/")}) · sha256:${defined(hashes.plan).slice(7, 19)}`
-      )
-    );
-
-    saveRound(f.session, "code-integration", 4, {
-      metadata: {
-        ...integrationRound(commit),
-        mode: "rereview",
-        scope: "Re-review round 4 (full)",
-      },
-      slots: [doneSlot("reviewer")],
-      findings: [],
-    });
-    const reviewed = await invoke(f, "report", "render");
-    assert.equal(reviewed.exit, 0);
-
-    assert.equal(
-      reviewedFixOf(reviewed.output).status,
-      "re-reviewed",
-      "Retain the fix after the integration review starts after it"
+    assert.doesNotMatch(
+      retained.slice(
+        retained.indexOf("## Review Focus"),
+        retained.indexOf("## Behaviour Changes")
+      ),
+      /Review fix R3-F001/u
     );
     assert.match(
-      focus,
-      /Review fix R3-F001: verified but not re-reviewed — see Deviations & Follow-ups/u
-    );
-    assert.match(
-      deviations,
+      retained,
       new RegExp(
-        `- Deviation: review fix R3-F001: verified but not re-reviewed; commit ${commit.slice(0, 12)}; paths src/shared\\.ts, src/task-1\\.ts`,
+        `- Deviation: review fix R3-F001: re-reviewed; commit ${commit.slice(0, 12)}; paths src/shared\\.ts, src/task-1\\.ts`,
         "u"
       )
     );
-
-    saveRound(f.session, "code-integration", 5, {
-      metadata: {
-        generation: 2,
-        target: { head: commit },
-        mode: "rereview",
-        scope: "Re-review round 5 (full)",
-      },
-    });
-
-    for (const removed of [false, true]) {
-      if (removed) {
-        fs.rmSync(integrationDir(f.session), {
-          recursive: true,
-        });
-      }
-
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const rendered = await invoke(f, "report", "render");
-      assert.equal(rendered.exit, 0, rendered.output.summary);
-
-      const fix = reviewedFixOf(rendered.output);
-      assert.equal(fix.status, "re-reviewed");
-      assert.deepEqual(fix.paths, ["src/shared.ts", "src/task-1.ts"]);
-
-      const retained = fs.readFileSync(
-        path.join(f.session, "report.walkthrough.md"),
-        "utf-8"
-      );
-
-      assert.doesNotMatch(
-        retained.slice(
-          retained.indexOf("## Review Focus"),
-          retained.indexOf("## Behaviour Changes")
-        ),
-        /Review fix R3-F001/u
-      );
-      assert.match(
-        retained,
-        new RegExp(
-          `- Deviation: review fix R3-F001: re-reviewed; commit ${commit.slice(0, 12)}; paths src/shared\\.ts, src/task-1\\.ts`,
-          "u"
-        )
-      );
-    }
-  } finally {
-    f.cleanup();
   }
 });
 
@@ -1281,74 +1176,70 @@ for (const roundKind of [
   test(`review fix status: ${roundKind} rounds do not count as re-review`, async () => {
     const f = await fixture(1);
 
-    try {
-      const repo = await completeFixture(f);
-      const { head, tree } = await commitReviewFix(f, repo, 1, "repair");
+    const repo = await completeFixture(f);
+    const { head, tree } = await commitReviewFix(f, repo, 1, "repair");
 
-      await recordPlanChecks(f, tree);
+    await recordPlanChecks(f, tree);
 
-      const round = {
-        generation: 2,
-        target: { head },
-        scope:
-          roundKind === "confirmation-only"
-            ? "Re-review round 2 (confirmation-only)"
-            : "Re-review round 2 (full)",
-        mode: roundKind === "confirmation-only" ? "confirmation" : "rereview",
-        roster: [
-          { slot: "codex[0]", reserve: false },
-          { slot: "codex[1]", reserve: true },
-        ],
-      };
+    const round = {
+      generation: 2,
+      target: { head },
+      scope:
+        roundKind === "confirmation-only"
+          ? "Re-review round 2 (confirmation-only)"
+          : "Re-review round 2 (full)",
+      mode: roundKind === "confirmation-only" ? "confirmation" : "rereview",
+      roster: [
+        { slot: "codex[0]", reserve: false },
+        { slot: "codex[1]", reserve: true },
+      ],
+    };
 
-      const dir = saveRound(f.session, "code-integration", 2, {
-        metadata: round,
-        slots: [
-          roundKind === "all-failed"
-            ? failedSlot("codex[0]")
-            : doneSlot("codex[0]"),
-        ],
-        ...(roundKind !== "unfinished" && { findings: [] }),
+    const dir = saveRound(f.session, "code-integration", 2, {
+      metadata: round,
+      slots: [
+        roundKind === "all-failed"
+          ? failedSlot("codex[0]")
+          : doneSlot("codex[0]"),
+      ],
+      ...(roundKind !== "unfinished" && { findings: [] }),
+    });
+
+    saveSlot(dir, doneSlot("codex[0]"));
+
+    const status = async () => {
+      const result = await invoke(f, "report", "render");
+      assert.equal(result.exit, 0, result.output.summary);
+
+      return readJson(
+        defined(result.output.path),
+        withFields({ reviewFixes: listOf(withFields({ status: jsonText })) })
+      ).reviewFixes[0]?.status;
+    };
+
+    assert.equal(await status(), "verified but not re-reviewed");
+
+    if (roundKind === "unfinished") {
+      fs.rmSync(integrationDir(f.session), {
+        recursive: true,
+      });
+      assert.equal(await status(), "not verified");
+    }
+
+    if (roundKind === "all-failed") {
+      saveSlot(
+        dir,
+        doneSlot("codex[0]", { responder: { slot: "codex[1]" } }),
+        2
+      );
+      assert.equal(await status(), "re-reviewed");
+
+      // A reviewed commit that Git pruned proves no review, and the report still renders.
+      saveRound(f.session, "code-integration", 2, {
+        metadata: { ...round, target: { head: "e".repeat(40) } },
       });
 
-      saveSlot(dir, doneSlot("codex[0]"));
-
-      const status = async () => {
-        const result = await invoke(f, "report", "render");
-        assert.equal(result.exit, 0, result.output.summary);
-
-        return readJson(
-          defined(result.output.path),
-          withFields({ reviewFixes: listOf(withFields({ status: jsonText })) })
-        ).reviewFixes[0]?.status;
-      };
-
       assert.equal(await status(), "verified but not re-reviewed");
-
-      if (roundKind === "unfinished") {
-        fs.rmSync(integrationDir(f.session), {
-          recursive: true,
-        });
-        assert.equal(await status(), "not verified");
-      }
-
-      if (roundKind === "all-failed") {
-        saveSlot(
-          dir,
-          doneSlot("codex[0]", { responder: { slot: "codex[1]" } }),
-          2
-        );
-        assert.equal(await status(), "re-reviewed");
-
-        // A reviewed commit that Git pruned proves no review, and the report still renders.
-        saveRound(f.session, "code-integration", 2, {
-          metadata: { ...round, target: { head: "e".repeat(40) } },
-        });
-
-        assert.equal(await status(), "verified but not re-reviewed");
-      }
-    } finally {
-      f.cleanup();
     }
   });
 }
@@ -1356,181 +1247,162 @@ for (const roundKind of [
 test("walkthrough reports coverage unreadable state and open slots beside review-fix records", async () => {
   const f = await fixture(1);
 
-  try {
-    const repo = await completeFixture(f);
-    await commitReviewFix(f, repo, 1, "repair accepted SHOULD");
+  const repo = await completeFixture(f);
+  await commitReviewFix(f, repo, 1, "repair accepted SHOULD");
 
-    const dir = saveRound(f.session, "code-integration", 1, {
-      metadata: {
-        cap: 3,
-        startSeq: 0,
-        scope: "Full review",
-        target: { base: repo.base, head: repo.head },
-        spec: {
-          path: path.join(f.root, "brief.spec.md"),
-          hash: `sha256:${"a".repeat(64)}`,
-        },
-        roster: [
-          { slot: "codex[0]", reserve: false },
-          { slot: "opencode[1]", reserve: false },
-        ],
+  const dir = saveRound(f.session, "code-integration", 1, {
+    metadata: {
+      cap: 3,
+      startSeq: 0,
+      scope: "Full review",
+      target: { base: repo.base, head: repo.head },
+      spec: {
+        path: path.join(f.root, "brief.spec.md"),
+        hash: `sha256:${"a".repeat(64)}`,
       },
-      slots: [doneSlot("opencode[1]"), failedSlot("codex[0]")],
-      findings: [],
-    });
+      roster: [
+        { slot: "codex[0]", reserve: false },
+        { slot: "opencode[1]", reserve: false },
+      ],
+    },
+    slots: [doneSlot("opencode[1]"), failedSlot("codex[0]")],
+    findings: [],
+  });
 
-    const render = async () => {
-      const result = await invoke(f, "report", "render");
-      assert.equal(result.exit, 0, result.output.summary);
+  const render = async () => {
+    const result = await invoke(f, "report", "render");
+    assert.equal(result.exit, 0, result.output.summary);
 
-      return fs.readFileSync(
-        path.join(f.session, "report.walkthrough.md"),
-        "utf-8"
-      );
-    };
+    return fs.readFileSync(
+      path.join(f.session, "report.walkthrough.md"),
+      "utf-8"
+    );
+  };
 
-    // A failed slot file with no failure entry cannot be trusted, yet the report still renders.
-    const unreadable = await render();
-    assert.match(unreadable, /^- Coverage state unreadable$/mu);
-    assert.match(unreadable, /R1-F001/u);
-    saveAttempts(dir, [failedAttempt("codex[0]", 1)]);
-    assert.match(await render(), /^- Open coverage slots: codex\[0\]$/mu);
-  } finally {
-    f.cleanup();
-  }
+  // A failed slot file with no failure entry cannot be trusted, yet the report still renders.
+  const unreadable = await render();
+  assert.match(unreadable, /^- Coverage state unreadable$/mu);
+  assert.match(unreadable, /R1-F001/u);
+  saveAttempts(dir, [failedAttempt("codex[0]", 1)]);
+  assert.match(await render(), /^- Open coverage slots: codex\[0\]$/mu);
 });
 
 test("report render lists every other report of the verification records once and the proof report only on its Report line", async () => {
   const f = await fixture();
 
-  try {
-    await completeFixture(f);
+  await completeFixture(f);
 
-    for (const name of [
-      "1/report.txt",
-      "1/report-2.txt",
-      "2/report.txt",
-      "2/notes.txt",
-    ]) {
-      fs.mkdirSync(path.join(f.session, "verification", path.dirname(name)), {
-        recursive: true,
-      });
-      fs.writeFileSync(
-        path.join(f.session, "verification", name),
-        "# Report\n"
-      );
-    }
-
-    for (const cycle of [1, 2]) {
-      fs.writeFileSync(
-        path.join(f.session, "verification", String(cycle), "claims.json"),
-        JSON.stringify({
-          rows: [
-            {
-              id: `C${cycle}`,
-              req: "REQ-1",
-              claim: "limited proof",
-              grade: "not proved",
-              reason: "no browser",
-            },
-          ],
-        })
-      );
-
-      // oxlint-disable-next-line eslint/no-await-in-loop -- records append in cycle order
-      await appendRecords(
-        f.session,
-        {
-          kind: "integrate",
-          by: "orchestrator",
-          data: {
-            phase: "verification",
-            cycle,
-            head: HEAD,
-            reason: `cycle ${cycle}`,
-            open: [],
-            report: `verification/${cycle}/report.txt`,
-            claims: [`verification/${cycle}/claims.json`],
-            ...(cycle === 2 && {
-              reports: [
-                "verification/1/report.txt",
-                "verification/2/report.txt",
-              ],
-            }),
-          },
-        },
-        f.deps
-      );
-    }
-
-    const rendered = await invoke(f, "report", "render");
-    assert.equal(rendered.exit, 0);
-
-    const text = fs.readFileSync(
-      path.join(f.session, "report.walkthrough.md"),
-      "utf-8"
-    );
-
-    assert.ok(
-      text.includes(
-        [
-          "- **Report:** [verification/2/report.txt](verification/2/report.txt)",
-          "- **Reports:**",
-          "  - [verification/1/report.txt](verification/1/report.txt)",
-          "  - [verification/1/report-2.txt](verification/1/report-2.txt)",
-        ].join("\n")
-      ),
-      text
-    );
-    assert.equal(text.split("[verification/2/report.txt]").length, 2);
-    assert.equal(text.split("[verification/1/report.txt]").length, 2);
-    assert.ok(!text.includes("notes.txt"));
-  } finally {
-    f.cleanup();
+  for (const name of [
+    "1/report.txt",
+    "1/report-2.txt",
+    "2/report.txt",
+    "2/notes.txt",
+  ]) {
+    fs.mkdirSync(path.join(f.session, "verification", path.dirname(name)), {
+      recursive: true,
+    });
+    fs.writeFileSync(path.join(f.session, "verification", name), "# Report\n");
   }
+
+  for (const cycle of [1, 2]) {
+    fs.writeFileSync(
+      path.join(f.session, "verification", String(cycle), "claims.json"),
+      JSON.stringify({
+        rows: [
+          {
+            id: `C${cycle}`,
+            req: "REQ-1",
+            claim: "limited proof",
+            grade: "not proved",
+            reason: "no browser",
+          },
+        ],
+      })
+    );
+
+    await appendRecords(
+      f.session,
+      {
+        kind: "integrate",
+        by: "orchestrator",
+        data: {
+          phase: "verification",
+          cycle,
+          head: HEAD,
+          reason: `cycle ${cycle}`,
+          open: [],
+          report: `verification/${cycle}/report.txt`,
+          claims: [`verification/${cycle}/claims.json`],
+          ...(cycle === 2 && {
+            reports: ["verification/1/report.txt", "verification/2/report.txt"],
+          }),
+        },
+      },
+      f.deps
+    );
+  }
+
+  const rendered = await invoke(f, "report", "render");
+  assert.equal(rendered.exit, 0);
+
+  const text = fs.readFileSync(
+    path.join(f.session, "report.walkthrough.md"),
+    "utf-8"
+  );
+
+  assert.ok(
+    text.includes(
+      [
+        "- **Report:** [verification/2/report.txt](verification/2/report.txt)",
+        "- **Reports:**",
+        "  - [verification/1/report.txt](verification/1/report.txt)",
+        "  - [verification/1/report-2.txt](verification/1/report-2.txt)",
+      ].join("\n")
+    ),
+    text
+  );
+  assert.equal(text.split("[verification/2/report.txt]").length, 2);
+  assert.equal(text.split("[verification/1/report.txt]").length, 2);
+  assert.ok(!text.includes("notes.txt"));
 });
 
 test("report render reports missing after a later failure on the same tree", async () => {
   const f = await fixture(1);
 
-  try {
-    const { tree } = await openIntegration(f);
-    await recordPlanChecks(f, tree);
+  const { tree } = await openIntegration(f);
+  await recordPlanChecks(f, tree);
 
-    const [command] = loadPlan(
-      foldLedger(f.session),
-      readManifest(f.session)
-    ).checks;
+  const [command] = loadPlan(
+    foldLedger(f.session),
+    readManifest(f.session)
+  ).checks;
 
-    const passed = await invoke(f, "report", "render");
-    assert.equal(passed.exit, 0);
-    assert.match(
-      passed.output.summary,
-      /SC verified 2, manual 0, waived 0, missing 0/u
-    );
+  const passed = await invoke(f, "report", "render");
+  assert.equal(passed.exit, 0);
+  assert.match(
+    passed.output.summary,
+    /SC verified 2, manual 0, waived 0, missing 0/u
+  );
 
-    await append(f, {
-      kind: "evidence",
-      by: "tool",
-      data: checkEvidence(defined(command), tree, { exit: 1 }),
-    });
+  await append(f, {
+    kind: "evidence",
+    by: "tool",
+    data: checkEvidence(defined(command), tree, { exit: 1 }),
+  });
 
-    const failed = await invoke(f, "report", "render");
-    assert.equal(failed.exit, 0);
-    assert.match(
-      failed.output.summary,
-      /SC verified 0, manual 0, waived 0, missing 2/u
-    );
+  const failed = await invoke(f, "report", "render");
+  assert.equal(failed.exit, 0);
+  assert.match(
+    failed.output.summary,
+    /SC verified 0, manual 0, waived 0, missing 2/u
+  );
 
-    const walkthrough = fs.readFileSync(
-      path.join(f.session, "report.walkthrough.md"),
-      "utf-8"
-    );
+  const walkthrough = fs.readFileSync(
+    path.join(f.session, "report.walkthrough.md"),
+    "utf-8"
+  );
 
-    assert.match(walkthrough, /- SC1 · No pass or waiver; see contract/u);
-  } finally {
-    f.cleanup();
-  }
+  assert.match(walkthrough, /- SC1 · No pass or waiver; see contract/u);
 });
 
 const putRoot = (f: { root: string }, relative: string, body: string) => {
@@ -1549,56 +1421,52 @@ const summaryAfterCleanSync = async (changed: boolean) => {
     )
   );
 
-  try {
-    const repo = await openIntegration(f);
+  const repo = await openIntegration(f);
 
-    await append(f, {
-      kind: "ruling",
-      by: "orchestrator",
-      data: {
-        subject: "inspection:SC1",
-        ruling: "met",
-        rationale: "read src/task-1.ts",
-      },
-    });
+  await append(f, {
+    kind: "ruling",
+    by: "orchestrator",
+    data: {
+      subject: "inspection:SC1",
+      ruling: "met",
+      rationale: "read src/task-1.ts",
+    },
+  });
 
-    const callerFile = {
-      [changed ? "src/task-1.ts" : "src/caller.ts"]: "caller\n",
-    };
+  const callerFile = {
+    [changed ? "src/task-1.ts" : "src/caller.ts"]: "caller\n",
+  };
 
-    for (const [name, body] of Object.entries(callerFile)) {
-      putRoot(f, name, body);
-    }
-
-    const caller = repo.git.commit(f.root);
-    const merge = await repo.commit(callerFile);
-
-    await append(f, {
-      kind: "integrate",
-      by: "tool",
-      data: {
-        phase: "synced",
-        from: repo.base,
-        to: caller,
-        head: repo.head,
-        merge: merge.head,
-      },
-    });
-
-    const rendered = await invoke(f, "report", "render");
-
-    assert.equal(rendered.exit, 0);
-
-    return {
-      summary: rendered.output.summary,
-      walkthrough: fs.readFileSync(
-        path.join(f.session, "report.walkthrough.md"),
-        "utf-8"
-      ),
-    };
-  } finally {
-    f.cleanup();
+  for (const [name, body] of Object.entries(callerFile)) {
+    putRoot(f, name, body);
   }
+
+  const caller = repo.git.commit(f.root);
+  const merge = await repo.commit(callerFile);
+
+  await append(f, {
+    kind: "integrate",
+    by: "tool",
+    data: {
+      phase: "synced",
+      from: repo.base,
+      to: caller,
+      head: repo.head,
+      merge: merge.head,
+    },
+  });
+
+  const rendered = await invoke(f, "report", "render");
+
+  assert.equal(rendered.exit, 0);
+
+  return {
+    summary: rendered.output.summary,
+    walkthrough: fs.readFileSync(
+      path.join(f.session, "report.walkthrough.md"),
+      "utf-8"
+    ),
+  };
 };
 
 test("report render counts an inspection that a clean sync preserved and asks again after a changed path", async () => {
@@ -1805,14 +1673,10 @@ const seedMissingSpec = (f: Fixture, noOp: boolean) => {
 const withProof = async (body: (f: ProofFixture) => Promise<void>) => {
   const f = await fixture();
 
-  try {
-    await completeFixture(f);
-    putSession(f, "verification/report.txt", "# Report\n");
-    putSession(f, "verification/proof.png", "png");
-    await body(f);
-  } finally {
-    f.cleanup();
-  }
+  await completeFixture(f);
+  putSession(f, "verification/report.txt", "# Report\n");
+  putSession(f, "verification/proof.png", "png");
+  await body(f);
 };
 
 const readOutput = (f: Fixture, name: string) => {
@@ -2048,7 +1912,6 @@ test("report render proof warnings name each spec form and stay silent for a no-
   ]);
 
   for (const noOp of [false, true]) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     await withProof(async (f) => {
       seedMissingSpec(f, noOp);
 
@@ -2492,120 +2355,105 @@ const assertLinksResolve = (f: Fixture, text: string) => {
 test("report render standalone summary writes only the summary without a bound plan", async () => {
   const f = await unboundFixture();
 
-  try {
-    await addOther(f, 1, [observedRow("A1", "REQ-1")], {
+  await addOther(f, 1, [observedRow("A1", "REQ-1")], {
+    outcome: "proved",
+    artifacts: ["verification/proof.png"],
+  });
+
+  const result = await invoke(f, "report", "render");
+  assert.equal(result.exit, 0, result.output.summary);
+  assert.deepEqual(
+    readJson(
+      defined(result.output.path),
+      withFields({
+        path: jsonText,
+        target: jsonText,
+        cycle: numeric,
+        outcome: jsonText,
+      })
+    ),
+    {
+      path: "verification-summary.md",
+      target: "other",
+      cycle: 1,
       outcome: "proved",
-      artifacts: ["verification/proof.png"],
-    });
+    }
+  );
 
-    const result = await invoke(f, "report", "render");
-    assert.equal(result.exit, 0, result.output.summary);
-    assert.deepEqual(
-      readJson(
-        defined(result.output.path),
-        withFields({
-          path: jsonText,
-          target: jsonText,
-          cycle: numeric,
-          outcome: jsonText,
-        })
-      ),
-      {
-        path: "verification-summary.md",
-        target: "other",
-        cycle: 1,
-        outcome: "proved",
-      }
-    );
+  const summary = defined(readOutput(f, "verification-summary.md"));
 
-    const summary = defined(readOutput(f, "verification-summary.md"));
-
-    assert.ok(
-      summary.startsWith(
-        "# Verification summary\n\n- **Target:** other tree (working tree or named revision)\n"
-      ),
-      summary
-    );
-    assert.ok(
-      summary.includes(
-        "| A1 | REQ-1 | claim A1 | observed | ran the flow → it worked | 1 | [proof.png](verification/proof.png) |  |"
-      ),
-      summary
-    );
-    assert.ok(
-      summary.includes("- A1: ![proof.png](verification/proof.png)"),
-      summary
-    );
-    // Another tree's record carries no plan checks, so the summary names no automated check.
-    assert.doesNotMatch(summary, /Checks run|Declared but not run/u);
-    assert.ok(
-      summary.includes(
-        "- **Report:** [verification/report.txt](verification/report.txt)"
-      ),
-      summary
-    );
-    assertLinksResolve(f, summary);
-    assert.deepEqual(
-      fs
-        .readdirSync(f.session)
-        .filter((name) => name.endsWith(".walkthrough.md")),
-      []
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.ok(
+    summary.startsWith(
+      "# Verification summary\n\n- **Target:** other tree (working tree or named revision)\n"
+    ),
+    summary
+  );
+  assert.ok(
+    summary.includes(
+      "| A1 | REQ-1 | claim A1 | observed | ran the flow → it worked | 1 | [proof.png](verification/proof.png) |  |"
+    ),
+    summary
+  );
+  assert.ok(
+    summary.includes("- A1: ![proof.png](verification/proof.png)"),
+    summary
+  );
+  // Another tree's record carries no plan checks, so the summary names no automated check.
+  assert.doesNotMatch(summary, /Checks run|Declared but not run/u);
+  assert.ok(
+    summary.includes(
+      "- **Report:** [verification/report.txt](verification/report.txt)"
+    ),
+    summary
+  );
+  assertLinksResolve(f, summary);
+  assert.deepEqual(
+    fs
+      .readdirSync(f.session)
+      .filter((name) => name.endsWith(".walkthrough.md")),
+    []
+  );
 });
 
 test("report render standalone summary lists later no-op records and shows a lone no-op without rows", async () => {
   const f = await unboundFixture();
 
-  try {
-    await addOther(f, 1, undefined, { reason: "no launch" });
-    await invoke(f, "report", "render");
+  await addOther(f, 1, undefined, { reason: "no launch" });
+  await invoke(f, "report", "render");
 
-    const only = defined(readOutput(f, "verification-summary.md"));
-    assert.ok(only.includes("- **Outcome:** no-op (cycle 1)"), only);
-    assert.ok(only.includes("  - Runtime claims: none recorded\n"), only);
-    assert.ok(!only.includes("No-op, cycle"), only);
+  const only = defined(readOutput(f, "verification-summary.md"));
+  assert.ok(only.includes("- **Outcome:** no-op (cycle 1)"), only);
+  assert.ok(only.includes("  - Runtime claims: none recorded\n"), only);
+  assert.ok(!only.includes("No-op, cycle"), only);
 
-    await addOther(f, 2, [inspectedRow("A1", "REQ-1")]);
-    await addOther(f, 3, undefined, { reason: "skipped again" });
-    await invoke(f, "report", "render");
+  await addOther(f, 2, [inspectedRow("A1", "REQ-1")]);
+  await addOther(f, 3, undefined, { reason: "skipped again" });
+  await invoke(f, "report", "render");
 
-    const later = defined(readOutput(f, "verification-summary.md"));
-    assert.ok(later.includes("- **Outcome:** partial (cycle 2)"), later);
-    assert.ok(later.includes("| A1 | REQ-1 | claim A1 |"), later);
-    assert.ok(later.includes("- No-op, cycle 3: skipped again"), later);
-  } finally {
-    f.cleanup();
-  }
+  const later = defined(readOutput(f, "verification-summary.md"));
+  assert.ok(later.includes("- **Outcome:** partial (cycle 2)"), later);
+  assert.ok(later.includes("| A1 | REQ-1 | claim A1 |"), later);
+  assert.ok(later.includes("- No-op, cycle 3: skipped again"), later);
 });
 
 test("report render standalone summary refuses without a bound plan and without a record of another tree", async () => {
   for (const withRecord of [false, true]) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     const f = await unboundFixture();
 
-    try {
-      if (withRecord) {
-        // A record without a target reads as an integration record and gives no summary.
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await addVerification(f, 1, { rows: [inspectedRow("A1", "REQ-1")] });
-      }
-
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const result = await invoke(f, "report", "render");
-      assert.equal(result.exit, 4);
-      assert.equal(result.output.reason, "lint-errors");
-      assert.match(
-        result.output.summary,
-        // NOTE: parity: report.ts emits this refusal summary that toolkit.md documents.
-        /No bound plan and no verification record of another tree/u
-      );
-      assert.equal(readOutput(f, "verification-summary.md"), undefined);
-    } finally {
-      f.cleanup();
+    if (withRecord) {
+      // A record without a target reads as an integration record and gives no summary.
+      await addVerification(f, 1, { rows: [inspectedRow("A1", "REQ-1")] });
     }
+
+    const result = await invoke(f, "report", "render");
+    assert.equal(result.exit, 4);
+    assert.equal(result.output.reason, "lint-errors");
+    assert.match(
+      result.output.summary,
+      // NOTE: parity: report.ts emits this refusal summary that toolkit.md documents.
+      /No bound plan and no verification record of another tree/u
+    );
+    assert.equal(readOutput(f, "verification-summary.md"), undefined);
   }
 });
 
@@ -2615,17 +2463,13 @@ test("report render standalone summary treats a bind record without a plan as un
     design: "brief.design.md",
   });
 
-  try {
-    await addOther(f, 1, [inspectedRow("A1", "REQ-1")]);
+  await addOther(f, 1, [inspectedRow("A1", "REQ-1")]);
 
-    const result = await invoke(f, "report", "render");
-    assert.equal(result.exit, 0, result.output.summary);
-    assert.ok(
-      defined(readOutput(f, "verification-summary.md")).includes("| A1 |")
-    );
-  } finally {
-    f.cleanup();
-  }
+  const result = await invoke(f, "report", "render");
+  assert.equal(result.exit, 0, result.output.summary);
+  assert.ok(
+    defined(readOutput(f, "verification-summary.md")).includes("| A1 |")
+  );
 });
 
 test("report render standalone summary writes both outputs in a bound session and returns summaryPath only with an other-tree record", async () => {

@@ -46,31 +46,27 @@ describe("CLI payload matrix and shell quoting", () => {
   test("a payload of - reads the bytes of a real pipe, without its BOM", async () => {
     const r = await toolkitRepo();
 
-    try {
-      const words = "feat: 日本語 café";
+    const words = "feat: 日本語 café";
 
-      const appended = runRepoCli(
-        ["ledger", "append", "-", "--session", r.session],
-        {
-          cwd: r.root,
-          input: `\uFEFF${JSON.stringify({
-            kind: "note",
-            by: "orchestrator",
-            key: "piped",
-            data: { text: words },
-          })}\n`,
-        }
-      );
+    const appended = runRepoCli(
+      ["ledger", "append", "-", "--session", r.session],
+      {
+        cwd: r.root,
+        input: `\uFEFF${JSON.stringify({
+          kind: "note",
+          by: "orchestrator",
+          key: "piped",
+          data: { text: words },
+        })}\n`,
+      }
+    );
 
-      assert.equal(appended.exit, 0, JSON.stringify(appended.output));
-      assert.equal(
-        rowsOf(foldLedger(r.session), "note").find((row) => row.key === "piped")
-          ?.data.text,
-        words
-      );
-    } finally {
-      r.cleanup();
-    }
+    assert.equal(appended.exit, 0, JSON.stringify(appended.output));
+    assert.equal(
+      rowsOf(foldLedger(r.session), "note").find((row) => row.key === "piped")
+        ?.data.text,
+      words
+    );
   });
 
   test(
@@ -79,52 +75,48 @@ describe("CLI payload matrix and shell quoting", () => {
     async () => {
       const r = await toolkitRepo();
 
-      try {
-        const utf8Msg = "feat(ps): 日本語 café — αβγ";
+      const utf8Msg = "feat(ps): 日本語 café — αβγ";
 
-        const records = JSON.stringify([
-          {
-            kind: "note",
-            by: "orchestrator",
-            key: "ps-stdin",
-            data: { text: utf8Msg },
-          },
-        ]);
+      const records = JSON.stringify([
+        {
+          kind: "note",
+          by: "orchestrator",
+          key: "ps-stdin",
+          data: { text: utf8Msg },
+        },
+      ]);
 
-        const recordsB64 = Buffer.from(records, "utf-8").toString("base64");
+      const recordsB64 = Buffer.from(records, "utf-8").toString("base64");
 
-        const psScript = [
-          "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
-          "$OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
-          `$json = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${recordsB64}'))`,
-          `$json | & '${process.execPath.replaceAll("'", "''")}' '${REPO_CLI.replaceAll("'", "''")}' ledger append - --session '${r.session.replaceAll("'", "''")}'`,
-        ].join("; ");
+      const psScript = [
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
+        "$OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
+        `$json = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${recordsB64}'))`,
+        `$json | & '${process.execPath.replaceAll("'", "''")}' '${REPO_CLI.replaceAll("'", "''")}' ledger append - --session '${r.session.replaceAll("'", "''")}'`,
+      ].join("; ");
 
-        const psAppend = spawnSync(
-          "powershell.exe",
-          ["-NoProfile", "-Command", psScript],
-          {
-            cwd: r.root,
-            env: REPO_CLI_ENV,
-            encoding: "utf-8",
-            windowsHide: true,
-          }
-        );
+      const psAppend = spawnSync(
+        "powershell.exe",
+        ["-NoProfile", "-Command", psScript],
+        {
+          cwd: r.root,
+          env: REPO_CLI_ENV,
+          encoding: "utf-8",
+          windowsHide: true,
+        }
+      );
 
-        assert.equal(
-          psAppend.status,
-          0,
-          defined(psAppend.stderr ?? psAppend.stdout, "ps output")
-        );
-        assert.equal(
-          rowsOf(foldLedger(r.session), "note").find(
-            (row) => row.key === "ps-stdin"
-          )?.data.text,
-          utf8Msg
-        );
-      } finally {
-        r.cleanup();
-      }
+      assert.equal(
+        psAppend.status,
+        0,
+        defined(psAppend.stderr ?? psAppend.stdout, "ps output")
+      );
+      assert.equal(
+        rowsOf(foldLedger(r.session), "note").find(
+          (row) => row.key === "ps-stdin"
+        )?.data.text,
+        utf8Msg
+      );
     }
   );
 
@@ -135,133 +127,128 @@ describe("CLI payload matrix and shell quoting", () => {
       const f = fixture({ responses: [{ text: "ps answer" }] });
       const r = await toolkitRepo();
 
-      try {
-        await r.approveLow();
+      await r.approveLow();
 
-        const initRes = await f.launch([
-          "session",
-          "init",
-          "--objective",
-          "PS inline quoting",
-          "--host",
-          "codex",
-        ]).done;
+      const initRes = await f.launch([
+        "session",
+        "init",
+        "--objective",
+        "PS inline quoting",
+        "--host",
+        "codex",
+      ]).done;
 
-        assert.equal(initRes.exit, 0, initRes.stderr);
+      assert.equal(initRes.exit, 0, initRes.stderr);
 
-        const session = narrow(
-          parseJson(initRes.stdout.trim()),
-          withFields({ path: text })
-        ).path;
+      const session = narrow(
+        parseJson(initRes.stdout.trim()),
+        withFields({ path: text })
+      ).path;
 
-        const binDir = path.dirname(path.join(f.dir, "bin", "opencode.cmd"));
+      const binDir = path.dirname(path.join(f.dir, "bin", "opencode.cmd"));
 
-        const pathValue = process.env["PATH"] ?? "";
+      const pathValue = process.env["PATH"] ?? "";
 
-        const env = {
-          ...process.env,
-          PATH: `${binDir}${path.delimiter}${pathValue}`,
-        };
+      const env = {
+        ...process.env,
+        PATH: `${binDir}${path.delimiter}${pathValue}`,
+      };
 
-        const inlineQuestion = 'Quote "check" & path/to/file?';
+      const inlineQuestion = 'Quote "check" & path/to/file?';
 
-        const psDelegate = `& '${process.execPath.replaceAll("'", "''")}' '${f.entry.replaceAll("'", "''")}' delegate run --text 'Quote \\"check\\" & path/to/file?' --session '${session.replaceAll("'", "''")}' --host codex --level low`;
+      const psDelegate = `& '${process.execPath.replaceAll("'", "''")}' '${f.entry.replaceAll("'", "''")}' delegate run --text 'Quote \\"check\\" & path/to/file?' --session '${session.replaceAll("'", "''")}' --host codex --level low`;
 
-        // NOTE: PowerShell 5.1 passes backslashed double-quotes safely to native executables; assert the exact state key of the question.
-        const delegateOut = spawnSync(
-          "powershell.exe",
-          ["-NoProfile", "-Command", psDelegate],
-          {
-            cwd: f.repo,
-            env,
-            encoding: "utf-8",
-            windowsHide: true,
-          }
-        );
+      // NOTE: PowerShell 5.1 passes backslashed double-quotes safely to native executables; assert the exact state key of the question.
+      const delegateOut = spawnSync(
+        "powershell.exe",
+        ["-NoProfile", "-Command", psDelegate],
+        {
+          cwd: f.repo,
+          env,
+          encoding: "utf-8",
+          windowsHide: true,
+        }
+      );
 
-        assert.equal(
-          delegateOut.status,
-          0,
-          defined(delegateOut.stderr ?? delegateOut.stdout, "ps output")
-        );
+      assert.equal(
+        delegateOut.status,
+        0,
+        defined(delegateOut.stderr ?? delegateOut.stdout, "ps output")
+      );
 
-        const delegateDigest = delegateStateKey({
-          host: "codex",
-          question: inlineQuestion,
-          level: "low",
-          pins: null,
-        });
+      const delegateDigest = delegateStateKey({
+        host: "codex",
+        question: inlineQuestion,
+        level: "low",
+        pins: null,
+      });
 
-        assert.equal(
-          fs.existsSync(
-            path.join(
-              session,
-              ".state",
-              "delegates",
-              delegateDigest,
-              "attempt-1",
-              "answers.json"
-            )
-          ),
-          true
-        );
+      assert.equal(
+        fs.existsSync(
+          path.join(
+            session,
+            ".state",
+            "delegates",
+            delegateDigest,
+            "attempt-1",
+            "answers.json"
+          )
+        ),
+        true
+      );
 
-        const psPlanPath = path.join(r.root, "work.plan.md");
+      const psPlanPath = path.join(r.root, "work.plan.md");
 
-        const beforeHash = defined(
-          currentHashes(r.root, binding(foldLedger(r.session))).plan,
-          "plan hash"
-        );
+      const beforeHash = defined(
+        currentHashes(r.root, binding(foldLedger(r.session))).plan,
+        "plan hash"
+      );
 
-        fs.writeFileSync(
-          psPlanPath,
-          fs
-            .readFileSync(psPlanPath, "utf-8")
-            .replace("implements behavior.", "implements ps inline.")
-        );
+      fs.writeFileSync(
+        psPlanPath,
+        fs
+          .readFileSync(psPlanPath, "utf-8")
+          .replace("implements behavior.", "implements ps inline.")
+      );
 
-        const jsonObj = JSON.stringify({
-          class: "non-intent",
-          affects: ["T1"],
-          rationale: 'PowerShell "quoted" edit',
-          diffRef: "ps-diff",
-          before: beforeHash,
-        });
+      const jsonObj = JSON.stringify({
+        class: "non-intent",
+        affects: ["T1"],
+        rationale: 'PowerShell "quoted" edit',
+        diffRef: "ps-diff",
+        before: beforeHash,
+      });
 
-        const psEscapedJson = jsonObj.replaceAll(
-          /(?<slashes>\\*)"/gu,
-          String.raw`$<slashes>$<slashes>\"`
-        );
+      const psEscapedJson = jsonObj.replaceAll(
+        /(?<slashes>\\*)"/gu,
+        String.raw`$<slashes>$<slashes>\"`
+      );
 
-        const psLint = `& '${process.execPath.replaceAll("'", "''")}' '${REPO_CLI.replaceAll("'", "''")}' lint run '${psPlanPath.replaceAll("'", "''")}' --% --json "${psEscapedJson}" --session "${r.session}"`;
+      const psLint = `& '${process.execPath.replaceAll("'", "''")}' '${REPO_CLI.replaceAll("'", "''")}' lint run '${psPlanPath.replaceAll("'", "''")}' --% --json "${psEscapedJson}" --session "${r.session}"`;
 
-        const lintOut = spawnSync(
-          "powershell.exe",
-          ["-NoProfile", "-Command", psLint],
-          {
-            cwd: r.root,
-            env: REPO_CLI_ENV,
-            encoding: "utf-8",
-            windowsHide: true,
-          }
-        );
+      const lintOut = spawnSync(
+        "powershell.exe",
+        ["-NoProfile", "-Command", psLint],
+        {
+          cwd: r.root,
+          env: REPO_CLI_ENV,
+          encoding: "utf-8",
+          windowsHide: true,
+        }
+      );
 
-        assert.equal(
-          lintOut.status,
-          0,
-          defined(lintOut.stderr ?? lintOut.stdout, "ps output")
-        );
+      assert.equal(
+        lintOut.status,
+        0,
+        defined(lintOut.stderr ?? lintOut.stdout, "ps output")
+      );
 
-        const lastEdit = defined(
-          foldLedger(r.session).records.findLast((row) => row.kind === "edit"),
-          "last edit"
-        );
+      const lastEdit = defined(
+        foldLedger(r.session).records.findLast((row) => row.kind === "edit"),
+        "last edit"
+      );
 
-        assert.equal(lastEdit.data.rationale, 'PowerShell "quoted" edit');
-      } finally {
-        f.cleanup();
-        r.cleanup();
-      }
+      assert.equal(lastEdit.data.rationale, 'PowerShell "quoted" edit');
     }
   );
 
@@ -271,55 +258,51 @@ describe("CLI payload matrix and shell quoting", () => {
     async () => {
       const r = await toolkitRepo();
 
-      try {
-        await r.approveLow();
+      await r.approveLow();
 
-        const planPath = path.join(r.root, "work.plan.md");
+      const planPath = path.join(r.root, "work.plan.md");
 
-        const beforeHash = defined(
-          currentHashes(r.root, binding(foldLedger(r.session))).plan,
-          "plan hash"
-        );
+      const beforeHash = defined(
+        currentHashes(r.root, binding(foldLedger(r.session))).plan,
+        "plan hash"
+      );
 
-        fs.writeFileSync(
-          planPath,
-          fs
-            .readFileSync(planPath, "utf-8")
-            .replace("implements behavior.", "implements sh inline.")
-        );
+      fs.writeFileSync(
+        planPath,
+        fs
+          .readFileSync(planPath, "utf-8")
+          .replace("implements behavior.", "implements sh inline.")
+      );
 
-        const editJson = JSON.stringify({
-          class: "non-intent",
-          affects: ["T1"],
-          rationale: "POSIX 'quoted' & spaced",
-          diffRef: "sh-diff",
-          before: beforeHash,
-        });
+      const editJson = JSON.stringify({
+        class: "non-intent",
+        affects: ["T1"],
+        rationale: "POSIX 'quoted' & spaced",
+        diffRef: "sh-diff",
+        before: beforeHash,
+      });
 
-        const shLintCmd = `${shQuote(process.execPath)} ${shQuote(REPO_CLI)} lint run ${shQuote(planPath)} --json ${shQuote(editJson)} --session ${shQuote(r.session)}`;
+      const shLintCmd = `${shQuote(process.execPath)} ${shQuote(REPO_CLI)} lint run ${shQuote(planPath)} --json ${shQuote(editJson)} --session ${shQuote(r.session)}`;
 
-        const shLint = spawnSync("sh", ["-c", shLintCmd], {
-          cwd: r.root,
-          env: REPO_CLI_ENV,
-          encoding: "utf-8",
-          windowsHide: true,
-        });
+      const shLint = spawnSync("sh", ["-c", shLintCmd], {
+        cwd: r.root,
+        env: REPO_CLI_ENV,
+        encoding: "utf-8",
+        windowsHide: true,
+      });
 
-        assert.equal(
-          shLint.status,
-          0,
-          defined(shLint.stderr ?? shLint.stdout, "sh output")
-        );
+      assert.equal(
+        shLint.status,
+        0,
+        defined(shLint.stderr ?? shLint.stdout, "sh output")
+      );
 
-        const lastEdit = defined(
-          foldLedger(r.session).records.findLast((row) => row.kind === "edit"),
-          "last edit"
-        );
+      const lastEdit = defined(
+        foldLedger(r.session).records.findLast((row) => row.kind === "edit"),
+        "last edit"
+      );
 
-        assert.equal(lastEdit.data.rationale, "POSIX 'quoted' & spaced");
-      } finally {
-        r.cleanup();
-      }
+      assert.equal(lastEdit.data.rationale, "POSIX 'quoted' & spaced");
     }
   );
 });
@@ -355,18 +338,14 @@ describe("bind paths on a real repository", () => {
     async () => {
       const r = await toolkitRepo();
 
-      try {
-        const shouted = swapDriveCase(path.join(r.root, "WORK.SPEC.MD"));
+      const shouted = swapDriveCase(path.join(r.root, "WORK.SPEC.MD"));
 
-        await bindSpec(r, "work.spec.md");
+      await bindSpec(r, "work.spec.md");
 
-        const bound = await bindSpec(r, shouted);
+      const bound = await bindSpec(r, shouted);
 
-        assert.equal(bound.deduped, true);
-        assert.equal(storedSpec(r), "work.spec.md");
-      } finally {
-        r.cleanup();
-      }
+      assert.equal(bound.deduped, true);
+      assert.equal(storedSpec(r), "work.spec.md");
     }
   );
 
@@ -390,7 +369,6 @@ describe("bind paths on a real repository", () => {
       assert.equal(storedSpec(r), "work.spec.md");
     } finally {
       fs.rmSync(linked, { force: true });
-      r.cleanup();
     }
   });
 
@@ -400,31 +378,27 @@ describe("bind paths on a real repository", () => {
     async () => {
       const r = await toolkitRepo();
 
-      try {
-        const short = spawnSync(
-          "powershell.exe",
-          [
-            "-NoProfile",
-            "-Command",
-            `(New-Object -ComObject Scripting.FileSystemObject).GetFolder('${r.root.replaceAll("'", "''")}').ShortPath`,
-          ],
-          { encoding: "utf-8", windowsHide: true }
-        );
+      const short = spawnSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-Command",
+          `(New-Object -ComObject Scripting.FileSystemObject).GetFolder('${r.root.replaceAll("'", "''")}').ShortPath`,
+        ],
+        { encoding: "utf-8", windowsHide: true }
+      );
 
-        assert.equal(short.status, 0, short.stderr);
+      assert.equal(short.status, 0, short.stderr);
 
-        await bindSpec(r, "work.spec.md");
+      await bindSpec(r, "work.spec.md");
 
-        const bound = await bindSpec(
-          r,
-          path.join(short.stdout.trim(), "work.spec.md")
-        );
+      const bound = await bindSpec(
+        r,
+        path.join(short.stdout.trim(), "work.spec.md")
+      );
 
-        assert.equal(bound.deduped, true);
-        assert.equal(storedSpec(r), "work.spec.md");
-      } finally {
-        r.cleanup();
-      }
+      assert.equal(bound.deduped, true);
+      assert.equal(storedSpec(r), "work.spec.md");
     }
   );
 });

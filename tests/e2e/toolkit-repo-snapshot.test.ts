@@ -40,37 +40,32 @@ it("a restored snapshot matches a fresh build and delivers the same tree", async
   const fresh = await toolkitRepo(FILE_PLAN, base);
   const copy = await ready();
 
-  try {
-    await landTask(fresh);
-    await change(fresh);
+  await landTask(fresh);
+  await change(fresh);
 
-    const want = observed(fresh);
+  const want = observed(fresh);
 
-    assert.ok(want.trees.length > 1, JSON.stringify(want.trees));
-    assert.deepEqual(observed(copy.r), want);
+  assert.ok(want.trees.length > 1, JSON.stringify(want.trees));
+  assert.deepEqual(observed(copy.r), want);
 
-    for (const tree of want.trees) {
-      assert.ok(!tree.startsWith(".."), `${tree} leaves the copy root`);
-    }
-
-    const delivered = await Promise.all(
-      [fresh, copy.r].map(async (r) => {
-        const done = await deliverCommit(r);
-
-        assert.equal(done.exit, 0, JSON.stringify(done));
-
-        return {
-          committed: narrow(done.value, deliveredGuard).committed,
-          tree: r.git(["rev-parse", "HEAD^{tree}"]),
-          status: r.git(["status", "--porcelain"]),
-        };
-      })
-    );
-
-    assert.deepEqual(delivered[1], delivered[0]);
-    assert.equal(delivered[0]?.committed, true);
-  } finally {
-    fresh.cleanup();
-    copy.r.cleanup();
+  for (const tree of want.trees) {
+    assert.ok(!tree.startsWith(".."), `${tree} leaves the copy root`);
   }
+
+  const delivered = await Promise.all(
+    [fresh, copy.r].map(async (r) => {
+      const done = await deliverCommit(r);
+
+      assert.equal(done.exit, 0, JSON.stringify(done));
+
+      return {
+        committed: narrow(done.value, deliveredGuard).committed,
+        tree: r.git(["rev-parse", "HEAD^{tree}"]),
+        status: r.git(["status", "--porcelain"]),
+      };
+    })
+  );
+
+  assert.deepEqual(delivered[1], delivered[0]);
+  assert.equal(delivered[0]?.committed, true);
 });

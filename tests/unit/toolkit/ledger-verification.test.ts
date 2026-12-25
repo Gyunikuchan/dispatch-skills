@@ -179,12 +179,8 @@ const withFixture = async (
 ) => {
   const f = sessionFixture({ memory });
 
-  try {
-    seed(f);
-    await body(f);
-  } finally {
-    f.cleanup();
-  }
+  seed(f);
+  await body(f);
 };
 
 const claims = (...rows: unknown[]) => ({ rows });
@@ -333,7 +329,6 @@ test("row contract refuses each broken row naming file, index, id and field", as
   ];
 
   for (const [label, row, id, field] of cases) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     await withFixture(async (f) => {
       put(
         f,
@@ -574,7 +569,6 @@ test("session path refuses a missing, escaping or directory path naming the fiel
     ];
 
     for (const [data, field, value] of cases) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await refused(f, data, "invalid-record", field, value);
     }
 
@@ -599,7 +593,6 @@ test("reports refuses a value that is not a list of paths and names the field", 
       [""],
       ["has space.txt"],
     ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one fixture
       await refused(f, { reports }, "invalid-record", "data.reports");
     }
   });
@@ -652,24 +645,20 @@ test("session path refuses a link to a directory outside the session", async () 
   await withFixture(async (f) => {
     const outside = sessionFixture();
 
-    try {
-      put(outside, "report.txt", "# outside\n");
-      fs.symlinkSync(
-        outside.session,
-        path.join(f.session, "linked"),
-        process.platform === "win32" ? "junction" : "dir"
-      );
-      put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
-      await refused(
-        f,
-        { report: "linked/report.txt" },
-        "invalid-record",
-        "data.report",
-        "linked/report.txt"
-      );
-    } finally {
-      outside.cleanup();
-    }
+    put(outside, "report.txt", "# outside\n");
+    fs.symlinkSync(
+      outside.session,
+      path.join(f.session, "linked"),
+      process.platform === "win32" ? "junction" : "dir"
+    );
+    put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
+    await refused(
+      f,
+      { report: "linked/report.txt" },
+      "invalid-record",
+      "data.report",
+      "linked/report.txt"
+    );
   }, false);
 });
 
@@ -1067,7 +1056,6 @@ test("derived outcome accepts the derived value and refuses the others", async (
 
   for (const { label, file, data, derived } of cases) {
     for (const outcome of ["proved", "partial", "no-op"]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await withFixture(async (f) => {
         if (file !== undefined) {
           put(f, "verification/1/claims.json", file);
@@ -1265,7 +1253,6 @@ test("spec identity refuses a missing spec or a directory and names the bound sp
 
     for (const spec of ["docs/missing.spec.md", "docs"]) {
       for (const data of [{ spec }, { ...NO_OP, spec }]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one fixture's ledger
         await refused(f, data, "invalid-record", spec, SPEC_PATH);
       }
     }
@@ -1278,7 +1265,6 @@ test("spec identity refuses an unreadable spec path while no spec is bound", asy
     const spec = "docs/missing.spec.md";
 
     for (const data of [{ spec }, { ...NO_OP, spec }]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one fixture's ledger
       await refused(f, data, "invalid-record", spec, "no spec is bound");
     }
   });
@@ -1288,24 +1274,20 @@ test("spec identity refuses a link that resolves outside the repository root", a
   await withFixture(async (f) => {
     const outside = sessionFixture();
 
-    try {
-      fs.writeFileSync(path.join(outside.root, "out.spec.md"), cleanSpec(1));
-      fs.symlinkSync(
-        outside.root,
-        path.join(f.root, "linked"),
-        process.platform === "win32" ? "junction" : "dir"
-      );
-      put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
+    fs.writeFileSync(path.join(outside.root, "out.spec.md"), cleanSpec(1));
+    fs.symlinkSync(
+      outside.root,
+      path.join(f.root, "linked"),
+      process.platform === "win32" ? "junction" : "dir"
+    );
+    put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
 
-      await refused(
-        f,
-        { spec: "linked/out.spec.md" },
-        "invalid-record",
-        "linked/out.spec.md"
-      );
-    } finally {
-      outside.cleanup();
-    }
+    await refused(
+      f,
+      { spec: "linked/out.spec.md" },
+      "invalid-record",
+      "linked/out.spec.md"
+    );
   }, false);
 });
 
@@ -1363,7 +1345,6 @@ test("spec identity refuses an unsafe spec path naming data.spec", async () => {
     put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
 
     for (const spec of unsafe) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await refused(
         f,
         { spec },
@@ -1446,7 +1427,6 @@ test("REQ gaps match whole identifiers only", async () => {
   ];
 
   for (const [label, reqs, gaps] of cases) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     await withFixture(async (f) => {
       assert.deepEqual(await storedGaps(f, reqs), gaps, label);
     });
@@ -1797,7 +1777,6 @@ test("derived outcome is stored when the record omits it and an identical retry 
   ];
 
   for (const { label, file, data, derived } of cases) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     await withFixture(async (f) => {
       if (file !== undefined) {
         put(f, "verification/1/claims.json", file);
@@ -1882,7 +1861,6 @@ test("concern contract refuses a malformed concern naming the file, index and ke
   ];
 
   for (const [label, concerns, parts] of cases) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     await withFixture(async (f) => {
       put(f, "verification/1/claims.json", {
         rows: [claim("A1", "REQ-1")],
@@ -2162,7 +2140,6 @@ test("covers validation refuses a malformed list naming the field and the entry"
     ];
 
     for (const [covers, field] of cases) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await refused(f, { covers }, "invalid-record", field);
     }
   });
@@ -2199,7 +2176,6 @@ test("covers gives a silent re-check for a late fix and the stored ledger reads 
 
 test("covers on a no-op record warns that it re-checks nothing, with the outcome stated or derived", async () => {
   for (const outcome of ["no-op", undefined]) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     await withFixture(async (f) => {
       await appendOpened(f);
 
@@ -2218,7 +2194,6 @@ test("covers on a no-op record warns that it re-checks nothing, with the outcome
 
 test("covers on a record of another tree warns only about the other tree with and without an opening", async () => {
   for (const opening of [false, true]) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     await withFixture(async (f) => {
       if (opening) {
         await appendOpened(f);
@@ -2654,7 +2629,6 @@ test("increment scope: an increment that resolves no REQ falls back to every spe
 
 test("source refusal shows an example for a string or object source", async () => {
   for (const source of ["src/a.ts:12", { path: "src/a.ts", line: 12 }]) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     await withFixture(async (f) => {
       put(
         f,
@@ -2719,7 +2693,6 @@ test("verification-recheck refuses a report, a missing field and a bad value", a
       omit(recheck, "reason"),
       omit(recheck, "head"),
     ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await assert.rejects(
         appendRecords(f.session, phaseRecord(data), f.deps),
         (error) => assertRefusal(error, "invalid-record", [/data\./u])

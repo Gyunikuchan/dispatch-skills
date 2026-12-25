@@ -37,16 +37,13 @@ const launchPath = (r: Awaited<ReturnType<typeof toolkitRepo>>) =>
   );
 
 describe("toolkit writer worktrees", () => {
-  it("submits modifications additions deletions and untracked files within ownership", async (t) => {
+  it("submits modifications additions deletions and untracked files within ownership", async () => {
     const source = FILE_PLAN.replace(
       "#### [MODIFY] src/file.ts",
       "#### [MODIFY] src/file.ts\n- Purpose: file.\n#### [NEW] src/add.ts\n- Purpose: addition.\n#### [DELETE] src/delete.ts\n- Purpose: deletion.\n#### [NEW] src/untracked.ts"
     );
 
     const r = await toolkitRepo(source);
-
-    t.after(r.cleanup);
-
     fs.writeFileSync(path.join(r.root, "src/delete.ts"), "delete");
 
     r.git(["add", "."]);
@@ -119,11 +116,8 @@ describe("toolkit writer worktrees", () => {
   });
 
   // Real Git refuses to add a worktree over a registered path whose directory is gone, so the restore must end that registration first.
-  it("restores a worktree directory that went missing and reopens the same launch", async (t) => {
+  it("restores a worktree directory that went missing and reopens the same launch", async () => {
     const r = await toolkitRepo();
-
-    t.after(r.cleanup);
-
     const created = await r.run(["worktree", "create", "T1"]);
 
     assert.equal(created.exit, 0);
@@ -140,11 +134,8 @@ describe("toolkit writer worktrees", () => {
     assert.equal(r.git(["rev-parse", "HEAD"], cwd), base);
   });
 
-  it("keeps a stranded recovery sibling registered through the restore of another worktree, so cleanup recovers it", async (t) => {
+  it("keeps a stranded recovery sibling registered through the restore of another worktree, so cleanup recovers it", async () => {
     const r = await toolkitRepo();
-
-    t.after(r.cleanup);
-
     await r.run(["worktree", "create", "T1"]);
 
     const stranded = launchPath(r);
@@ -176,11 +167,8 @@ describe("toolkit writer worktrees", () => {
     assert.ok(fs.existsSync(missing));
   });
 
-  it("restores a missing integration checkout from its own recovery sibling, so cleanup still completes", async (t) => {
+  it("restores a missing integration checkout from its own recovery sibling, so cleanup still completes", async () => {
     const r = await toolkitRepo();
-
-    t.after(r.cleanup);
-
     await r.run(["worktree", "create", "T1"]);
     await r.run(["worktree", "abandon", "T1", "--reason", "restart"]);
 

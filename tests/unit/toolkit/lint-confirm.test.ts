@@ -38,7 +38,6 @@ const fixture = async (
   source = SPEC
 ) => {
   const f = sessionFixture({ memory: true });
-  t.after(f.cleanup);
   const file = f.artifact("s.spec.md", source);
   f.artifact("other.spec.md", source);
   f.artifact("p.plan.md", "# Plan\n");
@@ -252,7 +251,6 @@ test("lint run --confirm refuses with no record and no write", async (t) => {
     ["--fix-review-lite"],
     ["--cycle", "1"],
   ]) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal shares the one session
     await refuse(
       ["--confirm", QUOTE, ...barred],
       file,
@@ -289,9 +287,8 @@ test("lint run --confirm refuses lint errors, including a spec with no header St
   assert.equal(fs.readFileSync(noStatus.file, "utf-8"), bare);
 });
 
-test("before any bind --confirm takes a spec and refuses another kind; a bind with no spec hash refuses it", async (t) => {
+test("before any bind --confirm takes a spec and refuses another kind; a bind with no spec hash refuses it", async () => {
   const f = sessionFixture({ memory: true });
-  t.after(f.cleanup);
   const file = f.artifact("s.spec.md", SPEC);
   const plan = f.artifact("p.plan.md", "# Plan\n");
 

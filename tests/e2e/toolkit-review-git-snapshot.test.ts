@@ -121,137 +121,133 @@ test("a worktree review excludes session state from the diff and keeps committed
     sessionRows.map(async (row) => {
       const f = await reviewRepo();
 
-      try {
-        row.prepare(f, f.session);
-        fs.writeFileSync(
-          path.join(f.session, "tracked.txt"),
-          "changed session bytes\n"
+      row.prepare(f, f.session);
+      fs.writeFileSync(
+        path.join(f.session, "tracked.txt"),
+        "changed session bytes\n"
+      );
+      row.edit(f.session);
+      fs.writeFileSync(path.join(f.root, "src/file.ts"), "changed code\n");
+      codexRound(f);
+
+      const pending = await runWorktreeReview(f, 4);
+
+      assert.equal(pending.output.reason, "native-pending", row.name);
+      assert.equal(pendingRun(pending).pending.length, 1, row.name);
+
+      const rounds = worktreeRounds(f.session);
+
+      assert.equal(
+        rounds.length,
+        1,
+        `${row.name} round folders: ${rounds.join(", ")}`
+      );
+
+      const [slug] = rounds;
+
+      const metadata = path.join(
+        f.session,
+        ".state/reviews",
+        defined(slug, "round folder"),
+        "round-1/round.json"
+      );
+
+      const before = readRoundFile(metadata);
+
+      await Promise.all(
+        pendingRun(pending).pending.map(async (slot) => {
+          await fs.promises.writeFile(slot.replyPath, JSON.stringify(CLEAN));
+        })
+      );
+
+      const clean = await runWorktreeReview(f, 0);
+
+      assert.deepEqual(
+        narrow(
+          parseJson(
+            fs.readFileSync(
+              narrow(defined(reviewResult(clean).path, "path"), text),
+              "utf-8"
+            )
+          ),
+          withFields({ findings: listOf(text) })
+        ).findings,
+        [],
+        row.name
+      );
+
+      const after = readRoundFile(metadata);
+
+      assert.equal(after.target.head, before.target.head, row.name);
+
+      const sessionRel = path
+        .relative(f.root, f.session)
+        .split(path.sep)
+        .join("/");
+
+      const changed = f
+        .git([
+          "diff",
+          "--name-only",
+          `${before.target.base}..${before.target.head}`,
+        ])
+        .split(/\r?\n/u);
+
+      assert.ok(
+        changed.includes("src/file.ts"),
+        `${row.name}: ${changed.join(", ")}`
+      );
+      assert.deepEqual(
+        changed.filter((file) => file.startsWith(`${sessionRel}/`)),
+        [],
+        `${row.name} session files reach the diff`
+      );
+      assert.equal(
+        f.git(["show", `${before.target.head}:${sessionRel}/tracked.txt`]),
+        "committed session bytes",
+        `${row.name} committed session blob`
+      );
+      assert.equal(
+        fs.readFileSync(path.join(f.session, "tracked.txt"), "utf-8"),
+        "changed session bytes\n",
+        `${row.name} working session bytes`
+      );
+
+      if (row.secondRound) {
+        assert.equal(
+          fs.readFileSync(path.join(f.session, "untracked.txt"), "utf-8"),
+          "untracked session bytes\n",
+          `${row.name} untracked session bytes`
         );
-        row.edit(f.session);
-        fs.writeFileSync(path.join(f.root, "src/file.ts"), "changed code\n");
-        codexRound(f);
+        f.git(["add", "src/file.ts"]);
+        f.git(["commit", "-qm", "reviewed change"]);
+        fs.writeFileSync(path.join(f.root, "src/file.ts"), "next change\n");
 
-        const pending = await runWorktreeReview(f, 4);
+        const nextPending = await runWorktreeReview(f, 4);
 
-        assert.equal(pending.output.reason, "native-pending", row.name);
-        assert.equal(pendingRun(pending).pending.length, 1, row.name);
+        assert.equal(nextPending.output.reason, "native-pending", row.name);
 
-        const rounds = worktreeRounds(f.session);
+        const next = worktreeRounds(f.session).find((name) => name !== slug);
 
         assert.equal(
-          rounds.length,
-          1,
-          `${row.name} round folders: ${rounds.join(", ")}`
-        );
-
-        const [slug] = rounds;
-
-        const metadata = path.join(
-          f.session,
-          ".state/reviews",
-          defined(slug, "round folder"),
-          "round-1/round.json"
-        );
-
-        const before = readRoundFile(metadata);
-
-        await Promise.all(
-          pendingRun(pending).pending.map(async (slot) => {
-            await fs.promises.writeFile(slot.replyPath, JSON.stringify(CLEAN));
-          })
-        );
-
-        const clean = await runWorktreeReview(f, 0);
-
-        assert.deepEqual(
-          narrow(
-            parseJson(
-              fs.readFileSync(
-                narrow(defined(reviewResult(clean).path, "path"), text),
-                "utf-8"
-              )
-            ),
-            withFields({ findings: listOf(text) })
-          ).findings,
-          [],
-          row.name
-        );
-
-        const after = readRoundFile(metadata);
-
-        assert.equal(after.target.head, before.target.head, row.name);
-
-        const sessionRel = path
-          .relative(f.root, f.session)
-          .split(path.sep)
-          .join("/");
-
-        const changed = f
-          .git([
-            "diff",
-            "--name-only",
-            `${before.target.base}..${before.target.head}`,
-          ])
-          .split(/\r?\n/u);
-
-        assert.ok(
-          changed.includes("src/file.ts"),
-          `${row.name}: ${changed.join(", ")}`
-        );
-        assert.deepEqual(
-          changed.filter((file) => file.startsWith(`${sessionRel}/`)),
-          [],
-          `${row.name} session files reach the diff`
+          fs.existsSync(
+            path.join(
+              f.session,
+              ".state/reviews",
+              defined(next, "next round folder"),
+              "round-1/round.json"
+            )
+          ),
+          true,
+          `${row.name} second round reviews the new HEAD`
         );
         assert.equal(
-          f.git(["show", `${before.target.head}:${sessionRel}/tracked.txt`]),
-          "committed session bytes",
-          `${row.name} committed session blob`
+          fs.existsSync(
+            path.join(f.session, ".state/reviews", slug ?? "", "round-2")
+          ),
+          false,
+          `${row.name} first round stays at one round`
         );
-        assert.equal(
-          fs.readFileSync(path.join(f.session, "tracked.txt"), "utf-8"),
-          "changed session bytes\n",
-          `${row.name} working session bytes`
-        );
-
-        if (row.secondRound) {
-          assert.equal(
-            fs.readFileSync(path.join(f.session, "untracked.txt"), "utf-8"),
-            "untracked session bytes\n",
-            `${row.name} untracked session bytes`
-          );
-          f.git(["add", "src/file.ts"]);
-          f.git(["commit", "-qm", "reviewed change"]);
-          fs.writeFileSync(path.join(f.root, "src/file.ts"), "next change\n");
-
-          const nextPending = await runWorktreeReview(f, 4);
-
-          assert.equal(nextPending.output.reason, "native-pending", row.name);
-
-          const next = worktreeRounds(f.session).find((name) => name !== slug);
-
-          assert.equal(
-            fs.existsSync(
-              path.join(
-                f.session,
-                ".state/reviews",
-                defined(next, "next round folder"),
-                "round-1/round.json"
-              )
-            ),
-            true,
-            `${row.name} second round reviews the new HEAD`
-          );
-          assert.equal(
-            fs.existsSync(
-              path.join(f.session, ".state/reviews", slug ?? "", "round-2")
-            ),
-            false,
-            `${row.name} first round stays at one round`
-          );
-        }
-      } finally {
-        f.cleanup();
       }
     })
   );
@@ -260,66 +256,59 @@ test("a worktree review excludes session state from the diff and keeps committed
 test("review prompts carry no sensitive content from real Git, a renamed sensitive file included", async () => {
   const f = await reviewRepo();
 
-  try {
-    const lines = Array.from({ length: 20 }, (_, i) => `KEEP_${i}=value`);
+  const lines = Array.from({ length: 20 }, (_, i) => `KEEP_${i}=value`);
 
-    fs.writeFileSync(path.join(f.root, ".env"), "API=before\n");
-    fs.writeFileSync(
-      path.join(f.root, "src/.env.prod"),
-      `${lines.join("\n")}\n`
-    );
-    f.git(["add", "."]);
-    f.git(["commit", "-qm", "tracked env files"]);
-    fs.writeFileSync(path.join(f.root, ".env"), "API=hunter2-changed\n");
-    f.git(["mv", "src/.env.prod", "src/settings.txt"]);
-    fs.appendFileSync(
-      path.join(f.root, "src/settings.txt"),
-      "EXTRA=hunter2-renamed\n"
-    );
-    fs.writeFileSync(path.join(f.root, "src/file.ts"), "changed code\n");
-    f.deps.skillRoot = copySkill(path.join(f.session, "packet-skill"), {
-      reasoning: { agy: { targets: [{ low: { model: "cli-model" } }] } },
-      phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
-    });
-    f.deps.liveness = { agy: true };
-    const prompts: string[] = [];
+  fs.writeFileSync(path.join(f.root, ".env"), "API=before\n");
+  fs.writeFileSync(path.join(f.root, "src/.env.prod"), `${lines.join("\n")}\n`);
+  f.git(["add", "."]);
+  f.git(["commit", "-qm", "tracked env files"]);
+  fs.writeFileSync(path.join(f.root, ".env"), "API=hunter2-changed\n");
+  f.git(["mv", "src/.env.prod", "src/settings.txt"]);
+  fs.appendFileSync(
+    path.join(f.root, "src/settings.txt"),
+    "EXTRA=hunter2-renamed\n"
+  );
+  fs.writeFileSync(path.join(f.root, "src/file.ts"), "changed code\n");
+  f.deps.skillRoot = copySkill(path.join(f.session, "packet-skill"), {
+    reasoning: { agy: { targets: [{ low: { model: "cli-model" } }] } },
+    phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
+  });
+  f.deps.liveness = { agy: true };
+  const prompts: string[] = [];
 
-    f.deps.delegate = async (_platform, request) => {
-      await Promise.resolve();
-      prompts.push(fs.readFileSync(request.promptPath, "utf-8"));
+  f.deps.delegate = async (_platform, request) => {
+    await Promise.resolve();
+    prompts.push(fs.readFileSync(request.promptPath, "utf-8"));
 
-      return {
-        outcome: {
-          status: "ok",
-          text: JSON.stringify(CLEAN),
-          sessionId: null,
-        },
-        invocations: [],
-      };
+    return {
+      outcome: {
+        status: "ok",
+        text: JSON.stringify(CLEAN),
+        sessionId: null,
+      },
+      invocations: [],
     };
+  };
 
-    const result = await f.run([
-      "review",
-      "run",
-      "worktree",
-      "--kind",
-      "code",
-      "--spec",
-      "work.spec.md",
-      "--level",
-      "low",
-    ]);
+  const result = await f.run([
+    "review",
+    "run",
+    "worktree",
+    "--kind",
+    "code",
+    "--spec",
+    "work.spec.md",
+    "--level",
+    "low",
+  ]);
 
-    assert.equal(result.exit, 0, JSON.stringify(result.output));
+  assert.equal(result.exit, 0, JSON.stringify(result.output));
 
-    const prompt = defined(prompts[0], "a launched prompt");
-    const packet = prompt.slice(prompt.indexOf("- Diff packet ("));
+  const prompt = defined(prompts[0], "a launched prompt");
+  const packet = prompt.slice(prompt.indexOf("- Diff packet ("));
 
-    assert.match(packet, /^\+changed code$/mu);
-    assert.match(packet, /^ {2}3 sensitive path\(s\) omitted$/mu);
-    assert.doesNotMatch(packet, /\.env|settings\.txt|KEEP_/u);
-    assert.doesNotMatch(prompts.join("\n"), /hunter2|KEEP_/u);
-  } finally {
-    f.cleanup();
-  }
+  assert.match(packet, /^\+changed code$/mu);
+  assert.match(packet, /^ {2}3 sensitive path\(s\) omitted$/mu);
+  assert.doesNotMatch(packet, /\.env|settings\.txt|KEEP_/u);
+  assert.doesNotMatch(prompts.join("\n"), /hunter2|KEEP_/u);
 });

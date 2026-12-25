@@ -25,53 +25,47 @@ describe("summary byte cap", () => {
   test("keeps concurrent append results distinct and complete", async () => {
     const f = await toolkitRepo();
 
-    try {
-      const files = ["first", "second"].map((name) => {
-        const file = path.join(f.session, `${name}.json`);
+    const files = ["first", "second"].map((name) => {
+      const file = path.join(f.session, `${name}.json`);
 
-        fs.writeFileSync(
-          file,
-          JSON.stringify({
-            kind: "note",
-            by: "tool",
-            key: name,
-            data: { text: name },
-          })
-        );
-
-        return file;
-      });
-
-      const results = await Promise.all(
-        files.map(
-          async (file) => await f.concurrent(["ledger", "append", file])
-        )
+      fs.writeFileSync(
+        file,
+        JSON.stringify({
+          kind: "note",
+          by: "tool",
+          key: name,
+          data: { text: name },
+        })
       );
 
-      assert.deepEqual(
-        results.map((r) => r.exit),
-        [0, 0]
-      );
-      assert.notEqual(
-        defined(results[0]).output.path,
-        defined(results[1]).output.path
-      );
+      return file;
+    });
 
-      const notes = rowsOf(foldLedger(f.session), "note");
+    const results = await Promise.all(
+      files.map(async (file) => await f.concurrent(["ledger", "append", file]))
+    );
 
-      assert.deepEqual(
-        results.map(
-          (r) =>
-            notes.find(
-              (row) =>
-                row.seq === narrow(r.value, withFields({ seq: numeric })).seq
-            )?.data.text
-        ),
-        ["first", "second"]
-      );
-    } finally {
-      f.cleanup();
-    }
+    assert.deepEqual(
+      results.map((r) => r.exit),
+      [0, 0]
+    );
+    assert.notEqual(
+      defined(results[0]).output.path,
+      defined(results[1]).output.path
+    );
+
+    const notes = rowsOf(foldLedger(f.session), "note");
+
+    assert.deepEqual(
+      results.map(
+        (r) =>
+          notes.find(
+            (row) =>
+              row.seq === narrow(r.value, withFields({ seq: numeric })).seq
+          )?.data.text
+      ),
+      ["first", "second"]
+    );
   });
 
   test("preserves a large verify check and its command output through a real process", async () => {
@@ -84,30 +78,24 @@ describe("summary byte cap", () => {
 
     const f = await toolkitRepo(source);
 
-    try {
-      const r = await f.concurrent(["check", "run"]);
+    const r = await f.concurrent(["check", "run"]);
 
-      assert.equal(r.exit, 0, JSON.stringify(r));
-      assert.equal(r.output.ok, true, JSON.stringify(r));
+    assert.equal(r.exit, 0, JSON.stringify(r));
+    assert.equal(r.output.ok, true, JSON.stringify(r));
 
-      const { checks } = narrow(
-        r.value,
-        withFields({
-          checks: listOf(
-            withFields({ command: text, logPath: optional(text) })
-          ),
-        })
+    const { checks } = narrow(
+      r.value,
+      withFields({
+        checks: listOf(withFields({ command: text, logPath: optional(text) })),
+      })
+    );
+
+    assert.equal(checks.length, 2);
+
+    for (const check of checks.filter((c) => c.command.includes("repeat("))) {
+      assert.ok(
+        fs.statSync(narrow(defined(check.logPath), text)).size >= 200_000
       );
-
-      assert.equal(checks.length, 2);
-
-      for (const check of checks.filter((c) => c.command.includes("repeat("))) {
-        assert.ok(
-          fs.statSync(narrow(defined(check.logPath), text)).size >= 200_000
-        );
-      }
-    } finally {
-      f.cleanup();
     }
   });
 });

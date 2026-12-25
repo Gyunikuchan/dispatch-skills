@@ -38,39 +38,31 @@ describe("toolkit delivery refusals", { concurrency: true }, () => {
   it("delivery refuses staged caller state and keeps the caller unchanged", async () => {
     const { r } = await ready();
 
-    try {
-      stage(r);
-      await refuses(r, "caller-dirty");
-      r.git(["reset", "-q", "--hard"]);
+    stage(r);
+    await refuses(r, "caller-dirty");
+    r.git(["reset", "-q", "--hard"]);
 
-      fs.writeFileSync(path.join(r.root, "extra.txt"), "x");
-      r.git(["add", "-N", "extra.txt"]);
-      await refuses(r, "caller-dirty");
-      r.git(["reset", "-q", "--hard"]);
+    fs.writeFileSync(path.join(r.root, "extra.txt"), "x");
+    r.git(["add", "-N", "extra.txt"]);
+    await refuses(r, "caller-dirty");
+    r.git(["reset", "-q", "--hard"]);
 
-      await refuses(r, "caller-dirty", (point) => {
-        if (point === "deliver:before-apply") {
-          stage(r);
-        }
-      });
-    } finally {
-      r.cleanup();
-    }
+    await refuses(r, "caller-dirty", (point) => {
+      if (point === "deliver:before-apply") {
+        stage(r);
+      }
+    });
   });
 
   it("delivery refuses a submodule entry and keeps the caller unchanged", async () => {
     const { r } = await prepared();
 
-    try {
-      fs.mkdirSync(path.join(r.integration, "sub"));
-      r.git(
-        ["update-index", "--add", "--cacheinfo", `160000,${head(r)},sub`],
-        r.integration
-      );
-      r.git(["commit", "-m", "gitlink"], r.integration);
-      await refuses(r, "unsupported-entry");
-    } finally {
-      r.cleanup();
-    }
+    fs.mkdirSync(path.join(r.integration, "sub"));
+    r.git(
+      ["update-index", "--add", "--cacheinfo", `160000,${head(r)},sub`],
+      r.integration
+    );
+    r.git(["commit", "-m", "gitlink"], r.integration);
+    await refuses(r, "unsupported-entry");
   });
 });

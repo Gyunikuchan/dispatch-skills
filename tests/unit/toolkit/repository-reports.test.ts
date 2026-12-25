@@ -112,209 +112,178 @@ const reportSession = async () => {
 test("checkout reports gate sequences on content and order generations numerically", async () => {
   const s = await reportSession();
 
-  try {
-    const review = "demo-review";
+  const review = "demo-review";
 
-    s.report(review, "gen-1/checkout-report.json", 1, ["old-path"]);
-    s.report(review, "gen-2/checkout-report.json", 2, ["mid-path"]);
-    await s.note(`repository-changes:${review}:1:1`);
-    await s.note(`repository-changes:${review}:1:2`);
-    assert.deepEqual(
-      await s.open(),
-      [],
-      "the acknowledged report stays closed"
-    );
+  s.report(review, "gen-1/checkout-report.json", 1, ["old-path"]);
+  s.report(review, "gen-2/checkout-report.json", 2, ["mid-path"]);
+  await s.note(`repository-changes:${review}:1:1`);
+  await s.note(`repository-changes:${review}:1:2`);
+  assert.deepEqual(await s.open(), [], "the acknowledged report stays closed");
 
-    // A clean later generation must not inflate the sequence past the note.
-    s.put(path.join(s.roundDir(review), "gen-10/checkout-report.json"), {
-      asOfSeq: 999,
-    });
-    assert.deepEqual(
-      await s.open(),
-      [],
-      "a clean generation keeps the report closed"
-    );
+  // A clean later generation must not inflate the sequence past the note.
+  s.put(path.join(s.roundDir(review), "gen-10/checkout-report.json"), {
+    asOfSeq: 999,
+  });
+  assert.deepEqual(
+    await s.open(),
+    [],
+    "a clean generation keeps the report closed"
+  );
 
-    // A newer content report under a reused number reopens; attempts merge.
-    s.report(review, "gen-10/checkout-report-2.json", 1000, ["new-path"]);
-    s.report(review, "gen-10/checkout-report-10.json", 1001, ["late-path"]);
+  // A newer content report under a reused number reopens; attempts merge.
+  s.report(review, "gen-10/checkout-report-2.json", 1000, ["new-path"]);
+  s.report(review, "gen-10/checkout-report-10.json", 1001, ["late-path"]);
 
-    const open = await s.open();
+  const open = await s.open();
 
-    assert.equal(open.length, 1, JSON.stringify(open));
-    assert.deepEqual(s.paths(defined(open[0])), ["late-path", "new-path"]);
-    assert.equal(defined(open[0]).reportSeq, 1001);
-  } finally {
-    s.f.cleanup();
-  }
+  assert.equal(open.length, 1, JSON.stringify(open));
+  assert.deepEqual(s.paths(defined(open[0])), ["late-path", "new-path"]);
+  assert.equal(defined(open[0]).reportSeq, 1001);
 });
 
 test("open repository changes list reviews by code unit and rounds by number", async () => {
   const s = await reportSession();
 
-  try {
-    for (const [review, round] of [
-      ["plan-a_b", 1],
-      ["plan-a-b", 10],
-      ["plan-a-b", 2],
-      ["plan-Work", 1],
-    ] as const) {
-      s.put(
-        path.join(s.roundDir(review, round), "gen-1/checkout-report.json"),
-        {
-          repositoryChanges: [{ cwd: "c", paths: ["p"] }],
-          asOfSeq: 1,
-        }
-      );
-    }
-
-    const open = await s.open();
-
-    assert.deepEqual(
-      open.map(({ review, round }) => [review, round]),
-      [
-        ["plan-Work", 1],
-        ["plan-a-b", 2],
-        ["plan-a-b", 10],
-        ["plan-a_b", 1],
-      ]
-    );
-  } finally {
-    s.f.cleanup();
+  for (const [review, round] of [
+    ["plan-a_b", 1],
+    ["plan-a-b", 10],
+    ["plan-a-b", 2],
+    ["plan-Work", 1],
+  ] as const) {
+    s.put(path.join(s.roundDir(review, round), "gen-1/checkout-report.json"), {
+      repositoryChanges: [{ cwd: "c", paths: ["p"] }],
+      asOfSeq: 1,
+    });
   }
+
+  const open = await s.open();
+
+  assert.deepEqual(
+    open.map(({ review, round }) => [review, round]),
+    [
+      ["plan-Work", 1],
+      ["plan-a-b", 2],
+      ["plan-a-b", 10],
+      ["plan-a_b", 1],
+    ]
+  );
 });
 
 test("two separately closed reports in one reused round stay closed", async () => {
   const s = await reportSession();
 
-  try {
-    const review = "demo-report-close2";
-    const seqA = s.seq();
+  const review = "demo-report-close2";
+  const seqA = s.seq();
 
-    s.report(review, "gen-1/checkout-report.json", seqA, ["a-path"]);
+  s.report(review, "gen-1/checkout-report.json", seqA, ["a-path"]);
 
-    let open = await s.open();
+  let open = await s.open();
 
-    assert.equal(open.length, 1, JSON.stringify(open));
-    assert.equal(defined(open[0]).reportSeq, seqA);
-    await s.note(`repository-changes:${review}:1:${seqA}`);
-    assert.deepEqual(await s.open(), [], "the first per-report close holds");
+  assert.equal(open.length, 1, JSON.stringify(open));
+  assert.equal(defined(open[0]).reportSeq, seqA);
+  await s.note(`repository-changes:${review}:1:${seqA}`);
+  assert.deepEqual(await s.open(), [], "the first per-report close holds");
 
-    const seqB = s.seq();
+  const seqB = s.seq();
 
-    s.report(review, "gen-2/checkout-report.json", seqB, ["b-path"]);
-    open = await s.open();
-    assert.equal(open.length, 1, JSON.stringify(open));
-    assert.deepEqual(s.paths(defined(open[0])), ["b-path"]);
-    await s.note(`repository-changes:${review}:1:${seqB}`);
-    assert.deepEqual(
-      await s.open(),
-      [],
-      "the second per-report close holds while the first stays closed"
-    );
-  } finally {
-    s.f.cleanup();
-  }
+  s.report(review, "gen-2/checkout-report.json", seqB, ["b-path"]);
+  open = await s.open();
+  assert.equal(open.length, 1, JSON.stringify(open));
+  assert.deepEqual(s.paths(defined(open[0])), ["b-path"]);
+  await s.note(`repository-changes:${review}:1:${seqB}`);
+  assert.deepEqual(
+    await s.open(),
+    [],
+    "the second per-report close holds while the first stays closed"
+  );
 });
 
 test("later changed paths merge with the finalized findings report", async () => {
   const s = await reportSession();
 
-  try {
-    const review = "demo-merge-paths";
-    const seqA = s.seq();
+  const review = "demo-merge-paths";
+  const seqA = s.seq();
 
-    s.report(review, "gen-1/checkout-report.json", seqA, ["a-path"]);
-    saveRound(s.f.session, review, 1, {
-      findings: [],
-      result: {
-        repositoryChanges: [{ cwd: "c", paths: ["b-path"] }],
-        asOfSeq: seqA + 1,
-      },
-    });
+  s.report(review, "gen-1/checkout-report.json", seqA, ["a-path"]);
+  saveRound(s.f.session, review, 1, {
+    findings: [],
+    result: {
+      repositoryChanges: [{ cwd: "c", paths: ["b-path"] }],
+      asOfSeq: seqA + 1,
+    },
+  });
 
-    const open = await s.open();
+  const open = await s.open();
 
-    assert.equal(open.length, 1, JSON.stringify(open));
-    assert.deepEqual(s.paths(defined(open[0])), ["a-path", "b-path"]);
-  } finally {
-    s.f.cleanup();
-  }
+  assert.equal(open.length, 1, JSON.stringify(open));
+  assert.deepEqual(s.paths(defined(open[0])), ["a-path", "b-path"]);
 });
 
 test("later unavailable checks merge with earlier changed paths", async () => {
   const s = await reportSession();
 
-  try {
-    const entry = async (review: string) => {
-      const rows = await s.open();
+  const entry = async (review: string) => {
+    const rows = await s.open();
 
-      return defined(
-        rows.find((row) => row.review === review),
-        `open ${review}`
-      );
-    };
+    return defined(
+      rows.find((row) => row.review === review),
+      `open ${review}`
+    );
+  };
 
-    // A finalized unavailable check keeps the earlier attempt paths.
-    const first = "demo-merge-check";
-    const seqA = s.seq();
+  // A finalized unavailable check keeps the earlier attempt paths.
+  const first = "demo-merge-check";
+  const seqA = s.seq();
 
-    s.report(first, "gen-1/checkout-report.json", seqA, ["a-path"]);
-    saveRound(s.f.session, first, 1, {
-      findings: [],
-      result: {
-        repositoryCheck: { state: "unavailable", reason: "compare failed" },
-        asOfSeq: seqA + 1,
-      },
-    });
+  s.report(first, "gen-1/checkout-report.json", seqA, ["a-path"]);
+  saveRound(s.f.session, first, 1, {
+    findings: [],
+    result: {
+      repositoryCheck: { state: "unavailable", reason: "compare failed" },
+      asOfSeq: seqA + 1,
+    },
+  });
 
-    const firstOpen = await entry(first);
+  const firstOpen = await entry(first);
 
-    assert.deepEqual(s.paths(firstOpen), ["a-path"]);
-    assert.equal(firstOpen.repositoryCheck?.state, "unavailable");
+  assert.deepEqual(s.paths(firstOpen), ["a-path"]);
+  assert.equal(firstOpen.repositoryCheck?.state, "unavailable");
 
-    // An earlier unavailable attempt survives a later finalized path report.
-    const second = "demo-merge-check2";
-    const seqC = s.seq();
+  // An earlier unavailable attempt survives a later finalized path report.
+  const second = "demo-merge-check2";
+  const seqC = s.seq();
 
-    s.put(path.join(s.roundDir(second), "gen-1/checkout-report.json"), {
-      repositoryCheck: { state: "unavailable", reason: "capture failed" },
-      asOfSeq: seqC,
-    });
-    saveRound(s.f.session, second, 1, {
-      findings: [],
-      result: {
-        repositoryChanges: [{ cwd: "c", paths: ["b-path"] }],
-        asOfSeq: seqC + 1,
-      },
-    });
+  s.put(path.join(s.roundDir(second), "gen-1/checkout-report.json"), {
+    repositoryCheck: { state: "unavailable", reason: "capture failed" },
+    asOfSeq: seqC,
+  });
+  saveRound(s.f.session, second, 1, {
+    findings: [],
+    result: {
+      repositoryChanges: [{ cwd: "c", paths: ["b-path"] }],
+      asOfSeq: seqC + 1,
+    },
+  });
 
-    const secondOpen = await entry(second);
+  const secondOpen = await entry(second);
 
-    assert.deepEqual(s.paths(secondOpen), ["b-path"]);
-    assert.equal(secondOpen.repositoryCheck?.state, "unavailable");
-  } finally {
-    s.f.cleanup();
-  }
+  assert.deepEqual(s.paths(secondOpen), ["b-path"]);
+  assert.equal(secondOpen.repositoryCheck?.state, "unavailable");
 });
 
 test("two failed generations with different paths both stay open", async () => {
   const s = await reportSession();
 
-  try {
-    const review = "demo-merge-gens";
-    const seq = s.seq();
+  const review = "demo-merge-gens";
+  const seq = s.seq();
 
-    s.report(review, "gen-1/checkout-report.json", seq, ["a-path"]);
-    s.report(review, "gen-2/checkout-report.json", seq + 1, ["b-path"]);
+  s.report(review, "gen-1/checkout-report.json", seq, ["a-path"]);
+  s.report(review, "gen-2/checkout-report.json", seq + 1, ["b-path"]);
 
-    const open = await s.open();
+  const open = await s.open();
 
-    assert.equal(open.length, 1, JSON.stringify(open));
-    assert.deepEqual(s.paths(defined(open[0])), ["a-path", "b-path"]);
-  } finally {
-    s.f.cleanup();
-  }
+  assert.equal(open.length, 1, JSON.stringify(open));
+  assert.deepEqual(s.paths(defined(open[0])), ["a-path", "b-path"]);
 });
 
 // Two reports in round 1, then a finalized round 2 in `mode`.
@@ -364,26 +333,22 @@ test("sibling reports stay open with correct rerun bindings", async () => {
 
     const { s, seqA, seqB, roundOne } = await siblings(review, "A", "rereview");
 
-    try {
-      await s.note(`repository-changes:${review}:1:${seqB}`);
+    await s.note(`repository-changes:${review}:1:${seqB}`);
 
-      const [open] = await roundOne();
+    const [open] = await roundOne();
 
-      assert.equal(defined(open).reportSeq, seqA, "binds the remaining report");
-      assert.equal(
-        defined(open).rerunPending,
-        undefined,
-        "a finalized round 2 leaves no rerun binding"
-      );
-      await s.note(`repository-changes:${review}:1:${seqA}`);
-      assert.deepEqual(
-        await roundOne(),
-        [],
-        "a changes note closes the remaining report"
-      );
-    } finally {
-      s.f.cleanup();
-    }
+    assert.equal(defined(open).reportSeq, seqA, "binds the remaining report");
+    assert.equal(
+      defined(open).rerunPending,
+      undefined,
+      "a finalized round 2 leaves no rerun binding"
+    );
+    await s.note(`repository-changes:${review}:1:${seqA}`);
+    assert.deepEqual(
+      await roundOne(),
+      [],
+      "a changes note closes the remaining report"
+    );
   }
 
   // A rerun for the later report finalizes round 2 at whole-target scope.
@@ -392,34 +357,30 @@ test("sibling reports stay open with correct rerun bindings", async () => {
 
     const { s, seqA, roundOne } = await siblings(review, "B", "full");
 
-    try {
-      const [open] = await roundOne();
+    const [open] = await roundOne();
 
-      assert.equal(defined(open).reportSeq, seqA, "binds the earlier report");
-      assert.equal(
-        defined(open).rerunPending,
-        undefined,
-        "the remaining sibling carries no rerun binding"
-      );
+    assert.equal(defined(open).reportSeq, seqA, "binds the earlier report");
+    assert.equal(
+      defined(open).rerunPending,
+      undefined,
+      "the remaining sibling carries no rerun binding"
+    );
 
-      // A rerun decision recorded after round 2 finalized cannot execute.
-      await s.note(`repository-rerun:${review}:1:${seqA}`, true);
+    // A rerun decision recorded after round 2 finalized cannot execute.
+    await s.note(`repository-rerun:${review}:1:${seqA}`, true);
 
-      const [late] = await roundOne();
+    const [late] = await roundOne();
 
-      assert.equal(
-        defined(late).rerunPending,
-        undefined,
-        "a late rerun note offers only the changes-note close"
-      );
-      await s.note(`repository-changes:${review}:1:${seqA}`);
-      assert.deepEqual(
-        await roundOne(),
-        [],
-        "a changes note closes the remaining report"
-      );
-    } finally {
-      s.f.cleanup();
-    }
+    assert.equal(
+      defined(late).rerunPending,
+      undefined,
+      "a late rerun note offers only the changes-note close"
+    );
+    await s.note(`repository-changes:${review}:1:${seqA}`);
+    assert.deepEqual(
+      await roundOne(),
+      [],
+      "a changes note closes the remaining report"
+    );
   }
 });

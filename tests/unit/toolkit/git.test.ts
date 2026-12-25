@@ -44,7 +44,6 @@ const scripted = (
 
   const deps: GitDeps = {
     hostOs,
-    // oxlint-disable-next-line eslint/require-await -- GitDeps requires a Promise return from synchronous logic
     run: async (argv, options) => {
       calls.push({ argv, ...(options.env && { env: options.env }) });
 
@@ -57,7 +56,6 @@ const scripted = (
 
       return next;
     },
-    // oxlint-disable-next-line eslint/require-await -- GitDeps requires a Promise return from synchronous logic
     sleep: async (ms) => {
       sleeps.push(ms);
     },
@@ -141,7 +139,6 @@ describe("silent Git exit on Windows", () => {
 
     for (const c of cases) {
       const f = scripted("win32", [{ exit: c.exit, stdout: "", stderr: "" }]);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
       const message = await fault(c.run(f.deps));
 
       assert.equal(f.calls.length, 3, `${c.label}: calls`);
@@ -176,7 +173,6 @@ describe("silent Git exit on Windows", () => {
     ]) {
       const temporary = scripted("win32", [silent]);
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
       const message = await fault(
         gitRaw(temporary.deps, CWD, args, { GIT_INDEX_FILE: "/tmp/x.index" })
       );
@@ -188,7 +184,6 @@ describe("silent Git exit on Windows", () => {
       );
 
       const shared = scripted("win32", [silent]);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
       await fault(gitRaw(shared.deps, CWD, args));
 
       assert.equal(shared.calls.length, 1, `${args[0]}: repository index`);
@@ -219,7 +214,6 @@ describe("silent Git exit on Windows", () => {
       ["cherry-pick", ["-c", "core.editor=true", "cherry-pick", "--continue"]],
     ] as const) {
       const f = scripted("win32", [silent]);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
       const message = await fault(gitRaw(f.deps, CWD, [...args]));
 
       assert.equal(f.calls.length, 1);
@@ -253,7 +247,6 @@ describe("silent Git exit on Windows", () => {
       { exit: 1, stdout: "", stderr: "", signal: "SIGKILL" },
     ]) {
       const f = scripted("win32", [result]);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
       await fault(gitRaw(f.deps, CWD, ["rev-parse", "HEAD"]));
 
       assert.equal(f.calls.length, 1);
@@ -272,7 +265,6 @@ describe("Git fault text", () => {
       let error: unknown;
 
       try {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own fake
         await gitOk(f.deps, CWD, ["rev-parse", "HEAD"]);
       } catch (error_) {
         error = error_;
@@ -297,7 +289,6 @@ describe("Git fault text", () => {
     for (const first of [silent, spawnError("EPERM")]) {
       const f = scripted("linux", [first]);
       const label = first instanceof Error ? "spawn EPERM" : "silent exit";
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
       await (first instanceof Error ? spawnFailure : fault)(
         gitRaw(f.deps, CWD, ["rev-parse", "HEAD"])
       );
@@ -327,7 +318,7 @@ describe("Git spawn failure", () => {
   test("a rejection that is no Error becomes a plain Error with attribution and no exit", async () => {
     const deps: GitDeps = {
       hostOs: "linux",
-      // oxlint-disable-next-line eslint/prefer-promise-reject-errors, typescript/promise-function-async -- the case is a non-Error rejection
+      // oxlint-disable-next-line eslint/prefer-promise-reject-errors -- the case is a non-Error rejection
       run: () => Promise.reject("boom"),
     };
 
@@ -344,7 +335,6 @@ describe("Git spawn failure", () => {
       const f = scripted("win32", [spawnError(code), ok("abc\n")]);
 
       assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
         await gitOk(f.deps, CWD, ["rev-parse", "HEAD"]),
         "abc",
         code
@@ -385,14 +375,12 @@ describe("Git spawn failure", () => {
       ]) {
         const label = `${hostOs} ${args[0]}`;
         const freed = scripted(hostOs, [locked, ok("")]);
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
         const passed = await git(freed.deps, CWD, args);
 
         assert.equal(passed.exit, 0, label);
         assert.equal(freed.calls.length, 2, label);
 
         const held = scripted(hostOs, [locked]);
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
         const refused = await git(held.deps, CWD, args);
 
         assert.deepEqual(refused, locked, label);
@@ -410,7 +398,6 @@ describe("Git spawn failure", () => {
     for (const { args, stderr } of cases) {
       const f = scripted("linux", [{ exit: 1, stdout: "", stderr }]);
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
       await git(f.deps, CWD, args);
       assert.equal(f.calls.length, 1, args[0]);
     }
@@ -436,7 +423,6 @@ describe("Git spawn failure", () => {
   test("a write never retries a silent exit or an EPERM that is not from the spawn", async () => {
     for (const first of [spawnError("EPERM"), silent]) {
       const f = scripted("win32", [first]);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
       await (first instanceof Error ? spawnFailure : fault)(
         gitRaw(f.deps, CWD, ["commit", "-m", "x"])
       );
@@ -471,7 +457,6 @@ describe("Git questions that exit 1 for no", () => {
       refCommit(killed, CWD, "refs/x"),
       isAncestor(killed, CWD, "a", "b"),
     ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- one question at a time names the one that fails
       assert.match(await fault(question), /Git exited SIGKILL/u);
     }
   });
@@ -524,7 +509,6 @@ describe("headBranch", () => {
       ["symbolic-ref", "--delete", "--quiet", "HEAD"],
     ]) {
       const f = scripted("win32", [silent]);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
       await fault(gitRaw(f.deps, CWD, args));
 
       assert.equal(f.calls.length, 1, args.join(" "));
@@ -573,7 +557,6 @@ test("gitPaths preserves leading whitespace on NUL-delimited filenames", async (
   const inputs: (string | undefined)[] = [];
 
   const deps: Parameters<typeof gitPaths>[0] = {
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
     run: (_argv, { stdin }) => {
       inputs.push(stdin);
 

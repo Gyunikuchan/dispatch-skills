@@ -171,7 +171,6 @@ const run = async (
       let outcomes: SlotOutcome[] = [];
 
       try {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each call continues from the files of the one before
         outcomes = await fanOutcomes(input, f);
       } catch (error) {
         if (!dead) {
@@ -204,8 +203,6 @@ const run = async (
     for (const mock of mocks) {
       mock.mock.restore();
     }
-
-    f.cleanup();
   }
 };
 
@@ -213,11 +210,9 @@ test("a crash in front of any durable write ends in the result of an uninterrupt
   const crashStates = new Set<string>();
 
   for (const scenario of scenarios) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- one run owns the mocked file system at a time
     const whole = await run(t, scenario);
 
     for (let crashAt = 1; crashAt <= whole.writes; crashAt += 1) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- one run owns the mocked file system at a time
       const resumed = await run(t, scenario, crashAt);
 
       assert.deepEqual(

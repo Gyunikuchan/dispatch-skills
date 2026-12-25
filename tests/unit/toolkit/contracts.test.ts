@@ -491,16 +491,9 @@ describe("contracts and help call table", () => {
 
     const f = sessionFixture();
 
-    try {
-      const deps = { ...f.deps, skillRoot: path.join(f.root, "missing") };
+    const deps = { ...f.deps, skillRoot: path.join(f.root, "missing") };
 
-      assert.equal(
-        await entryLine(deps, 0, ["help", "call", "table"]),
-        rendered
-      );
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(await entryLine(deps, 0, ["help", "call", "table"]), rendered);
   });
 });
 
@@ -523,22 +516,18 @@ test("an action whose grammar names no positional refuses one, and another takes
 test("each --native-failed of one call is read, so a malformed one before a valid one refuses", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const { output } = await expectCall(f, 1, [
-      "delegate",
-      "run",
-      "--text",
-      "question",
-      "--host",
-      "claude",
-      "--native-failed",
-      "malformed",
-      "--native-failed",
-      "claude[0]#1=lost",
-    ]);
+  const { output } = await expectCall(f, 1, [
+    "delegate",
+    "run",
+    "--text",
+    "question",
+    "--host",
+    "claude",
+    "--native-failed",
+    "malformed",
+    "--native-failed",
+    "claude[0]#1=lost",
+  ]);
 
-    assert.match(output.summary, /--native-failed must be/u);
-  } finally {
-    f.cleanup();
-  }
+  assert.match(output.summary, /--native-failed must be/u);
 });

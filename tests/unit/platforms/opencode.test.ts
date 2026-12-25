@@ -273,7 +273,6 @@ test("local endpoint: /models preflight, GPU lock held for the launch, WAN proxy
 
 test("a local server that is offline or lacks the model fails as model-not-loaded", async () => {
   for (const models of [null, []]) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each server state is prepared in order.
     const prepared = await prepareOpencode(
       launchReq({ endpoint: "http://localhost:1234/v1" }),
       {
@@ -387,7 +386,6 @@ test("unsupported standalone parser variants fail config without effort retry or
       undefined
     );
     const p = ports([result("", 2, diagnostic)]);
-    // eslint-disable-next-line no-await-in-loop
     const run = await launchDelegate(withSettings(opencode), base, "cli", p);
     assert.equal(run.outcome.status === "fail" && run.outcome.cls, "config");
     assert.equal(p.launches.length, 1);
@@ -552,7 +550,6 @@ test("opencode unavailable model and rejected login launch once; an unrecognized
 
   for (const [stream, launches] of cases) {
     const p = ports([result(stream, 1)]);
-    // eslint-disable-next-line no-await-in-loop
     const run = await launchDelegate(withSettings(opencode), base, "cli", p);
     assert.equal(run.outcome.status, "fail", stream);
     assert.equal(p.launches.length, launches, stream);
@@ -957,7 +954,6 @@ test("the GPU lock replaces the lock of a dead process, waits for a live one and
 
   for (const saved of [gpuLockOf(process.pid, "another-host"), "{}", "null"]) {
     fs.writeFileSync(file, saved);
-    // oxlint-disable-next-line eslint/no-await-in-loop -- the cases share one lock file.
     await assert.rejects(acquireGpuLock(0, file), {
       message: "gpu-lock-foreign-or-unverifiable",
     });

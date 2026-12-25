@@ -31,47 +31,41 @@ const PLAN = planOf(
 test("a check run keeps the full 200 KB output of each check in its log file while the result stays small", async () => {
   const s = await resumeSession(PLAN);
 
-  try {
-    await s.open();
+  await s.open();
 
-    // The model holds Git only, so every plan command prints its output through the shell stub.
-    const gitRun = s.f.deps.run;
+  // The model holds Git only, so every plan command prints its output through the shell stub.
+  const gitRun = s.f.deps.run;
 
-    s.f.deps.run = async (argv, options) => {
-      if (argv[0] === "git") {
-        return await gitRun(argv, options);
-      }
+  s.f.deps.run = async (argv, options) => {
+    if (argv[0] === "git") {
+      return await gitRun(argv, options);
+    }
 
-      const printed = argv.join(" ").includes("repeat(");
+    const printed = argv.join(" ").includes("repeat(");
 
-      return {
-        exit: 0,
-        stdout: printed ? "x".repeat(OUTPUT_BYTES) : "contract",
-        stderr: "",
-      };
+    return {
+      exit: 0,
+      stdout: printed ? "x".repeat(OUTPUT_BYTES) : "contract",
+      stderr: "",
     };
+  };
 
-    const { output, value } = await expectCall(s.f, 0, ["check", "run"]);
+  const { output, value } = await expectCall(s.f, 0, ["check", "run"]);
 
-    assert.equal(output.ok, true);
-    assert.ok(Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES);
+  assert.equal(output.ok, true);
+  assert.ok(Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES);
 
-    const { checks } = narrow(
-      value,
-      withFields({
-        checks: listOf(withFields({ command: text, logPath: optional(text) })),
-      })
-    );
+  const { checks } = narrow(
+    value,
+    withFields({
+      checks: listOf(withFields({ command: text, logPath: optional(text) })),
+    })
+  );
 
-    // The five criteria name one command, which the plan lists once beside the contract command.
-    assert.equal(checks.length, 2);
+  // The five criteria name one command, which the plan lists once beside the contract command.
+  assert.equal(checks.length, 2);
 
-    const large = defined(
-      checks.find((row) => row.command.includes("repeat("))
-    );
+  const large = defined(checks.find((row) => row.command.includes("repeat(")));
 
-    assert.ok(fs.statSync(defined(large.logPath)).size >= OUTPUT_BYTES);
-  } finally {
-    s.f.cleanup();
-  }
+  assert.ok(fs.statSync(defined(large.logPath)).size >= OUTPUT_BYTES);
 });

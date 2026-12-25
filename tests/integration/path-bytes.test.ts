@@ -131,7 +131,6 @@ test("any form but none, --at with a commit and --report alone prints the usage"
     ["--report", "--at", "x"],
     ["--report", "x"],
   ]) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal returns at once.
     const { exit, stdout, stderr } = await run(args);
 
     assert.deepEqual({ exit, stdout }, { exit: 2, stdout: "" }, args.join(" "));

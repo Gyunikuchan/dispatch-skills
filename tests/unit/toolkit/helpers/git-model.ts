@@ -2882,7 +2882,6 @@ export const gitModel = (ignored: readonly string[] = []) => {
     }
   };
 
-  // oxlint-disable-next-line eslint/require-await -- CliDeps requires a Promise return from synchronous logic.
   const run: CliDeps["run"] = async (argv, { cwd, env }) => {
     const args = argv.slice(1).filter((arg) => arg !== "--no-optional-locks");
     const fault = faults.find((one) => one.times > 0 && one.match(args, cwd));

@@ -58,31 +58,27 @@ test("review tool rows do not complete a report, while manual evidence does", as
 
   const f = await fixture(1, undefined, source);
 
-  try {
-    const repo = await openIntegration(f);
-    await recordPlanChecks(f, repo.tree);
-    await recordDelivered(f, repo.head);
+  const repo = await openIntegration(f);
+  await recordPlanChecks(f, repo.tree);
+  await recordDelivered(f, repo.head);
 
-    const rendered = await invoke(f, "report", "render");
-    assert.match(
-      rendered.output.summary,
-      /SC verified 1, manual 0, waived 0, missing 1/u
-    );
-    const blocked = await invoke(f, "report", "complete");
-    assert.equal(blocked.output.reason, "criteria-unmet");
+  const rendered = await invoke(f, "report", "render");
+  assert.match(
+    rendered.output.summary,
+    /SC verified 1, manual 0, waived 0, missing 1/u
+  );
+  const blocked = await invoke(f, "report", "complete");
+  assert.equal(blocked.output.reason, "criteria-unmet");
 
-    await append(f, {
-      kind: "manual-complete",
-      by: "user",
-      quote: "I reviewed the delivered source against the scenario.",
-      data: { criterion: "SC1", evidence: "manual/SC1-review.md" },
-    });
-    const invokeResult = await invoke(f, "report", "complete");
+  await append(f, {
+    kind: "manual-complete",
+    by: "user",
+    quote: "I reviewed the delivered source against the scenario.",
+    data: { criterion: "SC1", evidence: "manual/SC1-review.md" },
+  });
+  const invokeResult = await invoke(f, "report", "complete");
 
-    assert.equal(invokeResult.exit, 0);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(invokeResult.exit, 0);
 });
 
 const inspectSource = () =>
@@ -103,405 +99,385 @@ const rulingRecord = (data: JsonObject) => ({
 test("an inspection ruling on the delivered tree completes the report while an orchestrator manual-complete is refused", async () => {
   const f = await fixture(1, undefined, inspectSource());
 
-  try {
-    const repo = await openIntegration(f);
-    await recordPlanChecks(f, repo.tree);
-    await recordDelivered(f, repo.head);
+  const repo = await openIntegration(f);
+  await recordPlanChecks(f, repo.tree);
+  await recordDelivered(f, repo.head);
 
-    const blocked = await invoke(f, "report", "complete");
-    assert.equal(blocked.output.reason, "criteria-unmet");
+  const blocked = await invoke(f, "report", "complete");
+  assert.equal(blocked.output.reason, "criteria-unmet");
 
-    const refused = await invoke(
-      f,
-      "ledger",
-      "append",
-      f.artifact(
-        "manual.json",
-        JSON.stringify({
-          kind: "manual-complete",
-          by: "orchestrator",
-          key: "manual:orchestrator",
-          data: { criterion: "SC1", evidence: "manual/SC1.md" },
-        })
-      )
-    );
-
-    assert.equal(refused.output.reason, "user-only");
-
-    const stillBlocked = await invoke(f, "report", "complete");
-    assert.equal(stillBlocked.output.reason, "criteria-unmet");
-
-    await append(
-      f,
-      rulingRecord({
-        subject: "inspection:SC1",
-        ruling: "met",
-        rationale: "read src/task-1.ts against the scenario",
+  const refused = await invoke(
+    f,
+    "ledger",
+    "append",
+    f.artifact(
+      "manual.json",
+      JSON.stringify({
+        kind: "manual-complete",
+        by: "orchestrator",
+        key: "manual:orchestrator",
+        data: { criterion: "SC1", evidence: "manual/SC1.md" },
       })
-    );
+    )
+  );
 
-    const rendered = await invoke(f, "report", "render");
+  assert.equal(refused.output.reason, "user-only");
 
-    assert.match(
-      rendered.output.summary,
-      /SC verified 1, inspected 1, manual 0, waived 0, missing 0/u
-    );
+  const stillBlocked = await invoke(f, "report", "complete");
+  assert.equal(stillBlocked.output.reason, "criteria-unmet");
 
-    const completed = await invoke(f, "report", "complete");
-    assert.equal(completed.exit, 0);
-  } finally {
-    f.cleanup();
-  }
+  await append(
+    f,
+    rulingRecord({
+      subject: "inspection:SC1",
+      ruling: "met",
+      rationale: "read src/task-1.ts against the scenario",
+    })
+  );
+
+  const rendered = await invoke(f, "report", "render");
+
+  assert.match(
+    rendered.output.summary,
+    /SC verified 1, inspected 1, manual 0, waived 0, missing 0/u
+  );
+
+  const completed = await invoke(f, "report", "complete");
+  assert.equal(completed.exit, 0);
 });
 
 test("an inspection ruling on an older tree leaves the report incomplete until re-inspected", async () => {
   const f = await fixture(1, undefined, inspectSource());
 
-  try {
-    const repo = await openIntegration(f);
-    await recordPlanChecks(f, repo.tree);
-    await append(
-      f,
-      rulingRecord({
-        subject: "inspection:SC1",
-        ruling: "met",
-        rationale: "read src/task-1.ts against the scenario",
-      })
-    );
-    const next = await repo.commit({ "src/task-1.ts": "two\n" });
-    await recordPlanChecks(f, next.tree);
-    await recordDelivered(f, next.head);
+  const repo = await openIntegration(f);
+  await recordPlanChecks(f, repo.tree);
+  await append(
+    f,
+    rulingRecord({
+      subject: "inspection:SC1",
+      ruling: "met",
+      rationale: "read src/task-1.ts against the scenario",
+    })
+  );
+  const next = await repo.commit({ "src/task-1.ts": "two\n" });
+  await recordPlanChecks(f, next.tree);
+  await recordDelivered(f, next.head);
 
-    const stale = await invoke(f, "report", "complete");
-    assert.equal(stale.output.reason, "criteria-unmet");
+  const stale = await invoke(f, "report", "complete");
+  assert.equal(stale.output.reason, "criteria-unmet");
 
-    await append(
-      f,
-      rulingRecord({
-        subject: "inspection:SC1",
-        ruling: "met",
-        rationale: "re-read src/task-1.ts on the new tree",
-      })
-    );
+  await append(
+    f,
+    rulingRecord({
+      subject: "inspection:SC1",
+      ruling: "met",
+      rationale: "re-read src/task-1.ts on the new tree",
+    })
+  );
 
-    const completed = await invoke(f, "report", "complete");
-    assert.equal(completed.exit, 0);
-  } finally {
-    f.cleanup();
-  }
+  const completed = await invoke(f, "report", "complete");
+  assert.equal(completed.exit, 0);
 });
 
 test("pending MUST rejection prevents report completion until attributed agreement", async () => {
   const f = await fixture(1);
 
-  try {
-    const repo = await openIntegration(f);
-    await recordPlanChecks(f, repo.tree);
-    await recordDelivered(f, repo.head);
-    const review = "plan-report.plan";
+  const repo = await openIntegration(f);
+  await recordPlanChecks(f, repo.tree);
+  await recordDelivered(f, repo.head);
+  const review = "plan-report.plan";
 
-    const metadata = {
-      cap: 1,
-      startSeq: 0,
-      target: "captured",
-      spec: { path: path.join(f.root, "brief.spec.md"), hash: "original" },
-      artifactPath: path.join(f.root, "report.plan.md"),
-      roster: REJECTED_ROSTER,
-    };
+  const metadata = {
+    cap: 1,
+    startSeq: 0,
+    target: "captured",
+    spec: { path: path.join(f.root, "brief.spec.md"), hash: "original" },
+    artifactPath: path.join(f.root, "report.plan.md"),
+    roster: REJECTED_ROSTER,
+  };
 
-    const rejected = { metadata, findings: [rejectedFinding()] };
+  const rejected = { metadata, findings: [rejectedFinding()] };
 
-    const dir = saveRound(f.session, review, 1, rejected);
-    await append(f, {
-      kind: "ruling",
-      by: "orchestrator",
-      key: "rejection-test",
-      data: {
-        subject: "review:plan-report.plan:R1-F001",
-        ruling: "rejected",
-        rationale: "Writes have a bound",
+  const dir = saveRound(f.session, review, 1, rejected);
+  await append(f, {
+    kind: "ruling",
+    by: "orchestrator",
+    key: "rejection-test",
+    data: {
+      subject: "review:plan-report.plan:R1-F001",
+      ruling: "rejected",
+      rationale: "Writes have a bound",
+    },
+  });
+  const invokeResult2 = await invoke(f, "report", "complete");
+
+  assert.equal(invokeResult2.output.reason, "review-confirmation-required");
+  fs.writeFileSync(path.join(dir, "round.json"), "{invalid");
+  const rendered = await invoke(f, "report", "render");
+  assert.equal(rendered.exit, 0, JSON.stringify(rendered));
+  assert.match(rendered.output.summary, /confirmation unavailable/u);
+  const invokeResult3 = await invoke(f, "report", "complete");
+
+  assert.equal(invokeResult3.output.reason, "review-confirmation-required");
+  saveRound(f.session, review, 1, rejected);
+  await append(f, {
+    kind: "ruling",
+    by: "orchestrator",
+    key: "duplicate-original",
+    data: {
+      subject: "review:plan-report.plan:R1-F001",
+      ruling: "duplicate",
+      rationale: "Same issue as R1-F999",
+    },
+  });
+  const invokeResult4 = await invoke(f, "report", "complete");
+
+  assert.equal(
+    invokeResult4.output.reason,
+    "review-confirmation-required",
+    "a duplicate ruling cannot discard the pending original rejection"
+  );
+  await append(f, {
+    kind: "escalation",
+    by: "tool",
+    key: "open-rejection",
+    data: {
+      id: "rejection:plan-report.plan:R1-F001",
+      state: "open",
+      summary: "Reviewer disputes rejection",
+    },
+  });
+  const invokeResult5 = await invoke(f, "report", "complete");
+
+  assert.equal(invokeResult5.output.reason, "review-confirmation-required");
+  await append(f, {
+    kind: "escalation",
+    by: "orchestrator",
+    key: "resolved-rejection",
+    data: {
+      id: "rejection:plan-report.plan:R1-F001",
+      state: "resolved",
+      summary: "User asks to recheck bounded write evidence",
+    },
+  });
+
+  const { request } = defined(
+    loadRejections(f.session, foldLedger(f.session), ["plan-report.plan"])[0]
+  );
+
+  const answer = (reply: Partial<StoredRound>) => {
+    saveRound(f.session, review, 2, {
+      metadata: {
+        ...metadata,
+        startSeq: foldLedger(f.session).lastSeq,
       },
+      requests: [request],
+      ...reply,
     });
-    const invokeResult2 = await invoke(f, "report", "complete");
+  };
 
-    assert.equal(invokeResult2.output.reason, "review-confirmation-required");
-    fs.writeFileSync(path.join(dir, "round.json"), "{invalid");
-    const rendered = await invoke(f, "report", "render");
-    assert.equal(rendered.exit, 0, JSON.stringify(rendered));
-    assert.match(rendered.output.summary, /confirmation unavailable/u);
-    const invokeResult3 = await invoke(f, "report", "complete");
+  answer(answeredRequest(request, { responder: null }));
+  const invokeResult6 = await invoke(f, "report", "complete");
 
-    assert.equal(invokeResult3.output.reason, "review-confirmation-required");
-    saveRound(f.session, review, 1, rejected);
-    await append(f, {
-      kind: "ruling",
-      by: "orchestrator",
-      key: "duplicate-original",
-      data: {
-        subject: "review:plan-report.plan:R1-F001",
-        ruling: "duplicate",
-        rationale: "Same issue as R1-F999",
+  assert.equal(invokeResult6.output.reason, "review-confirmation-required");
+  answer(
+    answeredRequest(request, {
+      responder: {
+        slot: "agy[0]",
+        platform: "agy",
+        model: null,
+        native: false,
       },
-    });
-    const invokeResult4 = await invoke(f, "report", "complete");
+    })
+  );
+  const invokeResult7 = await invoke(f, "report", "complete");
 
-    assert.equal(
-      invokeResult4.output.reason,
-      "review-confirmation-required",
-      "a duplicate ruling cannot discard the pending original rejection"
-    );
-    await append(f, {
-      kind: "escalation",
-      by: "tool",
-      key: "open-rejection",
-      data: {
-        id: "rejection:plan-report.plan:R1-F001",
-        state: "open",
-        summary: "Reviewer disputes rejection",
-      },
-    });
-    const invokeResult5 = await invoke(f, "report", "complete");
+  assert.equal(invokeResult7.output.reason, "review-confirmation-required");
+  answer(answeredRequest(request, { rationale: " " }));
+  const invokeResult8 = await invoke(f, "report", "complete");
 
-    assert.equal(invokeResult5.output.reason, "review-confirmation-required");
-    await append(f, {
-      kind: "escalation",
-      by: "orchestrator",
-      key: "resolved-rejection",
-      data: {
-        id: "rejection:plan-report.plan:R1-F001",
-        state: "resolved",
-        summary: "User asks to recheck bounded write evidence",
-      },
-    });
-
-    const { request } = defined(
-      loadRejections(f.session, foldLedger(f.session), ["plan-report.plan"])[0]
-    );
-
-    const answer = (reply: Partial<StoredRound>) => {
-      saveRound(f.session, review, 2, {
-        metadata: {
-          ...metadata,
-          startSeq: foldLedger(f.session).lastSeq,
+  assert.equal(invokeResult8.output.reason, "review-confirmation-required");
+  answer({
+    findings: [],
+    result: {
+      failed: [
+        {
+          slot: "claude[0]",
+          state: "failed",
+          cls: "auth",
+          reason: "No reply",
         },
-        requests: [request],
-        ...reply,
-      });
-    };
+      ],
+    },
+  });
+  const invokeResult9 = await invoke(f, "report", "complete");
 
-    answer(answeredRequest(request, { responder: null }));
-    const invokeResult6 = await invoke(f, "report", "complete");
+  assert.equal(invokeResult9.output.reason, "review-confirmation-required");
+  answer(answeredRequest(request));
+  const invokeResult10 = await invoke(f, "report", "complete");
 
-    assert.equal(invokeResult6.output.reason, "review-confirmation-required");
-    answer(
-      answeredRequest(request, {
-        responder: {
-          slot: "agy[0]",
-          platform: "agy",
-          model: null,
-          native: false,
-        },
-      })
-    );
-    const invokeResult7 = await invoke(f, "report", "complete");
-
-    assert.equal(invokeResult7.output.reason, "review-confirmation-required");
-    answer(answeredRequest(request, { rationale: " " }));
-    const invokeResult8 = await invoke(f, "report", "complete");
-
-    assert.equal(invokeResult8.output.reason, "review-confirmation-required");
-    answer({
-      findings: [],
-      result: {
-        failed: [
-          {
-            slot: "claude[0]",
-            state: "failed",
-            cls: "auth",
-            reason: "No reply",
-          },
-        ],
-      },
-    });
-    const invokeResult9 = await invoke(f, "report", "complete");
-
-    assert.equal(invokeResult9.output.reason, "review-confirmation-required");
-    answer(answeredRequest(request));
-    const invokeResult10 = await invoke(f, "report", "complete");
-
-    assert.equal(invokeResult10.exit, 0);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(invokeResult10.exit, 0);
 });
 
 test("report complete statuses enforces user records and counts unique integrated tasks", async () => {
   const f = await fixture(4);
 
-  try {
-    const repo = await openIntegration(f);
+  const repo = await openIntegration(f);
 
-    // Three commands pass, one fails and one never ran: every automated row lacks both of those.
-    await recordPlanChecks(f, repo.tree, {
-      commands: [
-        "node verify-1.js",
-        "node verify-2.js",
-        "node verify-3.js",
-        "node contract-check.js",
-      ],
-      exits: { "node verify-3.js": 1 },
-    });
+  // Three commands pass, one fails and one never ran: every automated row lacks both of those.
+  await recordPlanChecks(f, repo.tree, {
+    commands: [
+      "node verify-1.js",
+      "node verify-2.js",
+      "node verify-3.js",
+      "node contract-check.js",
+    ],
+    exits: { "node verify-3.js": 1 },
+  });
 
-    const malformedReview = path.join(
-      f.session,
-      ".state",
-      "reviews",
-      "malformed-review",
-      "round-1",
-      "round.json"
-    );
+  const malformedReview = path.join(
+    f.session,
+    ".state",
+    "reviews",
+    "malformed-review",
+    "round-1",
+    "round.json"
+  );
 
-    fs.mkdirSync(path.dirname(malformedReview), { recursive: true });
-    fs.writeFileSync(malformedReview, "{invalid");
+  fs.mkdirSync(path.dirname(malformedReview), { recursive: true });
+  fs.writeFileSync(malformedReview, "{invalid");
 
-    let result = await invoke(f, "report", "complete");
-    assert.equal(result.exit, 4);
-    assert.equal(result.output.reason, "criteria-unmet");
-    assert.match(result.output.summary, /SC2/u);
-    assert.match(result.output.summary, /SC3/u);
-    assert.equal(
-      fs.existsSync(path.join(f.session, "report.walkthrough.md")),
-      false
-    );
-    fs.rmSync(path.dirname(malformedReview), { recursive: true, force: true });
+  let result = await invoke(f, "report", "complete");
+  assert.equal(result.exit, 4);
+  assert.equal(result.output.reason, "criteria-unmet");
+  assert.match(result.output.summary, /SC2/u);
+  assert.match(result.output.summary, /SC3/u);
+  assert.equal(
+    fs.existsSync(path.join(f.session, "report.walkthrough.md")),
+    false
+  );
+  fs.rmSync(path.dirname(malformedReview), { recursive: true, force: true });
 
-    const bad = await invoke(
-      f,
-      "ledger",
-      "append",
-      f.artifact(
-        "event.json",
-        JSON.stringify({
-          kind: "waiver",
-          by: "orchestrator",
-          data: { command: "node verify-3.js", reason: "not mine to waive" },
-        })
-      )
-    );
+  const bad = await invoke(
+    f,
+    "ledger",
+    "append",
+    f.artifact(
+      "event.json",
+      JSON.stringify({
+        kind: "waiver",
+        by: "orchestrator",
+        data: { command: "node verify-3.js", reason: "not mine to waive" },
+      })
+    )
+  );
 
-    assert.equal(bad.exit, 1);
-    assert.equal(bad.output.reason, "user-only");
+  assert.equal(bad.exit, 1);
+  assert.equal(bad.output.reason, "user-only");
 
-    result = await invoke(f, "report", "complete");
-    assert.equal(result.exit, 4);
-    assert.equal(result.output.reason, "criteria-unmet");
-    assert.match(
-      result.output.summary,
-      /Missing criteria: SC1, SC2, SC3, SC4, contract/u
-    );
+  result = await invoke(f, "report", "complete");
+  assert.equal(result.exit, 4);
+  assert.equal(result.output.reason, "criteria-unmet");
+  assert.match(
+    result.output.summary,
+    /Missing criteria: SC1, SC2, SC3, SC4, contract/u
+  );
 
-    // The user waives the failing command; the command that never ran still holds every row.
-    await append(f, {
-      kind: "waiver",
-      by: "user",
-      quote: "verify-3 approved",
-      data: { command: "node verify-3.js", reason: "approved exception" },
-    });
-    result = await invoke(f, "report", "complete");
-    assert.equal(result.exit, 4);
-    assert.equal(result.output.reason, "criteria-unmet");
-    assert.match(
-      result.output.summary,
-      /Missing criteria: SC1, SC2, SC3, SC4, contract/u
-    );
+  // The user waives the failing command; the command that never ran still holds every row.
+  await append(f, {
+    kind: "waiver",
+    by: "user",
+    quote: "verify-3 approved",
+    data: { command: "node verify-3.js", reason: "approved exception" },
+  });
+  result = await invoke(f, "report", "complete");
+  assert.equal(result.exit, 4);
+  assert.equal(result.output.reason, "criteria-unmet");
+  assert.match(
+    result.output.summary,
+    /Missing criteria: SC1, SC2, SC3, SC4, contract/u
+  );
 
-    await append(f, {
-      kind: "waiver",
-      by: "user",
-      quote: "verify-4 approved",
-      data: { command: "node verify-4.js", reason: "never ran here" },
-    });
-    result = await invoke(f, "report", "complete");
-    assert.equal(result.exit, 4);
-    assert.equal(result.output.reason, "undelivered");
+  await append(f, {
+    kind: "waiver",
+    by: "user",
+    quote: "verify-4 approved",
+    data: { command: "node verify-4.js", reason: "never ran here" },
+  });
+  result = await invoke(f, "report", "complete");
+  assert.equal(result.exit, 4);
+  assert.equal(result.output.reason, "undelivered");
 
-    for (const task of ["T1", "T2", "T1", "T99"]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await append(f, {
-        kind: "integrate",
-        by: "tool",
-        data: { phase: "done", task, commit: repo.head },
-      });
-    }
-
+  for (const task of ["T1", "T2", "T1", "T99"]) {
     await append(f, {
       kind: "integrate",
       by: "tool",
-      data: { phase: "started", task: "T3", candidate: repo.head },
+      data: { phase: "done", task, commit: repo.head },
     });
-    await append(f, {
-      kind: "integrate",
-      by: "tool",
-      data: { phase: "fix", commit: repo.head, reason: "fixture repair" },
-    });
-    await append(f, {
-      kind: "integrate",
-      by: "tool",
-      data: {
-        phase: "abandoned",
-        task: "T4",
-        candidate: repo.head,
-        reason: "fixture abandoned",
-      },
-    });
-    await recordDelivered(f, repo.head);
-    const recordCount = foldLedger(f.session).records.length;
-    result = await invoke(f, "report", "complete");
-    assert.equal(result.exit, 0, result.output.summary);
-
-    const completed = foldLedger(f.session).records;
-    assert.equal(completed.length, recordCount + 1);
-    assert.equal(completed.at(-1)?.kind, "note");
-
-    result = await invoke(f, "report", "complete");
-    assert.equal(result.exit, 0, result.output.summary);
-    assert.equal(foldLedger(f.session).records.length, recordCount + 1);
-
-    const walkthrough = fs.readFileSync(
-      path.join(f.session, "report.walkthrough.md"),
-      "utf-8"
-    );
-
-    // Every row rests on the same commands, so each is waived and the contract row lists each waived command once.
-    assert.match(
-      walkthrough,
-      /- \*\*Waived \(5\):\*\*\n[\s\S]*? {2}- SC1 · Waived commands; see contract\n/u
-    );
-    assert.match(
-      walkthrough,
-      / {2}- contract · node verify-3\.js · Reason: approved exception; quote: verify-3 approved\n {2}- contract · node verify-4\.js · Reason: never ran here; quote: verify-4 approved\n/u
-    );
-    assert.match(
-      walkthrough,
-      new RegExp(`Delivery:\\*\\* main · ${repo.head.slice(0, 12)}\\n`, "u")
-    );
-
-    // Only passed commands read as run; the waived ones are named as waived, never as run.
-    assert.match(
-      walkthrough,
-      / {2}- Checks run \(3\): `node verify-1\.js` · `node verify-2\.js` · `node contract-check\.js`\n/u
-    );
-    assert.match(
-      walkthrough,
-      / {2}- Waived by the user, not passing \(2\): `node verify-3\.js` · `node verify-4\.js`\n/u
-    );
-    assert.doesNotMatch(
-      walkthrough,
-      /Orchestrator inspection, no command run/u
-    );
-  } finally {
-    f.cleanup();
   }
+
+  await append(f, {
+    kind: "integrate",
+    by: "tool",
+    data: { phase: "started", task: "T3", candidate: repo.head },
+  });
+  await append(f, {
+    kind: "integrate",
+    by: "tool",
+    data: { phase: "fix", commit: repo.head, reason: "fixture repair" },
+  });
+  await append(f, {
+    kind: "integrate",
+    by: "tool",
+    data: {
+      phase: "abandoned",
+      task: "T4",
+      candidate: repo.head,
+      reason: "fixture abandoned",
+    },
+  });
+  await recordDelivered(f, repo.head);
+  const recordCount = foldLedger(f.session).records.length;
+  result = await invoke(f, "report", "complete");
+  assert.equal(result.exit, 0, result.output.summary);
+
+  const completed = foldLedger(f.session).records;
+  assert.equal(completed.length, recordCount + 1);
+  assert.equal(completed.at(-1)?.kind, "note");
+
+  result = await invoke(f, "report", "complete");
+  assert.equal(result.exit, 0, result.output.summary);
+  assert.equal(foldLedger(f.session).records.length, recordCount + 1);
+
+  const walkthrough = fs.readFileSync(
+    path.join(f.session, "report.walkthrough.md"),
+    "utf-8"
+  );
+
+  // Every row rests on the same commands, so each is waived and the contract row lists each waived command once.
+  assert.match(
+    walkthrough,
+    /- \*\*Waived \(5\):\*\*\n[\s\S]*? {2}- SC1 · Waived commands; see contract\n/u
+  );
+  assert.match(
+    walkthrough,
+    / {2}- contract · node verify-3\.js · Reason: approved exception; quote: verify-3 approved\n {2}- contract · node verify-4\.js · Reason: never ran here; quote: verify-4 approved\n/u
+  );
+  assert.match(
+    walkthrough,
+    new RegExp(`Delivery:\\*\\* main · ${repo.head.slice(0, 12)}\\n`, "u")
+  );
+
+  // Only passed commands read as run; the waived ones are named as waived, never as run.
+  assert.match(
+    walkthrough,
+    / {2}- Checks run \(3\): `node verify-1\.js` · `node verify-2\.js` · `node contract-check\.js`\n/u
+  );
+  assert.match(
+    walkthrough,
+    / {2}- Waived by the user, not passing \(2\): `node verify-3\.js` · `node verify-4\.js`\n/u
+  );
+  assert.doesNotMatch(walkthrough, /Orchestrator inspection, no command run/u);
 });
 
 const resumeView = async (f: ReturnType<typeof sessionFixture>) => {
@@ -529,67 +505,59 @@ const landedFixture = async () => {
 test("resume ends at complete after report complete and reopens on any later non-note record", async () => {
   const f = await landedFixture();
 
-  try {
-    assert.equal(await resumeReason(f), "delivered");
+  assert.equal(await resumeReason(f), "delivered");
 
-    const result = await invoke(f, "report", "complete");
-    assert.equal(result.exit, 0, result.output.summary);
+  const result = await invoke(f, "report", "complete");
+  assert.equal(result.exit, 0, result.output.summary);
 
-    const view = await resumeView(f);
-    assert.equal(view["reason"], "complete");
-    assert.equal(view["next"], "done");
-    assert.equal(Object.hasOwn(view, "action"), false);
+  const view = await resumeView(f);
+  assert.equal(view["reason"], "complete");
+  assert.equal(view["next"], "done");
+  assert.equal(Object.hasOwn(view, "action"), false);
 
-    await append(f, {
-      kind: "level",
-      by: "orchestrator",
-      key: "level:late",
-      data: { level: "low" },
-    });
-    assert.equal(await resumeReason(f), "delivered");
+  await append(f, {
+    kind: "level",
+    by: "orchestrator",
+    key: "level:late",
+    data: { level: "low" },
+  });
+  assert.equal(await resumeReason(f), "delivered");
 
-    const again = await invoke(f, "report", "complete");
-    assert.equal(again.exit, 0, again.output.summary);
-    assert.equal(await resumeReason(f), "complete");
-  } finally {
-    f.cleanup();
-  }
+  const again = await invoke(f, "report", "complete");
+  assert.equal(again.exit, 0, again.output.summary);
+  assert.equal(await resumeReason(f), "complete");
 });
 
 test("a completion note write fault after publishing leaves resume at delivered and a rerun appends the note", async () => {
   const f = await landedFixture();
 
-  try {
-    const recordCount = foldLedger(f.session).records.length;
+  const recordCount = foldLedger(f.session).records.length;
 
-    // The trigger fails only the completion note's insert; the walkthrough write passes through.
-    writeDb(f.session, (tx) => {
-      tx.exec(
-        "CREATE TRIGGER abort_note BEFORE INSERT ON ledger WHEN NEW.key LIKE 'report-complete:%' BEGIN SELECT RAISE(ABORT, 'note'); END"
-      );
-    });
-
-    const faulted = await invoke(f, "report", "complete");
-
-    writeDb(f.session, (tx) => {
-      tx.exec("DROP TRIGGER abort_note");
-    });
-
-    assert.equal(faulted.output.reason, "state-unreadable");
-    assert.equal(
-      fs.existsSync(path.join(f.session, "report.walkthrough.md")),
-      true
+  // The trigger fails only the completion note's insert; the walkthrough write passes through.
+  writeDb(f.session, (tx) => {
+    tx.exec(
+      "CREATE TRIGGER abort_note BEFORE INSERT ON ledger WHEN NEW.key LIKE 'report-complete:%' BEGIN SELECT RAISE(ABORT, 'note'); END"
     );
-    assert.equal(foldLedger(f.session).records.length, recordCount);
-    assert.equal(await resumeReason(f), "delivered");
+  });
 
-    const rerun = await invoke(f, "report", "complete");
-    assert.equal(rerun.exit, 0, rerun.output.summary);
-    assert.equal(foldLedger(f.session).records.length, recordCount + 1);
-    assert.equal(await resumeReason(f), "complete");
-  } finally {
-    f.cleanup();
-  }
+  const faulted = await invoke(f, "report", "complete");
+
+  writeDb(f.session, (tx) => {
+    tx.exec("DROP TRIGGER abort_note");
+  });
+
+  assert.equal(faulted.output.reason, "state-unreadable");
+  assert.equal(
+    fs.existsSync(path.join(f.session, "report.walkthrough.md")),
+    true
+  );
+  assert.equal(foldLedger(f.session).records.length, recordCount);
+  assert.equal(await resumeReason(f), "delivered");
+
+  const rerun = await invoke(f, "report", "complete");
+  assert.equal(rerun.exit, 0, rerun.output.summary);
+  assert.equal(foldLedger(f.session).records.length, recordCount + 1);
+  assert.equal(await resumeReason(f), "complete");
 });
 
 const nextActionCases = [
@@ -625,25 +593,21 @@ ${reviewLine}`
 
     const f = await fixture(1, undefined, source);
 
-    try {
-      const repo = await openIntegration(f);
+    const repo = await openIntegration(f);
 
-      // Every plan command passes except for a check criterion, so only the class under test is missing.
-      await (item.evidence === "check"
-        ? Promise.resolve()
-        : recordPlanChecks(f, repo.tree));
-      await recordDelivered(f, repo.head);
+    // Every plan command passes except for a check criterion, so only the class under test is missing.
+    await (item.evidence === "check"
+      ? Promise.resolve()
+      : recordPlanChecks(f, repo.tree));
+    await recordDelivered(f, repo.head);
 
-      const refused = await invoke(f, "report", "complete");
-      assert.equal(refused.exit, 4);
-      assert.equal(refused.output.reason, "criteria-unmet");
-      assert.ok(refused.output.summary.includes(item.names));
+    const refused = await invoke(f, "report", "complete");
+    assert.equal(refused.exit, 4);
+    assert.equal(refused.output.reason, "criteria-unmet");
+    assert.ok(refused.output.summary.includes(item.names));
 
-      for (const other of item.excludes) {
-        assert.ok(!refused.output.summary.includes(other), other);
-      }
-    } finally {
-      f.cleanup();
+    for (const other of item.excludes) {
+      assert.ok(!refused.output.summary.includes(other), other);
     }
   });
 }
@@ -651,210 +615,196 @@ ${reviewLine}`
 test("report complete delivery binds evidence and delivery to the locked tree and HEAD", async () => {
   const f = await fixture(1);
 
-  try {
-    const repo = await openIntegration(f);
-    const treeReadLocked: boolean[] = [];
+  const repo = await openIntegration(f);
+  const treeReadLocked: boolean[] = [];
 
-    f.deps.run = async (argv, options) => {
-      if (argv.includes("write-tree")) {
-        treeReadLocked.push(leaseNames(f.session).includes("session"));
-      }
+  f.deps.run = async (argv, options) => {
+    if (argv.includes("write-tree")) {
+      treeReadLocked.push(leaseNames(f.session).includes("session"));
+    }
 
-      return await repo.git.run(argv, options);
-    };
+    return await repo.git.run(argv, options);
+  };
 
-    await recordPlanChecks(f, repo.tree);
-    await recordDelivered(f, repo.head);
-    const invokeResult11 = await invoke(f, "report", "complete");
+  await recordPlanChecks(f, repo.tree);
+  await recordDelivered(f, repo.head);
+  const invokeResult11 = await invoke(f, "report", "complete");
 
-    assert.equal(invokeResult11.exit, 0);
+  assert.equal(invokeResult11.exit, 0);
 
-    const next = await repo.commit({ "src/task-1.ts": "two\n" });
-    await append(f, {
-      kind: "integrate",
-      by: "tool",
-      data: {
-        phase: "fix",
-        commit: next.head,
-        reason: "new integrated commit",
-      },
-    });
-    let result = await invoke(f, "report", "complete");
-    assert.equal(result.exit, 4);
-    assert.equal(result.output.reason, "criteria-unmet");
+  const next = await repo.commit({ "src/task-1.ts": "two\n" });
+  await append(f, {
+    kind: "integrate",
+    by: "tool",
+    data: {
+      phase: "fix",
+      commit: next.head,
+      reason: "new integrated commit",
+    },
+  });
+  let result = await invoke(f, "report", "complete");
+  assert.equal(result.exit, 4);
+  assert.equal(result.output.reason, "criteria-unmet");
 
-    await recordPlanChecks(f, next.tree);
-    result = await invoke(f, "report", "complete");
-    assert.equal(result.exit, 4);
-    assert.equal(result.output.reason, "undelivered");
-    await recordDelivered(f, next.head);
-    const invokeResult12 = await invoke(f, "report", "complete");
+  await recordPlanChecks(f, next.tree);
+  result = await invoke(f, "report", "complete");
+  assert.equal(result.exit, 4);
+  assert.equal(result.output.reason, "undelivered");
+  await recordDelivered(f, next.head);
+  const invokeResult12 = await invoke(f, "report", "complete");
 
-    assert.equal(invokeResult12.exit, 0);
+  assert.equal(invokeResult12.exit, 0);
 
-    repo.write({ "src/task-1.ts": "dirty\n" });
-    result = await invoke(f, "report", "complete");
-    assert.equal(result.exit, 4);
-    assert.equal(result.output.reason, "criteria-unmet");
-    assert.match(result.output.summary, /dirty checkout/iu);
+  repo.write({ "src/task-1.ts": "dirty\n" });
+  result = await invoke(f, "report", "complete");
+  assert.equal(result.exit, 4);
+  assert.equal(result.output.reason, "criteria-unmet");
+  assert.match(result.output.summary, /dirty checkout/iu);
 
-    fs.rmSync(repo.checkout, { recursive: true });
-    result = await invoke(f, "report", "complete");
-    assert.equal(result.exit, 4);
-    assert.equal(result.output.reason, "no-integration");
+  fs.rmSync(repo.checkout, { recursive: true });
+  result = await invoke(f, "report", "complete");
+  assert.equal(result.exit, 4);
+  assert.equal(result.output.reason, "no-integration");
 
-    repo.git.worktree(repo.checkout, next.head);
-    const expanded = f.artifact("expanded.plan.md", reportPlan(2));
-    await append(f, {
-      kind: "bind",
-      by: "tool",
-      data: { spec: "brief.spec.md", plan: path.relative(f.root, expanded) },
-    });
-    result = await invoke(f, "report", "complete");
-    assert.equal(result.exit, 4);
-    assert.equal(result.output.reason, "criteria-unmet");
-    assert.match(result.output.summary, /SC2/u);
+  repo.git.worktree(repo.checkout, next.head);
+  const expanded = f.artifact("expanded.plan.md", reportPlan(2));
+  await append(f, {
+    kind: "bind",
+    by: "tool",
+    data: { spec: "brief.spec.md", plan: path.relative(f.root, expanded) },
+  });
+  result = await invoke(f, "report", "complete");
+  assert.equal(result.exit, 4);
+  assert.equal(result.output.reason, "criteria-unmet");
+  assert.match(result.output.summary, /SC2/u);
 
-    // Another writer must not change the tree between the gate's read of it and the verdict.
-    assert.deepEqual(new Set(treeReadLocked), new Set([true]));
-  } finally {
-    f.cleanup();
-  }
+  // Another writer must not change the tree between the gate's read of it and the verdict.
+  assert.deepEqual(new Set(treeReadLocked), new Set([true]));
 });
 
 test("report complete low session accepts bound evidence and a user contract waiver without approval", async () => {
   const f = await fixture(1);
 
-  try {
-    skipLowApproval(f);
-    const repo = await openIntegration(f);
-    await append(f, {
-      kind: "level",
-      by: "tool",
-      data: { level: "low" },
-    });
+  skipLowApproval(f);
+  const repo = await openIntegration(f);
+  await append(f, {
+    kind: "level",
+    by: "tool",
+    data: { level: "low" },
+  });
 
-    await recordPlanChecks(f, repo.tree, {
-      commands: ["node verify-1.js"],
-    });
+  await recordPlanChecks(f, repo.tree, {
+    commands: ["node verify-1.js"],
+  });
 
-    await append(f, {
-      kind: "waiver",
-      by: "user",
-      quote: "contract waiver quote",
-      data: {
-        command: "node contract-check.js",
-        reason: "manual contract acceptance",
-      },
-    });
-    await append(f, {
-      kind: "edit",
-      by: "tool",
-      data: {
-        artifact: "plan",
-        before: `sha256:${"1".repeat(64)}`,
-        after: `sha256:${"2".repeat(64)}`,
-        class: "intent",
-        affects: ["SC1"],
-        rationale: "clarified the acceptance boundary",
-        diffRef: "plan-edit.diff",
-      },
-    });
-    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
-    await recordDelivered(f, repo.head);
+  await append(f, {
+    kind: "waiver",
+    by: "user",
+    quote: "contract waiver quote",
+    data: {
+      command: "node contract-check.js",
+      reason: "manual contract acceptance",
+    },
+  });
+  await append(f, {
+    kind: "edit",
+    by: "tool",
+    data: {
+      artifact: "plan",
+      before: `sha256:${"1".repeat(64)}`,
+      after: `sha256:${"2".repeat(64)}`,
+      class: "intent",
+      affects: ["SC1"],
+      rationale: "clarified the acceptance boundary",
+      diffRef: "plan-edit.diff",
+    },
+  });
+  const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
+  await recordDelivered(f, repo.head);
 
-    const result = await invoke(f, "report", "complete");
-    assert.equal(result.exit, 0, result.output.summary);
+  const result = await invoke(f, "report", "complete");
+  assert.equal(result.exit, 0, result.output.summary);
 
-    const walkthrough = fs.readFileSync(
-      path.join(f.session, "report.walkthrough.md"),
-      "utf-8"
-    );
+  const walkthrough = fs.readFileSync(
+    path.join(f.session, "report.walkthrough.md"),
+    "utf-8"
+  );
 
-    assert.ok(
-      walkthrough.includes(
-        `- Spec: [brief.spec.md](${path.relative(f.session, path.join(f.root, "brief.spec.md")).replaceAll("\\", "/")}) · sha256:${defined(hashes.spec).slice(7, 19)}`
-      )
-    );
-    assert.ok(
-      walkthrough.includes(
-        `- Plan: [report.plan.md](${path.relative(f.session, path.join(f.root, "report.plan.md")).replaceAll("\\", "/")}) · sha256:${defined(hashes.plan).slice(7, 19)}`
-      )
-    );
-    assert.ok(walkthrough.includes("Waived commands; see contract"));
-    assert.match(
-      walkthrough,
-      /- contract · node contract-check\.js · Reason: manual contract acceptance; quote: contract waiver quote/u
-    );
-    assert.match(
-      walkthrough,
-      /- Deviation: plan edit \(intent\) seq \d+: clarified the acceptance boundary; diff plan-edit\.diff; affects SC1/u
-    );
-    assert.equal(
-      foldLedger(f.session).records.some(
-        (record) => record.kind === "approval"
-      ),
-      false
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.ok(
+    walkthrough.includes(
+      `- Spec: [brief.spec.md](${path.relative(f.session, path.join(f.root, "brief.spec.md")).replaceAll("\\", "/")}) · sha256:${defined(hashes.spec).slice(7, 19)}`
+    )
+  );
+  assert.ok(
+    walkthrough.includes(
+      `- Plan: [report.plan.md](${path.relative(f.session, path.join(f.root, "report.plan.md")).replaceAll("\\", "/")}) · sha256:${defined(hashes.plan).slice(7, 19)}`
+    )
+  );
+  assert.ok(walkthrough.includes("Waived commands; see contract"));
+  assert.match(
+    walkthrough,
+    /- contract · node contract-check\.js · Reason: manual contract acceptance; quote: contract waiver quote/u
+  );
+  assert.match(
+    walkthrough,
+    /- Deviation: plan edit \(intent\) seq \d+: clarified the acceptance boundary; diff plan-edit\.diff; affects SC1/u
+  );
+  assert.equal(
+    foldLedger(f.session).records.some((record) => record.kind === "approval"),
+    false
+  );
 });
 
 test("report complete enforces review focus rules based on plan risk level", async () => {
   const fMed = await fixture(1, "med");
 
-  try {
-    const repo = await openIntegration(fMed);
-    let result = await invoke(fMed, "report", "complete");
-    assert.equal(result.output.reason, "criteria-unmet");
-    await recordPlanChecks(fMed, repo.tree);
-    result = await invoke(fMed, "report", "complete");
-    assert.equal(result.output.reason, "undelivered");
-    await recordDelivered(fMed, repo.head);
-    result = await invoke(fMed, "report", "complete");
-    assert.equal(result.exit, 4);
-    assert.equal(result.output.reason, "focus-required");
-    assert.equal(
-      fs.existsSync(path.join(fMed.session, "report.walkthrough.md")),
-      false
-    );
+  const repo = await openIntegration(fMed);
+  let result = await invoke(fMed, "report", "complete");
+  assert.equal(result.output.reason, "criteria-unmet");
+  await recordPlanChecks(fMed, repo.tree);
+  result = await invoke(fMed, "report", "complete");
+  assert.equal(result.output.reason, "undelivered");
+  await recordDelivered(fMed, repo.head);
+  result = await invoke(fMed, "report", "complete");
+  assert.equal(result.exit, 4);
+  assert.equal(result.output.reason, "focus-required");
+  assert.equal(
+    fs.existsSync(path.join(fMed.session, "report.walkthrough.md")),
+    false
+  );
 
-    const focus = async (key: string, count: number) =>
-      await append(fMed, {
-        kind: "focus",
-        by: "orchestrator",
-        key,
-        data: {
-          bullets: Array.from({ length: count }, (_, index) => ({
-            text: `Review point ${index + 1}`,
-            evidence: `src/task-${index + 1}.ts`,
-          })),
-        },
-      });
+  const focus = async (key: string, count: number) =>
+    await append(fMed, {
+      kind: "focus",
+      by: "orchestrator",
+      key,
+      data: {
+        bullets: Array.from({ length: count }, (_, index) => ({
+          text: `Review point ${index + 1}`,
+          evidence: `src/task-${index + 1}.ts`,
+        })),
+      },
+    });
 
-    await focus("focus:med:sufficient", 3);
-    const invokeResult13 = await invoke(fMed, "report", "complete");
+  await focus("focus:med:sufficient", 3);
+  const invokeResult13 = await invoke(fMed, "report", "complete");
 
-    assert.equal(invokeResult13.exit, 0);
-    await focus("focus:med:superseding-short", 2);
-    result = await invoke(fMed, "report", "complete");
-    assert.equal(
-      result.output.reason,
-      "focus-required",
-      "the latest short record must supersede earlier sufficient focus"
-    );
-    await focus("focus:med:latest-sufficient", 3);
-    const invokeResult14 = await invoke(fMed, "report", "complete");
+  assert.equal(invokeResult13.exit, 0);
+  await focus("focus:med:superseding-short", 2);
+  result = await invoke(fMed, "report", "complete");
+  assert.equal(
+    result.output.reason,
+    "focus-required",
+    "the latest short record must supersede earlier sufficient focus"
+  );
+  await focus("focus:med:latest-sufficient", 3);
+  const invokeResult14 = await invoke(fMed, "report", "complete");
 
-    assert.equal(invokeResult14.exit, 0);
-  } finally {
-    fMed.cleanup();
-  }
+  assert.equal(invokeResult14.exit, 0);
 
   const fLow = await fixture(1, "low");
 
-  try {
+  {
     skipLowApproval(fLow);
     const repo = await openIntegration(fLow);
     await recordPlanChecks(fLow, repo.tree);
@@ -867,45 +817,39 @@ test("report complete enforces review focus rules based on plan risk level", asy
       ),
       false
     );
-  } finally {
-    fLow.cleanup();
   }
 });
 
 test("a landed delivery completes by source and ignores later caller history", async () => {
   const f = await fixture(1);
 
-  try {
-    const repo = await openIntegration(f);
-    await recordPlanChecks(f, repo.tree);
-    await append(f, {
-      kind: "integrate",
-      by: "tool",
-      data: {
-        phase: "delivered",
-        dest: { path: f.root, branch: "main" },
-        from: repo.base,
-        source: repo.head,
-      },
-    });
-    await append(f, {
-      kind: "integrate",
-      by: "tool",
-      data: { phase: "committed", commit: "e".repeat(40), source: repo.head },
-    });
-    f.artifact("later.txt", "caller work after the delivery\n");
-    repo.git.commit(f.root);
-    const invokeResult15 = await invoke(f, "report", "complete");
+  const repo = await openIntegration(f);
+  await recordPlanChecks(f, repo.tree);
+  await append(f, {
+    kind: "integrate",
+    by: "tool",
+    data: {
+      phase: "delivered",
+      dest: { path: f.root, branch: "main" },
+      from: repo.base,
+      source: repo.head,
+    },
+  });
+  await append(f, {
+    kind: "integrate",
+    by: "tool",
+    data: { phase: "committed", commit: "e".repeat(40), source: repo.head },
+  });
+  f.artifact("later.txt", "caller work after the delivery\n");
+  repo.git.commit(f.root);
+  const invokeResult15 = await invoke(f, "report", "complete");
 
-    assert.equal(invokeResult15.exit, 0);
-    // The same tree at another commit is still not the delivered one.
-    await repo.commit({}, "later integration commit");
-    const invokeResult16 = await invoke(f, "report", "complete");
+  assert.equal(invokeResult15.exit, 0);
+  // The same tree at another commit is still not the delivered one.
+  await repo.commit({}, "later integration commit");
+  const invokeResult16 = await invoke(f, "report", "complete");
 
-    assert.equal(invokeResult16.output.reason, "undelivered");
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(invokeResult16.output.reason, "undelivered");
 });
 
 // SECTION: standalone summary
@@ -957,124 +901,112 @@ const appendOtherTree = async (f: ReturnType<typeof sessionFixture>) => {
 test("report complete standalone summary keeps its lint-errors refusal without a bound plan", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const skillRoot = path.join(f.root, "isolated-skill");
-    fs.mkdirSync(skillRoot);
-    f.deps.skillRoot = skillRoot;
-    await appendOtherTree(f);
+  const skillRoot = path.join(f.root, "isolated-skill");
+  fs.mkdirSync(skillRoot);
+  f.deps.skillRoot = skillRoot;
+  await appendOtherTree(f);
 
-    const result = await invoke(f, "report", "complete");
-    assert.equal(result.exit, 4);
-    assert.equal(result.output.reason, "lint-errors");
-    assert.equal(
-      fs.existsSync(path.join(f.session, "verification-summary.md")),
-      false
-    );
-  } finally {
-    f.cleanup();
-  }
+  const result = await invoke(f, "report", "complete");
+  assert.equal(result.exit, 4);
+  assert.equal(result.output.reason, "lint-errors");
+  assert.equal(
+    fs.existsSync(path.join(f.session, "verification-summary.md")),
+    false
+  );
 });
 
 test("report complete standalone summary writes the summary and returns summaryPath only with an other-tree record", async () => {
   const f = await fixture(1);
 
-  try {
-    const repo = await openIntegration(f);
-    await recordPlanChecks(f, repo.tree);
-    await recordDelivered(f, repo.head);
+  const repo = await openIntegration(f);
+  await recordPlanChecks(f, repo.tree);
+  await recordDelivered(f, repo.head);
 
-    const summaryFile = path.join(f.session, "verification-summary.md");
+  const summaryFile = path.join(f.session, "verification-summary.md");
 
-    const plain = await invoke(f, "report", "complete");
-    assert.equal(plain.exit, 0, plain.output.summary);
-    assert.equal(fs.existsSync(summaryFile), false);
-    assert.equal(
-      readJson(
-        defined(plain.output.path),
-        withFields({ summaryPath: optional(text) })
-      ).summaryPath,
-      undefined
-    );
+  const plain = await invoke(f, "report", "complete");
+  assert.equal(plain.exit, 0, plain.output.summary);
+  assert.equal(fs.existsSync(summaryFile), false);
+  assert.equal(
+    readJson(
+      defined(plain.output.path),
+      withFields({ summaryPath: optional(text) })
+    ).summaryPath,
+    undefined
+  );
 
-    await appendOtherTree(f);
+  await appendOtherTree(f);
 
-    const result = await invoke(f, "report", "complete");
-    assert.equal(result.exit, 0, result.output.summary);
-    assert.equal(
-      readJson(
-        defined(result.output.path),
-        withFields({ summaryPath: optional(text) })
-      ).summaryPath,
-      "verification-summary.md"
-    );
-    assert.ok(fs.readFileSync(summaryFile, "utf-8").includes("| B1 | REQ-2 |"));
-  } finally {
-    f.cleanup();
-  }
+  const result = await invoke(f, "report", "complete");
+  assert.equal(result.exit, 0, result.output.summary);
+  assert.equal(
+    readJson(
+      defined(result.output.path),
+      withFields({ summaryPath: optional(text) })
+    ).summaryPath,
+    "verification-summary.md"
+  );
+  assert.ok(fs.readFileSync(summaryFile, "utf-8").includes("| B1 | REQ-2 |"));
 });
 
 test("report complete lists the integration changes against the current base after a sync and names the unplanned path", async () => {
   const f = await fixture(1);
 
-  try {
-    const repo = await openIntegration(f);
-    // The caller moves on, and the sync brings its file into the integration.
-    f.artifact("caller.txt", "caller\n");
-    const caller = repo.git.commit(f.root);
+  const repo = await openIntegration(f);
+  // The caller moves on, and the sync brings its file into the integration.
+  f.artifact("caller.txt", "caller\n");
+  const caller = repo.git.commit(f.root);
 
-    const merge = await repo.commit({
-      "caller.txt": "caller\n",
-      "src/unplanned.ts": "extra\n",
-    });
+  const merge = await repo.commit({
+    "caller.txt": "caller\n",
+    "src/unplanned.ts": "extra\n",
+  });
 
-    await recordPlanChecks(f, merge.tree);
-    await append(f, {
-      kind: "integrate",
-      by: "tool",
-      data: {
-        phase: "synced",
-        from: repo.base,
-        to: caller,
-        head: repo.head,
-        merge: merge.head,
-      },
-    });
-    await append(f, {
-      kind: "integrate",
-      by: "tool",
-      data: {
-        phase: "delivered",
-        dest: { path: f.root, branch: "main" },
-        from: caller,
-        source: merge.head,
-      },
-    });
-    await append(f, {
-      kind: "integrate",
-      by: "tool",
-      data: { phase: "committed", commit: "e".repeat(40), source: merge.head },
-    });
+  await recordPlanChecks(f, merge.tree);
+  await append(f, {
+    kind: "integrate",
+    by: "tool",
+    data: {
+      phase: "synced",
+      from: repo.base,
+      to: caller,
+      head: repo.head,
+      merge: merge.head,
+    },
+  });
+  await append(f, {
+    kind: "integrate",
+    by: "tool",
+    data: {
+      phase: "delivered",
+      dest: { path: f.root, branch: "main" },
+      from: caller,
+      source: merge.head,
+    },
+  });
+  await append(f, {
+    kind: "integrate",
+    by: "tool",
+    data: { phase: "committed", commit: "e".repeat(40), source: merge.head },
+  });
 
-    const completed = await invoke(f, "report", "complete");
-    assert.equal(completed.exit, 0, completed.output.summary);
+  const completed = await invoke(f, "report", "complete");
+  assert.equal(completed.exit, 0, completed.output.summary);
 
-    const reported = readJson(
-      defined(completed.output.path),
-      withFields({
-        changes: listOf(withFields({ action: text, path: text })),
-        deviations: withFields({ unplannedPaths: listOf(text) }),
-      })
-    );
+  const reported = readJson(
+    defined(completed.output.path),
+    withFields({
+      changes: listOf(withFields({ action: text, path: text })),
+      deviations: withFields({ unplannedPaths: listOf(text) }),
+    })
+  );
 
-    assert.deepEqual(
-      reported.changes.map((change) => [change.action, change.path]),
-      [
-        ["NEW", "src/task-1.ts"],
-        ["NEW", "src/unplanned.ts"],
-      ]
-    );
-    assert.deepEqual(reported.deviations.unplannedPaths, ["src/unplanned.ts"]);
-  } finally {
-    f.cleanup();
-  }
+  assert.deepEqual(
+    reported.changes.map((change) => [change.action, change.path]),
+    [
+      ["NEW", "src/task-1.ts"],
+      ["NEW", "src/unplanned.ts"],
+    ]
+  );
+  assert.deepEqual(reported.deviations.unplannedPaths, ["src/unplanned.ts"]);
 });

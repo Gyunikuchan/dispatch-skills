@@ -149,7 +149,6 @@ test("git-model: unmodelled argv throws", async () => {
   );
 
   for (const args of unmodelled) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- cases share one model; each failure is independent.
     await assert.rejects(run(...args), /Unmodelled Git argv/u, args.join(" "));
   }
 });

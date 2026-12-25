@@ -165,7 +165,6 @@ test("the overlay obeys the dependency matrix and purity rules", () => {
 // eslint-disable-next-line no-useless-concat
 const IMPORT = "imp" + "ort";
 
-// eslint-disable-next-line eslint/no-shadow -- fixture-local name intentionally mirrors the outer contract.
 const file = (path: string, ...lines: string[]) => ({
   path,
   text: lines.join("\n"),

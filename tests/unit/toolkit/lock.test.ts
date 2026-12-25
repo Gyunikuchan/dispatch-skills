@@ -15,100 +15,78 @@ import { leaseNames } from "./helpers/session.ts";
 test("lock file creates parents refuses a live owner and reclaims a dead owner", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const file = path.join(f.root, ".git", "dispatch-deliver.lock");
-    assert.equal(
-      // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-      await withLockFile(file, f.deps, 0, async () => 7),
-      7
-    );
-    assert.equal(fs.existsSync(file), false);
-    fs.writeFileSync(
-      file,
-      JSON.stringify({ pid: 99, host: f.deps.host, at: "now" })
-    );
-    f.deps.isAlive = () => true;
-    await assert.rejects(
-      // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-      withLockFile(file, f.deps, 0, async () => {
-        throw new Error("launched");
-      }),
-      { exit: 3, reason: "lock-held" }
-    );
-    assert.deepEqual(f.sleeps, []);
-    f.deps.isAlive = () => false;
-    assert.equal(
-      await withLockFile(
-        file,
-        f.deps,
-        0,
-        // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-        async () => fs.existsSync(file)
-      ),
-      true
-    );
-    assert.equal(fs.existsSync(file), false);
-  } finally {
-    f.cleanup();
-  }
+  const file = path.join(f.root, ".git", "dispatch-deliver.lock");
+  assert.equal(await withLockFile(file, f.deps, 0, async () => 7), 7);
+  assert.equal(fs.existsSync(file), false);
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ pid: 99, host: f.deps.host, at: "now" })
+  );
+  f.deps.isAlive = () => true;
+  await assert.rejects(
+    withLockFile(file, f.deps, 0, async () => {
+      throw new Error("launched");
+    }),
+    { exit: 3, reason: "lock-held" }
+  );
+  assert.deepEqual(f.sleeps, []);
+  f.deps.isAlive = () => false;
+  assert.equal(
+    await withLockFile(file, f.deps, 0, async () => fs.existsSync(file)),
+    true
+  );
+  assert.equal(fs.existsSync(file), false);
 });
 
 test("session lease waits refuses reclaims and releases on failure", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const input = f.artifact(
-      "r.json",
-      JSON.stringify({
-        kind: "note",
-        key: "a",
-        by: "tool",
-        data: { text: "ok" },
-      })
-    );
+  const input = f.artifact(
+    "r.json",
+    JSON.stringify({
+      kind: "note",
+      key: "a",
+      by: "tool",
+      data: { text: "ok" },
+    })
+  );
 
-    const run = async (exit: number) =>
-      await expectCall(f, exit, ["ledger", "append", input]);
+  const run = async (exit: number) =>
+    await expectCall(f, exit, ["ledger", "append", input]);
 
-    const plant = (pid: number, host: string) => {
-      writeDb(f.session, (tx) => {
-        tx.prepare(
-          "INSERT OR REPLACE INTO leases(name, pid, host, at) VALUES ('session', ?, ?, 'now')"
-        ).run(pid, host);
-      });
-    };
+  const plant = (pid: number, host: string) => {
+    writeDb(f.session, (tx) => {
+      tx.prepare(
+        "INSERT OR REPLACE INTO leases(name, pid, host, at) VALUES ('session', ?, ?, 'now')"
+      ).run(pid, host);
+    });
+  };
 
-    f.deps.isAlive = () => true;
-    plant(99, f.deps.host);
-    const { output } = await run(3);
-    assert.equal(
-      f.sleeps.reduce((a, b) => a + b, 0),
-      10_000
-    );
-    assert.match(output.summary, /99/u);
-    assert.deepEqual(leaseNames(f.session), ["session"]);
-    f.deps.isAlive = () => false;
-    await run(0);
-    assert.deepEqual(leaseNames(f.session), []);
+  f.deps.isAlive = () => true;
+  plant(99, f.deps.host);
+  const { output } = await run(3);
+  assert.equal(
+    f.sleeps.reduce((a, b) => a + b, 0),
+    10_000
+  );
+  assert.match(output.summary, /99/u);
+  assert.deepEqual(leaseNames(f.session), ["session"]);
+  f.deps.isAlive = () => false;
+  await run(0);
+  assert.deepEqual(leaseNames(f.session), []);
 
-    const records = foldLedger(f.session).records.map((row) => [
-      row.by,
-      row.key,
-    ]);
+  const records = foldLedger(f.session).records.map((row) => [row.by, row.key]);
 
-    assert.deepEqual(records, [
-      ["tool", `stale-lock:${f.deps.host}:99:now`],
-      ["tool", "a"],
-    ]);
-    fs.writeFileSync(input, '{"kind":"bad"}');
-    await run(1);
-    assert.deepEqual(leaseNames(f.session), []);
-    plant(99, "foreign");
-    await run(3);
-    assert.deepEqual(leaseNames(f.session), ["session"]);
-  } finally {
-    f.cleanup();
-  }
+  assert.deepEqual(records, [
+    ["tool", `stale-lock:${f.deps.host}:99:now`],
+    ["tool", "a"],
+  ]);
+  fs.writeFileSync(input, '{"kind":"bad"}');
+  await run(1);
+  assert.deepEqual(leaseNames(f.session), []);
+  plant(99, "foreign");
+  await run(3);
+  assert.deepEqual(leaseNames(f.session), ["session"]);
 });
 
 // SECTION: Windows transient contention
@@ -170,7 +148,6 @@ const refuseWrite = (
 
 test("a transient read refusal keeps a contender waiting until the holder releases, then acquires", async (t) => {
   for (const code of TRANSIENT_CODES) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- subtests run in order against one mocked fs.
     await t.test(code, async (st) => {
       const f = sessionFixture({ memory: true });
       const restoreOs = pretendOs("win32");
@@ -195,7 +172,6 @@ test("a transient read refusal keeps a contender waiting until the holder releas
         };
 
         assert.equal(
-          // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
           await withLockFile(lock, f.deps, 10_000, async () => "ran"),
           "ran",
           `${code}: contender should acquire after the holder released`
@@ -207,7 +183,6 @@ test("a transient read refusal keeps a contender waiting until the holder releas
         );
       } finally {
         restoreOs();
-        f.cleanup();
       }
     });
   }
@@ -215,7 +190,6 @@ test("a transient read refusal keeps a contender waiting until the holder releas
 
 test("a transient read refusal on every lock read ends in lock-held after the wait", async (t) => {
   for (const code of TRANSIENT_CODES) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- subtests run in order against one mocked fs.
     await t.test(code, async (st) => {
       const f = sessionFixture({ memory: true });
       const restoreOs = pretendOs("win32");
@@ -227,7 +201,6 @@ test("a transient read refusal on every lock read ends in lock-held after the wa
         f.deps.isAlive = () => true;
         refuseRead(st, lock, code, () => true);
         await assert.rejects(
-          // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
           withLockFile(lock, f.deps, 300, async () => "ran"),
           { exit: 3, reason: "lock-held" },
           `${code}: every read refused should end in lock-held`
@@ -239,7 +212,6 @@ test("a transient read refusal on every lock read ends in lock-held after the wa
         );
       } finally {
         restoreOs();
-        f.cleanup();
       }
     });
   }
@@ -247,7 +219,6 @@ test("a transient read refusal on every lock read ends in lock-held after the wa
 
 test("a transient exclusive-create refusal waits then acquires, or ends in lock-held", async (t) => {
   for (const code of TRANSIENT_CODES) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- subtests run in order against one mocked fs.
     await t.test(code, async (st) => {
       const f = sessionFixture({ memory: true });
       const restoreOs = pretendOs("win32");
@@ -264,7 +235,6 @@ test("a transient exclusive-create refusal waits then acquires, or ends in lock-
         });
 
         assert.equal(
-          // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
           await withLockFile(lock, f.deps, 10_000, async () => "ran"),
           "ran",
           `${code}: two refused creates should then acquire`
@@ -274,7 +244,6 @@ test("a transient exclusive-create refusal waits then acquires, or ends in lock-
         failures = Infinity;
         f.sleeps.length = 0;
         await assert.rejects(
-          // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
           withLockFile(lock, f.deps, 300, async () => "ran"),
           { exit: 3, reason: "lock-held" },
           `${code}: every create refused should end in lock-held`
@@ -286,7 +255,6 @@ test("a transient exclusive-create refusal waits then acquires, or ends in lock-
         );
       } finally {
         restoreOs();
-        f.cleanup();
       }
     });
   }
@@ -295,7 +263,6 @@ test("a transient exclusive-create refusal waits then acquires, or ends in lock-
 for (const waitMs of [10_000, 0]) {
   test(`a transient read refusal at release still removes the lock when waitMs is ${waitMs}`, async (t) => {
     for (const code of TRANSIENT_CODES) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- subtests run in order against one mocked fs.
       await t.test(code, async (st) => {
         const f = sessionFixture({ memory: true });
         const restoreOs = pretendOs("win32");
@@ -332,7 +299,6 @@ for (const waitMs of [10_000, 0]) {
           );
         } finally {
           restoreOs();
-          f.cleanup();
         }
       });
     }
@@ -344,7 +310,6 @@ test("a non-contention read error still throws without waiting", async (t) => {
     ["win32", "EIO"],
     ["linux", "EPERM"],
   ] as const) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- subtests run in order against one mocked fs.
     await t.test(`${code} on ${osId}`, async (st) => {
       const f = sessionFixture({ memory: true });
       const restoreOs = pretendOs(osId);
@@ -356,7 +321,6 @@ test("a non-contention read error still throws without waiting", async (t) => {
         f.deps.isAlive = () => true;
         refuseRead(st, lock, code, () => true);
         await assert.rejects(
-          // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
           withLockFile(lock, f.deps, 300, async () => 1),
           { code },
           `${code} on ${osId}: should surface as-is, not as contention`
@@ -364,7 +328,6 @@ test("a non-contention read error still throws without waiting", async (t) => {
         assert.deepEqual(f.sleeps, [], `${code} on ${osId}: no wait`);
       } finally {
         restoreOs();
-        f.cleanup();
       }
     });
   }

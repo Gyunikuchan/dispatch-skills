@@ -702,7 +702,6 @@ describe("late fix required paths", () => {
     };
 
     const git: GitDeps = {
-      // oxlint-disable-next-line eslint/require-await -- GitDeps requires a Promise return; the fake answers diff-tree alone
       run: async (argv) => {
         assert.ok(argv.includes("diff-tree") && argv.includes(FIX));
 

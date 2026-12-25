@@ -76,148 +76,143 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
   const invoke = async (args: string[], exit = 0) =>
     await expectEntry(deps, exit, args);
 
-  try {
-    const created = await invoke([
+  const created = await invoke([
+    "session",
+    "init",
+    "--objective",
+    "界".repeat(2000),
+    "--host",
+    "claude",
+  ]);
+
+  assert.equal(created.ok, true);
+  assert.ok((created.path ?? "").length > 0);
+  assert.match(
+    readManifest(defined(created.path)).sessionId,
+    /^[0-9a-f-]{36}$/u
+  );
+  assert.ok(Buffer.byteLength(created.summary) <= SUMMARY_MAX_BYTES);
+
+  const active = await invoke([
+    "session",
+    "reactivate",
+    "--session-dir",
+    defined(created.path),
+    "--host",
+    "claude",
+  ]);
+
+  assert.equal(active.path, created.path);
+  assert.ok(Buffer.byteLength(active.summary) <= SUMMARY_MAX_BYTES);
+
+  const status = await invoke([
+    "status",
+    "show",
+    "--session",
+    defined(created.path),
+  ]);
+
+  assert.ok(
+    (status.path ?? "").length > 0 && fs.existsSync(defined(status.path))
+  );
+
+  const quota = await entryLine(deps, 0, [
+    "session",
+    "quota-reprobe",
+    "--session-dir",
+    defined(created.path),
+    "--platform",
+    "codex",
+    "--mode",
+    "cli",
+  ]);
+
+  assert.deepEqual(JSON.parse(quota), {
+    v: 1,
+    action: "quota-reprobe",
+    key: { platform: "codex", model: null, mode: "cli" },
+    appliesTo: "future-waves",
+  });
+
+  for (const args of [
+    ["start", "plan"],
+    [
       "session",
-      "init",
-      "--objective",
-      "界".repeat(2000),
-      "--host",
-      "claude",
-    ]);
+      "quota-reprobe",
+      "--session-dir",
+      defined(created.path),
+      "--platform",
+      "unknown",
+      "--mode",
+      "cli",
+    ],
+    ["session", "init", "--unknown", "界".repeat(2000), "--host", "claude"],
+  ]) {
+    const invalid = await invoke(defined(args), 1);
+    assert.equal(invalid.reason, "usage");
+    assert.ok(Buffer.byteLength(invalid.summary) <= SUMMARY_MAX_BYTES);
+  }
 
-    assert.equal(created.ok, true);
-    assert.ok((created.path ?? "").length > 0);
-    assert.match(
-      readManifest(defined(created.path)).sessionId,
-      /^[0-9a-f-]{36}$/u
-    );
-    assert.ok(Buffer.byteLength(created.summary) <= SUMMARY_MAX_BYTES);
-
-    const active = await invoke([
+  const broken = await invoke(
+    [
       "session",
       "reactivate",
       "--session-dir",
-      defined(created.path),
+      path.join(f.root, "界".repeat(2000)),
       "--host",
       "claude",
-    ]);
+    ],
+    2
+  );
 
-    assert.equal(active.path, created.path);
-    assert.ok(Buffer.byteLength(active.summary) <= SUMMARY_MAX_BYTES);
+  assert.equal(broken.reason, "fault");
+  assert.ok(Buffer.byteLength(broken.summary) <= SUMMARY_MAX_BYTES);
 
-    const status = await invoke([
-      "status",
-      "show",
-      "--session",
-      defined(created.path),
-    ]);
+  const explicit = await invoke([
+    "session",
+    "init",
+    "--objective",
+    "Explicit",
+    "--session-id",
+    "chosen",
+    "--host",
+    "claude",
+  ]);
 
-    assert.ok(
-      (status.path ?? "").length > 0 && fs.existsSync(defined(status.path))
+  assert.equal(readManifest(defined(explicit.path)).sessionId, "chosen");
+
+  const quotaArgs = [
+    "session",
+    "quota-reprobe",
+    "--session-dir",
+    defined(explicit.path),
+    "--platform",
+    "codex",
+    "--mode",
+    "cli",
+  ];
+
+  // A docs write that aborts leaves the manifest read intact, so the reprobe reaches the store and surfaces its fault.
+  writeDb(defined(explicit.path), (tx) => {
+    tx.exec(
+      "CREATE TRIGGER fault_docs BEFORE INSERT ON docs BEGIN SELECT RAISE(ABORT, 'docs store faulted'); END"
     );
+  });
 
-    const quota = await entryLine(deps, 0, [
-      "session",
-      "quota-reprobe",
-      "--session-dir",
-      defined(created.path),
-      "--platform",
-      "codex",
-      "--mode",
-      "cli",
-    ]);
+  const fault = await expectEntry(deps, 2, quotaArgs);
+  assert.equal(fault.reason, "state-unreadable");
+  assert.equal(fault.path, null);
+  assert.match(fault.summary, /docs store faulted/u);
+  writeDb(defined(explicit.path), (tx) => {
+    tx.exec("DROP TRIGGER fault_docs");
+  });
 
-    assert.deepEqual(JSON.parse(quota), {
-      v: 1,
-      action: "quota-reprobe",
-      key: { platform: "codex", model: null, mode: "cli" },
-      appliesTo: "future-waves",
-    });
+  patchManifest(defined(explicit.path), {
+    repositoryRoot: "another-repository",
+  });
 
-    for (const args of [
-      ["start", "plan"],
-      [
-        "session",
-        "quota-reprobe",
-        "--session-dir",
-        defined(created.path),
-        "--platform",
-        "unknown",
-        "--mode",
-        "cli",
-      ],
-      ["session", "init", "--unknown", "界".repeat(2000), "--host", "claude"],
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const invalid = await invoke(defined(args), 1);
-      assert.equal(invalid.reason, "usage");
-      assert.ok(Buffer.byteLength(invalid.summary) <= SUMMARY_MAX_BYTES);
-    }
-
-    const broken = await invoke(
-      [
-        "session",
-        "reactivate",
-        "--session-dir",
-        path.join(f.root, "界".repeat(2000)),
-        "--host",
-        "claude",
-      ],
-      2
-    );
-
-    assert.equal(broken.reason, "fault");
-    assert.ok(Buffer.byteLength(broken.summary) <= SUMMARY_MAX_BYTES);
-
-    const explicit = await invoke([
-      "session",
-      "init",
-      "--objective",
-      "Explicit",
-      "--session-id",
-      "chosen",
-      "--host",
-      "claude",
-    ]);
-
-    assert.equal(readManifest(defined(explicit.path)).sessionId, "chosen");
-
-    const quotaArgs = [
-      "session",
-      "quota-reprobe",
-      "--session-dir",
-      defined(explicit.path),
-      "--platform",
-      "codex",
-      "--mode",
-      "cli",
-    ];
-
-    // A docs write that aborts leaves the manifest read intact, so the reprobe reaches the store and surfaces its fault.
-    writeDb(defined(explicit.path), (tx) => {
-      tx.exec(
-        "CREATE TRIGGER fault_docs BEFORE INSERT ON docs BEGIN SELECT RAISE(ABORT, 'docs store faulted'); END"
-      );
-    });
-
-    const fault = await expectEntry(deps, 2, quotaArgs);
-    assert.equal(fault.reason, "state-unreadable");
-    assert.equal(fault.path, null);
-    assert.match(fault.summary, /docs store faulted/u);
-    writeDb(defined(explicit.path), (tx) => {
-      tx.exec("DROP TRIGGER fault_docs");
-    });
-
-    patchManifest(defined(explicit.path), {
-      repositoryRoot: "another-repository",
-    });
-
-    const mismatch = await expectEntry(deps, 1, quotaArgs);
-    assert.equal(mismatch.reason, "usage");
-  } finally {
-    f.cleanup();
-  }
+  const mismatch = await expectEntry(deps, 1, quotaArgs);
+  assert.equal(mismatch.reason, "usage");
 });
 
 const reprobeArgs = (sessionDir: string, model?: string) => [
@@ -241,21 +236,17 @@ test("quota-reprobe resets the dead-CLI breaker", async () => {
 
   const target = { platform: "codex", slot: "codex[0]" };
 
-  try {
-    store.appendDeadCli(
-      target,
-      { kind: "round-failure", review: "A", round: 1, cls: "empty-output" },
-      1
-    );
+  store.appendDeadCli(
+    target,
+    { kind: "round-failure", review: "A", round: 1, cls: "empty-output" },
+    1
+  );
 
-    await entryLine(deps, 0, reprobeArgs(f.session));
+  await entryLine(deps, 0, reprobeArgs(f.session));
 
-    const [newest] = store.deadClis(target);
+  const [newest] = store.deadClis(target);
 
-    assert.ok(newest?.kind === "round-reset" && newest.reason === "reprobe");
-  } finally {
-    f.cleanup();
-  }
+  assert.ok(newest?.kind === "round-reset" && newest.reason === "reprobe");
 });
 
 test("quota-reprobe refuses a folder without a session manifest as usage and writes nothing", async () => {
@@ -263,16 +254,12 @@ test("quota-reprobe refuses a folder without a session manifest as usage and wri
   fs.mkdirSync(path.join(f.root, ".git"));
   const deps = { ...f.deps, cwd: () => f.root };
 
-  try {
-    const unowned = path.join(f.root, "unowned");
-    fs.mkdirSync(unowned);
+  const unowned = path.join(f.root, "unowned");
+  fs.mkdirSync(unowned);
 
-    const refused = await expectEntry(deps, 1, reprobeArgs(unowned));
-    assert.equal(refused.reason, "usage");
-    assert.deepEqual(fs.readdirSync(unowned), []);
-  } finally {
-    f.cleanup();
-  }
+  const refused = await expectEntry(deps, 1, reprobeArgs(unowned));
+  assert.equal(refused.reason, "usage");
+  assert.deepEqual(fs.readdirSync(unowned), []);
 });
 
 test("quota-reprobe refuses a session of another repository or outside the session root as usage and keeps its rows", async () => {
@@ -281,27 +268,22 @@ test("quota-reprobe refuses a session of another repository or outside the sessi
   const deps = { ...f.deps, cwd: () => f.root };
   const key = { platform: "codex", model: null, mode: "cli" };
 
-  try {
-    const foreign = createSession(path.join(f.root, "other-repo"));
-    const moved = path.join(f.root, "moved", SESSION_FOLDER);
+  const foreign = createSession(path.join(f.root, "other-repo"));
+  const moved = path.join(f.root, "moved", SESSION_FOLDER);
 
-    fs.mkdirSync(moved, { recursive: true });
-    createSessionDb(moved, { manifest: sessionManifest(f.root) });
+  fs.mkdirSync(moved, { recursive: true });
+  createSessionDb(moved, { manifest: sessionManifest(f.root) });
 
-    for (const session of [foreign, moved]) {
-      const health = () => cliHealth(quotaStore(session));
+  for (const session of [foreign, moved]) {
+    const health = () => cliHealth(quotaStore(session));
 
-      health().quotaFailed(key, 1);
+    health().quotaFailed(key, 1);
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const refused = await expectEntry(deps, 1, reprobeArgs(session));
+    const refused = await expectEntry(deps, 1, reprobeArgs(session));
 
-      assert.equal(refused.reason, "usage");
-      assert.match(refused.summary, /Quota session ownership mismatch/u);
-      assert.equal(health().quotaCooling(key, 2), true);
-    }
-  } finally {
-    f.cleanup();
+    assert.equal(refused.reason, "usage");
+    assert.match(refused.summary, /Quota session ownership mismatch/u);
+    assert.equal(health().quotaCooling(key, 2), true);
   }
 });
 
@@ -315,18 +297,14 @@ test("quota-reprobe closes only the empty-output breaker of its platform and mod
   const target = { platform: "codex", model: "m" };
   const nullModel = { platform: "codex", model: null };
 
-  try {
-    for (const breaker of [target, nullModel]) {
-      store.appendEmptyOutput(breaker, "empty-output-failure", 1);
-      store.appendEmptyOutput(breaker, "empty-output-failure", 1);
-    }
-
-    await entryLine(deps, 0, reprobeArgs(f.session, "m"));
-    assert.equal(emptyOutputBreakerOpen(store.emptyOutputs(target)), false);
-    assert.equal(emptyOutputBreakerOpen(store.emptyOutputs(nullModel)), true);
-  } finally {
-    f.cleanup();
+  for (const breaker of [target, nullModel]) {
+    store.appendEmptyOutput(breaker, "empty-output-failure", 1);
+    store.appendEmptyOutput(breaker, "empty-output-failure", 1);
   }
+
+  await entryLine(deps, 0, reprobeArgs(f.session, "m"));
+  assert.equal(emptyOutputBreakerOpen(store.emptyOutputs(target)), false);
+  assert.equal(emptyOutputBreakerOpen(store.emptyOutputs(nullModel)), true);
 });
 
 test("quota-reprobe starts a new generation, so a stored quota failure stops skipping its key", async () => {
@@ -340,15 +318,11 @@ test("quota-reprobe starts a new generation, so a stored quota failure stops ski
   const at = 360_000_100;
   const cooling = () => cliHealth(store).quotaCooling(key, at + 2);
 
-  try {
-    cliHealth(store).quotaFailed(key, at);
-    assert.equal(cooling(), true);
+  cliHealth(store).quotaFailed(key, at);
+  assert.equal(cooling(), true);
 
-    await entryLine(deps, 0, reprobeArgs(f.session));
-    assert.equal(cooling(), false);
-  } finally {
-    f.cleanup();
-  }
+  await entryLine(deps, 0, reprobeArgs(f.session));
+  assert.equal(cooling(), false);
 });
 
 test("session actions record the declared host, replace it and refuse a missing or unknown host", async () => {
@@ -360,8 +334,49 @@ test("session actions record the declared host, replace it and refuse a missing 
   const invoke = async (args: string[], exit = 0) =>
     await expectEntry(deps, exit, args);
 
-  try {
-    const created = await invoke([
+  const created = await invoke([
+    "session",
+    "init",
+    "--objective",
+    "Host",
+    "--session-id",
+    "declared",
+    "--host",
+    "github-copilot",
+  ]);
+
+  assert.equal(readManifest(defined(created.path)).host, "copilot");
+
+  const reused = await invoke([
+    "session",
+    "init",
+    "--objective",
+    "Host",
+    "--session-id",
+    "declared",
+    "--host",
+    "codex",
+  ]);
+
+  assert.equal(reused.path, created.path);
+  assert.equal(readManifest(defined(created.path)).host, "codex");
+
+  await invoke([
+    "session",
+    "reactivate",
+    "--session-dir",
+    defined(created.path),
+    "--host",
+    "claude",
+  ]);
+
+  assert.equal(readManifest(defined(created.path)).host, "claude");
+
+  const before = readManifest(defined(created.path));
+
+  for (const args of [
+    ["session", "init", "--objective", "Host", "--session-id", "declared"],
+    [
       "session",
       "init",
       "--objective",
@@ -369,156 +384,106 @@ test("session actions record the declared host, replace it and refuse a missing 
       "--session-id",
       "declared",
       "--host",
-      "github-copilot",
-    ]);
-
-    assert.equal(readManifest(defined(created.path)).host, "copilot");
-
-    const reused = await invoke([
-      "session",
-      "init",
-      "--objective",
-      "Host",
-      "--session-id",
-      "declared",
-      "--host",
-      "codex",
-    ]);
-
-    assert.equal(reused.path, created.path);
-    assert.equal(readManifest(defined(created.path)).host, "codex");
-
-    await invoke([
+      "unknown-x",
+    ],
+    ["session", "reactivate", "--session-dir", defined(created.path)],
+    [
       "session",
       "reactivate",
       "--session-dir",
       defined(created.path),
       "--host",
-      "claude",
-    ]);
+      "unknown-x",
+    ],
+  ]) {
+    const refused = await invoke(args, 1);
+    assert.equal(refused.reason, "usage", args.join(" "));
 
-    assert.equal(readManifest(defined(created.path)).host, "claude");
-
-    const before = readManifest(defined(created.path));
-
-    for (const args of [
-      ["session", "init", "--objective", "Host", "--session-id", "declared"],
-      [
-        "session",
-        "init",
-        "--objective",
-        "Host",
-        "--session-id",
-        "declared",
-        "--host",
-        "unknown-x",
-      ],
-      ["session", "reactivate", "--session-dir", defined(created.path)],
-      [
-        "session",
-        "reactivate",
-        "--session-dir",
-        defined(created.path),
-        "--host",
-        "unknown-x",
-      ],
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const refused = await invoke(args, 1);
-      assert.equal(refused.reason, "usage", args.join(" "));
-
-      if (args.includes("unknown-x")) {
-        assert.match(refused.summary, /claude, agy, copilot, opencode, codex/u);
-      }
+    if (args.includes("unknown-x")) {
+      assert.match(refused.summary, /claude, agy, copilot, opencode, codex/u);
     }
-
-    assert.deepEqual(readManifest(defined(created.path)), before);
-  } finally {
-    f.cleanup();
   }
+
+  assert.deepEqual(readManifest(defined(created.path)), before);
 });
 
 test("ambiguous session identity exposes choices without changing retained work", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    fs.mkdirSync(path.join(f.root, ".git"));
-    leanSkill(f);
+  fs.mkdirSync(path.join(f.root, ".git"));
+  leanSkill(f);
 
-    const deps = {
-      ...f.deps,
-      env: { CODEX_THREAD_ID: "test" },
-      cwd: () => f.root,
-    };
+  const deps = {
+    ...f.deps,
+    env: { CODEX_THREAD_ID: "test" },
+    cwd: () => f.root,
+  };
 
-    const init = [
-      "session",
-      "init",
-      "--objective",
-      "Resume work",
-      "--host",
-      "codex",
-    ];
+  const init = [
+    "session",
+    "init",
+    "--objective",
+    "Resume work",
+    "--host",
+    "codex",
+  ];
 
-    const opened = await expectEntry(deps, 0, init);
-    assert.equal(opened.path, f.session);
+  const opened = await expectEntry(deps, 0, init);
+  assert.equal(opened.path, f.session);
 
-    const root = path.dirname(f.session);
-    const manifest = readManifest(f.session);
-    const other = path.join(root, "20261022T0000Z-earlier");
-    fs.mkdirSync(other);
-    createSessionDb(other, {
-      manifest: { ...manifest, folderName: path.basename(other) },
-    });
+  const root = path.dirname(f.session);
+  const manifest = readManifest(f.session);
+  const other = path.join(root, "20261022T0000Z-earlier");
+  fs.mkdirSync(other);
+  createSessionDb(other, {
+    manifest: { ...manifest, folderName: path.basename(other) },
+  });
 
-    const retained = () => ({
-      manifest: readManifest(f.session),
-      records: foldLedger(f.session).records,
-    });
+  const retained = () => ({
+    manifest: readManifest(f.session),
+    records: foldLedger(f.session).records,
+  });
 
-    const before = retained();
-    const entries = fs.readdirSync(root).toSorted();
+  const before = retained();
+  const entries = fs.readdirSync(root).toSorted();
 
-    const ambiguous = await expectEntry(deps, 2, init);
-    assert.deepEqual(fs.readdirSync(root).toSorted(), entries);
-    assert.deepEqual(retained(), before);
+  const ambiguous = await expectEntry(deps, 2, init);
+  assert.deepEqual(fs.readdirSync(root).toSorted(), entries);
+  assert.deepEqual(retained(), before);
 
-    const failure = narrow(
-      ambiguous,
-      withFields({
-        candidates: listOf(text),
-        candidateCount: numeric,
-        omitted: numeric,
-      })
-    );
+  const failure = narrow(
+    ambiguous,
+    withFields({
+      candidates: listOf(text),
+      candidateCount: numeric,
+      omitted: numeric,
+    })
+  );
 
-    assert.equal(ambiguous.ok, false);
-    assert.equal(ambiguous.reason, "fault");
-    assert.equal(ambiguous.path, null);
-    assert.equal(ambiguous.help, "session reactivate");
-    assert.deepEqual(failure.candidates, [
-      path.basename(other),
-      path.basename(f.session),
-    ]);
-    assert.equal(failure.candidateCount, 2);
-    assert.equal(failure.omitted, 0);
+  assert.equal(ambiguous.ok, false);
+  assert.equal(ambiguous.reason, "fault");
+  assert.equal(ambiguous.path, null);
+  assert.equal(ambiguous.help, "session reactivate");
+  assert.deepEqual(failure.candidates, [
+    path.basename(other),
+    path.basename(f.session),
+  ]);
+  assert.equal(failure.candidateCount, 2);
+  assert.equal(failure.omitted, 0);
 
-    const freshHost = { ...deps, env: { CODEX_THREAD_ID: "fresh" } };
+  const freshHost = { ...deps, env: { CODEX_THREAD_ID: "fresh" } };
 
-    const active = await expectEntry(freshHost, 0, [
-      "session",
-      "reactivate",
-      "--session-dir",
-      other,
-      "--host",
-      "codex",
-    ]);
+  const active = await expectEntry(freshHost, 0, [
+    "session",
+    "reactivate",
+    "--session-dir",
+    other,
+    "--host",
+    "codex",
+  ]);
 
-    assert.equal(active.path, other);
-    assert.equal(readManifest(other).sessionId, "test");
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(active.path, other);
+  assert.equal(readManifest(other).sessionId, "test");
 });
 
 const sessionReplyCheck = withFields({
@@ -600,35 +565,31 @@ const checkHostBriefOnInit = async (hostOs: NodeJS.Platform) => {
   const windows = hostOs === "win32";
   const h = hostBriefFixture(hostOs);
 
-  try {
-    const init = ["init", "--objective", "host-brief", "--session-id", "hb"];
-    const created = await h.reply([...init, "--host", "claude"]);
-    const file = hostBriefFile(created.path);
+  const init = ["init", "--objective", "host-brief", "--session-id", "hb"];
+  const created = await h.reply([...init, "--host", "claude"]);
+  const file = hostBriefFile(created.path);
 
-    assert.equal(created.instructions, recoveryInstructions(created.path));
+  assert.equal(created.instructions, recoveryInstructions(created.path));
 
-    const rules = created.hostRules;
+  const rules = created.hostRules;
 
-    assert.ok(rules.includes("## Launch"), "template launch rules");
-    assert.ok(rules.includes("## Claude Code"), "host file section");
-    assert.equal(rules.includes("PowerShell 5.1"), windows, hostOs);
-    assertHostRulesCopy(rules, file, false);
-    assert.deepEqual(fs.readdirSync(path.dirname(file)), ["host.md"]);
-    assert.deepEqual(fs.readdirSync(scratchFolder(created.path)), []);
+  assert.ok(rules.includes("## Launch"), "template launch rules");
+  assert.ok(rules.includes("## Claude Code"), "host file section");
+  assert.equal(rules.includes("PowerShell 5.1"), windows, hostOs);
+  assertHostRulesCopy(rules, file, false);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ["host.md"]);
+  assert.deepEqual(fs.readdirSync(scratchFolder(created.path)), []);
 
-    // A retried init reuses the session and rewrites the brief, now with the diagnostics rules.
-    fs.writeFileSync(file, "stale");
-    h.setDiagnostics(true);
-    const again = await h.reply([...init, "--host", "claude"]);
+  // A retried init reuses the session and rewrites the brief, now with the diagnostics rules.
+  fs.writeFileSync(file, "stale");
+  h.setDiagnostics(true);
+  const again = await h.reply([...init, "--host", "claude"]);
 
-    assert.equal(again.reused, true);
-    assert.equal(again.path, created.path);
-    assert.equal(again.instructions, recoveryInstructions(created.path));
-    assert.ok(again.hostRules.startsWith(rules), "diagnostics rules follow");
-    assertHostRulesCopy(again.hostRules, file, true);
-  } finally {
-    h.f.cleanup();
-  }
+  assert.equal(again.reused, true);
+  assert.equal(again.path, created.path);
+  assert.equal(again.instructions, recoveryInstructions(created.path));
+  assert.ok(again.hostRules.startsWith(rules), "diagnostics rules follow");
+  assertHostRulesCopy(again.hostRules, file, true);
 };
 
 test("session init writes the host brief", async () => {
@@ -660,296 +621,274 @@ test("session init reports where the session id came from", async () => {
 
   const init = ["init", "--objective", "origin"];
 
-  try {
-    const flagged = await session([...init, "--session-id", "chosen"]);
+  const flagged = await session([...init, "--session-id", "chosen"]);
 
-    assert.equal(flagged.sessionIdSource, "env");
-    assert.equal(flagged.warning, undefined);
+  assert.equal(flagged.sessionIdSource, "env");
+  assert.equal(flagged.warning, undefined);
 
-    const hosted = await session(init, { DISPATCH_CHAT_ID: "chat-1" });
+  const hosted = await session(init, { DISPATCH_CHAT_ID: "chat-1" });
 
-    assert.equal(hosted.sessionIdSource, "env");
-    assert.equal(hosted.warning, undefined);
+  assert.equal(hosted.sessionIdSource, "env");
+  assert.equal(hosted.warning, undefined);
 
-    const generated = await session(init);
+  const generated = await session(init);
 
-    assert.equal(generated.sessionIdSource, "generated");
-    assert.match(defined(generated.warning), /--session-id/u);
+  assert.equal(generated.sessionIdSource, "generated");
+  assert.match(defined(generated.warning), /--session-id/u);
 
-    const reactivated = await session([
-      "reactivate",
-      "--session-dir",
-      generated.path,
-    ]);
+  const reactivated = await session([
+    "reactivate",
+    "--session-dir",
+    generated.path,
+  ]);
 
-    assert.equal(reactivated.sessionIdSource, undefined);
-    assert.equal(reactivated.warning, undefined);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(reactivated.sessionIdSource, undefined);
+  assert.equal(reactivated.warning, undefined);
 });
 
 test("session init on each host finds its earlier session through the host's own session variable", async () => {
   for (const host of PLATFORMS) {
     const f = sessionFixture({ memory: true });
 
-    try {
-      fs.mkdirSync(path.join(f.root, ".git"));
-      leanSkill(f);
+    fs.mkdirSync(path.join(f.root, ".git"));
+    leanSkill(f);
 
-      const init = async (env: Record<string, string>) =>
-        narrow(
-          await expectEntry({ ...f.deps, env, cwd: () => f.root }, 0, [
-            "session",
-            "init",
-            "--objective",
-            "origin",
-            "--host",
-            host,
-          ]),
-          idOriginCheck
-        );
-
-      // A terminal of another host leaves its own variable behind.
-      const foreign = PLATFORMS.filter((id) => id !== host).map(
-        (id) => [defined(sessionEnv(id)[0]), "foreign"] as const
+    const init = async (env: Record<string, string>) =>
+      narrow(
+        await expectEntry({ ...f.deps, env, cwd: () => f.root }, 0, [
+          "session",
+          "init",
+          "--objective",
+          "origin",
+          "--host",
+          host,
+        ]),
+        idOriginCheck
       );
 
-      const env = {
-        ...Object.fromEntries(foreign),
-        [defined(sessionEnv(host)[0])]: `chat-${host}`,
-      };
+    // A terminal of another host leaves its own variable behind.
+    const foreign = PLATFORMS.filter((id) => id !== host).map(
+      (id) => [defined(sessionEnv(id)[0]), "foreign"] as const
+    );
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- one host at a time shares no state
-      const first = await init(env);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- one host at a time shares no state
-      const second = await init(env);
+    const env = {
+      ...Object.fromEntries(foreign),
+      [defined(sessionEnv(host)[0])]: `chat-${host}`,
+    };
 
-      assert.equal(first.sessionIdSource, "env", host);
-      assert.equal(readManifest(first.path).sessionId, `chat-${host}`);
-      assert.equal(second.path, first.path, host);
-    } finally {
-      f.cleanup();
-    }
+    const first = await init(env);
+    const second = await init(env);
+
+    assert.equal(first.sessionIdSource, "env", host);
+    assert.equal(readManifest(first.path).sessionId, `chat-${host}`);
+    assert.equal(second.path, first.path, host);
   }
 });
 
 test("session reactivate rewrites the host brief", async () => {
   const h = hostBriefFixture("linux");
 
-  try {
-    const created = await h.reply([
-      "init",
-      "--objective",
-      "hb",
-      "--host",
-      "claude",
-    ]);
+  const created = await h.reply([
+    "init",
+    "--objective",
+    "hb",
+    "--host",
+    "claude",
+  ]);
 
-    const file = hostBriefFile(created.path);
-    const reactivate = ["reactivate", "--session-dir", created.path];
+  const file = hostBriefFile(created.path);
+  const reactivate = ["reactivate", "--session-dir", created.path];
 
-    // A session folder with no `.state/briefs` gets the directory and the brief.
-    fs.rmSync(path.dirname(file), { recursive: true });
-    h.setDiagnostics(true);
+  // A session folder with no `.state/briefs` gets the directory and the brief.
+  fs.rmSync(path.dirname(file), { recursive: true });
+  h.setDiagnostics(true);
 
-    const active = await h.reply([...reactivate, "--host", "claude"]);
+  const active = await h.reply([...reactivate, "--host", "claude"]);
 
-    assert.equal(active.instructions, recoveryInstructions(active.path));
+  assert.equal(active.instructions, recoveryInstructions(active.path));
 
-    const rules = active.hostRules;
+  const rules = active.hostRules;
 
-    assert.ok(rules.includes("## Claude Code"), "host file section");
-    assertHostRulesCopy(rules, file, true);
+  assert.ok(rules.includes("## Claude Code"), "host file section");
+  assertHostRulesCopy(rules, file, true);
 
-    fs.writeFileSync(file, "stale");
-    const rewritten = await h.reply([...reactivate, "--host", "claude"]);
+  fs.writeFileSync(file, "stale");
+  const rewritten = await h.reply([...reactivate, "--host", "claude"]);
 
-    assert.equal(rewritten.hostRules, rules);
-    assertHostRulesCopy(rules, file, true);
-    assert.deepEqual(fs.readdirSync(path.dirname(file)), ["host.md"]);
-  } finally {
-    h.f.cleanup();
-  }
+  assert.equal(rewritten.hostRules, rules);
+  assertHostRulesCopy(rules, file, true);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ["host.md"]);
 });
 
 test("session commands fail closed when the host brief cannot render or write", async () => {
   const h = hostBriefFixture("linux");
 
-  try {
-    const sessions = path.join(h.f.root, ".scratch", "dispatch-skills");
-    const codexFile = path.join(h.skill, "references", "hosts", "codex.md");
-    const codexSource = fs.readFileSync(codexFile, "utf-8");
-    const init = ["init", "--objective", "hb", "--session-id", "hb"];
+  const sessions = path.join(h.f.root, ".scratch", "dispatch-skills");
+  const codexFile = path.join(h.skill, "references", "hosts", "codex.md");
+  const codexSource = fs.readFileSync(codexFile, "utf-8");
+  const init = ["init", "--objective", "hb", "--session-id", "hb"];
 
-    // A render fault returns before `recordHost`; the retried init reuses the session.
-    fs.rmSync(codexFile);
-    const failedInit = await h.run([...init, "--host", "codex"], 2);
+  // A render fault returns before `recordHost`; the retried init reuses the session.
+  fs.rmSync(codexFile);
+  const failedInit = await h.run([...init, "--host", "codex"], 2);
 
-    assert.equal(failedInit.ok, false);
-    assert.match(failedInit.summary, /codex\.md/u);
-    assert.ok(!("instructions" in failedInit));
-    assert.ok(!("hostRules" in failedInit));
+  assert.equal(failedInit.ok, false);
+  assert.match(failedInit.summary, /codex\.md/u);
+  assert.ok(!("instructions" in failedInit));
+  assert.ok(!("hostRules" in failedInit));
 
-    const folder = fs
-      .readdirSync(sessions)
-      .find((name) => name !== path.basename(h.f.session));
+  const folder = fs
+    .readdirSync(sessions)
+    .find((name) => name !== path.basename(h.f.session));
 
-    const session = path.join(sessions, defined(folder));
+  const session = path.join(sessions, defined(folder));
 
-    assert.equal(readManifest(session).host, undefined);
-    assert.ok(!fs.existsSync(hostBriefFile(session)));
+  assert.equal(readManifest(session).host, undefined);
+  assert.ok(!fs.existsSync(hostBriefFile(session)));
 
-    fs.writeFileSync(codexFile, codexSource);
-    const retried = await h.reply([...init, "--host", "codex"]);
+  fs.writeFileSync(codexFile, codexSource);
+  const retried = await h.reply([...init, "--host", "codex"]);
 
-    assert.equal(retried.reused, true);
-    assert.equal(retried.path, session);
-    assert.equal(readManifest(session).host, "codex");
+  assert.equal(retried.reused, true);
+  assert.equal(retried.path, session);
+  assert.equal(readManifest(session).host, "codex");
 
-    // A render fault on reactivate keeps the recorded host.
-    fs.rmSync(codexFile);
+  // A render fault on reactivate keeps the recorded host.
+  fs.rmSync(codexFile);
 
-    const failedReactivate = await h.run(
-      ["reactivate", "--session-dir", session, "--host", "codex"],
-      2
-    );
+  const failedReactivate = await h.run(
+    ["reactivate", "--session-dir", session, "--host", "codex"],
+    2
+  );
 
-    assert.equal(failedReactivate.ok, false);
-    fs.writeFileSync(codexFile, codexSource);
-    assert.equal(readManifest(session).host, "codex");
+  assert.equal(failedReactivate.ok, false);
+  fs.writeFileSync(codexFile, codexSource);
+  assert.equal(readManifest(session).host, "codex");
 
-    // With diagnostics on, a missing `diagnostics.md` is a render fault too; with them off the file is never read.
-    const diagnosticsFile = path.join(h.skill, "references", "diagnostics.md");
-    const diagnosticsSource = fs.readFileSync(diagnosticsFile, "utf-8");
+  // With diagnostics on, a missing `diagnostics.md` is a render fault too; with them off the file is never read.
+  const diagnosticsFile = path.join(h.skill, "references", "diagnostics.md");
+  const diagnosticsSource = fs.readFileSync(diagnosticsFile, "utf-8");
 
-    fs.rmSync(diagnosticsFile);
-    h.setDiagnostics(true);
+  fs.rmSync(diagnosticsFile);
+  h.setDiagnostics(true);
 
-    const failedDiagnostics = await h.run(
-      ["reactivate", "--session-dir", session, "--host", "codex"],
-      2
-    );
+  const failedDiagnostics = await h.run(
+    ["reactivate", "--session-dir", session, "--host", "codex"],
+    2
+  );
 
-    assert.equal(failedDiagnostics.ok, false);
-    assert.match(failedDiagnostics.summary, /diagnostics\.md/u);
-    assert.ok(!("instructions" in failedDiagnostics));
-    assert.ok(!("hostRules" in failedDiagnostics));
+  assert.equal(failedDiagnostics.ok, false);
+  assert.match(failedDiagnostics.summary, /diagnostics\.md/u);
+  assert.ok(!("instructions" in failedDiagnostics));
+  assert.ok(!("hostRules" in failedDiagnostics));
 
-    h.setDiagnostics(false);
-    await h.reply(["reactivate", "--session-dir", session, "--host", "codex"]);
-    fs.writeFileSync(diagnosticsFile, diagnosticsSource);
+  h.setDiagnostics(false);
+  await h.reply(["reactivate", "--session-dir", session, "--host", "codex"]);
+  fs.writeFileSync(diagnosticsFile, diagnosticsSource);
 
-    // A write fault after `recordHost` names the brief, returns no instructions and leaves no temp file; a reactivate retry rewrites it.
-    const briefFile = hostBriefFile(session);
-    fs.rmSync(path.dirname(briefFile), { recursive: true });
-    fs.mkdirSync(briefFile, { recursive: true });
+  // A write fault after `recordHost` names the brief, returns no instructions and leaves no temp file; a reactivate retry rewrites it.
+  const briefFile = hostBriefFile(session);
+  fs.rmSync(path.dirname(briefFile), { recursive: true });
+  fs.mkdirSync(briefFile, { recursive: true });
 
-    const failedWrite = await h.run(
-      ["reactivate", "--session-dir", session, "--host", "claude"],
-      2
-    );
+  const failedWrite = await h.run(
+    ["reactivate", "--session-dir", session, "--host", "claude"],
+    2
+  );
 
-    assert.equal(failedWrite.ok, false);
-    assert.ok(failedWrite.summary.includes(briefFile), failedWrite.summary);
-    assert.ok(!("instructions" in failedWrite));
-    assert.ok(!("hostRules" in failedWrite));
-    assert.equal(readManifest(session).host, "claude");
-    assert.deepEqual(fs.readdirSync(path.dirname(briefFile)), ["host.md"]);
-    fs.rmSync(briefFile, { recursive: true });
+  assert.equal(failedWrite.ok, false);
+  assert.ok(failedWrite.summary.includes(briefFile), failedWrite.summary);
+  assert.ok(!("instructions" in failedWrite));
+  assert.ok(!("hostRules" in failedWrite));
+  assert.equal(readManifest(session).host, "claude");
+  assert.deepEqual(fs.readdirSync(path.dirname(briefFile)), ["host.md"]);
+  fs.rmSync(briefFile, { recursive: true });
 
-    const rewritten = await h.reply([
-      "reactivate",
-      "--session-dir",
-      session,
-      "--host",
-      "claude",
-    ]);
+  const rewritten = await h.reply([
+    "reactivate",
+    "--session-dir",
+    session,
+    "--host",
+    "claude",
+  ]);
 
-    assert.equal(rewritten.instructions, recoveryInstructions(session));
-    assert.ok(rewritten.hostRules.includes("## Claude Code"));
-    assertHostRulesCopy(rewritten.hostRules, briefFile, false);
-  } finally {
-    h.f.cleanup();
-  }
+  assert.equal(rewritten.instructions, recoveryInstructions(session));
+  assert.ok(rewritten.hostRules.includes("## Claude Code"));
+  assertHostRulesCopy(rewritten.hostRules, briefFile, false);
 });
 
 test("session init embeds the host doctor and names the host brief as a recovery copy", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    fs.mkdirSync(path.join(f.root, ".git"));
-    const skill = copySkill(path.join(f.root, "skill"));
+  fs.mkdirSync(path.join(f.root, ".git"));
+  const skill = copySkill(path.join(f.root, "skill"));
 
-    const deps = {
-      ...f.deps,
-      skillRoot: skill,
-      hostOs: "linux" as const,
-      cwd: () => f.root,
-    };
+  const deps = {
+    ...f.deps,
+    skillRoot: skill,
+    hostOs: "linux" as const,
+    cwd: () => f.root,
+  };
 
-    fs.writeFileSync(
-      path.join(skill, "config.jsonc"),
-      JSON.stringify({
-        diagnostics: false,
-        reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
-        utility: { claude: { model: "u-claude", "context-limit": 200_000 } },
-        coding: { claude: { medium: { model: "w-claude" } } },
-      })
-    );
+  fs.writeFileSync(
+    path.join(skill, "config.jsonc"),
+    JSON.stringify({
+      diagnostics: false,
+      reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+      utility: { claude: { model: "u-claude", "context-limit": 200_000 } },
+      coding: { claude: { medium: { model: "w-claude" } } },
+    })
+  );
 
-    const created = narrow(
-      await expectEntry(deps, 0, [
-        "session",
-        "init",
-        "--objective",
-        "doctor-embed",
-        "--host",
-        "claude",
-      ]),
-      sessionReplyCheck
-    );
+  const created = narrow(
+    await expectEntry(deps, 0, [
+      "session",
+      "init",
+      "--objective",
+      "doctor-embed",
+      "--host",
+      "claude",
+    ]),
+    sessionReplyCheck
+  );
 
-    assert.equal(created.ok, true);
-    assert.equal(created.reused, false);
-    assert.equal(created.summary, "Session init complete");
-    assert.equal(created.instructions, recoveryInstructions(created.path));
-    assert.deepEqual(Object.keys(created.doctor), [
-      "ok",
-      "host",
-      "integrity",
-      "ledger",
-      "config",
-      "level",
-      "coding",
-      "utility",
-      "sandboxRemoved",
-      "writeConcurrency",
-      "reasoning",
-    ]);
-    assert.deepEqual(
-      [created.doctor["ok"], created.doctor["host"], created.doctor["ledger"]],
-      [true, { platform: "claude", source: "declared" }, { status: "ok" }]
-    );
-    assert.deepEqual(created.doctor["coding"], {
-      claude: {
-        models: ["w-claude"],
-        effort: null,
-        launchAs: "launch: model w-claude, no effort set",
-      },
-    });
-    assert.deepEqual(created.doctor["utility"], {
-      claude: {
-        models: ["u-claude"],
-        effort: null,
-        contextLimit: 200_000,
-        readingBudget: "200 KB",
-        launchAs: "launch: model u-claude, no effort set",
-      },
-    });
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(created.ok, true);
+  assert.equal(created.reused, false);
+  assert.equal(created.summary, "Session init complete");
+  assert.equal(created.instructions, recoveryInstructions(created.path));
+  assert.deepEqual(Object.keys(created.doctor), [
+    "ok",
+    "host",
+    "integrity",
+    "ledger",
+    "config",
+    "level",
+    "coding",
+    "utility",
+    "sandboxRemoved",
+    "writeConcurrency",
+    "reasoning",
+  ]);
+  assert.deepEqual(
+    [created.doctor["ok"], created.doctor["host"], created.doctor["ledger"]],
+    [true, { platform: "claude", source: "declared" }, { status: "ok" }]
+  );
+  assert.deepEqual(created.doctor["coding"], {
+    claude: {
+      models: ["w-claude"],
+      effort: null,
+      launchAs: "launch: model w-claude, no effort set",
+    },
+  });
+  assert.deepEqual(created.doctor["utility"], {
+    claude: {
+      models: ["u-claude"],
+      effort: null,
+      contextLimit: 200_000,
+      readingBudget: "200 KB",
+      launchAs: "launch: model u-claude, no effort set",
+    },
+  });
 });
 
 /** `stdout` with each raw, JSON-escaped and forward-slash form of the path `value` replaced by `token`. */
@@ -973,238 +912,220 @@ const INIT_REPLY_BUDGET = 6431;
 test("the session init reply stays within its size budget", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    fs.mkdirSync(path.join(f.root, ".git"));
-    const skill = copySkill(path.join(f.root, "skill"));
+  fs.mkdirSync(path.join(f.root, ".git"));
+  const skill = copySkill(path.join(f.root, "skill"));
 
-    fs.writeFileSync(
-      path.join(skill, "config.jsonc"),
-      JSON.stringify({
-        diagnostics: false,
-        utility: { claude: { model: "u-claude", "context-limit": 200_000 } },
-        coding: {
-          claude: {
-            low: { model: "w1" },
-            medium: { model: "w2" },
-            high: { model: "w3" },
-            xhigh: { model: "w4" },
-            max: { model: "w5" },
-          },
+  fs.writeFileSync(
+    path.join(skill, "config.jsonc"),
+    JSON.stringify({
+      diagnostics: false,
+      utility: { claude: { model: "u-claude", "context-limit": 200_000 } },
+      coding: {
+        claude: {
+          low: { model: "w1" },
+          medium: { model: "w2" },
+          high: { model: "w3" },
+          xhigh: { model: "w4" },
+          max: { model: "w5" },
         },
-        reasoning: { claude: { targets: [{ low: { model: "r" } }] } },
-      })
-    );
+      },
+      reasoning: { claude: { targets: [{ low: { model: "r" } }] } },
+    })
+  );
 
-    const deps = {
-      ...f.deps,
-      skillRoot: skill,
-      hostOs: "linux" as const,
-      cwd: () => f.root,
-    };
+  const deps = {
+    ...f.deps,
+    skillRoot: skill,
+    hostOs: "linux" as const,
+    cwd: () => f.root,
+  };
 
-    const stdout = await entryLine(deps, 0, [
-      "session",
-      "init",
-      "--objective",
-      "cold-start",
-      "--host",
-      "claude",
-    ]);
+  const stdout = await entryLine(deps, 0, [
+    "session",
+    "init",
+    "--objective",
+    "cold-start",
+    "--host",
+    "claude",
+  ]);
 
-    const { path: session } = parseJson(stdout, sessionReplyCheck);
+  const { path: session } = parseJson(stdout, sessionReplyCheck);
 
-    const root = path.resolve(session, "..", "..", "..");
+  const root = path.resolve(session, "..", "..", "..");
 
-    const masked = maskPath(
-      maskPath(maskPath(stdout, session, "<SESSION>"), root, "<ROOT>"),
-      f.root,
-      "<ROOT>"
-    ).replaceAll("\\\\", "/");
+  const masked = maskPath(
+    maskPath(maskPath(stdout, session, "<SESSION>"), root, "<ROOT>"),
+    f.root,
+    "<ROOT>"
+  ).replaceAll("\\\\", "/");
 
-    assert.ok(!masked.includes(".scratch"), masked);
-    assert.ok(
-      Buffer.byteLength(masked) < INIT_REPLY_BUDGET,
-      `the session init reply is ${Buffer.byteLength(masked)} B`
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.ok(!masked.includes(".scratch"), masked);
+  assert.ok(
+    Buffer.byteLength(masked) < INIT_REPLY_BUDGET,
+    `the session init reply is ${Buffer.byteLength(masked)} B`
+  );
 });
 
 test("session commands return the path when the doctor finds a corrupt ledger or an unreadable config", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    fs.mkdirSync(path.join(f.root, ".git"));
-    const skill = copySkill(path.join(f.root, "skill"));
+  fs.mkdirSync(path.join(f.root, ".git"));
+  const skill = copySkill(path.join(f.root, "skill"));
 
-    const deps = {
-      ...f.deps,
-      skillRoot: skill,
-      hostOs: "linux" as const,
-      cwd: () => f.root,
-    };
+  const deps = {
+    ...f.deps,
+    skillRoot: skill,
+    hostOs: "linux" as const,
+    cwd: () => f.root,
+  };
 
-    fs.writeFileSync(
-      path.join(skill, "config.jsonc"),
-      JSON.stringify({
-        reasoning: {
-          codex: { targets: [{ low: { model: "reader" } }] },
-        },
-        utility: {
-          codex: { model: "u-codex", "context-limit": 200_000 },
-        },
-        coding: { codex: { low: { model: "w-codex" } } },
-      })
-    );
+  fs.writeFileSync(
+    path.join(skill, "config.jsonc"),
+    JSON.stringify({
+      reasoning: {
+        codex: { targets: [{ low: { model: "reader" } }] },
+      },
+      utility: {
+        codex: { model: "u-codex", "context-limit": 200_000 },
+      },
+      coding: { codex: { low: { model: "w-codex" } } },
+    })
+  );
 
-    const session = async (args: string[]) =>
-      narrow(
-        await expectEntry(deps, 0, ["session", ...args]),
-        sessionReplyCheck
-      );
+  const session = async (args: string[]) =>
+    narrow(await expectEntry(deps, 0, ["session", ...args]), sessionReplyCheck);
 
-    const created = await session([
-      "init",
-      "--objective",
-      "doctor-faults",
-      "--host",
-      "codex",
+  const created = await session([
+    "init",
+    "--objective",
+    "doctor-faults",
+    "--host",
+    "codex",
+  ]);
+
+  const reactivate = [
+    "reactivate",
+    "--session-dir",
+    created.path,
+    "--host",
+    "codex",
+  ];
+
+  const corruptSeq = foldLedger(created.path).lastSeq + 1;
+
+  writeDb(created.path, (tx) => {
+    insertLedgerRows(tx, [
+      {
+        seq: corruptSeq,
+        kind: "not-a-ledger-kind",
+        key: "corrupt",
+        by: "test",
+        at: "2026-12-11T00:00:00.000Z",
+      },
     ]);
+  });
+  const corrupt = await session(reactivate);
 
-    const reactivate = [
-      "reactivate",
-      "--session-dir",
-      created.path,
-      "--host",
-      "codex",
-    ];
+  assert.deepEqual(
+    [corrupt.ok, corrupt.path, corrupt.summary],
+    [true, created.path, "Session reactivate complete; doctor ledger-corrupt"]
+  );
+  assert.deepEqual(
+    [corrupt.doctor["ok"], corrupt.doctor["reason"], corrupt.doctor["level"]],
+    [false, "ledger-corrupt", "medium"]
+  );
+  assert.deepEqual(corrupt.doctor["ledger"], {
+    status: "fault",
+    error: `invalid record at seq ${corruptSeq}, kind not-a-ledger-kind: record.kind is invalid; expected one of ${KINDS.join(", ")}`,
+  });
+  assert.deepEqual(Object.keys(narrow(corrupt.doctor["coding"], jsonObject)), [
+    "codex",
+  ]);
+  assert.deepEqual(Object.keys(narrow(corrupt.doctor["utility"], jsonObject)), [
+    "codex",
+  ]);
 
-    const corruptSeq = foldLedger(created.path).lastSeq + 1;
+  // A config read fault is a doctor finding that names the faulty file; the corrupt ledger still ranks first.
+  const localConfig = path.join(skill, "config.local.jsonc");
 
-    writeDb(created.path, (tx) => {
-      insertLedgerRows(tx, [
-        {
-          seq: corruptSeq,
-          kind: "not-a-ledger-kind",
-          key: "corrupt",
-          by: "test",
-          at: "2026-12-11T00:00:00.000Z",
-        },
-      ]);
-    });
-    const corrupt = await session(reactivate);
+  fs.mkdirSync(localConfig);
 
-    assert.deepEqual(
-      [corrupt.ok, corrupt.path, corrupt.summary],
-      [true, created.path, "Session reactivate complete; doctor ledger-corrupt"]
-    );
-    assert.deepEqual(
-      [corrupt.doctor["ok"], corrupt.doctor["reason"], corrupt.doctor["level"]],
-      [false, "ledger-corrupt", "medium"]
-    );
-    assert.deepEqual(corrupt.doctor["ledger"], {
-      status: "fault",
-      error: `invalid record at seq ${corruptSeq}, kind not-a-ledger-kind: record.kind is invalid; expected one of ${KINDS.join(", ")}`,
-    });
-    assert.deepEqual(
-      Object.keys(narrow(corrupt.doctor["coding"], jsonObject)),
-      ["codex"]
-    );
-    assert.deepEqual(
-      Object.keys(narrow(corrupt.doctor["utility"], jsonObject)),
-      ["codex"]
-    );
+  const fallback = await session(reactivate);
 
-    // A config read fault is a doctor finding that names the faulty file; the corrupt ledger still ranks first.
-    const localConfig = path.join(skill, "config.local.jsonc");
-
-    fs.mkdirSync(localConfig);
-
-    const fallback = await session(reactivate);
-
-    assert.deepEqual(
-      [fallback.ok, fallback.path, fallback.summary],
-      [true, created.path, "Session reactivate complete; doctor ledger-corrupt"]
-    );
-    assert.deepEqual(
-      [
-        fallback.doctor["ok"],
-        fallback.doctor["reason"],
-        fallback.doctor["config"],
-      ],
-      [
-        false,
-        "ledger-corrupt",
-        {
-          path: localConfig,
-          problems: [`EISDIR: ${localConfig}`],
-          warnings: [],
-        },
-      ]
-    );
-    assert.equal(fallback.instructions, recoveryInstructions(created.path));
-  } finally {
-    f.cleanup();
-  }
+  assert.deepEqual(
+    [fallback.ok, fallback.path, fallback.summary],
+    [true, created.path, "Session reactivate complete; doctor ledger-corrupt"]
+  );
+  assert.deepEqual(
+    [
+      fallback.doctor["ok"],
+      fallback.doctor["reason"],
+      fallback.doctor["config"],
+    ],
+    [
+      false,
+      "ledger-corrupt",
+      {
+        path: localConfig,
+        problems: [`EISDIR: ${localConfig}`],
+        warnings: [],
+      },
+    ]
+  );
+  assert.equal(fallback.instructions, recoveryInstructions(created.path));
 });
 
 test("disabled diagnostics add neither lifecycle collection requests nor capture artifacts for OpenCode", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-    fs.writeFileSync(
-      path.join(skill, "config.jsonc"),
-      JSON.stringify(minimalConfig({ diagnostics: false }))
-    );
-    f.deps.skillRoot = skill;
-    const requests: DelegateRequest[] = [];
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (platform, request, mode) => {
-      requests.push(request);
+  const skill = path.join(f.root, "skill");
+  fs.mkdirSync(skill);
+  fs.writeFileSync(
+    path.join(skill, "config.jsonc"),
+    JSON.stringify(minimalConfig({ diagnostics: false }))
+  );
+  f.deps.skillRoot = skill;
+  const requests: DelegateRequest[] = [];
+  f.deps.delegate = (platform, request, mode) => {
+    requests.push(request);
 
-      return Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: "answer",
-          sessionId: null,
+    return Promise.resolve({
+      outcome: {
+        status: "ok",
+        text: "answer",
+        sessionId: null,
+      },
+      invocations: [
+        {
+          platform,
+          model: null,
+          mode,
+          effort: null,
+          launched: true,
+          outcome: "ok",
         },
-        invocations: [
-          {
-            platform,
-            model: null,
-            mode,
-            effort: null,
-            launched: true,
-            outcome: "ok",
-          },
-        ],
-      });
-    };
-
-    const handler: Handler = async ({ deps }) => {
-      await deps.delegate(
-        "opencode",
-        slotRequest(f.session, "opencode[0]"),
-        "cli"
-      );
-
-      return { ok: true, exit: 0, summary: "done", value: null };
-    };
-
-    await expectCall(f, 0, ["delegate", "run", "--host", "opencode"], {
-      handler,
+      ],
     });
-    assert.deepEqual(
-      requests.map((r) => r.collectDiagnostics),
-      [undefined]
+  };
+
+  const handler: Handler = async ({ deps }) => {
+    await deps.delegate(
+      "opencode",
+      slotRequest(f.session, "opencode[0]"),
+      "cli"
     );
-    assert.deepEqual(listCaptures(f.session), []);
-  } finally {
-    f.cleanup();
-  }
+
+    return { ok: true, exit: 0, summary: "done", value: null };
+  };
+
+  await expectCall(f, 0, ["delegate", "run", "--host", "opencode"], {
+    handler,
+  });
+  assert.deepEqual(
+    requests.map((r) => r.collectDiagnostics),
+    [undefined]
+  );
+  assert.deepEqual(listCaptures(f.session), []);
 });
 
 // SECTION: help command and session refusal pointer
@@ -1243,28 +1164,23 @@ const markdownFiles = (dir: string): string[] =>
 test("help prints exactly one section for each action, record kind, session command and the call table", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    for (const heading of [
-      ...TOOL_ACTIONS,
-      ...KINDS,
-      ...Object.keys(SESSION_CONTRACTS).map((action) => `session ${action}`),
-      "call table",
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const printedSection = await entryLine(f.deps, 0, [
-        "help",
-        ...heading.split(" "),
-      ]);
+  for (const heading of [
+    ...TOOL_ACTIONS,
+    ...KINDS,
+    ...Object.keys(SESSION_CONTRACTS).map((action) => `session ${action}`),
+    "call table",
+  ]) {
+    const printedSection = await entryLine(f.deps, 0, [
+      "help",
+      ...heading.split(" "),
+    ]);
 
-      assert.doesNotMatch(printedSection, /<!-- (?:END )?GENERATED:/u);
-      assert.equal(
-        printedSection,
-        heading === "call table" ? renderCallTable() : sectionOf(heading),
-        heading
-      );
-    }
-  } finally {
-    f.cleanup();
+    assert.doesNotMatch(printedSection, /<!-- (?:END )?GENERATED:/u);
+    assert.equal(
+      printedSection,
+      heading === "call table" ? renderCallTable() : sectionOf(heading),
+      heading
+    );
   }
 });
 
@@ -1293,89 +1209,70 @@ test("help prints each toolkit section linked from skill prose and nested subsec
   assert.ok(anchors.has("session-commands"));
   const f = sessionFixture({ memory: true });
 
-  try {
-    for (const anchor of anchors) {
-      const heading = headingsByAnchor.get(anchor);
-      assert.ok((heading ?? "").length > 0, anchor);
+  for (const anchor of anchors) {
+    const heading = headingsByAnchor.get(anchor);
+    assert.ok((heading ?? "").length > 0, anchor);
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const printedSection = await entryLine(f.deps, 0, [
-        "help",
-        ...defined(heading).split(" "),
-      ]);
+    const printedSection = await entryLine(f.deps, 0, [
+      "help",
+      ...defined(heading).split(" "),
+    ]);
 
-      assert.equal(printedSection, sectionOf(defined(heading)), anchor);
+    assert.equal(printedSection, sectionOf(defined(heading)), anchor);
 
-      if (anchor === "session-commands") {
-        for (const sub of Object.keys(SESSION_CONTRACTS).map(
-          (action) => `### session ${action}`
-        )) {
-          assert.ok(printedSection.includes(sub), sub);
-        }
+    if (anchor === "session-commands") {
+      for (const sub of Object.keys(SESSION_CONTRACTS).map(
+        (action) => `### session ${action}`
+      )) {
+        assert.ok(printedSection.includes(sub), sub);
       }
     }
-  } finally {
-    f.cleanup();
   }
 });
 
 test("help resolves headings regardless of letter case and trailing flags", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const cases: [string[], string][] = [
-      [["native-slot", "replies"], "Native-slot replies"],
-      [["LEDGER", "APPEND"], "ledger append"],
-      [["ledger", "append", "--session", "x"], "ledger append"],
-      [["native-slot", "replies", "--json"], "Native-slot replies"],
-    ];
+  const cases: [string[], string][] = [
+    [["native-slot", "replies"], "Native-slot replies"],
+    [["LEDGER", "APPEND"], "ledger append"],
+    [["ledger", "append", "--session", "x"], "ledger append"],
+    [["native-slot", "replies", "--json"], "Native-slot replies"],
+  ];
 
-    for (const [args, heading] of cases) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const printedSection = await entryLine(f.deps, 0, ["help", ...args]);
-      assert.equal(printedSection, sectionOf(heading), args.join(" "));
-    }
-  } finally {
-    f.cleanup();
+  for (const [args, heading] of cases) {
+    const printedSection = await entryLine(f.deps, 0, ["help", ...args]);
+    assert.equal(printedSection, sectionOf(heading), args.join(" "));
   }
 });
 
 test("help refuses an unknown or empty heading with the valid headings inside the summary cap", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    for (const args of [
-      ["help"],
-      ["help", "no", "such", "heading"],
-      ["help", "Toolkit", "CLI", "contract"],
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const out = await expectEntry(f.deps, 1, args);
-      assert.equal(out.ok, false);
-      assert.equal(out.reason, "usage");
-      assert.equal(out.path, null);
-      assert.ok(Buffer.byteLength(out.summary) <= SUMMARY_MAX_BYTES);
-      assert.match(
-        out.summary,
-        /Index, call table, Tool actions.*Native-slot replies, Session commands.*session quota-reprobe/u
-      );
-    }
-  } finally {
-    f.cleanup();
+  for (const args of [
+    ["help"],
+    ["help", "no", "such", "heading"],
+    ["help", "Toolkit", "CLI", "contract"],
+  ]) {
+    const out = await expectEntry(f.deps, 1, args);
+    assert.equal(out.ok, false);
+    assert.equal(out.reason, "usage");
+    assert.equal(out.path, null);
+    assert.ok(Buffer.byteLength(out.summary) <= SUMMARY_MAX_BYTES);
+    assert.match(
+      out.summary,
+      /Index, call table, Tool actions.*Native-slot replies, Session commands.*session quota-reprobe/u
+    );
   }
 });
 
 test("help refuses an unreadable toolkit contract as a fault", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const deps = { ...f.deps, skillRoot: path.join(f.root, "missing") };
-    const out = await expectEntry(deps, 2, ["help", "doctor", "run"]);
-    assert.equal(out.reason, "fault");
-    assert.equal(out.path, null);
-  } finally {
-    f.cleanup();
-  }
+  const deps = { ...f.deps, skillRoot: path.join(f.root, "missing") };
+  const out = await expectEntry(deps, 2, ["help", "doctor", "run"]);
+  assert.equal(out.reason, "fault");
+  assert.equal(out.path, null);
 });
 
 test("session refusals name the section to read", async () => {
@@ -1384,61 +1281,56 @@ test("session refusals name the section to read", async () => {
   leanSkill(f);
   const deps = { ...f.deps, cwd: () => f.root };
 
-  try {
-    const cases: [string[], number, string][] = [
+  const cases: [string[], number, string][] = [
+    [
+      ["session", "init", "--unknown", "x", "--host", "claude"],
+      1,
+      "session init",
+    ],
+    [
       [
-        ["session", "init", "--unknown", "x", "--host", "claude"],
-        1,
-        "session init",
+        "session",
+        "reactivate",
+        "--session-dir",
+        path.join(f.root, "missing"),
+        "--host",
+        "claude",
       ],
+      2,
+      "session reactivate",
+    ],
+    [
       [
-        [
-          "session",
-          "reactivate",
-          "--session-dir",
-          path.join(f.root, "missing"),
-          "--host",
-          "claude",
-        ],
-        2,
-        "session reactivate",
+        "session",
+        "quota-reprobe",
+        "--session-dir",
+        f.session,
+        "--platform",
+        "unknown",
+        "--mode",
+        "cli",
       ],
-      [
-        [
-          "session",
-          "quota-reprobe",
-          "--session-dir",
-          f.session,
-          "--platform",
-          "unknown",
-          "--mode",
-          "cli",
-        ],
-        1,
-        "session quota-reprobe",
-      ],
-      [["session", "bogus"], 1, "call table"],
-    ];
+      1,
+      "session quota-reprobe",
+    ],
+    [["session", "bogus"], 1, "call table"],
+  ];
 
-    for (const [args, exit, help] of cases) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const refused = await expectEntry(deps, exit, args);
-      assert.equal(refused.help, help, args.join(" "));
-    }
-
-    const opened = await expectEntry(deps, 0, [
-      "session",
-      "init",
-      "--objective",
-      "ok",
-      "--host",
-      "claude",
-    ]);
-
-    assert.equal("help" in opened, false);
-  } finally {
-    f.cleanup();
+  for (const [args, exit, help] of cases) {
+    const refused = await expectEntry(deps, exit, args);
+    assert.equal(refused.help, help, args.join(" "));
   }
+
+  const opened = await expectEntry(deps, 0, [
+    "session",
+    "init",
+    "--objective",
+    "ok",
+    "--host",
+    "claude",
+  ]);
+
+  assert.equal("help" in opened, false);
 });
 
 const sessionListCheck = withFields({
@@ -1462,42 +1354,31 @@ test("session init stores the objective, session list reports it and a bad limit
   const run = async (args: string[], exit = 0) =>
     await expectEntry(deps, exit, ["session", ...args]);
 
-  try {
-    const init = await run([
-      "init",
-      "--objective",
-      "Ship the importer",
-      "--session-id",
-      "design-1",
-      "--host",
-      "claude",
-    ]);
+  const init = await run([
+    "init",
+    "--objective",
+    "Ship the importer",
+    "--session-id",
+    "design-1",
+    "--host",
+    "claude",
+  ]);
 
-    assert.equal(
-      readManifest(defined(init.path)).objective,
-      "Ship the importer"
-    );
+  assert.equal(readManifest(defined(init.path)).objective, "Ship the importer");
 
-    const listed = parseJson(
-      await entryLine(deps, 0, ["session", "list", "--limit", "1"]),
-      sessionListCheck
-    );
+  const listed = parseJson(
+    await entryLine(deps, 0, ["session", "list", "--limit", "1"]),
+    sessionListCheck
+  );
 
-    assert.equal(listed.ok, true);
-    assert.deepEqual(
-      listed.sessions.map((row) => [
-        row.objective,
-        row.host,
-        row.status?.reason,
-      ]),
-      [["Ship the importer", "claude", "plan-pending"]]
-    );
+  assert.equal(listed.ok, true);
+  assert.deepEqual(
+    listed.sessions.map((row) => [row.objective, row.host, row.status?.reason]),
+    [["Ship the importer", "claude", "plan-pending"]]
+  );
 
-    const refused = await run(["list", "--limit", "0"], 1);
-    assert.equal(refused.reason, "usage");
-  } finally {
-    f.cleanup();
-  }
+  const refused = await run(["list", "--limit", "0"], 1);
+  assert.equal(refused.reason, "usage");
 });
 
 const seed = (design: string) => [
@@ -1521,56 +1402,44 @@ test("session seed-increment names its refusal reason through the entry", async 
   const run = async (args: string[], exit = 0) =>
     await expectEntry(deps, exit, ["session", ...args]);
 
-  try {
-    const init = await run(
-      [
-        "init",
-        "--objective",
-        "Design",
-        "--session-id",
-        "d",
-        "--host",
-        "claude",
-      ],
-      0
-    );
+  const init = await run(
+    ["init", "--objective", "Design", "--session-id", "d", "--host", "claude"],
+    0
+  );
 
-    const design = defined(init.path);
+  const design = defined(init.path);
 
-    const append = async (record: Parameters<typeof appendRecords>[1]) =>
-      await appendRecords(design, record, f.deps);
+  const append = async (record: Parameters<typeof appendRecords>[1]) =>
+    await appendRecords(design, record, f.deps);
 
-    const early = await run(seed(design), 1);
-    assert.equal(early.reason, "usage");
+  const early = await run(seed(design), 1);
+  assert.equal(early.reason, "usage");
 
-    await append({
-      kind: "bind",
-      key: "bind",
-      by: "tool",
-      data: { spec: "mission.spec.md", design: "work.design.md" },
-    });
-    await append({
-      kind: "level",
-      key: "level",
-      by: "orchestrator",
-      data: { level: "medium" },
-    });
-    await append({
-      kind: "confirm",
-      key: "confirm",
-      by: "user",
-      quote: "confirmed",
-      data: {
-        spec: defined(currentHashes(f.root, binding(foldLedger(design))).spec),
-      },
-    });
+  await append({
+    kind: "bind",
+    key: "bind",
+    by: "tool",
+    data: { spec: "mission.spec.md", design: "work.design.md" },
+  });
+  await append({
+    kind: "level",
+    key: "level",
+    by: "orchestrator",
+    data: { level: "medium" },
+  });
+  await append({
+    kind: "confirm",
+    key: "confirm",
+    by: "user",
+    quote: "confirmed",
+    data: {
+      spec: defined(currentHashes(f.root, binding(foldLedger(design))).spec),
+    },
+  });
 
-    const refused = await run(seed(design), 1);
-    assert.equal(refused.reason, "design-approval-pending");
-    assert.equal(refused.ok, false);
-  } finally {
-    f.cleanup();
-  }
+  const refused = await run(seed(design), 1);
+  assert.equal(refused.reason, "design-approval-pending");
+  assert.equal(refused.ok, false);
 });
 
 // A design with I01 ready and I02 waiting on it.
@@ -1589,99 +1458,95 @@ test("status show --resume on a design session lists the ready increment, then r
 
   const run = async (args: string[]) => await expectEntry(deps, 0, args);
 
-  try {
-    const opened = await run([
-      "session",
-      "init",
-      "--objective",
-      "Design the importer",
-      "--session-id",
-      "design-1",
-      "--host",
-      "claude",
+  const opened = await run([
+    "session",
+    "init",
+    "--objective",
+    "Design the importer",
+    "--session-id",
+    "design-1",
+    "--host",
+    "claude",
+  ]);
+
+  const design = defined(opened.path);
+
+  const append = async (record: Parameters<typeof appendRecords>[1]) =>
+    await appendRecords(design, record, f.deps);
+
+  await append({
+    kind: "bind",
+    key: "bind",
+    by: "tool",
+    data: { spec: "mission.spec.md", design: "work.design.md" },
+  });
+  await append({
+    kind: "level",
+    key: "level",
+    by: "orchestrator",
+    data: { level: "medium" },
+  });
+
+  const hashes = currentHashes(f.root, binding(foldLedger(design)));
+
+  await append({
+    kind: "confirm",
+    key: "confirm",
+    by: "user",
+    quote: "confirmed",
+    data: { spec: defined(hashes.spec) },
+  });
+  await append({
+    kind: "approval",
+    key: "approval",
+    by: "user",
+    quote: "approved",
+    data: { spec: defined(hashes.spec), design: defined(hashes.design) },
+  });
+
+  const resumed = async () => {
+    const shown = await run([
+      "status",
+      "show",
+      "--resume",
+      "--session",
+      design,
     ]);
 
-    const design = defined(opened.path);
+    return readJson(defined(shown.path), jsonObject);
+  };
 
-    const append = async (record: Parameters<typeof appendRecords>[1]) =>
-      await appendRecords(design, record, f.deps);
+  assert.deepEqual(await resumed(), {
+    next: "continue",
+    reason: "increment-ready",
+    action: "session seed-increment",
+    guide: "references/verbs/design.md",
+    increments: [
+      {
+        id: "I01",
+        state: "ready",
+        action:
+          "session seed-increment --design-session <session> --increment I01 --host <platform> --brief",
+      },
+    ],
+  });
 
-    await append({
-      kind: "bind",
-      key: "bind",
-      by: "tool",
-      data: { spec: "mission.spec.md", design: "work.design.md" },
-    });
-    await append({
-      kind: "level",
-      key: "level",
-      by: "orchestrator",
-      data: { level: "medium" },
-    });
+  await run(["session", ...seed(design)]);
 
-    const hashes = currentHashes(f.root, binding(foldLedger(design)));
-
-    await append({
-      kind: "confirm",
-      key: "confirm",
-      by: "user",
-      quote: "confirmed",
-      data: { spec: defined(hashes.spec) },
-    });
-    await append({
-      kind: "approval",
-      key: "approval",
-      by: "user",
-      quote: "approved",
-      data: { spec: defined(hashes.spec), design: defined(hashes.design) },
-    });
-
-    const resumed = async () => {
-      const shown = await run([
-        "status",
-        "show",
-        "--resume",
-        "--session",
-        design,
-      ]);
-
-      return readJson(defined(shown.path), jsonObject);
-    };
-
-    assert.deepEqual(await resumed(), {
-      next: "continue",
-      reason: "increment-ready",
-      action: "session seed-increment",
-      guide: "references/verbs/design.md",
-      increments: [
-        {
-          id: "I01",
-          state: "ready",
-          action:
-            "session seed-increment --design-session <session> --increment I01 --host <platform> --brief",
-        },
-      ],
-    });
-
-    await run(["session", ...seed(design)]);
-
-    assert.deepEqual(await resumed(), {
-      next: "inspect",
-      reason: "increment-active",
-      action: "session seed-increment",
-      guide: "references/verbs/design.md",
-      increments: [
-        {
-          id: "I01",
-          state: "seeded",
-          action:
-            "session seed-increment --design-session <session> --increment I01 --host <platform> --brief",
-        },
-      ],
-    });
-  } finally {
-    f.cleanup();
-  }
+  assert.deepEqual(await resumed(), {
+    next: "inspect",
+    reason: "increment-active",
+    action: "session seed-increment",
+    guide: "references/verbs/design.md",
+    increments: [
+      {
+        id: "I01",
+        state: "seeded",
+        action:
+          "session seed-increment --design-session <session> --increment I01 --host <platform> --brief",
+      },
+    ],
+  });
 });
 
 const hintCheck = withFields({
@@ -1711,74 +1576,66 @@ test("session init hints at grounding for a new session; init of a reused sessio
       hintCheck
     );
 
-  try {
-    const created = await init();
+  const created = await init();
 
-    assert.equal(created.reused, false);
+  assert.equal(created.reused, false);
 
-    assert.equal(
-      created.hint,
-      'Ground — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session> --host <platform>'
-    );
+  assert.equal(
+    created.hint,
+    'Ground — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session> --host <platform>'
+  );
 
-    const reused = await init();
+  const reused = await init();
 
-    assert.equal(reused.reused, true);
-    assert.equal(reused.path, created.path);
+  assert.equal(reused.reused, true);
+  assert.equal(reused.path, created.path);
 
-    assert.equal(
-      reused.hint,
-      "Resume session — help status show — status show --resume --session <session>"
-    );
+  assert.equal(
+    reused.hint,
+    "Resume session — help status show — status show --resume --session <session>"
+  );
 
-    const active = await expectEntry(deps, 0, [
-      "session",
-      "reactivate",
-      "--session-dir",
-      created.path,
-      "--host",
-      "claude",
-    ]);
+  const active = await expectEntry(deps, 0, [
+    "session",
+    "reactivate",
+    "--session-dir",
+    created.path,
+    "--host",
+    "claude",
+  ]);
 
-    assert.equal(
-      active.hint,
-      "Resume session — help status show — status show --resume --session <session>"
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(
+    active.hint,
+    "Resume session — help status show — status show --resume --session <session>"
+  );
 });
 
 test("a user confirm appended before any bind returns the Scope Round hint", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const record = f.artifact(
-      "confirm.json",
-      JSON.stringify({
-        kind: "confirm",
-        by: "user",
-        key: "confirm",
-        quote: "Confirmed the spec",
-        data: { spec: `sha256:${"1".repeat(64)}` },
-      })
-    );
+  const record = f.artifact(
+    "confirm.json",
+    JSON.stringify({
+      kind: "confirm",
+      by: "user",
+      key: "confirm",
+      quote: "Confirmed the spec",
+      data: { spec: `sha256:${"1".repeat(64)}` },
+    })
+  );
 
-    const deps = { ...f.deps, cwd: () => f.root };
+  const deps = { ...f.deps, cwd: () => f.root };
 
-    const appended = await expectEntry(deps, 0, [
-      "ledger",
-      "append",
-      record,
-      "--session",
-      f.session,
-    ]);
+  const appended = await expectEntry(deps, 0, [
+    "ledger",
+    "append",
+    record,
+    "--session",
+    f.session,
+  ]);
 
-    assert.equal(
-      appended.hint,
-      'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session> --host <platform>'
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(
+    appended.hint,
+    'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session> --host <platform>'
+  );
 });

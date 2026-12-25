@@ -129,7 +129,6 @@ test("the run launches the resolved request with the time that preflight left", 
       h.ports
     );
 
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     assert.equal(h.launches[0]?.cwd, "/resolved");
     h.clock.advance(left - 1);
@@ -137,7 +136,6 @@ test("the run launches the resolved request with the time that preflight left", 
     h.clock.advance(1);
     assert.deepEqual(h.signals, ["-50:SIGTERM"]);
     h.finish(ok());
-    // eslint-disable-next-line no-await-in-loop
     await pending;
   }
 });
@@ -199,13 +197,10 @@ test("preflight steps go once to the first row that this call launches, never to
       h.ports
     );
 
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     h.finish(ok({ stdout: "empty" }));
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     h.finish(ok({ stdout: "FINAL" }));
-    // eslint-disable-next-line no-await-in-loop
     const run = await pending;
 
     assert.equal(run.outcome.status, "ok");
@@ -223,7 +218,6 @@ test("a run that never launched attributes its row as a launched one without usa
   ] as const) {
     const h = harness(posix);
 
-    // eslint-disable-next-line no-await-in-loop
     const run = await launchDelegate(
       spec,
       { ...req, model, effort: "high" },

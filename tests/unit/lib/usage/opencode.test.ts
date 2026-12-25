@@ -26,7 +26,6 @@ const message = (
   createdMs: number,
   model: string | null,
   effort: string | null,
-  // eslint-disable-next-line eslint/no-shadow -- fixture-local name intentionally mirrors the outer contract.
   input: number,
   output: number,
   extra: Partial<OpencodeMessage> = {}

@@ -73,196 +73,176 @@ const writerOf = (view: Awaited<ReturnType<typeof status>>, task = "T1") =>
 test("status tracks a writer from launch to integration, and the integration head, branch and delivery", async () => {
   const s = await resumeSession();
 
-  try {
-    await s.open();
-    const writer = await s.launch("T1");
+  await s.open();
+  const writer = await s.launch("T1");
 
-    let view = await status(s);
+  let view = await status(s);
 
-    assert.equal(writerOf(view), "no-progress");
-    assert.deepEqual(
-      view.writers.map((row) => row.untouched),
-      [true, undefined]
-    );
-    assert.equal(writerOf(view, "T2"), "unlaunched");
-    assert.deepEqual(view.criteria, ALL);
+  assert.equal(writerOf(view), "no-progress");
+  assert.deepEqual(
+    view.writers.map((row) => row.untouched),
+    [true, undefined]
+  );
+  assert.equal(writerOf(view, "T2"), "unlaunched");
+  assert.deepEqual(view.criteria, ALL);
 
-    fs.writeFileSync(path.join(writer, "src/file.ts"), "changed\n");
-    assert.equal(writerOf(await status(s)), "ready-to-submit");
+  fs.writeFileSync(path.join(writer, "src/file.ts"), "changed\n");
+  assert.equal(writerOf(await status(s)), "ready-to-submit");
 
-    const candidate = await s.finish("T1");
+  const candidate = await s.finish("T1");
 
-    assert.equal(writerOf(await status(s)), "candidate-unintegrated");
+  assert.equal(writerOf(await status(s)), "candidate-unintegrated");
 
-    await s.integrate("T1", candidate);
-    view = await status(s);
-    assert.equal(writerOf(view), "integrated");
-    assert.equal(view.integration.undelivered, true);
-    assert.equal(view.integration.pendingConflict, null);
-    assert.equal(view.integration.branch, "dispatch/test/integration");
+  await s.integrate("T1", candidate);
+  view = await status(s);
+  assert.equal(writerOf(view), "integrated");
+  assert.equal(view.integration.undelivered, true);
+  assert.equal(view.integration.pendingConflict, null);
+  assert.equal(view.integration.branch, "dispatch/test/integration");
 
-    const rev = await s.git.run(["git", "rev-parse", "HEAD"], {
-      cwd: s.integration,
-    });
+  const rev = await s.git.run(["git", "rev-parse", "HEAD"], {
+    cwd: s.integration,
+  });
 
-    assert.equal(view.integration.head, rev.stdout.trim());
+  assert.equal(view.integration.head, rev.stdout.trim());
 
-    const head = view.integration.head ?? "";
+  const head = view.integration.head ?? "";
 
-    await s.add("integrate", {
-      phase: "delivered",
-      dest: { path: s.f.root, branch: "main" },
-      from: s.base,
-      source: head,
-    });
-    await s.add("integrate", {
-      phase: "committed",
-      commit: "c".repeat(40),
-      source: head,
-    });
-    assert.equal(await undelivered(s), false);
-  } finally {
-    s.f.cleanup();
-  }
+  await s.add("integrate", {
+    phase: "delivered",
+    dest: { path: s.f.root, branch: "main" },
+    from: s.base,
+    source: head,
+  });
+  await s.add("integrate", {
+    phase: "committed",
+    commit: "c".repeat(40),
+    source: head,
+  });
+  assert.equal(await undelivered(s), false);
 });
 
 test("status lists the criteria without evidence at the tested tree, and none once it holds", async () => {
   const s = await resumeSession();
 
-  try {
-    await s.open();
-    const tree = await s.tree(s.integration);
+  await s.open();
+  const tree = await s.tree(s.integration);
 
-    assert.deepEqual(await criteria(s), ALL);
+  assert.deepEqual(await criteria(s), ALL);
 
-    await s.evidence(tree);
-    assert.deepEqual(await criteria(s), []);
+  await s.evidence(tree);
+  assert.deepEqual(await criteria(s), []);
 
-    // An edit and an untracked file change the tested tree; restoring them restores the evidence.
-    const tracked = path.join(s.integration, "src/file.ts");
-    const original = fs.readFileSync(tracked);
-    const extra = path.join(s.integration, "extra");
+  // An edit and an untracked file change the tested tree; restoring them restores the evidence.
+  const tracked = path.join(s.integration, "src/file.ts");
+  const original = fs.readFileSync(tracked);
+  const extra = path.join(s.integration, "extra");
 
-    fs.writeFileSync(extra, "extra");
-    fs.writeFileSync(tracked, "dirty");
-    assert.deepEqual(await criteria(s), ALL);
+  fs.writeFileSync(extra, "extra");
+  fs.writeFileSync(tracked, "dirty");
+  assert.deepEqual(await criteria(s), ALL);
 
-    fs.writeFileSync(tracked, original);
-    fs.rmSync(extra);
-    assert.deepEqual(await criteria(s), []);
+  fs.writeFileSync(tracked, original);
+  fs.rmSync(extra);
+  assert.deepEqual(await criteria(s), []);
 
-    // A commit moves HEAD to a new tree, which the evidence does not cover.
-    fs.writeFileSync(tracked, "fix\n");
-    s.git.commit(s.integration, "repair");
-    assert.deepEqual(await criteria(s), ALL);
+  // A commit moves HEAD to a new tree, which the evidence does not cover.
+  fs.writeFileSync(tracked, "fix\n");
+  s.git.commit(s.integration, "repair");
+  assert.deepEqual(await criteria(s), ALL);
 
-    await s.evidence(await s.tree(s.integration));
-    assert.deepEqual(await criteria(s), []);
-  } finally {
-    s.f.cleanup();
-  }
+  await s.evidence(await s.tree(s.integration));
+  assert.deepEqual(await criteria(s), []);
 });
 
 test("status reports a missing writer worktree, a pending conflict with its task and paths, a missing integration and a closed one", async () => {
   const s = await resumeSession();
 
-  try {
-    await s.open();
-    await s.launch("T1", 1, false);
-    assert.equal(writerOf(await status(s)), "missing-worktree");
+  await s.open();
+  await s.launch("T1", 1, false);
+  assert.equal(writerOf(await status(s)), "missing-worktree");
 
-    await s.launch("T1", 2);
-    const candidate = await s.finish("T1", 2);
+  await s.launch("T1", 2);
+  const candidate = await s.finish("T1", 2);
 
-    await s.add("integrate", { phase: "started", task: "T1", candidate });
-    await s.add("integrate", {
-      phase: "conflict",
-      task: "T1",
-      paths: ["src/file.ts"],
-    });
+  await s.add("integrate", { phase: "started", task: "T1", candidate });
+  await s.add("integrate", {
+    phase: "conflict",
+    task: "T1",
+    paths: ["src/file.ts"],
+  });
 
-    const conflicted = await status(s);
+  const conflicted = await status(s);
 
-    const pending = defined(conflicted.integration.pendingConflict);
+  const pending = defined(conflicted.integration.pendingConflict);
 
-    assert.equal(pending.task, "T1");
-    assert.deepEqual(pending.paths, ["src/file.ts"]);
+  assert.equal(pending.task, "T1");
+  assert.deepEqual(pending.paths, ["src/file.ts"]);
 
-    fs.rmSync(s.integration, { recursive: true, force: true });
+  fs.rmSync(s.integration, { recursive: true, force: true });
 
-    const missing = await status(s);
+  const missing = await status(s);
 
-    assert.equal(missing.integration.state, "missing");
-    assert.deepEqual(missing.criteria, ALL);
+  assert.equal(missing.integration.state, "missing");
+  assert.deepEqual(missing.criteria, ALL);
 
-    await s.add("integrate", { phase: "closed", reason: "done" });
-    assert.equal(await closed(s), true);
-  } finally {
-    s.f.cleanup();
-  }
+  await s.add("integrate", { phase: "closed", reason: "done" });
+  assert.equal(await closed(s), true);
 });
 
 test("worktree create restores a writer checkout that was removed from disk", async () => {
   const s = await resumeSession();
 
-  try {
-    await s.open();
-    const writer = await s.launch("T1");
+  await s.open();
+  const writer = await s.launch("T1");
 
-    fs.rmSync(writer, { recursive: true, force: true });
-    assert.equal(writerOf(await status(s)), "missing-worktree");
+  fs.rmSync(writer, { recursive: true, force: true });
+  assert.equal(writerOf(await status(s)), "missing-worktree");
 
-    await expectCall(s.f, 0, ["worktree", "create", "T1"]);
-    assert.ok(fs.existsSync(path.join(writer, "src/file.ts")));
-    assert.equal(writerOf(await status(s)), "no-progress");
-  } finally {
-    s.f.cleanup();
-  }
+  await expectCall(s.f, 0, ["worktree", "create", "T1"]);
+  assert.ok(fs.existsSync(path.join(writer, "src/file.ts")));
+  assert.equal(writerOf(await status(s)), "no-progress");
 });
 
 test("check run restores a delivered integration checkout that was removed and records evidence for every criterion", async () => {
   const s = await resumeSession();
 
-  try {
-    await s.open();
-    await s.launch("T1");
+  await s.open();
+  await s.launch("T1");
 
-    const candidate = await s.finish("T1");
+  const candidate = await s.finish("T1");
 
-    await s.integrate("T1", candidate);
+  await s.integrate("T1", candidate);
 
-    const head = await s.git.run(["git", "rev-parse", "HEAD"], {
-      cwd: s.integration,
-    });
+  const head = await s.git.run(["git", "rev-parse", "HEAD"], {
+    cwd: s.integration,
+  });
 
-    // Git keeps the integration branch when the checkout directory goes.
-    await s.git.run(
-      ["git", "branch", "dispatch/test/integration", head.stdout.trim()],
-      { cwd: s.f.root }
-    );
-    fs.rmSync(s.integration, { recursive: true, force: true });
+  // Git keeps the integration branch when the checkout directory goes.
+  await s.git.run(
+    ["git", "branch", "dispatch/test/integration", head.stdout.trim()],
+    { cwd: s.f.root }
+  );
+  fs.rmSync(s.integration, { recursive: true, force: true });
 
-    const missing = await status(s);
+  const missing = await status(s);
 
-    assert.equal(missing.integration.state, "missing");
-    assert.deepEqual(missing.criteria, ALL);
+  assert.equal(missing.integration.state, "missing");
+  assert.deepEqual(missing.criteria, ALL);
 
-    // The model holds Git only, so each plan command passes through a shell stub.
-    const gitRun = s.f.deps.run;
+  // The model holds Git only, so each plan command passes through a shell stub.
+  const gitRun = s.f.deps.run;
 
-    s.f.deps.run = async (argv, options) =>
-      argv[0] === "git"
-        ? await gitRun(argv, options)
-        : { exit: 0, stdout: "", stderr: "" };
+  s.f.deps.run = async (argv, options) =>
+    argv[0] === "git"
+      ? await gitRun(argv, options)
+      : { exit: 0, stdout: "", stderr: "" };
 
-    await expectCall(s.f, 0, ["check", "run"]);
-    assert.ok(fs.existsSync(path.join(s.integration, "src/file.ts")));
+  await expectCall(s.f, 0, ["check", "run"]);
+  assert.ok(fs.existsSync(path.join(s.integration, "src/file.ts")));
 
-    const restored = await status(s);
+  const restored = await status(s);
 
-    assert.equal(restored.integration.state, "present");
-    assert.deepEqual(restored.criteria, []);
-  } finally {
-    s.f.cleanup();
-  }
+  assert.equal(restored.integration.state, "present");
+  assert.deepEqual(restored.criteria, []);
 });

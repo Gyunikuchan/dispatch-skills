@@ -29,7 +29,6 @@ import type { ToolReply } from "../../../helpers/session-call.ts";
 export const blockedReport = (reason: string) =>
   JSON.stringify({ status: "BLOCKED", reason });
 
-// oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
 export const reply = async (replyText: string) => ({
   outcome: {
     status: "ok" as const,
@@ -101,7 +100,6 @@ export const resolveCeiling = async (
     data: { id: ceilingId(review, ceiling), state: "resolved", summary },
   });
 
-// oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
 export const planDelegate = (f: ReviewFixture, text: string) => {
   f.deps.delegate = async (platform, request, mode) => {
     await Promise.resolve();
@@ -300,7 +298,6 @@ export const rejectedMustRound = async (
     await Promise.resolve();
     f.launches.push({ platform, request, mode });
 
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
     const text =
       platform === "agy"
         ? report(
@@ -339,7 +336,6 @@ export const answerConfirmation = (f: ReviewFixture) => {
       (match) => defined(match[1])
     );
 
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
     const text = ids.length
       ? JSON.stringify({
           status: "CLEAN",

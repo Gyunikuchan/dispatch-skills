@@ -25,7 +25,6 @@ const deferred = <T>() => {
 /** The mocked timers hold `setImmediate` too, so only microtasks run. */
 const flush = async () => {
   for (let turn = 0; turn < 12; turn += 1) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each await lets one microtask turn pass
     await Promise.resolve();
   }
 };
@@ -247,11 +246,9 @@ test("OpenCode introspection keeps the result of an in-budget exit whose group s
 
     t.mock.timers.tick(90);
     w.exit(sources(exit));
-    // oxlint-disable-next-line eslint/no-await-in-loop -- the cases share one mocked clock
     await flush();
     t.mock.timers.tick(100);
     group.resolve(true);
-    // oxlint-disable-next-line eslint/no-await-in-loop -- the cases share one mocked clock
     await checked;
   }
 });

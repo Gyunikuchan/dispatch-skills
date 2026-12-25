@@ -28,6 +28,7 @@ import {
   integrationDir,
   recordVerified,
 } from "../../helpers/ledger-setup.ts";
+import { onRelease } from "../../helpers/release.ts";
 import { saveIntegrationRound } from "../../helpers/review-round.ts";
 import type { CallPorts } from "../../helpers/session-call.ts";
 import { callTool, withHost } from "../../helpers/session-call.ts";
@@ -354,17 +355,25 @@ const repoAt = async (root: string, bind: boolean) => {
     git,
     ...first,
     second,
-    cleanup: () => {
-      fs.rmSync(root, { recursive: true, force: true });
-    },
   };
+};
+
+/** A root that the current test owns; see `onRelease` for when to call it. */
+export const repoRoot = (prefix: string) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+
+  onRelease(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  return root;
 };
 
 export const toolkitRepo = async (
   source = FILE_PLAN,
   files: Record<string, string> = {}
 ) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "toolkit-git-"));
+  const root = repoRoot("toolkit-git-");
   const session = path.join(root, SESSION_FOLDER);
   const git = gitIn(root);
 
@@ -438,7 +447,6 @@ export const ruleFixesUnaffected = async (
   }
 
   for (const commit of commits) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
     await appendRecords(
       r.session,
       {

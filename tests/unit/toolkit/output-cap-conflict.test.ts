@@ -26,38 +26,34 @@ test("a conflict of 60 paths keeps every path in the result file and the printed
     Object.fromEntries(PATHS.map((p) => [p, "base\n"]))
   );
 
-  try {
-    await s.open();
+  await s.open();
 
-    const writer = await s.launch("T1");
-    const integration = integrationDir(s.f.session);
+  const writer = await s.launch("T1");
+  const integration = integrationDir(s.f.session);
 
-    for (const file of PATHS) {
-      fs.writeFileSync(path.join(writer, file), "writer\n");
-      fs.writeFileSync(path.join(integration, file), "integration\n");
-    }
-
-    await s.finish("T1");
-    s.git.commit(integration, "conflicting change");
-
-    const { output, value } = await expectCall(s.f, 0, [
-      "worktree",
-      "land",
-      "T1",
-    ]);
-
-    assert.equal(output.reason, "conflict");
-    assert.ok(
-      Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES,
-      "the printed summary fits the cap"
-    );
-
-    assert.match(output.summary, /\+\d+ more in result/u);
-
-    const { paths } = narrow(value, withFields({ paths: listOf(text) }));
-
-    assert.deepEqual(paths.toSorted(), PATHS);
-  } finally {
-    s.f.cleanup();
+  for (const file of PATHS) {
+    fs.writeFileSync(path.join(writer, file), "writer\n");
+    fs.writeFileSync(path.join(integration, file), "integration\n");
   }
+
+  await s.finish("T1");
+  s.git.commit(integration, "conflicting change");
+
+  const { output, value } = await expectCall(s.f, 0, [
+    "worktree",
+    "land",
+    "T1",
+  ]);
+
+  assert.equal(output.reason, "conflict");
+  assert.ok(
+    Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES,
+    "the printed summary fits the cap"
+  );
+
+  assert.match(output.summary, /\+\d+ more in result/u);
+
+  const { paths } = narrow(value, withFields({ paths: listOf(text) }));
+
+  assert.deepEqual(paths.toSorted(), PATHS);
 });

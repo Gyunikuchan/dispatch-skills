@@ -147,7 +147,6 @@ test("resume: stall resumes once after idle or empty-output with continue prompt
       h.ports
     );
 
-    // eslint-disable-next-line no-await-in-loop
     await flush();
 
     if (first === "idle") {
@@ -164,13 +163,10 @@ test("resume: stall resumes once after idle or empty-output with continue prompt
       h.finish(ok({ exit: 1, stdout: "no answer", stderrTail: "boom" }));
     }
 
-    // eslint-disable-next-line no-await-in-loop
     await flush();
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     h.clock.advance(10);
     h.finish(ok({ stdout: "FINAL answer" }));
-    // eslint-disable-next-line no-await-in-loop
     const done = await run;
     assert.equal(h.launches.length, 2, first);
     assert.equal(done.outcome.status, "ok", first);
@@ -216,20 +212,16 @@ test("resume: idle stall retries to the cap with the last valid session id", asy
       h.ports
     );
 
-    // eslint-disable-next-line no-await-in-loop
     await flush();
 
     for (let i = 0; i < launches - 1; i += 1) {
       h.finish(idleStall());
-      // eslint-disable-next-line no-await-in-loop
       await flush();
-      // eslint-disable-next-line no-await-in-loop
       await flush();
     }
 
     const terminal = launches === 4;
     h.finish(terminal ? idleStall() : ok({ stdout: "FINAL answer" }));
-    // eslint-disable-next-line no-await-in-loop
     const done = await run;
     assert.equal(h.launches.length, launches);
     assert.equal(done.outcome.status, terminal ? "fail" : "ok");
@@ -400,23 +392,18 @@ test("resume: capacity waits bounded delay then resumes or skips without time", 
       h.ports
     );
 
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     h.finish(ok({ exit: 1, stdout: "at capacity" }));
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     h.clock.advance(wait - 1);
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     assert.equal(h.launches.length, 1, String(retryAfterMs));
     h.clock.advance(1);
-    // eslint-disable-next-line no-await-in-loop
     await flush();
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     assert.equal(h.launches.length, 2, String(retryAfterMs));
     h.finish(ok({ stdout: "FINAL answer" }));
-    // eslint-disable-next-line no-await-in-loop, unicorn/no-await-expression-member -- sequential settle await is required and asserted directly.
+    // eslint-disable-next-line unicorn/no-await-expression-member -- sequential settle await is required and asserted directly.
     assert.equal((await run).outcome.status, "ok", String(retryAfterMs));
   }
 
@@ -525,14 +512,10 @@ test("resume: stall skips resume when unresumable", async () => {
   ] as const) {
     const h = harness(posix);
     const run = launchDelegate(makeNudgeSpec("sess1"), req, "cli", h.ports);
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     h.finish(result);
-    // eslint-disable-next-line no-await-in-loop
     await flush();
-    // eslint-disable-next-line no-await-in-loop
     await flush();
-    // eslint-disable-next-line no-await-in-loop
     const done = await run;
     assert.equal(h.launches.length, 1, name);
     assert.equal(done.outcome.status === "fail" && done.outcome.cls, cls, name);
@@ -591,15 +574,11 @@ test("resume: stall: two stalled launches in one slot both kept in stalled", asy
 
   for (let i = 0; i < 2; i += 1) {
     const run = launchDelegate(spec, req, "cli", h.ports);
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     h.finish(ok({ exit: 1, stdout: `empty ${i}` }));
-    // eslint-disable-next-line no-await-in-loop
     await flush();
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     h.finish(ok({ stdout: "FINAL answer" }));
-    // eslint-disable-next-line no-await-in-loop
     await run;
   }
 
@@ -624,15 +603,11 @@ test("resume: stall: first stall with missing or unreadable stalled file still n
     };
 
     const run = launchDelegate(makeNudgeSpec("sess1"), req, "cli", h.ports);
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     h.finish(ok({ exit: 1, stdout: "empty" }));
-    // eslint-disable-next-line no-await-in-loop
     await flush();
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     h.finish(ok({ stdout: "FINAL answer" }));
-    // eslint-disable-next-line no-await-in-loop
     const done = await run;
     assert.equal(done.outcome.status, "ok", code);
     assert.equal(h.launches.length, 2, code);
@@ -939,10 +914,8 @@ test("a launch reads the session store only while usage is collected, and ignore
       h.ports
     );
 
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     h.finish(ok({ truncated: scenario === "truncated" }));
-    // eslint-disable-next-line no-await-in-loop
     const result = await pending;
     assert.equal(reads, scenario === "disabled" ? 0 : 1, scenario);
     assert.equal(
@@ -1004,7 +977,6 @@ test("OpenCode settles its POSIX group after success, failure and timeout withou
 
       const pending = launchDelegate(spec, req, "cli", h.ports);
 
-      // eslint-disable-next-line no-await-in-loop
       await flush();
 
       if (scenario === "timeout") {
@@ -1040,7 +1012,6 @@ test("OpenCode settles its POSIX group after success, failure and timeout withou
               });
 
       h.finish(ok({ exit: scenario === "failure" ? 7 : 0, stdout }));
-      // eslint-disable-next-line no-await-in-loop
       const result = await pending;
       assert.equal(checks, scenario === "other-platform" ? 0 : 1);
 
@@ -1110,17 +1081,14 @@ test("OpenCode spawn failures with no PID preserve not-found without signaling o
       h.ports
     );
 
-    // eslint-disable-next-line no-await-in-loop
     await flush();
 
     if (timing === "deadline-race") {
       h.clock.advance(request.timeoutMs);
-      // eslint-disable-next-line no-await-in-loop
       await flush();
     }
 
     finish(ok({ exit: null, stderrTail: "spawn opencode ENOENT" }));
-    // eslint-disable-next-line no-await-in-loop
     const result = await pending;
     assert.equal(settleCalls, 0, timing);
     assert.equal(
@@ -1185,7 +1153,6 @@ test("POSIX owned-group checks distinguish missing groups, permission failure an
 
     try {
       // A 20 ms budget keeps the real escalation waits short; the oracle is the outcome and signal sequence, not timing.
-      // eslint-disable-next-line no-await-in-loop -- scenarios run one after another over the same process mock.
       const settled = await nodeProcess.settleGroup(50, 20);
       assert.equal(
         settled,
@@ -1357,7 +1324,6 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
       h.ports
     );
 
-    // eslint-disable-next-line no-await-in-loop
     await flush();
 
     if (afterEnd) {
@@ -1370,7 +1336,6 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
     h.clock.advance(10_000);
     assert.deepEqual(h.signals, ["-50:SIGTERM"]);
     h.finish(ok({ exit: null }));
-    // eslint-disable-next-line no-await-in-loop
     await run;
   }
 

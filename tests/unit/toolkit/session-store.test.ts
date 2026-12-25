@@ -126,47 +126,42 @@ const legacyRepo = () => {
 test("status, ledger append and session reactivate refuse a legacy folder or an older database and change nothing", async () => {
   const r = legacyRepo();
 
-  try {
-    const record = r.f.artifact(
-      "record.json",
-      JSON.stringify({
-        kind: "note",
-        key: "n",
-        by: "tool",
-        data: { text: "x" },
-      })
-    );
+  const record = r.f.artifact(
+    "record.json",
+    JSON.stringify({
+      kind: "note",
+      key: "n",
+      by: "tool",
+      data: { text: "x" },
+    })
+  );
 
-    const dirs = [
-      ...LEGACY_FILES.map((files, index) =>
-        r.legacy(`2026092${index}T1754Z-legacy`, files)
-      ),
-      r.legacyDatabase("20260923T1754Z-legacy"),
-    ];
+  const dirs = [
+    ...LEGACY_FILES.map((files, index) =>
+      r.legacy(`2026092${index}T1754Z-legacy`, files)
+    ),
+    r.legacyDatabase("20260923T1754Z-legacy"),
+  ];
 
-    const before = r.snapshot();
+  const before = r.snapshot();
 
-    for (const dir of dirs) {
-      for (const args of [
-        ["status", "show", "--session", dir],
-        ["ledger", "append", "--session", dir, record],
-        ["session", "reactivate", "--session-dir", dir, "--host", "claude"],
-      ]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const result = await r.invoke(args);
+  for (const dir of dirs) {
+    for (const args of [
+      ["status", "show", "--session", dir],
+      ["ledger", "append", "--session", dir, record],
+      ["session", "reactivate", "--session-dir", dir, "--host", "claude"],
+    ]) {
+      const result = await r.invoke(args);
 
-        assert.deepEqual(
-          [result.exit, result.ok, result.reason],
-          [4, false, "legacy-session"],
-          args.join(" ")
-        );
-      }
+      assert.deepEqual(
+        [result.exit, result.ok, result.reason],
+        [4, false, "legacy-session"],
+        args.join(" ")
+      );
     }
-
-    assert.deepEqual(r.snapshot(), before);
-  } finally {
-    r.f.cleanup();
   }
+
+  assert.deepEqual(r.snapshot(), before);
 });
 
 for (const [kind, make] of [
@@ -183,92 +178,82 @@ for (const [kind, make] of [
   test(`session init refuses a same-identity legacy ${kind} and skips legacy folders of other identities`, async () => {
     const r = legacyRepo();
 
-    try {
-      make(r, "20260929T1754Z-legacy");
-      const before = r.snapshot();
+    make(r, "20260929T1754Z-legacy");
+    const before = r.snapshot();
 
-      const refused = await r.invoke([
-        "session",
-        "init",
-        "--objective",
-        "Fresh work",
-        "--host",
-        "claude",
-        "--session-id",
-        "legacy-id",
-      ]);
+    const refused = await r.invoke([
+      "session",
+      "init",
+      "--objective",
+      "Fresh work",
+      "--host",
+      "claude",
+      "--session-id",
+      "legacy-id",
+    ]);
 
-      assert.deepEqual(
-        [refused.exit, refused.ok, refused.reason],
-        [4, false, "legacy-session"]
-      );
-      assert.deepEqual(r.snapshot(), before);
+    assert.deepEqual(
+      [refused.exit, refused.ok, refused.reason],
+      [4, false, "legacy-session"]
+    );
+    assert.deepEqual(r.snapshot(), before);
 
-      const created = await r.invoke([
-        "session",
-        "init",
-        "--objective",
-        "Fresh work",
-        "--host",
-        "claude",
-        "--session-id",
-        "other-id",
-      ]);
+    const created = await r.invoke([
+      "session",
+      "init",
+      "--objective",
+      "Fresh work",
+      "--host",
+      "claude",
+      "--session-id",
+      "other-id",
+    ]);
 
-      assert.equal(created.exit, 0, created.summary);
+    assert.equal(created.exit, 0, created.summary);
 
-      const child = readManifest(defined(created.path));
-      assert.equal(child.sessionId, "other-id");
-      assert.equal(scanSession(defined(created.path)).kind, "current");
-      assert.deepEqual(r.snapshot(), before);
-    } finally {
-      r.f.cleanup();
-    }
+    const child = readManifest(defined(created.path));
+    assert.equal(child.sessionId, "other-id");
+    assert.equal(scanSession(defined(created.path)).kind, "current");
+    assert.deepEqual(r.snapshot(), before);
   });
 }
 
 test("session list marks a database of an older version as legacy and leaves the current one unmarked", async () => {
   const r = legacyRepo();
 
-  try {
-    const created = await r.invoke([
-      "session",
-      "init",
-      "--objective",
-      "Current work",
-      "--host",
-      "claude",
-      "--session-id",
-      "current-id",
-    ]);
+  const created = await r.invoke([
+    "session",
+    "init",
+    "--objective",
+    "Current work",
+    "--host",
+    "claude",
+    "--session-id",
+    "current-id",
+  ]);
 
-    assert.equal(created.exit, 0, created.summary);
+  assert.equal(created.exit, 0, created.summary);
 
-    const older = path.basename(r.legacyDatabase("20260923T1754Z-legacy"));
+  const older = path.basename(r.legacyDatabase("20260923T1754Z-legacy"));
 
-    const { sessions } = parseJson(
-      await entryLine(r.deps, 0, ["session", "list"]),
-      withFields({
-        sessions: listOf(
-          withFields({ folderName: text, legacy: optional(flag) })
-        ),
-      })
-    );
+  const { sessions } = parseJson(
+    await entryLine(r.deps, 0, ["session", "list"]),
+    withFields({
+      sessions: listOf(
+        withFields({ folderName: text, legacy: optional(flag) })
+      ),
+    })
+  );
 
-    assert.ok(
-      sessions.some(
-        (row) => row.folderName === path.basename(defined(created.path))
-      )
-    );
-    assert.deepEqual(
-      sessions
-        .filter((row) => row.legacy === true)
-        .map((row) => row.folderName),
-      [older]
-    );
-  } finally {
-    r.f.cleanup();
-  }
+  assert.ok(
+    sessions.some(
+      (row) => row.folderName === path.basename(defined(created.path))
+    )
+  );
+  assert.deepEqual(
+    sessions.filter((row) => row.legacy === true).map((row) => row.folderName),
+    [older]
+  );
 });
 
 test("a child seeded from a design session resumes from its own session database", async () => {
@@ -292,77 +277,73 @@ test("a child seeded from a design session resumes from its own session database
     data: Record<string, string>;
   }) => await appendRecords(f.session, record, f.deps);
 
-  try {
-    await append({
-      kind: "bind",
-      key: "bind",
-      by: "tool",
-      data: { spec: "mission.spec.md", design: "increments.design.md" },
-    });
-    await append({
-      kind: "level",
-      key: "level",
-      by: "orchestrator",
-      data: { level: "high" },
-    });
+  await append({
+    kind: "bind",
+    key: "bind",
+    by: "tool",
+    data: { spec: "mission.spec.md", design: "increments.design.md" },
+  });
+  await append({
+    kind: "level",
+    key: "level",
+    by: "orchestrator",
+    data: { level: "high" },
+  });
 
-    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
+  const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
-    await append({
-      kind: "confirm",
-      key: "confirm",
-      by: "user",
-      quote: "confirmed",
-      data: { spec: defined(hashes.spec) },
-    });
-    await append({
-      kind: "approval",
-      key: "approval",
-      by: "user",
-      quote: "approved",
-      data: { spec: defined(hashes.spec), design: defined(hashes.design) },
-    });
+  await append({
+    kind: "confirm",
+    key: "confirm",
+    by: "user",
+    quote: "confirmed",
+    data: { spec: defined(hashes.spec) },
+  });
+  await append({
+    kind: "approval",
+    key: "approval",
+    by: "user",
+    quote: "approved",
+    data: { spec: defined(hashes.spec), design: defined(hashes.design) },
+  });
 
-    const deps = { ...f.deps, cwd: () => f.root };
+  const deps = { ...f.deps, cwd: () => f.root };
 
-    const reply = await expectEntry(deps, 0, [
-      "session",
-      "seed-increment",
-      "--design-session",
-      f.session,
-      "--increment",
-      "I01",
-      "--host",
-      "claude",
-    ]);
+  const reply = await expectEntry(deps, 0, [
+    "session",
+    "seed-increment",
+    "--design-session",
+    f.session,
+    "--increment",
+    "I01",
+    "--host",
+    "claude",
+  ]);
 
-    const child = defined(reply.path);
-    assert.equal(readManifest(child).increment, "I01");
-    assert.deepEqual(
-      foldLedger(child).records.map((row) => row.kind),
-      ["bind", "level", "confirm"]
-    );
+  const child = defined(reply.path);
+  assert.equal(readManifest(child).increment, "I01");
+  assert.deepEqual(
+    foldLedger(child).records.map((row) => row.kind),
+    ["bind", "level", "confirm"]
+  );
 
-    const resumed = await expectEntry(deps, 0, [
-      "status",
-      "show",
-      "--resume",
-      "--session",
-      child,
-    ]);
+  const resumed = await expectEntry(deps, 0, [
+    "status",
+    "show",
+    "--resume",
+    "--session",
+    child,
+  ]);
 
-    const resume = readJson(
-      defined(resumed.path),
-      withFields({ next: text, reason: text, action: text })
-    );
+  const resume = readJson(
+    defined(resumed.path),
+    withFields({ next: text, reason: text, action: text })
+  );
 
-    assert.deepEqual(resume, {
-      next: "continue",
-      reason: "plan-pending",
-      action: "plan",
-      guide: "references/verbs/implement.md",
-    });
-  } finally {
-    f.cleanup();
-  }
+  assert.deepEqual(resume, {
+    next: "continue",
+    reason: "plan-pending",
+    action: "plan",
+    guide: "references/verbs/implement.md",
+  });
 });

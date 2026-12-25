@@ -30,197 +30,187 @@ import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 test("diagnostics stay observational across CLI recovery and report render", async () => {
   const f = await toolkitRepo();
 
-  try {
-    await f.approveLow();
+  await f.approveLow();
 
-    const skill = path.join(f.session, "private-skill");
+  const skill = path.join(f.session, "private-skill");
 
-    fs.cpSync(f.deps.skillRoot, skill, { recursive: true });
+  fs.cpSync(f.deps.skillRoot, skill, { recursive: true });
 
-    const configPath = path.join(skill, "config.local.jsonc");
+  const configPath = path.join(skill, "config.local.jsonc");
 
-    fs.writeFileSync(
-      configPath,
-      JSON.stringify({
-        diagnostics: true,
-        reasoning: {
-          codex: {
-            nativeSubagentsOnly: true,
-            targets: [{ low: { model: "native", effort: "high" } }],
-          },
+  fs.writeFileSync(
+    configPath,
+    JSON.stringify({
+      diagnostics: true,
+      reasoning: {
+        codex: {
+          nativeSubagentsOnly: true,
+          targets: [{ low: { model: "native", effort: "high" } }],
         },
-        coding: {
-          codex: { low: { model: "native", effort: "low" } },
-        },
-        utility: {
-          codex: { model: "native", effort: "low", "context-limit": 300_000 },
-        },
-      })
-    );
+      },
+      coding: {
+        codex: { low: { model: "native", effort: "low" } },
+      },
+      utility: {
+        codex: { model: "native", effort: "low", "context-limit": 300_000 },
+      },
+    })
+  );
 
-    const {
-      OPENCODE_CONFIG: _dropConfig,
-      OPENCODE_CONFIG_DIR: _dropConfigDir,
-      NODE_OPTIONS: _dropNodeOptions,
-      NODE_TEST_CONTEXT: _dropTestContext,
-      ...env
-    } = process.env;
+  const {
+    OPENCODE_CONFIG: _dropConfig,
+    OPENCODE_CONFIG_DIR: _dropConfigDir,
+    NODE_OPTIONS: _dropNodeOptions,
+    NODE_TEST_CONTEXT: _dropTestContext,
+    ...env
+  } = process.env;
 
-    const entry = path.join(skill, "scripts/dispatch.ts");
+  const entry = path.join(skill, "scripts/dispatch.ts");
 
-    // The host comes from `session init --host`; the fixture session predates it, so copy the recorded host over.
-    const init = spawnSync(
-      process.execPath,
-      [
-        entry,
-        "session",
-        "init",
-        "--objective",
-        "Declared host",
-        "--session-id",
-        "declared-host",
-        "--host",
-        "codex",
-      ],
-      { cwd: f.root, env, encoding: "utf-8" }
-    );
+  // The host comes from `session init --host`; the fixture session predates it, so copy the recorded host over.
+  const init = spawnSync(
+    process.execPath,
+    [
+      entry,
+      "session",
+      "init",
+      "--objective",
+      "Declared host",
+      "--session-id",
+      "declared-host",
+      "--host",
+      "codex",
+    ],
+    { cwd: f.root, env, encoding: "utf-8" }
+  );
 
-    assert.equal(init.status, 0, init.stderr + init.stdout);
+  assert.equal(init.status, 0, init.stderr + init.stdout);
 
-    const initOutput = narrow(
-      parseJson(init.stdout),
-      withFields({ path: text })
-    );
+  const initOutput = narrow(parseJson(init.stdout), withFields({ path: text }));
 
-    const declared = defined(readManifest(initOutput.path).host);
+  const declared = defined(readManifest(initOutput.path).host);
 
-    assert.equal(declared, "codex");
+  assert.equal(declared, "codex");
 
-    recordHost(f.session, declared);
+  recordHost(f.session, declared);
 
-    const run = (args: string[], expected = 0) => {
-      const child = f.spawned(args, entry, env);
+  const run = (args: string[], expected = 0) => {
+    const child = f.spawned(args, entry, env);
 
-      assert.equal(child.status, expected, child.stderr + child.stdout);
+    assert.equal(child.status, expected, child.stderr + child.stdout);
 
-      return processReply(args, child);
-    };
+    return processReply(args, child);
+  };
 
-    const doctor = run(["doctor", "run", "--host", "codex"]);
+  const doctor = run(["doctor", "run", "--host", "codex"]);
 
-    const doctorValue = narrow(
-      defined(doctor.value),
-      withFields({ config: withFields({ path: text }) })
-    );
+  const doctorValue = narrow(
+    defined(doctor.value),
+    withFields({ config: withFields({ path: text }) })
+  );
 
-    assert.equal(doctorValue.config.path, configPath);
+  assert.equal(doctorValue.config.path, configPath);
 
-    const question = path.join(f.session, "question.md");
+  const question = path.join(f.session, "question.md");
 
-    fs.writeFileSync(question, "Explain the fixture behavior");
+  fs.writeFileSync(question, "Explain the fixture behavior");
 
-    const pending = run(["delegate", "run", question, "--host", "codex"], 4);
+  const pending = run(["delegate", "run", question, "--host", "codex"], 4);
 
-    const pendingValue = narrow(
-      defined(pending.value),
-      withFields({ native: listOf(withFields({ replyPath: text })) })
-    );
+  const pendingValue = narrow(
+    defined(pending.value),
+    withFields({ native: listOf(withFields({ replyPath: text })) })
+  );
 
-    assert.equal(pending.output.reason, "native-pending");
-    assert.equal(pendingValue.native.length, 1);
+  assert.equal(pending.output.reason, "native-pending");
+  assert.equal(pendingValue.native.length, 1);
 
-    const reply = defined(pendingValue.native[0]).replyPath;
+  const reply = defined(pendingValue.native[0]).replyPath;
 
-    fs.writeFileSync(reply, "Retained native answer");
+  fs.writeFileSync(reply, "Retained native answer");
 
-    const captures = ".state/diagnostics/";
+  const captures = ".state/diagnostics/";
 
-    assert.ok(
-      readDb(f.session, (db) => listDocs(db, "diagnostics", captures)).length >
-        0
-    );
+  assert.ok(
+    readDb(f.session, (db) => listDocs(db, "diagnostics", captures)).length > 0
+  );
 
-    // An interrupted optional collection must survive process readback as partial evidence.
-    writeDb(f.session, (tx) => {
-      putDoc(tx, "diagnostics", `${captures}interrupted.json`, {
-        tool: "lint",
-        action: "run",
-        start: 1,
-        invocations: [],
-      });
+  // An interrupted optional collection must survive process readback as partial evidence.
+  writeDb(f.session, (tx) => {
+    putDoc(tx, "diagnostics", `${captures}interrupted.json`, {
+      tool: "lint",
+      action: "run",
+      start: 1,
+      invocations: [],
     });
+  });
 
-    const answered = run(["delegate", "run", question, "--host", "codex"]);
+  const answered = run(["delegate", "run", question, "--host", "codex"]);
 
-    const answeredValue = narrow(
-      defined(answered.value),
-      withFields({ answers: listOf(withFields({ text })) })
-    );
+  const answeredValue = narrow(
+    defined(answered.value),
+    withFields({ answers: listOf(withFields({ text })) })
+  );
 
-    assert.deepEqual(
-      answeredValue.answers.map((answer) => answer.text),
-      ["Retained native answer"]
-    );
-    assert.equal(fs.readFileSync(reply, "utf-8"), "Retained native answer");
+  assert.deepEqual(
+    answeredValue.answers.map((answer) => answer.text),
+    ["Retained native answer"]
+  );
+  assert.equal(fs.readFileSync(reply, "utf-8"), "Retained native answer");
 
-    const delegates = path.join(f.session, ".state", "delegates");
+  const delegates = path.join(f.session, ".state", "delegates");
 
-    assert.deepEqual(
-      fs
-        .readdirSync(delegates)
-        .filter((digest) =>
-          fs.existsSync(path.join(delegates, digest, "claim"))
+  assert.deepEqual(
+    fs
+      .readdirSync(delegates)
+      .filter((digest) => fs.existsSync(path.join(delegates, digest, "claim"))),
+    []
+  );
+  assert.deepEqual(
+    readDb(f.session, (db) => db.prepare("SELECT name FROM leases").all()),
+    []
+  );
+
+  fs.writeFileSync(path.join(f.session, ".state/retro.json"), "[]");
+
+  const rendered = run(["report", "render"]);
+
+  const renderedValue = narrow(
+    defined(rendered.value),
+    withFields({ path: text, diagnostics: text })
+  );
+
+  assert.ok(fs.existsSync(path.resolve(f.session, renderedValue.path)));
+
+  const report = fs.readFileSync(
+    path.resolve(f.session, renderedValue.diagnostics),
+    "utf-8"
+  );
+
+  assert.match(report, /Collection warning: partial[\s\S]*incomplete 1/iu);
+
+  const data = narrow(
+    JSON.parse(
+      fs.readFileSync(
+        path.join(
+          path.dirname(path.resolve(f.session, renderedValue.diagnostics)),
+          "diagnostics.json"
         ),
-      []
-    );
-    assert.deepEqual(
-      readDb(f.session, (db) => db.prepare("SELECT name FROM leases").all()),
-      []
-    );
+        "utf-8"
+      )
+    ),
+    withFields({
+      schemaVersion: literal(6),
+      provenance: withFields({ startedAt: withFields({ state: text }) }),
+      phases: listOf(withFields({ phase: text })),
+    })
+  );
 
-    fs.writeFileSync(path.join(f.session, ".state/retro.json"), "[]");
-
-    const rendered = run(["report", "render"]);
-
-    const renderedValue = narrow(
-      defined(rendered.value),
-      withFields({ path: text, diagnostics: text })
-    );
-
-    assert.ok(fs.existsSync(path.resolve(f.session, renderedValue.path)));
-
-    const report = fs.readFileSync(
-      path.resolve(f.session, renderedValue.diagnostics),
-      "utf-8"
-    );
-
-    assert.match(report, /Collection warning: partial[\s\S]*incomplete 1/iu);
-
-    const data = narrow(
-      JSON.parse(
-        fs.readFileSync(
-          path.join(
-            path.dirname(path.resolve(f.session, renderedValue.diagnostics)),
-            "diagnostics.json"
-          ),
-          "utf-8"
-        )
-      ),
-      withFields({
-        schemaVersion: literal(6),
-        provenance: withFields({ startedAt: withFields({ state: text }) }),
-        phases: listOf(withFields({ phase: text })),
-      })
-    );
-
-    assert.equal(data.schemaVersion, 6);
-    assert.ok(data.phases.length > 0);
-    assert.match(report, /completed/iu);
-    assert.doesNotMatch(
-      report,
-      /Explain the fixture behavior|Retained native answer/u
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(data.schemaVersion, 6);
+  assert.ok(data.phases.length > 0);
+  assert.match(report, /completed/iu);
+  assert.doesNotMatch(
+    report,
+    /Explain the fixture behavior|Retained native answer/u
+  );
 });

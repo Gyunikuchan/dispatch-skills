@@ -467,10 +467,8 @@ test("an unresolved or unreadable checkout removes the session exemption", async
       h.ports
     );
 
-    // oxlint-disable-next-line eslint/no-await-in-loop -- one launch at a time
     await flush();
     h.finish(ok());
-    // oxlint-disable-next-line eslint/no-await-in-loop -- one launch at a time
     await run;
     const prompt = h.launches[0]?.argv[2] ?? "";
     assert.ok(!prompt.includes("[SESSION ARTIFACTS]"), prompt);
@@ -795,10 +793,8 @@ test("parsed success retains process timeout and truncation failures", async () 
   ] as const) {
     const h = harness(posix);
     const pending = launchDelegate(claude, req, "cli", h.ports);
-    // eslint-disable-next-line no-await-in-loop
     await flush();
     h.finish(ok({ [limit]: true }));
-    // eslint-disable-next-line no-await-in-loop
     const result = await pending;
     assert.equal(result.outcome.status, "fail", limit);
     assert.equal(

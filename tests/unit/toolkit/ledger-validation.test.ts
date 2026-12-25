@@ -452,50 +452,46 @@ test("an orchestrator or user increment record needs a key of its increment, pha
 test("a relaunch after blocked appends a new record under its next attempt", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const { launched } = INCREMENT_PHASES;
+  const { launched } = INCREMENT_PHASES;
 
-    const blocked = {
-      ...INCREMENT_PHASES.blocked,
-      increment: launched.increment,
-    };
+  const blocked = {
+    ...INCREMENT_PHASES.blocked,
+    increment: launched.increment,
+  };
 
-    const first = await appendOne(
-      f.session,
-      incrementRecord(launched, 1),
-      f.deps
-    );
+  const first = await appendOne(
+    f.session,
+    incrementRecord(launched, 1),
+    f.deps
+  );
 
-    await appendRecords(f.session, incrementRecord(blocked, 1), f.deps);
+  await appendRecords(f.session, incrementRecord(blocked, 1), f.deps);
 
-    const again = await appendOne(
-      f.session,
-      incrementRecord(launched, 2),
-      f.deps
-    );
+  const again = await appendOne(
+    f.session,
+    incrementRecord(launched, 2),
+    f.deps
+  );
 
-    assert.equal(first.deduped, false);
-    assert.equal(again.deduped, false);
-    assert.equal(again.seq, 3);
+  assert.equal(first.deduped, false);
+  assert.equal(again.deduped, false);
+  assert.equal(again.seq, 3);
 
-    const repeat = await appendOne(
-      f.session,
-      incrementRecord(launched, 2),
-      f.deps
-    );
+  const repeat = await appendOne(
+    f.session,
+    incrementRecord(launched, 2),
+    f.deps
+  );
 
-    assert.equal(repeat.deduped, true, "the same attempt is the same record");
-    assert.deepEqual(
-      foldLedger(f.session).records.map((row) => row.key),
-      [
-        "increment:I02:launched:1",
-        "increment:I02:blocked:1",
-        "increment:I02:launched:2",
-      ]
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(repeat.deduped, true, "the same attempt is the same record");
+  assert.deepEqual(
+    foldLedger(f.session).records.map((row) => row.key),
+    [
+      "increment:I02:launched:1",
+      "increment:I02:blocked:1",
+      "increment:I02:launched:2",
+    ]
+  );
 });
 
 test("increment records refuse a malformed id, path, commit or reason", () => {
@@ -551,43 +547,39 @@ test("increment records refuse a malformed id, path, commit or reason", () => {
 test("seed rows carry consecutive seqs and fold back from the ledger", () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const at = "2026-12-08T00:00:00.000Z";
+  const at = "2026-12-08T00:00:00.000Z";
 
-    const inputs: RecordInput[] = [
-      { kind: "note", by: "tool", key: "n1", data: { text: "one" } },
-      { kind: "note", by: "tool", key: "n2", data: { text: "two" } },
-      recordInput(incrementRecord(INCREMENT_PHASES.seeded)),
-    ];
+  const inputs: RecordInput[] = [
+    { kind: "note", by: "tool", key: "n1", data: { text: "one" } },
+    { kind: "note", by: "tool", key: "n2", data: { text: "two" } },
+    recordInput(incrementRecord(INCREMENT_PHASES.seeded)),
+  ];
 
-    const stamped = seedRows(inputs, at, {});
+  const stamped = seedRows(inputs, at, {});
 
-    assert.deepEqual(
-      stamped.map(({ seq, at: stampedAt }) => ({ seq, stampedAt })),
-      [1, 2, 3].map((seq) => ({ seq, stampedAt: at }))
-    );
-    assert.equal(stamped[0]?.key, "n1");
-    assert.equal(stamped[1]?.key, "n2");
-    assert.equal(stamped[2]?.key, defaultKey(defined(inputs[2])));
+  assert.deepEqual(
+    stamped.map(({ seq, at: stampedAt }) => ({ seq, stampedAt })),
+    [1, 2, 3].map((seq) => ({ seq, stampedAt: at }))
+  );
+  assert.equal(stamped[0]?.key, "n1");
+  assert.equal(stamped[1]?.key, "n2");
+  assert.equal(stamped[2]?.key, defaultKey(defined(inputs[2])));
 
-    writeDb(f.session, (tx) => {
-      insertLedgerRows(tx, stamped);
-    });
+  writeDb(f.session, (tx) => {
+    insertLedgerRows(tx, stamped);
+  });
 
-    const fold = foldLedger(f.session);
+  const fold = foldLedger(f.session);
 
-    assert.deepEqual(
-      fold.records.map((row) => [row.seq, row.kind]),
-      [
-        [1, "note"],
-        [2, "note"],
-        [3, "increment"],
-      ]
-    );
-    assert.equal(fold.lastSeq, 3);
-  } finally {
-    f.cleanup();
-  }
+  assert.deepEqual(
+    fold.records.map((row) => [row.seq, row.kind]),
+    [
+      [1, "note"],
+      [2, "note"],
+      [3, "increment"],
+    ]
+  );
+  assert.equal(fold.lastSeq, 3);
 });
 
 test("seeding validates every record before it assigns a seq", () => {
@@ -608,441 +600,426 @@ test("seeding validates every record before it assigns a seq", () => {
 test("ledger records validate closed fields and user-only input", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const input = f.artifact("record.json", "");
-    let n = 0;
+  const input = f.artifact("record.json", "");
+  let n = 0;
 
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const call = async (record: unknown) => {
-      fs.writeFileSync(input, JSON.stringify(record));
+  const call = async (record: unknown) => {
+    fs.writeFileSync(input, JSON.stringify(record));
 
-      return await callTool(f, ["ledger", "append", input]);
-    };
+    return await callTool(f, ["ledger", "append", input]);
+  };
 
-    const add = async (
-      kind: string,
-      data: JsonObject,
-      extra: JsonObject = {}
-    ) =>
-      await call({
-        kind,
-        data,
-        by: "orchestrator",
-        key: `k${(n += 1) - 1}`,
-        ...extra,
-      });
-
-    const hash = `sha256:${"a".repeat(64)}`;
-    const git = "a".repeat(40);
-
-    const invalid: [string, object, string][] = [
-      ["bind", { plan: "p" }, "spec"],
-      ["level", { level: "unknown" }, "level"],
-      ["escalation", { id: "x", state: "bad", summary: "s" }, "state"],
-      [
-        "edit",
-        {
-          artifact: "oops",
-          before: hash,
-          after: hash,
-          class: "non-intent",
-          affects: [],
-          rationale: "r",
-          diffRef: "d",
-        },
-        "artifact",
-      ],
-      [
-        "edit",
-        {
-          artifact: "plan",
-          before: hash,
-          after: hash,
-          class: "bad",
-          affects: [],
-          rationale: "r",
-          diffRef: "d",
-        },
-        "class",
-      ],
-      ["writer", { phase: "bad" }, "phase"],
-      ["writer", { phase: "toString" }, "phase"],
-      ["integrate", { phase: "__proto__" }, "phase"],
-      [
-        "writer",
-        { phase: "finished", task: "t", launch: 1, candidate: "bad" },
-        "candidate",
-      ],
-      [
-        "writer",
-        {
-          phase: "launched",
-          task: "t",
-          path: "p",
-          base: { commit: "bad", taskSection: hash, seq: 0 },
-        },
-        "commit",
-      ],
-      [
-        "writer",
-        {
-          phase: "launched",
-          task: "t",
-          path: "p",
-          base: { commit: git, taskSection: "bad", seq: 0 },
-        },
-        "taskSection",
-      ],
-      [
-        "integrate",
-        {
-          phase: "deliver-started",
-          dest: { branch: "b", path: "p" },
-          source: git,
-        },
-        "from",
-      ],
-      ["integrate", { phase: "delivered", source: git }, "dest"],
-      [
-        "integrate",
-        {
-          phase: "opened",
-          path: "p",
-          branch: "b",
-          base: git,
-          dest: { branch: "b" },
-        },
-        "path",
-      ],
-      ["approval", { spec: "bad", plan: hash }, "spec"],
-      ["note", { text: 2 }, "text"],
-    ];
-
-    const evidence = {
-      command: "npm test",
-      tree: git,
-      clean: true,
-      before: git,
-      after: git,
-      exit: 0,
-      path: "p",
-    };
-
-    for (const field of ["tree", "before", "after"]) {
-      invalid.push(["evidence", { ...evidence, [field]: "bad" }, field]);
-    }
-
-    for (const field of ["tree", "before", "after"]) {
-      invalid.push([
-        "evidence",
-        {
-          ...evidence,
-          [field]: "A".repeat(40),
-        },
-        field,
-      ]);
-    }
-
-    invalid.push([
-      "approval",
-      { spec: `sha256:${"A".repeat(64)}`, plan: hash },
-      "spec",
-    ]);
-
-    for (const field of ["before", "after"]) {
-      invalid.push([
-        "edit",
-        {
-          artifact: "plan",
-          before: hash,
-          after: hash,
-          class: "non-intent",
-          affects: [],
-          rationale: "r",
-          diffRef: "d",
-          [field]: `sha256:${"A".repeat(64)}`,
-        },
-        field,
-      ]);
-    }
-
-    invalid.push([
-      "writer",
-      { phase: "finished", task: "t", launch: 1, candidate: "A".repeat(64) },
-      "candidate",
-    ]);
-
-    for (const [kind, data, field] of invalid) {
-      assert.throws(
-        () =>
-          validateRecord({ kind, data, key: "case", by: "user", quote: "yes" }),
-        // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
-        (error) => {
-          assert.equal(narrow(error, toolFailure).reason, "invalid-record");
-          assert.match(narrow(error, isError).message, new RegExp(field, "u"));
-
-          return true;
-        }
-      );
-    }
-
-    const invalidCli = await add("note", { text: 2 });
-    assert.equal(invalidCli.exit, 1);
-    assert.equal(invalidCli.output.reason, "invalid-record");
-    assert.match(invalidCli.output.summary, /text/u);
-
-    for (const kind of [
-      "approval",
-      "level",
-      "bind",
-      "escalation",
-      "edit",
-      "ruling",
-      "note",
-    ] as const) {
-      const data = {
-        approval: { spec: hash, plan: hash },
-        level: { level: "low" },
-        bind: { spec: "s", plan: "p" },
-        escalation: { id: "i", state: "open", summary: "s" },
-        edit: {
-          artifact: "plan",
-          before: hash,
-          after: hash,
-          class: "non-intent",
-          affects: [],
-          rationale: "r",
-          diffRef: "d",
-        },
-        ruling: { subject: "s", ruling: "r", rationale: "r" },
-        note: { text: "n" },
-      };
-
-      assert.throws(
-        () =>
-          validateRecord({ kind, data: data[kind], by: "user", quote: "yes" }),
-        {
-          reason: "missing-key",
-        }
-      );
-    }
-
-    const missingKey = await call({
-      kind: "note",
-      data: { text: "n" },
+  const add = async (kind: string, data: JsonObject, extra: JsonObject = {}) =>
+    await call({
+      kind,
+      data,
       by: "orchestrator",
+      key: `k${(n += 1) - 1}`,
+      ...extra,
     });
 
-    assert.equal(missingKey.exit, 1);
-    assert.equal(missingKey.output.reason, "missing-key");
+  const hash = `sha256:${"a".repeat(64)}`;
+  const git = "a".repeat(40);
 
-    const userOnly = await add(
-      "level",
-      { level: "max" },
-      { by: "user", quote: " " }
-    );
+  const invalid: [string, object, string][] = [
+    ["bind", { plan: "p" }, "spec"],
+    ["level", { level: "unknown" }, "level"],
+    ["escalation", { id: "x", state: "bad", summary: "s" }, "state"],
+    [
+      "edit",
+      {
+        artifact: "oops",
+        before: hash,
+        after: hash,
+        class: "non-intent",
+        affects: [],
+        rationale: "r",
+        diffRef: "d",
+      },
+      "artifact",
+    ],
+    [
+      "edit",
+      {
+        artifact: "plan",
+        before: hash,
+        after: hash,
+        class: "bad",
+        affects: [],
+        rationale: "r",
+        diffRef: "d",
+      },
+      "class",
+    ],
+    ["writer", { phase: "bad" }, "phase"],
+    ["writer", { phase: "toString" }, "phase"],
+    ["integrate", { phase: "__proto__" }, "phase"],
+    [
+      "writer",
+      { phase: "finished", task: "t", launch: 1, candidate: "bad" },
+      "candidate",
+    ],
+    [
+      "writer",
+      {
+        phase: "launched",
+        task: "t",
+        path: "p",
+        base: { commit: "bad", taskSection: hash, seq: 0 },
+      },
+      "commit",
+    ],
+    [
+      "writer",
+      {
+        phase: "launched",
+        task: "t",
+        path: "p",
+        base: { commit: git, taskSection: "bad", seq: 0 },
+      },
+      "taskSection",
+    ],
+    [
+      "integrate",
+      {
+        phase: "deliver-started",
+        dest: { branch: "b", path: "p" },
+        source: git,
+      },
+      "from",
+    ],
+    ["integrate", { phase: "delivered", source: git }, "dest"],
+    [
+      "integrate",
+      {
+        phase: "opened",
+        path: "p",
+        branch: "b",
+        base: git,
+        dest: { branch: "b" },
+      },
+      "path",
+    ],
+    ["approval", { spec: "bad", plan: hash }, "spec"],
+    ["note", { text: 2 }, "text"],
+  ];
 
-    assert.equal(userOnly.exit, 1);
-    assert.equal(userOnly.output.reason, "user-only");
-    const accepted = await add("note", { text: "persisted" });
-    assert.equal(accepted.exit, 0);
-    assert.equal(latest(foldLedger(f.session), "note")?.data.text, "persisted");
-  } finally {
-    f.cleanup();
+  const evidence = {
+    command: "npm test",
+    tree: git,
+    clean: true,
+    before: git,
+    after: git,
+    exit: 0,
+    path: "p",
+  };
+
+  for (const field of ["tree", "before", "after"]) {
+    invalid.push(["evidence", { ...evidence, [field]: "bad" }, field]);
   }
+
+  for (const field of ["tree", "before", "after"]) {
+    invalid.push([
+      "evidence",
+      {
+        ...evidence,
+        [field]: "A".repeat(40),
+      },
+      field,
+    ]);
+  }
+
+  invalid.push([
+    "approval",
+    { spec: `sha256:${"A".repeat(64)}`, plan: hash },
+    "spec",
+  ]);
+
+  for (const field of ["before", "after"]) {
+    invalid.push([
+      "edit",
+      {
+        artifact: "plan",
+        before: hash,
+        after: hash,
+        class: "non-intent",
+        affects: [],
+        rationale: "r",
+        diffRef: "d",
+        [field]: `sha256:${"A".repeat(64)}`,
+      },
+      field,
+    ]);
+  }
+
+  invalid.push([
+    "writer",
+    { phase: "finished", task: "t", launch: 1, candidate: "A".repeat(64) },
+    "candidate",
+  ]);
+
+  for (const [kind, data, field] of invalid) {
+    assert.throws(
+      () =>
+        validateRecord({ kind, data, key: "case", by: "user", quote: "yes" }),
+      // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
+      (error) => {
+        assert.equal(narrow(error, toolFailure).reason, "invalid-record");
+        assert.match(narrow(error, isError).message, new RegExp(field, "u"));
+
+        return true;
+      }
+    );
+  }
+
+  const invalidCli = await add("note", { text: 2 });
+  assert.equal(invalidCli.exit, 1);
+  assert.equal(invalidCli.output.reason, "invalid-record");
+  assert.match(invalidCli.output.summary, /text/u);
+
+  for (const kind of [
+    "approval",
+    "level",
+    "bind",
+    "escalation",
+    "edit",
+    "ruling",
+    "note",
+  ] as const) {
+    const data = {
+      approval: { spec: hash, plan: hash },
+      level: { level: "low" },
+      bind: { spec: "s", plan: "p" },
+      escalation: { id: "i", state: "open", summary: "s" },
+      edit: {
+        artifact: "plan",
+        before: hash,
+        after: hash,
+        class: "non-intent",
+        affects: [],
+        rationale: "r",
+        diffRef: "d",
+      },
+      ruling: { subject: "s", ruling: "r", rationale: "r" },
+      note: { text: "n" },
+    };
+
+    assert.throws(
+      () =>
+        validateRecord({ kind, data: data[kind], by: "user", quote: "yes" }),
+      {
+        reason: "missing-key",
+      }
+    );
+  }
+
+  const missingKey = await call({
+    kind: "note",
+    data: { text: "n" },
+    by: "orchestrator",
+  });
+
+  assert.equal(missingKey.exit, 1);
+  assert.equal(missingKey.output.reason, "missing-key");
+
+  const userOnly = await add(
+    "level",
+    { level: "max" },
+    { by: "user", quote: " " }
+  );
+
+  assert.equal(userOnly.exit, 1);
+  assert.equal(userOnly.output.reason, "user-only");
+  const accepted = await add("note", { text: "persisted" });
+  assert.equal(accepted.exit, 0);
+  assert.equal(latest(foldLedger(f.session), "note")?.data.text, "persisted");
 });
 
 test("review focus records require link evidence on every bullet", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    let n = 0;
+  let n = 0;
 
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const append = async (record: unknown) => {
-      const file = f.artifact(`focus-${(n += 1)}.json`, JSON.stringify(record));
+  const append = async (record: unknown) => {
+    const file = f.artifact(`focus-${(n += 1)}.json`, JSON.stringify(record));
 
-      return await callTool(f, ["ledger", "append", file]);
-    };
+    return await callTool(f, ["ledger", "append", file]);
+  };
 
-    const bullets = [
-      {
-        text: "Check report completion behavior",
-        evidence: "skills/dispatch/scripts/toolkit/report.ts",
-      },
-      {
-        text: "Check the acceptance contract",
-        evidence: "https://example.test/review",
-      },
-    ];
+  const bullets = [
+    {
+      text: "Check report completion behavior",
+      evidence: "skills/dispatch/scripts/toolkit/report.ts",
+    },
+    {
+      text: "Check the acceptance contract",
+      evidence: "https://example.test/review",
+    },
+  ];
 
-    const accepted = await append({
+  const accepted = await append({
+    kind: "focus",
+    by: "orchestrator",
+    key: "focus:valid",
+    data: { bullets, visual: "graph TD" },
+  });
+
+  assert.equal(accepted.exit, 0, accepted.output.summary);
+
+  const stored = defined(foldLedger(f.session).records.at(-1));
+
+  assert.equal(stored.kind, "focus");
+  assert.deepEqual(stored.data.bullets, bullets);
+
+  const emptyUser = await append({
+    kind: "focus",
+    by: "user",
+    key: "focus:empty",
+    data: { bullets: [] },
+  });
+
+  assert.equal(emptyUser.exit, 0, emptyUser.output.summary);
+  assert.doesNotThrow(() =>
+    validateRecord({
       kind: "focus",
       by: "orchestrator",
-      key: "focus:valid",
-      data: { bullets, visual: "graph TD" },
-    });
-
-    assert.equal(accepted.exit, 0, accepted.output.summary);
-
-    const stored = defined(foldLedger(f.session).records.at(-1));
-
-    assert.equal(stored.kind, "focus");
-    assert.deepEqual(stored.data.bullets, bullets);
-
-    const emptyUser = await append({
-      kind: "focus",
-      by: "user",
-      key: "focus:empty",
-      data: { bullets: [] },
-    });
-
-    assert.equal(emptyUser.exit, 0, emptyUser.output.summary);
-    assert.doesNotThrow(() =>
-      validateRecord({
-        kind: "focus",
-        by: "orchestrator",
-        key: "focus:five",
-        data: {
-          bullets: Array.from({ length: 5 }, (_, index) => ({
-            text: `Point ${index}`,
-            evidence: `notes/point-${index}.md`,
-          })),
-        },
-      })
-    );
-
-    const invalid = await append({
-      kind: "focus",
-      by: "orchestrator",
-      key: "focus:invalid-evidence",
+      key: "focus:five",
       data: {
-        bullets: [
-          bullets[0],
-          { text: "A claim without a link", evidence: "checked" },
-        ],
+        bullets: Array.from({ length: 5 }, (_, index) => ({
+          text: `Point ${index}`,
+          evidence: `notes/point-${index}.md`,
+        })),
       },
-    });
+    })
+  );
 
-    assert.equal(invalid.exit, 1);
-    assert.equal(invalid.output.reason, "invalid-record");
-    assert.match(invalid.output.summary, /data\.bullets\.1\.evidence/u);
-
-    for (const evidence of [
-      "checked",
-      "http://example.test/review",
-      "/absolute/report.txt",
-      "C:/repo/report.txt",
-      String.raw`\\server\share\report.txt`,
-    ]) {
-      assert.throws(
-        () =>
-          validateRecord({
-            kind: "focus",
-            by: "orchestrator",
-            key: "focus:bad-link",
-            data: { bullets: [{ text: "Review this", evidence }] },
-          }),
-        (error) => {
-          assert.equal(narrow(error, toolFailure).reason, "invalid-record");
-          assert.match(
-            narrow(error, isError).message,
-            /data\.bullets\.0\.evidence/u
-          );
-
-          return true;
-        },
-        evidence
-      );
-    }
-
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    for (const [record, field] of [
-      [
-        {
-          kind: "focus",
-          by: "orchestrator",
-          key: "focus:blank-text",
-          data: { bullets: [{ text: " ", evidence: "notes/review.md" }] },
-        },
-        "data.bullets.0.text",
+  const invalid = await append({
+    kind: "focus",
+    by: "orchestrator",
+    key: "focus:invalid-evidence",
+    data: {
+      bullets: [
+        bullets[0],
+        { text: "A claim without a link", evidence: "checked" },
       ],
-      [
-        {
-          kind: "focus",
-          by: "orchestrator",
-          key: "focus:unknown-bullet-field",
-          data: {
-            bullets: [
-              {
-                text: "Review this",
-                evidence: "notes/review.md",
-                url: "notes/other.md",
-              },
-            ],
-          },
-        },
-        "data.bullets.0.url",
-      ],
-      [
-        {
-          kind: "focus",
-          by: "orchestrator",
-          key: "focus:too-many",
-          data: {
-            bullets: Array.from({ length: 6 }, (_, index) => ({
-              text: `Point ${index}`,
-              evidence: `notes/point-${index}.md`,
-            })),
-          },
-        },
-        "data.bullets",
-      ],
-      [
-        {
-          kind: "focus",
-          by: "orchestrator",
-          key: "focus:blank-visual",
-          data: { bullets: [], visual: " " },
-        },
-        "data.visual",
-      ],
-      [
-        {
-          kind: "focus",
-          by: "tool",
-          key: "focus:wrong-author",
-          data: { bullets: [] },
-        },
-        "record.by",
-      ],
-    ] as const) {
-      assert.throws(
-        () => validateRecord(record),
-        // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
-        (error) => {
-          assert.equal(narrow(error, toolFailure).reason, "invalid-record");
-          assert.match(narrow(error, isError).message, new RegExp(field, "u"));
+    },
+  });
 
-          return true;
-        }
-      );
-    }
+  assert.equal(invalid.exit, 1);
+  assert.equal(invalid.output.reason, "invalid-record");
+  assert.match(invalid.output.summary, /data\.bullets\.1\.evidence/u);
 
+  for (const evidence of [
+    "checked",
+    "http://example.test/review",
+    "/absolute/report.txt",
+    "C:/repo/report.txt",
+    String.raw`\\server\share\report.txt`,
+  ]) {
     assert.throws(
       () =>
         validateRecord({
           kind: "focus",
           by: "orchestrator",
-          data: { bullets: [] },
+          key: "focus:bad-link",
+          data: { bullets: [{ text: "Review this", evidence }] },
         }),
+      (error) => {
+        assert.equal(narrow(error, toolFailure).reason, "invalid-record");
+        assert.match(
+          narrow(error, isError).message,
+          /data\.bullets\.0\.evidence/u
+        );
+
+        return true;
+      },
+      evidence
+    );
+  }
+
+  for (const [record, field] of [
+    [
       {
-        reason: "missing-key",
+        kind: "focus",
+        by: "orchestrator",
+        key: "focus:blank-text",
+        data: { bullets: [{ text: " ", evidence: "notes/review.md" }] },
+      },
+      "data.bullets.0.text",
+    ],
+    [
+      {
+        kind: "focus",
+        by: "orchestrator",
+        key: "focus:unknown-bullet-field",
+        data: {
+          bullets: [
+            {
+              text: "Review this",
+              evidence: "notes/review.md",
+              url: "notes/other.md",
+            },
+          ],
+        },
+      },
+      "data.bullets.0.url",
+    ],
+    [
+      {
+        kind: "focus",
+        by: "orchestrator",
+        key: "focus:too-many",
+        data: {
+          bullets: Array.from({ length: 6 }, (_, index) => ({
+            text: `Point ${index}`,
+            evidence: `notes/point-${index}.md`,
+          })),
+        },
+      },
+      "data.bullets",
+    ],
+    [
+      {
+        kind: "focus",
+        by: "orchestrator",
+        key: "focus:blank-visual",
+        data: { bullets: [], visual: " " },
+      },
+      "data.visual",
+    ],
+    [
+      {
+        kind: "focus",
+        by: "tool",
+        key: "focus:wrong-author",
+        data: { bullets: [] },
+      },
+      "record.by",
+    ],
+  ] as const) {
+    assert.throws(
+      () => validateRecord(record),
+      // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
+      (error) => {
+        assert.equal(narrow(error, toolFailure).reason, "invalid-record");
+        assert.match(narrow(error, isError).message, new RegExp(field, "u"));
+
+        return true;
       }
     );
-  } finally {
-    f.cleanup();
   }
+
+  assert.throws(
+    () =>
+      validateRecord({
+        kind: "focus",
+        by: "orchestrator",
+        data: { bullets: [] },
+      }),
+    {
+      reason: "missing-key",
+    }
+  );
 });
 
 const integrateRecord = (data: JsonObject) =>
@@ -1162,7 +1139,6 @@ test("cap-ending SHOULD fixes validate integration metadata", () => {
     from: commit,
   };
 
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const record = (metadata: unknown) =>
     validateRecord({
       kind: "integrate",
@@ -1246,7 +1222,6 @@ test("ceiling resolution requires user quote", () => {
   const id = "ceiling:plan-work.plan:4";
   const key = `${id}:resolved`;
 
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const record = (overrides: JsonObject = {}) => ({
     kind: "escalation",
     by: "user",
@@ -1360,7 +1335,6 @@ const refused = (value: JsonObject, field: RegExp) => {
 test("coverage override records require a quoted user decision in the exact summary grammar", () => {
   const id = "coverage:code-integration:1";
 
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const record = (overrides: JsonObject = {}, data: JsonObject = {}) => ({
     kind: "escalation",
     by: "user",
@@ -1508,22 +1482,18 @@ test("severity correction refused: an invalid value or a severity key", () => {
 test("severity correction names the allowed finding when the target is absent", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const file = f.artifact(
-      "correction.json",
-      JSON.stringify(correction({ impact: "degrades", trigger: "realistic" }))
-    );
+  const file = f.artifact(
+    "correction.json",
+    JSON.stringify(correction({ impact: "degrades", trigger: "realistic" }))
+  );
 
-    const { output } = await expectCall(f, 1, ["ledger", "append", file]);
+  const { output } = await expectCall(f, 1, ["ledger", "append", file]);
 
-    assert.equal(output.reason, "invalid-record");
-    assert.match(
-      output.summary,
-      /R1-F001 is absent or unreadable.*Use a finding listed in that round's findings\.json/u
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(output.reason, "invalid-record");
+  assert.match(
+    output.summary,
+    /R1-F001 is absent or unreadable.*Use a finding listed in that round's findings\.json/u
+  );
 });
 
 const rerunNote = (overrides: JsonObject = {}) => ({
@@ -1650,7 +1620,6 @@ test("a malformed data error names the allowed fields of the kind within the sum
     ],
   ];
 
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   for (const [record, pattern] of cases) {
     assert.throws(
       () => validateRecord(record),
@@ -1894,26 +1863,22 @@ test("a concern ruling takes a ruling value on append and names the allowed valu
 test("one accepted ruling without a fix choice refuses the whole batch and appends nothing", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const batch = f.artifact(
-      "batch.json",
-      JSON.stringify([
-        fixChoice({ fix: "proposed" }),
-        {
-          ...fixChoice({ subject: "review:plan-work.plan:R1-F002" }),
-          key: "ruling:plan-work.plan:1:R1-F002",
-        },
-      ])
-    );
+  const batch = f.artifact(
+    "batch.json",
+    JSON.stringify([
+      fixChoice({ fix: "proposed" }),
+      {
+        ...fixChoice({ subject: "review:plan-work.plan:R1-F002" }),
+        key: "ruling:plan-work.plan:1:R1-F002",
+      },
+    ])
+  );
 
-    const { output } = await expectCall(f, 1, ["ledger", "append", batch]);
+  const { output } = await expectCall(f, 1, ["ledger", "append", batch]);
 
-    assert.equal(output.reason, "invalid-record");
-    assert.match(output.summary, /data\.fix/u);
-    assert.deepEqual(ledgerRows(f), []);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(output.reason, "invalid-record");
+  assert.match(output.summary, /data\.fix/u);
+  assert.deepEqual(ledgerRows(f), []);
 });
 
 // SECTION: Step-back outcome
@@ -1995,28 +1960,24 @@ const ledgerRows = (f: ReturnType<typeof sessionFixture>) =>
 test("a batch with an accepted ruling of a marked round needs its step-back outcome", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    markedRound(f, 2, marker);
+  markedRound(f, 2, marker);
 
-    await assert.rejects(
-      appendRecords(f.session, [accepted(1), accepted(2)], f.deps),
-      (error) => {
-        const failure = narrow(error, toolFailure);
-        assert.equal(failure.reason, "invalid-record");
-        assert.match(failure.message, /step-back:plan-work\.plan:2/u);
+  await assert.rejects(
+    appendRecords(f.session, [accepted(1), accepted(2)], f.deps),
+    (error) => {
+      const failure = narrow(error, toolFailure);
+      assert.equal(failure.reason, "invalid-record");
+      assert.match(failure.message, /step-back:plan-work\.plan:2/u);
 
-        return true;
-      }
-    );
-    assert.deepEqual(ledgerRows(f), []);
+      return true;
+    }
+  );
+  assert.deepEqual(ledgerRows(f), []);
 
-    await assert.rejects(appendRecords(f.session, accepted(2), f.deps), {
-      reason: "invalid-record",
-    });
-    assert.deepEqual(ledgerRows(f), []);
-  } finally {
-    f.cleanup();
-  }
+  await assert.rejects(appendRecords(f.session, accepted(2), f.deps), {
+    reason: "invalid-record",
+  });
+  assert.deepEqual(ledgerRows(f), []);
 });
 
 test("the step-back outcome satisfies its round from any batch position or from the ledger", async () => {
@@ -2028,95 +1989,78 @@ test("the step-back outcome satisfies its round from any batch position or from 
   for (const [name, batch] of Object.entries(batches)) {
     const f = sessionFixture({ memory: true });
 
-    try {
-      markedRound(f, 2, marker);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await appendRecords(f.session, batch, f.deps);
-      assert.equal(ledgerRows(f).length, 2, name);
-    } finally {
-      f.cleanup();
-    }
+    markedRound(f, 2, marker);
+    await appendRecords(f.session, batch, f.deps);
+    assert.equal(ledgerRows(f).length, 2, name);
   }
 
   const g = sessionFixture({ memory: true });
 
-  try {
-    markedRound(g, 2, marker);
-    await appendRecords(g.session, outcome({ ruling: "rewrite" }), g.deps);
-    await appendRecords(g.session, accepted(2), g.deps);
-    assert.deepEqual(ledgerRows(g), [
-      `step-back:${REVIEW}:2`,
-      `ruling:${REVIEW}:2:R2-F001`,
-    ]);
-  } finally {
-    g.cleanup();
-  }
+  markedRound(g, 2, marker);
+  await appendRecords(g.session, outcome({ ruling: "rewrite" }), g.deps);
+  await appendRecords(g.session, accepted(2), g.deps);
+  assert.deepEqual(ledgerRows(g), [
+    `step-back:${REVIEW}:2`,
+    `ruling:${REVIEW}:2:R2-F001`,
+  ]);
 });
 
 test("no step-back outcome is needed without an accepted ruling of a marked round", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    markedRound(f, 2, marker);
-    markedRound(f, 3, JSON.stringify({ findings: [] }));
-    markedRound(f, 4, "{not json");
+  markedRound(f, 2, marker);
+  markedRound(f, 3, JSON.stringify({ findings: [] }));
+  markedRound(f, 4, "{not json");
 
-    await appendRecords(
-      f.session,
-      [
-        {
-          ...accepted(2),
-          key: "r",
-          data: {
-            subject: `review:${REVIEW}:R2-F001`,
-            ruling: "rejected",
-            rationale: "The contract holds",
-          },
+  await appendRecords(
+    f.session,
+    [
+      {
+        ...accepted(2),
+        key: "r",
+        data: {
+          subject: `review:${REVIEW}:R2-F001`,
+          ruling: "rejected",
+          rationale: "The contract holds",
         },
-        accepted(3),
-        accepted(4),
-        accepted(5),
-      ],
-      f.deps
-    );
-    assert.equal(ledgerRows(f).length, 4);
+      },
+      accepted(3),
+      accepted(4),
+      accepted(5),
+    ],
+    f.deps
+  );
+  assert.equal(ledgerRows(f).length, 4);
 
-    await appendRecords(f.session, outcome({ ruling: "user" }), f.deps);
-    await appendRecords(
-      f.session,
-      outcome(
-        { subject: `step-back:${REVIEW}:3`, ruling: "patch" },
-        `step-back:${REVIEW}:3`
-      ),
-      f.deps
-    );
-    assert.equal(ledgerRows(f).length, 6);
-  } finally {
-    f.cleanup();
-  }
+  await appendRecords(f.session, outcome({ ruling: "user" }), f.deps);
+  await appendRecords(
+    f.session,
+    outcome(
+      { subject: `step-back:${REVIEW}:3`, ruling: "patch" },
+      `step-back:${REVIEW}:3`
+    ),
+    f.deps
+  );
+  assert.equal(ledgerRows(f).length, 6);
 });
 
 test("a repeated step-back outcome for one round is recorded under a suffixed key", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    await appendRecords(f.session, outcome(), f.deps);
+  await appendRecords(f.session, outcome(), f.deps);
 
-    await appendRecords(
-      f.session,
-      outcome(
-        { ruling: "rewrite", rationale: "Rewrite T1" },
-        `step-back:${REVIEW}:2:2`
-      ),
-      f.deps
-    );
-    assert.deepEqual(ledgerRows(f), [
-      `step-back:${REVIEW}:2`,
-      `step-back:${REVIEW}:2:2`,
-    ]);
-  } finally {
-    f.cleanup();
-  }
+  await appendRecords(
+    f.session,
+    outcome(
+      { ruling: "rewrite", rationale: "Rewrite T1" },
+      `step-back:${REVIEW}:2:2`
+    ),
+    f.deps
+  );
+  assert.deepEqual(ledgerRows(f), [
+    `step-back:${REVIEW}:2`,
+    `step-back:${REVIEW}:2:2`,
+  ]);
 });
 
 const openVerification = (data: JsonObject) => ({
@@ -2312,173 +2256,151 @@ const manualCompleteSession = async () => {
 };
 
 test("a manual-complete stores the head tree of the clean integration checkout, ignores an input tree and dedupes on one tree", async () => {
-  const { f, scripted, decide, deduped, stored } =
-    await manualCompleteSession();
+  const { scripted, decide, deduped, stored } = await manualCompleteSession();
 
-  try {
-    const first = await decide("SC1", "decision", { tree: "d".repeat(40) });
+  const first = await decide("SC1", "decision", { tree: "d".repeat(40) });
 
-    assert.equal(first.deduped, false);
-    assert.deepEqual(
-      stored().map((row) => [row.key, row.data.tree]),
-      [[`decision@${HEAD_TREE}`, HEAD_TREE]]
-    );
+  assert.equal(first.deduped, false);
+  assert.deepEqual(
+    stored().map((row) => [row.key, row.data.tree]),
+    [[`decision@${HEAD_TREE}`, HEAD_TREE]]
+  );
 
-    // An exact retry on the same tree, with or without a key, is the same record.
-    assert.equal(await deduped("SC1", "decision"), true);
+  // An exact retry on the same tree, with or without a key, is the same record.
+  assert.equal(await deduped("SC1", "decision"), true);
 
-    const keyless = await decide("SC2");
-    assert.equal(await deduped("SC2"), true);
-    assert.equal(keyless.deduped, false);
+  const keyless = await decide("SC2");
+  assert.equal(await deduped("SC2"), true);
+  assert.equal(keyless.deduped, false);
 
-    // A moved tree is a new record of the same input.
-    scripted.tree = "e".repeat(40);
-    assert.equal(await deduped("SC1", "decision"), false);
-    assert.equal(await deduped("SC2"), false);
-    assert.deepEqual(
-      stored().map((row) => row.data.tree),
-      [HEAD_TREE, HEAD_TREE, scripted.tree, scripted.tree]
-    );
-  } finally {
-    f.cleanup();
-  }
+  // A moved tree is a new record of the same input.
+  scripted.tree = "e".repeat(40);
+  assert.equal(await deduped("SC1", "decision"), false);
+  assert.equal(await deduped("SC2"), false);
+  assert.deepEqual(
+    stored().map((row) => row.data.tree),
+    [HEAD_TREE, HEAD_TREE, scripted.tree, scripted.tree]
+  );
 });
 
 test("one batch of manual-complete records reads the integration tree once", async () => {
   const { f, scripted, deduped, stored } = await manualCompleteSession();
 
-  try {
-    await appendRecords(
-      f.session,
-      ["SC1", "SC2"].map((criterion) => ({
-        kind: "manual-complete",
-        by: "user",
-        quote: "judged",
-        data: { criterion, evidence: "read it" },
-      })),
-      f.deps
-    );
+  await appendRecords(
+    f.session,
+    ["SC1", "SC2"].map((criterion) => ({
+      kind: "manual-complete",
+      by: "user",
+      quote: "judged",
+      data: { criterion, evidence: "read it" },
+    })),
+    f.deps
+  );
 
-    assert.equal(
-      scripted.calls.filter(([verb]) => verb === "rev-parse").length,
-      1
-    );
-    assert.equal(stored().length, 2);
-    assert.equal(
-      await deduped("SC1"),
-      true,
-      "the stamp keys the batch rows like a single append"
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(
+    scripted.calls.filter(([verb]) => verb === "rev-parse").length,
+    1
+  );
+  assert.equal(stored().length, 2);
+  assert.equal(
+    await deduped("SC1"),
+    true,
+    "the stamp keys the batch rows like a single append"
+  );
 });
 
 test("a manual-complete refuses a checkout that holds uncommitted work and stores nothing", async () => {
-  const { f, scripted, decide, deduped, stored } =
-    await manualCompleteSession();
+  const { scripted, decide, deduped, stored } = await manualCompleteSession();
 
-  try {
-    scripted.dirty = true;
+  scripted.dirty = true;
 
-    await assert.rejects(decide("SC1", "decision"), {
-      reason: "integration-dirty",
-    });
-    assert.equal(stored().length, 0);
+  await assert.rejects(decide("SC1", "decision"), {
+    reason: "integration-dirty",
+  });
+  assert.equal(stored().length, 0);
 
-    // The same decision stands once the checkout is clean again.
-    scripted.dirty = false;
-    assert.equal(await deduped("SC1", "decision"), false);
-  } finally {
-    f.cleanup();
-  }
+  // The same decision stands once the checkout is clean again.
+  scripted.dirty = false;
+  assert.equal(await deduped("SC1", "decision"), false);
 });
 
 test("an inspection ruling refuses a checkout that holds uncommitted work and stores nothing, then appends on a clean one", async () => {
   const { f, scripted } = await manualCompleteSession();
 
-  try {
-    f.artifact("work.spec.md", "mission");
-    f.artifact("work.plan.md", WAIVER_PLAN);
-    await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
+  f.artifact("work.spec.md", "mission");
+  f.artifact("work.plan.md", WAIVER_PLAN);
+  await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
 
-    const inspect = async () =>
-      await appendOne(
-        f.session,
-        {
-          kind: "ruling",
-          by: "orchestrator",
-          key: "inspect-sc2",
-          data: {
-            subject: "inspection:SC2",
-            ruling: "met",
-            rationale: "read it",
-          },
+  const inspect = async () =>
+    await appendOne(
+      f.session,
+      {
+        kind: "ruling",
+        by: "orchestrator",
+        key: "inspect-sc2",
+        data: {
+          subject: "inspection:SC2",
+          ruling: "met",
+          rationale: "read it",
         },
-        f.deps
-      );
-
-    const rulings = () =>
-      foldLedger(f.session).records.filter((row) => row.kind === "ruling");
-
-    scripted.dirty = true;
-
-    await assert.rejects(inspect(), {
-      reason: "integration-dirty",
-      message: /^inspection ruling refused/u,
-    });
-    assert.equal(rulings().length, 0);
-
-    scripted.dirty = false;
-
-    const appended = await inspect();
-
-    assert.equal(appended.deduped, false);
-    assert.deepEqual(
-      rulings().map((row) => row.data.tree),
-      [HEAD_TREE]
+      },
+      f.deps
     );
-  } finally {
-    f.cleanup();
-  }
+
+  const rulings = () =>
+    foldLedger(f.session).records.filter((row) => row.kind === "ruling");
+
+  scripted.dirty = true;
+
+  await assert.rejects(inspect(), {
+    reason: "integration-dirty",
+    message: /^inspection ruling refused/u,
+  });
+  assert.equal(rulings().length, 0);
+
+  scripted.dirty = false;
+
+  const appended = await inspect();
+
+  assert.equal(appended.deduped, false);
+  assert.deepEqual(
+    rulings().map((row) => row.data.tree),
+    [HEAD_TREE]
+  );
 });
 
 test("a manual-complete stores no tree and warns when no integration checkout is readable", async () => {
   const { f, decide, stored } = await manualCompleteSession();
 
-  try {
-    f.deps.run = async () => {
-      await Promise.resolve();
+  f.deps.run = async () => {
+    await Promise.resolve();
 
-      return { exit: 128, stdout: "", stderr: "fatal: not a git repository" };
-    };
+    return { exit: 128, stdout: "", stderr: "fatal: not a git repository" };
+  };
 
-    const unreadable = await decide("SC1", "decision", {
-      tree: "d".repeat(40),
-    });
+  const unreadable = await decide("SC1", "decision", {
+    tree: "d".repeat(40),
+  });
 
-    assert.match(
-      unreadable.warnings?.join("\n") ?? "",
-      /no readable integration checkout/u
-    );
+  assert.match(
+    unreadable.warnings?.join("\n") ?? "",
+    /no readable integration checkout/u
+  );
 
-    fs.rmSync(path.join(f.session, ".state", "worktrees", "integration"), {
-      recursive: true,
-    });
+  fs.rmSync(path.join(f.session, ".state", "worktrees", "integration"), {
+    recursive: true,
+  });
 
-    const removed = await decide("SC2");
+  const removed = await decide("SC2");
 
-    assert.match(
-      removed.warnings?.join("\n") ?? "",
-      /no readable integration checkout/u
-    );
-    assert.deepEqual(
-      stored().map((row) => "tree" in row.data),
-      [false, false]
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.match(
+    removed.warnings?.join("\n") ?? "",
+    /no readable integration checkout/u
+  );
+  assert.deepEqual(
+    stored().map((row) => "tree" in row.data),
+    [false, false]
+  );
 });
 
 // SECTION: waiver and manual-complete subjects
@@ -2529,85 +2451,67 @@ const waiverSession = async (bind = true) => {
 };
 
 test("a waiver of a listed command or of an inspect or review criterion is stored", async () => {
-  const { f, append, stored } = await waiverSession();
+  const { append, stored } = await waiverSession();
 
-  try {
-    for (const subject of [
-      { command: PLAN_COMMAND },
-      { criterion: "SC2" },
-      { criterion: "SC3" },
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const result = await append("waiver", { ...subject, reason: "flaky" });
+  for (const subject of [
+    { command: PLAN_COMMAND },
+    { criterion: "SC2" },
+    { criterion: "SC3" },
+  ]) {
+    const result = await append("waiver", { ...subject, reason: "flaky" });
 
-      assert.deepEqual(result.warnings ?? [], []);
-    }
-
-    assert.equal(stored("waiver").length, 3);
-  } finally {
-    f.cleanup();
+    assert.deepEqual(result.warnings ?? [], []);
   }
+
+  assert.equal(stored("waiver").length, 3);
 });
 
 test("a waiver refuses a subject the bound plan cannot waive and stores nothing", async () => {
-  const { f, append, stored } = await waiverSession();
+  const { append, stored } = await waiverSession();
 
-  try {
-    for (const [subject, message] of [
-      [{ command: "npm run unlisted" }, /the bound plan lists no command/u],
-      [
-        { criterion: "SC1" },
-        /SC1 rests on plan commands; name the failing command/u,
-      ],
-      [{ criterion: "SC9" }, /the bound plan has no criterion SC9/u],
-      [{ criterion: "contract" }, /name its exact text in data\.command/u],
-      [{ command: PLAN_COMMAND, criterion: "SC2" }, /exactly one of command/u],
-      [{}, /exactly one of command/u],
-    ] as const) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await assert.rejects(append("waiver", { ...subject, reason: "x" }), {
-        reason: "invalid-record",
-        message,
-      });
-    }
-
-    assert.equal(stored("waiver").length, 0);
-  } finally {
-    f.cleanup();
+  for (const [subject, message] of [
+    [{ command: "npm run unlisted" }, /the bound plan lists no command/u],
+    [
+      { criterion: "SC1" },
+      /SC1 rests on plan commands; name the failing command/u,
+    ],
+    [{ criterion: "SC9" }, /the bound plan has no criterion SC9/u],
+    [{ criterion: "contract" }, /name its exact text in data\.command/u],
+    [{ command: PLAN_COMMAND, criterion: "SC2" }, /exactly one of command/u],
+    [{}, /exactly one of command/u],
+  ] as const) {
+    await assert.rejects(append("waiver", { ...subject, reason: "x" }), {
+      reason: "invalid-record",
+      message,
+    });
   }
+
+  assert.equal(stored("waiver").length, 0);
 });
 
 test("a waiver stores with a warning when no bound plan can be read", async () => {
-  const { f, append, stored } = await waiverSession(false);
+  const { append, stored } = await waiverSession(false);
 
-  try {
-    const result = await append("waiver", {
-      command: "npm run anything",
-      reason: "flaky",
-    });
+  const result = await append("waiver", {
+    command: "npm run anything",
+    reason: "flaky",
+  });
 
-    assert.match(
-      result.warnings?.join("\n") ?? "",
-      /not verified: the bound plan is unbound/u
-    );
-    assert.equal(stored("waiver").length, 1);
-  } finally {
-    f.cleanup();
-  }
+  assert.match(
+    result.warnings?.join("\n") ?? "",
+    /not verified: the bound plan is unbound/u
+  );
+  assert.equal(stored("waiver").length, 1);
 });
 
 test("a manual-complete on contract is refused and says to waive the command", async () => {
-  const { f, append, stored } = await waiverSession();
+  const { append, stored } = await waiverSession();
 
-  try {
-    await assert.rejects(
-      append("manual-complete", { criterion: "contract", evidence: "read" }),
-      /record a waiver that names its exact text in data\.command/u
-    );
-    assert.equal(stored("manual-complete").length, 0);
-  } finally {
-    f.cleanup();
-  }
+  await assert.rejects(
+    append("manual-complete", { criterion: "contract", evidence: "read" }),
+    /record a waiver that names its exact text in data\.command/u
+  );
+  assert.equal(stored("manual-complete").length, 0);
 });
 
 const launched = (extra: JsonObject) => ({

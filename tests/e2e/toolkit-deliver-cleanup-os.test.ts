@@ -171,7 +171,6 @@ describe("toolkit delivery cleanup against OS semantics", () => {
         assert.equal(r.git(["rev-parse", abandonedRefName]), saved);
       } finally {
         await holder?.release();
-        r.cleanup();
       }
     }
   );
@@ -179,110 +178,95 @@ describe("toolkit delivery cleanup against OS semantics", () => {
   it("refuses a cleanup recovery link, beside the worktree or in its place, without following it", async () => {
     const { r, writer } = await prepared();
 
-    try {
-      const relative = path.relative(r.session, writer).replaceAll("\\", "/");
+    const relative = path.relative(r.session, writer).replaceAll("\\", "/");
 
-      const recovery = path.join(
-        path.dirname(writer),
-        `.${path.basename(writer)}.cleanup-recovery`
+    const recovery = path.join(
+      path.dirname(writer),
+      `.${path.basename(writer)}.cleanup-recovery`
+    );
+
+    const outside = path.join(r.root, "outside-recovery-target");
+    const sentinel = path.join(outside, "keep.txt");
+
+    fs.mkdirSync(outside);
+    fs.writeFileSync(sentinel, "keep\n");
+    fs.symlinkSync(outside, recovery, "junction");
+
+    const refused = async (code: string) => {
+      const result = await r.run(["worktree", "cleanup"]);
+
+      assert.equal(result.exit, 2, JSON.stringify(result));
+      assert.equal(result.output.reason, "cleanup-incomplete");
+
+      const blocked = keptRow(narrow(result.value, isCleanup), relative);
+
+      assert.equal(blocked.reason, "recovery-failed");
+      assert.equal(blocked.code, code);
+      assert.equal(
+        blocked.recoveryPath,
+        path.relative(r.session, recovery).replaceAll("\\", "/")
       );
+      assert.ok(fs.lstatSync(recovery).isSymbolicLink());
+      assert.equal(fs.readFileSync(sentinel, "utf-8"), "keep\n");
+      assert.ok(registered(r, writer));
+      assert.equal(
+        r.git(["rev-parse", candidateRef("test", "T1", 1)]).length,
+        40
+      );
+    };
 
-      const outside = path.join(r.root, "outside-recovery-target");
-      const sentinel = path.join(outside, "keep.txt");
+    await refused("WORKTREE_RECOVERY_PATH_CONFLICT");
+    assert.ok(fs.existsSync(path.join(writer, "src/file.ts")));
 
-      fs.mkdirSync(outside);
-      fs.writeFileSync(sentinel, "keep\n");
-      fs.symlinkSync(outside, recovery, "junction");
-
-      const refused = async (code: string) => {
-        const result = await r.run(["worktree", "cleanup"]);
-
-        assert.equal(result.exit, 2, JSON.stringify(result));
-        assert.equal(result.output.reason, "cleanup-incomplete");
-
-        const blocked = keptRow(narrow(result.value, isCleanup), relative);
-
-        assert.equal(blocked.reason, "recovery-failed");
-        assert.equal(blocked.code, code);
-        assert.equal(
-          blocked.recoveryPath,
-          path.relative(r.session, recovery).replaceAll("\\", "/")
-        );
-        assert.ok(fs.lstatSync(recovery).isSymbolicLink());
-        assert.equal(fs.readFileSync(sentinel, "utf-8"), "keep\n");
-        assert.ok(registered(r, writer));
-        assert.equal(
-          r.git(["rev-parse", candidateRef("test", "T1", 1)]).length,
-          40
-        );
-      };
-
-      await refused("WORKTREE_RECOVERY_PATH_CONFLICT");
-      assert.ok(fs.existsSync(path.join(writer, "src/file.ts")));
-
-      fs.rmSync(writer, { recursive: true, force: true });
-      await refused("WORKTREE_RECOVERY_UNVERIFIABLE");
-      assert.ok(!fs.existsSync(writer));
-    } finally {
-      r.cleanup();
-    }
+    fs.rmSync(writer, { recursive: true, force: true });
+    await refused("WORKTREE_RECOVERY_UNVERIFIABLE");
+    assert.ok(!fs.existsSync(writer));
   });
 
   it("removes a merged writer, and then its deregistered remnant, without following an ignored junction", async () => {
     const { r, writer } = await prepared();
 
-    try {
-      const target = path.join(r.session, "link-target");
-      const relative = path.relative(r.session, writer).replaceAll("\\", "/");
+    const target = path.join(r.session, "link-target");
+    const relative = path.relative(r.session, writer).replaceAll("\\", "/");
 
-      const removes = async () => {
-        fs.symlinkSync(target, path.join(writer, "ignored"), "junction");
+    const removes = async () => {
+      fs.symlinkSync(target, path.join(writer, "ignored"), "junction");
 
-        const cleaned = await r.run(["worktree", "cleanup"]);
+      const cleaned = await r.run(["worktree", "cleanup"]);
 
-        assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
-        assert.deepEqual(narrow(cleaned.value, isCleanup).removed, [relative]);
-        assert.ok(!fs.existsSync(writer));
-        assert.equal(
-          fs.readFileSync(path.join(target, "keep"), "utf-8"),
-          "keep"
-        );
-      };
+      assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
+      assert.deepEqual(narrow(cleaned.value, isCleanup).removed, [relative]);
+      assert.ok(!fs.existsSync(writer));
+      assert.equal(fs.readFileSync(path.join(target, "keep"), "utf-8"), "keep");
+    };
 
-      fs.mkdirSync(target);
-      fs.writeFileSync(path.join(target, "keep"), "keep");
-      fs.writeFileSync(path.join(writer, "src/file.ts"), "later\n");
-      await removes();
-      assert.ok(!registered(r, writer));
+    fs.mkdirSync(target);
+    fs.writeFileSync(path.join(target, "keep"), "keep");
+    fs.writeFileSync(path.join(writer, "src/file.ts"), "later\n");
+    await removes();
+    assert.ok(!registered(r, writer));
 
-      // An interrupted cleanup leaves a directory that Git no longer registers.
-      fs.mkdirSync(writer);
-      fs.writeFileSync(path.join(writer, "unlinked.tmp"), "held");
-      await removes();
-    } finally {
-      r.cleanup();
-    }
+    // An interrupted cleanup leaves a directory that Git no longer registers.
+    fs.mkdirSync(writer);
+    fs.writeFileSync(path.join(writer, "unlinked.tmp"), "held");
+    await removes();
   });
 
   it("keeps the worktree that holds the working directory of the spawned CLI", async () => {
     const { r, writer } = await prepared();
 
-    try {
-      const { exit, output } = runRepoCli(
-        ["worktree", "cleanup", "--session", r.session],
-        { cwd: path.join(writer, "src") }
-      );
+    const { exit, output } = runRepoCli(
+      ["worktree", "cleanup", "--session", r.session],
+      { cwd: path.join(writer, "src") }
+    );
 
-      const value = parseJson(output.summary, isCleanup);
-      const relative = path.relative(r.session, writer).replaceAll("\\", "/");
+    const value = parseJson(output.summary, isCleanup);
+    const relative = path.relative(r.session, writer).replaceAll("\\", "/");
 
-      assert.equal(exit, 2, JSON.stringify(output));
-      assert.equal(output.reason, "cleanup-incomplete");
-      assert.equal(keptRow(value, relative).reason, "caller-cwd");
-      assert.ok(fs.existsSync(path.join(writer, "src/file.ts")));
-      assert.ok(registered(r, writer));
-    } finally {
-      r.cleanup();
-    }
+    assert.equal(exit, 2, JSON.stringify(output));
+    assert.equal(output.reason, "cleanup-incomplete");
+    assert.equal(keptRow(value, relative).reason, "caller-cwd");
+    assert.ok(fs.existsSync(path.join(writer, "src/file.ts")));
+    assert.ok(registered(r, writer));
   });
 });

@@ -142,252 +142,222 @@ const finishNativeRound = async (
 test("a native-round review lists each class of repository change and a task worktree edit, and skips ignored and session files", async () => {
   const f = await reviewRepo();
 
-  try {
-    await nativeRound(f);
+  await nativeRound(f);
 
-    const worktree = await submitCandidate(f);
+  const worktree = await submitCandidate(f);
 
-    // Each class edits its own tracked file, committed before the round so that the round sees it as a change.
-    fs.writeFileSync(path.join(f.root, "src/tracked.ts"), "tracked base\n");
-    fs.writeFileSync(path.join(f.root, "src/doomed.ts"), "doomed base\n");
-    fs.writeFileSync(path.join(f.root, "src/hidden.ts"), "hidden base\n");
-    fs.writeFileSync(path.join(f.root, "src/mode.sh"), "echo hi\n");
-    fs.writeFileSync(path.join(f.root, "src/staged.ts"), "staged base\n");
-    f.git(["add", "src"]);
-    f.git(["commit", "-qm", "round fixtures"]);
-    f.git(["update-index", "--assume-unchanged", "src/hidden.ts"]);
+  // Each class edits its own tracked file, committed before the round so that the round sees it as a change.
+  fs.writeFileSync(path.join(f.root, "src/tracked.ts"), "tracked base\n");
+  fs.writeFileSync(path.join(f.root, "src/doomed.ts"), "doomed base\n");
+  fs.writeFileSync(path.join(f.root, "src/hidden.ts"), "hidden base\n");
+  fs.writeFileSync(path.join(f.root, "src/mode.sh"), "echo hi\n");
+  fs.writeFileSync(path.join(f.root, "src/staged.ts"), "staged base\n");
+  f.git(["add", "src"]);
+  f.git(["commit", "-qm", "round fixtures"]);
+  f.git(["update-index", "--assume-unchanged", "src/hidden.ts"]);
 
-    const waved = await launchNativeRound(f, "T1");
+  const waved = await launchNativeRound(f, "T1");
 
-    f.git(["mv", "src/file.ts", "src/renamed.ts"]);
-    fs.writeFileSync(path.join(f.root, "src/tracked.ts"), "tracked edit\n");
-    fs.rmSync(path.join(f.root, "src/doomed.ts"));
-    fs.writeFileSync(
-      path.join(f.root, "src/hidden.ts"),
-      "assume-unchanged edit\n"
-    );
-    f.git(["update-index", "--chmod=+x", "src/mode.sh"]);
-    fs.writeFileSync(path.join(f.root, "src/new-untracked.ts"), "untracked\n");
-    fs.mkdirSync(path.join(f.root, "src", "newdir"), { recursive: true });
-    fs.writeFileSync(
-      path.join(f.root, "src", "newdir", "inner.ts"),
-      "untracked inner\n"
-    );
-    fs.writeFileSync(
-      path.join(f.root, "src", "untracked-mode.sh"),
-      "echo hi\n"
-    );
-    f.git(["update-index", "--add", "--chmod=+x", "src/untracked-mode.sh"]);
-    fs.writeFileSync(
-      path.join(f.root, "src/staged.ts"),
-      "staged new content\n"
-    );
-    f.git(["add", "src/staged.ts"]);
-    fs.writeFileSync(path.join(f.root, "src/staged.ts"), "staged base\n");
-    fs.writeFileSync(path.join(f.root, "ignored"), "ignored edit\n");
-    fs.writeFileSync(
-      path.join(worktree, "src/file.ts"),
-      "worktree edit during round\n"
-    );
-    fs.writeFileSync(
-      path.join(f.session, "untracked-session.txt"),
-      "session edit\n"
-    );
+  f.git(["mv", "src/file.ts", "src/renamed.ts"]);
+  fs.writeFileSync(path.join(f.root, "src/tracked.ts"), "tracked edit\n");
+  fs.rmSync(path.join(f.root, "src/doomed.ts"));
+  fs.writeFileSync(
+    path.join(f.root, "src/hidden.ts"),
+    "assume-unchanged edit\n"
+  );
+  f.git(["update-index", "--chmod=+x", "src/mode.sh"]);
+  fs.writeFileSync(path.join(f.root, "src/new-untracked.ts"), "untracked\n");
+  fs.mkdirSync(path.join(f.root, "src", "newdir"), { recursive: true });
+  fs.writeFileSync(
+    path.join(f.root, "src", "newdir", "inner.ts"),
+    "untracked inner\n"
+  );
+  fs.writeFileSync(path.join(f.root, "src", "untracked-mode.sh"), "echo hi\n");
+  f.git(["update-index", "--add", "--chmod=+x", "src/untracked-mode.sh"]);
+  fs.writeFileSync(path.join(f.root, "src/staged.ts"), "staged new content\n");
+  f.git(["add", "src/staged.ts"]);
+  fs.writeFileSync(path.join(f.root, "src/staged.ts"), "staged base\n");
+  fs.writeFileSync(path.join(f.root, "ignored"), "ignored edit\n");
+  fs.writeFileSync(
+    path.join(worktree, "src/file.ts"),
+    "worktree edit during round\n"
+  );
+  fs.writeFileSync(
+    path.join(f.session, "untracked-session.txt"),
+    "session edit\n"
+  );
 
-    const done = await finishNativeRound(f, "T1", waved);
+  const done = await finishNativeRound(f, "T1", waved);
 
-    const changes = defined(reviewResult(done).repositoryChanges, "changes");
-    const dump = JSON.stringify(changes);
+  const changes = defined(reviewResult(done).repositoryChanges, "changes");
+  const dump = JSON.stringify(changes);
 
-    // Each checkout reports under its own directory, so the worktree edit cannot stand in for a root change.
-    const listedUnder = (checkout: string) =>
-      new Set(
-        narrow(changes, listOf(isRepositoryChange))
-          .filter((row) => isSameCheckout(row.cwd, checkout))
-          .flatMap((row) => row.paths)
-      );
-
-    const listed = listedUnder(f.root);
-
-    assert.deepEqual([...listedUnder(worktree)], ["src/file.ts"], dump);
-
-    const expectListed = (file: string, cls: string) => {
-      assert.ok(listed.has(file), `${cls} ${file} is listed: ${dump}`);
-    };
-
-    expectListed("src/file.ts", "rename source");
-    expectListed("src/renamed.ts", "rename target");
-    expectListed("src/tracked.ts", "tracked edit");
-    expectListed("src/doomed.ts", "deletion");
-    expectListed("src/new-untracked.ts", "untracked file");
-    expectListed("src/newdir/inner.ts", "untracked nested file");
-    expectListed("src/mode.sh", "mode change");
-    expectListed("src/untracked-mode.sh", "untracked mode file");
-    expectListed("src/staged.ts", "staged change");
-    expectListed("src/hidden.ts", "assume-unchanged edit");
-    assert.ok(!listed.has("ignored"), `ignored file is skipped: ${dump}`);
-    assert.ok(
-      ![...listed].some((entry) => entry.includes("untracked-session")),
-      `session file is skipped: ${dump}`
+  // Each checkout reports under its own directory, so the worktree edit cannot stand in for a root change.
+  const listedUnder = (checkout: string) =>
+    new Set(
+      narrow(changes, listOf(isRepositoryChange))
+        .filter((row) => isSameCheckout(row.cwd, checkout))
+        .flatMap((row) => row.paths)
     );
 
-    const persisted = narrow(
-      parseJson(
-        fs.readFileSync(
-          narrow(defined(reviewResult(done).path, "path"), text),
-          "utf-8"
-        )
-      ),
-      withFields({ repositoryChanges: listOf(isRepositoryChange) })
-    );
+  const listed = listedUnder(f.root);
 
-    assert.deepEqual(persisted.repositoryChanges, changes);
+  assert.deepEqual([...listedUnder(worktree)], ["src/file.ts"], dump);
 
-    const status = await f.run(["status", "show"]);
+  const expectListed = (file: string, cls: string) => {
+    assert.ok(listed.has(file), `${cls} ${file} is listed: ${dump}`);
+  };
 
-    assert.ok(
-      openChanges(defined(statusChanges(status), "changes")).some(
-        (entry) =>
-          entry.review ===
-          narrow(defined(reviewResult(done).review, "review"), text)
+  expectListed("src/file.ts", "rename source");
+  expectListed("src/renamed.ts", "rename target");
+  expectListed("src/tracked.ts", "tracked edit");
+  expectListed("src/doomed.ts", "deletion");
+  expectListed("src/new-untracked.ts", "untracked file");
+  expectListed("src/newdir/inner.ts", "untracked nested file");
+  expectListed("src/mode.sh", "mode change");
+  expectListed("src/untracked-mode.sh", "untracked mode file");
+  expectListed("src/staged.ts", "staged change");
+  expectListed("src/hidden.ts", "assume-unchanged edit");
+  assert.ok(!listed.has("ignored"), `ignored file is skipped: ${dump}`);
+  assert.ok(
+    ![...listed].some((entry) => entry.includes("untracked-session")),
+    `session file is skipped: ${dump}`
+  );
+
+  const persisted = narrow(
+    parseJson(
+      fs.readFileSync(
+        narrow(defined(reviewResult(done).path, "path"), text),
+        "utf-8"
       )
-    );
-  } finally {
-    f.cleanup();
-  }
+    ),
+    withFields({ repositoryChanges: listOf(isRepositoryChange) })
+  );
+
+  assert.deepEqual(persisted.repositoryChanges, changes);
+
+  const status = await f.run(["status", "show"]);
+
+  assert.ok(
+    openChanges(defined(statusChanges(status), "changes")).some(
+      (entry) =>
+        entry.review ===
+        narrow(defined(reviewResult(done).review, "review"), text)
+    )
+  );
 });
 
 test("integration-root changes list an edit made during a native round", async () => {
   const f = await reviewRepo();
 
-  try {
-    await nativeRound(f);
+  await nativeRound(f);
 
-    const made = await f.run(["worktree", "create", "T1"]);
+  const made = await f.run(["worktree", "create", "T1"]);
 
-    assert.equal(made.exit, 0, JSON.stringify(made));
-    fs.writeFileSync(
-      path.resolve(f.session, createdPath(made), "src/file.ts"),
-      "candidate\n"
-    );
+  assert.equal(made.exit, 0, JSON.stringify(made));
+  fs.writeFileSync(
+    path.resolve(f.session, createdPath(made), "src/file.ts"),
+    "candidate\n"
+  );
 
-    const landed = await f.run(["worktree", "land", "T1"]);
+  const landed = await f.run(["worktree", "land", "T1"]);
 
-    assert.equal(landed.exit, 0, JSON.stringify(landed.output));
+  assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 
-    const waved = await launchNativeRound(f, "integration");
+  const waved = await launchNativeRound(f, "integration");
 
-    fs.writeFileSync(
-      path.join(f.integration, "src/file.ts"),
-      "integration edit during round\n"
-    );
+  fs.writeFileSync(
+    path.join(f.integration, "src/file.ts"),
+    "integration edit during round\n"
+  );
 
-    const done = await finishNativeRound(f, "integration", waved);
+  const done = await finishNativeRound(f, "integration", waved);
 
-    assert.ok(
-      reviewResult(done).repositoryChanges !== undefined,
-      JSON.stringify(done.value)
-    );
+  assert.ok(
+    reviewResult(done).repositoryChanges !== undefined,
+    JSON.stringify(done.value)
+  );
 
-    const entry = narrow(
-      defined(reviewResult(done).repositoryChanges, "changes"),
-      listOf(isRepositoryChange)
-    ).find((row) => isSameCheckout(row.cwd, f.integration));
+  const entry = narrow(
+    defined(reviewResult(done).repositoryChanges, "changes"),
+    listOf(isRepositoryChange)
+  ).find((row) => isSameCheckout(row.cwd, f.integration));
 
-    assert.ok(
-      defined(entry, "integration entry").paths.includes("src/file.ts"),
-      JSON.stringify(reviewResult(done).repositoryChanges)
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.ok(
+    defined(entry, "integration entry").paths.includes("src/file.ts"),
+    JSON.stringify(reviewResult(done).repositoryChanges)
+  );
 });
 
 test("repository changes report unavailable for a dirty submodule re-edit with ignore dirty", async () => {
   const f = await reviewRepo();
 
+  const subSrc = fs.mkdtempSync(path.join(os.tmpdir(), "submod-src-"));
+
   try {
-    const subSrc = fs.mkdtempSync(path.join(os.tmpdir(), "submod-src-"));
+    const gitSrc = (args: string[]) => {
+      const result = spawnSync("git", args, {
+        cwd: subSrc,
+        encoding: "utf-8",
+      });
 
-    try {
-      const gitSrc = (args: string[]) => {
-        const result = spawnSync("git", args, {
-          cwd: subSrc,
-          encoding: "utf-8",
-        });
+      assert.equal(result.status, 0, result.stderr);
+    };
 
-        assert.equal(result.status, 0, result.stderr);
-      };
+    gitSrc(["init", "-b", "main"]);
+    gitSrc(["config", "user.email", "test@example.test"]);
+    gitSrc(["config", "user.name", "Toolkit Test"]);
+    fs.writeFileSync(path.join(subSrc, "file.txt"), "base\n");
+    gitSrc(["add", "."]);
+    gitSrc(["commit", "-m", "base"]);
 
-      gitSrc(["init", "-b", "main"]);
-      gitSrc(["config", "user.email", "test@example.test"]);
-      gitSrc(["config", "user.name", "Toolkit Test"]);
-      fs.writeFileSync(path.join(subSrc, "file.txt"), "base\n");
-      gitSrc(["add", "."]);
-      gitSrc(["commit", "-m", "base"]);
+    const subUrl = subSrc.split(path.sep).join("/");
 
-      const subUrl = subSrc.split(path.sep).join("/");
+    const add = spawnSync(
+      "git",
+      [
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        subUrl,
+        "submod",
+      ],
+      {
+        cwd: f.root,
+        encoding: "utf-8",
+      }
+    );
 
-      const add = spawnSync(
-        "git",
-        [
-          "-c",
-          "protocol.file.allow=always",
-          "submodule",
-          "add",
-          subUrl,
-          "submod",
-        ],
-        {
-          cwd: f.root,
-          encoding: "utf-8",
-        }
-      );
+    assert.equal(add.status, 0, add.stderr);
+    f.git(["add", ".gitmodules", "submod"]);
+    f.git(["commit", "-qm", "add submodule"]);
+    f.git(["config", "-f", ".gitmodules", "submodule.submod.ignore", "dirty"]);
+    f.git(["add", ".gitmodules"]);
+    f.git(["commit", "-qm", "ignore dirty"]);
+    fs.writeFileSync(path.join(f.root, "submod", "file.txt"), "dirty before\n");
+    await nativeRound(f);
+    await submitCandidate(f);
 
-      assert.equal(add.status, 0, add.stderr);
-      f.git(["add", ".gitmodules", "submod"]);
-      f.git(["commit", "-qm", "add submodule"]);
-      f.git([
-        "config",
-        "-f",
-        ".gitmodules",
-        "submodule.submod.ignore",
-        "dirty",
-      ]);
-      f.git(["add", ".gitmodules"]);
-      f.git(["commit", "-qm", "ignore dirty"]);
-      fs.writeFileSync(
-        path.join(f.root, "submod", "file.txt"),
-        "dirty before\n"
-      );
-      await nativeRound(f);
-      await submitCandidate(f);
+    const waved = await launchNativeRound(f, "T1");
 
-      const waved = await launchNativeRound(f, "T1");
+    fs.writeFileSync(path.join(f.root, "submod", "file.txt"), "dirty after\n");
 
-      fs.writeFileSync(
-        path.join(f.root, "submod", "file.txt"),
-        "dirty after\n"
-      );
+    const done = await finishNativeRound(f, "T1", waved);
 
-      const done = await finishNativeRound(f, "T1", waved);
-
-      assert.ok(
-        reviewResult(done).repositoryCheck?.state === "unavailable",
-        JSON.stringify(done.value)
-      );
-      assert.match(
-        defined(reviewResult(done).repositoryCheck?.reason, "reason"),
-        /Dirty submodule/u
-      );
-      assert.ok(
-        reviewResult(done).repositoryChanges === undefined,
-        JSON.stringify(done.value)
-      );
-    } finally {
-      fs.rmSync(subSrc, { recursive: true, force: true });
-    }
+    assert.ok(
+      reviewResult(done).repositoryCheck?.state === "unavailable",
+      JSON.stringify(done.value)
+    );
+    assert.match(
+      defined(reviewResult(done).repositoryCheck?.reason, "reason"),
+      /Dirty submodule/u
+    );
+    assert.ok(
+      reviewResult(done).repositoryChanges === undefined,
+      JSON.stringify(done.value)
+    );
   } finally {
-    f.cleanup();
+    fs.rmSync(subSrc, { recursive: true, force: true });
   }
 });

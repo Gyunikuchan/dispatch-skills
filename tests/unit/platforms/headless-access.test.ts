@@ -339,7 +339,6 @@ test("delegates-sandbox-strict: sandbox on an unsupported host fails the slot wi
     ["opencode", env("linux", false)],
   ] as const) {
     const p = ports(osEnv);
-    // eslint-disable-next-line no-await-in-loop
     const run = await launchDelegate(SPECS[id], delegate, "cli", p);
     assert.equal(
       run.outcome.status === "fail" && run.outcome.cls,

@@ -30,46 +30,42 @@ const files = { "gen.txt": "gen\n", "gen-two.txt": "two\n" };
 const gateAfterSync = async (resolved: string[]) => {
   const r = await checkRepo(generatedPlan, files);
 
-  try {
-    const checked = await r.run(["check", "run"]);
+  const checked = await r.run(["check", "run"]);
 
-    assert.equal(checked.exit, 0, JSON.stringify(checked));
+  assert.equal(checked.exit, 0, JSON.stringify(checked));
 
-    const head = await r.gitOut(["rev-parse", "HEAD"], r.integration);
+  const head = await r.gitOut(["rev-parse", "HEAD"], r.integration);
 
-    saveIntegrationRound(r, head);
-    await appendRecords(
-      r.session,
-      {
-        kind: "integrate",
-        by: "tool",
-        data: {
-          phase: "synced",
-          from: head,
-          to: head,
-          head,
-          merge: head,
-          resolved,
-        },
+  saveIntegrationRound(r, head);
+  await appendRecords(
+    r.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      data: {
+        phase: "synced",
+        from: head,
+        to: head,
+        head,
+        merge: head,
+        resolved,
       },
-      r.deps
-    );
+    },
+    r.deps
+  );
 
-    const fold = foldLedger(r.session);
+  const fold = foldLedger(r.session);
 
-    return await deliveryReadiness(
-      {
-        session: r.session,
-        manifest: readManifest(r.session),
-        deps: r.deps,
-        phases: {},
-      },
-      fold,
-      r.integration
-    );
-  } finally {
-    r.cleanup();
-  }
+  return await deliveryReadiness(
+    {
+      session: r.session,
+      manifest: readManifest(r.session),
+      deps: r.deps,
+      phases: {},
+    },
+    fold,
+    r.integration
+  );
 };
 
 test("a sync that hand-resolved only GENERATED paths owes no lite review, while a hand-resolved path owes one that names only that path", async () => {

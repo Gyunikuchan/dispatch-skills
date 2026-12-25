@@ -40,7 +40,6 @@ const usageOf = (spec: PlatformSpec, stdout: string) =>
   spec.report(stdout).usage?.counters;
 
 test("Copilot platform collection uses proven session identity", () => {
-  // eslint-disable-next-line eslint/no-shadow -- fixture-local name intentionally mirrors the outer contract.
   const fs = usageFs({
     "/home/.copilot/session-state/proven/events.jsonl": lines({
       type: "session.usage_record",
@@ -914,75 +913,68 @@ test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeCal
   assert.equal(sessionRead?.complete, true);
   const f = sessionFixture({ memory: true });
 
-  try {
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill, { recursive: true });
-    fs.writeFileSync(
-      path.join(skill, "config.jsonc"),
-      JSON.stringify({ diagnostics: true })
-    );
-    f.deps.skillRoot = skill;
-    f.deps.delegate = reportingDelegate(() => ({
-      outcome: {
-        status: "ok",
-        text: "done",
-        sessionId: "c-wrapup-1",
+  const skill = path.join(f.root, "skill");
+  fs.mkdirSync(skill, { recursive: true });
+  fs.writeFileSync(
+    path.join(skill, "config.jsonc"),
+    JSON.stringify({ diagnostics: true })
+  );
+  f.deps.skillRoot = skill;
+  f.deps.delegate = reportingDelegate(() => ({
+    outcome: {
+      status: "ok",
+      text: "done",
+      sessionId: "c-wrapup-1",
+    },
+    invocations: [
+      {
+        platform: "claude",
+        model: "claude-haiku-5-5",
+        effort: null,
+        mode: "cli",
+        launched: true,
+        outcome: "ok",
+        wrapUp: true,
+        ...(sessionRead?.usage && {
+          usage: { ...sessionRead.usage, provenance: "session" as const },
+        }),
+        ...(sessionRead?.responses && { responses: sessionRead.responses }),
       },
-      invocations: [
-        {
-          platform: "claude",
-          model: "claude-haiku-5-5",
-          effort: null,
-          mode: "cli",
-          launched: true,
-          outcome: "ok",
-          wrapUp: true,
-          ...(sessionRead?.usage && {
-            usage: { ...sessionRead.usage, provenance: "session" as const },
-          }),
-          ...(sessionRead?.responses && { responses: sessionRead.responses }),
-        },
-      ],
-    }));
+    ],
+  }));
 
-    const observer = defined(observe(f, "delegate run"));
+  const observer = defined(observe(f, "delegate run"));
 
-    await observer.deps.delegate(
-      "claude",
-      slotRequest(f.session, "claude[0]"),
-      "cli"
-    );
-    observer.finish({ ok: true, exit: 0, summary: "done", value: null });
+  await observer.deps.delegate(
+    "claude",
+    slotRequest(f.session, "claude[0]"),
+    "cli"
+  );
+  observer.finish({ ok: true, exit: 0, summary: "done", value: null });
 
-    const facts = sanitizeFacts(
-      sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete")
-    );
+  const facts = sanitizeFacts(
+    sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete")
+  );
 
-    const inv = defined(facts.invocations[0]);
-    assert.equal(inv.wrapUp, true);
-    assert.deepEqual(
-      [inv.usage?.turns, inv.usage?.toolCalls, inv.usage?.toolTurns],
-      [2, 1, 1]
-    );
-    assert.deepEqual(
-      [
-        inv.usage?.models?.["claude-haiku-5-5#"]?.turns,
-        inv.usage?.models?.["claude-haiku-5-5#"]?.toolCalls,
-        inv.usage?.models?.["claude-haiku-5-5#"]?.toolTurns,
-      ],
-      [2, 1, 1]
-    );
-    assert.deepEqual(
-      [inv.responses?.[0]?.toolCalls, inv.responses?.[0]?.toolTurns],
-      [1, 1]
-    );
-    assert.doesNotMatch(
-      JSON.stringify(facts),
-      /c-wrapup-1|secret|private\.ts/u
-    );
-  } finally {
-    f.cleanup();
-  }
+  const inv = defined(facts.invocations[0]);
+  assert.equal(inv.wrapUp, true);
+  assert.deepEqual(
+    [inv.usage?.turns, inv.usage?.toolCalls, inv.usage?.toolTurns],
+    [2, 1, 1]
+  );
+  assert.deepEqual(
+    [
+      inv.usage?.models?.["claude-haiku-5-5#"]?.turns,
+      inv.usage?.models?.["claude-haiku-5-5#"]?.toolCalls,
+      inv.usage?.models?.["claude-haiku-5-5#"]?.toolTurns,
+    ],
+    [2, 1, 1]
+  );
+  assert.deepEqual(
+    [inv.responses?.[0]?.toolCalls, inv.responses?.[0]?.toolTurns],
+    [1, 1]
+  );
+  assert.doesNotMatch(JSON.stringify(facts), /c-wrapup-1|secret|private\.ts/u);
 });
 
 interface CacheCreation {

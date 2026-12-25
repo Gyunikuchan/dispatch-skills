@@ -114,131 +114,116 @@ const bind = (f: ReturnType<typeof fixture>) => {
 test("completed CLEAN rounds render a summary line per round with per-round relative links and no fold for 0 findings", () => {
   const f = fixture();
 
-  try {
-    const review = "plan-work.plan";
-    addRound(f.session, review, 1, [{ id: "R1-F001", severity: "SHOULD" }]);
-    addRound(f.session, review, 2, []);
-    const result = reviewRows(f.session, foldLedger(f.session), [], [review]);
-    const rendered = render(f, result);
+  const review = "plan-work.plan";
+  addRound(f.session, review, 1, [{ id: "R1-F001", severity: "SHOULD" }]);
+  addRound(f.session, review, 2, []);
+  const result = reviewRows(f.session, foldLedger(f.session), [], [review]);
+  const rendered = render(f, result);
 
-    assert.equal(result.rounds.length, 2);
-    assert.equal(
-      rendered,
-      [
-        "1 finding across 2 rounds (1 open)",
-        "",
-        "- **Round 1**: 1 finding (1 SHOULD · 1 open) — [full findings](../.state/reviews/plan-work.plan/round-1/findings.json)",
-        "  <details open>",
-        "  <summary>Round 1 details (1)</summary>",
-        "",
-        "  | ID | Severity | Source | Status | Ruling |",
-        "  | --- | --- | --- | --- | --- |",
-        "  | R1-F001 | SHOULD | — | Open |  |",
-        "",
-        "  </details>",
-        "- **Round 2**: 0 findings — [full findings](../.state/reviews/plan-work.plan/round-2/findings.json)",
-      ].join("\n")
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(result.rounds.length, 2);
+  assert.equal(
+    rendered,
+    [
+      "1 finding across 2 rounds (1 open)",
+      "",
+      "- **Round 1**: 1 finding (1 SHOULD · 1 open) — [full findings](../.state/reviews/plan-work.plan/round-1/findings.json)",
+      "  <details open>",
+      "  <summary>Round 1 details (1)</summary>",
+      "",
+      "  | ID | Severity | Source | Status | Ruling |",
+      "  | --- | --- | --- | --- | --- |",
+      "  | R1-F001 | SHOULD | — | Open |  |",
+      "",
+      "  </details>",
+      "- **Round 2**: 0 findings — [full findings](../.state/reviews/plan-work.plan/round-2/findings.json)",
+    ].join("\n")
+  );
 });
 
 test("settled rounds fold closed, open rounds fold open, and the review name shows only across several reviews", () => {
   const f = fixture();
 
-  try {
-    bind(f);
-    addRound(f.session, "plan-work.plan", 1, [
-      { id: "R1-F001", severity: "MUST" },
-      { id: "R1-F002", severity: "SHOULD" },
-      { id: "R1-F003", severity: "CONSIDER" },
-    ]);
-    addRound(f.session, "plan-work.plan", 2, [
-      { id: "R2-F001", severity: "SHOULD" },
-    ]);
-    addRound(f.session, "design-strategy.design", 1, [
-      { id: "R1-F001", severity: "MUST" },
-    ]);
-    storeRows(f, [
-      ...["R1-F001", "R1-F003"].map((id, index) => ({
-        kind: "ruling",
-        by: "orchestrator",
-        key: `ruling-${id}`,
-        seq: index + 2,
-        at: "2026-10-28T00:00:00.000Z",
-        data: {
-          subject: `review:plan-work.plan:${id}`,
-          ruling: "accepted",
-          fix: "proposed",
-          rationale: "Verified",
-        },
-      })),
-      {
-        kind: "ruling",
-        by: "orchestrator",
-        key: "ruling-R1-F002",
-        seq: 4,
-        at: "2026-10-28T00:00:00.000Z",
-        data: {
-          subject: "review:plan-work.plan:R1-F002",
-          ruling: "rejected",
-          rationale: "Code prevents it",
-        },
+  bind(f);
+  addRound(f.session, "plan-work.plan", 1, [
+    { id: "R1-F001", severity: "MUST" },
+    { id: "R1-F002", severity: "SHOULD" },
+    { id: "R1-F003", severity: "CONSIDER" },
+  ]);
+  addRound(f.session, "plan-work.plan", 2, [
+    { id: "R2-F001", severity: "SHOULD" },
+  ]);
+  addRound(f.session, "design-strategy.design", 1, [
+    { id: "R1-F001", severity: "MUST" },
+  ]);
+  storeRows(f, [
+    ...["R1-F001", "R1-F003"].map((id, index) => ({
+      kind: "ruling",
+      by: "orchestrator",
+      key: `ruling-${id}`,
+      seq: index + 2,
+      at: "2026-10-28T00:00:00.000Z",
+      data: {
+        subject: `review:plan-work.plan:${id}`,
+        ruling: "accepted",
+        fix: "proposed",
+        rationale: "Verified",
       },
-    ]);
+    })),
+    {
+      kind: "ruling",
+      by: "orchestrator",
+      key: "ruling-R1-F002",
+      seq: 4,
+      at: "2026-10-28T00:00:00.000Z",
+      data: {
+        subject: "review:plan-work.plan:R1-F002",
+        ruling: "rejected",
+        rationale: "Code prevents it",
+      },
+    },
+  ]);
 
-    const fold = foldLedger(f.session);
-    const plan = reviewRows(f.session, fold, [], ["plan-work.plan"]);
-    const both = reviewRows(f.session, fold, [], undefined);
-    const single = render(f, plan);
-    const multi = render(f, both);
+  const fold = foldLedger(f.session);
+  const plan = reviewRows(f.session, fold, [], ["plan-work.plan"]);
+  const both = reviewRows(f.session, fold, [], undefined);
+  const single = render(f, plan);
+  const multi = render(f, both);
 
-    assert.match(
-      single,
-      /- \*\*Round 1\*\*: 3 findings \(1 MUST, 1 SHOULD, 1 CONSIDER · 2 accepted, 1 rejected\) — \[full findings\]/u
-    );
-    assert.match(
-      single,
-      /\n {2}<details>\n {2}<summary>Round 1 details \(3\)/u
-    );
-    assert.match(
-      single,
-      /\n {2}<details open>\n {2}<summary>Round 2 details \(1\)/u
-    );
-    assert.doesNotMatch(single, /Round \d\*\* \(`/u);
-    assert.doesNotMatch(single, /\| Review \| ID \| Round/u);
-    assert.match(
-      multi,
-      /- \*\*Round 1\*\* \(`design-strategy\.design`\): 1 finding/u
-    );
-    assert.match(multi, /- \*\*Round 1\*\* \(`plan-work\.plan`\): 3 findings/u);
-    assert.match(multi, /^5 findings across 3 rounds \(2 open\)/u);
-  } finally {
-    f.cleanup();
-  }
+  assert.match(
+    single,
+    /- \*\*Round 1\*\*: 3 findings \(1 MUST, 1 SHOULD, 1 CONSIDER · 2 accepted, 1 rejected\) — \[full findings\]/u
+  );
+  assert.match(single, /\n {2}<details>\n {2}<summary>Round 1 details \(3\)/u);
+  assert.match(
+    single,
+    /\n {2}<details open>\n {2}<summary>Round 2 details \(1\)/u
+  );
+  assert.doesNotMatch(single, /Round \d\*\* \(`/u);
+  assert.doesNotMatch(single, /\| Review \| ID \| Round/u);
+  assert.match(
+    multi,
+    /- \*\*Round 1\*\* \(`design-strategy\.design`\): 1 finding/u
+  );
+  assert.match(multi, /- \*\*Round 1\*\* \(`plan-work\.plan`\): 3 findings/u);
+  assert.match(multi, /^5 findings across 3 rounds \(2 open\)/u);
 });
 
 test("budget and coverage lines join the top summary", () => {
   const f = fixture();
 
-  try {
-    const review = "plan-work.plan";
-    addRound(f.session, review, 1, []);
-    const result = reviewRows(f.session, foldLedger(f.session), [], [review]);
+  const review = "plan-work.plan";
+  addRound(f.session, review, 1, []);
+  const result = reviewRows(f.session, foldLedger(f.session), [], [review]);
 
-    const rendered = render(f, result, {
-      budget: "Budget (plan-work.plan): next round 2 allowed",
-      coverage: ["- Coverage state unreadable"],
-    });
+  const rendered = render(f, result, {
+    budget: "Budget (plan-work.plan): next round 2 allowed",
+    coverage: ["- Coverage state unreadable"],
+  });
 
-    assert.equal(
-      rendered.split("\n").slice(0, 3).join("\n"),
-      "0 findings across 1 round (0 open) · Budget (plan-work.plan): next round 2 allowed\n\n- Coverage state unreadable"
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(
+    rendered.split("\n").slice(0, 3).join("\n"),
+    "0 findings across 1 round (0 open) · Budget (plan-work.plan): next round 2 allowed\n\n- Coverage state unreadable"
+  );
 });
 
 test("no rounds render the empty-state line", () => {
@@ -251,270 +236,258 @@ test("no rounds render the empty-state line", () => {
 test("findings sources use current responder metadata and explicit unknowns", () => {
   const f = fixture();
 
-  try {
-    const review = "plan-work.plan";
+  const review = "plan-work.plan";
 
-    const sources = [
-      "reviewer[0]",
-      "reserve-target[0]",
-      "native[0]",
-      "historical[0]",
-      "null[0]",
-    ];
+  const sources = [
+    "reviewer[0]",
+    "reserve-target[0]",
+    "native[0]",
+    "historical[0]",
+    "null[0]",
+  ];
 
-    addRound(
-      f.session,
-      review,
-      1,
-      [{ id: "R1-F001", severity: "MUST", sources }],
-      [
-        {
-          slot: "reviewer[0]",
-          platform: "claude",
-          model: ["configured-first", "configured-fallback"],
-          effort: "low",
-        },
-        {
-          slot: "reserve-target[0]",
-          platform: "claude",
-          model: ["target-configured"],
-          effort: "low",
-        },
-        {
-          slot: "reserve[0]",
-          platform: "codex",
-          model: ["reserve-configured"],
-          effort: "xhigh",
-          reserve: true,
-        },
-        {
-          slot: "native[0]",
-          platform: "codex",
-          model: ["native-configured"],
-          effort: "low",
-          native: true,
-        },
-        {
-          slot: "historical[0]",
-          platform: "claude",
-          model: ["legacy-first", "legacy-fallback"],
-          effort: "medium",
-        },
-        {
-          slot: "null[0]",
-          platform: "opencode",
-          model: ["opencode-configured"],
-          effort: "medium",
-        },
-      ],
-      2
-    );
-    addSlotOutcome(f.session, review, 1, 1, "reviewer[0]", {
-      slot: "reviewer[0]",
-      state: "done",
-      text: "stale",
-      responder: {
+  addRound(
+    f.session,
+    review,
+    1,
+    [{ id: "R1-F001", severity: "MUST", sources }],
+    [
+      {
         slot: "reviewer[0]",
         platform: "claude",
-        model: "stale-generation-model",
-        native: false,
+        model: ["configured-first", "configured-fallback"],
+        effort: "low",
       },
-    });
-    addSlotOutcome(f.session, review, 1, 2, "reviewer[0]", {
-      slot: "reviewer[0]",
-      state: "done",
-      text: "fallback response",
-      responder: {
-        slot: "reviewer[0]",
+      {
+        slot: "reserve-target[0]",
         platform: "claude",
-        model: "actual-fallback",
-        native: false,
+        model: ["target-configured"],
+        effort: "low",
       },
-    });
-    addSlotOutcome(f.session, review, 1, 2, "reserve[0]", {
-      slot: "reserve-target[0]",
-      state: "done",
-      text: "reserve response",
-      responder: {
+      {
         slot: "reserve[0]",
         platform: "codex",
-        model: "reserve-actual",
-        native: false,
+        model: ["reserve-configured"],
+        effort: "xhigh",
+        reserve: true,
       },
-    });
-    addSlotOutcome(f.session, review, 1, 2, "native[0]", {
-      slot: "native[0]",
-      state: "done",
-      text: "native response",
-      responder: {
+      {
         slot: "native[0]",
         platform: "codex",
-        model: "native-model",
+        model: ["native-configured"],
+        effort: "low",
         native: true,
-        effort: "high",
       },
-    });
-    addSlotOutcome(f.session, review, 1, 2, "historical[0]", {
-      slot: "historical[0]",
-      state: "done",
-      text: "historical response",
-    });
-    addSlotOutcome(f.session, review, 1, 2, "null[0]", {
-      slot: "null[0]",
-      state: "done",
-      text: "null-model response",
-      responder: {
+      {
+        slot: "historical[0]",
+        platform: "claude",
+        model: ["legacy-first", "legacy-fallback"],
+        effort: "medium",
+      },
+      {
         slot: "null[0]",
         platform: "opencode",
-        model: null,
-        native: false,
+        model: ["opencode-configured"],
+        effort: "medium",
       },
-    });
-    const result = reviewRows(f.session, foldLedger(f.session), [], [review]);
+    ],
+    2
+  );
+  addSlotOutcome(f.session, review, 1, 1, "reviewer[0]", {
+    slot: "reviewer[0]",
+    state: "done",
+    text: "stale",
+    responder: {
+      slot: "reviewer[0]",
+      platform: "claude",
+      model: "stale-generation-model",
+      native: false,
+    },
+  });
+  addSlotOutcome(f.session, review, 1, 2, "reviewer[0]", {
+    slot: "reviewer[0]",
+    state: "done",
+    text: "fallback response",
+    responder: {
+      slot: "reviewer[0]",
+      platform: "claude",
+      model: "actual-fallback",
+      native: false,
+    },
+  });
+  addSlotOutcome(f.session, review, 1, 2, "reserve[0]", {
+    slot: "reserve-target[0]",
+    state: "done",
+    text: "reserve response",
+    responder: {
+      slot: "reserve[0]",
+      platform: "codex",
+      model: "reserve-actual",
+      native: false,
+    },
+  });
+  addSlotOutcome(f.session, review, 1, 2, "native[0]", {
+    slot: "native[0]",
+    state: "done",
+    text: "native response",
+    responder: {
+      slot: "native[0]",
+      platform: "codex",
+      model: "native-model",
+      native: true,
+      effort: "high",
+    },
+  });
+  addSlotOutcome(f.session, review, 1, 2, "historical[0]", {
+    slot: "historical[0]",
+    state: "done",
+    text: "historical response",
+  });
+  addSlotOutcome(f.session, review, 1, 2, "null[0]", {
+    slot: "null[0]",
+    state: "done",
+    text: "null-model response",
+    responder: {
+      slot: "null[0]",
+      platform: "opencode",
+      model: null,
+      native: false,
+    },
+  });
+  const result = reviewRows(f.session, foldLedger(f.session), [], [review]);
 
-    const expected = [
-      "actual-fallback/low",
-      "reserve-actual/xhigh",
-      "native-model/high",
-      "unknown (claude/historical[0])",
-      "unknown (opencode/null[0])/medium",
-    ];
+  const expected = [
+    "actual-fallback/low",
+    "reserve-actual/xhigh",
+    "native-model/high",
+    "unknown (claude/historical[0])",
+    "unknown (opencode/null[0])/medium",
+  ];
 
-    assert.deepEqual(defined(result.rows[0]).sources, expected);
-    const rendered = render(f, result);
-    assert.ok(rendered.includes(`| MUST | ${expected.join(", ")} | Open |`));
-  } finally {
-    f.cleanup();
-  }
+  assert.deepEqual(defined(result.rows[0]).sources, expected);
+  const rendered = render(f, result);
+  assert.ok(rendered.includes(`| MUST | ${expected.join(", ")} | Open |`));
 });
 
 test("plan and design refresh only the findings section and preserve governed hashes", () => {
   const f = fixture();
 
-  try {
-    bind(f);
-    const plan = path.join(f.docs, "work.plan.md");
-    const design = path.join(f.docs, "strategy.design.md");
+  bind(f);
+  const plan = path.join(f.docs, "work.plan.md");
+  const design = path.join(f.docs, "strategy.design.md");
 
-    const before = new Map([
-      [
-        plan,
-        "# Work\r\n\r\n## Review Findings & Resolutions\r\nDriver notes\r\n\r\n## Next\r\nKeep this plan.\r\n",
-      ],
-      [
-        design,
-        "# Strategy\r\n\r\n## Review Findings & Resolutions\r\nOld findings\r\n\r\n## Next\r\nKeep this design.\r\n",
-      ],
-    ]);
+  const before = new Map([
+    [
+      plan,
+      "# Work\r\n\r\n## Review Findings & Resolutions\r\nDriver notes\r\n\r\n## Next\r\nKeep this plan.\r\n",
+    ],
+    [
+      design,
+      "# Strategy\r\n\r\n## Review Findings & Resolutions\r\nOld findings\r\n\r\n## Next\r\nKeep this design.\r\n",
+    ],
+  ]);
 
-    for (const [file, source] of before) {
-      fs.writeFileSync(file, source);
-    }
+  for (const [file, source] of before) {
+    fs.writeFileSync(file, source);
+  }
 
-    addRound(
-      f.session,
-      "plan-work.plan",
-      1,
-      [{ id: "R1-F001", severity: "SHOULD", sources: ["plan-reviewer[0]"] }],
-      [
-        {
-          slot: "plan-reviewer[0]",
-          platform: "claude",
-          model: ["configured-plan-reviewer"],
-          effort: "medium",
-        },
-      ]
-    );
-    addRound(f.session, "design-strategy.design", 1, [
-      { id: "R1-F001", severity: "MUST" },
-    ]);
-    addSlotOutcome(f.session, "plan-work.plan", 1, 1, "plan-reviewer[0]", {
-      slot: "plan-reviewer[0]",
-      state: "done",
-      text: "plan finding",
-      responder: {
+  addRound(
+    f.session,
+    "plan-work.plan",
+    1,
+    [{ id: "R1-F001", severity: "SHOULD", sources: ["plan-reviewer[0]"] }],
+    [
+      {
         slot: "plan-reviewer[0]",
         platform: "claude",
-        model: "actual-plan-reviewer",
-        native: false,
+        model: ["configured-plan-reviewer"],
+        effort: "medium",
       },
-    });
+    ]
+  );
+  addRound(f.session, "design-strategy.design", 1, [
+    { id: "R1-F001", severity: "MUST" },
+  ]);
+  addSlotOutcome(f.session, "plan-work.plan", 1, 1, "plan-reviewer[0]", {
+    slot: "plan-reviewer[0]",
+    state: "done",
+    text: "plan finding",
+    responder: {
+      slot: "plan-reviewer[0]",
+      platform: "claude",
+      model: "actual-plan-reviewer",
+      native: false,
+    },
+  });
 
-    for (const [kind, file, review] of [
-      ["plan", plan, "plan-work.plan"],
-      ["design", design, "design-strategy.design"],
-    ] as const) {
-      const original = defined(before.get(file));
-      const hash = artifactHash(kind, original);
-      const suffix = original.slice(original.indexOf("## Next"));
-      const first = refreshFindingsSection(f.session, f.manifest, review);
-      assert.deepEqual(first, { findingsSection: "updated" });
-      const updated = fs.readFileSync(file, "utf-8");
-      assert.equal(
-        updated.slice(0, updated.indexOf("## Review Findings & Resolutions")),
-        original.slice(0, original.indexOf("## Review Findings & Resolutions"))
+  for (const [kind, file, review] of [
+    ["plan", plan, "plan-work.plan"],
+    ["design", design, "design-strategy.design"],
+  ] as const) {
+    const original = defined(before.get(file));
+    const hash = artifactHash(kind, original);
+    const suffix = original.slice(original.indexOf("## Next"));
+    const first = refreshFindingsSection(f.session, f.manifest, review);
+    assert.deepEqual(first, { findingsSection: "updated" });
+    const updated = fs.readFileSync(file, "utf-8");
+    assert.equal(
+      updated.slice(0, updated.indexOf("## Review Findings & Resolutions")),
+      original.slice(0, original.indexOf("## Review Findings & Resolutions"))
+    );
+    assert.ok(updated.endsWith(suffix));
+    assert.equal(artifactHash(kind, updated), hash);
+    assert.match(updated, /Round 1/u);
+
+    if (kind === "plan") {
+      assert.match(
+        updated,
+        /\| SHOULD \| actual-plan-reviewer\/medium \| Open \|/u
       );
-      assert.ok(updated.endsWith(suffix));
-      assert.equal(artifactHash(kind, updated), hash);
-      assert.match(updated, /Round 1/u);
-
-      if (kind === "plan") {
-        assert.match(
-          updated,
-          /\| SHOULD \| actual-plan-reviewer\/medium \| Open \|/u
-        );
-      }
-
-      assert.deepEqual(refreshFindingsSection(f.session, f.manifest, review), {
-        findingsSection: "unchanged",
-      });
     }
-  } finally {
-    f.cleanup();
+
+    assert.deepEqual(refreshFindingsSection(f.session, f.manifest, review), {
+      findingsSection: "unchanged",
+    });
   }
 });
 
 test("refresh appends a missing findings section and skips unmatched reviews", () => {
   const f = fixture();
 
-  try {
-    bind(f);
-    const plan = path.join(f.docs, "work.plan.md");
-    fs.writeFileSync(plan, "# Work\n\n## Next\nKeep this plan.\n");
-    addRound(f.session, "plan-work.plan", 1, [
-      { id: "R1-F001", severity: "SHOULD" },
-    ]);
+  bind(f);
+  const plan = path.join(f.docs, "work.plan.md");
+  fs.writeFileSync(plan, "# Work\n\n## Next\nKeep this plan.\n");
+  addRound(f.session, "plan-work.plan", 1, [
+    { id: "R1-F001", severity: "SHOULD" },
+  ]);
 
-    const unmatched = refreshFindingsSection(
-      f.session,
-      f.manifest,
-      "plan-other.plan"
-    );
+  const unmatched = refreshFindingsSection(
+    f.session,
+    f.manifest,
+    "plan-other.plan"
+  );
 
-    assert.deepEqual(unmatched, {
-      findingsSection: "skipped",
-      findingsSectionReason:
-        "No bound plan or design matches review plan-other.plan.",
-    });
-    assert.equal(
-      fs.readFileSync(plan, "utf-8"),
-      "# Work\n\n## Next\nKeep this plan.\n"
-    );
+  assert.deepEqual(unmatched, {
+    findingsSection: "skipped",
+    findingsSectionReason:
+      "No bound plan or design matches review plan-other.plan.",
+  });
+  assert.equal(
+    fs.readFileSync(plan, "utf-8"),
+    "# Work\n\n## Next\nKeep this plan.\n"
+  );
 
-    const appended = refreshFindingsSection(
-      f.session,
-      f.manifest,
-      "plan-work.plan"
-    );
+  const appended = refreshFindingsSection(
+    f.session,
+    f.manifest,
+    "plan-work.plan"
+  );
 
-    assert.deepEqual(appended, { findingsSection: "updated" });
-    const source = fs.readFileSync(plan, "utf-8");
-    assert.match(source, /## Review Findings & Resolutions/u);
-    assert.match(source, /\*\*Round 1\*\*: 1 finding/u);
-    assert.match(source, /## Next\nKeep this plan\./u);
-  } finally {
-    f.cleanup();
-  }
+  assert.deepEqual(appended, { findingsSection: "updated" });
+  const source = fs.readFileSync(plan, "utf-8");
+  assert.match(source, /## Review Findings & Resolutions/u);
+  assert.match(source, /\*\*Round 1\*\*: 1 finding/u);
+  assert.match(source, /## Next\nKeep this plan\./u);
 });
 
 test("rulingReview accepts only plan and design review finding subjects", () => {
@@ -595,28 +568,24 @@ test("corrected severity: a row names its stored severity only while the current
   for (const [stored, impact, rulings, severity, downgradedFrom] of cases) {
     const f = fixture();
 
-    try {
-      addRound(f.session, "plan-work.plan", 1, [
-        { id: "R1-F001", severity: stored, impact, trigger: "realistic" },
-      ]);
-      ledgerWith(f, rulings);
+    addRound(f.session, "plan-work.plan", 1, [
+      { id: "R1-F001", severity: stored, impact, trigger: "realistic" },
+    ]);
+    ledgerWith(f, rulings);
 
-      const [row] = reviewRows(
-        f.session,
-        foldLedger(f.session),
-        [],
-        ["plan-work.plan"]
-      ).rows;
+    const [row] = reviewRows(
+      f.session,
+      foldLedger(f.session),
+      [],
+      ["plan-work.plan"]
+    ).rows;
 
-      assert.equal(defined(row).severity, severity, JSON.stringify(rulings));
-      assert.equal(
-        defined(row).downgradedFrom,
-        downgradedFrom,
-        JSON.stringify(rulings)
-      );
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(defined(row).severity, severity, JSON.stringify(rulings));
+    assert.equal(
+      defined(row).downgradedFrom,
+      downgradedFrom,
+      JSON.stringify(rulings)
+    );
   }
 });
 
@@ -625,84 +594,76 @@ test("corrected severity: a row names its stored severity only while the current
 test("review summary refreshes budget from current ledger", () => {
   const f = fixture();
 
-  try {
-    bind(f);
-    const plan = path.join(f.docs, "work.plan.md");
-    fs.writeFileSync(
-      plan,
-      "# Work\n\n## Review Findings & Resolutions\nDriver notes\n"
-    );
-    addRound(f.session, "plan-work.plan", 1, []);
-    addRound(f.session, "plan-work.plan", 2, [
-      { id: "R2-F001", severity: "MUST" },
-    ]);
-    assert.deepEqual(
-      refreshFindingsSection(f.session, f.manifest, "plan-work.plan"),
-      { findingsSection: "updated" }
-    );
-    assert.match(
-      fs.readFileSync(plan, "utf-8"),
-      /Budget \(plan-work\.plan\): next round 3 optional \(cap 2, ceiling 4\)/u
-    );
+  bind(f);
+  const plan = path.join(f.docs, "work.plan.md");
+  fs.writeFileSync(
+    plan,
+    "# Work\n\n## Review Findings & Resolutions\nDriver notes\n"
+  );
+  addRound(f.session, "plan-work.plan", 1, []);
+  addRound(f.session, "plan-work.plan", 2, [
+    { id: "R2-F001", severity: "MUST" },
+  ]);
+  assert.deepEqual(
+    refreshFindingsSection(f.session, f.manifest, "plan-work.plan"),
+    { findingsSection: "updated" }
+  );
+  assert.match(
+    fs.readFileSync(plan, "utf-8"),
+    /Budget \(plan-work\.plan\): next round 3 optional \(cap 2, ceiling 4\)/u
+  );
 
-    storeRows(f, [
-      {
-        kind: "ruling",
-        by: "orchestrator",
-        key: "accepted",
-        seq: 2,
-        at: "2026-10-28T00:00:00.000Z",
-        data: {
-          subject: "review:plan-work.plan:R2-F001",
-          ruling: "accepted",
-          fix: "proposed",
-          rationale: "Fixed",
-        },
+  storeRows(f, [
+    {
+      kind: "ruling",
+      by: "orchestrator",
+      key: "accepted",
+      seq: 2,
+      at: "2026-10-28T00:00:00.000Z",
+      data: {
+        subject: "review:plan-work.plan:R2-F001",
+        ruling: "accepted",
+        fix: "proposed",
+        rationale: "Fixed",
       },
-    ]);
-    assert.deepEqual(
-      refreshFindingsSection(f.session, f.manifest, "plan-work.plan"),
-      { findingsSection: "updated" }
-    );
-    assert.match(
-      fs.readFileSync(plan, "utf-8"),
-      /Budget \(plan-work\.plan\): next round 3 allowed \(cap 2, ceiling 4\)/u
-    );
-  } finally {
-    f.cleanup();
-  }
+    },
+  ]);
+  assert.deepEqual(
+    refreshFindingsSection(f.session, f.manifest, "plan-work.plan"),
+    { findingsSection: "updated" }
+  );
+  assert.match(
+    fs.readFileSync(plan, "utf-8"),
+    /Budget \(plan-work\.plan\): next round 3 allowed \(cap 2, ceiling 4\)/u
+  );
 });
 
 test("origin: marker renders beside a recurrence marker", () => {
   const f = fixture();
 
-  try {
-    const review = "plan-work.plan";
-    addRound(f.session, review, 1, [
-      { id: "R1-F001", severity: "SHOULD", origin: "original" },
-      {
-        id: "R1-F002",
-        severity: "SHOULD",
-        recurrence: { of: "R0-F001" },
-        origin: "fix-induced",
-      },
-      { id: "R1-F003", severity: "SHOULD", origin: "invented" },
-    ]);
-    const result = reviewRows(f.session, foldLedger(f.session), [], [review]);
-    assert.deepEqual(
-      result.rows.map((row) => row.origin),
-      ["original", "fix-induced", undefined]
-    );
-    const rendered = render(f, result);
-    assert.match(rendered, /\| Open \(origin original\) \|/u);
-    assert.match(
-      rendered,
-      /\| Open \(recurs R0-F001\) \(origin fix-induced\) \|/u
-    );
-    assert.match(rendered, /R1-F003 \| SHOULD \| — \| Open \|/u);
-  } finally {
-    f.cleanup();
-  }
+  const review = "plan-work.plan";
+  addRound(f.session, review, 1, [
+    { id: "R1-F001", severity: "SHOULD", origin: "original" },
+    {
+      id: "R1-F002",
+      severity: "SHOULD",
+      recurrence: { of: "R0-F001" },
+      origin: "fix-induced",
+    },
+    { id: "R1-F003", severity: "SHOULD", origin: "invented" },
+  ]);
+  const result = reviewRows(f.session, foldLedger(f.session), [], [review]);
+  assert.deepEqual(
+    result.rows.map((row) => row.origin),
+    ["original", "fix-induced", undefined]
+  );
+  const rendered = render(f, result);
+  assert.match(rendered, /\| Open \(origin original\) \|/u);
+  assert.match(
+    rendered,
+    /\| Open \(recurs R0-F001\) \(origin fix-induced\) \|/u
+  );
+  assert.match(rendered, /R1-F003 \| SHOULD \| — \| Open \|/u);
 });
 
 const ratedFinding: Finding = {
@@ -840,64 +801,60 @@ test("rulings template: the step-back outcome skeleton follows the findings only
 test("findings file: a filled batch appends and a later ruling needs a new key", async () => {
   const f = fixture();
 
-  try {
-    const review = "plan-work.plan";
-    const template = rulingsTemplate(review, 1, [ratedFinding, legacyFinding]);
-    assert.deepEqual(
-      template,
-      ["R1-F002", "R1-F001"].map((id) => ({
-        kind: "ruling",
-        by: "orchestrator",
-        key: `ruling:plan-work.plan:1:${id}`,
-        data: {
-          subject: `review:plan-work.plan:${id}`,
-          ruling: "",
-          rationale: "",
-          fix: "",
-        },
-      }))
-    );
-    await assert.rejects(appendRecords(f.session, template, f.deps), {
-      reason: "invalid-record",
-    });
-
-    const filled = template.map((entry) => ({
-      ...entry,
+  const review = "plan-work.plan";
+  const template = rulingsTemplate(review, 1, [ratedFinding, legacyFinding]);
+  assert.deepEqual(
+    template,
+    ["R1-F002", "R1-F001"].map((id) => ({
+      kind: "ruling",
+      by: "orchestrator",
+      key: `ruling:plan-work.plan:1:${id}`,
       data: {
-        ...entry.data,
-        ruling: "accepted",
-        rationale: "Verified the defect",
-        fix: "proposed",
-      },
-    }));
-
-    const { results } = await appendRecords(f.session, filled, f.deps);
-
-    assert.equal(results.at(-1)?.seq, 2);
-    const initial = defined(filled[0]);
-
-    const later = {
-      ...initial,
-      data: {
-        ...initial.data,
-        ruling: "deferred",
-        rationale: "Schedule separately",
+        subject: `review:plan-work.plan:${id}`,
+        ruling: "",
+        rationale: "",
         fix: "",
       },
-    };
+    }))
+  );
+  await assert.rejects(appendRecords(f.session, template, f.deps), {
+    reason: "invalid-record",
+  });
 
-    await assert.rejects(appendRecords(f.session, later, f.deps), {
-      reason: "key-conflict",
-    });
+  const filled = template.map((entry) => ({
+    ...entry,
+    data: {
+      ...entry.data,
+      ruling: "accepted",
+      rationale: "Verified the defect",
+      fix: "proposed",
+    },
+  }));
 
-    const appendRecordsResult2 = await appendOne(
-      f.session,
-      { ...later, key: `${later.key}:2` },
-      f.deps
-    );
+  const { results } = await appendRecords(f.session, filled, f.deps);
 
-    assert.equal(appendRecordsResult2.seq, 3);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(results.at(-1)?.seq, 2);
+  const initial = defined(filled[0]);
+
+  const later = {
+    ...initial,
+    data: {
+      ...initial.data,
+      ruling: "deferred",
+      rationale: "Schedule separately",
+      fix: "",
+    },
+  };
+
+  await assert.rejects(appendRecords(f.session, later, f.deps), {
+    reason: "key-conflict",
+  });
+
+  const appendRecordsResult2 = await appendOne(
+    f.session,
+    { ...later, key: `${later.key}:2` },
+    f.deps
+  );
+
+  assert.equal(appendRecordsResult2.seq, 3);
 });

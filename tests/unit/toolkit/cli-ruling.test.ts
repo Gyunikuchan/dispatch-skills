@@ -34,188 +34,180 @@ describe("toolkit CLI rulings contract", () => {
   test("plan and design ruling appends update only the matching findings section", async () => {
     const f = sessionFixture({ memory: true });
 
-    try {
-      const spec = f.artifact("mission.spec.md", cleanSpec());
+    const spec = f.artifact("mission.spec.md", cleanSpec());
 
-      const plan = f.artifact(
-        "work.plan.md",
-        cleanPlan(
-          "## Review Findings & Resolutions\nPlan driver note.\n\n## Next\nPlan stays intact.\n"
-        )
-      );
+    const plan = f.artifact(
+      "work.plan.md",
+      cleanPlan(
+        "## Review Findings & Resolutions\nPlan driver note.\n\n## Next\nPlan stays intact.\n"
+      )
+    );
 
-      const design = f.artifact(
-        "strategy.design.md",
-        "# Strategy\n\n## Review Findings & Resolutions\nDesign driver note.\n\n## Next\nDesign stays intact.\n"
-      );
+    const design = f.artifact(
+      "strategy.design.md",
+      "# Strategy\n\n## Review Findings & Resolutions\nDesign driver note.\n\n## Next\nDesign stays intact.\n"
+    );
 
-      const append = async (name: string, record: JsonObject) => {
-        const file = path.join(f.root, `${name}.json`);
-        fs.writeFileSync(file, JSON.stringify(record));
+    const append = async (name: string, record: JsonObject) => {
+      const file = path.join(f.root, `${name}.json`);
+      fs.writeFileSync(file, JSON.stringify(record));
 
-        const { exit, output, value } = await callTool(f, [
-          "ledger",
-          "append",
-          file,
-        ]);
+      const { exit, output, value } = await callTool(f, [
+        "ledger",
+        "append",
+        file,
+      ]);
 
-        return {
-          exit,
-          output,
-          value: narrow(value, jsonObject),
-        };
+      return {
+        exit,
+        output,
+        value: narrow(value, jsonObject),
       };
+    };
 
-      const relative = (file: string) =>
-        path.relative(f.root, file).split(path.sep).join("/");
+    const relative = (file: string) =>
+      path.relative(f.root, file).split(path.sep).join("/");
 
-      await append("bind", {
-        kind: "bind",
-        by: "orchestrator",
-        key: "bind",
-        data: {
-          spec: relative(spec),
-          plan: relative(plan),
-          design: relative(design),
-        },
-      });
+    await append("bind", {
+      kind: "bind",
+      by: "orchestrator",
+      key: "bind",
+      data: {
+        spec: relative(spec),
+        plan: relative(plan),
+        design: relative(design),
+      },
+    });
 
-      const seedRound = (review: string) => {
-        saveRound(f.session, review, 1, { findings: [OPEN_FINDING] });
-      };
+    const seedRound = (review: string) => {
+      saveRound(f.session, review, 1, { findings: [OPEN_FINDING] });
+    };
 
-      const planReview = "plan-work.plan";
-      seedRound(planReview);
-      const designBefore = fs.readFileSync(design, "utf-8");
+    const planReview = "plan-work.plan";
+    seedRound(planReview);
+    const designBefore = fs.readFileSync(design, "utf-8");
 
-      const planResult = await append("plan-ruling", {
-        kind: "ruling",
-        by: "orchestrator",
-        key: "plan-ruling",
-        data: {
-          subject: `review:${planReview}:R1-F001`,
-          ruling: "accepted",
-          fix: "proposed",
-          rationale: "Plan fix applied",
-        },
-      });
+    const planResult = await append("plan-ruling", {
+      kind: "ruling",
+      by: "orchestrator",
+      key: "plan-ruling",
+      data: {
+        subject: `review:${planReview}:R1-F001`,
+        ruling: "accepted",
+        fix: "proposed",
+        rationale: "Plan fix applied",
+      },
+    });
 
-      assert.equal(planResult.exit, 0);
-      assert.equal(
-        planResult.value["findingsSection"],
-        "updated",
-        JSON.stringify(planResult.value)
-      );
-      assert.match(
-        fs.readFileSync(plan, "utf-8"),
-        /- \*\*Round 1\*\*: 1 finding/u
-      );
-      assert.equal(fs.readFileSync(design, "utf-8"), designBefore);
+    assert.equal(planResult.exit, 0);
+    assert.equal(
+      planResult.value["findingsSection"],
+      "updated",
+      JSON.stringify(planResult.value)
+    );
+    assert.match(
+      fs.readFileSync(plan, "utf-8"),
+      /- \*\*Round 1\*\*: 1 finding/u
+    );
+    assert.equal(fs.readFileSync(design, "utf-8"), designBefore);
 
-      const planAfter = fs.readFileSync(plan, "utf-8");
-      const designReview = "design-strategy.design";
-      seedRound(designReview);
+    const planAfter = fs.readFileSync(plan, "utf-8");
+    const designReview = "design-strategy.design";
+    seedRound(designReview);
 
-      const designResult = await append("design-ruling", {
-        kind: "ruling",
-        by: "orchestrator",
-        key: "design-ruling",
-        data: {
-          subject: `review:${designReview}:R1-F001`,
-          ruling: "deferred",
-          rationale: "Design needs follow-up",
-        },
-      });
+    const designResult = await append("design-ruling", {
+      kind: "ruling",
+      by: "orchestrator",
+      key: "design-ruling",
+      data: {
+        subject: `review:${designReview}:R1-F001`,
+        ruling: "deferred",
+        rationale: "Design needs follow-up",
+      },
+    });
 
-      assert.equal(designResult.exit, 0);
-      assert.equal(designResult.value["findingsSection"], "updated");
-      assert.match(
-        fs.readFileSync(design, "utf-8"),
-        /- \*\*Round 1\*\*: 1 finding/u
-      );
-      assert.equal(fs.readFileSync(plan, "utf-8"), planAfter);
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(designResult.exit, 0);
+    assert.equal(designResult.value["findingsSection"], "updated");
+    assert.match(
+      fs.readFileSync(design, "utf-8"),
+      /- \*\*Round 1\*\*: 1 finding/u
+    );
+    assert.equal(fs.readFileSync(plan, "utf-8"), planAfter);
   });
 
   test("deduped ruling retry refreshes a skipped findings section", async () => {
     const f = sessionFixture({ memory: true });
 
-    try {
-      const spec = f.artifact("mission.spec.md", cleanSpec());
+    const spec = f.artifact("mission.spec.md", cleanSpec());
 
-      const plan = f.artifact(
-        "work.plan.md",
-        cleanPlan("## Review Findings & Resolutions\nDriver note.\n")
-      );
+    const plan = f.artifact(
+      "work.plan.md",
+      cleanPlan("## Review Findings & Resolutions\nDriver note.\n")
+    );
 
-      const append = async (record: JsonObject) => {
-        const file = path.join(f.root, "ruling.json");
-        fs.writeFileSync(file, JSON.stringify(record));
+    const append = async (record: JsonObject) => {
+      const file = path.join(f.root, "ruling.json");
+      fs.writeFileSync(file, JSON.stringify(record));
 
-        const { exit, output, value } = await callTool(f, [
-          "ledger",
-          "append",
-          file,
-        ]);
+      const { exit, output, value } = await callTool(f, [
+        "ledger",
+        "append",
+        file,
+      ]);
 
-        return {
-          exit,
-          output,
-          value: narrow(value, jsonObject),
-        };
+      return {
+        exit,
+        output,
+        value: narrow(value, jsonObject),
       };
+    };
 
-      const relative = (file: string) =>
-        path.relative(f.root, file).split(path.sep).join("/");
+    const relative = (file: string) =>
+      path.relative(f.root, file).split(path.sep).join("/");
 
-      await append({
-        kind: "bind",
-        by: "orchestrator",
-        key: "bind",
-        data: { spec: relative(spec), plan: relative(plan) },
-      });
-      const review = "plan-work.plan";
+    await append({
+      kind: "bind",
+      by: "orchestrator",
+      key: "bind",
+      data: { spec: relative(spec), plan: relative(plan) },
+    });
+    const review = "plan-work.plan";
 
-      saveRound(f.session, review, 1, { findings: [OPEN_FINDING] });
+    saveRound(f.session, review, 1, { findings: [OPEN_FINDING] });
 
-      const ruling = {
-        kind: "ruling",
-        by: "orchestrator",
-        key: "retry-ruling",
-        data: {
-          subject: `review:${review}:R1-F001`,
-          ruling: "accepted",
-          fix: "proposed",
-          rationale: "Repair completed",
-        },
-      };
+    const ruling = {
+      kind: "ruling",
+      by: "orchestrator",
+      key: "retry-ruling",
+      data: {
+        subject: `review:${review}:R1-F001`,
+        ruling: "accepted",
+        fix: "proposed",
+        rationale: "Repair completed",
+      },
+    };
 
-      fs.rmSync(plan);
-      const skipped = await append(ruling);
-      assert.equal(skipped.exit, 0);
-      assert.equal(skipped.value["findingsSection"], "skipped");
-      assert.match(
-        narrow(skipped.value["findingsSectionReason"], text),
-        /read|missing|bound|ENOENT/iu
-      );
+    fs.rmSync(plan);
+    const skipped = await append(ruling);
+    assert.equal(skipped.exit, 0);
+    assert.equal(skipped.value["findingsSection"], "skipped");
+    assert.match(
+      narrow(skipped.value["findingsSectionReason"], text),
+      /read|missing|bound|ENOENT/iu
+    );
 
-      fs.writeFileSync(
-        plan,
-        cleanPlan("## Review Findings & Resolutions\nDriver note.\n")
-      );
-      const retried = await append(ruling);
-      assert.equal(retried.exit, 0);
-      assert.equal(retried.value["deduped"], true);
-      assert.equal(retried.value["findingsSection"], "updated");
-      assert.match(
-        fs.readFileSync(plan, "utf-8"),
-        /- \*\*Round 1\*\*: 1 finding/u
-      );
-    } finally {
-      f.cleanup();
-    }
+    fs.writeFileSync(
+      plan,
+      cleanPlan("## Review Findings & Resolutions\nDriver note.\n")
+    );
+    const retried = await append(ruling);
+    assert.equal(retried.exit, 0);
+    assert.equal(retried.value["deduped"], true);
+    assert.equal(retried.value["findingsSection"], "updated");
+    assert.match(
+      fs.readFileSync(plan, "utf-8"),
+      /- \*\*Round 1\*\*: 1 finding/u
+    );
   });
 
   test("bind renders findings only after a completed review", async () => {
@@ -223,82 +215,62 @@ describe("toolkit CLI rulings contract", () => {
     {
       const f = sessionFixture({ memory: true });
 
-      try {
-        f.artifact("mission.spec.md", cleanSpec());
+      f.artifact("mission.spec.md", cleanSpec());
 
-        const plan = f.artifact(
-          "work.plan.md",
-          cleanPlan(
-            "## Review Findings & Resolutions\n*No reviews conducted yet.*\n"
-          )
-        );
+      const plan = f.artifact(
+        "work.plan.md",
+        cleanPlan(
+          "## Review Findings & Resolutions\n*No reviews conducted yet.*\n"
+        )
+      );
 
-        saveRound(f.session, "plan-work.plan", 1, {
-          findings: [OPEN_FINDING],
-        });
-        const file = path.join(f.root, "bind.json");
-        fs.writeFileSync(
-          file,
-          JSON.stringify({
-            kind: "bind",
-            by: "orchestrator",
-            key: "bind",
-            data: { spec: "mission.spec.md", plan: "work.plan.md" },
-          })
-        );
+      saveRound(f.session, "plan-work.plan", 1, {
+        findings: [OPEN_FINDING],
+      });
+      const file = path.join(f.root, "bind.json");
+      fs.writeFileSync(
+        file,
+        JSON.stringify({
+          kind: "bind",
+          by: "orchestrator",
+          key: "bind",
+          data: { spec: "mission.spec.md", plan: "work.plan.md" },
+        })
+      );
 
-        const { value: raw } = await expectCall(f, 0, [
-          "ledger",
-          "append",
-          file,
-        ]);
+      const { value: raw } = await expectCall(f, 0, ["ledger", "append", file]);
 
-        const value = narrow(raw, jsonObject);
-        assert.equal(
-          value["findingsSection"],
-          "updated",
-          JSON.stringify(value)
-        );
-        assert.match(
-          fs.readFileSync(plan, "utf-8"),
-          /- \*\*Round 1\*\*: 1 finding/u
-        );
-      } finally {
-        f.cleanup();
-      }
+      const value = narrow(raw, jsonObject);
+      assert.equal(value["findingsSection"], "updated", JSON.stringify(value));
+      assert.match(
+        fs.readFileSync(plan, "utf-8"),
+        /- \*\*Round 1\*\*: 1 finding/u
+      );
     }
 
     // bind before any review leaves the artifact unchanged
     {
       const f = sessionFixture({ memory: true });
 
-      try {
-        f.artifact("mission.spec.md", cleanSpec());
-        const source = cleanPlan("No findings section yet.\n");
-        const plan = f.artifact("work.plan.md", source);
-        const file = path.join(f.root, "bind.json");
-        fs.writeFileSync(
-          file,
-          JSON.stringify({
-            kind: "bind",
-            by: "orchestrator",
-            key: "bind",
-            data: { spec: "mission.spec.md", plan: "work.plan.md" },
-          })
-        );
+      f.artifact("mission.spec.md", cleanSpec());
+      const source = cleanPlan("No findings section yet.\n");
+      const plan = f.artifact("work.plan.md", source);
+      const file = path.join(f.root, "bind.json");
+      fs.writeFileSync(
+        file,
+        JSON.stringify({
+          kind: "bind",
+          by: "orchestrator",
+          key: "bind",
+          data: { spec: "mission.spec.md", plan: "work.plan.md" },
+        })
+      );
 
-        const { value: raw } = await expectCall(f, 0, [
-          "ledger",
-          "append",
-          file,
-        ]);
+      const { value: raw } = await expectCall(f, 0, ["ledger", "append", file]);
 
-        const value = narrow(raw, jsonObject);
-        assert.equal("findingsSection" in value, false);
-        assert.equal(fs.readFileSync(plan, "utf-8"), source);
-      } finally {
-        f.cleanup();
-      }
+      const value = narrow(raw, jsonObject);
+      assert.equal("findingsSection" in value, false);
+      assert.equal(fs.readFileSync(plan, "utf-8"), source);
     }
   });
 });
@@ -436,141 +408,111 @@ const INSPECTION_INPUT = {
 
 describe("deviation rulings", () => {
   test("a deviation ruling appends silently for a REQ of the bound spec", async () => {
-    const { f, bind, ruling } = rulingFixture();
+    const { bind, ruling } = rulingFixture();
 
-    try {
-      await bind();
-      const result = await ruling("deviation:REQ-1");
-      assert.equal(result.exit, 0, result.output.summary);
-      assert.equal(result.value?.warnings, undefined);
-    } finally {
-      f.cleanup();
-    }
+    await bind();
+    const result = await ruling("deviation:REQ-1");
+    assert.equal(result.exit, 0, result.output.summary);
+    assert.equal(result.value?.warnings, undefined);
   });
 
   test("a deviation ruling for an unknown REQ appends with a warning", async () => {
-    const { f, bind, ruling } = rulingFixture();
+    const { bind, ruling } = rulingFixture();
 
-    try {
-      await bind();
-      const result = await ruling("deviation:REQ-9");
-      assert.equal(result.exit, 0, result.output.summary);
-      assert.match(
-        result.value?.warnings?.join("\n") ?? "",
-        /REQ-9.*absent from spec s\.spec\.md/u
-      );
-    } finally {
-      f.cleanup();
-    }
+    await bind();
+    const result = await ruling("deviation:REQ-9");
+    assert.equal(result.exit, 0, result.output.summary);
+    assert.match(
+      result.value?.warnings?.join("\n") ?? "",
+      /REQ-9.*absent from spec s\.spec\.md/u
+    );
   });
 
   test("a deviation ruling warns when the spec cannot verify its REQ", async () => {
     // no bound spec
     {
-      const { f, ruling } = rulingFixture();
+      const { ruling } = rulingFixture();
 
-      try {
-        const result = await ruling("deviation:REQ-1");
-        assert.equal(result.exit, 0, result.output.summary);
-        assert.match(
-          result.value?.warnings?.join("\n") ?? "",
-          /no spec is bound/u
-        );
-      } finally {
-        f.cleanup();
-      }
+      const result = await ruling("deviation:REQ-1");
+      assert.equal(result.exit, 0, result.output.summary);
+      assert.match(
+        result.value?.warnings?.join("\n") ?? "",
+        /no spec is bound/u
+      );
     }
 
     // unreadable spec
     {
-      const { f, spec, bind, ruling } = rulingFixture();
+      const { spec, bind, ruling } = rulingFixture();
 
-      try {
-        await bind();
-        fs.rmSync(spec);
-        const result = await ruling("deviation:REQ-1");
-        assert.equal(result.exit, 0, result.output.summary);
-        assert.match(
-          result.value?.warnings?.join("\n") ?? "",
-          /spec s\.spec\.md cannot be read/u
-        );
-      } finally {
-        f.cleanup();
-      }
+      await bind();
+      fs.rmSync(spec);
+      const result = await ruling("deviation:REQ-1");
+      assert.equal(result.exit, 0, result.output.summary);
+      assert.match(
+        result.value?.warnings?.join("\n") ?? "",
+        /spec s\.spec\.md cannot be read/u
+      );
     }
 
     // spec without a REQ list
     {
-      const { f, spec, bind, ruling } = rulingFixture();
+      const { spec, bind, ruling } = rulingFixture();
 
-      try {
-        await bind();
-        fs.writeFileSync(spec, "# Mission\n");
-        const result = await ruling("deviation:REQ-1");
-        assert.equal(result.exit, 0, result.output.summary);
-        assert.match(
-          result.value?.warnings?.join("\n") ?? "",
-          /no readable REQ list/u
-        );
-      } finally {
-        f.cleanup();
-      }
+      await bind();
+      fs.writeFileSync(spec, "# Mission\n");
+      const result = await ruling("deviation:REQ-1");
+      assert.equal(result.exit, 0, result.output.summary);
+      assert.match(
+        result.value?.warnings?.join("\n") ?? "",
+        /no readable REQ list/u
+      );
     }
   });
 
   test("a deviation ruling refuses a malformed subject or an outcome other than accepted", async () => {
     const { f, bind, ruling } = rulingFixture();
 
-    try {
-      await bind();
+    await bind();
 
-      for (const [subject, value] of [
-        ["deviation:one", "accepted"],
-        ["deviation:REQ-", "accepted"],
-        ["deviation:REQ-1", "rejected"],
-      ] as const) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const result = await ruling(subject, value);
-        assert.equal(
-          result.output.reason,
-          "invalid-record",
-          `${subject} ${value}`
-        );
-      }
-
+    for (const [subject, value] of [
+      ["deviation:one", "accepted"],
+      ["deviation:REQ-", "accepted"],
+      ["deviation:REQ-1", "rejected"],
+    ] as const) {
+      const result = await ruling(subject, value);
       assert.equal(
-        foldLedger(f.session).records.filter((row) => row.kind === "ruling")
-          .length,
-        0
+        result.output.reason,
+        "invalid-record",
+        `${subject} ${value}`
       );
-    } finally {
-      f.cleanup();
     }
+
+    assert.equal(
+      foldLedger(f.session).records.filter((row) => row.kind === "ruling")
+        .length,
+      0
+    );
   });
 });
 
 describe("inspection rulings", () => {
   test("an inspection ruling refuses a malformed subject or an outcome other than met", async () => {
-    const { f, bind, ruling } = rulingFixture();
+    const { bind, ruling } = rulingFixture();
 
-    try {
-      await bind();
+    await bind();
 
-      for (const [subject, value] of [
-        ["inspection:one", "met"],
-        ["inspection:SC1", "accepted"],
-        ["inspection:SC1", "unmet"],
-      ] as const) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const result = await ruling(subject, value);
-        assert.equal(
-          result.output.reason,
-          "invalid-record",
-          `${subject} ${value}`
-        );
-      }
-    } finally {
-      f.cleanup();
+    for (const [subject, value] of [
+      ["inspection:one", "met"],
+      ["inspection:SC1", "accepted"],
+      ["inspection:SC1", "unmet"],
+    ] as const) {
+      const result = await ruling(subject, value);
+      assert.equal(
+        result.output.reason,
+        "invalid-record",
+        `${subject} ${value}`
+      );
     }
   });
 
@@ -616,198 +558,172 @@ describe("inspection rulings", () => {
     for (const item of cases) {
       const { f, plan, bind, ruling } = rulingFixture();
 
-      try {
-        if (item.binding !== null) {
-          // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-          await bind(item.binding);
-        }
-
-        if (item.rewritePlan !== undefined) {
-          fs.writeFileSync(plan, item.rewritePlan);
-        }
-
-        if (item.removePlan === true) {
-          fs.rmSync(plan);
-        }
-
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const result = await ruling(item.subject, "met");
-        assert.equal(
-          result.output.reason,
-          "invalid-record",
-          result.output.summary
-        );
-        assert.match(result.output.summary, item.message);
-        assert.equal(
-          foldLedger(f.session).records.some((row) => row.kind === "ruling"),
-          false
-        );
-      } finally {
-        f.cleanup();
+      if (item.binding !== null) {
+        await bind(item.binding);
       }
+
+      if (item.rewritePlan !== undefined) {
+        fs.writeFileSync(plan, item.rewritePlan);
+      }
+
+      if (item.removePlan === true) {
+        fs.rmSync(plan);
+      }
+
+      const result = await ruling(item.subject, "met");
+      assert.equal(
+        result.output.reason,
+        "invalid-record",
+        result.output.summary
+      );
+      assert.match(result.output.summary, item.message);
+      assert.equal(
+        foldLedger(f.session).records.some((row) => row.kind === "ruling"),
+        false
+      );
     }
   });
 
   test("an inspection ruling stores the integration head tree and retries deduplicate", async () => {
     const { f, bind, append, ruling, openIntegration } = rulingFixture();
 
-    try {
-      await bind();
-      await openIntegration();
+    await bind();
+    await openIntegration();
 
-      f.deps.run = cleanCheckout(() => TREE);
+    f.deps.run = cleanCheckout(() => TREE);
 
-      const first = await ruling("inspection:SC1", "met", {
-        tree: "d".repeat(40),
-      });
+    const first = await ruling("inspection:SC1", "met", {
+      tree: "d".repeat(40),
+    });
 
-      assert.equal(first.exit, 0, first.output.summary);
-      assert.equal(first.value?.warnings, undefined);
+    assert.equal(first.exit, 0, first.output.summary);
+    assert.equal(first.value?.warnings, undefined);
 
-      const stored = defined(
-        foldLedger(f.session).records.findLast((row) => row.kind === "ruling")
-      );
+    const stored = defined(
+      foldLedger(f.session).records.findLast((row) => row.kind === "ruling")
+    );
 
-      assert.equal(stored.data.tree, TREE);
-      assert.equal(stored.key, `ruling-3@${TREE}`);
+    assert.equal(stored.data.tree, TREE);
+    assert.equal(stored.key, `ruling-3@${TREE}`);
 
-      const retry = await append({
-        kind: "ruling",
-        by: "orchestrator",
-        key: "ruling-3",
-        data: {
-          subject: "inspection:SC1",
-          ruling: "met",
-          rationale: "Checked the artifacts",
-        },
-      });
+    const retry = await append({
+      kind: "ruling",
+      by: "orchestrator",
+      key: "ruling-3",
+      data: {
+        subject: "inspection:SC1",
+        ruling: "met",
+        rationale: "Checked the artifacts",
+      },
+    });
 
-      assert.equal(retry.exit, 0, retry.output.summary);
-      assert.equal(retry.value?.deduped, true);
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(retry.exit, 0, retry.output.summary);
+    assert.equal(retry.value?.deduped, true);
   });
 
   test("the same inspection on a moved tree appends a new record that reads as inspected", async () => {
     const { f, bind, append, openIntegration } = rulingFixture();
 
-    try {
-      await bind();
-      await openIntegration();
+    await bind();
+    await openIntegration();
 
-      let tree = TREE;
+    let tree = TREE;
 
-      f.deps.run = cleanCheckout(() => tree);
+    f.deps.run = cleanCheckout(() => tree);
 
-      const first = await append(INSPECTION_INPUT);
-      assert.equal(first.value?.deduped, false);
+    const first = await append(INSPECTION_INPUT);
+    assert.equal(first.value?.deduped, false);
 
-      const same = await append(INSPECTION_INPUT);
-      assert.equal(same.value?.deduped, true);
+    const same = await append(INSPECTION_INPUT);
+    assert.equal(same.value?.deduped, true);
 
-      tree = "e".repeat(40);
+    tree = "e".repeat(40);
 
-      const moved = await append(INSPECTION_INPUT);
-      assert.equal(moved.exit, 0, moved.output.summary);
-      assert.equal(moved.value?.deduped, false);
+    const moved = await append(INSPECTION_INPUT);
+    assert.equal(moved.exit, 0, moved.output.summary);
+    assert.equal(moved.value?.deduped, false);
 
-      const rows = foldLedger(f.session).records.filter(
-        (row) => row.kind === "ruling"
-      );
+    const rows = foldLedger(f.session).records.filter(
+      (row) => row.kind === "ruling"
+    );
 
-      assert.deepEqual(
-        rows.map((row) => row.data.tree),
-        [TREE, tree]
-      );
+    assert.deepEqual(
+      rows.map((row) => row.data.tree),
+      [TREE, tree]
+    );
 
-      const status = defined(
-        criterionStatuses(
-          foldLedger(f.session),
-          [
-            {
-              criterion: "SC1",
-              commands: [],
-              evidenceClass: "inspect",
-            },
-          ],
-          { headTree: tree, testedTree: tree }
-        )[0]
-      );
+    const status = defined(
+      criterionStatuses(
+        foldLedger(f.session),
+        [
+          {
+            criterion: "SC1",
+            commands: [],
+            evidenceClass: "inspect",
+          },
+        ],
+        { headTree: tree, testedTree: tree }
+      )[0]
+    );
 
-      assert.equal(status.state, "inspected");
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(status.state, "inspected");
   });
 
   test("an inspection ruling stores no tree and warns when Git cannot read the checkout", async () => {
     const { f, bind, append, openIntegration } = rulingFixture();
 
-    try {
-      await bind();
-      await openIntegration();
+    await bind();
+    await openIntegration();
 
-      f.deps.run = async () => {
-        await Promise.resolve();
+    f.deps.run = async () => {
+      await Promise.resolve();
 
-        return { exit: 128, stdout: "", stderr: "fatal: not a git repository" };
-      };
+      return { exit: 128, stdout: "", stderr: "fatal: not a git repository" };
+    };
 
-      const result = await append(INSPECTION_INPUT);
-      assert.equal(result.exit, 0, result.output.summary);
-      assert.match(
-        result.value?.warnings?.join("\n") ?? "",
-        /no readable integration checkout/u
-      );
+    const result = await append(INSPECTION_INPUT);
+    assert.equal(result.exit, 0, result.output.summary);
+    assert.match(
+      result.value?.warnings?.join("\n") ?? "",
+      /no readable integration checkout/u
+    );
 
-      const stored = defined(
-        foldLedger(f.session).records.findLast((row) => row.kind === "ruling")
-      );
+    const stored = defined(
+      foldLedger(f.session).records.findLast((row) => row.kind === "ruling")
+    );
 
-      assert.equal("tree" in stored.data, false);
-    } finally {
-      f.cleanup();
-    }
+    assert.equal("tree" in stored.data, false);
   });
 
   test("an inspection ruling without an open integration warns that it is not tree-bound", async () => {
     const { f, bind, ruling } = rulingFixture();
 
-    try {
-      await bind();
-      const result = await ruling("inspection:SC1", "met");
-      assert.equal(result.exit, 0, result.output.summary);
-      assert.match(
-        result.value?.warnings?.join("\n") ?? "",
-        /no readable integration checkout/u
-      );
+    await bind();
+    const result = await ruling("inspection:SC1", "met");
+    assert.equal(result.exit, 0, result.output.summary);
+    assert.match(
+      result.value?.warnings?.join("\n") ?? "",
+      /no readable integration checkout/u
+    );
 
-      const stored = defined(
-        foldLedger(f.session).records.findLast((row) => row.kind === "ruling")
-      );
+    const stored = defined(
+      foldLedger(f.session).records.findLast((row) => row.kind === "ruling")
+    );
 
-      assert.equal(stored.data.subject, "inspection:SC1");
-      assert.equal("tree" in stored.data, false);
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(stored.data.subject, "inspection:SC1");
+    assert.equal("tree" in stored.data, false);
   });
 
   test("a tree field on a ruling that is not an inspection is refused", async () => {
-    const { f, bind, ruling } = rulingFixture();
+    const { bind, ruling } = rulingFixture();
 
-    try {
-      await bind();
+    await bind();
 
-      const result = await ruling("deviation:REQ-1", "accepted", {
-        tree: TREE,
-      });
+    const result = await ruling("deviation:REQ-1", "accepted", {
+      tree: TREE,
+    });
 
-      assert.equal(result.output.reason, "invalid-record");
-      assert.match(result.output.summary, /data\.tree/u);
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(result.output.reason, "invalid-record");
+    assert.match(result.output.summary, /data\.tree/u);
   });
 });

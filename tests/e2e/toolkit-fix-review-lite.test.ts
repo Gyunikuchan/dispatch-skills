@@ -328,134 +328,127 @@ const writeRoot = (r: Repo, files: Record<string, string>) => {
 test("brief fix-review-lite on a real repository lists, diffs and searches literal names", async () => {
   const { f, g } = await startRepo();
 
-  try {
-    fs.writeFileSync(path.join(f.root, "-x"), "untracked\n");
-    fs.writeFileSync(path.join(f.root, "foo("), "untracked\n");
-    fs.writeFileSync(path.join(f.root, "a.b[1].txt"), "tracked\n");
-    f.git(["add", "--", ":(literal)a.b[1].txt"]);
-    f.git(["commit", "-m", "tracked names"]);
-    fs.writeFileSync(
-      path.join(f.root, "src/consumer.ts"),
-      "export const names = ['-x', 'a.b[1].txt', 'foo('];\n"
-    );
-    fs.writeFileSync(path.join(f.root, "src/secrets.yaml"), "secret: '-x'\n");
-    fs.writeFileSync(path.join(f.root, ".env"), "TOKEN=-x\n");
-    // A sensitive listed path with a space: excluded from search as a glob, and withheld as unsafe.
-    fs.mkdirSync(path.join(f.root, "ops"), { recursive: true });
-    fs.writeFileSync(path.join(f.root, "ops/my secrets.env"), "TOKEN=-x\n");
-    fs.appendFileSync(path.join(f.root, ".gitignore"), "skipped.txt\n");
-    fs.writeFileSync(path.join(f.root, "skipped.txt"), "-x\n");
-    fs.writeFileSync(path.join(g.session, "notes.md"), "-x\n");
-    // A listed name the brief cannot render: withheld, and excluded from search.
-    fs.mkdirSync(path.join(f.root, "{{x}}"), { recursive: true });
-    fs.writeFileSync(path.join(f.root, "{{x}}/a.md"), "marker -x\n");
+  fs.writeFileSync(path.join(f.root, "-x"), "untracked\n");
+  fs.writeFileSync(path.join(f.root, "foo("), "untracked\n");
+  fs.writeFileSync(path.join(f.root, "a.b[1].txt"), "tracked\n");
+  f.git(["add", "--", ":(literal)a.b[1].txt"]);
+  f.git(["commit", "-m", "tracked names"]);
+  fs.writeFileSync(
+    path.join(f.root, "src/consumer.ts"),
+    "export const names = ['-x', 'a.b[1].txt', 'foo('];\n"
+  );
+  fs.writeFileSync(path.join(f.root, "src/secrets.yaml"), "secret: '-x'\n");
+  fs.writeFileSync(path.join(f.root, ".env"), "TOKEN=-x\n");
+  // A sensitive listed path with a space: excluded from search as a glob, and withheld as unsafe.
+  fs.mkdirSync(path.join(f.root, "ops"), { recursive: true });
+  fs.writeFileSync(path.join(f.root, "ops/my secrets.env"), "TOKEN=-x\n");
+  fs.appendFileSync(path.join(f.root, ".gitignore"), "skipped.txt\n");
+  fs.writeFileSync(path.join(f.root, "skipped.txt"), "-x\n");
+  fs.writeFileSync(path.join(g.session, "notes.md"), "-x\n");
+  // A listed name the brief cannot render: withheld, and excluded from search.
+  fs.mkdirSync(path.join(f.root, "{{x}}"), { recursive: true });
+  fs.writeFileSync(path.join(f.root, "{{x}}/a.md"), "marker -x\n");
 
-    await reviewAndAccept(f, g);
-    // Citations cover a listed untracked name, a listed tracked name with a glob class, an ignored file and an unrenderable name.
-    fs.appendFileSync(
-      path.join(f.root, "work.plan.md"),
-      "\n## Fix\nSee `-x:1`, `foo(:1`, `a.b[1].txt:1`, `skipped.txt:1`, `missing.ts:1` and `{{x}}/a.md:1`.\n"
-    );
+  await reviewAndAccept(f, g);
+  // Citations cover a listed untracked name, a listed tracked name with a glob class, an ignored file and an unrenderable name.
+  fs.appendFileSync(
+    path.join(f.root, "work.plan.md"),
+    "\n## Fix\nSee `-x:1`, `foo(:1`, `a.b[1].txt:1`, `skipped.txt:1`, `missing.ts:1` and `{{x}}/a.md:1`.\n"
+  );
 
-    const brief = await g.run(["brief", "fix-review-lite", "work.plan.md"]);
+  const brief = await g.run(["brief", "fix-review-lite", "work.plan.md"]);
 
-    assert.equal(brief.exit, 0, JSON.stringify(brief.output));
+  assert.equal(brief.exit, 0, JSON.stringify(brief.output));
 
-    const briefVal = narrow(
-      brief.value,
-      withFields({
-        briefPath: text,
-        diffPath: text,
-        citations: numeric,
-        unresolved: numeric,
-        withheld: numeric,
-      })
-    );
+  const briefVal = narrow(
+    brief.value,
+    withFields({
+      briefPath: text,
+      diffPath: text,
+      citations: numeric,
+      unresolved: numeric,
+      withheld: numeric,
+    })
+  );
 
-    const briefText = fs.readFileSync(briefVal.briefPath, "utf-8");
+  const briefText = fs.readFileSync(briefVal.briefPath, "utf-8");
 
-    // The brief's own listing keeps every listed name and withholds the ignored file.
-    assert.equal(briefVal.citations, LISTED.length);
+  // The brief's own listing keeps every listed name and withholds the ignored file.
+  assert.equal(briefVal.citations, LISTED.length);
 
-    for (const name of LISTED) {
-      assert.ok(briefText.includes(`\`${name}:1\``), name);
-    }
-
-    assert.ok(briefText.includes("`skipped.txt`: not listed"));
-    assert.ok(briefText.includes("`missing.ts`: no match"));
-    assert.equal(briefVal.unresolved, 1);
-    // Sensitive paths are search excludes; only the ignored file, the unsafe sensitive path and the unrenderable name are withheld.
-    assert.equal(briefVal.withheld, 3);
-    assert.match(
-      brief.output.summary,
-      /3 citations, 1 unresolved, 3 withheld/u
-    );
-
-    const diff = fs.readFileSync(briefVal.diffPath, "utf-8");
-
-    assert.match(diff, /^\+See `-x:1`, `foo\(:1`, `a\.b\[1\]\.txt:1`/mu);
-
-    const command = defined(/`git (?<args>grep [^`]+)`/u.exec(briefText)?.[1])
-      .replaceAll('"', "")
-      .split(" ");
-
-    assert.deepEqual(command.filter((arg) => arg.startsWith(":(")).toSorted(), [
-      ":(exclude,glob)??x??/a.md",
-      ":(exclude,glob)ops/my?secrets.env",
-      ":(exclude,literal).env",
-      ":(exclude,literal).scratch/dispatch-skills",
-      ":(exclude,literal)src/secrets.yaml",
-    ]);
-
-    // The explorer runs the rendered command; the brief tells it to add `-w` for a name with word characters at both ends.
-    const search = (name: string, flags: readonly string[] = []) =>
-      spawnSync(
-        "git",
-        command.flatMap((arg) => {
-          if (arg === "-e") {
-            return [...flags, arg];
-          }
-
-          return arg === "<name>" ? [name] : [arg];
-        }),
-        { cwd: f.root, encoding: "utf-8", windowsHide: true }
-      );
-
-    const dash = search("-x");
-
-    assert.equal(dash.status, 0, dash.stderr);
-
-    const dashHits = hitFiles(dash.stdout);
-
-    assert.ok(dashHits.has("src/consumer.ts"));
-
-    for (const hit of [
-      ".env",
-      "ops/my secrets.env",
-      "src/secrets.yaml",
-      "skipped.txt",
-      "{{x}}/a.md",
-    ]) {
-      assert.ok(!dashHits.has(hit), hit);
-    }
-
-    assert.ok(
-      ![...dashHits].some((hit) => hit.startsWith(".scratch/")),
-      "sessions root excluded"
-    );
-
-    const bracket = search("a.b[1].txt", ["-w"]);
-
-    assert.equal(bracket.status, 0, bracket.stderr);
-    assert.ok(hitFiles(bracket.stdout).has("src/consumer.ts"));
-
-    const paren = search("foo(");
-
-    assert.equal(paren.status, 0, paren.stderr);
-    assert.ok(hitFiles(paren.stdout).has("src/consumer.ts"));
-  } finally {
-    f.cleanup();
+  for (const name of LISTED) {
+    assert.ok(briefText.includes(`\`${name}:1\``), name);
   }
+
+  assert.ok(briefText.includes("`skipped.txt`: not listed"));
+  assert.ok(briefText.includes("`missing.ts`: no match"));
+  assert.equal(briefVal.unresolved, 1);
+  // Sensitive paths are search excludes; only the ignored file, the unsafe sensitive path and the unrenderable name are withheld.
+  assert.equal(briefVal.withheld, 3);
+  assert.match(brief.output.summary, /3 citations, 1 unresolved, 3 withheld/u);
+
+  const diff = fs.readFileSync(briefVal.diffPath, "utf-8");
+
+  assert.match(diff, /^\+See `-x:1`, `foo\(:1`, `a\.b\[1\]\.txt:1`/mu);
+
+  const command = defined(/`git (?<args>grep [^`]+)`/u.exec(briefText)?.[1])
+    .replaceAll('"', "")
+    .split(" ");
+
+  assert.deepEqual(command.filter((arg) => arg.startsWith(":(")).toSorted(), [
+    ":(exclude,glob)??x??/a.md",
+    ":(exclude,glob)ops/my?secrets.env",
+    ":(exclude,literal).env",
+    ":(exclude,literal).scratch/dispatch-skills",
+    ":(exclude,literal)src/secrets.yaml",
+  ]);
+
+  // The explorer runs the rendered command; the brief tells it to add `-w` for a name with word characters at both ends.
+  const search = (name: string, flags: readonly string[] = []) =>
+    spawnSync(
+      "git",
+      command.flatMap((arg) => {
+        if (arg === "-e") {
+          return [...flags, arg];
+        }
+
+        return arg === "<name>" ? [name] : [arg];
+      }),
+      { cwd: f.root, encoding: "utf-8", windowsHide: true }
+    );
+
+  const dash = search("-x");
+
+  assert.equal(dash.status, 0, dash.stderr);
+
+  const dashHits = hitFiles(dash.stdout);
+
+  assert.ok(dashHits.has("src/consumer.ts"));
+
+  for (const hit of [
+    ".env",
+    "ops/my secrets.env",
+    "src/secrets.yaml",
+    "skipped.txt",
+    "{{x}}/a.md",
+  ]) {
+    assert.ok(!dashHits.has(hit), hit);
+  }
+
+  assert.ok(
+    ![...dashHits].some((hit) => hit.startsWith(".scratch/")),
+    "sessions root excluded"
+  );
+
+  const bracket = search("a.b[1].txt", ["-w"]);
+
+  assert.equal(bracket.status, 0, bracket.stderr);
+  assert.ok(hitFiles(bracket.stdout).has("src/consumer.ts"));
+
+  const paren = search("foo(");
+
+  assert.equal(paren.status, 0, paren.stderr);
+  assert.ok(hitFiles(paren.stdout).has("src/consumer.ts"));
 });
 
 test("brief fix-review-lite withholds a symlink that resolves outside the repository", async (t) => {
@@ -500,7 +493,6 @@ test("brief fix-review-lite withholds a symlink that resolves outside the reposi
     assert.ok(briefText.includes("`linked.ts`: outside repository"));
     assert.ok(!briefText.includes("`linked.ts:1`"));
   } finally {
-    f.cleanup();
     fs.rmSync(outside, { recursive: true, force: true });
   }
 });
@@ -508,34 +500,30 @@ test("brief fix-review-lite withholds a symlink that resolves outside the reposi
 test("lint run --fix-review-lite from a repository subdirectory renders the canonical artifact brief", async () => {
   const { f, g } = await startRepo();
 
-  try {
-    await reviewAndAccept(f, g);
+  await reviewAndAccept(f, g);
 
-    const fields = fixPlan(f, g);
-    const subdirectory = path.join(f.root, "src");
+  const fields = fixPlan(f, g);
+  const subdirectory = path.join(f.root, "src");
 
-    // A relative target resolves against the process directory, so the real CLI runs from a subdirectory.
-    const { exit, output } = runRepoCli(
-      [
-        "lint",
-        "run",
-        path.relative(subdirectory, planFile(f)),
-        "--edit",
-        fields,
-        "--fix-review-lite",
-        "--session",
-        g.session,
-      ],
-      { cwd: subdirectory }
-    );
+  // A relative target resolves against the process directory, so the real CLI runs from a subdirectory.
+  const { exit, output } = runRepoCli(
+    [
+      "lint",
+      "run",
+      path.relative(subdirectory, planFile(f)),
+      "--edit",
+      fields,
+      "--fix-review-lite",
+      "--session",
+      g.session,
+    ],
+    { cwd: subdirectory }
+  );
 
-    assert.equal(exit, 0, JSON.stringify(output));
-    assert.equal(output.ok, true);
-    assert.doesNotMatch(output.summary, /nothing-to-review/u);
-    assert.ok(briefFiles(g).some((name) => name.startsWith("fix-review-lite")));
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(exit, 0, JSON.stringify(output));
+  assert.equal(output.ok, true);
+  assert.doesNotMatch(output.summary, /nothing-to-review/u);
+  assert.ok(briefFiles(g).some((name) => name.startsWith("fix-review-lite")));
 });
 
 test("brief fix-review-lite without a target renders the owed sync merge with its sides and repair, then the fix commits after the reviewed round without sensitive content, and the integration review ID renders again after a note", async () => {
@@ -544,184 +532,168 @@ test("brief fix-review-lite without a target renders the owed sync merge with it
     ".env": "DELETED_SECRET=1\n",
   });
 
-  try {
-    const fixed = await reviewFix(r, {
-      ".env": null,
-      "config/token[1].txt": "ADDED_SECRET\n",
-      "keep.txt": "fixed\n",
-    });
+  const fixed = await reviewFix(r, {
+    ".env": null,
+    "config/token[1].txt": "ADDED_SECRET\n",
+    "keep.txt": "fixed\n",
+  });
 
-    fs.writeFileSync(path.join(r.integration, "plain.txt"), "plain\n");
+  fs.writeFileSync(path.join(r.integration, "plain.txt"), "plain\n");
 
-    const committed = await r.run(["worktree", "commit", "--reason", "fix"]);
+  const committed = await r.run(["worktree", "commit", "--reason", "fix"]);
 
-    assert.equal(committed.exit, 0, JSON.stringify(committed));
+  assert.equal(committed.exit, 0, JSON.stringify(committed));
 
-    const plain = r.git(["rev-parse", "HEAD"], r.integration);
+  const plain = r.git(["rev-parse", "HEAD"], r.integration);
 
-    // A sync resolved by hand and a repair follow the fixes; both are sync debt, which comes first.
-    callerCommit(r, { "src/file.ts": "caller\n" });
-    refused(await deliver(r), "sync-conflict");
-    resolveInIntegration(r, { "src/file.ts": "resolved\n" });
-    refused(await deliver(r), "checks-required");
+  // A sync resolved by hand and a repair follow the fixes; both are sync debt, which comes first.
+  callerCommit(r, { "src/file.ts": "caller\n" });
+  refused(await deliver(r), "sync-conflict");
+  resolveInIntegration(r, { "src/file.ts": "resolved\n" });
+  refused(await deliver(r), "checks-required");
 
-    const merge = integrationHead(r);
-    const [, first = "", second = ""] = parentsOf(r, merge);
-    const mergeBase = r.git(["merge-base", first, second], r.integration);
-    const repaired = await repair(r, { "second.txt": "repaired\n" });
-    const synced = await syncBrief(r);
+  const merge = integrationHead(r);
+  const [, first = "", second = ""] = parentsOf(r, merge);
+  const mergeBase = r.git(["merge-base", first, second], r.integration);
+  const repaired = await repair(r, { "second.txt": "repaired\n" });
+  const synced = await syncBrief(r);
 
-    assert.equal(synced.value["merge"], merge);
-    assert.deepEqual(synced.value["noteSkeleton"], {
-      kind: "note",
-      by: "orchestrator",
-      key: `sync-review:${merge}:1`,
-      data: { text: `kind sync; commits=${merge},${repaired}` },
-    });
+  assert.equal(synced.value["merge"], merge);
+  assert.deepEqual(synced.value["noteSkeleton"], {
+    kind: "note",
+    by: "orchestrator",
+    key: `sync-review:${merge}:1`,
+    data: { text: `kind sync; commits=${merge},${repaired}` },
+  });
 
-    for (const fact of [first, second, mergeBase, repaired, "src/file.ts"]) {
-      assert.ok(synced.brief.includes(fact), fact);
-    }
-
-    // The path has three side sections and the repair one section.
-    const sides = sectionTitles(synced.diff);
-
-    assert.equal(sides.length, 4, sides.join("\n"));
-    assert.equal(
-      sides.filter((line) => line.includes("src/file.ts")).length,
-      3
-    );
-    assert.ok(defined(sides.at(-1)).includes(repaired));
-
-    for (const side of ["delivered", "caller", "resolved", "repaired"]) {
-      assert.match(synced.diff, new RegExp(`^\\+${side}$`, "mu"));
-    }
-
-    await noteLite(
-      r,
-      `sync-review:${merge}:1`,
-      `kind sync; commits=${merge},${repaired}`
-    );
-
-    const { value, brief, diff } = await syncBrief(r);
-
-    assert.equal(value["review"], "code-integration");
-    assert.equal(value["round"], 1);
-    assert.equal(value["noteKey"], "fix-review-lite:code-integration:1:1");
-    assert.deepEqual(value["noteSkeleton"], {
-      kind: "note",
-      by: "orchestrator",
-      key: "fix-review-lite:code-integration:1:1",
-      data: { text: `kind code; commits=${fixed},${plain}` },
-    });
-    assert.ok(brief.includes("R1-F001"));
-
-    const titles = sectionTitles(diff);
-
-    assert.equal(titles.length, 2, titles.join("\n"));
-    assert.ok(defined(titles[0]).includes(fixed));
-    assert.ok(defined(titles[1]).includes(plain));
-    assert.match(diff, /^\+fixed$/mu);
-    assert.match(diff, /^\+plain$/mu);
-    assert.doesNotMatch(diff, /^\+(?:caller|repaired|resolved)$/mu);
-
-    // The sensitive paths that the review fix deletes and adds are listed without their content.
-    assert.doesNotMatch(diff, /DELETED_SECRET|ADDED_SECRET/u);
-    assert.equal(value["withheld"], 2);
-
-    const withheld = defined(brief.split("Withheld paths.")[1]);
-
-    assert.ok(withheld.includes("`.env`"));
-    assert.ok(withheld.includes("`config/token[1].txt`"));
-
-    await noteLite(
-      r,
-      "fix-review-lite:code-integration:1:1",
-      `kind code; commits=${fixed},${plain}`
-    );
-    refused(await r.run(["brief", "fix-review-lite"]), "nothing-to-review");
-
-    const again = await r.run(["brief", "fix-review-lite", "code-integration"]);
-
-    assert.equal(again.exit, 0, JSON.stringify(again));
-    assert.ok(isRecord(again.value));
-    assert.equal(
-      again.value["noteKey"],
-      "fix-review-lite:code-integration:1:2"
-    );
-  } finally {
-    r.cleanup();
+  for (const fact of [first, second, mergeBase, repaired, "src/file.ts"]) {
+    assert.ok(synced.brief.includes(fact), fact);
   }
+
+  // The path has three side sections and the repair one section.
+  const sides = sectionTitles(synced.diff);
+
+  assert.equal(sides.length, 4, sides.join("\n"));
+  assert.equal(sides.filter((line) => line.includes("src/file.ts")).length, 3);
+  assert.ok(defined(sides.at(-1)).includes(repaired));
+
+  for (const side of ["delivered", "caller", "resolved", "repaired"]) {
+    assert.match(synced.diff, new RegExp(`^\\+${side}$`, "mu"));
+  }
+
+  await noteLite(
+    r,
+    `sync-review:${merge}:1`,
+    `kind sync; commits=${merge},${repaired}`
+  );
+
+  const { value, brief, diff } = await syncBrief(r);
+
+  assert.equal(value["review"], "code-integration");
+  assert.equal(value["round"], 1);
+  assert.equal(value["noteKey"], "fix-review-lite:code-integration:1:1");
+  assert.deepEqual(value["noteSkeleton"], {
+    kind: "note",
+    by: "orchestrator",
+    key: "fix-review-lite:code-integration:1:1",
+    data: { text: `kind code; commits=${fixed},${plain}` },
+  });
+  assert.ok(brief.includes("R1-F001"));
+
+  const titles = sectionTitles(diff);
+
+  assert.equal(titles.length, 2, titles.join("\n"));
+  assert.ok(defined(titles[0]).includes(fixed));
+  assert.ok(defined(titles[1]).includes(plain));
+  assert.match(diff, /^\+fixed$/mu);
+  assert.match(diff, /^\+plain$/mu);
+  assert.doesNotMatch(diff, /^\+(?:caller|repaired|resolved)$/mu);
+
+  // The sensitive paths that the review fix deletes and adds are listed without their content.
+  assert.doesNotMatch(diff, /DELETED_SECRET|ADDED_SECRET/u);
+  assert.equal(value["withheld"], 2);
+
+  const withheld = defined(brief.split("Withheld paths.")[1]);
+
+  assert.ok(withheld.includes("`.env`"));
+  assert.ok(withheld.includes("`config/token[1].txt`"));
+
+  await noteLite(
+    r,
+    "fix-review-lite:code-integration:1:1",
+    `kind code; commits=${fixed},${plain}`
+  );
+  refused(await r.run(["brief", "fix-review-lite"]), "nothing-to-review");
+
+  const again = await r.run(["brief", "fix-review-lite", "code-integration"]);
+
+  assert.equal(again.exit, 0, JSON.stringify(again));
+  assert.ok(isRecord(again.value));
+  assert.equal(again.value["noteKey"], "fix-review-lite:code-integration:1:2");
 });
 
 test("brief fix-review-lite renders a worktree review as the last done round's snapshot against a fresh snapshot, holding only post-review edits and untracked files and withholding a sensitive one", async () => {
   const { r, review, lite } = await reviewingRepo();
 
-  try {
-    writeRoot(r, {
-      "edited.txt": "edited before review\n",
-      "reviewed.txt": "reviewed dirty content\n",
-    });
+  writeRoot(r, {
+    "edited.txt": "edited before review\n",
+    "reviewed.txt": "reviewed dirty content\n",
+  });
 
-    const id = await review("worktree");
-    const dir = path.join(r.session, ".state/reviews", id);
-    const first = path.join(dir, "round-1");
+  const id = await review("worktree");
+  const dir = path.join(r.session, ".state/reviews", id);
+  const first = path.join(dir, "round-1");
 
-    // A confirmation-only last round reviews no fixes, so the brief still renders round 1.
-    fs.cpSync(first, path.join(dir, "round-2"), { recursive: true });
-    fs.rmSync(path.join(dir, "round-2/gen-1"), { recursive: true });
+  // A confirmation-only last round reviews no fixes, so the brief still renders round 1.
+  fs.cpSync(first, path.join(dir, "round-2"), { recursive: true });
+  fs.rmSync(path.join(dir, "round-2/gen-1"), { recursive: true });
 
-    const round = parseJson(
-      fs.readFileSync(path.join(first, "round.json"), "utf-8")
-    );
+  const round = parseJson(
+    fs.readFileSync(path.join(first, "round.json"), "utf-8")
+  );
 
-    assert.ok(isRecord(round));
-    fs.writeFileSync(
-      path.join(dir, "round-2/round.json"),
-      JSON.stringify({ ...round, round: 2, mode: "confirmation" })
-    );
+  assert.ok(isRecord(round));
+  fs.writeFileSync(
+    path.join(dir, "round-2/round.json"),
+    JSON.stringify({ ...round, round: 2, mode: "confirmation" })
+  );
 
-    writeRoot(r, {
-      "edited.txt": "edited after review\n",
-      "new.txt": "brand new\n",
-      ".env": "ADDED_SECRET\n",
-    });
+  writeRoot(r, {
+    "edited.txt": "edited after review\n",
+    "new.txt": "brand new\n",
+    ".env": "ADDED_SECRET\n",
+  });
 
-    const result = await lite(id);
+  const result = await lite(id);
 
-    assert.equal(result.exit, 0, JSON.stringify(result));
-    assert.ok(isRecord(result.value));
-    assert.equal(result.value["review"], id);
-    assert.equal(result.value["round"], 1);
-    assert.equal(result.value["noteKey"], `fix-review-lite:${id}:1:1`);
-    assert.equal(result.value["withheld"], 1);
+  assert.equal(result.exit, 0, JSON.stringify(result));
+  assert.ok(isRecord(result.value));
+  assert.equal(result.value["review"], id);
+  assert.equal(result.value["round"], 1);
+  assert.equal(result.value["noteKey"], `fix-review-lite:${id}:1:1`);
+  assert.equal(result.value["withheld"], 1);
 
-    const { diffPath, briefPath } = narrow(
-      result.value,
-      withFields({ diffPath: text, briefPath: text })
-    );
+  const { diffPath, briefPath } = narrow(
+    result.value,
+    withFields({ diffPath: text, briefPath: text })
+  );
 
-    const diff = fs.readFileSync(diffPath, "utf-8");
+  const diff = fs.readFileSync(diffPath, "utf-8");
 
-    assert.match(diff, /^\+edited after review$/mu);
-    assert.match(diff, /^\+brand new$/mu);
-    assert.doesNotMatch(diff, /reviewed dirty content|ADDED_SECRET/u);
-    const rendered = fs.readFileSync(briefPath, "utf-8");
+  assert.match(diff, /^\+edited after review$/mu);
+  assert.match(diff, /^\+brand new$/mu);
+  assert.doesNotMatch(diff, /reviewed dirty content|ADDED_SECRET/u);
+  const rendered = fs.readFileSync(briefPath, "utf-8");
 
-    assert.ok(
-      rendered.includes("`.env`"),
-      "the withheld list names the sensitive path"
-    );
-    assert.ok(rendered.includes("Reviewed snapshot"));
-    assert.ok(
-      rendered.includes(
-        `Repository root: \`${fs.realpathSync.native(r.root)}\``
-      ),
-      "a worktree brief keeps the caller root"
-    );
-  } finally {
-    r.cleanup();
-  }
+  assert.ok(
+    rendered.includes("`.env`"),
+    "the withheld list names the sensitive path"
+  );
+  assert.ok(rendered.includes("Reviewed snapshot"));
+  assert.ok(
+    rendered.includes(`Repository root: \`${fs.realpathSync.native(r.root)}\``),
+    "a worktree brief keeps the caller root"
+  );
 });
 
 test("a textconv driver of the repository never hides a change from an input diff", async (t) => {

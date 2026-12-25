@@ -230,7 +230,6 @@ export const recordPlanChecks = async (
       path: file,
     });
 
-    // oxlint-disable-next-line eslint/no-await-in-loop -- one ledger keeps one append order
     await appendOne(f.session, { kind: "evidence", by: "tool", data }, f.deps);
     paths.set(command, file);
   }

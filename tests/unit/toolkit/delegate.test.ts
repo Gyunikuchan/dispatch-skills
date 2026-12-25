@@ -146,582 +146,521 @@ const fixture = (native = false) => {
 test("delegate run returns sanitized source answers and launches a new completed attempt", async () => {
   const f = fixture();
 
-  try {
-    f.script(
-      "codex",
-      "answer",
-      "\u001B[31mUseful `answer`\u001B[0m\n```sh\nsecret\n```\n<!--visible-->"
-    );
-    assert.equal(fs.existsSync(f.digestDirectory()), false);
-    const first = await f.call();
-    assert.equal(first.exit, 0);
-    assert.equal(
-      fs.existsSync(
-        path.join(f.digestDirectory(), "attempt-1", "answers.json")
-      ),
-      true
-    );
-    assert.deepEqual(first.value.answers, [
-      {
+  f.script(
+    "codex",
+    "answer",
+    "\u001B[31mUseful `answer`\u001B[0m\n```sh\nsecret\n```\n<!--visible-->"
+  );
+  assert.equal(fs.existsSync(f.digestDirectory()), false);
+  const first = await f.call();
+  assert.equal(first.exit, 0);
+  assert.equal(
+    fs.existsSync(path.join(f.digestDirectory(), "attempt-1", "answers.json")),
+    true
+  );
+  assert.deepEqual(first.value.answers, [
+    {
+      slot: "codex[0]",
+      platform: "codex",
+      responder: {
         slot: "codex[0]",
         platform: "codex",
-        responder: {
-          slot: "codex[0]",
-          platform: "codex",
-          model: "answer",
-          native: false,
-        },
-        text: "Useful answer &lt;!--visible--&gt;",
+        model: "answer",
+        native: false,
       },
-    ]);
-    assert.match(first.output.summary, /^delegate: 1 answers, 0 failed$/u);
-    const callResult = await f.call();
+      text: "Useful answer &lt;!--visible--&gt;",
+    },
+  ]);
+  assert.match(first.output.summary, /^delegate: 1 answers, 0 failed$/u);
+  const callResult = await f.call();
 
-    assert.equal(callResult.exit, 0);
-    assert.equal(f.launches.length, 2);
-    assert.match(defined(f.launches[1]).request.promptPath, /attempt-2/u);
+  assert.equal(callResult.exit, 0);
+  assert.equal(f.launches.length, 2);
+  assert.match(defined(f.launches[1]).request.promptPath, /attempt-2/u);
 
-    const firstPrompt = fs.readFileSync(
-      defined(f.launches[0]).request.promptPath,
-      "utf-8"
-    );
+  const firstPrompt = fs.readFileSync(
+    defined(f.launches[0]).request.promptPath,
+    "utf-8"
+  );
 
-    assert.match(firstPrompt, /Why does this work\?/u);
-    assert.match(firstPrompt, /Platform delegates receive a `\[DEADLINE\]`/u);
-    assert.doesNotMatch(firstPrompt, /CLI delegates/u);
-    assert.equal(f.launches[0]?.request.sessionRoot, f.session);
-    assert.deepEqual(foldLedger(f.session).records, []);
-  } finally {
-    f.cleanup();
-  }
+  assert.match(firstPrompt, /Why does this work\?/u);
+  assert.match(firstPrompt, /Platform delegates receive a `\[DEADLINE\]`/u);
+  assert.doesNotMatch(firstPrompt, /CLI delegates/u);
+  assert.equal(f.launches[0]?.request.sessionRoot, f.session);
+  assert.deepEqual(foldLedger(f.session).records, []);
 });
 
 test("delegate run takes the question from stdin - or inline --text and refuses a question file beside --text or a blank --text", async () => {
   const f = fixture();
 
-  try {
-    f.script("codex", "answer", "Answer");
+  f.script("codex", "answer", "Answer");
 
-    const host = defaultTestHost(f.deps.skillRoot);
+  const host = defaultTestHost(f.deps.skillRoot);
 
-    const run = async (exit: number, args: string[], stdin?: string) =>
-      await expectCall(f, exit, ["delegate", "run", ...args, "--host", host], {
-        readStdin: () => defined(stdin, "stdin"),
-      });
+  const run = async (exit: number, args: string[], stdin?: string) =>
+    await expectCall(f, exit, ["delegate", "run", ...args, "--host", host], {
+      readStdin: () => defined(stdin, "stdin"),
+    });
 
-    await run(0, ["-"], "\uFEFFQuestion via stdin?");
-    await run(0, ["--text", "Question via inline?"]);
-    assert.deepEqual(
-      f.launches.map(
-        ({ request }) =>
-          /Question via (?<form>\w+)\?/u.exec(
-            fs.readFileSync(request.promptPath, "utf-8")
-          )?.groups?.["form"]
-      ),
-      ["stdin", "inline"]
-    );
+  await run(0, ["-"], "\uFEFFQuestion via stdin?");
+  await run(0, ["--text", "Question via inline?"]);
+  assert.deepEqual(
+    f.launches.map(
+      ({ request }) =>
+        /Question via (?<form>\w+)\?/u.exec(
+          fs.readFileSync(request.promptPath, "utf-8")
+        )?.groups?.["form"]
+    ),
+    ["stdin", "inline"]
+  );
 
-    for (const refused of [
-      [f.question, "--text", "Conflict?"],
-      ["--text", "   "],
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed against the same session
-      const { output } = await run(1, refused);
+  for (const refused of [
+    [f.question, "--text", "Conflict?"],
+    ["--text", "   "],
+  ]) {
+    const { output } = await run(1, refused);
 
-      assert.equal(output.reason, "invalid-input", refused.join(" "));
-    }
-
-    assert.equal(f.launches.length, 2);
-  } finally {
-    f.cleanup();
+    assert.equal(output.reason, "invalid-input", refused.join(" "));
   }
+
+  assert.equal(f.launches.length, 2);
 });
 
 test("delegate run launches without stableBriefPath and spills beside the slot log", async () => {
   const f = fixture();
 
-  try {
-    f.script("codex", "answer", "Useful answer");
-    const result = await f.call();
-    assert.equal(result.exit, 0);
-    const { request } = defined(f.launches[0]);
-    assert.equal(request.stableBriefPath, undefined);
-    assert.equal(request.briefPath, `${request.logPath}.spill.md`);
-  } finally {
-    f.cleanup();
-  }
+  f.script("codex", "answer", "Useful answer");
+  const result = await f.call();
+  assert.equal(result.exit, 0);
+  const { request } = defined(f.launches[0]);
+  assert.equal(request.stableBriefPath, undefined);
+  assert.equal(request.briefPath, `${request.logPath}.spill.md`);
 });
 
 test("delegate run refuses missing input before launch", async () => {
   const f = fixture();
 
-  try {
-    fs.unlinkSync(f.question);
-    const missing = await f.call();
-    assert.equal(missing.exit, 1);
-    assert.equal(missing.output.reason, "invalid-input");
-    assert.equal(f.launches.length, 0);
-  } finally {
-    f.cleanup();
-  }
+  fs.unlinkSync(f.question);
+  const missing = await f.call();
+  assert.equal(missing.exit, 1);
+  assert.equal(missing.output.reason, "invalid-input");
+  assert.equal(f.launches.length, 0);
 });
 
 test("delegate run exposes platform failures and retries the unfinished attempt", async () => {
   const f = fixture();
 
-  try {
-    f.script("codex", "answer", {
-      status: "fail",
-      cls: "auth",
-      detail: "login required",
-    });
-    const failed = await f.call();
-    assert.equal(failed.exit, 2);
-    assert.equal(failed.output.reason, "delegate-failed");
-    assert.equal(failed.value.failed?.[0]?.cls, "auth");
-    f.script("codex", "answer", "recovered");
-    const callResult2 = await f.call();
+  f.script("codex", "answer", {
+    status: "fail",
+    cls: "auth",
+    detail: "login required",
+  });
+  const failed = await f.call();
+  assert.equal(failed.exit, 2);
+  assert.equal(failed.output.reason, "delegate-failed");
+  assert.equal(failed.value.failed?.[0]?.cls, "auth");
+  f.script("codex", "answer", "recovered");
+  const callResult2 = await f.call();
 
-    assert.equal(callResult2.exit, 0);
-    assert.match(defined(f.launches[1]).request.promptPath, /attempt-1/u);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(callResult2.exit, 0);
+  assert.match(defined(f.launches[1]).request.promptPath, /attempt-1/u);
 });
 
 test("delegate run holds an exclusive lease while a delegate is active", async () => {
   const f = fixture();
 
-  try {
-    let release!: () => void;
-    let started!: () => void;
+  let release!: () => void;
+  let started!: () => void;
 
-    // oxlint-disable-next-line promise/avoid-new -- deferred gate releases the delegate from the test driver
-    const active = new Promise<void>((resolve) => {
-      started = resolve;
-    });
+  // oxlint-disable-next-line promise/avoid-new -- deferred gate releases the delegate from the test driver
+  const active = new Promise<void>((resolve) => {
+    started = resolve;
+  });
 
-    // oxlint-disable-next-line promise/avoid-new -- deferred gate releases the delegate from the test driver
-    const waiting = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+  // oxlint-disable-next-line promise/avoid-new -- deferred gate releases the delegate from the test driver
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
 
-    f.deps.delegate = async () => {
-      started();
-      await waiting;
+  f.deps.delegate = async () => {
+    started();
+    await waiting;
 
-      return {
-        outcome: { status: "ok", text: "done", sessionId: null },
-        invocations: [],
-      };
+    return {
+      outcome: { status: "ok", text: "done", sessionId: null },
+      invocations: [],
     };
+  };
 
-    f.deps.isAlive = () => true;
+  f.deps.isAlive = () => true;
 
-    const first = expectCall(f, 0, [
-      "delegate",
-      "run",
-      f.question,
-      "--host",
-      "opencode",
-    ]);
+  const first = expectCall(f, 0, [
+    "delegate",
+    "run",
+    f.question,
+    "--host",
+    "opencode",
+  ]);
 
-    await Promise.race([active, first]);
-    assert.deepEqual(leaseNames(f.session), [`delegate:${f.digest()}`]);
-    const held = await f.call();
-    assert.equal(held.exit, 3);
-    assert.equal(held.output.reason, "lock-held");
-    release();
-    await first;
-    assert.deepEqual(leaseNames(f.session), []);
-    assert.equal(fs.existsSync(path.join(f.digestDirectory(), "claim")), false);
-  } finally {
-    f.cleanup();
-  }
+  await Promise.race([active, first]);
+  assert.deepEqual(leaseNames(f.session), [`delegate:${f.digest()}`]);
+  const held = await f.call();
+  assert.equal(held.exit, 3);
+  assert.equal(held.output.reason, "lock-held");
+  release();
+  await first;
+  assert.deepEqual(leaseNames(f.session), []);
+  assert.equal(fs.existsSync(path.join(f.digestDirectory(), "claim")), false);
 });
 
 test("delegate run refuses a live lease owner and takes over a dead one", async () => {
   const f = fixture();
 
-  try {
-    f.script("codex", "answer", "Useful answer");
-    f.seedLease(99);
-    f.deps.isAlive = () => true;
-    const refused = await f.call();
-    assert.equal(refused.exit, 3);
-    assert.equal(refused.output.reason, "lock-held");
-    assert.equal(f.launches.length, 0);
-    assert.deepEqual(leaseNames(f.session), [`delegate:${f.digest()}`]);
+  f.script("codex", "answer", "Useful answer");
+  f.seedLease(99);
+  f.deps.isAlive = () => true;
+  const refused = await f.call();
+  assert.equal(refused.exit, 3);
+  assert.equal(refused.output.reason, "lock-held");
+  assert.equal(f.launches.length, 0);
+  assert.deepEqual(leaseNames(f.session), [`delegate:${f.digest()}`]);
 
-    f.deps.isAlive = () => false;
-    const taken = await f.call();
-    assert.equal(taken.exit, 0);
-    assert.equal(f.launches.length, 1);
-    assert.deepEqual(leaseNames(f.session), []);
-  } finally {
-    f.cleanup();
-  }
+  f.deps.isAlive = () => false;
+  const taken = await f.call();
+  assert.equal(taken.exit, 0);
+  assert.equal(f.launches.length, 1);
+  assert.deepEqual(leaseNames(f.session), []);
 });
 
 test("delegate run promotes native replies before publishing answers", async () => {
   const f = fixture(true);
 
-  try {
-    const pending = await f.call();
-    assert.equal(pending.exit, 4);
-    assert.equal(pending.output.reason, "native-pending");
-    assert.ok(
-      pending.output.summary.includes("launch: model answer, effort high")
-    );
-    const native = pending.value.native?.[0];
-    assert.ok(native);
-    const prompt = fs.readFileSync(native.promptPath, "utf-8");
-    assert.match(prompt, /Why does this work\?/u);
-    assert.ok(
-      prompt.includes(
-        `[REPLY FILE EXCEPTION]: You may write only to \`${native.replyPath}\``
-      )
-    );
-    assert.ok(
-      prompt.includes(
-        // NOTE: parity: the shipped delegate prompt carries this sentence once, so the test repeats it to catch a reworded limit.
-        "Work read-only: output only your reply; launch no subagents."
-      )
-    );
-    assert.doesNotMatch(prompt, /edit no files/iu);
+  const pending = await f.call();
+  assert.equal(pending.exit, 4);
+  assert.equal(pending.output.reason, "native-pending");
+  assert.ok(
+    pending.output.summary.includes("launch: model answer, effort high")
+  );
+  const native = pending.value.native?.[0];
+  assert.ok(native);
+  const prompt = fs.readFileSync(native.promptPath, "utf-8");
+  assert.match(prompt, /Why does this work\?/u);
+  assert.ok(
+    prompt.includes(
+      `[REPLY FILE EXCEPTION]: You may write only to \`${native.replyPath}\``
+    )
+  );
+  assert.ok(
+    prompt.includes(
+      // NOTE: parity: the shipped delegate prompt carries this sentence once, so the test repeats it to catch a reworded limit.
+      "Work read-only: output only your reply; launch no subagents."
+    )
+  );
+  assert.doesNotMatch(prompt, /edit no files/iu);
 
-    const answers = path.join(
-      path.dirname(path.dirname(native.promptPath)),
-      "answers.json"
-    );
+  const answers = path.join(
+    path.dirname(path.dirname(native.promptPath)),
+    "answers.json"
+  );
 
-    assert.equal(fs.existsSync(answers), false);
-    fs.writeFileSync(native.replyPath, "```sh\ninvalid\n```");
-    const invalid = await f.call();
-    assert.equal(invalid.exit, 4);
-    assert.match(invalid.value.native?.[0]?.error ?? "", /empty/iu);
-    assert.equal(fs.existsSync(answers), false);
-    fs.writeFileSync(native.replyPath, "Native `answer`");
-    const done = await f.call();
-    assert.equal(done.exit, 0);
-    assert.equal(done.value.answers?.[0]?.text, "Native answer");
-    assert.deepEqual(done.value.answers?.[0]?.responder, {
-      slot: "codex[0]",
-      platform: "codex",
-      model: "answer",
-      effort: "high",
-      native: true,
-    });
-    assert.deepEqual(
-      readJson(answers, withFields({ answers: listOf(answerCheck) })).answers,
-      done.value.answers
-    );
-    assert.equal(f.launches.length, 0);
-    assert.deepEqual(foldLedger(f.session).records, []);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(fs.existsSync(answers), false);
+  fs.writeFileSync(native.replyPath, "```sh\ninvalid\n```");
+  const invalid = await f.call();
+  assert.equal(invalid.exit, 4);
+  assert.match(invalid.value.native?.[0]?.error ?? "", /empty/iu);
+  assert.equal(fs.existsSync(answers), false);
+  fs.writeFileSync(native.replyPath, "Native `answer`");
+  const done = await f.call();
+  assert.equal(done.exit, 0);
+  assert.equal(done.value.answers?.[0]?.text, "Native answer");
+  assert.deepEqual(done.value.answers?.[0]?.responder, {
+    slot: "codex[0]",
+    platform: "codex",
+    model: "answer",
+    effort: "high",
+    native: true,
+  });
+  assert.deepEqual(
+    readJson(answers, withFields({ answers: listOf(answerCheck) })).answers,
+    done.value.answers
+  );
+  assert.equal(f.launches.length, 0);
+  assert.deepEqual(foldLedger(f.session).records, []);
 });
 
 test("delegate run consumes a native-first-only roster after one launch call", async () => {
   const f = fixture();
 
-  try {
-    fs.writeFileSync(
-      path.join(f.deps.skillRoot, "config.jsonc"),
-      JSON.stringify({
-        reasoning: {
-          claude: { targets: [{ medium: { model: "target" } }] },
-        },
-      })
-    );
-    f.caller.host = "claude";
-    f.deps.liveness = { claude: true, agy: true };
-    const launched = await f.call();
-    assert.equal(launched.output.reason, "native-pending");
-    // No CLI work remains, so the launch result carries no pending wave.
-    assert.equal(launched.value.cliWave, "done");
-    assert.equal(launched.value.native?.length, 1);
-    assert.equal(f.launches.length, 0);
-    assert.match(launched.output.summary, /1 native slot/u);
-    assert.doesNotMatch(launched.output.summary, /CLI wave/iu);
-    assert.match(launched.output.summary, /rerun to consume/u);
-    const replyPath = launched.value.native?.[0]?.replyPath;
-    fs.writeFileSync(defined(replyPath), "Native answer");
-    const done = await f.call();
-    assert.equal(done.exit, 0);
-    assert.equal(done.value.answers?.length, 1);
-    assert.equal(f.launches.length, 0);
-  } finally {
-    f.cleanup();
-  }
+  fs.writeFileSync(
+    path.join(f.deps.skillRoot, "config.jsonc"),
+    JSON.stringify({
+      reasoning: {
+        claude: { targets: [{ medium: { model: "target" } }] },
+      },
+    })
+  );
+  f.caller.host = "claude";
+  f.deps.liveness = { claude: true, agy: true };
+  const launched = await f.call();
+  assert.equal(launched.output.reason, "native-pending");
+  // No CLI work remains, so the launch result carries no pending wave.
+  assert.equal(launched.value.cliWave, "done");
+  assert.equal(launched.value.native?.length, 1);
+  assert.equal(f.launches.length, 0);
+  assert.match(launched.output.summary, /1 native slot/u);
+  assert.doesNotMatch(launched.output.summary, /CLI wave/iu);
+  assert.match(launched.output.summary, /rerun to consume/u);
+  const replyPath = launched.value.native?.[0]?.replyPath;
+  fs.writeFileSync(defined(replyPath), "Native answer");
+  const done = await f.call();
+  assert.equal(done.exit, 0);
+  assert.equal(done.value.answers?.length, 1);
+  assert.equal(f.launches.length, 0);
 });
 
 test("delegate run follows native-first launch wave consume order with a cli slot", async () => {
   const f = fixture();
 
-  try {
-    fs.writeFileSync(
-      path.join(f.deps.skillRoot, "config.jsonc"),
-      JSON.stringify({
-        reasoning: {
-          claude: { targets: [{ medium: { model: "target" } }] },
-          agy: { targets: [{ medium: { model: "answer" } }] },
-        },
-      })
-    );
-    f.caller.host = "claude";
-    f.deps.liveness = { claude: true, agy: true };
-    f.script("agy", "answer", "Cli answer");
-    const pins = ["--pins", "(claude,agy)"];
-    const launched = await f.call(...pins);
-    assert.equal(launched.output.reason, "native-pending");
-    assert.equal(launched.value.cliWave, "pending");
-    assert.equal(launched.value.native?.length, 1);
-    assert.equal(f.launches.length, 0);
-    const lower = launched.output.summary.toLowerCase();
-    assert.ok(
-      lower.includes("launch") &&
-        lower.indexOf("launch") < lower.indexOf("rerun"),
-      launched.output.summary
-    );
-    const waved = await f.call(...pins);
-    assert.equal(waved.output.reason, "native-pending");
-    assert.equal(waved.value.cliWave, "done");
-    assert.ok(f.launches.some((launch) => launch.platform === "agy"));
-    assert.doesNotMatch(waved.output.summary, /at once/iu);
-    assert.doesNotMatch(waved.output.summary, /launch them now/iu);
+  fs.writeFileSync(
+    path.join(f.deps.skillRoot, "config.jsonc"),
+    JSON.stringify({
+      reasoning: {
+        claude: { targets: [{ medium: { model: "target" } }] },
+        agy: { targets: [{ medium: { model: "answer" } }] },
+      },
+    })
+  );
+  f.caller.host = "claude";
+  f.deps.liveness = { claude: true, agy: true };
+  f.script("agy", "answer", "Cli answer");
+  const pins = ["--pins", "(claude,agy)"];
+  const launched = await f.call(...pins);
+  assert.equal(launched.output.reason, "native-pending");
+  assert.equal(launched.value.cliWave, "pending");
+  assert.equal(launched.value.native?.length, 1);
+  assert.equal(f.launches.length, 0);
+  const lower = launched.output.summary.toLowerCase();
+  assert.ok(
+    lower.includes("launch") &&
+      lower.indexOf("launch") < lower.indexOf("rerun"),
+    launched.output.summary
+  );
+  const waved = await f.call(...pins);
+  assert.equal(waved.output.reason, "native-pending");
+  assert.equal(waved.value.cliWave, "done");
+  assert.ok(f.launches.some((launch) => launch.platform === "agy"));
+  assert.doesNotMatch(waved.output.summary, /at once/iu);
+  assert.doesNotMatch(waved.output.summary, /launch them now/iu);
 
-    for (const { output } of [launched, waved]) {
-      assert.match(output.summary, /each native entry/u);
-      assert.match(output.summary, /returned inline to that path/u);
-      // The key differs by action (`pending` for review, `native` for delegate run), so the text names neither.
-      assert.doesNotMatch(output.summary, /`(?:native|pending)`/u);
-    }
-
-    const wavedReplyPath = waved.value.native?.[0]?.replyPath;
-    assert.ok((wavedReplyPath ?? "").length > 0);
-    fs.writeFileSync(defined(wavedReplyPath), "Native answer");
-    const done = await f.call(...pins);
-    assert.equal(done.exit, 0);
-    assert.equal(done.value.answers?.length, 2);
-  } finally {
-    f.cleanup();
+  for (const { output } of [launched, waved]) {
+    assert.match(output.summary, /each native entry/u);
+    assert.match(output.summary, /returned inline to that path/u);
+    // The key differs by action (`pending` for review, `native` for delegate run), so the text names neither.
+    assert.doesNotMatch(output.summary, /`(?:native|pending)`/u);
   }
+
+  const wavedReplyPath = waved.value.native?.[0]?.replyPath;
+  assert.ok((wavedReplyPath ?? "").length > 0);
+  fs.writeFileSync(defined(wavedReplyPath), "Native answer");
+  const done = await f.call(...pins);
+  assert.equal(done.exit, 0);
+  assert.equal(done.value.answers?.length, 2);
 });
 
 test("delegate run keeps an unusable native reply pending in place after the cli wave", async () => {
   const f = fixture();
 
-  try {
-    fs.writeFileSync(
-      path.join(f.deps.skillRoot, "config.jsonc"),
-      JSON.stringify({
-        reasoning: {
-          claude: { targets: [{ medium: { model: "target" } }] },
-          agy: { targets: [{ medium: { model: "answer" } }] },
-        },
-      })
-    );
-    f.caller.host = "claude";
-    f.deps.liveness = { claude: true, agy: true };
-    f.script("agy", "answer", "Cli answer");
-    const pins = ["--pins", "(claude,agy)"];
-    const launched = await f.call(...pins);
-    assert.equal(launched.output.reason, "native-pending");
+  fs.writeFileSync(
+    path.join(f.deps.skillRoot, "config.jsonc"),
+    JSON.stringify({
+      reasoning: {
+        claude: { targets: [{ medium: { model: "target" } }] },
+        agy: { targets: [{ medium: { model: "answer" } }] },
+      },
+    })
+  );
+  f.caller.host = "claude";
+  f.deps.liveness = { claude: true, agy: true };
+  f.script("agy", "answer", "Cli answer");
+  const pins = ["--pins", "(claude,agy)"];
+  const launched = await f.call(...pins);
+  assert.equal(launched.output.reason, "native-pending");
 
-    const replyPath = defined(launched.value.native?.[0]?.replyPath);
+  const replyPath = defined(launched.value.native?.[0]?.replyPath);
 
-    const unusable = "```sh\ninvalid\n```";
-    fs.writeFileSync(replyPath, unusable);
-    const held = await f.call(...pins);
-    assert.equal(held.output.reason, "native-pending");
-    assert.equal(held.value.cliWave, "done");
-    assert.equal(fs.readFileSync(replyPath, "utf-8"), unusable);
-    assert.equal(fs.existsSync(`${replyPath}.invalid-1`), false);
+  const unusable = "```sh\ninvalid\n```";
+  fs.writeFileSync(replyPath, unusable);
+  const held = await f.call(...pins);
+  assert.equal(held.output.reason, "native-pending");
+  assert.equal(held.value.cliWave, "done");
+  assert.equal(fs.readFileSync(replyPath, "utf-8"), unusable);
+  assert.equal(fs.existsSync(`${replyPath}.invalid-1`), false);
 
-    fs.writeFileSync(replyPath, "Native answer");
-    const done = await f.call(...pins);
-    assert.equal(done.exit, 0, JSON.stringify(done.output));
-    assert.equal(done.value.answers?.length, 2);
-  } finally {
-    f.cleanup();
-  }
+  fs.writeFileSync(replyPath, "Native answer");
+  const done = await f.call(...pins);
+  assert.equal(done.exit, 0, JSON.stringify(done.output));
+  assert.equal(done.value.answers?.length, 2);
 });
 
 test("delegate run settles a ready native reply in the same call as the cli wave", async () => {
   const f = fixture();
 
-  try {
-    fs.writeFileSync(
-      path.join(f.deps.skillRoot, "config.jsonc"),
-      JSON.stringify({
-        reasoning: {
-          claude: { targets: [{ medium: { model: "target" } }] },
-          agy: { targets: [{ medium: { model: "answer" } }] },
-        },
-      })
-    );
-    f.caller.host = "claude";
-    f.deps.liveness = { claude: true, agy: true };
-    f.script("agy", "answer", "Cli answer");
-    const pins = ["--pins", "(claude,agy)"];
-    const launched = await f.call(...pins);
-    assert.equal(launched.output.reason, "native-pending");
+  fs.writeFileSync(
+    path.join(f.deps.skillRoot, "config.jsonc"),
+    JSON.stringify({
+      reasoning: {
+        claude: { targets: [{ medium: { model: "target" } }] },
+        agy: { targets: [{ medium: { model: "answer" } }] },
+      },
+    })
+  );
+  f.caller.host = "claude";
+  f.deps.liveness = { claude: true, agy: true };
+  f.script("agy", "answer", "Cli answer");
+  const pins = ["--pins", "(claude,agy)"];
+  const launched = await f.call(...pins);
+  assert.equal(launched.output.reason, "native-pending");
 
-    fs.writeFileSync(
-      defined(launched.value.native?.[0]?.replyPath),
-      "Native answer"
-    );
+  fs.writeFileSync(
+    defined(launched.value.native?.[0]?.replyPath),
+    "Native answer"
+  );
 
-    const waved = await f.call(...pins);
-    assert.equal(waved.exit, 0, JSON.stringify(waved.output));
-    assert.equal(waved.output.reason, "complete");
-    assert.equal(waved.value.answers?.length, 2);
-  } finally {
-    f.cleanup();
-  }
+  const waved = await f.call(...pins);
+  assert.equal(waved.exit, 0, JSON.stringify(waved.output));
+  assert.equal(waved.output.reason, "complete");
+  assert.equal(waved.value.answers?.length, 2);
 });
 
 test("delegate run attributes reserve and cross-platform native answers to their actual responder", async () => {
   for (const native of [false, true]) {
     const f = fixture();
 
-    try {
-      fs.writeFileSync(
-        path.join(f.deps.skillRoot, "config.jsonc"),
-        JSON.stringify({
-          reasoning: {
-            claude: { targets: [{ medium: { model: "target" } }] },
-            ...(native
-              ? {
-                  codex: {
-                    targets: [{ medium: { model: "reserve" } }],
-                  },
-                }
-              : { copilot: { targets: [{ medium: { model: "reserve" } }] } }),
-          },
-        })
-      );
-      f.script("claude", "target", {
-        status: "fail",
-        cls: "not-found",
-        detail: "unavailable",
-      });
-
-      if (native) {
-        f.caller.host = "codex";
-      } else {
-        f.script("copilot", "reserve", "Reserve answer");
-      }
-
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      let result = await f.call();
-      let directory: string;
-
-      const note =
-        /; fallback claude\[0\]: reserve took over from target \(unavailable\)/u;
-
-      if (native) {
-        assert.equal(result.output.reason, "native-pending");
-        assert.match(result.output.summary, note);
-        const pending = result.value.native?.[0];
-        assert.ok(pending);
-        directory = path.dirname(path.dirname(pending.promptPath));
-        fs.writeFileSync(pending.replyPath, "Native answer");
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        result = await f.call();
-        assert.equal(f.launches.length, 1);
-      } else {
-        directory = path.dirname(
-          path.dirname(defined(f.launches[0]).request.promptPath)
-        );
-      }
-
-      assert.equal(result.exit, 0);
-      const platform = native ? "codex" : "copilot";
-      assert.match(result.output.summary, note);
-      assert.deepEqual(result.value.fallbacks, [
-        {
-          slot: "claude[0]",
-          failed: [
-            {
-              platform: "claude",
-              model: "target",
-              cls: "not-found",
-              reason: "unavailable",
-            },
-          ],
-          by: { platform, model: "reserve" },
+    fs.writeFileSync(
+      path.join(f.deps.skillRoot, "config.jsonc"),
+      JSON.stringify({
+        reasoning: {
+          claude: { targets: [{ medium: { model: "target" } }] },
+          ...(native
+            ? {
+                codex: {
+                  targets: [{ medium: { model: "reserve" } }],
+                },
+              }
+            : { copilot: { targets: [{ medium: { model: "reserve" } }] } }),
         },
-      ]);
-      assert.deepEqual(result.value.answers, [
-        {
-          slot: "claude[0]",
-          platform,
-          responder: {
-            slot: native ? "claude[0]" : "copilot[0]",
-            platform,
-            model: "reserve",
-            native,
-          },
-          text: native ? "Native answer" : "Reserve answer",
-        },
-      ]);
-      assert.deepEqual(
-        readJson(
-          path.join(directory, "answers.json"),
-          withFields({ answers: listOf(answerCheck) })
-        ).answers,
-        result.value.answers
-      );
-    } finally {
-      f.cleanup();
+      })
+    );
+    f.script("claude", "target", {
+      status: "fail",
+      cls: "not-found",
+      detail: "unavailable",
+    });
+
+    if (native) {
+      f.caller.host = "codex";
+    } else {
+      f.script("copilot", "reserve", "Reserve answer");
     }
+
+    let result = await f.call();
+    let directory: string;
+
+    const note =
+      /; fallback claude\[0\]: reserve took over from target \(unavailable\)/u;
+
+    if (native) {
+      assert.equal(result.output.reason, "native-pending");
+      assert.match(result.output.summary, note);
+      const pending = result.value.native?.[0];
+      assert.ok(pending);
+      directory = path.dirname(path.dirname(pending.promptPath));
+      fs.writeFileSync(pending.replyPath, "Native answer");
+      result = await f.call();
+      assert.equal(f.launches.length, 1);
+    } else {
+      directory = path.dirname(
+        path.dirname(defined(f.launches[0]).request.promptPath)
+      );
+    }
+
+    assert.equal(result.exit, 0);
+    const platform = native ? "codex" : "copilot";
+    assert.match(result.output.summary, note);
+    assert.deepEqual(result.value.fallbacks, [
+      {
+        slot: "claude[0]",
+        failed: [
+          {
+            platform: "claude",
+            model: "target",
+            cls: "not-found",
+            reason: "unavailable",
+          },
+        ],
+        by: { platform, model: "reserve" },
+      },
+    ]);
+    assert.deepEqual(result.value.answers, [
+      {
+        slot: "claude[0]",
+        platform,
+        responder: {
+          slot: native ? "claude[0]" : "copilot[0]",
+          platform,
+          model: "reserve",
+          native,
+        },
+        text: native ? "Native answer" : "Reserve answer",
+      },
+    ]);
+    assert.deepEqual(
+      readJson(
+        path.join(directory, "answers.json"),
+        withFields({ answers: listOf(answerCheck) })
+      ).answers,
+      result.value.answers
+    );
   }
 });
 
 test("delegate run drops the deadline sentence from a native-only slot prompt and keeps it on a CLI slot", async () => {
   const f = fixture();
 
-  try {
-    fs.writeFileSync(
-      path.join(f.deps.skillRoot, "config.jsonc"),
-      JSON.stringify({
-        reasoning: {
-          claude: { targets: [{ medium: { model: "cli" } }] },
-          codex: {
-            nativeSubagentsOnly: true,
-            targets: [{ medium: { model: "native", effort: "high" } }],
-          },
+  fs.writeFileSync(
+    path.join(f.deps.skillRoot, "config.jsonc"),
+    JSON.stringify({
+      reasoning: {
+        claude: { targets: [{ medium: { model: "cli" } }] },
+        codex: {
+          nativeSubagentsOnly: true,
+          targets: [{ medium: { model: "native", effort: "high" } }],
         },
-      })
-    );
-    f.caller.host = "codex";
-    f.script("claude", "cli", "CLI answer");
+      },
+    })
+  );
+  f.caller.host = "codex";
+  f.script("claude", "cli", "CLI answer");
 
-    const pending = await f.call("--pins", "(codex,claude)");
-    assert.equal(pending.output.reason, "native-pending");
-    assert.equal(pending.value.cliWave, "pending");
-    assert.equal(f.launches.length, 0, "no CLI before the host launches");
+  const pending = await f.call("--pins", "(codex,claude)");
+  assert.equal(pending.output.reason, "native-pending");
+  assert.equal(pending.value.cliWave, "pending");
+  assert.equal(f.launches.length, 0, "no CLI before the host launches");
 
-    const deadline = /Platform delegates receive a `\[DEADLINE\]`/u;
+  const deadline = /Platform delegates receive a `\[DEADLINE\]`/u;
 
-    assert.doesNotMatch(
-      fs.readFileSync(defined(pending.value.native?.[0]).promptPath, "utf-8"),
-      deadline
-    );
+  assert.doesNotMatch(
+    fs.readFileSync(defined(pending.value.native?.[0]).promptPath, "utf-8"),
+    deadline
+  );
 
-    const waved = await f.call("--pins", "(codex,claude)");
-    assert.equal(waved.value.cliWave, "done");
+  const waved = await f.call("--pins", "(codex,claude)");
+  assert.equal(waved.value.cliWave, "done");
 
-    assert.match(
-      fs.readFileSync(defined(f.launches[0]).request.promptPath, "utf-8"),
-      deadline
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.match(
+    fs.readFileSync(defined(f.launches[0]).request.promptPath, "utf-8"),
+    deadline
+  );
 });
 
 const nativeExclusionFixture = () => {
@@ -746,42 +685,38 @@ const nativeExclusionFixture = () => {
 test("delegate summary reports underfill for native-only platforms excluded for another host", async () => {
   const f = nativeExclusionFixture();
 
-  try {
-    f.script("codex", "answer", "Useful answer");
-    const result = await f.call();
-    assert.equal(result.exit, 0);
-    assert.deepEqual(result.value.underfill, {
-      host: "claude",
-      configured: 1,
-      resolved: 1,
-      excluded: ["copilot"],
-    });
-    assert.equal(
-      result.output.summary,
-      "delegate: 1 answers, 0 failed; underfill 1/1 targets, host claude, excluded native-only: copilot"
-    );
+  f.script("codex", "answer", "Useful answer");
+  const result = await f.call();
+  assert.equal(result.exit, 0);
+  assert.deepEqual(result.value.underfill, {
+    host: "claude",
+    configured: 1,
+    resolved: 1,
+    excluded: ["copilot"],
+  });
+  assert.equal(
+    result.output.summary,
+    "delegate: 1 answers, 0 failed; underfill 1/1 targets, host claude, excluded native-only: copilot"
+  );
 
-    fs.writeFileSync(
-      path.join(f.deps.skillRoot, "config.jsonc"),
-      JSON.stringify({
-        reasoning: {
-          copilot: {
-            nativeSubagentsOnly: true,
-            targets: [{ medium: { model: "native", effort: "high" } }],
-          },
+  fs.writeFileSync(
+    path.join(f.deps.skillRoot, "config.jsonc"),
+    JSON.stringify({
+      reasoning: {
+        copilot: {
+          nativeSubagentsOnly: true,
+          targets: [{ medium: { model: "native", effort: "high" } }],
         },
-      })
-    );
-    const refused = await f.call();
-    assert.equal(refused.exit, 1);
-    assert.equal(refused.output.reason, "invalid-input");
-    assert.equal(
-      refused.output.summary,
-      "delegate run requires a reasoning delegate; underfill 0/1 targets, host claude, excluded native-only: copilot"
-    );
-  } finally {
-    f.cleanup();
-  }
+      },
+    })
+  );
+  const refused = await f.call();
+  assert.equal(refused.exit, 1);
+  assert.equal(refused.output.reason, "invalid-input");
+  assert.equal(
+    refused.output.summary,
+    "delegate run requires a reasoning delegate; underfill 0/1 targets, host claude, excluded native-only: copilot"
+  );
 });
 
 test("host native failures persist reports in failed saves", async () => {
@@ -791,35 +726,28 @@ test("host native failures persist reports in failed saves", async () => {
       run: async () => {
         const f = fixture();
 
-        try {
-          fs.writeFileSync(
-            path.join(f.deps.skillRoot, "config.jsonc"),
-            JSON.stringify({
-              reasoning: {
-                claude: { targets: [{ medium: { model: "target" } }] },
-              },
-            })
-          );
-          f.caller.host = "claude";
-          f.deps.liveness = { claude: true, agy: true };
-          const launched = await f.call();
-          assert.equal(launched.output.reason, "native-pending");
-          assert.equal(launched.value.cliWave, "done");
-          const replyPath = launched.value.native?.[0]?.replyPath;
-          fs.writeFileSync(
-            defined(replyPath),
-            "BLOCKED: cannot access\npartial"
-          );
-          const done = await f.call();
-          assert.equal(done.exit, 2);
-          assert.equal(done.output.reason, "delegate-failed");
-          assert.equal(done.value.failed?.[0]?.cls, "blocked");
-          assert.equal((done.value.answers ?? []).length, 0);
-          assert.ok(fs.existsSync(`${replyPath}.invalid-1`));
-          assert.equal(f.launches.length, 0);
-        } finally {
-          f.cleanup();
-        }
+        fs.writeFileSync(
+          path.join(f.deps.skillRoot, "config.jsonc"),
+          JSON.stringify({
+            reasoning: {
+              claude: { targets: [{ medium: { model: "target" } }] },
+            },
+          })
+        );
+        f.caller.host = "claude";
+        f.deps.liveness = { claude: true, agy: true };
+        const launched = await f.call();
+        assert.equal(launched.output.reason, "native-pending");
+        assert.equal(launched.value.cliWave, "done");
+        const replyPath = launched.value.native?.[0]?.replyPath;
+        fs.writeFileSync(defined(replyPath), "BLOCKED: cannot access\npartial");
+        const done = await f.call();
+        assert.equal(done.exit, 2);
+        assert.equal(done.output.reason, "delegate-failed");
+        assert.equal(done.value.failed?.[0]?.cls, "blocked");
+        assert.equal((done.value.answers ?? []).length, 0);
+        assert.ok(fs.existsSync(`${replyPath}.invalid-1`));
+        assert.equal(f.launches.length, 0);
       },
     },
     {
@@ -827,46 +755,42 @@ test("host native failures persist reports in failed saves", async () => {
       run: async () => {
         const f = fixture();
 
-        try {
-          fs.writeFileSync(
-            path.join(f.deps.skillRoot, "config.jsonc"),
-            JSON.stringify({
-              reasoning: {
-                claude: { targets: [{ medium: { model: "target" } }] },
-                codex: { targets: [{ medium: { model: "reserve" } }] },
-              },
-            })
-          );
-          f.caller.host = "codex";
-          f.deps.liveness = { claude: true, codex: true };
-          f.script("claude", "target", {
-            status: "fail",
-            cls: "not-found",
-            detail: "unavailable",
-          });
-          const launched = await f.call();
-          assert.equal(launched.output.reason, "native-pending");
-          const waved = await f.call();
-          assert.equal(waved.output.reason, "native-pending");
-          const attempt = waved.value.native?.[0]?.attempt;
-          assert.ok((attempt ?? "").length > 0);
-          assert.ok(
-            defined(attempt).startsWith("codex[0]#"),
-            JSON.stringify(waved.value.native)
-          );
+        fs.writeFileSync(
+          path.join(f.deps.skillRoot, "config.jsonc"),
+          JSON.stringify({
+            reasoning: {
+              claude: { targets: [{ medium: { model: "target" } }] },
+              codex: { targets: [{ medium: { model: "reserve" } }] },
+            },
+          })
+        );
+        f.caller.host = "codex";
+        f.deps.liveness = { claude: true, codex: true };
+        f.script("claude", "target", {
+          status: "fail",
+          cls: "not-found",
+          detail: "unavailable",
+        });
+        const launched = await f.call();
+        assert.equal(launched.output.reason, "native-pending");
+        const waved = await f.call();
+        assert.equal(waved.output.reason, "native-pending");
+        const attempt = waved.value.native?.[0]?.attempt;
+        assert.ok((attempt ?? "").length > 0);
+        assert.ok(
+          defined(attempt).startsWith("codex[0]#"),
+          JSON.stringify(waved.value.native)
+        );
 
-          const done = await f.call(
-            "--native-failed",
-            `${attempt}=voice unavailable`
-          );
+        const done = await f.call(
+          "--native-failed",
+          `${attempt}=voice unavailable`
+        );
 
-          assert.equal(done.exit, 2, JSON.stringify(done.output));
-          assert.equal(done.output.reason, "delegate-failed");
-          assert.ok(f.launches.some((launch) => launch.platform === "claude"));
-          assert.ok(!f.launches.some((launch) => launch.platform === "codex"));
-        } finally {
-          f.cleanup();
-        }
+        assert.equal(done.exit, 2, JSON.stringify(done.output));
+        assert.equal(done.output.reason, "delegate-failed");
+        assert.ok(f.launches.some((launch) => launch.platform === "claude"));
+        assert.ok(!f.launches.some((launch) => launch.platform === "codex"));
       },
     },
     {
@@ -874,37 +798,33 @@ test("host native failures persist reports in failed saves", async () => {
       run: async () => {
         const f = fixture();
 
-        try {
-          fs.writeFileSync(
-            path.join(f.deps.skillRoot, "config.jsonc"),
-            JSON.stringify({
-              reasoning: {
-                claude: { targets: [{ medium: { model: "target" } }] },
-              },
-            })
-          );
-          f.caller.host = "claude";
-          f.deps.liveness = { claude: true, agy: true };
-          const callResult3 = await f.call();
+        fs.writeFileSync(
+          path.join(f.deps.skillRoot, "config.jsonc"),
+          JSON.stringify({
+            reasoning: {
+              claude: { targets: [{ medium: { model: "target" } }] },
+            },
+          })
+        );
+        f.caller.host = "claude";
+        f.deps.liveness = { claude: true, agy: true };
+        const callResult3 = await f.call();
 
-          assert.equal(callResult3.output.reason, "native-pending");
-          const waved = await f.call();
-          assert.equal(waved.output.reason, "native-pending");
-          const pending = waved.value.native?.[0];
-          assert.ok(pending);
-          fs.writeFileSync(pending.replyPath, "partial answer");
-          const { attempt } = pending;
-          const done = await f.call("--native-failed", `${attempt}=voice gone`);
-          assert.equal(done.exit, 2);
-          assert.equal(done.output.reason, "delegate-failed");
-          assert.ok(
-            !JSON.stringify(done.value.answers ?? []).includes("partial")
-          );
-          assert.ok(fs.existsSync(`${pending.replyPath}.invalid-1`));
-          assert.equal(f.launches.length, 0);
-        } finally {
-          f.cleanup();
-        }
+        assert.equal(callResult3.output.reason, "native-pending");
+        const waved = await f.call();
+        assert.equal(waved.output.reason, "native-pending");
+        const pending = waved.value.native?.[0];
+        assert.ok(pending);
+        fs.writeFileSync(pending.replyPath, "partial answer");
+        const { attempt } = pending;
+        const done = await f.call("--native-failed", `${attempt}=voice gone`);
+        assert.equal(done.exit, 2);
+        assert.equal(done.output.reason, "delegate-failed");
+        assert.ok(
+          !JSON.stringify(done.value.answers ?? []).includes("partial")
+        );
+        assert.ok(fs.existsSync(`${pending.replyPath}.invalid-1`));
+        assert.equal(f.launches.length, 0);
       },
     },
     {
@@ -912,66 +832,61 @@ test("host native failures persist reports in failed saves", async () => {
       run: async () => {
         const f = fixture();
 
-        try {
-          fs.writeFileSync(
-            path.join(f.deps.skillRoot, "config.jsonc"),
-            JSON.stringify({
-              reasoning: {
-                claude: { targets: [{ medium: { model: "target" } }] },
-                codex: {
-                  nativeSubagentsOnly: true,
-                  targets: [{ medium: { model: "reserve", effort: "high" } }],
-                },
+        fs.writeFileSync(
+          path.join(f.deps.skillRoot, "config.jsonc"),
+          JSON.stringify({
+            reasoning: {
+              claude: { targets: [{ medium: { model: "target" } }] },
+              codex: {
+                nativeSubagentsOnly: true,
+                targets: [{ medium: { model: "reserve", effort: "high" } }],
               },
-            })
-          );
-          f.caller.host = "codex";
-          f.deps.liveness = { claude: true, codex: true };
-          f.script("claude", "target", {
-            status: "fail",
-            cls: "auth",
-            detail: "denied",
-          });
-          const events: unknown[] = [];
-          f.caller.observer = {
-            event: (event: unknown) => {
-              events.push(event);
             },
-          };
+          })
+        );
+        f.caller.host = "codex";
+        f.deps.liveness = { claude: true, codex: true };
+        f.script("claude", "target", {
+          status: "fail",
+          cls: "auth",
+          detail: "denied",
+        });
+        const events: unknown[] = [];
+        f.caller.observer = {
+          event: (event: unknown) => {
+            events.push(event);
+          },
+        };
 
-          const launched = await f.call();
-          assert.equal(launched.output.reason, "native-pending");
-          const attempt = launched.value.native?.[0]?.attempt;
-          assert.ok((attempt ?? "").length > 0);
-          assert.ok(
-            defined(attempt).startsWith("codex[0]#"),
-            `the host reserve mints the native attempt: ${attempt}`
-          );
+        const launched = await f.call();
+        assert.equal(launched.output.reason, "native-pending");
+        const attempt = launched.value.native?.[0]?.attempt;
+        assert.ok((attempt ?? "").length > 0);
+        assert.ok(
+          defined(attempt).startsWith("codex[0]#"),
+          `the host reserve mints the native attempt: ${attempt}`
+        );
 
-          const reported = await f.call(
-            "--native-failed",
-            `${attempt}=BLOCKED: host reserve denied`
-          );
+        const reported = await f.call(
+          "--native-failed",
+          `${attempt}=BLOCKED: host reserve denied`
+        );
 
-          assert.equal(reported.output.reason, "delegate-failed");
-          assert.equal(reported.value.failed?.[0]?.cls, "blocked");
-          const nativeEvents = events.filter(nativeEventCheck);
+        assert.equal(reported.output.reason, "delegate-failed");
+        assert.equal(reported.value.failed?.[0]?.cls, "blocked");
+        const nativeEvents = events.filter(nativeEventCheck);
 
-          assert.ok(
-            nativeEvents.some(
-              (event) => event.state === "failed" && event.platform === "codex"
-            ),
-            `a reported native-only reserve failure emits a native failed event: ${JSON.stringify(nativeEvents)}`
-          );
-        } finally {
-          f.cleanup();
-        }
+        assert.ok(
+          nativeEvents.some(
+            (event) => event.state === "failed" && event.platform === "codex"
+          ),
+          `a reported native-only reserve failure emits a native failed event: ${JSON.stringify(nativeEvents)}`
+        );
       },
     },
   ];
 
   for (const item of cases) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     await item.run();
   }
 });
@@ -979,213 +894,191 @@ test("host native failures persist reports in failed saves", async () => {
 test("delegate run answers from a saved slot that left the roster beside its live CLI slot", async () => {
   const f = fixture();
 
-  try {
-    fs.writeFileSync(
-      path.join(f.deps.skillRoot, "config.jsonc"),
-      JSON.stringify({
-        reasoning: {
-          claude: { targets: [{ medium: { model: "target" } }] },
-          agy: { targets: [{ medium: { model: "answer" } }] },
-        },
-      })
-    );
-    f.caller.host = "claude";
-    // Claude is not live, so the roster holds only the agy cli target while
-    // the seeded claude answer stays saved: the launch holds no launchable
-    // native, so the deferred wave reconciles both in the same call.
-    f.deps.liveness = { claude: false, agy: true };
-    f.script("agy", "answer", "Deferred cli answer");
+  fs.writeFileSync(
+    path.join(f.deps.skillRoot, "config.jsonc"),
+    JSON.stringify({
+      reasoning: {
+        claude: { targets: [{ medium: { model: "target" } }] },
+        agy: { targets: [{ medium: { model: "answer" } }] },
+      },
+    })
+  );
+  f.caller.host = "claude";
+  // Claude is not live, so the roster holds only the agy cli target while
+  // the seeded claude answer stays saved: the launch holds no launchable
+  // native, so the deferred wave reconciles both in the same call.
+  f.deps.liveness = { claude: false, agy: true };
+  f.script("agy", "answer", "Deferred cli answer");
 
-    const digest = delegateStateKey({
-      host: "claude",
-      question: fs.readFileSync(f.question, "utf-8"),
-      level: "medium",
-      pins: null,
-    });
+  const digest = delegateStateKey({
+    host: "claude",
+    question: fs.readFileSync(f.question, "utf-8"),
+    level: "medium",
+    pins: null,
+  });
 
-    const dir = path.join(
-      f.session,
-      ".state",
-      "delegates",
-      digest,
-      "attempt-1"
-    );
+  const dir = path.join(f.session, ".state", "delegates", digest, "attempt-1");
 
-    for (const sub of ["slots", "prompts", "replies"]) {
-      fs.mkdirSync(path.join(dir, sub), { recursive: true });
-    }
-
-    fs.writeFileSync(
-      path.join(dir, "prompts", "claude[0].md"),
-      "Why does this work?"
-    );
-    fs.writeFileSync(
-      path.join(dir, "slots", "claude[0].json"),
-      JSON.stringify({
-        slot: "claude[0]",
-        state: "done",
-        text: "kept",
-        responder: {
-          slot: "claude[0]",
-          platform: "claude",
-          model: "target",
-          native: false,
-        },
-      })
-    );
-    const done = await f.call();
-    assert.equal(done.exit, 0, JSON.stringify(done.output));
-    assert.equal(
-      done.value.answers?.length,
-      2,
-      JSON.stringify(done.value.answers)
-    );
-    assert.equal(
-      done.value.answers?.find((answer) => answer.slot === "agy[0]")?.text,
-      "Deferred cli answer"
-    );
-    assert.equal(
-      done.value.answers?.find((answer) => answer.slot === "claude[0]")?.text,
-      "kept"
-    );
-    assert.equal(
-      done.value.answers?.find((answer) => answer.slot === "claude[0]")
-        ?.platform,
-      "claude"
-    );
-    assert.equal(f.launches.length, 1, "only the unsaved cli voice launches");
-  } finally {
-    f.cleanup();
+  for (const sub of ["slots", "prompts", "replies"]) {
+    fs.mkdirSync(path.join(dir, sub), { recursive: true });
   }
+
+  fs.writeFileSync(
+    path.join(dir, "prompts", "claude[0].md"),
+    "Why does this work?"
+  );
+  fs.writeFileSync(
+    path.join(dir, "slots", "claude[0].json"),
+    JSON.stringify({
+      slot: "claude[0]",
+      state: "done",
+      text: "kept",
+      responder: {
+        slot: "claude[0]",
+        platform: "claude",
+        model: "target",
+        native: false,
+      },
+    })
+  );
+  const done = await f.call();
+  assert.equal(done.exit, 0, JSON.stringify(done.output));
+  assert.equal(
+    done.value.answers?.length,
+    2,
+    JSON.stringify(done.value.answers)
+  );
+  assert.equal(
+    done.value.answers?.find((answer) => answer.slot === "agy[0]")?.text,
+    "Deferred cli answer"
+  );
+  assert.equal(
+    done.value.answers?.find((answer) => answer.slot === "claude[0]")?.text,
+    "kept"
+  );
+  assert.equal(
+    done.value.answers?.find((answer) => answer.slot === "claude[0]")?.platform,
+    "claude"
+  );
+  assert.equal(f.launches.length, 1, "only the unsaved cli voice launches");
 });
 
 test("delegate diagnostics name the reserve voice on invalid and completed native replies", async () => {
   const f = fixture();
 
-  try {
-    fs.writeFileSync(
-      path.join(f.deps.skillRoot, "config.jsonc"),
-      JSON.stringify({
-        reasoning: {
-          claude: { targets: [{ medium: { model: "target" } }] },
-          codex: {
-            nativeSubagentsOnly: true,
-            targets: [
-              {
-                medium: {
-                  model: ["first-alias", "second-alias"],
-                  effort: "high",
-                },
+  fs.writeFileSync(
+    path.join(f.deps.skillRoot, "config.jsonc"),
+    JSON.stringify({
+      reasoning: {
+        claude: { targets: [{ medium: { model: "target" } }] },
+        codex: {
+          nativeSubagentsOnly: true,
+          targets: [
+            {
+              medium: {
+                model: ["first-alias", "second-alias"],
+                effort: "high",
               },
-            ],
-          },
+            },
+          ],
         },
-      })
-    );
-    f.caller.host = "codex";
-    f.deps.liveness = { claude: true, codex: true };
-    f.script("claude", "target", {
-      status: "fail",
-      cls: "auth",
-      detail: "denied",
-    });
-    const events: unknown[] = [];
-    f.caller.observer = {
-      event: (event: unknown) => {
-        events.push(event);
       },
-    };
+    })
+  );
+  f.caller.host = "codex";
+  f.deps.liveness = { claude: true, codex: true };
+  f.script("claude", "target", {
+    status: "fail",
+    cls: "auth",
+    detail: "denied",
+  });
+  const events: unknown[] = [];
+  f.caller.observer = {
+    event: (event: unknown) => {
+      events.push(event);
+    },
+  };
 
-    const lastNative = (state: string) =>
-      events
-        .filter(nativeEventCheck)
-        .findLast((event) => event.state === state);
+  const lastNative = (state: string) =>
+    events.filter(nativeEventCheck).findLast((event) => event.state === state);
 
-    const launched = await f.call();
-    assert.equal(launched.output.reason, "native-pending");
+  const launched = await f.call();
+  assert.equal(launched.output.reason, "native-pending");
 
-    const minted = lastNative("pending");
+  const minted = lastNative("pending");
 
-    assert.deepEqual(
-      [minted?.slot, minted?.platform],
-      ["claude[0]", "codex"],
-      `the reserve mint keeps the logical slot and names the reserve: ${JSON.stringify(events)}`
-    );
-    assert.equal(
-      minted?.model,
-      "first-alias",
-      `the pending marker names the first configured alias: ${JSON.stringify(minted)}`
-    );
-    const replyPath = launched.value.native?.[0]?.replyPath;
-    assert.ok((replyPath ?? "").length > 0);
-    fs.writeFileSync(defined(replyPath), " ");
-    await f.call();
+  assert.deepEqual(
+    [minted?.slot, minted?.platform],
+    ["claude[0]", "codex"],
+    `the reserve mint keeps the logical slot and names the reserve: ${JSON.stringify(events)}`
+  );
+  assert.equal(
+    minted?.model,
+    "first-alias",
+    `the pending marker names the first configured alias: ${JSON.stringify(minted)}`
+  );
+  const replyPath = launched.value.native?.[0]?.replyPath;
+  assert.ok((replyPath ?? "").length > 0);
+  fs.writeFileSync(defined(replyPath), " ");
+  await f.call();
 
-    const invalid = lastNative("invalid");
+  const invalid = lastNative("invalid");
 
-    assert.deepEqual(
-      [invalid?.slot, invalid?.platform],
-      ["claude[0]", "codex"],
-      `the invalid reserve reply keeps the logical slot and names the reserve: ${JSON.stringify(events)}`
-    );
-    fs.writeFileSync(defined(replyPath), "Reserve answer");
-    const done = await f.call();
-    assert.equal(done.exit, 0, JSON.stringify(done.output));
+  assert.deepEqual(
+    [invalid?.slot, invalid?.platform],
+    ["claude[0]", "codex"],
+    `the invalid reserve reply keeps the logical slot and names the reserve: ${JSON.stringify(events)}`
+  );
+  fs.writeFileSync(defined(replyPath), "Reserve answer");
+  const done = await f.call();
+  assert.equal(done.exit, 0, JSON.stringify(done.output));
 
-    const completed = lastNative("completed");
+  const completed = lastNative("completed");
 
-    assert.deepEqual(
-      [completed?.slot, completed?.platform],
-      ["claude[0]", "codex"],
-      `the completed reserve reply names the reserve voice: ${JSON.stringify(events)}`
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.deepEqual(
+    [completed?.slot, completed?.platform],
+    ["claude[0]", "codex"],
+    `the completed reserve reply names the reserve voice: ${JSON.stringify(events)}`
+  );
 });
 
 test("delegate run honors pins for all, count, and platform selection and rejects invalid pins", async () => {
   const f = fixture();
 
-  try {
-    fs.writeFileSync(
-      path.join(f.deps.skillRoot, "config.jsonc"),
-      JSON.stringify({
-        reasoning: {
-          claude: { targets: [{ medium: { model: "c" } }] },
-          codex: { targets: [{ medium: { model: "x" } }] },
-          agy: { targets: [{ medium: { model: "a" } }] },
-        },
-      })
-    );
-    f.deps.liveness = { claude: true, codex: true, agy: true };
-    f.script("claude", "c", "from-claude");
-    f.script("codex", "x", "from-codex");
-    f.script("agy", "a", "from-agy");
-    const all = await f.call("--pins", "(all)");
-    assert.equal(all.exit, 0, JSON.stringify(all.output));
-    assert.deepEqual(
-      (all.value.answers ?? []).map((a) => a.platform).toSorted(),
-      ["agy", "claude", "codex"]
-    );
-    const platforms = await f.call("--pins", "(codex,agy)");
-    assert.equal(platforms.exit, 0, JSON.stringify(platforms.output));
-    assert.deepEqual(
-      (platforms.value.answers ?? []).map((a) => a.platform),
-      ["codex", "agy"]
-    );
-    const count = await f.call("--pins", "(2)");
-    assert.equal(count.exit, 0, JSON.stringify(count.output));
-    assert.equal(count.value.answers?.length, 2);
+  fs.writeFileSync(
+    path.join(f.deps.skillRoot, "config.jsonc"),
+    JSON.stringify({
+      reasoning: {
+        claude: { targets: [{ medium: { model: "c" } }] },
+        codex: { targets: [{ medium: { model: "x" } }] },
+        agy: { targets: [{ medium: { model: "a" } }] },
+      },
+    })
+  );
+  f.deps.liveness = { claude: true, codex: true, agy: true };
+  f.script("claude", "c", "from-claude");
+  f.script("codex", "x", "from-codex");
+  f.script("agy", "a", "from-agy");
+  const all = await f.call("--pins", "(all)");
+  assert.equal(all.exit, 0, JSON.stringify(all.output));
+  assert.deepEqual(
+    (all.value.answers ?? []).map((a) => a.platform).toSorted(),
+    ["agy", "claude", "codex"]
+  );
+  const platforms = await f.call("--pins", "(codex,agy)");
+  assert.equal(platforms.exit, 0, JSON.stringify(platforms.output));
+  assert.deepEqual(
+    (platforms.value.answers ?? []).map((a) => a.platform),
+    ["codex", "agy"]
+  );
+  const count = await f.call("--pins", "(2)");
+  assert.equal(count.exit, 0, JSON.stringify(count.output));
+  assert.equal(count.value.answers?.length, 2);
 
-    for (const bad of ["(all,codex)", "(0)", "(unknown)"]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const err = await f.call("--pins", bad);
-      assert.equal(err.exit, 1, bad);
-      assert.equal(err.output.reason, "invalid-input", bad);
-    }
-  } finally {
-    f.cleanup();
+  for (const bad of ["(all,codex)", "(0)", "(unknown)"]) {
+    const err = await f.call("--pins", bad);
+    assert.equal(err.exit, 1, bad);
+    assert.equal(err.output.reason, "invalid-input", bad);
   }
 });
 
@@ -1204,34 +1097,27 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
       run: async () => {
         const f = fixture();
 
-        try {
-          f.caller.host = "claude";
-          f.deps.env = { ...f.deps.env, SANDBOX_RUNTIME: "seatbelt" };
-          f.script("codex", "answer", "ok");
-          const refused = await f.call();
-          assert.equal(refused.exit, 4);
-          assert.equal(refused.output.reason, "host-sandboxed");
-          assert.match(
-            refused.output.summary,
-            /references\/hosts\/claude\.md/u
-          );
-          assert.doesNotMatch(refused.output.summary, /sandbox:\s*false/iu);
-          assert.equal(
-            fs.existsSync(path.join(f.session, ".state", "delegates")),
-            false
-          );
-          assert.equal(f.launches.length, 0);
+        f.caller.host = "claude";
+        f.deps.env = { ...f.deps.env, SANDBOX_RUNTIME: "seatbelt" };
+        f.script("codex", "answer", "ok");
+        const refused = await f.call();
+        assert.equal(refused.exit, 4);
+        assert.equal(refused.output.reason, "host-sandboxed");
+        assert.match(refused.output.summary, /references\/hosts\/claude\.md/u);
+        assert.doesNotMatch(refused.output.summary, /sandbox:\s*false/iu);
+        assert.equal(
+          fs.existsSync(path.join(f.session, ".state", "delegates")),
+          false
+        );
+        assert.equal(f.launches.length, 0);
 
-          const env = { ...f.deps.env };
-          delete env["SANDBOX_RUNTIME"];
-          delete env["SANDBOX"];
-          f.deps.env = env;
-          const rerun = await f.call();
-          assert.equal(rerun.exit, 0, JSON.stringify(rerun.output));
-          assert.equal(f.launches.length, 1);
-        } finally {
-          f.cleanup();
-        }
+        const env = { ...f.deps.env };
+        delete env["SANDBOX_RUNTIME"];
+        delete env["SANDBOX"];
+        f.deps.env = env;
+        const rerun = await f.call();
+        assert.equal(rerun.exit, 0, JSON.stringify(rerun.output));
+        assert.equal(f.launches.length, 1);
       },
     },
     {
@@ -1239,72 +1125,63 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
       run: async () => {
         const f1 = fixture();
 
-        try {
-          f1.caller.host = "opencode";
-          f1.deps.env = { ...f1.deps.env, SANDBOX_RUNTIME: "seatbelt" };
-          f1.script("codex", "answer", "ok");
-          const nonClaude = await f1.call();
-          assert.equal(nonClaude.exit, 0, JSON.stringify(nonClaude.output));
-        } finally {
-          f1.cleanup();
-        }
+        f1.caller.host = "opencode";
+        f1.deps.env = { ...f1.deps.env, SANDBOX_RUNTIME: "seatbelt" };
+        f1.script("codex", "answer", "ok");
+        const nonClaude = await f1.call();
+        assert.equal(nonClaude.exit, 0, JSON.stringify(nonClaude.output));
 
         const f2 = fixture();
 
-        try {
-          fs.writeFileSync(
-            path.join(f2.deps.skillRoot, "config.jsonc"),
-            JSON.stringify({
-              reasoning: {
-                claude: { targets: [{ medium: { model: "sonnet" } }] },
-              },
-            })
-          );
-          f2.deps.liveness = { claude: true };
-          f2.caller.host = "claude";
-          f2.deps.env = { ...f2.deps.env, SANDBOX_RUNTIME: "seatbelt" };
-          const nativeOnly = await f2.call();
-          assert.equal(nativeOnly.exit, 4);
-          assert.equal(nativeOnly.output.reason, "native-pending");
-
-          const withNativeFailed = await f2.call(
-            "--native-failed",
-            "claude[0]=failed"
-          );
-
-          assert.equal(withNativeFailed.exit, 4);
-          assert.equal(withNativeFailed.output.reason, "host-sandboxed");
-
-          const launch = (...reserves: string[]) => {
-            assertHostNotSandboxed(
-              { host: f2.caller.host, deps: f2.deps },
-              {
-                rounds: 1,
-                targets: [slotOn("claude", false)],
-                reserves: reserves.map((platform) => slotOn(platform, true)),
-              },
-              false
-            );
-          };
-
-          launch();
-          assert.throws(
-            () => {
-              launch("codex");
+        fs.writeFileSync(
+          path.join(f2.deps.skillRoot, "config.jsonc"),
+          JSON.stringify({
+            reasoning: {
+              claude: { targets: [{ medium: { model: "sonnet" } }] },
             },
-            { reason: "host-sandboxed" }
+          })
+        );
+        f2.deps.liveness = { claude: true };
+        f2.caller.host = "claude";
+        f2.deps.env = { ...f2.deps.env, SANDBOX_RUNTIME: "seatbelt" };
+        const nativeOnly = await f2.call();
+        assert.equal(nativeOnly.exit, 4);
+        assert.equal(nativeOnly.output.reason, "native-pending");
+
+        const withNativeFailed = await f2.call(
+          "--native-failed",
+          "claude[0]=failed"
+        );
+
+        assert.equal(withNativeFailed.exit, 4);
+        assert.equal(withNativeFailed.output.reason, "host-sandboxed");
+
+        const launch = (...reserves: string[]) => {
+          assertHostNotSandboxed(
+            { host: f2.caller.host, deps: f2.deps },
+            {
+              rounds: 1,
+              targets: [slotOn("claude", false)],
+              reserves: reserves.map((platform) => slotOn(platform, true)),
+            },
+            false
           );
-          // Only the first reserve can run, so a later CLI reserve refuses nothing.
-          launch("claude", "codex");
-        } finally {
-          f2.cleanup();
-        }
+        };
+
+        launch();
+        assert.throws(
+          () => {
+            launch("codex");
+          },
+          { reason: "host-sandboxed" }
+        );
+        // Only the first reserve can run, so a later CLI reserve refuses nothing.
+        launch("claude", "codex");
       },
     },
   ];
 
   for (const item of cases) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     await item.run();
   }
 });
@@ -1312,51 +1189,47 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
 test("delegate native-pending summary lists distinct summaryLaunch items within the summary cap", async () => {
   const f = fixture();
 
-  try {
-    const targets = Array.from({ length: 7 }, (_, i) => ({
-      medium: {
-        model: [`prov/model-${i}`, `prov/fallback-${i}`],
-        effort: "high",
-      },
-    }));
+  const targets = Array.from({ length: 7 }, (_, i) => ({
+    medium: {
+      model: [`prov/model-${i}`, `prov/fallback-${i}`],
+      effort: "high",
+    },
+  }));
 
-    fs.writeFileSync(
-      path.join(f.deps.skillRoot, "config.jsonc"),
-      JSON.stringify({ reasoning: { opencode: { targets } } })
-    );
-    f.deps.liveness = { opencode: true };
-    f.caller.host = "opencode";
-    const pending = await f.call("--pins", "(all)");
-    assert.equal(pending.exit, 4);
-    assert.equal(pending.output.reason, "native-pending");
-    assert.equal(pending.value.native?.length, 7);
-    const { summary } = pending.output;
-    assert.ok(
-      Buffer.byteLength(summary, "utf-8") <= SUMMARY_MAX_BYTES,
-      `summary exceeded ${SUMMARY_MAX_BYTES} bytes: ${Buffer.byteLength(summary, "utf-8")}`
-    );
-    assert.ok(
-      summary.includes(
-        "launch: model prov/model-0, effort high (+1 fallbacks in result)"
-      )
-    );
-    assert.match(summary, /; \+\d+ more in result$/u);
+  fs.writeFileSync(
+    path.join(f.deps.skillRoot, "config.jsonc"),
+    JSON.stringify({ reasoning: { opencode: { targets } } })
+  );
+  f.deps.liveness = { opencode: true };
+  f.caller.host = "opencode";
+  const pending = await f.call("--pins", "(all)");
+  assert.equal(pending.exit, 4);
+  assert.equal(pending.output.reason, "native-pending");
+  assert.equal(pending.value.native?.length, 7);
+  const { summary } = pending.output;
+  assert.ok(
+    Buffer.byteLength(summary, "utf-8") <= SUMMARY_MAX_BYTES,
+    `summary exceeded ${SUMMARY_MAX_BYTES} bytes: ${Buffer.byteLength(summary, "utf-8")}`
+  );
+  assert.ok(
+    summary.includes(
+      "launch: model prov/model-0, effort high (+1 fallbacks in result)"
+    )
+  );
+  assert.match(summary, /; \+\d+ more in result$/u);
 
-    const body = summary.slice(
-      summary.indexOf("; first ") + 2,
-      summary.lastIndexOf("; +")
+  const body = summary.slice(
+    summary.indexOf("; first ") + 2,
+    summary.lastIndexOf("; +")
+  );
+
+  const shown = body.slice(body.indexOf(": ") + 2).split(/; (?=launch: )/u);
+
+  for (const item of shown) {
+    assert.match(
+      item,
+      /^launch: model prov\/model-\d+, effort high \(\+1 fallbacks in result\)$/u
     );
-
-    const shown = body.slice(body.indexOf(": ") + 2).split(/; (?=launch: )/u);
-
-    for (const item of shown) {
-      assert.match(
-        item,
-        /^launch: model prov\/model-\d+, effort high \(\+1 fallbacks in result\)$/u
-      );
-    }
-  } finally {
-    f.cleanup();
   }
 });
 
@@ -1380,201 +1253,170 @@ const levelTargets = {
 test("delegate run asks another platform first when the host is listed first, whatever the phases say", async () => {
   const f = fixture();
 
-  try {
-    const phase = {
-      targets: { medium: 1 },
-      rounds: { medium: 1 },
-      order: "config-order",
-    };
+  const phase = {
+    targets: { medium: 1 },
+    rounds: { medium: 1 },
+    order: "config-order",
+  };
 
-    fs.writeFileSync(
-      path.join(f.deps.skillRoot, "config.jsonc"),
-      JSON.stringify({
-        reasoning: { claude: levelTargets, codex: levelTargets },
-        phases: { "plan-review": phase, "code-review": phase },
-      })
-    );
-    f.script("codex", "answer", "Outside answer");
-    const result = await f.call("--host", "claude");
-    assert.equal(result.exit, 0, JSON.stringify(result.output));
-    assert.deepEqual(
-      result.value.answers?.map((answer) => answer.slot),
-      ["codex[0]"]
-    );
-  } finally {
-    f.cleanup();
-  }
+  fs.writeFileSync(
+    path.join(f.deps.skillRoot, "config.jsonc"),
+    JSON.stringify({
+      reasoning: { claude: levelTargets, codex: levelTargets },
+      phases: { "plan-review": phase, "code-review": phase },
+    })
+  );
+  f.script("codex", "answer", "Outside answer");
+  const result = await f.call("--host", "claude");
+  assert.equal(result.exit, 0, JSON.stringify(result.output));
+  assert.deepEqual(
+    result.value.answers?.map((answer) => answer.slot),
+    ["codex[0]"]
+  );
 });
 
 test("delegate run runs an explicit --level without a user level record", async () => {
   const f = fixture();
 
-  try {
-    writeConfig(f, { codex: levelTargets });
-    f.script("codex", "deepest", "Max answer");
-    const result = await f.call("--level", "max");
-    assert.equal(result.exit, 0, JSON.stringify(result.output));
-    assert.equal(defined(f.launches[0]).request.model, "deepest");
-    assert.deepEqual(foldLedger(f.session).records, []);
-  } finally {
-    f.cleanup();
-  }
+  writeConfig(f, { codex: levelTargets });
+  f.script("codex", "deepest", "Max answer");
+  const result = await f.call("--level", "max");
+  assert.equal(result.exit, 0, JSON.stringify(result.output));
+  assert.equal(defined(f.launches[0]).request.model, "deepest");
+  assert.deepEqual(foldLedger(f.session).records, []);
 });
 
 test("delegate run applies --model and --effort on the folded session level", async () => {
   const unrecorded = fixture();
 
-  try {
-    writeConfig(unrecorded, { codex: levelTargets });
-    unrecorded.script("codex", "custom", "Override answer");
-    const medium = await unrecorded.call("--model", "custom");
-    assert.equal(medium.exit, 0, JSON.stringify(medium.output));
-    assert.deepEqual(
-      {
-        model: defined(unrecorded.launches[0]).request.model,
-        effort: defined(unrecorded.launches[0]).request.effort,
-      },
-      { model: "custom", effort: "medium-effort" }
-    );
-  } finally {
-    unrecorded.cleanup();
-  }
+  writeConfig(unrecorded, { codex: levelTargets });
+  unrecorded.script("codex", "custom", "Override answer");
+  const medium = await unrecorded.call("--model", "custom");
+  assert.equal(medium.exit, 0, JSON.stringify(medium.output));
+  assert.deepEqual(
+    {
+      model: defined(unrecorded.launches[0]).request.model,
+      effort: defined(unrecorded.launches[0]).request.effort,
+    },
+    { model: "custom", effort: "medium-effort" }
+  );
 
   const recorded = fixture();
 
-  try {
-    writeConfig(recorded, { codex: levelTargets });
-    await appendRecords(
-      recorded.session,
-      {
-        kind: "level",
-        by: "user",
-        key: "level",
-        quote: "use xhigh",
-        data: { level: "xhigh" },
-      },
-      recorded.deps
-    );
-    recorded.script("codex", "custom", "Override answer");
-    const xhigh = await recorded.call("--model", "custom");
-    assert.equal(xhigh.exit, 0, JSON.stringify(xhigh.output));
-    assert.equal(defined(recorded.launches[0]).request.effort, "xhigh-effort");
-    const both = await recorded.call("--model", "custom", "--effort", "low");
-    assert.equal(both.exit, 0, JSON.stringify(both.output));
-    assert.deepEqual(
-      {
-        model: defined(recorded.launches[1]).request.model,
-        effort: defined(recorded.launches[1]).request.effort,
-      },
-      { model: "custom", effort: "low" }
-    );
-  } finally {
-    recorded.cleanup();
-  }
+  writeConfig(recorded, { codex: levelTargets });
+  await appendRecords(
+    recorded.session,
+    {
+      kind: "level",
+      by: "user",
+      key: "level",
+      quote: "use xhigh",
+      data: { level: "xhigh" },
+    },
+    recorded.deps
+  );
+  recorded.script("codex", "custom", "Override answer");
+  const xhigh = await recorded.call("--model", "custom");
+  assert.equal(xhigh.exit, 0, JSON.stringify(xhigh.output));
+  assert.equal(defined(recorded.launches[0]).request.effort, "xhigh-effort");
+  const both = await recorded.call("--model", "custom", "--effort", "low");
+  assert.equal(both.exit, 0, JSON.stringify(both.output));
+  assert.deepEqual(
+    {
+      model: defined(recorded.launches[1]).request.model,
+      effort: defined(recorded.launches[1]).request.effort,
+    },
+    { model: "custom", effort: "low" }
+  );
 });
 
 test("delegate run refuses blank, trailing-colon and dash-led overrides before launch", async () => {
   const f = fixture();
 
-  try {
-    for (const flags of [
-      ["--model", " "],
-      ["--model", "name:"],
-      ["--model=-x"],
-      ["--effort", " "],
-      ["--effort", "low:"],
-      ["--effort=-x"],
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const refused = await f.call(...flags);
-      assert.equal(refused.exit, 1, flags.join(" "));
-      assert.equal(refused.output.reason, "invalid-input", flags.join(" "));
-    }
-
-    assert.equal(f.launches.length, 0);
-    assert.equal(
-      fs.existsSync(path.join(f.session, ".state", "delegates")),
-      false
-    );
-  } finally {
-    f.cleanup();
+  for (const flags of [
+    ["--model", " "],
+    ["--model", "name:"],
+    ["--model=-x"],
+    ["--effort", " "],
+    ["--effort", "low:"],
+    ["--effort=-x"],
+  ]) {
+    const refused = await f.call(...flags);
+    assert.equal(refused.exit, 1, flags.join(" "));
+    assert.equal(refused.output.reason, "invalid-input", flags.join(" "));
   }
+
+  assert.equal(f.launches.length, 0);
+  assert.equal(
+    fs.existsSync(path.join(f.session, ".state", "delegates")),
+    false
+  );
 });
 
 test("delegate run sends --model to one platform only", async () => {
   const f = fixture();
 
-  try {
-    writeConfig(f, {
-      codex: { targets: [{ medium: { model: "x" } }] },
-      claude: { targets: [{ medium: { model: "c" } }] },
-    });
+  writeConfig(f, {
+    codex: { targets: [{ medium: { model: "x" } }] },
+    claude: { targets: [{ medium: { model: "c" } }] },
+  });
 
-    for (const flags of [
-      ["--model", "m"],
-      ["--pins", "(all)", "--model", "m"],
-      ["--pins", "(2)", "--model", "m"],
-      ["--pins", "(codex,claude)", "--model", "m"],
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const refused = await f.call(...flags);
-      assert.equal(refused.exit, 1, flags.join(" "));
-      assert.equal(refused.output.reason, "invalid-input", flags.join(" "));
-      assert.equal(
-        refused.output.summary,
-        "--model needs --pins naming one platform, or reasoning with one platform",
-        flags.join(" ")
-      );
-    }
-
-    assert.equal(f.launches.length, 0);
-    f.script("codex", "m", "Pinned answer");
-    const pinned = await f.call("--pins", "(codex)", "--model", "m");
-    assert.equal(pinned.exit, 0, JSON.stringify(pinned.output));
-    assert.deepEqual(
-      f.launches.map((launch) => [launch.platform, launch.request.model]),
-      [["codex", "m"]]
+  for (const flags of [
+    ["--model", "m"],
+    ["--pins", "(all)", "--model", "m"],
+    ["--pins", "(2)", "--model", "m"],
+    ["--pins", "(codex,claude)", "--model", "m"],
+  ]) {
+    const refused = await f.call(...flags);
+    assert.equal(refused.exit, 1, flags.join(" "));
+    assert.equal(refused.output.reason, "invalid-input", flags.join(" "));
+    assert.equal(
+      refused.output.summary,
+      "--model needs --pins naming one platform, or reasoning with one platform",
+      flags.join(" ")
     );
-    f.script("codex", "x", "Codex answer");
-    f.script("claude", "c", "Claude answer");
-    const effort = await f.call("--pins", "(all)", "--effort", "low");
-    assert.equal(effort.exit, 0, JSON.stringify(effort.output));
-    assert.deepEqual(
-      f.launches.slice(1).map((launch) => launch.request.effort),
-      ["low", "low"]
-    );
-  } finally {
-    f.cleanup();
   }
+
+  assert.equal(f.launches.length, 0);
+  f.script("codex", "m", "Pinned answer");
+  const pinned = await f.call("--pins", "(codex)", "--model", "m");
+  assert.equal(pinned.exit, 0, JSON.stringify(pinned.output));
+  assert.deepEqual(
+    f.launches.map((launch) => [launch.platform, launch.request.model]),
+    [["codex", "m"]]
+  );
+  f.script("codex", "x", "Codex answer");
+  f.script("claude", "c", "Claude answer");
+  const effort = await f.call("--pins", "(all)", "--effort", "low");
+  assert.equal(effort.exit, 0, JSON.stringify(effort.output));
+  assert.deepEqual(
+    f.launches.slice(1).map((launch) => launch.request.effort),
+    ["low", "low"]
+  );
 });
 
 test("delegate run keeps answers apart per host and override set and reuses them for the same inputs", async () => {
   const f = fixture();
 
-  try {
-    f.script("codex", "answer", "Useful answer");
+  f.script("codex", "answer", "Useful answer");
 
-    const directories = () =>
-      fs.readdirSync(path.join(f.session, ".state", "delegates")).length;
+  const directories = () =>
+    fs.readdirSync(path.join(f.session, ".state", "delegates")).length;
 
-    for (const flags of [
-      [],
-      ["--effort", "low"],
-      ["--host", "claude"],
-      ["--host", "agy"],
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const result = await f.call(...flags);
-      assert.equal(result.exit, 0, JSON.stringify(result.output));
-    }
-
-    assert.equal(directories(), 4);
-    // An alias of a used host normalizes to the same key and starts the next attempt there.
-    const alias = await f.call("--host", "claude-code");
-    assert.equal(alias.exit, 0, JSON.stringify(alias.output));
-    assert.equal(directories(), 4);
-    assert.match(defined(f.launches.at(-1)).request.promptPath, /attempt-2/u);
-  } finally {
-    f.cleanup();
+  for (const flags of [
+    [],
+    ["--effort", "low"],
+    ["--host", "claude"],
+    ["--host", "agy"],
+  ]) {
+    const result = await f.call(...flags);
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
   }
+
+  assert.equal(directories(), 4);
+  // An alias of a used host normalizes to the same key and starts the next attempt there.
+  const alias = await f.call("--host", "claude-code");
+  assert.equal(alias.exit, 0, JSON.stringify(alias.output));
+  assert.equal(directories(), 4);
+  assert.match(defined(f.launches.at(-1)).request.promptPath, /attempt-2/u);
 });

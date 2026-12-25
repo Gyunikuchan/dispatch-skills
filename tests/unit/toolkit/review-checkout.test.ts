@@ -37,7 +37,6 @@ interface FakeRepo {
 }
 
 const fakeGit = (repo: FakeRepo): GitDeps => ({
-  // oxlint-disable-next-line eslint/require-await -- GitDeps requires a Promise return from synchronous logic
   run: async (argv) => {
     const [, subcommand] = argv.includes("--no-optional-locks")
       ? [argv[0], argv[2]]
@@ -55,7 +54,6 @@ const fakeGit = (repo: FakeRepo): GitDeps => ({
 });
 
 const noGit: GitDeps = {
-  // oxlint-disable-next-line eslint/require-await -- GitDeps requires a Promise return; this fake fails every call
   run: async () => {
     throw new Error("no Git call expected");
   },

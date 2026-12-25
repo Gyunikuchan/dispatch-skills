@@ -22,41 +22,37 @@ describe("worktree deliver commit hooks", { concurrency: true }, () => {
   it("keeps the integration worktree and commits once after a failed commit hook leaves the delivered paths unstaged and the user stages them", async () => {
     const { r, from, source } = await ready();
 
-    try {
-      gitHook(r, "pre-commit", "echo blocked >&2; exit 1");
+    gitHook(r, "pre-commit", "echo blocked >&2; exit 1");
 
-      const staged = r.git(["write-tree"]);
+    const staged = r.git(["write-tree"]);
 
-      refused(await deliverCommit(r), "commit-failed");
-      assert.equal(head(r), from);
-      assert.equal(r.git(["write-tree"]), staged);
-      assert.equal(r.git(["diff", "--cached", "--name-only"]), "");
-      assert.equal(
-        fs.readFileSync(path.join(r.root, "src/file.ts"), "utf-8"),
-        "final\n"
-      );
-      assert.equal(rows(r, "committed").length, 0);
-      noCommit(r);
+    refused(await deliverCommit(r), "commit-failed");
+    assert.equal(head(r), from);
+    assert.equal(r.git(["write-tree"]), staged);
+    assert.equal(r.git(["diff", "--cached", "--name-only"]), "");
+    assert.equal(
+      fs.readFileSync(path.join(r.root, "src/file.ts"), "utf-8"),
+      "final\n"
+    );
+    assert.equal(rows(r, "committed").length, 0);
+    noCommit(r);
 
-      const cleaned = await r.run(["worktree", "cleanup"]);
+    const cleaned = await r.run(["worktree", "cleanup"]);
 
-      assert.ok(fs.existsSync(r.integration), JSON.stringify(cleaned));
+    assert.ok(fs.existsSync(r.integration), JSON.stringify(cleaned));
 
-      fs.rmSync(path.join(r.root, ".git/hooks/pre-commit"));
+    fs.rmSync(path.join(r.root, ".git/hooks/pre-commit"));
 
-      // The user stages the delivered paths, so the index holds the source tree already.
-      r.git(["add", "-A", "--", ...deliveredPaths(r, from, source)]);
+    // The user stages the delivered paths, so the index holds the source tree already.
+    r.git(["add", "-A", "--", ...deliveredPaths(r, from, source)]);
 
-      const again = await deliverCommit(r);
+    const again = await deliverCommit(r);
 
-      assert.equal(again.exit, 0, JSON.stringify(again));
-      assert.equal(tree(r, "HEAD"), tree(r, source));
-      assert.equal(r.git(["rev-list", "--count", `${from}..HEAD`]), "1");
-      assert.equal(rows(r, "delivered").length, 1);
-      assert.equal(rows(r, "committed").length, 1);
-    } finally {
-      r.cleanup();
-    }
+    assert.equal(again.exit, 0, JSON.stringify(again));
+    assert.equal(tree(r, "HEAD"), tree(r, source));
+    assert.equal(r.git(["rev-list", "--count", `${from}..HEAD`]), "1");
+    assert.equal(rows(r, "delivered").length, 1);
+    assert.equal(rows(r, "committed").length, 1);
   });
 
   it("refuses, names the commit and records no landing when a hook moves the caller or changes the commit", async () => {
@@ -88,50 +84,42 @@ describe("worktree deliver commit hooks", { concurrency: true }, () => {
       return JSON.stringify(result.output);
     };
 
-    try {
-      await hooked("git switch -q -c other", "caller-moved");
+    await hooked("git switch -q -c other", "caller-moved");
 
-      const amended = await hooked(
-        "echo extra > extra.txt && git add extra.txt && git commit -q --amend --no-edit",
-        "commit-differs"
-      );
+    const amended = await hooked(
+      "echo extra > extra.txt && git add extra.txt && git commit -q --amend --no-edit",
+      "commit-differs"
+    );
 
-      assert.match(amended, /extra\.txt/u);
-      await hooked("git commit -q --allow-empty -m other", "commit-differs");
-    } finally {
-      r.cleanup();
-    }
+    assert.match(amended, /extra\.txt/u);
+    await hooked("git commit -q --allow-empty -m other", "commit-differs");
   });
 
   it("keeps an edit that a commit hook leaves on a delivered file and records it as differing", async () => {
     const { r, source } = await ready();
 
-    try {
-      gitHook(r, "pre-commit", "echo edited >> src/file.ts");
+    gitHook(r, "pre-commit", "echo edited >> src/file.ts");
 
-      const result = await deliverCommit(r);
+    const result = await deliverCommit(r);
 
-      assert.equal(result.exit, 0, JSON.stringify(result));
+    assert.equal(result.exit, 0, JSON.stringify(result));
 
-      const val = narrow(
-        result.value,
-        withFields({
-          differing: listOf(text),
-          warning: text,
-          commit: text,
-        })
-      );
+    const val = narrow(
+      result.value,
+      withFields({
+        differing: listOf(text),
+        warning: text,
+        commit: text,
+      })
+    );
 
-      assert.deepEqual(val.differing, ["src/file.ts"]);
-      assert.match(val.warning, /src\/file\.ts/u);
-      assert.equal(val.commit, head(r));
+    assert.deepEqual(val.differing, ["src/file.ts"]);
+    assert.match(val.warning, /src\/file\.ts/u);
+    assert.equal(val.commit, head(r));
 
-      const record = defined(rows(r, "committed")[0], "committed record");
+    const record = defined(rows(r, "committed")[0], "committed record");
 
-      assert.deepEqual(record.data.differing, ["src/file.ts"]);
-      assert.equal(record.data.source, source);
-    } finally {
-      r.cleanup();
-    }
+    assert.deepEqual(record.data.differing, ["src/file.ts"]);
+    assert.equal(record.data.source, source);
   });
 });

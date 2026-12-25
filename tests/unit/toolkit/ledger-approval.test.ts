@@ -35,6 +35,7 @@ import {
   recordBound,
   recordLevel,
 } from "../../helpers/ledger-setup.ts";
+import { onRelease } from "../../helpers/release.ts";
 import { designSource, MISSION_SPEC } from "../../helpers/review-fixture.ts";
 import { saveRound, doneSlot } from "../../helpers/review-round.ts";
 import { callTool, withHost } from "../../helpers/session-call.ts";
@@ -54,370 +55,352 @@ import {
 test("design-stage bindings retain revisions and block plan-dependent effects until a complete rebind", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-    fs.writeFileSync(
-      path.join(skill, "config.jsonc"),
-      JSON.stringify({
-        diagnostics: false,
-        reasoning: { codex: { targets: [{ low: { model: "fake" } }] } },
-        phases: {
-          "plan-review": { targets: { low: 0 }, rounds: { low: 1 } },
-          "code-review": { targets: { low: 1 }, rounds: { low: 1 } },
-        },
-      })
-    );
-    f.deps.skillRoot = skill;
-
-    let effects = 0;
-    let key = 0;
-
-    f.deps.run = async () => {
-      await Promise.resolve();
-      effects += 1;
-
-      throw new Error("Design-only work must not run Git");
-    };
-
-    f.deps.delegate = async () => {
-      await Promise.resolve();
-      effects += 1;
-
-      throw new Error("No delegate without a usable review target");
-    };
-
-    const add = async (
-      kind: string,
-      data: JsonObject,
-      extra: JsonObject = {}
-    ) =>
-      await appendOne(
-        f.session,
-        {
-          kind,
-          data,
-          by: "orchestrator",
-          key: `design-${(key += 1) - 1}`,
-          ...extra,
-        },
-        f.deps
-      );
-
-    f.artifact("mission.spec.md", "# Mission\n");
-    const design = f.artifact("strategy.design.md", "# Strategy\n");
-    await recordBound(f, {
-      spec: "mission.spec.md",
-      design: "strategy.design.md",
-    });
-    await recordLevel(f, "low");
-
-    const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
-
-    await add(
-      "confirm",
-      { spec: hashes().spec },
-      { by: "user", quote: "Approved the mission" }
-    );
-    const before = hashes().design;
-    fs.appendFileSync(
-      design,
-      "\n## Approach\nPreserve independent increments.\n"
-    );
-
-    const edit = {
-      kind: "edit",
-      key: "design-revision",
-      by: "orchestrator",
-      data: {
-        artifact: "design",
-        before,
-        after: hashes().design,
-        class: "non-intent",
-        affects: [],
-        rationale: "Clarify strategy",
-        diffRef: "design diff",
+  const skill = path.join(f.root, "skill");
+  fs.mkdirSync(skill);
+  fs.writeFileSync(
+    path.join(skill, "config.jsonc"),
+    JSON.stringify({
+      diagnostics: false,
+      reasoning: { codex: { targets: [{ low: { model: "fake" } }] } },
+      phases: {
+        "plan-review": { targets: { low: 0 }, rounds: { low: 1 } },
+        "code-review": { targets: { low: 1 }, rounds: { low: 1 } },
       },
-    };
+    })
+  );
+  f.deps.skillRoot = skill;
 
-    const saved = await appendOne(f.session, edit, f.deps);
-    assert.deepEqual(await appendOne(f.session, edit, f.deps), {
-      ...saved,
-      deduped: true,
-    });
-    assert.equal(hashes().plan, undefined);
-    await assert.rejects(
-      add("bind", { spec: "mission.spec.md", design: "missing.design.md" }),
+  let effects = 0;
+  let key = 0;
+
+  f.deps.run = async () => {
+    await Promise.resolve();
+    effects += 1;
+
+    throw new Error("Design-only work must not run Git");
+  };
+
+  f.deps.delegate = async () => {
+    await Promise.resolve();
+    effects += 1;
+
+    throw new Error("No delegate without a usable review target");
+  };
+
+  const add = async (kind: string, data: JsonObject, extra: JsonObject = {}) =>
+    await appendOne(
+      f.session,
       {
-        reason: "invalid-record",
-      }
+        kind,
+        data,
+        by: "orchestrator",
+        key: `design-${(key += 1) - 1}`,
+        ...extra,
+      },
+      f.deps
     );
 
-    const call = async (args: string[]) => await callTool(f, withHost(f, args));
+  f.artifact("mission.spec.md", "# Mission\n");
+  const design = f.artifact("strategy.design.md", "# Strategy\n");
+  await recordBound(f, {
+    spec: "mission.spec.md",
+    design: "strategy.design.md",
+  });
+  await recordLevel(f, "low");
 
-    for (const args of [
-      ["worktree", "create", "T1"],
-      ["brief", "render", "T1"],
-      ["worktree", "land", "T1"],
-      ["worktree", "commit", "--reason", "repair"],
-      ["check", "run"],
-      ["report", "render"],
-      ["review", "run", "integration", "--kind", "code", "--level", "low"],
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const result = await call(args);
-      assert.equal(result.exit, 4, args.join(" "));
-      assert.equal(result.output.reason, "lint-errors", args.join(" "));
+  const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
+
+  await add(
+    "confirm",
+    { spec: hashes().spec },
+    { by: "user", quote: "Approved the mission" }
+  );
+  const before = hashes().design;
+  fs.appendFileSync(
+    design,
+    "\n## Approach\nPreserve independent increments.\n"
+  );
+
+  const edit = {
+    kind: "edit",
+    key: "design-revision",
+    by: "orchestrator",
+    data: {
+      artifact: "design",
+      before,
+      after: hashes().design,
+      class: "non-intent",
+      affects: [],
+      rationale: "Clarify strategy",
+      diffRef: "design diff",
+    },
+  };
+
+  const saved = await appendOne(f.session, edit, f.deps);
+  assert.deepEqual(await appendOne(f.session, edit, f.deps), {
+    ...saved,
+    deduped: true,
+  });
+  assert.equal(hashes().plan, undefined);
+  await assert.rejects(
+    add("bind", { spec: "mission.spec.md", design: "missing.design.md" }),
+    {
+      reason: "invalid-record",
     }
+  );
 
-    const callResult = await call([
-      "worktree",
-      "deliver",
-      "--message",
-      "land the plan",
-    ]);
+  const call = async (args: string[]) => await callTool(f, withHost(f, args));
 
-    assert.equal(callResult.output.reason, "no-integration");
-    const callResult2 = await call(["status", "show"]);
-
-    assert.equal(callResult2.exit, 0);
-    const git = "a".repeat(40);
-    await recordOpened(f, git);
-    await add("integrate", { phase: "done", task: "T1", commit: git });
-    await recordBound(f, {
-      spec: "mission.spec.md",
-      design: "strategy.design.md",
-    });
-
-    for (const args of [
-      ["worktree", "commit", "--reason", "repair"],
-      ["review", "run", "integration", "--kind", "code", "--level", "low"],
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const result = await call(args);
-      assert.equal(result.output.reason, "lint-errors");
-    }
-
-    assert.equal(effects, 0);
-    f.artifact("work.plan.md", "# Work\n");
-    await recordBound(f, {
-      spec: "mission.spec.md",
-      plan: "work.plan.md",
-      design: "strategy.design.md",
-    });
-    await add("approval", hashes(), {
-      by: "user",
-      quote: "Approve the complete tuple",
-    });
-    assert.equal(
-      gate(foldLedger(f.session), hashes(), undefined).allowed,
-      true
-    );
-    assert.equal(
-      foldLedger(f.session).records.filter((row) => row.key === edit.key)
-        .length,
-      1
-    );
-  } finally {
-    f.cleanup();
+  for (const args of [
+    ["worktree", "create", "T1"],
+    ["brief", "render", "T1"],
+    ["worktree", "land", "T1"],
+    ["worktree", "commit", "--reason", "repair"],
+    ["check", "run"],
+    ["report", "render"],
+    ["review", "run", "integration", "--kind", "code", "--level", "low"],
+  ]) {
+    const result = await call(args);
+    assert.equal(result.exit, 4, args.join(" "));
+    assert.equal(result.output.reason, "lint-errors", args.join(" "));
   }
+
+  const callResult = await call([
+    "worktree",
+    "deliver",
+    "--message",
+    "land the plan",
+  ]);
+
+  assert.equal(callResult.output.reason, "no-integration");
+  const callResult2 = await call(["status", "show"]);
+
+  assert.equal(callResult2.exit, 0);
+  const git = "a".repeat(40);
+  await recordOpened(f, git);
+  await add("integrate", { phase: "done", task: "T1", commit: git });
+  await recordBound(f, {
+    spec: "mission.spec.md",
+    design: "strategy.design.md",
+  });
+
+  for (const args of [
+    ["worktree", "commit", "--reason", "repair"],
+    ["review", "run", "integration", "--kind", "code", "--level", "low"],
+  ]) {
+    const result = await call(args);
+    assert.equal(result.output.reason, "lint-errors");
+  }
+
+  assert.equal(effects, 0);
+  f.artifact("work.plan.md", "# Work\n");
+  await recordBound(f, {
+    spec: "mission.spec.md",
+    plan: "work.plan.md",
+    design: "strategy.design.md",
+  });
+  await add("approval", hashes(), {
+    by: "user",
+    quote: "Approve the complete tuple",
+  });
+  assert.equal(gate(foldLedger(f.session), hashes(), undefined).allowed, true);
+  assert.equal(
+    foldLedger(f.session).records.filter((row) => row.key === edit.key).length,
+    1
+  );
 });
 
 test("approval survives formatting-only artifact rewrites and refuses meaning changes", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    const names = {
-      spec: "s.spec.md",
-      plan: "p.plan.md",
-      design: "d.design.md",
-    } as const;
+  const names = {
+    spec: "s.spec.md",
+    plan: "p.plan.md",
+    design: "d.design.md",
+  } as const;
 
-    const kinds = ["spec", "plan", "design"] as const;
+  const kinds = ["spec", "plan", "design"] as const;
 
-    const plain = {
-      spec: [
-        "# Formatter Spec",
-        "",
-        "> **Status:** draft",
-        "",
-        "## Intent & Problem",
-        "",
-        "Keep _approved_ artifacts stable while **formatters** run.",
-        "",
-        "## Requirements",
-        "",
-        "### REQ-1 — Stable hash",
-        "",
-        "- Acceptance: formatting-only rewrites keep the gate allowed.",
-        "",
-      ].join("\n"),
-      plan: [
-        "# Formatter Plan",
-        "",
-        "## Task Map",
-        "",
-        "| ID | Title |",
-        "| --- | --- |",
-        "| T1 | Canonical form |",
-        "",
-        "## Tasks",
-        "",
-        "### T1 — Canonical form",
-        "",
-        "Run the checks before handoff.",
-        "",
-        "```text",
-        "node --version",
-        "```",
-        "",
-      ].join("\n"),
-      design: [
-        "# Formatter Design",
-        "",
-        "## Approach",
-        "",
-        "Hash canonical Markdown with one shared form.",
-        "",
-        "---",
-        "",
-        "## Architecture & Boundaries",
-        "",
-        "- lib owns the canonical form.",
-        "",
-      ].join("\n"),
-    };
+  const plain = {
+    spec: [
+      "# Formatter Spec",
+      "",
+      "> **Status:** draft",
+      "",
+      "## Intent & Problem",
+      "",
+      "Keep _approved_ artifacts stable while **formatters** run.",
+      "",
+      "## Requirements",
+      "",
+      "### REQ-1 — Stable hash",
+      "",
+      "- Acceptance: formatting-only rewrites keep the gate allowed.",
+      "",
+    ].join("\n"),
+    plan: [
+      "# Formatter Plan",
+      "",
+      "## Task Map",
+      "",
+      "| ID | Title |",
+      "| --- | --- |",
+      "| T1 | Canonical form |",
+      "",
+      "## Tasks",
+      "",
+      "### T1 — Canonical form",
+      "",
+      "Run the checks before handoff.",
+      "",
+      "```text",
+      "node --version",
+      "```",
+      "",
+    ].join("\n"),
+    design: [
+      "# Formatter Design",
+      "",
+      "## Approach",
+      "",
+      "Hash canonical Markdown with one shared form.",
+      "",
+      "---",
+      "",
+      "## Architecture & Boundaries",
+      "",
+      "- lib owns the canonical form.",
+      "",
+    ].join("\n"),
+  };
 
-    const formatted = {
-      spec: [
-        "# Formatter Spec",
-        "",
-        "> **Status:** draft",
-        "",
-        "",
-        "## Intent & Problem ##",
-        "",
-        "Keep *approved* artifacts stable while **formatters** run.  ",
-        "",
-        "",
-        "## Requirements",
-        "",
-        "### REQ-1 — Stable hash",
-        "",
-        "- Acceptance: formatting-only rewrites keep the gate allowed.",
-        "",
-      ].join("\n"),
-      plan: [
-        "# Formatter Plan",
-        "",
-        "## Task Map",
-        "",
-        "|ID|Title|",
-        "|---|---|",
-        "|T1|Canonical form|",
-        "",
-        "## Tasks",
-        "",
-        "### T1 — Canonical form",
-        "",
-        "Run the checks before handoff.",
-        "",
-        "~~~~text",
-        "node --version",
-        "~~~~",
-        "",
-      ].join("\n"),
-      design: [
-        "# Formatter Design",
-        "",
-        "## Approach",
-        "",
-        "Hash canonical Markdown with one shared form.",
-        "",
-        "***",
-        "",
-        "## Architecture & Boundaries",
-        "",
-        "- lib owns the canonical form.",
-        "",
-      ].join("\n"),
-    };
+  const formatted = {
+    spec: [
+      "# Formatter Spec",
+      "",
+      "> **Status:** draft",
+      "",
+      "",
+      "## Intent & Problem ##",
+      "",
+      "Keep *approved* artifacts stable while **formatters** run.  ",
+      "",
+      "",
+      "## Requirements",
+      "",
+      "### REQ-1 — Stable hash",
+      "",
+      "- Acceptance: formatting-only rewrites keep the gate allowed.",
+      "",
+    ].join("\n"),
+    plan: [
+      "# Formatter Plan",
+      "",
+      "## Task Map",
+      "",
+      "|ID|Title|",
+      "|---|---|",
+      "|T1|Canonical form|",
+      "",
+      "## Tasks",
+      "",
+      "### T1 — Canonical form",
+      "",
+      "Run the checks before handoff.",
+      "",
+      "~~~~text",
+      "node --version",
+      "~~~~",
+      "",
+    ].join("\n"),
+    design: [
+      "# Formatter Design",
+      "",
+      "## Approach",
+      "",
+      "Hash canonical Markdown with one shared form.",
+      "",
+      "***",
+      "",
+      "## Architecture & Boundaries",
+      "",
+      "- lib owns the canonical form.",
+      "",
+    ].join("\n"),
+  };
 
-    const wordChanges = {
-      spec: ["formatters", "editors"],
-      plan: ["before handoff", "after handoff"],
-      design: ["lib owns", "tool owns"],
-    } as const;
+  const wordChanges = {
+    spec: ["formatters", "editors"],
+    plan: ["before handoff", "after handoff"],
+    design: ["lib owns", "tool owns"],
+  } as const;
 
-    const verdict = () => {
-      const fold = foldLedger(f.session);
+  const verdict = () => {
+    const fold = foldLedger(f.session);
 
-      return gate(fold, currentHashes(f.root, binding(fold)), undefined);
-    };
+    return gate(fold, currentHashes(f.root, binding(fold)), undefined);
+  };
 
-    for (const kind of kinds) {
-      f.artifact(names[kind], plain[kind]);
-    }
+  for (const kind of kinds) {
+    f.artifact(names[kind], plain[kind]);
+  }
 
-    const appendRecordResult = await appendOne(
-      f.session,
-      { kind: "bind", key: "bind", by: "orchestrator", data: names },
-      f.deps
-    );
+  const appendRecordResult = await appendOne(
+    f.session,
+    { kind: "bind", key: "bind", by: "orchestrator", data: names },
+    f.deps
+  );
 
-    assert.equal(appendRecordResult.seq > 0, true);
+  assert.equal(appendRecordResult.seq > 0, true);
 
-    const approved = currentHashes(f.root, binding(foldLedger(f.session)));
+  const approved = currentHashes(f.root, binding(foldLedger(f.session)));
 
-    await appendRecords(
-      f.session,
-      {
-        kind: "confirm",
-        key: "confirm",
-        by: "user",
-        quote: "yes",
-        data: { spec: approved.spec },
-      },
-      f.deps
-    );
-    await appendRecords(
-      f.session,
-      {
-        kind: "approval",
-        key: "approval",
-        by: "user",
-        quote: "yes",
-        data: approved,
-      },
-      f.deps
-    );
-    assert.deepEqual(verdict(), { allowed: true });
+  await appendRecords(
+    f.session,
+    {
+      kind: "confirm",
+      key: "confirm",
+      by: "user",
+      quote: "yes",
+      data: { spec: approved.spec },
+    },
+    f.deps
+  );
+  await appendRecords(
+    f.session,
+    {
+      kind: "approval",
+      key: "approval",
+      by: "user",
+      quote: "yes",
+      data: approved,
+    },
+    f.deps
+  );
+  assert.deepEqual(verdict(), { allowed: true });
 
-    for (const kind of kinds) {
-      f.artifact(names[kind], formatted[kind]);
-    }
+  for (const kind of kinds) {
+    f.artifact(names[kind], formatted[kind]);
+  }
 
+  assert.deepEqual(
+    currentHashes(f.root, binding(foldLedger(f.session))),
+    approved
+  );
+  assert.deepEqual(verdict(), { allowed: true });
+
+  for (const kind of kinds) {
+    const [from, to] = wordChanges[kind];
+    f.artifact(names[kind], formatted[kind].replace(from, to));
+    // A spec change fails the confirm check before approval, which reports no artifact.
     assert.deepEqual(
-      currentHashes(f.root, binding(foldLedger(f.session))),
-      approved
+      verdict(),
+      kind === "spec"
+        ? { allowed: false, reason: "missing-confirmation" }
+        : { allowed: false, reason: "unrecorded-change", artifact: kind }
     );
+    f.artifact(names[kind], formatted[kind]);
     assert.deepEqual(verdict(), { allowed: true });
-
-    for (const kind of kinds) {
-      const [from, to] = wordChanges[kind];
-      f.artifact(names[kind], formatted[kind].replace(from, to));
-      // A spec change fails the confirm check before approval, which reports no artifact.
-      assert.deepEqual(
-        verdict(),
-        kind === "spec"
-          ? { allowed: false, reason: "missing-confirmation" }
-          : { allowed: false, reason: "unrecorded-change", artifact: kind }
-      );
-      f.artifact(names[kind], formatted[kind]);
-      assert.deepEqual(verdict(), { allowed: true });
-    }
-  } finally {
-    f.cleanup();
   }
 });
 
@@ -497,11 +480,7 @@ const scenario = async (
 ) => {
   const context = await boundPlan();
 
-  try {
-    await exercise(context);
-  } finally {
-    context.f.cleanup();
-  }
+  await exercise(context);
 };
 
 test("approval accepts a recorded non-intent chain and stale approvals list current hashes", async () => {
@@ -600,121 +579,114 @@ test("approval accepts a recorded non-intent chain and stale approvals list curr
 test("integrate verification records validate outcomes and cycle identity", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    let n = 0;
+  let n = 0;
 
-    const add = async (kind: string, data: JsonObject) =>
-      await appendOne(
-        f.session,
-        { kind, data, by: "orchestrator", key: `verification-${(n += 1) - 1}` },
-        f.deps
-      );
+  const add = async (kind: string, data: JsonObject) =>
+    await appendOne(
+      f.session,
+      { kind, data, by: "orchestrator", key: `verification-${(n += 1) - 1}` },
+      f.deps
+    );
 
-    fs.mkdirSync(path.join(f.session, "verification/1"), {
-      recursive: true,
+  fs.mkdirSync(path.join(f.session, "verification/1"), {
+    recursive: true,
+  });
+  fs.writeFileSync(
+    path.join(f.session, "verification/1/report.txt"),
+    "# Report\n"
+  );
+  fs.writeFileSync(
+    path.join(f.session, "verification/1/claims.json"),
+    JSON.stringify({
+      rows: [
+        {
+          id: "C1",
+          req: "REQ-1",
+          claim: "flow works",
+          grade: "observed",
+          action: "ran the flow",
+          observed: "it worked",
+          evidence: ["verification/1/report.txt"],
+        },
+      ],
+    })
+  );
+
+  const valid = {
+    phase: "verification",
+    cycle: 1,
+    outcome: "proved",
+    head: "a".repeat(40),
+    reason: "exercised",
+    open: [],
+    report: "verification/1/report.txt",
+    claims: ["verification/1/claims.json"],
+  };
+
+  await add("integrate", valid);
+
+  for (const change of [
+    { outcome: "bad" },
+    { head: "bad" },
+    { open: undefined },
+    { report: "/absolute" },
+    { open: ["1:V1"] },
+    { report: undefined },
+    { open: ["bad"] },
+    { cycle: undefined },
+  ]) {
+    await assert.rejects(add("integrate", { ...valid, ...change }), {
+      reason: "invalid-record",
     });
-    fs.writeFileSync(
-      path.join(f.session, "verification/1/report.txt"),
-      "# Report\n"
-    );
-    fs.writeFileSync(
-      path.join(f.session, "verification/1/claims.json"),
-      JSON.stringify({
-        rows: [
-          {
-            id: "C1",
-            req: "REQ-1",
-            claim: "flow works",
-            grade: "observed",
-            action: "ran the flow",
-            observed: "it worked",
-            evidence: ["verification/1/report.txt"],
-          },
-        ],
-      })
-    );
+  }
 
-    const valid = {
-      phase: "verification",
-      cycle: 1,
-      outcome: "proved",
-      head: "a".repeat(40),
-      reason: "exercised",
-      open: [],
-      report: "verification/1/report.txt",
-      claims: ["verification/1/claims.json"],
-    };
-
-    await add("integrate", valid);
-
-    for (const change of [
-      { outcome: "bad" },
-      { head: "bad" },
-      { open: undefined },
-      { report: "/absolute" },
-      { open: ["1:V1"] },
-      { report: undefined },
-      { open: ["bad"] },
-      { cycle: undefined },
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await assert.rejects(add("integrate", { ...valid, ...change }), {
-        reason: "invalid-record",
-      });
+  await assert.rejects(
+    add("integrate", { ...valid, outcome: "no-op", open: ["1:V1"] }),
+    {
+      reason: "invalid-record",
     }
-
-    await assert.rejects(
-      add("integrate", { ...valid, outcome: "no-op", open: ["1:V1"] }),
-      {
-        reason: "invalid-record",
-      }
-    );
-    await assert.rejects(
-      add("integrate", { ...valid, outcome: "partial", report: undefined }),
-      {
-        reason: "invalid-record",
-      }
-    );
-
-    for (const cycle of [1, 2]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await add("ruling", {
-        subject: `verification:${cycle}:V1`,
-        ruling: "accepted",
-        rationale: "valid",
-      });
+  );
+  await assert.rejects(
+    add("integrate", { ...valid, outcome: "partial", report: undefined }),
+    {
+      reason: "invalid-record",
     }
+  );
 
-    await assert.rejects(
-      add("ruling", {
-        subject: "verification:1:V1",
-        ruling: "unknown",
-        rationale: "invalid",
-      }),
-      {
-        reason: "invalid-record",
-      }
-    );
+  for (const cycle of [1, 2]) {
+    await add("ruling", {
+      subject: `verification:${cycle}:V1`,
+      ruling: "accepted",
+      rationale: "valid",
+    });
+  }
 
-    // The subject needs a positive cycle and a positive issue number without a leading zero.
-    for (const subject of [
-      "verification:1:V0",
-      "verification:0:V1",
-      "verification:01:V1",
-      "verification:1:V01",
-      "verification:1:V1:extra",
-      "verification:1",
-      "verification:x:V1",
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await assert.rejects(
-        add("ruling", { subject, ruling: "accepted", rationale: "valid" }),
-        { reason: "invalid-record", message: /data\.subject/u },
-        subject
-      );
+  await assert.rejects(
+    add("ruling", {
+      subject: "verification:1:V1",
+      ruling: "unknown",
+      rationale: "invalid",
+    }),
+    {
+      reason: "invalid-record",
     }
-  } finally {
-    f.cleanup();
+  );
+
+  // The subject needs a positive cycle and a positive issue number without a leading zero.
+  for (const subject of [
+    "verification:1:V0",
+    "verification:0:V1",
+    "verification:01:V1",
+    "verification:1:V01",
+    "verification:1:V1:extra",
+    "verification:1",
+    "verification:x:V1",
+  ]) {
+    await assert.rejects(
+      add("ruling", { subject, ruling: "accepted", rationale: "valid" }),
+      { reason: "invalid-record", message: /data\.subject/u },
+      subject
+    );
   }
 });
 
@@ -765,82 +737,68 @@ test("approval append warns about a pending MUST rejection and stays silent once
 test("a design-only approval binds spec and design, takes allIncrements either way and still refuses a different key set", async () => {
   const f = sessionFixture({ memory: true });
 
-  try {
-    let n = 0;
+  let n = 0;
 
-    const add = async (
-      kind: string,
-      data: JsonObject,
-      extra: JsonObject = {}
-    ) =>
-      await appendOne(
-        f.session,
-        { kind, data, by: "orchestrator", key: `k${(n += 1) - 1}`, ...extra },
-        f.deps
-      );
+  const add = async (kind: string, data: JsonObject, extra: JsonObject = {}) =>
+    await appendOne(
+      f.session,
+      { kind, data, by: "orchestrator", key: `k${(n += 1) - 1}`, ...extra },
+      f.deps
+    );
 
-    const user = { by: "user", quote: "Approve the design" };
-    f.artifact("mission.spec.md", "# Mission\n");
-    f.artifact("strategy.design.md", "# Strategy\n");
-    await recordBound(f, {
-      spec: "mission.spec.md",
-      design: "strategy.design.md",
+  const user = { by: "user", quote: "Approve the design" };
+  f.artifact("mission.spec.md", "# Mission\n");
+  f.artifact("strategy.design.md", "# Strategy\n");
+  await recordBound(f, {
+    spec: "mission.spec.md",
+    design: "strategy.design.md",
+  });
+
+  const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
+
+  const { spec } = hashes();
+  await add("confirm", { spec: defined(spec) }, user);
+
+  assert.equal(
+    gate(foldLedger(f.session), hashes(), undefined).reason,
+    "missing-approval"
+  );
+
+  for (const data of [
+    { allIncrements: true },
+    { spec: defined(spec) },
+    { spec: defined(spec), allIncrements: true },
+  ]) {
+    await assert.rejects(add("approval", data, user), {
+      reason: "invalid-record",
     });
-
-    const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
-
-    const { spec } = hashes();
-    await add("confirm", { spec: defined(spec) }, user);
-
-    assert.equal(
-      gate(foldLedger(f.session), hashes(), undefined).reason,
-      "missing-approval"
-    );
-
-    for (const data of [
-      { allIncrements: true },
-      { spec: defined(spec) },
-      { spec: defined(spec), allIncrements: true },
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await assert.rejects(add("approval", data, user), {
-        reason: "invalid-record",
-      });
-    }
-
-    for (const allIncrements of [true, false]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const stored = await add(
-        "approval",
-        { ...hashes(), allIncrements },
-        user
-      );
-
-      assert.equal(stored.deduped, false);
-      assert.equal(
-        gate(foldLedger(f.session), hashes(), undefined).allowed,
-        true
-      );
-    }
-
-    const approved = latest(foldLedger(f.session), "approval");
-    assert.equal(approved?.data.allIncrements, false);
-
-    await assert.rejects(
-      add("approval", { ...hashes(), plan: defined(spec) }, user),
-      { reason: "approval-stale" }
-    );
-    await assert.rejects(
-      add(
-        "approval",
-        { spec: defined(spec), design: `sha256:${"0".repeat(64)}` },
-        user
-      ),
-      { reason: "approval-stale" }
-    );
-  } finally {
-    f.cleanup();
   }
+
+  for (const allIncrements of [true, false]) {
+    const stored = await add("approval", { ...hashes(), allIncrements }, user);
+
+    assert.equal(stored.deduped, false);
+    assert.equal(
+      gate(foldLedger(f.session), hashes(), undefined).allowed,
+      true
+    );
+  }
+
+  const approved = latest(foldLedger(f.session), "approval");
+  assert.equal(approved?.data.allIncrements, false);
+
+  await assert.rejects(
+    add("approval", { ...hashes(), plan: defined(spec) }, user),
+    { reason: "approval-stale" }
+  );
+  await assert.rejects(
+    add(
+      "approval",
+      { spec: defined(spec), design: `sha256:${"0".repeat(64)}` },
+      user
+    ),
+    { reason: "approval-stale" }
+  );
 });
 
 // SECTION: Delegated child plan approval
@@ -892,7 +850,6 @@ test("a delegated approval refuses every record that is not the orchestrator car
     ];
 
     for (const [label, data, author] of refusals) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed on its own
       await assert.rejects(
         append(data, author),
         { reason: "invalid-record" },
@@ -902,7 +859,6 @@ test("a delegated approval refuses every record that is not the orchestrator car
 
     // Without `delegatedFrom` only the user may approve.
     for (const author of [{ by: "tool", quote }, orchestrator]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed on its own
       await assert.rejects(append({ spec, plan }, author), {
         reason: "user-only",
       });
@@ -959,6 +915,10 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
   const root = fs.realpathSync.native(
     fs.mkdtempSync(path.join(os.tmpdir(), "delegated-"))
   );
+
+  onRelease(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
 
   const design = designSource();
   fs.mkdirSync(path.join(root, ".git"));
@@ -1140,10 +1100,6 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
     confirm,
     edit,
     hashes: () => hashesOf(child),
-    cleanup: () => {
-      f.cleanup();
-      fs.rmSync(root, { recursive: true, force: true });
-    },
   };
 };
 
@@ -1155,147 +1111,126 @@ const refused = (message: RegExp) => ({
 test("a delegated approval is stored only after every DEC-4 check holds", async () => {
   const d = await delegation();
 
-  try {
-    await assert.rejects(
-      d.delegate(".scratch/dispatch-skills/missing"),
-      refused(/holds no session database/u)
-    );
+  await assert.rejects(
+    d.delegate(".scratch/dispatch-skills/missing"),
+    refused(/holds no session database/u)
+  );
 
-    const stranger = d.open("design-2");
-    await assert.rejects(
-      d.delegate(d.relative(stranger)),
-      refused(/never seeded this session/u)
-    );
-    await assert.rejects(
-      d.delegate(undefined, `${DELEGATION_QUOTE}!`),
-      refused(/no current user design approval/u)
-    );
+  const stranger = d.open("design-2");
+  await assert.rejects(
+    d.delegate(d.relative(stranger)),
+    refused(/never seeded this session/u)
+  );
+  await assert.rejects(
+    d.delegate(undefined, `${DELEGATION_QUOTE}!`),
+    refused(/no current user design approval/u)
+  );
 
-    const restoreDesign = d.edit(
-      "work.design.md",
-      (text) => `${text}\nEdit.\n`
-    );
+  const restoreDesign = d.edit("work.design.md", (text) => `${text}\nEdit.\n`);
 
-    await assert.rejects(
-      d.delegate(),
-      refused(/no current user design approval/u)
-    );
+  await assert.rejects(
+    d.delegate(),
+    refused(/no current user design approval/u)
+  );
 
-    restoreDesign();
+  restoreDesign();
 
-    const planFile = path.join(d.root, "work.plan.md");
+  const planFile = path.join(d.root, "work.plan.md");
 
-    // The plan keeps its warning to the end: a warning alone does not refuse, one error does.
-    d.edit("work.plan.md", (text) =>
-      text.replace("- Captured work stays recoverable after a crash.\n", "")
-    );
-    const warned = lintArtifact(planFile, { repositoryRoot: d.root });
+  // The plan keeps its warning to the end: a warning alone does not refuse, one error does.
+  d.edit("work.plan.md", (text) =>
+    text.replace("- Captured work stays recoverable after a crash.\n", "")
+  );
+  const warned = lintArtifact(planFile, { repositoryRoot: d.root });
 
-    assert.deepEqual(warned.errors, []);
-    assert.notEqual(warned.warnings.length, 0);
+  assert.deepEqual(warned.errors, []);
+  assert.notEqual(warned.warnings.length, 0);
 
-    const restoreError = d.edit("work.plan.md", (text) =>
-      text.replace("- Prerequisite evidence: none\n", "")
-    );
+  const restoreError = d.edit("work.plan.md", (text) =>
+    text.replace("- Prerequisite evidence: none\n", "")
+  );
 
-    assert.notEqual(
-      lintArtifact(planFile, { repositoryRoot: d.root }).errors.length,
-      0
-    );
-    await assert.rejects(d.delegate(), refused(/lints with \d+ errors/u));
+  assert.notEqual(
+    lintArtifact(planFile, { repositoryRoot: d.root }).errors.length,
+    0
+  );
+  await assert.rejects(d.delegate(), refused(/lints with \d+ errors/u));
 
-    restoreError();
+  restoreError();
 
-    await d.append(d.child, {
-      kind: "escalation",
-      key: "stuck-open",
-      by: "orchestrator",
-      data: { id: "stuck", state: "open", summary: "Needs a decision" },
-    });
-    await assert.rejects(d.delegate(), refused(/open escalation stuck/u));
-    await d.append(d.child, {
-      kind: "escalation",
-      key: "stuck-resolved",
-      by: "orchestrator",
-      data: { id: "stuck", state: "resolved", summary: "Decided" },
-    });
+  await d.append(d.child, {
+    kind: "escalation",
+    key: "stuck-open",
+    by: "orchestrator",
+    data: { id: "stuck", state: "open", summary: "Needs a decision" },
+  });
+  await assert.rejects(d.delegate(), refused(/open escalation stuck/u));
+  await d.append(d.child, {
+    kind: "escalation",
+    key: "stuck-resolved",
+    by: "orchestrator",
+    data: { id: "stuck", state: "resolved", summary: "Decided" },
+  });
 
-    await assert.rejects(
-      d.delegate(),
-      refused(/no finished plan review round covers the bound plan/u)
-    );
+  await assert.rejects(
+    d.delegate(),
+    refused(/no finished plan review round covers the bound plan/u)
+  );
 
-    d.review("MUST");
-    await assert.rejects(
-      d.delegate(),
-      refused(/MUST finding R1-F001 of plan review round 1 is not settled/u)
-    );
+  d.review("MUST");
+  await assert.rejects(
+    d.delegate(),
+    refused(/MUST finding R1-F001 of plan review round 1 is not settled/u)
+  );
 
-    await d.rule("rejected");
-    await assert.rejects(d.delegate(), refused(/R1-F001.*not settled/u));
+  await d.rule("rejected");
+  await assert.rejects(d.delegate(), refused(/R1-F001.*not settled/u));
 
-    d.confirm();
+  d.confirm();
 
-    const before = foldLedger(d.child).records.length;
-    const stored = await d.delegate();
+  const before = foldLedger(d.child).records.length;
+  const stored = await d.delegate();
 
-    assert.equal(stored.deduped, false);
-    assert.equal(foldLedger(d.child).records.length, before + 1);
+  assert.equal(stored.deduped, false);
+  assert.equal(foldLedger(d.child).records.length, before + 1);
 
-    const approval = defined(latest(foldLedger(d.child), "approval"));
-    assert.equal(approval.by, "orchestrator");
-    assert.equal(approval.quote, DELEGATION_QUOTE);
-    assert.equal(approval.data.delegatedFrom, d.relative(d.parent));
-    assert.equal(
-      gate(foldLedger(d.child), d.hashes(), undefined).allowed,
-      true
-    );
-  } finally {
-    d.cleanup();
-  }
+  const approval = defined(latest(foldLedger(d.child), "approval"));
+  assert.equal(approval.by, "orchestrator");
+  assert.equal(approval.quote, DELEGATION_QUOTE);
+  assert.equal(approval.data.delegatedFrom, d.relative(d.parent));
+  assert.equal(gate(foldLedger(d.child), d.hashes(), undefined).allowed, true);
 });
 
 test("a delegated approval accepts a plan review without a MUST finding", async () => {
   const d = await delegation();
 
-  try {
-    d.review("SHOULD");
+  d.review("SHOULD");
 
-    // A plan that changed after its review, with no recorded edit, is not covered.
-    const restorePlan = d.edit("work.plan.md", (text) =>
-      text.replace("after a crash", "after a restart")
-    );
+  // A plan that changed after its review, with no recorded edit, is not covered.
+  const restorePlan = d.edit("work.plan.md", (text) =>
+    text.replace("after a crash", "after a restart")
+  );
 
-    await assert.rejects(
-      d.delegate(),
-      refused(/no finished plan review round covers the bound plan/u)
-    );
+  await assert.rejects(
+    d.delegate(),
+    refused(/no finished plan review round covers the bound plan/u)
+  );
 
-    restorePlan();
+  restorePlan();
 
-    const stored = await d.delegate();
+  const stored = await d.delegate();
 
-    assert.equal(stored.deduped, false);
-    assert.equal(
-      gate(foldLedger(d.child), d.hashes(), undefined).allowed,
-      true
-    );
-  } finally {
-    d.cleanup();
-  }
+  assert.equal(stored.deduped, false);
+  assert.equal(gate(foldLedger(d.child), d.hashes(), undefined).allowed, true);
 });
 
 test("a delegated approval needs the user's allIncrements design approval", async () => {
   const d = await delegation({ allIncrements: false });
 
-  try {
-    d.review("SHOULD");
+  d.review("SHOULD");
 
-    await assert.rejects(
-      d.delegate(),
-      refused(/no current user design approval with allIncrements/u)
-    );
-  } finally {
-    d.cleanup();
-  }
+  await assert.rejects(
+    d.delegate(),
+    refused(/no current user design approval with allIncrements/u)
+  );
 });

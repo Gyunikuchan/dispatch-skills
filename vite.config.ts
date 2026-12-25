@@ -32,6 +32,13 @@ export default defineConfig({
       {
         files: ["tests/**/*.ts"],
         rules: {
+          // Cases of one test run in order on one fixture.
+          "eslint/no-await-in-loop": "off",
+          // Table cases reuse the names of the first case.
+          "eslint/no-shadow": "off",
+          // Fakes keep the promise type of the port that they replace.
+          "eslint/require-await": "off",
+          "typescript/promise-function-async": "off",
           "typescript/no-floating-promises": [
             "error",
             {

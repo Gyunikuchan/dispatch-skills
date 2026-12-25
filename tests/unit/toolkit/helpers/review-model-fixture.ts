@@ -371,11 +371,7 @@ export const nativeTask = async (rounds: number, nativeOnly = false) => {
     );
 
   const close = () => {
-    try {
-      assert.deepEqual(unmodelled, [], "the Git model answered every command");
-    } finally {
-      f.cleanup();
-    }
+    assert.deepEqual(unmodelled, [], "the Git model answered every command");
   };
 
   return {
@@ -487,15 +483,7 @@ export const coverageReview = async (rounds: number) => {
         f.deps
       ),
     close: () => {
-      try {
-        assert.deepEqual(
-          unmodelled,
-          [],
-          "the Git model answered every command"
-        );
-      } finally {
-        f.cleanup();
-      }
+      assert.deepEqual(unmodelled, [], "the Git model answered every command");
     },
   };
 };

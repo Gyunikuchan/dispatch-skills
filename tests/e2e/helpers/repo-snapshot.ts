@@ -20,7 +20,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { TEMP_ROOT_MARKER } from "../../helpers/isolated-temp.ts";
-import { openRepo } from "./toolkit-repo.ts";
+import { openRepo, repoRoot } from "./toolkit-repo.ts";
 import type { ToolkitRepo } from "./toolkit-repo.ts";
 
 interface Template {
@@ -126,13 +126,11 @@ const rewrite = (file: string, data: Buffer) => {
 };
 
 /**
- * Copies a built repository from `dir` to a new root and rewrites every spelling in `forms` of the root it was built at:
+ * Copies a built repository from `dir` to `root` and rewrites every spelling in `forms` of the root it was built at:
  * worktree links, result files and session databases. Throws when a file or database cell still names the old root, so
  * a copy never acts on the template.
  */
-const restoreRepo = (dir: string, forms: readonly string[]) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "toolkit-git-"));
-
+const restoreRepo = (dir: string, forms: readonly string[], root: string) => {
   fs.cpSync(dir, root, { recursive: true, verbatimSymlinks: true });
 
   const next = rootForms(root);
@@ -209,17 +207,14 @@ const restoreRepo = (dir: string, forms: readonly string[]) => {
     });
   }
 
-  return {
-    root,
-    rebase: (value: string) => {
-      let moved = value;
+  return (value: string) => {
+    let moved = value;
 
-      for (const [a, b] of pairs) {
-        moved = moved.replaceAll(a, b);
-      }
+    for (const [a, b] of pairs) {
+      moved = moved.replaceAll(a, b);
+    }
 
-      return moved;
-    },
+    return moved;
   };
 };
 
@@ -323,6 +318,7 @@ export const snapshot = <
   const templates = new Map<string, Promise<Template>>();
 
   return async (...args: A): Promise<T> => {
+    const root = repoRoot("toolkit-git-");
     const key = `${name}-${sha256(JSON.stringify(args)).slice(0, 16)}`;
     let template = templates.get(key);
 
@@ -332,7 +328,7 @@ export const snapshot = <
     }
 
     const { dir, forms, fields } = await template;
-    const { root, rebase } = restoreRepo(dir, forms);
+    const rebase = restoreRepo(dir, forms, root);
 
     const moved = Object.fromEntries(
       Object.entries(fields).map(([field, value]) => [field, rebase(value)])

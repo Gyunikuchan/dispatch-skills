@@ -27,55 +27,49 @@ import { callTool, expectCall } from "../../helpers/session-call.ts";
 test("plan and design review rounds update the bound findings section", async () => {
   const f = await fixture();
 
-  try {
-    const design = f.artifact(
-      "strategy.design.md",
-      `${designSource(
-        "A boundary.",
-        "Strategy"
-      )}## Review Findings & Resolutions\nDriver notes.\n`
+  const design = f.artifact(
+    "strategy.design.md",
+    `${designSource(
+      "A boundary.",
+      "Strategy"
+    )}## Review Findings & Resolutions\nDriver notes.\n`
+  );
+
+  f.artifact("strategy.design.context.md", CONTEXT_MAP);
+  await recordBound(f, {
+    spec: "mission.spec.md",
+    plan: "work.plan.md",
+    design: "strategy.design.md",
+  });
+
+  for (const [kind, target] of [
+    ["plan", f.plan],
+    ["design", design],
+  ] as const) {
+    const first = await f.call(kind, target);
+    assert.equal(first.exit, 0, JSON.stringify(first));
+    assert.equal(
+      narrow(first.value, withFields({ findingsSection: text }))
+        .findingsSection,
+      "updated",
+      JSON.stringify(first.value)
+    );
+    assert.match(
+      fs.readFileSync(target, "utf-8"),
+      /- \*\*Round 1\*\*: 1 finding/u
     );
 
-    f.artifact("strategy.design.context.md", CONTEXT_MAP);
-    await recordBound(f, {
-      spec: "mission.spec.md",
-      plan: "work.plan.md",
-      design: "strategy.design.md",
-    });
-
-    for (const [kind, target] of [
-      ["plan", f.plan],
-      ["design", design],
-    ] as const) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const first = await f.call(kind, target);
-      assert.equal(first.exit, 0, JSON.stringify(first));
-      assert.equal(
-        narrow(first.value, withFields({ findingsSection: text }))
-          .findingsSection,
-        "updated",
-        JSON.stringify(first.value)
-      );
-      assert.match(
-        fs.readFileSync(target, "utf-8"),
-        /- \*\*Round 1\*\*: 1 finding/u
-      );
-
-      fs.appendFileSync(target, "\n## Follow-up\nChanged for round two.\n");
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const second = await f.call(kind, target);
-      assert.equal(second.exit, 0, JSON.stringify(second));
-      assert.equal(
-        narrow(second.value, withFields({ findingsSection: text }))
-          .findingsSection,
-        "updated"
-      );
-      const source = fs.readFileSync(target, "utf-8");
-      assert.match(source, /- \*\*Round 1\*\*: 1 finding/u);
-      assert.match(source, /- \*\*Round 2\*\*: 1 finding/u);
-    }
-  } finally {
-    f.cleanup();
+    fs.appendFileSync(target, "\n## Follow-up\nChanged for round two.\n");
+    const second = await f.call(kind, target);
+    assert.equal(second.exit, 0, JSON.stringify(second));
+    assert.equal(
+      narrow(second.value, withFields({ findingsSection: text }))
+        .findingsSection,
+      "updated"
+    );
+    const source = fs.readFileSync(target, "utf-8");
+    assert.match(source, /- \*\*Round 1\*\*: 1 finding/u);
+    assert.match(source, /- \*\*Round 2\*\*: 1 finding/u);
   }
 });
 
@@ -86,569 +80,540 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
 
   const f = await fixture(false);
 
-  try {
-    f.config(true);
-    f.deps.liveness = {};
-    f.caller.host = "codex";
-    const calls: { argv: string[]; env: NodeJS.ProcessEnv | undefined }[] = [];
+  f.config(true);
+  f.deps.liveness = {};
+  f.caller.host = "codex";
+  const calls: { argv: string[]; env: NodeJS.ProcessEnv | undefined }[] = [];
 
-    let feature = "feature-id";
-    let missing = false;
-    let tree = "tree-one";
-    let unrelated = false;
-    let heads: string[] = [];
-    let head = "head-id";
+  let feature = "feature-id";
+  let missing = false;
+  let tree = "tree-one";
+  let unrelated = false;
+  let heads: string[] = [];
+  let head = "head-id";
 
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.run = (argv, options) => {
-      calls.push({ argv, env: options.env });
-      const [, op] = argv;
+  f.deps.run = (argv, options) => {
+    calls.push({ argv, env: options.env });
+    const [, op] = argv;
 
-      if (op === "rev-parse") {
-        let stdout: string;
-        const rev = argv.at(-1);
-
-        if (rev === "HEAD^{commit}") {
-          stdout = heads.shift() ?? head;
-        } else if (rev === "feature^{commit}") {
-          stdout = feature;
-        } else {
-          stdout = "main-id";
-        }
-
-        return Promise.resolve({
-          exit: missing || rev === "T1^{commit}" ? 1 : 0,
-          stdout,
-          stderr: "unknown revision",
-        });
-      }
-
-      if (op === "merge-base") {
-        return Promise.resolve({
-          exit: unrelated ? 1 : 0,
-          stdout: "ancestor-id",
-          stderr: "no common ancestor",
-        });
-      }
-
+    if (op === "rev-parse") {
       let stdout: string;
+      const rev = argv.at(-1);
 
-      if (op === "write-tree") {
-        stdout = tree;
-      } else if (op === "commit-tree") {
-        stdout = `snapshot-${tree}`;
-      } else if (op === "diff") {
-        stdout = "src.ts\0";
+      if (rev === "HEAD^{commit}") {
+        stdout = heads.shift() ?? head;
+      } else if (rev === "feature^{commit}") {
+        stdout = feature;
       } else {
-        stdout = "";
+        stdout = "main-id";
       }
 
       return Promise.resolve({
-        exit: 0,
+        exit: missing || rev === "T1^{commit}" ? 1 : 0,
         stdout,
-        stderr: "",
+        stderr: "unknown revision",
       });
-    };
-
-    const call = async (
-      kind: string,
-      target: string,
-      spec: string | null = "mission.spec.md"
-    ) => {
-      const { exit, output } = await callTool(f, [
-        "review",
-        "run",
-        target,
-        "--kind",
-        kind,
-        "--level",
-        "medium",
-        "--host",
-        "codex",
-        ...(spec === null ? [] : ["--spec", spec]),
-      ]);
-
-      return {
-        exit,
-        output,
-        // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-        value:
-          (output.path ?? "").length > 0
-            ? JSON.parse(fs.readFileSync(defined(output.path), "utf-8"))
-            : null,
-      };
-    };
-
-    const finish = async (
-      result: Awaited<ReturnType<typeof call>>,
-      kind: string,
-      target: string,
-      spec?: string
-    ) => {
-      assert.equal(result.exit, 4);
-      assert.equal(result.output.reason, "native-pending");
-
-      for (const slot of narrow(
-        result.value,
-        withFields({ pending: listOf(withFields({ replyPath: text })) })
-      ).pending) {
-        fs.writeFileSync(slot.replyPath, CLEAN);
-      }
-
-      const done = await call(kind, target, spec);
-      assert.equal(done.exit, 0, JSON.stringify(done));
-      const donePath = narrow(done.value, withFields({ path: text })).path;
-      assert.deepEqual(
-        readJson(donePath, withFields({ findings: listOf(anything) })).findings,
-        []
-      );
-
-      return done;
-    };
-
-    const design = f.artifact(
-      "strategy.design.md",
-      designSource("A boundary.", "Strategy")
-    );
-
-    f.artifact("strategy.design.context.md", CONTEXT_MAP);
-    const pending = await call("design", design);
-    assert.ok(
-      pending.output.summary.includes("launch: model native, effort high")
-    );
-    await finish(pending, "design", design, f.spec);
-
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const designRound = JSON.parse(
-      fs.readFileSync(
-        path.join(
-          f.session,
-          ".state/reviews/design-strategy.design/round-1/round.json"
-        ),
-        "utf-8"
-      )
-    );
-
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(designRound.spec.path, fs.realpathSync.native(f.spec));
-    await finish(await call("plan", f.plan), "plan", f.plan);
-    const callResult = await call("code", "integration");
-
-    assert.equal(callResult.output.reason, "lint-errors");
-    const work = await call("code", "worktree");
-    await finish(work, "code", "worktree");
-    const commit = defined(calls.find((row) => row.argv[1] === "commit-tree"));
-    assert.deepEqual(commit.argv.slice(2), [
-      "tree-one",
-      "-p",
-      "head-id",
-      "-m",
-      "dispatch review snapshot",
-    ]);
-
-    for (const role of ["AUTHOR", "COMMITTER"]) {
-      assert.equal(defined(commit.env)[`GIT_${role}_NAME`], "Dispatch Review");
-      assert.equal(
-        defined(commit.env)[`GIT_${role}_EMAIL`],
-        "dispatch-review@localhost"
-      );
-      assert.equal(
-        defined(commit.env)[`GIT_${role}_DATE`],
-        "1970-01-01T00:00:00Z"
-      );
     }
 
-    assert.ok(
-      calls.some(
-        (row) => row.argv[1] === "read-tree" && row.argv[2] === "head-id"
-      )
-    );
-    assert.ok(
-      calls.some(
-        (row) =>
-          row.argv[1] === "reset" &&
-          row.argv.at(-1) ===
-            `:(top,literal)${path
-              .relative(fs.realpathSync(f.root), fs.realpathSync(f.session))
-              .split(path.sep)
-              .join("/")}`
-      )
-    );
-    tree = "tree-two";
-    const callResult2 = await call("code", "worktree");
+    if (op === "merge-base") {
+      return Promise.resolve({
+        exit: unrelated ? 1 : 0,
+        stdout: "ancestor-id",
+        stderr: "no common ancestor",
+      });
+    }
 
-    assert.equal(callResult2.output.reason, "native-pending");
-    tree = "tree-three";
-    const callResult3 = await call("code", "worktree");
+    let stdout: string;
 
-    assert.equal(callResult3.output.reason, "native-pending");
+    if (op === "write-tree") {
+      stdout = tree;
+    } else if (op === "commit-tree") {
+      stdout = `snapshot-${tree}`;
+    } else if (op === "diff") {
+      stdout = "src.ts\0";
+    } else {
+      stdout = "";
+    }
 
-    const workDir = defined(
-      fs
-        .readdirSync(path.join(f.session, ".state/reviews"))
-        .find((name) => name.startsWith("code-worktree-"))
-    );
-
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const moved = JSON.parse(
-      fs.readFileSync(
-        path.join(f.session, ".state/reviews", workDir, "round-2/round.json"),
-        "utf-8"
-      )
-    );
-
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.deepEqual(moved.target, {
-      base: "head-id",
-      head: "snapshot-tree-three",
+    return Promise.resolve({
+      exit: 0,
+      stdout,
+      stderr: "",
     });
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(moved.generation, 2);
-    heads = ["fresh-head"];
-    head = "moved-head";
-    const callResult4 = await call("code", "worktree");
+  };
 
-    assert.equal(callResult4.output.reason, "target-moved");
-    head = "head-id";
-
-    for (const target of ["feat/x", "feat-x", "main..feature", "main"]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const callResult5 = await call("code", target);
-
-      assert.equal(callResult5.output.reason, "native-pending");
-    }
-
-    feature = "moved-feature";
-    const callResult6 = await call("code", "main..feature");
-
-    assert.equal(callResult6.output.reason, "native-pending");
-
-    const rangeDir = defined(
-      fs
-        .readdirSync(path.join(f.session, ".state/reviews"))
-        .find((name) => name.startsWith("code-main..feature-"))
-    );
-
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const range = JSON.parse(
-      fs.readFileSync(
-        path.join(f.session, ".state/reviews", rangeDir, "round-1/round.json"),
-        "utf-8"
-      )
-    );
-
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.deepEqual(range.target, { base: "main-id", head: "moved-feature" });
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(range.generation, 2);
-
-    const dirs = fs
-      .readdirSync(path.join(f.session, ".state/reviews"))
-      .filter((name) => name.startsWith("code-feat-x-"));
-
-    assert.equal(dirs.length, 2);
-    assert.notEqual(dirs[0], dirs[1]);
-    assert.ok(
-      calls.some(
-        (row) =>
-          JSON.stringify(row.argv) ===
-          JSON.stringify([
-            "git",
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            "feature^{commit}",
-          ])
-      )
-    );
-    assert.ok(
-      calls.some(
-        (row) =>
-          JSON.stringify(row.argv) ===
-          JSON.stringify(["git", "merge-base", "main-id", "head-id"])
-      )
-    );
-    const unresolved = await call("code", "T1");
-    assert.equal(unresolved.output.reason, "invalid-input");
-    assert.match(unresolved.output.summary, /^Cannot resolve revision T1;/u);
-    assert.match(unresolved.output.summary, ACCEPTED);
-
-    const { output: noTarget } = await expectCall(f, 1, [
+  const call = async (
+    kind: string,
+    target: string,
+    spec: string | null = "mission.spec.md"
+  ) => {
+    const { exit, output } = await callTool(f, [
       "review",
       "run",
+      target,
+      "--kind",
+      kind,
+      "--level",
+      "medium",
       "--host",
       "codex",
+      ...(spec === null ? [] : ["--spec", spec]),
     ]);
 
-    assert.equal(noTarget.reason, "invalid-input");
-    assert.match(noTarget.summary, /^One review target is required:/u);
-    assert.match(noTarget.summary, ACCEPTED);
-    assert.match(noTarget.summary, /plan and design targets are/u);
-    unrelated = true;
-    const orphan = await call("code", "orphan");
-    assert.equal(orphan.output.reason, "invalid-input");
-    assert.match(orphan.output.summary, /common ancestor/u);
-    unrelated = false;
-    missing = true;
-    const headUnresolved = await call("code", "worktree");
-    assert.equal(headUnresolved.output.reason, "invalid-input");
-    assert.match(
-      headUnresolved.output.summary,
-      /^Cannot resolve revision HEAD;/u
-    );
-    missing = false;
-    const callResult7 = await call("plan", f.plan, "absent.spec.md");
+    return {
+      exit,
+      output,
+      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
+      value:
+        (output.path ?? "").length > 0
+          ? JSON.parse(fs.readFileSync(defined(output.path), "utf-8"))
+          : null,
+    };
+  };
 
-    assert.equal(callResult7.output.reason, "invalid-input");
-    const noSpec = await call("plan", f.plan, null);
-    assert.equal(noSpec.exit, 4);
-    assert.equal(noSpec.output.reason, "lint-errors");
-    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+  const finish = async (
+    result: Awaited<ReturnType<typeof call>>,
+    kind: string,
+    target: string,
+    spec?: string
+  ) => {
+    assert.equal(result.exit, 4);
+    assert.equal(result.output.reason, "native-pending");
 
-    const override = f.artifact(
-      "override.spec.md",
-      "# Override\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Override\n"
-    );
+    for (const slot of narrow(
+      result.value,
+      withFields({ pending: listOf(withFields({ replyPath: text })) })
+    ).pending) {
+      fs.writeFileSync(slot.replyPath, CLEAN);
+    }
 
-    await f.confirm(override);
-    const callResult8 = await call("design", design, override);
-
-    assert.equal(callResult8.output.reason, "native-pending");
-
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const overridden = JSON.parse(
-      fs.readFileSync(
-        path.join(
-          f.session,
-          ".state/reviews/design-strategy.design/round-2/round.json"
-        ),
-        "utf-8"
-      )
+    const done = await call(kind, target, spec);
+    assert.equal(done.exit, 0, JSON.stringify(done));
+    const donePath = narrow(done.value, withFields({ path: text })).path;
+    assert.deepEqual(
+      readJson(donePath, withFields({ findings: listOf(anything) })).findings,
+      []
     );
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(overridden.spec.path, fs.realpathSync.native(override));
-  } finally {
-    f.cleanup();
+    return done;
+  };
+
+  const design = f.artifact(
+    "strategy.design.md",
+    designSource("A boundary.", "Strategy")
+  );
+
+  f.artifact("strategy.design.context.md", CONTEXT_MAP);
+  const pending = await call("design", design);
+  assert.ok(
+    pending.output.summary.includes("launch: model native, effort high")
+  );
+  await finish(pending, "design", design, f.spec);
+
+  // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
+  const designRound = JSON.parse(
+    fs.readFileSync(
+      path.join(
+        f.session,
+        ".state/reviews/design-strategy.design/round-1/round.json"
+      ),
+      "utf-8"
+    )
+  );
+
+  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+  assert.equal(designRound.spec.path, fs.realpathSync.native(f.spec));
+  await finish(await call("plan", f.plan), "plan", f.plan);
+  const callResult = await call("code", "integration");
+
+  assert.equal(callResult.output.reason, "lint-errors");
+  const work = await call("code", "worktree");
+  await finish(work, "code", "worktree");
+  const commit = defined(calls.find((row) => row.argv[1] === "commit-tree"));
+  assert.deepEqual(commit.argv.slice(2), [
+    "tree-one",
+    "-p",
+    "head-id",
+    "-m",
+    "dispatch review snapshot",
+  ]);
+
+  for (const role of ["AUTHOR", "COMMITTER"]) {
+    assert.equal(defined(commit.env)[`GIT_${role}_NAME`], "Dispatch Review");
+    assert.equal(
+      defined(commit.env)[`GIT_${role}_EMAIL`],
+      "dispatch-review@localhost"
+    );
+    assert.equal(
+      defined(commit.env)[`GIT_${role}_DATE`],
+      "1970-01-01T00:00:00Z"
+    );
   }
+
+  assert.ok(
+    calls.some(
+      (row) => row.argv[1] === "read-tree" && row.argv[2] === "head-id"
+    )
+  );
+  assert.ok(
+    calls.some(
+      (row) =>
+        row.argv[1] === "reset" &&
+        row.argv.at(-1) ===
+          `:(top,literal)${path
+            .relative(fs.realpathSync(f.root), fs.realpathSync(f.session))
+            .split(path.sep)
+            .join("/")}`
+    )
+  );
+  tree = "tree-two";
+  const callResult2 = await call("code", "worktree");
+
+  assert.equal(callResult2.output.reason, "native-pending");
+  tree = "tree-three";
+  const callResult3 = await call("code", "worktree");
+
+  assert.equal(callResult3.output.reason, "native-pending");
+
+  const workDir = defined(
+    fs
+      .readdirSync(path.join(f.session, ".state/reviews"))
+      .find((name) => name.startsWith("code-worktree-"))
+  );
+
+  // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
+  const moved = JSON.parse(
+    fs.readFileSync(
+      path.join(f.session, ".state/reviews", workDir, "round-2/round.json"),
+      "utf-8"
+    )
+  );
+
+  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+  assert.deepEqual(moved.target, {
+    base: "head-id",
+    head: "snapshot-tree-three",
+  });
+  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+  assert.equal(moved.generation, 2);
+  heads = ["fresh-head"];
+  head = "moved-head";
+  const callResult4 = await call("code", "worktree");
+
+  assert.equal(callResult4.output.reason, "target-moved");
+  head = "head-id";
+
+  for (const target of ["feat/x", "feat-x", "main..feature", "main"]) {
+    const callResult5 = await call("code", target);
+
+    assert.equal(callResult5.output.reason, "native-pending");
+  }
+
+  feature = "moved-feature";
+  const callResult6 = await call("code", "main..feature");
+
+  assert.equal(callResult6.output.reason, "native-pending");
+
+  const rangeDir = defined(
+    fs
+      .readdirSync(path.join(f.session, ".state/reviews"))
+      .find((name) => name.startsWith("code-main..feature-"))
+  );
+
+  // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
+  const range = JSON.parse(
+    fs.readFileSync(
+      path.join(f.session, ".state/reviews", rangeDir, "round-1/round.json"),
+      "utf-8"
+    )
+  );
+
+  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+  assert.deepEqual(range.target, { base: "main-id", head: "moved-feature" });
+  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+  assert.equal(range.generation, 2);
+
+  const dirs = fs
+    .readdirSync(path.join(f.session, ".state/reviews"))
+    .filter((name) => name.startsWith("code-feat-x-"));
+
+  assert.equal(dirs.length, 2);
+  assert.notEqual(dirs[0], dirs[1]);
+  assert.ok(
+    calls.some(
+      (row) =>
+        JSON.stringify(row.argv) ===
+        JSON.stringify([
+          "git",
+          "rev-parse",
+          "--verify",
+          "--end-of-options",
+          "feature^{commit}",
+        ])
+    )
+  );
+  assert.ok(
+    calls.some(
+      (row) =>
+        JSON.stringify(row.argv) ===
+        JSON.stringify(["git", "merge-base", "main-id", "head-id"])
+    )
+  );
+  const unresolved = await call("code", "T1");
+  assert.equal(unresolved.output.reason, "invalid-input");
+  assert.match(unresolved.output.summary, /^Cannot resolve revision T1;/u);
+  assert.match(unresolved.output.summary, ACCEPTED);
+
+  const { output: noTarget } = await expectCall(f, 1, [
+    "review",
+    "run",
+    "--host",
+    "codex",
+  ]);
+
+  assert.equal(noTarget.reason, "invalid-input");
+  assert.match(noTarget.summary, /^One review target is required:/u);
+  assert.match(noTarget.summary, ACCEPTED);
+  assert.match(noTarget.summary, /plan and design targets are/u);
+  unrelated = true;
+  const orphan = await call("code", "orphan");
+  assert.equal(orphan.output.reason, "invalid-input");
+  assert.match(orphan.output.summary, /common ancestor/u);
+  unrelated = false;
+  missing = true;
+  const headUnresolved = await call("code", "worktree");
+  assert.equal(headUnresolved.output.reason, "invalid-input");
+  assert.match(
+    headUnresolved.output.summary,
+    /^Cannot resolve revision HEAD;/u
+  );
+  missing = false;
+  const callResult7 = await call("plan", f.plan, "absent.spec.md");
+
+  assert.equal(callResult7.output.reason, "invalid-input");
+  const noSpec = await call("plan", f.plan, null);
+  assert.equal(noSpec.exit, 4);
+  assert.equal(noSpec.output.reason, "lint-errors");
+  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+
+  const override = f.artifact(
+    "override.spec.md",
+    "# Override\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Override\n"
+  );
+
+  await f.confirm(override);
+  const callResult8 = await call("design", design, override);
+
+  assert.equal(callResult8.output.reason, "native-pending");
+
+  // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
+  const overridden = JSON.parse(
+    fs.readFileSync(
+      path.join(
+        f.session,
+        ".state/reviews/design-strategy.design/round-2/round.json"
+      ),
+      "utf-8"
+    )
+  );
+
+  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+  assert.equal(overridden.spec.path, fs.realpathSync.native(override));
 });
 
 test("standalone Git reviews survive invalid or missing bound plans", async () => {
   const f = await fixture();
 
-  try {
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = () =>
-      Promise.resolve({
-        outcome: { status: "ok", text: CLEAN, sessionId: null },
-        invocations: [],
-      });
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.run = (argv) => {
-      const [, command] = argv;
-      let stdout: string;
+  f.deps.delegate = () =>
+    Promise.resolve({
+      outcome: { status: "ok", text: CLEAN, sessionId: null },
+      invocations: [],
+    });
+  f.deps.run = (argv) => {
+    const [, command] = argv;
+    let stdout: string;
 
-      if (command === "diff") {
-        stdout = "src.ts\0";
-      } else if (command === "write-tree") {
-        stdout = "tree-id";
-      } else if (command === "commit-tree") {
-        stdout = "snapshot-id";
-      } else {
-        stdout = "commit-id";
-      }
-
-      return Promise.resolve({
-        exit: 0,
-        stdout,
-        stderr: "",
-      });
-    };
-
-    for (const state of ["invalid", "missing"]) {
-      if (state === "invalid") {
-        fs.writeFileSync(f.plan, "# Broken plan\n");
-      } else {
-        fs.unlinkSync(f.plan);
-      }
-
-      for (const target of ["worktree", "main..feature", "main"]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const result = await f.call("code", target);
-        assert.equal(
-          result.exit,
-          0,
-          `${state} ${target} ${result.output.summary}`
-        );
-
-        const resultPath = narrow(
-          result.value,
-          withFields({ path: text })
-        ).path;
-
-        assert.deepEqual(
-          readJson(resultPath, withFields({ findings: listOf(anything) }))
-            .findings,
-          []
-        );
-      }
+    if (command === "diff") {
+      stdout = "src.ts\0";
+    } else if (command === "write-tree") {
+      stdout = "tree-id";
+    } else if (command === "commit-tree") {
+      stdout = "snapshot-id";
+    } else {
+      stdout = "commit-id";
     }
-  } finally {
-    f.cleanup();
+
+    return Promise.resolve({
+      exit: 0,
+      stdout,
+      stderr: "",
+    });
+  };
+
+  for (const state of ["invalid", "missing"]) {
+    if (state === "invalid") {
+      fs.writeFileSync(f.plan, "# Broken plan\n");
+    } else {
+      fs.unlinkSync(f.plan);
+    }
+
+    for (const target of ["worktree", "main..feature", "main"]) {
+      const result = await f.call("code", target);
+      assert.equal(
+        result.exit,
+        0,
+        `${state} ${target} ${result.output.summary}`
+      );
+
+      const resultPath = narrow(result.value, withFields({ path: text })).path;
+
+      assert.deepEqual(
+        readJson(resultPath, withFields({ findings: listOf(anything) }))
+          .findings,
+        []
+      );
+    }
   }
 });
 
 test("standalone Git reviews explain unsupported three dot ranges", async () => {
   const f = await fixture(false);
 
-  try {
-    f.deps.run = async () => {
-      await Promise.resolve();
+  f.deps.run = async () => {
+    await Promise.resolve();
 
-      return { exit: 1, stdout: "", stderr: "unknown revision" };
-    };
+    return { exit: 1, stdout: "", stderr: "unknown revision" };
+  };
 
-    const { output } = await expectCall(f, 1, [
-      "review",
-      "run",
-      "main...feature",
-      "--kind",
-      "code",
-      "--spec",
-      f.spec,
-      "--host",
-      "opencode",
-    ]);
+  const { output } = await expectCall(f, 1, [
+    "review",
+    "run",
+    "main...feature",
+    "--kind",
+    "code",
+    "--spec",
+    f.spec,
+    "--host",
+    "opencode",
+  ]);
 
-    assert.equal(output.reason, "invalid-input");
-    assert.match(output.summary, /three-dot.*not supported.*a\.\.b/iu);
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(output.reason, "invalid-input");
+  assert.match(output.summary, /three-dot.*not supported.*a\.\.b/iu);
 });
 
 test("design-stage review binds its spec and preserves an in-place revision without a plan", async () => {
   const f = await fixture(false);
 
-  try {
-    const design = f.artifact(
-      "strategy.design.md",
-      designSource("One boundary.", "Strategy")
-    );
+  const design = f.artifact(
+    "strategy.design.md",
+    designSource("One boundary.", "Strategy")
+  );
 
-    f.artifact("strategy.design.context.md", CONTEXT_MAP);
-    await recordBound(f, {
-      spec: "mission.spec.md",
-      design: "strategy.design.md",
+  f.artifact("strategy.design.context.md", CONTEXT_MAP);
+  await recordBound(f, {
+    spec: "mission.spec.md",
+    design: "strategy.design.md",
+  });
+  f.deps.delegate = () =>
+    Promise.resolve({
+      outcome: { status: "ok", text: CLEAN, sessionId: null },
+      invocations: [],
     });
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = () =>
-      Promise.resolve({
-        outcome: { status: "ok", text: CLEAN, sessionId: null },
-        invocations: [],
-      });
-    const callResult9 = await f.call("design", design);
+  const callResult9 = await f.call("design", design);
 
-    assert.equal(callResult9.exit, 0);
-    const before = artifactHash("design", fs.readFileSync(design, "utf-8"));
-    fs.appendFileSync(design, "\n## Risks\nRetain the original boundary.\n");
-    await f.add("edit", {
-      artifact: "design",
-      before,
-      after: artifactHash("design", fs.readFileSync(design, "utf-8")),
-      class: "non-intent",
-      affects: [],
-      rationale: "Clarify risk",
-      diffRef: "design diff",
-    });
-    const callResult10 = await f.call("design", design);
+  assert.equal(callResult9.exit, 0);
+  const before = artifactHash("design", fs.readFileSync(design, "utf-8"));
+  fs.appendFileSync(design, "\n## Risks\nRetain the original boundary.\n");
+  await f.add("edit", {
+    artifact: "design",
+    before,
+    after: artifactHash("design", fs.readFileSync(design, "utf-8")),
+    class: "non-intent",
+    affects: [],
+    rationale: "Clarify risk",
+    diffRef: "design diff",
+  });
+  const callResult10 = await f.call("design", design);
 
-    assert.equal(callResult10.exit, 0);
-    assert.equal(
-      foldLedger(f.session).records.filter((row) => row.kind === "edit").length,
-      1
-    );
-  } finally {
-    f.cleanup();
-  }
+  assert.equal(callResult10.exit, 0);
+  assert.equal(
+    foldLedger(f.session).records.filter((row) => row.kind === "edit").length,
+    1
+  );
 });
 
 test("review native-pending summary lists distinct summaryLaunch items within the summary cap", async () => {
   const f = await fixture(false);
 
-  try {
-    const targets = Array.from({ length: 7 }, (_, i) => ({
-      medium: {
-        model: [`prov/model-${i}`, `prov/fallback-${i}`],
-        effort: "high",
-      },
-    }));
+  const targets = Array.from({ length: 7 }, (_, i) => ({
+    medium: {
+      model: [`prov/model-${i}`, `prov/fallback-${i}`],
+      effort: "high",
+    },
+  }));
 
-    fs.writeFileSync(
-      path.join(f.deps.skillRoot, "config.jsonc"),
-      JSON.stringify({ reasoning: { opencode: { targets } } })
+  fs.writeFileSync(
+    path.join(f.deps.skillRoot, "config.jsonc"),
+    JSON.stringify({ reasoning: { opencode: { targets } } })
+  );
+  f.deps.liveness = { opencode: true };
+  f.caller.host = "opencode";
+
+  const design = f.artifact(
+    "seven.design.md",
+    designSource("A boundary.", "Strategy")
+  );
+
+  f.artifact("seven.design.context.md", CONTEXT_MAP);
+
+  const {
+    exit,
+    output,
+    value: raw,
+  } = await callTool(f, [
+    "review",
+    "run",
+    design,
+    "--kind",
+    "design",
+    "--level",
+    "medium",
+    "--pins",
+    "(all)",
+    "--spec",
+    f.spec,
+    "--host",
+    "opencode",
+  ]);
+
+  const value = narrow(raw, withFields({ pending: listOf(anything) }));
+
+  assert.equal(exit, 4);
+  assert.equal(output.reason, "native-pending");
+  assert.equal(value.pending.length, 7);
+  const { summary } = output;
+  assert.ok(
+    Buffer.byteLength(summary, "utf-8") <= SUMMARY_MAX_BYTES,
+    `summary exceeded ${SUMMARY_MAX_BYTES} bytes: ${Buffer.byteLength(summary, "utf-8")}`
+  );
+  assert.ok(
+    summary.includes(
+      "launch: model prov/model-0, effort high (+1 fallbacks in result)"
+    )
+  );
+  assert.match(summary, /; \+\d+ more in result$/u);
+
+  const body = summary.slice(
+    summary.indexOf("; first ") + 2,
+    summary.lastIndexOf("; +")
+  );
+
+  const shown = body.slice(body.indexOf(": ") + 2).split(/; (?=launch: )/u);
+
+  for (const item of shown) {
+    assert.match(
+      item,
+      /^launch: model prov\/model-\d+, effort high \(\+1 fallbacks in result\)$/u
     );
-    f.deps.liveness = { opencode: true };
-    f.caller.host = "opencode";
-
-    const design = f.artifact(
-      "seven.design.md",
-      designSource("A boundary.", "Strategy")
-    );
-
-    f.artifact("seven.design.context.md", CONTEXT_MAP);
-
-    const {
-      exit,
-      output,
-      value: raw,
-    } = await callTool(f, [
-      "review",
-      "run",
-      design,
-      "--kind",
-      "design",
-      "--level",
-      "medium",
-      "--pins",
-      "(all)",
-      "--spec",
-      f.spec,
-      "--host",
-      "opencode",
-    ]);
-
-    const value = narrow(raw, withFields({ pending: listOf(anything) }));
-
-    assert.equal(exit, 4);
-    assert.equal(output.reason, "native-pending");
-    assert.equal(value.pending.length, 7);
-    const { summary } = output;
-    assert.ok(
-      Buffer.byteLength(summary, "utf-8") <= SUMMARY_MAX_BYTES,
-      `summary exceeded ${SUMMARY_MAX_BYTES} bytes: ${Buffer.byteLength(summary, "utf-8")}`
-    );
-    assert.ok(
-      summary.includes(
-        "launch: model prov/model-0, effort high (+1 fallbacks in result)"
-      )
-    );
-    assert.match(summary, /; \+\d+ more in result$/u);
-
-    const body = summary.slice(
-      summary.indexOf("; first ") + 2,
-      summary.lastIndexOf("; +")
-    );
-
-    const shown = body.slice(body.indexOf(": ") + 2).split(/; (?=launch: )/u);
-
-    for (const item of shown) {
-      assert.match(
-        item,
-        /^launch: model prov\/model-\d+, effort high \(\+1 fallbacks in result\)$/u
-      );
-    }
-  } finally {
-    f.cleanup();
   }
 });

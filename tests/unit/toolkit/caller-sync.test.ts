@@ -92,7 +92,6 @@ const opened = async () => {
   const script = (caller: Caller, held = UNHELD) => {
     const parents = graphOf(caller, held);
 
-    // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
     f.deps.run = async (argv, options) => {
       const [, command, ...args] = argv;
       const where = path.resolve(options.cwd ?? "");
@@ -167,45 +166,35 @@ test("deliver refuses caller-moved without a write when the caller is on another
   for (const write of [false, true]) {
     for (const { mode, caller, tail } of cases) {
       const label = `${mode}${write ? " with an unlanded write" : ""}`;
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case builds its own session
       const s = await opened();
 
-      try {
-        if (write) {
-          // oxlint-disable-next-line eslint/no-await-in-loop -- the write precedes the observed call
-          await appendRecords(
-            s.f.session,
-            {
-              kind: "integrate",
-              by: "tool",
-              data: {
-                phase: "deliver-started",
-                dest: { path: s.f.root, branch: "main" },
-                from: BASE,
-                source: SOURCE,
-              },
+      if (write) {
+        await appendRecords(
+          s.f.session,
+          {
+            kind: "integrate",
+            by: "tool",
+            data: {
+              phase: "deliver-started",
+              dest: { path: s.f.root, branch: "main" },
+              from: BASE,
+              source: SOURCE,
             },
-            s.f.deps
-          );
-        }
-
-        const before = s.phases();
-
-        s.script(caller);
-
-        // oxlint-disable-next-line eslint/no-await-in-loop -- the cases share one session
-        const refused = await s.deliver();
-
-        assert.equal(refused.exit, 4, label);
-        assert.equal(refused.output.reason, "caller-moved", label);
-        assert.ok(
-          refused.output.summary.endsWith(tail),
-          refused.output.summary
+          },
+          s.f.deps
         );
-        assert.deepEqual(s.phases(), before, label);
-      } finally {
-        s.f.cleanup();
       }
+
+      const before = s.phases();
+
+      s.script(caller);
+
+      const refused = await s.deliver();
+
+      assert.equal(refused.exit, 4, label);
+      assert.equal(refused.output.reason, "caller-moved", label);
+      assert.ok(refused.output.summary.endsWith(tail), refused.output.summary);
+      assert.deepEqual(s.phases(), before, label);
     }
   }
 });
@@ -213,53 +202,45 @@ test("deliver refuses caller-moved without a write when the caller is on another
 test("deliver records the caller HEAD without a merge or a version probe when integration already holds it", async () => {
   const s = await opened();
 
-  try {
-    s.script({ branch: "main", head: CALLER, related: true }, { holds: true });
+  s.script({ branch: "main", head: CALLER, related: true }, { holds: true });
 
-    const refused = await s.deliver();
+  const refused = await s.deliver();
 
-    assert.equal(refused.exit, 4);
-    assert.equal(refused.output.reason, "checks-required");
-    assert.deepEqual(
-      foldLedger(s.f.session)
-        .records.filter((row) => !isPhase(row, "integrate", "opened"))
-        .map((row) => row.data),
-      [
-        {
-          phase: "synced",
-          from: BASE,
-          to: CALLER,
-          head: SOURCE,
-          merge: SOURCE,
-        },
-      ]
-    );
-  } finally {
-    s.f.cleanup();
-  }
+  assert.equal(refused.exit, 4);
+  assert.equal(refused.output.reason, "checks-required");
+  assert.deepEqual(
+    foldLedger(s.f.session)
+      .records.filter((row) => !isPhase(row, "integrate", "opened"))
+      .map((row) => row.data),
+    [
+      {
+        phase: "synced",
+        from: BASE,
+        to: CALLER,
+        head: SOURCE,
+        merge: SOURCE,
+      },
+    ]
+  );
 });
 
 test("deliver goes on to the sync checks when only the caller holds the integration HEAD", async () => {
   const s = await opened();
 
-  try {
-    s.script(
-      { branch: "main", head: CALLER, related: true },
-      {
-        holds: false,
-        heldByCaller: true,
-        version: { stdout: "git version 2.38.0", exit: 0 },
-      }
-    );
+  s.script(
+    { branch: "main", head: CALLER, related: true },
+    {
+      holds: false,
+      heldByCaller: true,
+      version: { stdout: "git version 2.38.0", exit: 0 },
+    }
+  );
 
-    const refused = await s.deliver();
+  const refused = await s.deliver();
 
-    assert.equal(refused.exit, 4);
-    assert.equal(refused.output.reason, "integration-dirty");
-    assert.deepEqual(s.phases(), ["opened"]);
-  } finally {
-    s.f.cleanup();
-  }
+  assert.equal(refused.exit, 4);
+  assert.equal(refused.output.reason, "integration-dirty");
+  assert.deepEqual(s.phases(), ["opened"]);
 });
 
 test("deliver refuses a Git older than 2.38 or without a version number before any sync record and accepts 2.38 and a platform suffix", async () => {
@@ -273,28 +254,22 @@ test("deliver refuses a Git older than 2.38 or without a version number before a
   ] as const;
 
   for (const [stdout, exit, reason] of cases) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each case builds its own session
     const s = await opened();
 
-    try {
-      s.script(
-        { branch: "main", head: CALLER, related: true },
-        { holds: false, version: { stdout, exit } }
-      );
+    s.script(
+      { branch: "main", head: CALLER, related: true },
+      { holds: false, version: { stdout, exit } }
+    );
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- the cases share one session
-      const refused = await s.deliver();
+    const refused = await s.deliver();
 
-      assert.equal(refused.output.reason, reason, stdout);
-      assert.equal(refused.exit, reason === "fault" ? 2 : 4, stdout);
+    assert.equal(refused.output.reason, reason, stdout);
+    assert.equal(refused.exit, reason === "fault" ? 2 : 4, stdout);
 
-      if (reason === "recovery-blocked") {
-        assert.match(refused.output.summary, /Git 2\.38 or later/u, stdout);
-      }
-
-      assert.deepEqual(s.phases(), ["opened"], stdout);
-    } finally {
-      s.f.cleanup();
+    if (reason === "recovery-blocked") {
+      assert.match(refused.output.summary, /Git 2\.38 or later/u, stdout);
     }
+
+    assert.deepEqual(s.phases(), ["opened"], stdout);
   }
 });

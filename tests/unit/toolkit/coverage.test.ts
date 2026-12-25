@@ -22,6 +22,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { memoryFs } from "../../helpers/memory-fs.ts";
+import { onRelease } from "../../helpers/release.ts";
 import {
   saveRound,
   saveAttempts,
@@ -87,13 +88,8 @@ const tree = () => {
     `coverage-${crypto.randomUUID()}`
   );
 
-  const restoreFs = memoryFs(root);
-  const restoreDb = useMemorySessionDb(root);
-
-  const cleanup = () => {
-    restoreDb();
-    restoreFs();
-  };
+  onRelease(memoryFs(root));
+  onRelease(useMemorySessionDb(root));
 
   const session = createSession(root);
 
@@ -198,7 +194,7 @@ const tree = () => {
     }
   };
 
-  return { root, session, put, cleanup };
+  return { root, session, put };
 };
 
 const user = (
@@ -246,11 +242,7 @@ const [A, B, C, D] = ["codex[0]", "opencode[1]", "claude[2]", "agy[3]"];
 const withTree = (run: (t: ReturnType<typeof tree>) => void) => {
   const t = tree();
 
-  try {
-    run(t);
-  } finally {
-    t.cleanup();
-  }
+  run(t);
 };
 
 // SECTION: Slot state

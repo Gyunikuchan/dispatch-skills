@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
@@ -35,10 +35,6 @@ import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 const scoped = sessionFixture({ memory: true });
-
-after(() => {
-  scoped.cleanup();
-});
 
 const PLAN = planOf(
   [
@@ -154,7 +150,6 @@ test("a defect of a plan, spec or design refuses lint run and names the kind", a
       "missing-increments",
     ],
   ] as const) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each run shares the one session
     const refused = await lint(`bad.${kind}.md`, source);
 
     assert.equal(refused.exit, 4, kind);
@@ -167,9 +162,8 @@ test("a defect of a plan, spec or design refuses lint run and names the kind", a
   }
 });
 
-test("lintArtifact reports broken-citation while loadPlan stays immune", async (t) => {
+test("lintArtifact reports broken-citation while loadPlan stays immune", async () => {
   const f = sessionFixture({ memory: true });
-  t.after(f.cleanup);
   fs.mkdirSync(path.join(f.root, "src"), { recursive: true });
   fs.writeFileSync(
     path.join(f.root, "src", "file.ts"),
@@ -354,7 +348,6 @@ const traceFixture = (
   specCount = 13
 ) => {
   const f = sessionFixture({ memory: true });
-  t.after(f.cleanup);
   f.artifact("s.spec.md", specOf(specCount));
 
   return f;
@@ -832,9 +825,8 @@ describe("governing traceability", () => {
 
 // SECTION: Claims files
 
-const claimsFixture = (t: { after: (fn: () => void) => void }) => {
+const claimsFixture = () => {
   const f = sessionFixture({ memory: true });
-  t.after(f.cleanup);
 
   const put = (relative: string, content: unknown) => {
     const file = path.join(f.session, relative);
@@ -889,8 +881,8 @@ const TESTED = {
 };
 
 describe("lint run claims files", () => {
-  test("lint run validates a claims file and writes nothing", async (t) => {
-    const { f, write, run } = claimsFixture(t);
+  test("lint run validates a claims file and writes nothing", async () => {
+    const { f, write, run } = claimsFixture();
 
     write("verification/1/test.log", "ok\n");
 
@@ -929,8 +921,8 @@ describe("lint run claims files", () => {
     assert.equal(foldLedger(f.session).records.length, ledger);
   });
 
-  test("lint run warns report-missing for a claims file without its report and still passes", async (t) => {
-    const { f, write, run } = claimsFixture(t);
+  test("lint run warns report-missing for a claims file without its report and still passes", async () => {
+    const { f, write, run } = claimsFixture();
     const body = { rows: [INSPECTED] };
 
     // The cycle holds report.txt; claims-2.json has no report-2.txt beside it.
@@ -973,8 +965,8 @@ describe("lint run claims files", () => {
     );
   });
 
-  test("lint run refuses a claims row with an unknown key and names both", async (t) => {
-    const { write, run } = claimsFixture(t);
+  test("lint run refuses a claims row with an unknown key and names both", async () => {
+    const { write, run } = claimsFixture();
 
     const refused = await run(
       write("verification/1/claims.json", {
@@ -987,8 +979,8 @@ describe("lint run claims files", () => {
     assert.match(refused.summary, /id A1\.2 field extra/u);
   });
 
-  test("lint run validates a claims file and names every row gap", async (t) => {
-    const { write, run } = claimsFixture(t);
+  test("lint run validates a claims file and names every row gap", async () => {
+    const { write, run } = claimsFixture();
 
     const file = write("verification/1/claims.json", {
       rows: [
@@ -1009,8 +1001,8 @@ describe("lint run claims files", () => {
     assert.match(refused.summary, /row 2 id A1 field evidence/u);
   });
 
-  test("lint run validates a claims file and names missing and escaping evidence", async (t) => {
-    const { f, write, run } = claimsFixture(t);
+  test("lint run validates a claims file and names missing and escaping evidence", async () => {
+    const { f, write, run } = claimsFixture();
 
     f.artifact("outside.log", "outside\n");
     write("verification/1/present.log", "ok\n");
@@ -1035,8 +1027,8 @@ describe("lint run claims files", () => {
     assert.doesNotMatch(refused.summary, /A4/u);
   });
 
-  test("lint run validates a claims file and names the evidence files of a row with another gap", async (t) => {
-    const { write, run } = claimsFixture(t);
+  test("lint run validates a claims file and names the evidence files of a row with another gap", async () => {
+    const { write, run } = claimsFixture();
 
     const file = write("verification/1/claims.json", {
       rows: [
@@ -1056,8 +1048,8 @@ describe("lint run claims files", () => {
     assert.match(refused.summary, /A2[^;]*verification\/1\/missing\.log/u);
   });
 
-  test("lint run accepts a BOM-prefixed claims file and still names its missing evidence", async (t) => {
-    const { write, run } = claimsFixture(t);
+  test("lint run accepts a BOM-prefixed claims file and still names its missing evidence", async () => {
+    const { write, run } = claimsFixture();
 
     write("verification/1/test.log", "ok\n");
 
@@ -1085,8 +1077,8 @@ describe("lint run claims files", () => {
     assert.match(refused.summary, /A2[^;]*verification\/1\/missing\.log/u);
   });
 
-  test("lint run validates a claims file and takes the cycle from the path or the flag", async (t) => {
-    const { write, run } = claimsFixture(t);
+  test("lint run validates a claims file and takes the cycle from the path or the flag", async () => {
+    const { write, run } = claimsFixture();
     const failed = { ...INSPECTED, grade: "failed", issue: "2:V1" };
     const bare = write("claims-bare.json", { rows: [failed] });
 
@@ -1115,8 +1107,8 @@ describe("lint run claims files", () => {
     assert.match(conflicting.summary, /cycle/u);
   });
 
-  test("lint run validates a claims file and refuses a missing or invalid cycle", async (t) => {
-    const { write, run } = claimsFixture(t);
+  test("lint run validates a claims file and refuses a missing or invalid cycle", async () => {
+    const { write, run } = claimsFixture();
     const file = write("claims.json", { rows: [INSPECTED] });
 
     for (const args of [
@@ -1124,7 +1116,6 @@ describe("lint run claims files", () => {
       [file, "--cycle", "0"],
       [file, "--cycle", "x"],
     ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each run shares the one session
       const refused = await run(...args);
 
       assert.equal(refused.exit, 1, args.join(" "));
@@ -1133,8 +1124,8 @@ describe("lint run claims files", () => {
     }
   });
 
-  test("lint run validates a claims file and refuses a bad path or content", async (t) => {
-    const { f, write, run } = claimsFixture(t);
+  test("lint run validates a claims file and refuses a bad path or content", async () => {
+    const { f, write, run } = claimsFixture();
     const outside = f.artifact("claims.json", JSON.stringify({ rows: [] }));
     const notJson = write("verification/1/claims.txt", "{}");
     const broken = write("verification/1/claims-broken.json", "{nope");
@@ -1147,7 +1138,6 @@ describe("lint run claims files", () => {
     );
 
     for (const target of [absent, outside, notJson, broken]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each run shares the one session
       const refused = await run(target, "--cycle", "1");
 
       assert.equal(refused.exit, 1, target);
@@ -1155,8 +1145,8 @@ describe("lint run claims files", () => {
     }
   });
 
-  test("lint run validates a claims file and refuses the edit and fix flags", async (t) => {
-    const { f, write, run } = claimsFixture(t);
+  test("lint run validates a claims file and refuses the edit and fix flags", async () => {
+    const { f, write, run } = claimsFixture();
     const file = write("verification/1/claims.json", { rows: [INSPECTED] });
 
     const fields = f.artifact(
@@ -1175,7 +1165,6 @@ describe("lint run claims files", () => {
       ["--fix"],
       ["--fix-review-lite"],
     ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each run shares the one session
       const refused = await run(file, ...flags);
 
       assert.equal(refused.exit, 1, flags.join(" "));
@@ -1193,8 +1182,8 @@ describe("lint run corrections files", () => {
     reason: "the evidence shows less",
   };
 
-  test("lint run accepts a good corrections file, an ID that no claims file holds and no report beside it, and writes nothing", async (t) => {
-    const { f, write, run } = claimsFixture(t);
+  test("lint run accepts a good corrections file, an ID that no claims file holds and no report beside it, and writes nothing", async () => {
+    const { f, write, run } = claimsFixture();
 
     const file = write("verification/1/corrections.json", {
       rows: [CORRECTION],
@@ -1226,8 +1215,8 @@ describe("lint run corrections files", () => {
     assert.equal(emptied.exit, 0, emptied.summary);
   });
 
-  test("lint run names each defect of a bad corrections file with its place", async (t) => {
-    const { write, run } = claimsFixture(t);
+  test("lint run names each defect of a bad corrections file with its place", async () => {
+    const { write, run } = claimsFixture();
 
     const file = write("verification/1/corrections.json", {
       rows: [
@@ -1264,8 +1253,8 @@ describe("lint run corrections files", () => {
     assert.match(stray.summary, /corrections .*unknown key concerns/u);
   });
 
-  test("lint run takes the cycle flag and refuses the edit and fix flags for a corrections file", async (t) => {
-    const { write, run } = claimsFixture(t);
+  test("lint run takes the cycle flag and refuses the edit and fix flags for a corrections file", async () => {
+    const { write, run } = claimsFixture();
     const file = write("corrections.json", { rows: [CORRECTION] });
 
     const missing = await run(file);
@@ -1277,7 +1266,6 @@ describe("lint run corrections files", () => {
     assert.match(flagged.summary, /cycle 2/u);
 
     for (const flags of [["--fix"], ["--json", "{}"], ["--fix-review-lite"]]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each run shares the one session
       const refused = await run(file, "--cycle", "2", ...flags);
 
       assert.equal(refused.exit, 1, flags.join(" "));
@@ -1295,9 +1283,8 @@ assert.notEqual(FIX_PLAN, PLAN);
 
 const FIX_NAME = "fix.plan.md";
 
-const fixFixture = async (t: { after: (fn: () => void) => void }) => {
+const fixFixture = async () => {
   const f = sessionFixture({ memory: true });
-  t.after(f.cleanup);
   const file = f.artifact(FIX_NAME, FIX_PLAN);
   f.artifact("s.spec.md", SPEC);
 
@@ -1324,8 +1311,8 @@ const fixFixture = async (t: { after: (fn: () => void) => void }) => {
 };
 
 describe("lint run --fix", () => {
-  test("lint run reports Task Map title drift as a warning and --fix then clears it", async (t) => {
-    const { run, source } = await fixFixture(t);
+  test("lint run reports Task Map title drift as a warning and --fix then clears it", async () => {
+    const { run, source } = await fixFixture();
 
     const shape = withFields({
       errors: listOf(withFields({ code: text })),
@@ -1371,8 +1358,8 @@ describe("lint run --fix", () => {
     );
   });
 
-  test("lint run --fix is idempotent and writes nothing for a clean plan", async (t) => {
-    const { run, source, records } = await fixFixture(t);
+  test("lint run --fix is idempotent and writes nothing for a clean plan", async () => {
+    const { run, source, records } = await fixFixture();
     const first = await run("--fix");
     assert.equal(first.exit, 0, first.summary);
     const fixedSource = source();
@@ -1391,8 +1378,8 @@ describe("lint run --fix", () => {
     assert.deepEqual(value.fixed, []);
   });
 
-  test("lint run --fix escapes a pipe in a synced title and keeps the other cells", async (t) => {
-    const { f, run } = await fixFixture(t);
+  test("lint run --fix escapes a pipe in a synced title and keeps the other cells", async () => {
+    const { f, run } = await fixFixture();
     const heading = "Change a | file";
 
     const piped = PLAN.replace(
@@ -1412,8 +1399,8 @@ describe("lint run --fix", () => {
     );
   });
 
-  test("lint run --fix refuses a needed rewrite of an approved plan", async (t) => {
-    const { add, run, source, records } = await fixFixture(t);
+  test("lint run --fix refuses a needed rewrite of an approved plan", async () => {
+    const { add, run, source, records } = await fixFixture();
     const spec = artifactHash("spec", SPEC);
 
     await add({
@@ -1443,8 +1430,8 @@ describe("lint run --fix", () => {
     assert.equal(records(), ledger);
   });
 
-  test("lint run --fix refuses a needed rewrite of a reviewed plan", async (t) => {
-    const { f, run, source } = await fixFixture(t);
+  test("lint run --fix refuses a needed rewrite of a reviewed plan", async () => {
+    const { f, run, source } = await fixFixture();
 
     const round = path.join(
       f.session,
@@ -1471,8 +1458,8 @@ describe("lint run --fix", () => {
     assert.equal(source(), before);
   });
 
-  test("lint run --fix leaves an approved plan alone when nothing needs fixing", async (t) => {
-    const { f, add, run, source } = await fixFixture(t);
+  test("lint run --fix leaves an approved plan alone when nothing needs fixing", async () => {
+    const { f, add, run, source } = await fixFixture();
     const spec = artifactHash("spec", SPEC);
     f.artifact(FIX_NAME, PLAN);
 
@@ -1498,8 +1485,8 @@ describe("lint run --fix", () => {
     assert.equal(source(), PLAN);
   });
 
-  test("lint run --fix refuses a non-plan, unreadable or parse-broken target and combined flags", async (t) => {
-    const { f, file, source } = await fixFixture(t);
+  test("lint run --fix refuses a non-plan, unreadable or parse-broken target and combined flags", async () => {
+    const { f, file, source } = await fixFixture();
 
     const broken = f.artifact(
       "broken.plan.md",
@@ -1531,7 +1518,6 @@ describe("lint run --fix", () => {
     ];
 
     for (const [label, args] of cases) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each run shares the one session
       const { output: refused } = await expectCall(f, 1, [
         "lint",
         "run",

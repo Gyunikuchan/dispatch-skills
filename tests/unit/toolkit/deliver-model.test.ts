@@ -64,80 +64,68 @@ describe("worktree deliver gates on the Git model", () => {
   it("refuses an absent verification outcome before caller writes", async () => {
     const { w } = await landed({ bound: true });
 
-    try {
-      await w.review();
-      await w.evidence();
+    await w.review();
+    await w.evidence();
 
-      const before = await callerState(w);
-      const result = await w.deliverCli();
+    const before = await callerState(w);
+    const result = await w.deliverCli();
 
-      assert.equal(result.reason, "verification-required");
-      assert.deepEqual(await callerState(w), before);
-      assert.equal(phases(w, "deliver-started").length, 0);
-    } finally {
-      w.f.cleanup();
-    }
+    assert.equal(result.reason, "verification-required");
+    assert.deepEqual(await callerState(w), before);
+    assert.equal(phases(w, "deliver-started").length, 0);
   });
 
   it("names the unconfirmed MUST rejection that stops it", async () => {
     const { w } = await landed({ bound: true });
 
-    try {
-      await w.review(1, [
-        {
-          id: "R1-F001",
-          severity: "MUST",
-          category: "correctness",
-          locus: "src/file.ts:1",
-          defect: "Unbounded writes",
-          proposedFix: "Bound writes",
-          sources: ["reviewer"],
-          scope: "in",
-        },
-      ]);
-      await w.add(
-        "ruling",
-        {
-          subject: "review:code-integration:R1-F001",
-          ruling: "rejected",
-          rationale: "Writes have a bound",
-        },
-        "rejection",
-        "orchestrator"
-      );
+    await w.review(1, [
+      {
+        id: "R1-F001",
+        severity: "MUST",
+        category: "correctness",
+        locus: "src/file.ts:1",
+        defect: "Unbounded writes",
+        proposedFix: "Bound writes",
+        sources: ["reviewer"],
+        scope: "in",
+      },
+    ]);
+    await w.add(
+      "ruling",
+      {
+        subject: "review:code-integration:R1-F001",
+        ruling: "rejected",
+        rationale: "Writes have a bound",
+      },
+      "rejection",
+      "orchestrator"
+    );
 
-      const result = await w.deliverCli();
+    const result = await w.deliverCli();
 
-      assert.equal(result.reason, "review-confirmation-required");
-      assert.match(result.summary, /code-integration\/R1-F001 is pending/u);
-    } finally {
-      w.f.cleanup();
-    }
+    assert.equal(result.reason, "review-confirmation-required");
+    assert.match(result.summary, /code-integration\/R1-F001 is pending/u);
   });
 
   it("refuses review-required for a commit after the reviewed head that no record names", async () => {
     const { w } = await landed({ bound: true });
 
-    try {
-      await change(w, { "src/file.ts": "changed\n" });
-      await w.review();
-      await w.prove();
+    await change(w, { "src/file.ts": "changed\n" });
+    await w.review();
+    await w.prove();
 
-      // A commit made outside the toolkit leaves no fix record.
-      fs.writeFileSync(path.join(w.integration, "src/file.ts"), "stray\n");
+    // A commit made outside the toolkit leaves no fix record.
+    fs.writeFileSync(path.join(w.integration, "src/file.ts"), "stray\n");
 
-      const stray = w.model.commit(w.integration, "stray");
-      const before = await callerState(w);
-      const result = await w.deliverCli();
+    const stray = w.model.commit(w.integration, "stray");
+    const before = await callerState(w);
+    const result = await w.deliverCli();
 
-      assert.equal(result.exit, 4, JSON.stringify(result));
-      assert.equal(result.reason, "review-required");
-      assert.ok(result.summary.includes(stray), result.summary);
-      assert.deepEqual(await callerState(w), before);
-      assert.equal(phases(w, "deliver-started").length, 0);
-    } finally {
-      w.f.cleanup();
-    }
+    assert.equal(result.exit, 4, JSON.stringify(result));
+    assert.equal(result.reason, "review-required");
+    assert.ok(result.summary.includes(stray), result.summary);
+    assert.deepEqual(await callerState(w), before);
+    assert.equal(phases(w, "deliver-started").length, 0);
   });
 });
 
@@ -245,11 +233,7 @@ const delivers = async (w: World) => {
 const withWorld = async (body: (w: World) => Promise<void>) => {
   const { w } = await landed({ bound: true });
 
-  try {
-    await body(w);
-  } finally {
-    w.f.cleanup();
-  }
+  await body(w);
 };
 
 describe("worktree deliver sign-off orders on the Git model", () => {
@@ -335,82 +319,78 @@ describe("worktree deliver refusals on the Git model", () => {
     it(`delivery refuses ${mode} caller state and keeps the caller unchanged`, async () => {
       const { w } = await landed({ bound: true });
 
-      try {
-        const nested = mode === "descendant";
+      const nested = mode === "descendant";
 
-        await change(w, {
-          [nested ? "new-file/child" : "new-file"]: "new",
-          "src/file.ts": "final\n",
-        });
-        await w.review();
-        await w.prove();
+      await change(w, {
+        [nested ? "new-file/child" : "new-file"]: "new",
+        "src/file.ts": "final\n",
+      });
+      await w.review();
+      await w.prove();
 
-        const file = path.join(w.root, "src/file.ts");
+      const file = path.join(w.root, "src/file.ts");
 
-        if (mode === "tracked-edit") {
-          fs.writeFileSync(file, "caller");
-        }
-
-        if (mode === "untracked" || mode === "ignored" || nested) {
-          fs.writeFileSync(path.join(w.root, "new-file"), "caller");
-        }
-
-        if (mode === "ignored") {
-          w.ignored.push("new-file");
-        }
-
-        if (mode === "ancestor") {
-          fs.mkdirSync(path.join(w.root, "new-file"));
-          fs.writeFileSync(path.join(w.root, "new-file/child"), "caller");
-        }
-
-        if (mode === "other-branch") {
-          await w.git(w.root, "branch", "other");
-          await w.git(w.root, "symbolic-ref", "HEAD", "refs/heads/other");
-        }
-
-        if (mode === "sparse") {
-          await w.git(w.root, "config", "core.sparseCheckout", "true");
-        }
-
-        w.f.deps.hook = (point) => {
-          if (point !== "deliver:before-apply") {
-            return;
-          }
-
-          if (mode === "late-edit") {
-            fs.writeFileSync(file, "late");
-          }
-
-          if (mode === "late-untracked") {
-            fs.writeFileSync(path.join(w.root, "new-file"), "late");
-          }
-        };
-
-        const before = await callerState(w);
-        const result = await w.deliverCli();
-
-        const expected = {
-          "other-branch": "caller-moved",
-          sparse: "unsupported-sparse",
-        }[mode];
-
-        assert.equal(result.exit, 4, JSON.stringify(result));
-        assert.equal(result.reason, expected ?? "caller-dirty");
-
-        const after = await callerState(w);
-
-        assert.equal(after.head, before.head);
-        assert.equal(after.branch, before.branch);
-
-        if (!mode.startsWith("late-")) {
-          assert.deepEqual(after, before);
-        }
-
-        assert.equal(phases(w, "delivered").length, 0);
-      } finally {
-        w.f.cleanup();
+      if (mode === "tracked-edit") {
+        fs.writeFileSync(file, "caller");
       }
+
+      if (mode === "untracked" || mode === "ignored" || nested) {
+        fs.writeFileSync(path.join(w.root, "new-file"), "caller");
+      }
+
+      if (mode === "ignored") {
+        w.ignored.push("new-file");
+      }
+
+      if (mode === "ancestor") {
+        fs.mkdirSync(path.join(w.root, "new-file"));
+        fs.writeFileSync(path.join(w.root, "new-file/child"), "caller");
+      }
+
+      if (mode === "other-branch") {
+        await w.git(w.root, "branch", "other");
+        await w.git(w.root, "symbolic-ref", "HEAD", "refs/heads/other");
+      }
+
+      if (mode === "sparse") {
+        await w.git(w.root, "config", "core.sparseCheckout", "true");
+      }
+
+      w.f.deps.hook = (point) => {
+        if (point !== "deliver:before-apply") {
+          return;
+        }
+
+        if (mode === "late-edit") {
+          fs.writeFileSync(file, "late");
+        }
+
+        if (mode === "late-untracked") {
+          fs.writeFileSync(path.join(w.root, "new-file"), "late");
+        }
+      };
+
+      const before = await callerState(w);
+      const result = await w.deliverCli();
+
+      const expected = {
+        "other-branch": "caller-moved",
+        sparse: "unsupported-sparse",
+      }[mode];
+
+      assert.equal(result.exit, 4, JSON.stringify(result));
+      assert.equal(result.reason, expected ?? "caller-dirty");
+
+      const after = await callerState(w);
+
+      assert.equal(after.head, before.head);
+      assert.equal(after.branch, before.branch);
+
+      if (!mode.startsWith("late-")) {
+        assert.deepEqual(after, before);
+      }
+
+      assert.equal(phases(w, "delivered").length, 0);
     });
   }
 });
@@ -544,16 +524,12 @@ describe("worktree close", () => {
     const kinds = () =>
       foldLedger(f.session).records.map((record) => record.kind);
 
-    try {
-      assert.match(await close(), /"closed":false/u);
-      assert.deepEqual(kinds(), []);
+    assert.match(await close(), /"closed":false/u);
+    assert.deepEqual(kinds(), []);
 
-      await recordOpened(f, "a".repeat(40));
+    await recordOpened(f, "a".repeat(40));
 
-      assert.match(await close(), /"closed":true/u);
-      assert.deepEqual(kinds(), ["integrate", "integrate"]);
-    } finally {
-      f.cleanup();
-    }
+    assert.match(await close(), /"closed":true/u);
+    assert.deepEqual(kinds(), ["integrate", "integrate"]);
   });
 });
