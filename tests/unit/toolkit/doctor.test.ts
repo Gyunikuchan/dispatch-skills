@@ -14,6 +14,7 @@ import {
   doctorFault,
   doctorReport,
 } from "../../../skills/dispatch/scripts/toolkit/doctor.ts";
+import { writeJson } from "../../helpers/files.ts";
 import {
   defined,
   dictionaryOf,
@@ -28,7 +29,7 @@ import {
   narrow,
 } from "../../helpers/guards.ts";
 import { recordLevel } from "../../helpers/ledger-setup.ts";
-import { callTool, expectCall } from "../../helpers/session-call.ts";
+import { expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { leaseNames } from "./helpers/session.ts";
 
@@ -121,57 +122,93 @@ const readDoctorOutput = (filePath: string | null | undefined) => {
   return readJson(defined(filePath), doctorRunCheck);
 };
 
+interface DoctorOptions {
+  host?: string;
+  level?: string;
+}
+
+/** Runs `doctor run` on the skill at `skillRoot`, which must end with exit 0, and returns its output. */
+const doctorOutput = async (
+  f: ReturnType<typeof sessionFixture>,
+  skillRoot: string,
+  { host = "codex", level }: DoctorOptions = {},
+  deps: Parameters<typeof expectCall>[3] = {}
+) => {
+  const { output } = await expectCall(
+    f,
+    0,
+    [
+      "doctor",
+      "run",
+      "--host",
+      host,
+      ...(level === undefined ? [] : ["--level", level]),
+    ],
+    { skillRoot, ...deps }
+  );
+
+  return output;
+};
+
+/** The report that this run stores, whose verdict the output repeats. */
+const runDoctor = async (...args: Parameters<typeof doctorOutput>) => {
+  const output = await doctorOutput(...args);
+  const report = readDoctorOutput(output.path);
+
+  assert.equal(output.ok, report.ok);
+
+  return report;
+};
+
+const writeConfig = (skill: string, config: unknown) => {
+  writeJson(path.join(skill, "config.jsonc"), config);
+};
+
+const writeHashes = (skill: string) => {
+  writeJson(path.join(skill, "skill-hashes.json"), generateSkillHashes(skill));
+};
+
+/** A skill root that holds `config` and a matching integrity manifest. */
+const writeSkill = (root: string, config: unknown, name = "skill") => {
+  const skill = path.join(root, name);
+  writeConfig(skill, config);
+  fs.writeFileSync(path.join(skill, "SKILL.md"), "test");
+  writeHashes(skill);
+
+  return skill;
+};
+
+const READER = {
+  reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+};
+
+const CODEX_CONFIG = {
+  ...READER,
+  coding: { codex: { low: { model: "writer" } } },
+  utility: { codex: { model: "reader", "context-limit": 300_000 } },
+};
+
 test("doctor report resolves writers and level and reports integrity and config failures", async () => {
   const f = sessionFixture({ memory: true });
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  fs.writeFileSync(path.join(skill, "SKILL.md"), "test");
-  fs.writeFileSync(
-    path.join(skill, "skill-hashes.json"),
-    JSON.stringify(generateSkillHashes(skill))
-  );
-  const config = path.join(skill, "config.jsonc");
-  fs.writeFileSync(
-    config,
-    JSON.stringify({
-      reasoning: {
-        codex: { targets: [{ low: { model: "reader" } }] },
+  const skill = writeSkill(f.root, {
+    ...READER,
+    utility: {
+      codex: { model: "reader", "context-limit": 300_000 },
+    },
+    coding: {
+      codex: {
+        low: { model: ["first", "second"], effort: "low" },
+        high: { model: "large", effort: "max" },
       },
-      utility: {
-        codex: { model: "reader", "context-limit": 300_000 },
-      },
-      coding: {
-        codex: {
-          low: { model: ["first", "second"], effort: "low" },
-          high: { model: "large", effort: "max" },
-        },
-        claude: { high: { model: "other" } },
-      },
-    })
-  );
+      claude: { high: { model: "other" } },
+    },
+  });
 
-  const run = async (args: string[] = []) => {
-    const { output } = await expectCall(
-      f,
-      0,
-      ["doctor", "run", "--host", "codex", ...args],
-      {
-        skillRoot: skill,
-      }
-    );
-
-    const written = readDoctorOutput(output.path);
-
-    assert.equal(output.ok, written.ok);
-
-    return written;
-  };
-
-  let report = await run();
+  let report = await runDoctor(f, skill);
   assert.equal(report.ok, true);
   assert.equal(report.level, "medium");
-  assert.equal(report.config.path, config);
+  assert.equal(report.config.path, path.join(skill, "config.jsonc"));
   assert.deepEqual(report.coding, {
     codex: {
       models: ["first", "second"],
@@ -180,79 +217,50 @@ test("doctor report resolves writers and level and reports integrity and config 
     },
   });
   await recordLevel(f, "high");
-  report = await run();
+  report = await runDoctor(f, skill);
   assert.equal(report.level, "high");
   assert.deepEqual(report.coding?.["codex"], {
     models: ["large"],
     effort: "max",
     launchAs: "launch: model large, effort max",
   });
-  const runResult = await run(["--level", "low"]);
+  const low = await runDoctor(f, skill, { level: "low" });
 
-  assert.equal(runResult.level, "low");
+  assert.equal(low.level, "low");
   fs.writeFileSync(path.join(skill, "SKILL.md"), "drift");
-  report = await run();
+  report = await runDoctor(f, skill);
   assert.equal(report.ok, false);
   assert.equal(report.reason, "integrity-drift");
-  fs.writeFileSync(
-    path.join(skill, "skill-hashes.json"),
-    JSON.stringify(generateSkillHashes(skill))
-  );
-  fs.writeFileSync(config, '{"unknown":true}');
-  report = await run();
+  writeHashes(skill);
+  writeConfig(skill, { unknown: true });
+  report = await runDoctor(f, skill);
   assert.equal(report.reason, "config-invalid");
   assert.ok(report.config.problems.length > 0);
-  fs.writeFileSync(config, "{");
-  report = await run();
+  fs.writeFileSync(path.join(skill, "config.jsonc"), "{");
+  report = await runDoctor(f, skill);
   assert.equal(report.reason, "config-invalid");
-  assert.equal(report.config.path, config);
+  assert.equal(report.config.path, path.join(skill, "config.jsonc"));
   assert.deepEqual(leaseNames(f.session), []);
 });
 
 test("doctor resolves the utility entry of the host and reports a missing one", async () => {
   const f = sessionFixture({ memory: true });
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  fs.writeFileSync(path.join(skill, "SKILL.md"), "test");
-  fs.writeFileSync(
-    path.join(skill, "skill-hashes.json"),
-    JSON.stringify(generateSkillHashes(skill))
-  );
-  const config = path.join(skill, "config.jsonc");
-  fs.writeFileSync(
-    config,
-    JSON.stringify({
-      reasoning: {
-        codex: { targets: [{ low: { model: "reader" } }] },
+  const skill = writeSkill(f.root, {
+    ...READER,
+    coding: {
+      codex: { low: { model: "writer-low", effort: "low" } },
+    },
+    utility: {
+      codex: {
+        model: "fast-explorer",
+        effort: "low",
+        "context-limit": 300_000,
       },
-      coding: {
-        codex: { low: { model: "writer-low", effort: "low" } },
-      },
-      utility: {
-        codex: {
-          model: "fast-explorer",
-          effort: "low",
-          "context-limit": 300_000,
-        },
-      },
-    })
-  );
+    },
+  });
 
-  const run = async (args: string[] = []) => {
-    const { output } = await expectCall(
-      f,
-      0,
-      ["doctor", "run", "--host", "codex", ...args],
-      {
-        skillRoot: skill,
-      }
-    );
-
-    return readDoctorOutput(output.path);
-  };
-
-  const report = await run();
+  const report = await runDoctor(f, skill);
   assert.equal(report.ok, true);
   assert.deepEqual(report.utility?.["codex"], {
     models: ["fast-explorer"],
@@ -268,15 +276,9 @@ test("doctor resolves the utility entry of the host and reports a missing one", 
     {},
     { coding: { codex: { low: { model: "writer-low" } } } },
   ]) {
-    fs.writeFileSync(
-      config,
-      JSON.stringify({
-        reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
-        ...tables,
-      })
-    );
+    writeConfig(skill, { ...READER, ...tables });
 
-    const missing = await run();
+    const missing = await runDoctor(f, skill);
     const label = JSON.stringify(tables);
 
     assert.equal(missing.ok, false, label);
@@ -294,62 +296,36 @@ test("doctor resolves the utility entry of the host and reports a missing one", 
 test("doctor resolves the utility entry per canonical platform", async () => {
   const f = sessionFixture({ memory: true });
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  fs.writeFileSync(path.join(skill, "SKILL.md"), "test");
-  fs.writeFileSync(
-    path.join(skill, "skill-hashes.json"),
-    JSON.stringify(generateSkillHashes(skill))
-  );
-  const config = path.join(skill, "config.jsonc");
-  fs.writeFileSync(
-    config,
-    JSON.stringify({
-      reasoning: {
-        codex: { targets: [{ low: { model: "reader" } }] },
+  const skill = writeSkill(f.root, {
+    ...READER,
+    utility: {
+      "claude-code": {
+        model: "cheap",
+        effort: "medium",
+        "context-limit": 150_000,
       },
-      utility: {
-        "claude-code": {
-          model: "cheap",
-          effort: "medium",
-          "context-limit": 150_000,
-        },
-        "openai-codex": {
-          model: ["mid-a", "mid-b"],
-          effort: "low",
-          "context-limit": 300_000,
-        },
-        agy: { model: "agy-high", "context-limit": 300_000 },
-        opencode: {
-          model: "anthropic/claude-haiku",
-          effort: "low",
-          "context-limit": 200_000,
-        },
+      "openai-codex": {
+        model: ["mid-a", "mid-b"],
+        effort: "low",
+        "context-limit": 300_000,
       },
-      coding: {
-        claude: { low: { model: "writer-low", effort: "low" } },
-        "openai-codex": {
-          medium: { model: ["mid-a", "mid-b"], effort: "low" },
-          max: { model: "huge", effort: "max" },
-        },
-        agy: { high: { model: "agy-high" } },
-        opencode: { max: { model: "openai/gpt-5", effort: "high" } },
+      agy: { model: "agy-high", "context-limit": 300_000 },
+      opencode: {
+        model: "anthropic/claude-haiku",
+        effort: "low",
+        "context-limit": 200_000,
       },
-    })
-  );
-
-  const run = async (args: string[] = []) => {
-    const { output } = await expectCall(
-      f,
-      0,
-      ["doctor", "run", "--host", "codex", ...args],
-      {
-        skillRoot: skill,
-      }
-    );
-
-    return readDoctorOutput(output.path);
-  };
+    },
+    coding: {
+      claude: { low: { model: "writer-low", effort: "low" } },
+      "openai-codex": {
+        medium: { model: ["mid-a", "mid-b"], effort: "low" },
+        max: { model: "huge", effort: "max" },
+      },
+      agy: { high: { model: "agy-high" } },
+      opencode: { max: { model: "openai/gpt-5", effort: "high" } },
+    },
+  });
 
   const expected = {
     claude: {
@@ -389,12 +365,12 @@ test("doctor resolves the utility entry per canonical platform", async () => {
     assert.deepEqual(unscoped.utility, expected, level);
     assert.equal(Object.hasOwn(unscoped.utility, "copilot"), false);
 
-    const scoped = await run(["--level", level]);
+    const scoped = await runDoctor(f, skill, { level });
     assert.deepEqual(scoped.utility, { codex: expected.codex }, level);
     assert.deepEqual(Object.keys(scoped.coding ?? {}), ["codex"], level);
   }
 
-  const max = await run(["--level", "max"]);
+  const max = await runDoctor(f, skill, { level: "max" });
   assert.deepEqual(reportOf(f.session, skill, { level: "max" }).coding, {
     claude: {
       models: ["writer-low"],
@@ -418,8 +394,8 @@ test("doctor resolves the utility entry per canonical platform", async () => {
     },
   });
   assert.deepEqual(Object.keys(max.coding ?? {}), ["codex"]);
-  fs.writeFileSync(config, '{"unknown":true}');
-  const invalid = await run();
+  writeConfig(skill, { unknown: true });
+  const invalid = await runDoctor(f, skill);
   assert.equal(invalid.reason, "config-invalid");
   assert.deepEqual(invalid.utility, {});
 });
@@ -427,42 +403,31 @@ test("doctor resolves the utility entry per canonical platform", async () => {
 test("doctor lists sandbox removals only for dropped delegates excluding the host platform", async () => {
   const f = sessionFixture({ memory: true });
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
   const targets = [{ low: { model: "reader" } }];
-  fs.writeFileSync(path.join(skill, "SKILL.md"), "test");
-  fs.writeFileSync(
-    path.join(skill, "skill-hashes.json"),
-    JSON.stringify(generateSkillHashes(skill))
-  );
-  fs.writeFileSync(
-    path.join(skill, "config.jsonc"),
-    JSON.stringify({
-      reasoning: {
-        opencode: { targets },
-        claude: { targets },
-        codex: { sandbox: false, targets },
-        copilot: { targets },
-      },
-      coding: { agy: { low: { model: "writer" } } },
-      utility: {
-        agy: { model: "sub", "context-limit": 300_000 },
-      },
-    })
-  );
+
+  const skill = writeSkill(f.root, {
+    reasoning: {
+      opencode: { targets },
+      claude: { targets },
+      codex: { sandbox: false, targets },
+      copilot: { targets },
+    },
+    coding: { agy: { low: { model: "writer" } } },
+    utility: {
+      agy: { model: "sub", "context-limit": 300_000 },
+    },
+  });
 
   const run = async (
     sandboxSupported: Record<string, boolean> | undefined,
     liveness: Record<string, boolean>
-  ) => {
-    const { output } = await callTool(f, ["doctor", "run", "--host", "agy"], {
-      skillRoot: skill,
-      liveness,
-      ...(sandboxSupported && { sandboxSupported }),
-    });
-
-    return readDoctorOutput(output.path);
-  };
+  ) =>
+    await runDoctor(
+      f,
+      skill,
+      { host: "agy" },
+      { liveness, ...(sandboxSupported && { sandboxSupported }) }
+    );
 
   const live = { opencode: true, claude: true, codex: true, copilot: true };
 
@@ -477,12 +442,12 @@ test("doctor lists sandbox removals only for dropped delegates excluding the hos
   assert.deepEqual(report.sandboxRemoved, ["opencode", "claude"]);
   assert.equal(report.ok, true);
   assert.equal(report.reason, undefined);
-  const runResult2 = await run(unsupported, { ...live, opencode: false });
+  const idle = await run(unsupported, { ...live, opencode: false });
 
-  assert.deepEqual(runResult2.sandboxRemoved, ["claude"]);
-  const runResult3 = await run(undefined, live);
+  assert.deepEqual(idle.sandboxRemoved, ["claude"]);
+  const unknown = await run(undefined, live);
 
-  assert.deepEqual(runResult3.sandboxRemoved, []);
+  assert.deepEqual(unknown.sandboxRemoved, []);
 
   const hostUnsupported = await run(
     {
@@ -507,115 +472,49 @@ test("doctor lists sandbox removals only for dropped delegates excluding the hos
 
 test("doctor reports configured writeConcurrency defaulting to 5 when omitted or invalid", async () => {
   const f = sessionFixture({ memory: true });
+  const skill = writeSkill(f.root, CODEX_CONFIG);
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  fs.writeFileSync(path.join(skill, "SKILL.md"), "test");
-  fs.writeFileSync(
-    path.join(skill, "skill-hashes.json"),
-    JSON.stringify(generateSkillHashes(skill))
-  );
-  const config = path.join(skill, "config.jsonc");
-  fs.writeFileSync(
-    config,
-    JSON.stringify({
-      reasoning: {
-        codex: { targets: [{ low: { model: "reader" } }] },
-      },
-      coding: { codex: { low: { model: "writer" } } },
-      utility: {
-        codex: { model: "reader", "context-limit": 300_000 },
-      },
-      "write-concurrency": 3,
-    })
-  );
+  for (const [config, expected] of [
+    [{ ...CODEX_CONFIG, "write-concurrency": 3 }, 3],
+    [CODEX_CONFIG, 5],
+    [{ unknown: true }, 5],
+  ] as const) {
+    writeConfig(skill, config);
+    const { writeConcurrency } = await runDoctor(f, skill);
 
-  const run = async () => {
-    const { output } = await expectCall(
-      f,
-      0,
-      ["doctor", "run", "--host", "codex"],
-      { skillRoot: skill }
-    );
-
-    return readDoctorOutput(output.path);
-  };
-
-  const configured = await run();
-  assert.equal(configured.writeConcurrency, 3);
-
-  fs.writeFileSync(
-    config,
-    JSON.stringify({
-      reasoning: {
-        codex: { targets: [{ low: { model: "reader" } }] },
-      },
-      coding: { codex: { low: { model: "writer" } } },
-      utility: {
-        codex: { model: "reader", "context-limit": 300_000 },
-      },
-    })
-  );
-  const omitted = await run();
-  assert.equal(omitted.writeConcurrency, 5);
-
-  fs.writeFileSync(config, '{"unknown":true}');
-  const invalid = await run();
-  assert.equal(invalid.writeConcurrency, 5);
+    assert.equal(writeConcurrency, expected, JSON.stringify(config));
+  }
 });
 
 test("doctor pricing override problems are warnings that never fail the report", async () => {
   const f = sessionFixture({ memory: true });
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  fs.writeFileSync(path.join(skill, "SKILL.md"), "test");
-  fs.writeFileSync(
-    path.join(skill, "skill-hashes.json"),
-    JSON.stringify(generateSkillHashes(skill))
-  );
+  const skill = writeSkill(f.root, CODEX_CONFIG);
 
-  const base = {
-    reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
-    coding: { codex: { low: { model: "writer" } } },
-    utility: {
-      codex: { model: "reader", "context-limit": 300_000 },
-    },
+  const run = async (config: unknown) => {
+    writeConfig(skill, config);
+
+    return await runDoctor(f, skill);
   };
 
-  const run = async (config: string) => {
-    fs.writeFileSync(path.join(skill, "config.jsonc"), config);
-
-    const { output } = await expectCall(
-      f,
-      0,
-      ["doctor", "run", "--host", "codex"],
-      { skillRoot: skill }
-    );
-
-    return readDoctorOutput(output.path);
-  };
-
-  let report = await run(JSON.stringify(base));
+  let report = await run(CODEX_CONFIG);
   assert.deepEqual(
     [report.ok, report.config.problems, report.config.warnings],
     [true, [], []]
   );
-  report = await run(
-    JSON.stringify({
-      ...base,
-      pricing: {
-        "house-model": { rates: { input: 1, output: 1 } },
-        bad: { rates: { output: 1 } },
-        worse: 5,
-        legacy: { rates: { input: 1, output: 1 }, reasoning: "output" },
-        badPeriod: {
-          rates: { input: 1, output: 1 },
-          periods: [{ from: "2026-13-01", rates: { input: 2, output: 2 } }],
-        },
+  report = await run({
+    ...CODEX_CONFIG,
+    pricing: {
+      "house-model": { rates: { input: 1, output: 1 } },
+      bad: { rates: { output: 1 } },
+      worse: 5,
+      legacy: { rates: { input: 1, output: 1 }, reasoning: "output" },
+      badPeriod: {
+        rates: { input: 1, output: 1 },
+        periods: [{ from: "2026-13-01", rates: { input: 2, output: 2 } }],
       },
-    })
-  );
+    },
+  });
   assert.equal(report.ok, true);
   assert.equal(report.reason, undefined);
   assert.deepEqual(report.config.problems, []);
@@ -625,19 +524,20 @@ test("doctor pricing override problems are warnings that never fail the report",
     "pricing.legacy: unknown key reasoning",
     "pricing.badPeriod: periods[0].from must be a valid YYYY-MM-DD date",
   ]);
-  report = await run(JSON.stringify({ ...base, pricing: "cheap" }));
+  report = await run({ ...CODEX_CONFIG, pricing: "cheap" });
   assert.deepEqual(
     [report.ok, report.config.warnings],
     [true, ["pricing: not an object"]]
   );
-  report = await run('{"unknown":true,"pricing":{"bad":1}}');
+  report = await run({ unknown: true, pricing: { bad: 1 } });
   assert.equal(report.reason, "config-invalid");
   assert.deepEqual(
     report.config.warnings,
     ["pricing.bad: not an object"],
     "warnings do not depend on other config problems"
   );
-  report = await run("{");
+  fs.writeFileSync(path.join(skill, "config.jsonc"), "{");
+  report = await runDoctor(f, skill);
   assert.deepEqual(
     [report.reason, report.config.warnings],
     ["config-invalid", []],
@@ -648,64 +548,24 @@ test("doctor pricing override problems are warnings that never fail the report",
 test("doctor requires an alias-normalized coding entry for the host", async () => {
   const f = sessionFixture({ memory: true });
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  fs.writeFileSync(path.join(skill, "SKILL.md"), "test");
-  fs.writeFileSync(
-    path.join(skill, "skill-hashes.json"),
-    JSON.stringify(generateSkillHashes(skill))
-  );
-  const config = path.join(skill, "config.jsonc");
+  const skill = writeSkill(f.root, {
+    ...CODEX_CONFIG,
+    coding: { claude: { low: { model: "writer", effort: "low" } } },
+  });
 
-  const run = async (host: string) => {
-    const { output } = await expectCall(
-      f,
-      0,
-      ["doctor", "run", "--host", host],
-      {
-        skillRoot: skill,
-      }
-    );
-
-    return readDoctorOutput(output.path);
-  };
-
-  fs.writeFileSync(
-    config,
-    JSON.stringify({
-      reasoning: {
-        codex: { targets: [{ low: { model: "reader" } }] },
-      },
-      utility: {
-        codex: { model: "reader", "context-limit": 300_000 },
-      },
-      coding: {
-        claude: { low: { model: "writer", effort: "low" } },
-      },
-    })
-  );
-  const missing = await run("codex");
+  const missing = await runDoctor(f, skill);
   assert.equal(missing.ok, false);
   assert.equal(missing.reason, "config-invalid");
   assert.ok(
     missing.config.problems.some((p: string) => p.includes("coding.codex"))
   );
 
-  fs.writeFileSync(
-    config,
-    JSON.stringify({
-      reasoning: {
-        codex: { targets: [{ low: { model: "reader" } }] },
-      },
-      utility: {
-        claude: { model: "reader", "context-limit": 150_000 },
-      },
-      coding: {
-        "claude-code": { low: { model: "writer", effort: "low" } },
-      },
-    })
-  );
-  const aliased = await run("claude");
+  writeConfig(skill, {
+    ...READER,
+    utility: { claude: { model: "reader", "context-limit": 150_000 } },
+    coding: { "claude-code": { low: { model: "writer", effort: "low" } } },
+  });
+  const aliased = await runDoctor(f, skill, { host: "claude" });
   assert.equal(aliased.ok, true);
   assert.deepEqual(aliased.coding, {
     claude: {
@@ -720,16 +580,7 @@ test("doctor run --probe preserves static doctor output and wires sandboxRequire
   const f = sessionFixture({ memory: true });
 
   const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  const config = path.join(skill, "config.jsonc");
   const targets = [{ low: { model: "reader" } }];
-
-  const base = {
-    coding: { codex: { low: { model: "writer" } } },
-    utility: {
-      codex: { model: "reader", "context-limit": 300_000 },
-    },
-  };
 
   const calls: string[] = [];
 
@@ -757,17 +608,14 @@ test("doctor run --probe preserves static doctor output and wires sandboxRequire
 
   const unprobed = () => reportOf(f.session, skill, { host: "codex" });
 
-  fs.writeFileSync(config, '{"unknown":true}');
+  writeConfig(skill, { unknown: true });
   assert.deepEqual(await probedDoctor(f, skill, probe), unprobed());
   assert.equal(calls.length, 0);
 
-  fs.writeFileSync(
-    config,
-    JSON.stringify({
-      ...base,
-      reasoning: { claude: { sandbox: false, targets } },
-    })
-  );
+  writeConfig(skill, {
+    ...CODEX_CONFIG,
+    reasoning: { claude: { sandbox: false, targets } },
+  });
   const staticReport = unprobed();
   assert.equal(staticReport.ok, true);
   assert.equal("probes" in staticReport, false);
@@ -783,13 +631,10 @@ test("doctor run --probe preserves static doctor output and wires sandboxRequire
   );
 
   calls.length = 0;
-  fs.writeFileSync(
-    config,
-    JSON.stringify({
-      ...base,
-      reasoning: { "openai-codex": { targets } },
-    })
-  );
+  writeConfig(skill, {
+    ...CODEX_CONFIG,
+    reasoning: { "openai-codex": { targets } },
+  });
 
   const failing = await probedDoctor(f, skill, {
     ...probe,
@@ -819,13 +664,10 @@ const doctorSkill = (
   root: string,
   name = "skill",
   extra: Record<string, boolean | string> = {}
-) => {
-  const skill = path.join(root, name);
-  fs.mkdirSync(skill, { recursive: true });
-  fs.writeFileSync(path.join(skill, "SKILL.md"), "test");
-  fs.writeFileSync(
-    path.join(skill, "config.jsonc"),
-    JSON.stringify({
+) =>
+  writeSkill(
+    root,
+    {
       ...extra,
       reasoning: {
         codex: {
@@ -853,15 +695,9 @@ const doctorSkill = (
         },
         claude: { medium: { model: "w-claude" } },
       },
-    })
+    },
+    name
   );
-  fs.writeFileSync(
-    path.join(skill, "skill-hashes.json"),
-    JSON.stringify(generateSkillHashes(skill))
-  );
-
-  return skill;
-};
 
 // A row that holds `record` instead of a stored record corrupts the fold at seq 99.
 const corruptLedger = (session: string, record = "not json") => {
@@ -883,15 +719,8 @@ test("doctor run on a declared host adds ledger status, per-level writers and de
 
   const skill = doctorSkill(f.root);
 
-  const run = async (args: string[]) => {
-    const { output } = await expectCall(f, 0, ["doctor", "run", ...args], {
-      skillRoot: skill,
-    });
-
-    return { out: output, report: readDoctorOutput(output.path) };
-  };
-
-  const { out, report } = await run(["--host", "codex"]);
+  const out = await doctorOutput(f, skill);
+  const report = readDoctorOutput(out.path);
 
   assert.equal(report.ok, true);
   assert.deepEqual(report.ledger, { status: "ok" });
@@ -927,7 +756,7 @@ test("doctor run on a declared host adds ledger status, per-level writers and de
     out.summary
   );
 
-  const { report: claude } = await run(["--host", "claude"]);
+  const claude = await runDoctor(f, skill, { host: "claude" });
   assert.deepEqual(Object.keys(claude.codingByLevel ?? {}), ["claude"]);
   assert.deepEqual(claude.reasoning?.["claude"], {
     levels: ["low"],
@@ -936,7 +765,7 @@ test("doctor run on a declared host adds ledger status, per-level writers and de
   });
   assert.deepEqual(Object.keys(claude.utility ?? {}), ["claude"]);
 
-  const { report: level } = await run(["--host", "codex", "--level", "high"]);
+  const level = await runDoctor(f, skill, { level: "high" });
   assert.deepEqual(level.ledger, { status: "skipped" });
   assert.equal(level.level, "high");
 });
@@ -946,16 +775,7 @@ test("doctor run keeps exit 0 and reports config-invalid when the gates would re
 
   const skill = doctorSkill(f.root, "skill-gates", { diagnostics: "yes" });
 
-  const { output } = await expectCall(
-    f,
-    0,
-    ["doctor", "run", "--host", "codex"],
-    {
-      skillRoot: skill,
-    }
-  );
-
-  const invalid = readDoctorOutput(output.path);
+  const invalid = await runDoctor(f, skill);
 
   assert.equal(invalid.ok, false);
   assert.equal(invalid.reason, "config-invalid");
@@ -975,21 +795,10 @@ test("doctor run reports a corrupt ledger as a structured finding and skips it u
   const skill = doctorSkill(f.root);
   corruptLedger(f.session);
 
-  const run = async (args: string[]) => {
-    const { exit, output } = await callTool(
-      f,
-      ["doctor", "run", "--host", "codex", ...args],
-      { skillRoot: skill }
-    );
-
-    return { exit, out: output };
-  };
-
-  const corrupt = await run([]);
-  assert.equal(corrupt.exit, 0, JSON.stringify(corrupt.out));
-  assert.equal(corrupt.out.ok, false);
-  assert.equal(corrupt.out.reason, "ledger-corrupt");
-  const report = readDoctorOutput(corrupt.out.path);
+  const corrupt = await doctorOutput(f, skill);
+  assert.equal(corrupt.ok, false);
+  assert.equal(corrupt.reason, "ledger-corrupt");
+  const report = readDoctorOutput(corrupt.path);
   assert.equal(report.reason, "ledger-corrupt");
   assert.equal(report.ledger?.status, "fault");
   assert.match(report.ledger?.error ?? "", /invalid record at seq 99/u);
@@ -998,33 +807,31 @@ test("doctor run reports a corrupt ledger as a structured finding and skips it u
   assert.ok(report.utility?.["codex"]);
   assert.deepEqual(report.config.problems, []);
 
-  const skipped = await run(["--level", "low"]);
-  assert.equal(skipped.exit, 0);
-  assert.equal(skipped.out.ok, true);
-  assert.deepEqual(readDoctorOutput(skipped.out.path).ledger, {
+  const skipped = await doctorOutput(f, skill, { level: "low" });
+  assert.equal(skipped.ok, true);
+  assert.deepEqual(readDoctorOutput(skipped.path).ledger, {
     status: "skipped",
   });
 
   corruptLedger(f.session, "{}");
-  const invalid = await run([]);
-  assert.equal(invalid.out.reason, "ledger-corrupt");
+  const invalid = await doctorOutput(f, skill);
+  assert.equal(invalid.reason, "ledger-corrupt");
   repairLedger(f.session);
-  const repaired = await run([]);
-  assert.equal(repaired.out.ok, true);
+  const repaired = await doctorOutput(f, skill);
+  assert.equal(repaired.ok, true);
 
   // A dropped ledger table is a SQLite fault, so it reports as corruption too.
   writeDb(f.session, (tx) => {
     tx.exec("DROP VIEW ledger_rows; DROP TABLE ledger");
   });
-  const dropped = await run([]);
-  assert.equal(dropped.out.reason, "ledger-corrupt");
+  const dropped = await doctorOutput(f, skill);
+  assert.equal(dropped.reason, "ledger-corrupt");
 });
 
 test("doctor isolates ledger and integrity faults and ranks the reported reason", () => {
   const f = sessionFixture({ memory: true });
 
   const skill = doctorSkill(f.root);
-  const config = path.join(skill, "config.jsonc");
 
   const report = () => reportOf(f.session, skill, { host: "codex" });
 
@@ -1063,7 +870,7 @@ test("doctor isolates ledger and integrity faults and ranks the reported reason"
 
   // A throwing integrity check reports `integrity-fault` and outranks every other cause.
   corruptLedger(f.session);
-  fs.writeFileSync(config, '{"unknown":true}');
+  writeConfig(skill, { unknown: true });
   const stat = fs.statSync;
 
   const denied = mock.method(
