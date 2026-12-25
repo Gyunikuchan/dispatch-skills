@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 
+import {
+  briefBarBullet,
+  briefQuality,
+} from "../../skills/dispatch/scripts/toolkit/brief-shared.ts";
 import { DISPATCH_RULES_ROLES } from "../../skills/dispatch/scripts/toolkit/dispatch-rules.ts";
 import { parseDesign } from "../../skills/dispatch/scripts/toolkit/domain/design.ts";
 import { parsePlan } from "../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
@@ -20,6 +24,7 @@ import { REQUIRED_RULES_BY_CONSUMER } from "../../skills/dispatch/scripts/toolki
 import type { QualityConsumer } from "../../skills/dispatch/scripts/toolkit/domain/quality-families.ts";
 import { parseSpec } from "../../skills/dispatch/scripts/toolkit/domain/spec.ts";
 import { reviewPrompt } from "../../skills/dispatch/scripts/toolkit/prompts.ts";
+import { isRelativeLinkTarget } from "../../skills/dispatch/scripts/toolkit/template-blocks.ts";
 import { renderWalkthrough } from "../../skills/dispatch/scripts/toolkit/walkthrough.ts";
 import type { WalkthroughView } from "../../skills/dispatch/scripts/toolkit/walkthrough.ts";
 import { defined, narrow } from "../helpers/guards.ts";
@@ -227,11 +232,10 @@ test("templates: skeletons parse under layered lint", async (t) => {
           inspectedChecks: [],
           declaredUnrunChecks: [],
         },
-        visuals: "",
+        visuals: null,
         delivered: null,
         glance: {
           what: "The example shows the result.",
-          visuals: "",
         },
         focus: { bullets: [] },
         tasks: [
@@ -258,7 +262,6 @@ test("templates: skeletons parse under layered lint", async (t) => {
           },
         ],
         edits: [],
-        unplannedPaths: [],
         openEscalations: [],
         deferredRulings: [],
         deferredEscalations: [],
@@ -282,8 +285,11 @@ test("templates: skeletons parse under layered lint", async (t) => {
           branch: "feature",
           ref: "HEAD",
         },
-        glance: { what: "The example shows the result.", visuals: "yes" },
-        unplannedPaths: ["src/other.ts"],
+        visuals: { document: "plan", path: "example.plan.md" },
+        changes: [
+          ...example.changes,
+          { action: "MODIFY", path: "src/other.ts", owners: [] },
+        ],
         edits: [
           {
             seq: 2,
@@ -603,6 +609,36 @@ test("each consumer's quality slice holds exactly its required families", () => 
       familiesIn(qualityCriteria(quality, consumer, 0, specStage)).toSorted(),
       [...families].toSorted(),
       consumer
+    );
+  }
+});
+
+test("no shipped text that fills a brief slot holds a relative link", () => {
+  const skillRoot = path.resolve("skills/dispatch");
+
+  const consumers = Object.keys(REQUIRED_RULES_BY_CONSUMER).map((name) =>
+    narrow(name, (value): value is QualityConsumer => typeof value === "string")
+  );
+
+  const filled = [
+    ...consumers.map((name) => [name, briefQuality(skillRoot, name)] as const),
+    ...["fix-bar", "proportionality", "evidence", "plan", "design"].map(
+      (name) => [name, briefBarBullet(skillRoot, name)] as const
+    ),
+    ...["context-map.md", "review-severity.md"].map(
+      (name) => [name, readTemplate(name)] as const
+    ),
+  ];
+
+  for (const [name, text] of filled) {
+    const relative = [
+      ...text.matchAll(/\[[^\]]+\]\((?<target>[^)]+)\)/gu),
+    ].filter((link) => isRelativeLinkTarget(defined(link.groups?.["target"])));
+
+    assert.deepEqual(
+      relative.map(([link]) => link),
+      [],
+      name
     );
   }
 });

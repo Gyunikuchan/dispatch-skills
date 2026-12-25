@@ -57,7 +57,11 @@ import { deliveredSourceRef } from "./refs.ts";
 import { retroWarning } from "./retro.ts";
 import { reviewRows } from "./review-findings.ts";
 import { completedReviewRounds } from "./review-state.ts";
-import { renderVerificationSummary, renderWalkthrough } from "./walkthrough.ts";
+import {
+  renderVerificationSummary,
+  renderWalkthrough,
+  unplannedChanges,
+} from "./walkthrough.ts";
 import type {
   ReviewFixReport,
   VerificationContext,
@@ -308,7 +312,6 @@ const verificationContextOf = (
 // oxlint-disable-next-line eslint/complexity -- materialization branches per command exit, name-status action, and ledger kind.
 const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
   const changes: WalkthroughView["changes"][number][] = [];
-  const unplannedPaths: string[] = [];
 
   if (snapshot.integrationPath !== null && snapshot.integration) {
     const result = await git(ctx.deps, snapshot.integrationPath, [
@@ -333,10 +336,6 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
       const owners = snapshot.plan.tasks
         .filter((task) => ownedPaths(snapshot.plan, task.id).includes(relative))
         .map((task) => ({ id: task.id, title: task.title }));
-
-      if (!owners.length) {
-        unplannedPaths.push(relative);
-      }
 
       let action: "NEW" | "DELETE" | "MODIFY";
 
@@ -458,14 +457,19 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
 
   const { glance } = snapshot.plan;
   const focusRecord = latest(snapshot.fold, "focus");
-  let visuals = glance?.visuals ?? "";
   const { design: designPath } = snapshot.bound;
+  let visuals: WalkthroughView["visuals"] = null;
 
-  if (!visuals && designPath !== undefined) {
+  if ((glance?.visuals ?? "") !== "") {
+    visuals = { document: "plan", path: snapshot.planPath };
+  } else if (designPath !== undefined) {
     const source = readRepositoryFile(ctx.manifest.repositoryRoot, designPath);
 
-    if (source !== null) {
-      visuals = parseGlance(structuralLines(source))?.visuals ?? "";
+    if (
+      source !== null &&
+      (parseGlance(structuralLines(source))?.visuals ?? "") !== ""
+    ) {
+      visuals = { document: "design", path: designPath };
     }
   }
 
@@ -497,7 +501,7 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
           ref: deliveredSourceRef(ctx.manifest.safeSessionId),
         }
       : null,
-    glance: glance ? { what: glance.what, visuals: glance.visuals } : null,
+    glance: glance ? { what: glance.what } : null,
     repositoryRoot: ctx.manifest.repositoryRoot,
     ...(designPath !== undefined && {
       designPath,
@@ -521,7 +525,6 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     statuses: snapshot.statuses,
     changes,
     edits,
-    unplannedPaths,
     openEscalations,
     deferredRulings,
     deferredEscalations,
@@ -548,7 +551,7 @@ const resultValue = (facts: ReportFacts, relativePath: string) => ({
   changes: facts.view.changes,
   deviations: {
     edits: facts.view.edits,
-    unplannedPaths: facts.view.unplannedPaths,
+    unplannedPaths: unplannedChanges(facts.view).map((change) => change.path),
   },
   openEscalations: facts.view.openEscalations,
   deferredRulings: facts.view.deferredRulings,
@@ -598,7 +601,9 @@ const publishReport = (
 
   const counts = criterionStatusCounts(facts.statuses);
 
-  const deviations = facts.view.edits.length + facts.view.unplannedPaths.length;
+  const deviations =
+    facts.view.edits.length + unplannedChanges(facts.view).length;
+
   const summary = `walkthrough ${relative}; SC verified ${counts.verified}${counts.inspected > 0 ? `, inspected ${counts.inspected}` : ""}, manual ${counts.manual}, waived ${counts.waived}, missing ${counts.missing}; deviations ${deviations}; user records ${facts.view.userRecords.length}`;
 
   const confirmation =
