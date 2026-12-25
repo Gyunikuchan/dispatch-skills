@@ -35,6 +35,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/status.ts";
 import { appendOne } from "../../helpers/append-one.ts";
 import { cleanSpec, planOf, withHeader } from "../../helpers/artifacts.ts";
+import { writeJson } from "../../helpers/files.ts";
 import {
   defined,
   dictionaryOf,
@@ -65,6 +66,7 @@ import {
 import {
   saveRound,
   saveAttempts,
+  saveSlot,
   doneSlot,
   failedSlot,
   failedAttempt,
@@ -89,23 +91,23 @@ import {
   writePhasesConfig,
 } from "./helpers/session.ts";
 
+/** Appends records to the ledger of `f`, one per call. */
+const appenderOf =
+  (f: ReturnType<typeof sessionFixture>) =>
+  async (kind: string, key: string, data: JsonObject, by = "tool") =>
+    await appendOne(
+      f.session,
+      { kind, key, by, data, ...(by === "user" && { quote: "confirmed" }) },
+      f.deps
+    );
+
 test("status report exposes bindings approval gate open escalations without a lease", async () => {
   const f = sessionFixture({ memory: true });
 
   f.artifact("mission.spec.md", "mission");
   const plan = f.artifact("work.plan.md", "plan");
 
-  const append = async (
-    kind: string,
-    key: string,
-    data: unknown,
-    by = "orchestrator"
-  ) =>
-    await appendOne(
-      f.session,
-      { kind, key, data, by, ...(by === "user" && { quote: "approved" }) },
-      f.deps
-    );
+  const append = appenderOf(f);
 
   await recordBound(f, {
     spec: "mission.spec.md",
@@ -195,12 +197,71 @@ const PLAN = planOf(
   }
 );
 
+/** Binds a spec and `plan`; returns the plan file. */
+const bindPlan = async (
+  f: ReturnType<typeof sessionFixture>,
+  plan: string = PLAN
+) => {
+  f.artifact("mission.spec.md", "mission");
+  const file = f.artifact("work.plan.md", plan);
+  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+
+  return file;
+};
+
+/** The saved fields of a full code review round of `target`, whose one voice is native to `platform`. */
+const codeRound = (
+  f: ReturnType<typeof sessionFixture>,
+  platform: string,
+  target: { base: string; head: string }
+) => {
+  const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
+
+  return {
+    cap: 3,
+    level: "low",
+    pins: null,
+    startSeq: 0,
+    rulingSnapshot: "[]",
+    mode: "full",
+    scope: "Full review",
+    spec: {
+      path: fs.realpathSync.native(path.join(f.root, "mission.spec.md")),
+      hash: hashes.spec,
+    },
+    artifacts: hashes,
+    target,
+    roster: [
+      {
+        slot: `${platform}[0]`,
+        platform,
+        index: 0,
+        native: true,
+        reserve: false,
+      },
+    ],
+  };
+};
+
+/** Opens a native slot of a saved round, so the round awaits its reply. */
+const openNativeSlot = (dir: string, platform = "claude") => {
+  const slot = `${platform}[0]`;
+  const replyPath = path.join(dir, "gen-1", "replies", `${slot}.abcdef.md`);
+
+  fs.mkdirSync(path.dirname(replyPath), { recursive: true });
+  saveSlot(dir, {
+    slot,
+    state: "native",
+    platform,
+    attempt: `${slot}#abcdef`,
+    replyPath,
+  });
+};
+
 test("status retains missing automated criteria for manual completions and waivers", async () => {
   const f = sessionFixture({ memory: true });
 
-  f.artifact("mission.spec.md", "mission");
-  f.artifact("work.plan.md", PLAN);
-  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+  await bindPlan(f);
   await openIntegration(f);
   await appendRecords(
     f.session,
@@ -287,9 +348,7 @@ test("status retains missing automated criteria for manual completions and waive
 
 test("status opens every criterion when the Git tree reads fail", async () => {
   const f = sessionFixture({ memory: true });
-  f.artifact("mission.spec.md", "mission");
-  f.artifact("work.plan.md", PLAN);
-  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+  await bindPlan(f);
   const { git, base } = await integrationGit(f);
 
   f.deps.run = async (argv, options) => {
@@ -324,9 +383,7 @@ test("status opens every criterion when the Git tree reads fail", async () => {
 test("status retains recovery status with broken and missing plan", async () => {
   const f = sessionFixture({ memory: true });
 
-  f.artifact("mission.spec.md", "mission");
-  const plan = f.artifact("work.plan.md", PLAN);
-  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+  const plan = await bindPlan(f);
   await recordLevel(f, "low");
   const { base } = await openIntegration(f);
   await appendRecords(
@@ -401,9 +458,7 @@ test("status retains recovery status with broken and missing plan", async () => 
 test("landed delivery sets the status source: a written delivery has none until its commit is recorded", async () => {
   const f = sessionFixture({ memory: true });
 
-  f.artifact("mission.spec.md", "mission");
-  f.artifact("work.plan.md", PLAN);
-  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+  await bindPlan(f);
 
   const dest = { path: f.root, branch: "main" };
   const { base, head: source } = await openIntegration(f);
@@ -456,11 +511,6 @@ test("landed delivery sets the status source: a written delivery has none until 
   assert.equal(landed.source, source);
   assert.equal(landed.undelivered, false);
 });
-
-const write = (file: string, value: unknown) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(value));
-};
 
 test("status budget reflects rulings after completion", async () => {
   const f = sessionFixture({ memory: true });
@@ -574,9 +624,7 @@ test("status budget reports coverage admission for unreadable and open slots", a
 test("statusReport reflects latest strict criterion evidence across pass-fail-pass", async () => {
   const f = sessionFixture({ memory: true });
 
-  f.artifact("mission.spec.md", "mission");
-  f.artifact("work.plan.md", PLAN);
-  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+  await bindPlan(f);
   const { tree } = await openIntegration(f);
 
   const [first] = loadPlan(
@@ -746,26 +794,9 @@ const activeRound = async (
   const base = "a".repeat(40);
   const head = "b".repeat(40);
 
-  const specPath = f.artifact("mission.spec.md", "# Mission");
-  f.artifact("work.plan.md", PLAN);
+  await bindPlan(f);
 
-  const append = async (
-    kind: string,
-    key: string,
-    data: JsonObject,
-    by = "tool"
-  ) =>
-    await appendOne(
-      f.session,
-      { kind, key, by, data, ...(by === "user" && { quote: "confirmed" }) },
-      f.deps
-    );
-
-  await recordBound(f, {
-    spec: "mission.spec.md",
-    plan: "work.plan.md",
-  });
-  const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
+  const append = appenderOf(f);
   await recordLevel(f, "low");
   await recordConfirmed(f);
   fs.mkdirSync(integrationDir(f.session), { recursive: true });
@@ -797,9 +828,7 @@ const activeRound = async (
   const series = ".state/reviews/code-integration";
 
   const putState = (file: string, value: unknown) => {
-    const target = path.join(f.session, file);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, JSON.stringify(value));
+    writeJson(path.join(f.session, file), value);
 
     return file;
   };
@@ -819,21 +848,15 @@ const activeRound = async (
   let prefix = "";
   let roundFile = "";
 
+  const reviewed = codeRound(f, "codex", { base, head });
+
   const metadata = {
+    ...reviewed,
     round: 0,
     generation: 1,
     cap: 40,
-    level: "low",
-    pins: null,
-    startSeq: 0,
-    rulingSnapshot: "[]",
-    mode: "full",
-    scope: "Full review",
-    spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
-    artifacts: hashes,
-    target: { base, head },
     roster: [
-      { slot, platform: "codex", index: 0, native: true, reserve: false },
+      ...reviewed.roster,
       {
         slot: "agy[0]",
         platform: "agy",
@@ -1136,9 +1159,7 @@ const resumeCompact = async (f: ReturnType<typeof sessionFixture>) =>
   withoutGuide(await resumeShown(f));
 
 const setupLowOpened = async (f: ReturnType<typeof sessionFixture>) => {
-  f.artifact("mission.spec.md", "mission");
-  const planFile = f.artifact("work.plan.md", PLAN);
-  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+  const planFile = await bindPlan(f);
   await recordLevel(f, "low");
   await recordConfirmed(f);
   const { checkout: checkoutDir, base } = await openIntegration(f);
@@ -1188,9 +1209,7 @@ const checkTerminalResumeState = async (
 ) => {
   const f = sessionFixture({ memory: true });
 
-  f.artifact("mission.spec.md", "mission");
-  f.artifact("work.plan.md", PLAN);
-  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+  await bindPlan(f);
 
   await recordConfirmed(f);
   await recordApproved(f);
@@ -1463,9 +1482,7 @@ const checkTerminalResumeState = async (
 test("compact status reports approval-pending until the user approves, then baseline-pending", async () => {
   const f = sessionFixture({ memory: true });
 
-  f.artifact("mission.spec.md", "mission");
-  f.artifact("work.plan.md", PLAN);
-  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+  await bindPlan(f);
   await recordLevel(f, "medium");
 
   assert.deepEqual(await resumeCompact(f), {
@@ -1578,9 +1595,7 @@ const resumeWithVerification = async (
     }
   );
 
-  f.artifact("mission.spec.md", "mission");
-  f.artifact("work.plan.md", planWithReview);
-  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+  await bindPlan(f, planWithReview);
   await recordConfirmed(f);
   await recordApproved(f);
 
@@ -1824,9 +1839,7 @@ const checkEscapingWriterPath = async (
 
   const stored = pathVariant(f, `writer-${kind}`, kind);
 
-  f.artifact("mission.spec.md", "mission");
-  f.artifact("work.plan.md", PLAN);
-  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+  await bindPlan(f);
 
   await recordConfirmed(f);
   await recordApproved(f);
@@ -1914,9 +1927,7 @@ const checkEscapingIntegrationPath = async (
 
   const stored = pathVariant(f, `int-${kind}`, kind);
 
-  f.artifact("mission.spec.md", "mission");
-  f.artifact("work.plan.md", PLAN);
-  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+  await bindPlan(f);
 
   await recordConfirmed(f);
   await recordApproved(f);
@@ -2002,11 +2013,7 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
 
   const base = "a".repeat(40);
   const head = "b".repeat(40);
-  const specPath = f.artifact("mission.spec.md", "# Mission");
-  f.artifact("work.plan.md", PLAN);
-  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
-
-  const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
+  await bindPlan(f);
 
   await recordLevel(f, "low");
   await recordConfirmed(f);
@@ -2040,48 +2047,11 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
       stderr: "",
     });
 
-  const roundDir = ".state/reviews/code-integration/round-1";
-  const slot = "opencode[0]";
-  const slotPath = `${roundDir}/gen-1/slots/${slot}.json`;
-
-  const replyPath = path.join(
-    f.session,
-    roundDir,
-    "gen-1/replies",
-    `${slot}.abcdef.md`
-  );
-
-  fs.mkdirSync(path.dirname(replyPath), { recursive: true });
-  fs.writeFileSync(replyPath, "reply");
-  saveRound(f.session, "code-integration", 1, {
-    metadata: {
-      cap: 40,
-      level: "low",
-      pins: null,
-      startSeq: 0,
-      rulingSnapshot: "[]",
-      scope: "Full review",
-      spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
-      artifacts: hashes,
-      target: { base, head },
-      roster: [
-        {
-          slot,
-          platform: "opencode",
-          index: 0,
-          native: true,
-          reserve: false,
-        },
-      ],
-    },
+  const roundDir = saveRound(f.session, "code-integration", 1, {
+    metadata: { ...codeRound(f, "opencode", { base, head }), cap: 40 },
   });
-  write(path.join(f.session, slotPath), {
-    slot,
-    state: "native",
-    platform: "opencode",
-    attempt: `${slot}#abcdef`,
-    replyPath,
-  });
+
+  openNativeSlot(roundDir, "opencode");
 
   const { output: out } = await expectCall(f, 0, [
     "status",
@@ -2150,7 +2120,6 @@ test("compact status reports state-unreadable when a saved review round has a mi
     return Promise.resolve({ exit: 0, stdout, stderr: "" });
   };
 
-  const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
   await appendRecords(
     f.session,
     {
@@ -2163,29 +2132,7 @@ test("compact status reports state-unreadable when a saved review round has a mi
   );
 
   saveRound(f.session, "code-integration", 1, {
-    metadata: {
-      cap: 3,
-      level: "low",
-      pins: null,
-      startSeq: 0,
-      rulingSnapshot: "[]",
-      scope: "Full review",
-      spec: {
-        path: fs.realpathSync.native(path.join(f.root, "mission.spec.md")),
-        hash: hashes.spec,
-      },
-      artifacts: hashes,
-      target: { base: head, head },
-      roster: [
-        {
-          slot: "opencode[0]",
-          platform: "opencode",
-          index: 0,
-          native: true,
-          reserve: false,
-        },
-      ],
-    },
+    metadata: codeRound(f, "opencode", { base: head, head }),
     findings: [],
   });
 
@@ -2633,27 +2580,9 @@ const syncFixture = async (plan = PLAN) => {
 
   f.deps.run = syncGit(script);
 
-  const specPath = f.artifact("mission.spec.md", "mission");
-  f.artifact("work.plan.md", plan);
+  await bindPlan(f, plan);
 
-  const append = async (
-    kind: string,
-    key: string,
-    data: JsonObject,
-    by = "tool"
-  ) =>
-    await appendOne(
-      f.session,
-      { kind, key, by, data, ...(by === "user" && { quote: "confirmed" }) },
-      f.deps
-    );
-
-  await recordBound(f, {
-    spec: "mission.spec.md",
-    plan: "work.plan.md",
-  });
-
-  const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
+  const append = appenderOf(f);
 
   await recordLevel(f, "low");
   await recordConfirmed(f);
@@ -2676,35 +2605,13 @@ const syncFixture = async (plan = PLAN) => {
   const series = ".state/reviews/code-integration";
 
   const put = (relative: string, value: unknown) => {
-    const file = path.join(f.session, relative);
-
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(value));
-
-    return file;
+    writeJson(path.join(f.session, relative), value);
   };
 
-  const metadata = {
-    cap: 3,
-    level: "low",
-    pins: null,
-    startSeq: 0,
-    rulingSnapshot: "[]",
-    mode: "full",
-    scope: "Full review",
-    spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
-    artifacts: hashes,
-    target: { base: SYNC.base, head: SYNC.reviewed },
-    roster: [
-      {
-        slot: "codex[0]",
-        platform: "codex",
-        index: 0,
-        native: true,
-        reserve: false,
-      },
-    ],
-  };
+  const metadata = codeRound(f, "codex", {
+    base: SYNC.base,
+    head: SYNC.reviewed,
+  });
 
   const slot = "codex[0]";
   const round = `${series}/round-1`;
@@ -2734,26 +2641,13 @@ const syncFixture = async (plan = PLAN) => {
 
   // A round with a native slot that waits for its reply.
   const incompleteRound = () => {
-    saveRound(f.session, "code-integration", 1, { metadata });
+    openNativeSlot(
+      saveRound(f.session, "code-integration", 1, { metadata }),
+      "codex"
+    );
     put(`${round}/gen-1/checkout-report.json`, {
       asOfSeq: 5,
       repositoryChanges: [],
-    });
-
-    const reply = path.join(
-      f.session,
-      round,
-      "gen-1/replies",
-      `${slot}.abcdef.md`
-    );
-
-    fs.mkdirSync(path.dirname(reply), { recursive: true });
-    put(`${round}/gen-1/slots/${slot}.json`, {
-      slot,
-      state: "native",
-      platform: "codex",
-      attempt: `${slot}#abcdef`,
-      replyPath: reply,
     });
   };
 
@@ -4438,25 +4332,6 @@ const rejectMustFinding = async (d: DesignFixture) => {
 
 const ROUND_FILE = `${REVIEW_ROOT}/round-1/round.json`;
 
-/** Opens the native slot of a saved round, so the round awaits its reply. */
-const openNativeSlot = (dir: string) => {
-  const slot = path.join(dir, "gen-1", "slots", "claude[0].json");
-  const reply = path.join(dir, "gen-1", "replies", "claude[0].abcdef.md");
-
-  fs.mkdirSync(path.dirname(slot), { recursive: true });
-  fs.mkdirSync(path.dirname(reply), { recursive: true });
-  fs.writeFileSync(
-    slot,
-    JSON.stringify({
-      slot: "claude[0]",
-      state: "native",
-      platform: "claude",
-      attempt: "claude[0]#abcdef",
-      replyPath: reply,
-    })
-  );
-};
-
 const DESIGN_REVIEW_CASES: readonly {
   name: string;
   seed: (d: DesignFixture) => Promise<void> | void;
@@ -4750,12 +4625,6 @@ const noteLite = async (
     },
     f.deps
   );
-};
-
-const bindPlan = async (f: ReturnType<typeof sessionFixture>) => {
-  f.artifact("mission.spec.md", "mission");
-  f.artifact("work.plan.md", PLAN);
-  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
 };
 
 test("an owed plan round routes fix-review-lite-pending ahead of approval and baseline, and its note restores them", async () => {
