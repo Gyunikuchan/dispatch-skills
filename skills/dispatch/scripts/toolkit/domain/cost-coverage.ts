@@ -45,23 +45,28 @@ export const hostRecordsOf = (run: RunFacts): readonly HostRecord[] =>
 export const hostCoverageOf = (record: HostRecord) => {
   const unread = record === undefined || record.unavailable !== undefined;
 
-  const roleOf = (role: HostRole) => ({
-    measured: record?.rows.some((entry) => entry.role === role) === true,
-    notes: Object.keys(record?.notes?.[role] ?? {}),
-  });
+  const roleOf = (role: HostRole) => {
+    const found = record?.rows.some((entry) => entry.role === role) === true;
+    const notes = Object.keys(record?.notes?.[role] ?? {});
+
+    // A successful read that found no subagent misses nothing.
+    const missing = role === "host" ? unread || !found : unread && !found;
+
+    return {
+      measured: found,
+      notes,
+      missing,
+      gap: missing || notes.length > 0,
+    };
+  };
 
   const host = roleOf("host");
-  const subagent = roleOf("subagent");
-  const complete = !unread && host.notes.length === 0;
 
   return {
-    unread,
-    host: { ...host, gap: !complete || !host.measured },
-    subagent: {
-      ...subagent,
-      gap: subagent.notes.length > 0 || (unread && !subagent.measured),
-    },
-    userTurns: complete ? record.userTurns : undefined,
+    host,
+    subagent: roleOf("subagent"),
+    userTurns:
+      !unread && host.notes.length === 0 ? record.userTurns : undefined,
   };
 };
 
@@ -154,12 +159,7 @@ export const costCoverage = (
         gaps.add(`delegate coverage: ${reason}`);
       }
     } else {
-      // NOTE: A missing subagent row is a gap only when the host read failed; a successful read that found no subagent is not.
-      if (
-        hostCoverage.some(({ unread, [role]: { measured: found } }) =>
-          role === "host" ? unread || !found : unread && !found
-        )
-      ) {
+      if (hostCoverage.some((coverage) => coverage[role].missing)) {
         gaps.add(
           role === "host"
             ? "host usage unavailable"

@@ -219,7 +219,7 @@ test("a legacy session without session.db refuses quota access and skips no laun
 });
 
 test(
-  "an invalid key raises the quota key error and writes no row",
+  "an invalid key is refused as a usage error and writes no row",
   withFixture((f) => {
     const blankTarget = { ...key, platform: " " };
     const longModel = { ...key, model: "m".repeat(2048) };
@@ -227,7 +227,7 @@ test(
     for (const target of [blankTarget, longModel]) {
       assert.throws(() => f.store.renewGeneration(target), {
         message: /Invalid quota key/u,
-        code: "EQUOTA_KEY",
+        reason: "usage",
       });
       assert.equal(f.cooling(target), false);
     }

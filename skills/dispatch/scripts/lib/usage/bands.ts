@@ -1,4 +1,4 @@
-import { addCounters, BANDS, tokenTotal, usageKey } from "./rows.ts";
+import { addCounters, BAND_TOPS, BANDS, tokenTotal, usageKey } from "./rows.ts";
 import type {
   BandedCounters,
   CacheRebuilds,
@@ -19,30 +19,16 @@ const compareKeys = (a: string, b: string) => {
   return 0;
 };
 
-export const BAND_EDGES = [100_000, 200_000, 272_000] as const;
 const MAX_MODEL_KEYS = 32;
 export const OTHER_KEY = "other";
 
 export const promptOf = (row: Counters) =>
   row.input + (row.cacheRead ?? 0) + (row.cacheWrite ?? 0);
 
-/** Boundary values take the lower band. */
 export const bandOf = (row: Counters) => {
   const prompt = promptOf(row);
 
-  if (prompt <= BAND_EDGES[0]) {
-    return "le100k";
-  }
-
-  if (prompt <= BAND_EDGES[1]) {
-    return "le200k";
-  }
-
-  if (prompt <= BAND_EDGES[2]) {
-    return "le272k";
-  }
-
-  return "gt272k";
+  return BAND_TOPS.find(({ top }) => prompt <= top)?.band ?? "gt272k";
 };
 
 export const addRebuilds = (total: CacheRebuilds, part: CacheRebuilds) => {
@@ -95,7 +81,7 @@ export const cacheRebuilds = (rows: readonly UsageRow[]) => {
   for (const agentRows of agents.values()) {
     // An advisor call and a call of another context have their own cache.
     const calls = agentRows
-      .filter((r) => !r.advisor && !(r.skipResponse && r.turns === 0))
+      .filter((r) => !r.advisor && r.skip !== "other-context")
       .toSorted((a, b) => a.atMs - b.atMs);
 
     if (!calls.some((r) => (r.cacheWrite ?? 0) > 0)) {

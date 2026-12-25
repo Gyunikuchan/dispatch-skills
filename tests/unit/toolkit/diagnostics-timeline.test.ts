@@ -13,7 +13,6 @@ import {
   callStageOf,
 } from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
 import { stageMilestones } from "../../../skills/dispatch/scripts/toolkit/diagnostics-timeline.ts";
-import { sessionFacts } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
@@ -22,6 +21,7 @@ import { cleanSpec } from "../../helpers/artifacts.ts";
 import { saveRound } from "../../helpers/review-round.ts";
 import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 import { expectCall } from "../../helpers/session-call.ts";
+import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { copySkill } from "../../helpers/skill-copy.ts";
 import { missingDb } from "../../helpers/usage-fs.ts";
@@ -595,7 +595,9 @@ test("verification stage keeps the aggregate when host usage is unavailable and 
       "complete"
     );
 
-    assert.equal(facts.hostUsages, undefined);
+    assert.deepEqual(facts.hostUsages, [
+      { platform: null, rows: [], unavailable: "invalid session start" },
+    ]);
     assert.deepEqual(facts.verification, {
       cycles: 2,
       durationMs: 6 * 60_000,

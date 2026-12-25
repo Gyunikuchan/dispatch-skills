@@ -22,13 +22,13 @@ import { measureLaunch } from "../../../skills/dispatch/scripts/platforms/measur
 import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import { NEW_SESSION } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import type { PlatformSpec } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { sessionFacts } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
 import { observe } from "../../helpers/call-context.ts";
 import { defined } from "../../helpers/guards.ts";
 import { readHostUsage, readStore } from "../../helpers/host-usage.ts";
 import { reportingDelegate } from "../../helpers/reporting-delegate.ts";
+import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import { agyDb, opencodeDb } from "../../helpers/usage-db.ts";
@@ -1196,7 +1196,6 @@ test("verifier-lead rows fold into verification in rows and responses, and nothi
             { id: "v", launchPrompt: "Read design/verifier.md" },
             { id: "w", launchPrompt: "Read design/writer.md" },
           ],
-          response: { basis: "claude-assistant-message" },
         }),
       },
     }
@@ -1227,7 +1226,6 @@ const stubAdapter = (rows: ModelCall[]) => ({
   read: () => ({
     calls: rows,
     agents: [{ id: "w", launchPrompt: "Read design/writer.md" }],
-    response: { basis: "claude-assistant-message" as const },
   }),
 });
 
@@ -1356,7 +1354,7 @@ test("codex rows label host and subagent roles and keep an advisor row apart und
     model: "advisor-model",
     turns: 0,
     advisor: true,
-    skipResponse: true,
+    skip: "other-context",
   };
 
   const result = readStub(

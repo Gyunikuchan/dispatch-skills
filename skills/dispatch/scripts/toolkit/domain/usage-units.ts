@@ -373,13 +373,13 @@ export const agentLabelsOf = (run: RunFacts) => {
     }
 
     const prefix = agent.startsWith(DELEGATE_CHILD_PREFIX)
-      ? "delegate-child"
-      : role;
+      ? DELEGATE_CHILD_PREFIX
+      : `${role}-`;
 
     const ordinal = (ordinals.get(prefix) ?? 0) + 1;
 
     ordinals.set(prefix, ordinal);
-    labels.set(agent, `${prefix}-${ordinal}`);
+    labels.set(agent, `${prefix}${ordinal}`);
   }
 
   return { labels, unlabelled: unlabelled.size };
@@ -499,7 +499,6 @@ export const costsOf = (units: readonly { cost?: Cost | undefined }[]) =>
   units.flatMap((u) => u.cost ?? []);
 
 const largestRemainder = (exact: readonly number[]) => {
-  // Largest remainder.
   const parts = exact.map(Math.floor);
   const fraction = (k: number) => defined(exact[k]) - defined(parts[k]);
 

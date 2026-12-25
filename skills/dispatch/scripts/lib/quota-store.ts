@@ -2,7 +2,6 @@ import crypto from "node:crypto";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
-import { nodeErrorCode } from "./fs-ext.ts";
 import { sha256 } from "./hash.ts";
 import { isNonBlank } from "./json.ts";
 import type {
@@ -32,11 +31,7 @@ import {
 } from "./session-db.ts";
 import type { DocStore } from "./session-db.ts";
 import { STATE_DIR } from "./session-paths.ts";
-
-const QUOTA_KEY = "EQUOTA_KEY";
-
-export const isQuotaKeyError = (error: unknown): error is Error =>
-  error instanceof Error && nodeErrorCode(error) === QUOTA_KEY;
+import { ToolError } from "./tool-error.ts";
 
 /** Docs keys keep the session-relative name each record had as a file. */
 const QUOTA_ROOT = `${STATE_DIR}/quota/`;
@@ -54,7 +49,7 @@ const baseOf = (root: string, ...parts: readonly (string | null)[]) => {
     parts.some((part) => part !== null && !isNonBlank(part)) ||
     Buffer.byteLength(tuple) > KEY_LIMIT
   ) {
-    throw Object.assign(new Error("Invalid quota key"), { code: QUOTA_KEY });
+    throw new ToolError("usage", "Invalid quota key");
   }
 
   return `${root}${sha256(tuple)}`;

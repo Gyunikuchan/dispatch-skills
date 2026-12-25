@@ -44,6 +44,7 @@ import type {
   Milestone,
   ModelCall,
   PhaseMilestone,
+  SessionTree,
   StoreRead,
   UsageRow,
 } from "./rows.ts";
@@ -178,12 +179,11 @@ const foldHostRows = (
 
       const inputs = byKey.get(k) ?? [];
 
-      const active = inputs.filter((r) => !r.skipResponse);
+      const active = inputs.filter((r) => r.skip === undefined);
 
       // A model that only other contexts called (an advisor) made no tool call, which is a measured zero.
       const callsOnly =
-        inputs.length > 0 &&
-        inputs.every((r) => r.skipResponse === true && r.turns === 0);
+        inputs.length > 0 && inputs.every((r) => r.skip === "other-context");
 
       const turns = roleComplete ? activitySum(active, "turns") : undefined;
       const countsTools = roleComplete && (active.length > 0 || callsOnly);
@@ -290,8 +290,7 @@ const foldHostResponses = (
   let agentsDropped = false;
 
   const groups = foldResponses(
-    // A skipped row of turns 0 is a call of another context: its tokens count, and it is no response.
-    result.rows.filter((row) => !row.skipResponse || row.turns === 0),
+    result.rows.filter((row) => row.skip !== "repeat"),
     (row) => {
       const { role } = row;
       const agent = aliases.get(row.responseActor ?? "");
@@ -423,7 +422,7 @@ const spansOf = (
   });
 
 export const placeCalls = (
-  read: StoreRead,
+  read: SessionTree,
   {
     stages,
     launches,
@@ -451,7 +450,7 @@ export const placeCalls = (
     })),
     ...(agents.length > 0 && { childSessionIds: agents.map(({ id }) => id) }),
     ...(spans.length > 0 && { subagentSpans: spans }),
-    ...(response && { response }),
+    response,
     ...userTurnsOf(read, stages),
     ...(unavailable !== undefined && { unavailable }),
     ...(notes && { notes }),

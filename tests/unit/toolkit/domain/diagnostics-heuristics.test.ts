@@ -14,6 +14,7 @@ import {
   facts,
   invocation,
   only,
+  reviewRow,
 } from "../../../helpers/run-facts.ts";
 
 const rejections = (tool: string, action: string, cls: string, count = 2) =>
@@ -327,8 +328,8 @@ test("diagnostics report: heuristic H4 fires above threshold and stays silent at
     const run = facts({
       invocations: [even, { ...even, platform: "claude" }],
       reviews: [
-        { phase: "review", round: 1, accepted: 1, rejected: 1 },
-        { phase: "review", round: 2, accepted: 1, rejected: 1 },
+        reviewRow({ phase: "review", round: 1, accepted: 1, rejected: 1 }),
+        reviewRow({ phase: "review", round: 2, accepted: 1, rejected: 1 }),
       ],
       rejectedTools: [],
       relaunches: 0,
@@ -343,18 +344,25 @@ const acceptedRounds = (
   count: number,
   extra: Partial<RunFacts["reviews"][number]> = {}
 ) =>
-  Array.from({ length: count }, (_, i) => ({
-    phase: "review",
-    round: i + 1,
-    accepted: 1,
-    rejected: 0,
-    ...extra,
-  }));
+  Array.from({ length: count }, (_, i) =>
+    reviewRow({
+      phase: "review",
+      round: i + 1,
+      accepted: 1,
+      rejected: 0,
+      ...extra,
+    })
+  );
 
 const capOf = (cap: unknown) =>
   sanitizeFacts({
     ...facts(),
-    reviews: [{ phase: "review", round: 1, accepted: 0, rejected: 0, cap }],
+    reviews: [
+      {
+        ...reviewRow({ phase: "review", round: 1, accepted: 0, rejected: 0 }),
+        cap,
+      },
+    ],
   }).reviews[0]?.cap;
 
 test("diagnostics amendment convergence: cap screening and reraises", () => {
@@ -373,7 +381,14 @@ test("diagnostics amendment convergence: cap screening and reraises", () => {
       only(
         heuristics(
           facts({
-            reviews: [{ phase: "review", round: 2, accepted: 1, rejected: 0 }],
+            reviews: [
+              reviewRow({
+                phase: "review",
+                round: 2,
+                accepted: 1,
+                rejected: 0,
+              }),
+            ],
           })
         ),
         "H2"
@@ -386,14 +401,14 @@ test("diagnostics amendment convergence: cap screening and reraises", () => {
         heuristics(
           facts({
             reviews: [
-              {
+              reviewRow({
                 phase: "review",
                 round: 4,
                 accepted: 1,
                 rejected: 0,
                 cap: 3,
                 reraised: ["R1-F001"],
-              },
+              }),
             ],
           })
         ),
@@ -413,14 +428,19 @@ test("diagnostics amendment convergence: cap screening and reraises", () => {
         heuristics(
           facts({
             reviews: [
-              { phase: "review", round: 1, accepted: 1, rejected: 1 },
-              {
+              reviewRow({
+                phase: "review",
+                round: 1,
+                accepted: 1,
+                rejected: 1,
+              }),
+              reviewRow({
                 phase: "review",
                 round: 2,
                 accepted: 1,
                 rejected: 0,
                 reraised: ["R1-F001"],
-              },
+              }),
             ],
           })
         ),
@@ -449,7 +469,9 @@ test("heuristic precision: sample thresholds for H1, H3, H5 and H9", () => {
     only(
       heuristics(
         facts({
-          reviews: [{ phase: "review", round: 1, accepted: 0, rejected: 2 }],
+          reviews: [
+            reviewRow({ phase: "review", round: 1, accepted: 0, rejected: 2 }),
+          ],
         })
       ),
       "H3"
@@ -461,7 +483,9 @@ test("heuristic precision: sample thresholds for H1, H3, H5 and H9", () => {
   const h3Findings = only(
     heuristics(
       facts({
-        reviews: [{ phase: "review", round: 1, accepted: 1, rejected: 2 }],
+        reviews: [
+          reviewRow({ phase: "review", round: 1, accepted: 1, rejected: 2 }),
+        ],
       })
     ),
     "H3"
@@ -715,14 +739,16 @@ test("H8 emits one finding per refusal class and names its refusal as the fix lo
 });
 
 test("H2 reports no continuation label for a past-cap round whose recurrences were all accepted", () => {
-  const reviews = [1, 2, 3, 4].map((round) => ({
-    phase: "review",
-    round,
-    accepted: 1,
-    rejected: 0,
-    recurring: round === 4 ? 2 : 0,
-    cap: 3,
-  }));
+  const reviews = [1, 2, 3, 4].map((round) =>
+    reviewRow({
+      phase: "review",
+      round,
+      accepted: 1,
+      rejected: 0,
+      recurring: round === 4 ? 2 : 0,
+      cap: 3,
+    })
+  );
 
   assert.deepEqual(only(heuristics(facts({ reviews })), "H2"), []);
 
@@ -747,12 +773,14 @@ test("H2 flags a review that answers step-back with patch in three rounds in a r
     only(
       heuristics(
         facts({
-          reviews: [2, 3, 4, 5].map((round) => ({
-            phase: "review",
-            round,
-            accepted: 1,
-            rejected: 0,
-          })),
+          reviews: [2, 3, 4, 5].map((round) =>
+            reviewRow({
+              phase: "review",
+              round,
+              accepted: 1,
+              rejected: 0,
+            })
+          ),
           reviewChoices: [
             {
               phase: "review",

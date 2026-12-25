@@ -7,10 +7,7 @@ import test from "node:test";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
 import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
-import {
-  sessionFacts,
-  writeDiagnosticsPair,
-} from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import { writeDiagnosticsPair } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
@@ -29,6 +26,7 @@ import {
 } from "../../helpers/review-round.ts";
 import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 import { expectCall } from "../../helpers/session-call.ts";
+import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";

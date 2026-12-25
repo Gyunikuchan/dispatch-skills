@@ -770,7 +770,6 @@ test("response overflow keeps the observed count and same-subset input by stage"
       opencode: {
         read: () => ({
           calls: rows,
-          response: { basis: "claude-assistant-message" },
         }),
       },
     }
@@ -786,7 +785,7 @@ test("response overflow keeps the observed count and same-subset input by stage"
       {
         stage: "plan",
         role: "subagent",
-        basis: "claude-assistant-message",
+        basis: "opencode-assistant-message",
         coverage: "partial",
         observed: 2,
         uncachedInput: 8,
@@ -850,7 +849,6 @@ test("readHostUsage computes subagentCount across 40 distinct subagents before 3
       claude: {
         read: () => ({
           calls: [hostRow, ...subRows],
-          response: { basis: "claude-assistant-message" },
           userMessages: [2100, 2200],
         }),
       },
@@ -894,7 +892,6 @@ test("readHostUsage computes subagentCount across 40 distinct subagents before 3
       claude: {
         read: () => ({
           calls: [hostRow, subWithoutActor],
-          response: { basis: "claude-assistant-message" },
         }),
       },
     }
@@ -940,7 +937,6 @@ test("readHostUsage omits subagentCount, maxSubagentDepth, userTurns, and turn/t
       claude: {
         read: () => ({
           calls: [hostRow, subRow],
-          response: { basis: "claude-assistant-message" },
           notes: { host: { "unparsed lines": 1 } },
           userMessages: [2100, 2200, 2300],
         }),
@@ -968,7 +964,6 @@ test("readHostUsage omits subagentCount, maxSubagentDepth, userTurns, and turn/t
       claude: {
         read: () => ({
           calls: [hostRow, subRow],
-          response: { basis: "claude-assistant-message" },
           notes: { subagent: { "read budget reached": 1 } },
           userMessages: [2100, 2200, 2300],
         }),
@@ -988,7 +983,7 @@ test("readHostUsage omits subagentCount, maxSubagentDepth, userTurns, and turn/t
   assert.equal(subOut?.maxDepth, undefined);
 });
 
-test("foldHostRows excludes skipResponse rows from turns and tool sums", () => {
+test("foldHostRows excludes skipped rows from turns and tool sums", () => {
   const base = {
     role: "host" as const,
     model: "m",
@@ -1009,9 +1004,8 @@ test("foldHostRows excludes skipResponse rows from turns and tool sums", () => {
         read: () => ({
           calls: [
             { ...base, turns: 1, toolCalls: 2, toolTurns: 1 },
-            { ...base, skipResponse: true as const },
+            { ...base, skip: "repeat" as const },
           ],
-          response: { basis: "agy-planner-response", limited: true },
         }),
       },
     }
@@ -1062,7 +1056,6 @@ const readAgents = (
             id,
             launchPrompt: `Read design/${role}.md`,
           })),
-          response: { basis: "codex-token-count" },
         }),
       },
     }
@@ -1166,7 +1159,6 @@ const namedAdapter = (calls: ModelCall[]) => {
 
           return {
             calls,
-            response: { basis: "claude-assistant-message" as const },
           };
         },
       },
@@ -1290,21 +1282,17 @@ test("readHostUsage reads a named host session and returns aliasStart when no la
     assert.notEqual(result.unavailable, undefined);
   }
 
-  const noResponse = readHostUsage("claude", base, usageFs({}), {
+  const unlabelled = readHostUsage("claude", base, usageFs({}), {
     claude: {
       read: () => {
-        const { responseActor: _actor, ...unlabelled } = namedRow(
-          "host",
-          "h",
-          2500
-        );
+        const { responseActor: _actor, ...call } = namedRow("host", "h", 2500);
 
-        return { calls: [unlabelled] };
+        return { calls: [call] };
       },
     },
   });
 
-  assert.deepEqual(noResponse.aliasNext, start);
+  assert.deepEqual(unlabelled.aliasNext, start);
 });
 
 test("readHostUsage reads a named host session and stops labelling at the combined alias cap", () => {
@@ -1335,7 +1323,7 @@ test("usage rows and response records give one agent the same label", () => {
   const { turns: _turns, ...repeated } = namedRow("subagent", "a", 2600, 7);
 
   const { adapters } = namedAdapter([
-    { ...repeated, skipResponse: true },
+    { ...repeated, skip: "repeat" },
     namedRow("subagent", "b", 2700, 20),
     namedRow("subagent", "a", 2800, 7),
   ]);
@@ -1658,7 +1646,7 @@ test("a rewrite of cached content after a wait counts as one rebuild", () => {
     // Out of time order: the rule compares calls by time.
     call("a", 400_000, { input: 10, cacheWrite: 200_000 }),
     call("a", 1000, { cacheWrite: 200_000 }),
-    call("a", 2000, { model: "adv", advisor: true, skipResponse: true }),
+    call("a", 2000, { model: "adv", advisor: true, skip: "other-context" }),
     // A shrunk prompt (compaction) is no rebuild.
     call("a", 401_000, { cacheWrite: 50_000 }),
   ]);

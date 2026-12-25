@@ -88,14 +88,10 @@ const labelledEntry = (
       };
 };
 
-// A record that holds agentsDropped true, or no such field, may hide an identity, whether or not it stored responses.
-const recordsHidingAgentsOf = (run: RunFacts) => {
-  const host = (run.hostUsages ?? []).filter(
-    (h) => h.agentsDropped !== false
+const recordsHidingAgentsOf = (run: RunFacts) =>
+  [...(run.hostUsages ?? []), ...run.invocations].filter(
+    (record) => record.agentsDropped === true
   ).length;
-
-  return host + run.invocations.filter((i) => i.agentsDropped !== false).length;
-};
 
 export const responseEvidence = (runs: readonly RunFacts[]) => {
   const rows: ResponseEvidence[] = [];

@@ -13,6 +13,13 @@ export const YIELD_ISSUE_KEY = new RegExp(
   "u"
 );
 
+export const yieldIssueKeyOf = (
+  review: string,
+  round: number,
+  generation: number,
+  issue: string
+) => `${review}/${round}/g${generation}/${issue}`;
+
 export const DELEGATE_AGENT = /^delegate-(?:child-)?[a-f0-9]{16}$/u;
 export const DELEGATE_CHILD_PREFIX = "delegate-child-";
 
@@ -50,7 +57,7 @@ export const NATIVE_STATES = [
 
 export const SLOT_STATES = ["done", "native", "failed"] as const;
 
-/** One launch attempt (`phase` is a phase key; `outcome` is `ok` or a failure class). */
+/** One launch attempt; `outcome` is `ok` or a failure class. */
 export type DiagnosticEvent = {
   subject: string;
   slot: string;

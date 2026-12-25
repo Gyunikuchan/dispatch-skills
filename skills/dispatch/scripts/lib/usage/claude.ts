@@ -1,7 +1,7 @@
 import path from "node:path";
 
 import { hasText, isCount } from "../json.ts";
-import { responseBasis, storeEnv } from "../platform-registry.ts";
+import { storeEnv } from "../platform-registry.ts";
 import {
   cacheSplit,
   counter,
@@ -226,10 +226,7 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
         ...usage,
         model,
         effort: null,
-        turns: 0,
-        toolCalls: 0,
-        toolTurns: 0,
-        skipResponse: true as const,
+        skip: "other-context" as const,
         advisor: true as const,
       })),
     ];
@@ -336,7 +333,6 @@ const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
   const result: StoreRead = {
     calls,
     agents,
-    response: { basis: responseBasis("claude") },
     notes,
   };
 

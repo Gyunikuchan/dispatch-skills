@@ -10,7 +10,7 @@ import { writeAtomic } from "../lib/node-fs-ext.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import type { QuotaKey } from "../lib/quota-record.ts";
-import { isQuotaKeyError, quotaStore } from "../lib/quota-store.ts";
+import { quotaStore } from "../lib/quota-store.ts";
 import { hostSessionId } from "../lib/session-id.ts";
 import { statePath, SESSION_ROOT } from "../lib/session-paths.ts";
 import {
@@ -309,7 +309,7 @@ const describeSession = (dir: string) => {
 
   const row: SessionRow = {
     folderName: name,
-    objective: manifest ? (manifest.objective ?? manifest.sessionTitle) : null,
+    objective: manifest ? manifest.objective : null,
     ...(manifest?.host !== undefined && { host: manifest.host }),
     lastUsedAt: manifest?.createdAt ?? null,
     status: null,
@@ -518,11 +518,9 @@ export interface SessionInput {
   deps: CliDeps;
 }
 
-// Only these key and manifest refusals name a caller mistake; any other reprobe error is a fault.
+// A refused manifest names a caller mistake; any other reprobe error is a fault.
 const reprobeUsage = (error: unknown) =>
-  isQuotaKeyError(error) || isManifestError(error)
-    ? new ToolError("usage", error.message)
-    : error;
+  isManifestError(error) ? new ToolError("usage", error.message) : error;
 
 export const quotaReprobe = ({
   command,

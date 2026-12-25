@@ -42,8 +42,8 @@ export interface Manifest {
   createdAt: string;
   // canonical PlatformId; absent before host declaration
   host?: string;
-  // verbatim `session init --objective`; absent in a legacy manifest
-  objective?: string;
+  // verbatim `session init --objective`, or the design increment that `session seed-increment` names
+  objective: string;
   // the increment ID of a session that `session seed-increment` created
   increment?: string;
 }

@@ -249,6 +249,7 @@ const writeSession = (
     manifest: sessionManifest(layout.repo, folderName, {
       sessionId,
       sessionTitle: "brief golden fixture",
+      objective: "Brief golden fixture.",
       createdAt: FIXTURE.at,
     }),
     records: records.map((entry, index) => ({

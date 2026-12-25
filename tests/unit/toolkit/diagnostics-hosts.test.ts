@@ -6,7 +6,6 @@ import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import { rowsInSeveralRuns } from "../../../skills/dispatch/scripts/toolkit/diagnostics-hosts.ts";
 import type { HostReadLog } from "../../../skills/dispatch/scripts/toolkit/diagnostics-hosts.ts";
-import { sessionFacts } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { reconcileChecks } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
@@ -14,6 +13,7 @@ import { defined } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
 import { saveRound } from "../../helpers/review-round.ts";
 import { EMPTY_RUN } from "../../helpers/run-facts.ts";
+import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { missingDb, query, usageFs } from "../../helpers/usage-fs.ts";
 import {
@@ -63,7 +63,6 @@ test("verifier-lead usage across implementation and code review rolls up to veri
         read: () => ({
           calls: [verifierLeadCall(1500), verifierLeadCall(2500)],
           agents: [{ id: "v", launchPrompt: "Read design/verifier.md" }],
-          response: { basis: "claude-assistant-message" },
         }),
       },
     }

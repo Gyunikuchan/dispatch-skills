@@ -666,11 +666,12 @@ export const parseConfig = (source: JsonObject) => {
     diagnostics,
     "write-concurrency": writeConcurrency,
     reasoning,
-    coding = {},
-    utility = {},
-    phases = {},
     pricing,
   } = source;
+
+  const coding = source["coding"] ?? {};
+  const utility = source["utility"] ?? {};
+  const phases = source["phases"] ?? {};
 
   if (diagnostics !== undefined && typeof diagnostics !== "boolean") {
     problems.push(`diagnostics must be a boolean (${HINT}).`);
@@ -749,22 +750,15 @@ export const configProblems = (file: ConfigFile) => {
 };
 
 const parseFile = (file: string, text: string): ConfigFile => {
-  const parsed = parseJsonc(text);
+  const source = parseJsonc(text);
 
-  if (!isRecord(parsed)) {
+  if (!isRecord(source)) {
     return {
       state: "unreadable",
       path: file,
       message: `${file}: config must be a JSON object (${HINT}).`,
     };
   }
-
-  const source = {
-    ...parsed,
-    coding: parsed["coding"] ?? {},
-    utility: parsed["utility"] ?? {},
-    phases: parsed["phases"] ?? {},
-  };
 
   const { config, problems } = parseConfig(source);
   const base = { path: file, source, config };

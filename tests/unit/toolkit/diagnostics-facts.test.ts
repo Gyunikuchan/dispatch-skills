@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
-import { EMPTY_RUN } from "../../helpers/run-facts.ts";
+import { EMPTY_RUN, reviewRow } from "../../helpers/run-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { readBack } from "./helpers/diagnosed-session.ts";
 
@@ -202,11 +202,15 @@ test("the allowlist keeps the new counters and verbs and drops invalid ones", ()
   const clean = sanitizeFacts({
     ...EMPTY_RUN,
     verb: "verify",
-    reviews: [
-      { round: 1, fixInduced: 2 },
-      { round: 2, fixInduced: 0 },
-      { round: 3, fixInduced: -1 },
-    ],
+    reviews: [2, 0, -1].map((fixInduced, i) =>
+      reviewRow({
+        phase: "review",
+        round: i + 1,
+        accepted: 0,
+        rejected: 0,
+        fixInduced,
+      })
+    ),
     invocations: [1, 0, 1.5, -2].map((reviewRound) => ({
       phase: "p",
       surface: "cli",

@@ -20,7 +20,6 @@ import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnosti
 import * as toolkitDiagnostics from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import {
   optionalDiagnostics,
-  sessionFacts,
   writeDiagnosticsPair,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { costCoverage } from "../../../skills/dispatch/scripts/toolkit/domain/cost-coverage.ts";
@@ -55,7 +54,8 @@ import type { JsonObject } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
 import { recordPlanChecks, recordBound } from "../../helpers/ledger-setup.ts";
 import { saveRound } from "../../helpers/review-round.ts";
-import { EMPTY_RUN } from "../../helpers/run-facts.ts";
+import { EMPTY_RUN, reviewRow } from "../../helpers/run-facts.ts";
+import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture, createSession } from "../../helpers/session-world.ts";
 import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { missingDb, lines, usageFs, query } from "../../helpers/usage-fs.ts";
@@ -416,14 +416,14 @@ test("renders host lists from one and several hosts", () => {
   // The Summary names hosts without scoping which thread was measured.
   assert.deepEqual(hostSummaryLines([hostRun(["claude"], true)]), [
     "- Coverage warning: partial (rate table unavailable)",
-    "- Host: claude · OS: —",
+    "- Host: claude · OS: linux",
   ]);
   // Hosts repeated across runs list once.
   assert.deepEqual(
     hostSummaryLines([hostRun(["claude"]), hostRun(["claude", "codex"])]),
     [
       "- Coverage warning: partial (host usage unavailable, rate table unavailable, subagent usage unavailable)",
-      "- Host: claude, codex · OS: —",
+      "- Host: claude, codex · OS: linux",
     ]
   );
 });
@@ -541,7 +541,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
     }
   }
 
-  // cost cells render from the skill rate table and fall back to not estimated without a host or table
+  // cost cells render from the skill rate table and fall back to not estimated without a table
   {
     const f = sessionFixture({ memory: true });
 
@@ -572,15 +572,13 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
         deps: f.deps,
       };
 
-      const render = (withHost: boolean) =>
+      const render = () =>
         fs.readFileSync(
           defined(
-            optionalDiagnostics(
-              f.session,
-              fold,
-              "complete",
-              withHost ? { ...host, config: readConfig(skill) } : undefined
-            ).path
+            optionalDiagnostics(f.session, fold, "complete", {
+              ...host,
+              config: readConfig(skill),
+            }).path
           ),
           "utf-8"
         );
@@ -596,20 +594,19 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       );
 
       assert.match(
-        render(true),
+        render(),
         /^- Estimated cost not estimated \(rate table unavailable\)/mu,
         "missing table"
       );
       assert.ok(
-        stageRow(render(true)).endsWith("| 1/1 measured · stdout | — | — |")
+        stageRow(render()).endsWith("| 1/1 measured · stdout | — | — |")
       );
       fs.mkdirSync(path.dirname(table), { recursive: true });
       fs.writeFileSync(table, "{ not json");
-      assert.match(render(true), /not estimated/u, "unreadable table");
+      assert.match(render(), /not estimated/u, "unreadable table");
       fs.writeFileSync(table, shipped);
-      assert.match(render(false), /not estimated/u, "no host");
       // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-      const text = render(true);
+      const text = render();
       assert.match(
         text,
         /^- Estimated cost ~\$2\.00 \(partial\) · priced 1 · unpriced 0/mu
@@ -634,7 +631,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
         },
       });
       assert.match(
-        render(true),
+        render(),
         /^- Estimated cost ~\$1\.00/mu,
         "override replaces the shipped rate and a malformed entry is ignored"
       );
@@ -1636,7 +1633,7 @@ test("a failed capture-row read leaves the render partial with one unreadable is
       /Collection health: partial/u
     );
 
-    const { collection } = toolkitDiagnostics.sessionFacts(
+    const { collection } = sessionFacts(
       f.session,
       { records: [], lastSeq: 0 },
       "complete"
@@ -1871,13 +1868,14 @@ const pastCapLines = (report: string) =>
 const pastCapRow = (
   round: number,
   extra: { cap?: number; cause?: RoundCausePrimary } = {}
-) => ({
-  phase: pastCapReview,
-  round,
-  accepted: 0,
-  rejected: 0,
-  ...extra,
-});
+) =>
+  reviewRow({
+    phase: pastCapReview,
+    round,
+    accepted: 0,
+    rejected: 0,
+    ...extra,
+  });
 
 const pastCapRun = (cause: "failed" | "clean") => ({
   ...EMPTY_RUN,
@@ -1898,13 +1896,13 @@ test("the rounds-past-cap bullet survives the review-health row fold", () => {
       {
         ...EMPTY_RUN,
         reviews: [
-          {
+          reviewRow({
             phase: defined(keys[0]),
             round: 99,
             accepted: 1,
             rejected: 0,
             cause: "recurring",
-          },
+          }),
         ],
         roundTiming: keys.flatMap((review) =>
           Array.from({ length: 100 }, (_, i) => ({

@@ -5,10 +5,7 @@ import test from "node:test";
 
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
-import {
-  sessionFacts,
-  writeDiagnosticsPair,
-} from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import { writeDiagnosticsPair } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import {
   yieldRowKey,
   yieldRowOf,
@@ -30,6 +27,7 @@ import {
   roundDirectory,
 } from "../../helpers/review-round.ts";
 import { EMPTY_RUN } from "../../helpers/run-facts.ts";
+import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";

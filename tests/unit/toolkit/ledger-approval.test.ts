@@ -974,6 +974,7 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
       repositoryRoot: root,
       sessionId: id,
       sessionTitle: id,
+      objective: id,
       now,
     }).path;
 

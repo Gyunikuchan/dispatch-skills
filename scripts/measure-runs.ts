@@ -1049,7 +1049,7 @@ const measureSide = (
   }
 
   const done = new Set(
-    run.reviews.map((review) => roundKey(review.phase ?? "", review.round))
+    run.reviews.map((review) => roundKey(review.phase, review.round))
   );
 
   const named = new Set<string>();
@@ -1294,12 +1294,7 @@ const pairedComparisonLimits = (sides: readonly SideResult[]) => {
     limits.push("CLI attempt span unavailable");
   }
 
-  if (
-    evidence.some(
-      ({ reviewOutcomes }) =>
-        reviewOutcomes === null || reviewOutcomes.recurring === null
-    )
-  ) {
+  if (evidence.some(({ reviewOutcomes }) => reviewOutcomes === null)) {
     limits.push("review outcome evidence unavailable");
   }
 
@@ -1538,7 +1533,7 @@ export const renderComparison = (comparison: Comparison) => {
         "Review finding occurrences",
         ({ efficiency: { reviewOutcomes } }) =>
           reviewOutcomes
-            ? `${reviewOutcomes.accepted} accepted · ${reviewOutcomes.rejected} rejected · ${reviewOutcomes.recurring ?? "unavailable"} recurring`
+            ? `${reviewOutcomes.accepted} accepted · ${reviewOutcomes.rejected} rejected · ${reviewOutcomes.recurring} recurring`
             : "unavailable"
       ),
       metric("Verification", ({ efficiency: { verification } }) =>

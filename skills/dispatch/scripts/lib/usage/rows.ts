@@ -118,7 +118,6 @@ export const ACTIVITY_KEYS = ["turns", "toolCalls", "toolTurns"] as const;
 
 export type ActivityKey = (typeof ACTIVITY_KEYS)[number];
 
-/** The destructure names every `ACTIVITY_KEYS` entry. */
 export const withoutActivity = <T extends Partial<Record<ActivityKey, number>>>(
   usage: T
 ) => {
@@ -131,7 +130,15 @@ export type Counters = { input: number; output: number } & Partial<
   Record<(typeof OPTIONAL_COUNTER_KEYS)[number], number>
 >;
 
-export const BANDS = ["le100k", "le200k", "le272k", "gt272k"] as const;
+/** Prompt-size bands in ascending order; a band includes its `top`. */
+export const BAND_TOPS = [
+  { band: "le100k", top: 100_000 },
+  { band: "le200k", top: 200_000 },
+  { band: "le272k", top: 272_000 },
+  { band: "gt272k", top: Infinity },
+] as const;
+
+export const BANDS = BAND_TOPS.map(({ band }) => band);
 
 type Band = (typeof BANDS)[number];
 
@@ -271,8 +278,8 @@ export type ModelCall = Counters & {
   responseActor?: string;
   parentActor?: string;
   evidence?: CallEvidence;
-  /** Its tokens count, but it is no response of its agent. A call of another context has 0 turns; a repeated record of one response has none. */
-  skipResponse?: true;
+  /** Why its tokens count although it is no response of its agent: it is a call of another context, a repeated record of one response, or a message that crosses the launch boundary. */
+  skip?: "other-context" | "repeat" | "outside-launch";
   /** A call of the advisor model that the main model made inside its own turn. */
   advisor?: true;
 };
@@ -382,7 +389,6 @@ export interface HostUsageFs {
   readDb: <T>(file: string, use: (db: DatabaseSync) => T) => T;
 }
 
-/** `limited` when this read cannot vouch for every response. */
 interface ResponseSource {
   basis: HostResponseBasis;
   limited?: true;
@@ -396,10 +402,15 @@ export interface StoreRead {
   agents?: { id: string; launchPrompt?: string | undefined }[];
   /** Calls of the root session that its store keeps apart from the transcript, also when the transcript gives none. */
   generations?: () => Generation[];
-  response?: ResponseSource;
+  /** This read cannot vouch for every response. */
+  limited?: true;
   unavailable?: HostUnavailable;
   notes?: HostNotes;
 }
+
+export type SessionTree = Omit<StoreRead, "limited"> & {
+  response: ResponseSource;
+};
 
 export interface HostUsageResult {
   rows: (UsageRow & { stage: HostStage })[];
@@ -640,7 +651,7 @@ export const foldResponses = <R extends ModelCall, H extends object>(
     groups.set(key, group);
     group.members.push(row);
 
-    if (!row.skipResponse) {
+    if (row.skip === undefined) {
       group.counted += 1;
       tallyRow(group.response, group.tally, row);
     }

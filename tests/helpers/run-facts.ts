@@ -25,6 +25,9 @@ export const EMPTY_RUN: RunFacts = {
     storageFailed: 0,
   },
   retroState: "missing",
+  relaunches: 0,
+  os: "linux",
+  outcome: "complete",
 };
 
 export const invocation = (
@@ -49,6 +52,21 @@ export const bare = (overrides: Partial<InvocationFacts> = {}) => {
 
   return rest;
 };
+
+type ReviewRow = RunFacts["reviews"][number];
+
+/** One review round; a count that the test omits is 0, and each ruled finding was raised as SHOULD. */
+export const reviewRow = (
+  row: Pick<ReviewRow, "phase" | "round" | "accepted" | "rejected"> &
+    Partial<ReviewRow>
+): ReviewRow => ({
+  duplicate: 0,
+  deferred: 0,
+  open: 0,
+  recurring: 0,
+  raised: { MUST: 0, SHOULD: row.accepted + row.rejected, CONSIDER: 0 },
+  ...row,
+});
 
 /** The facts of one complete review run on Windows. */
 export const facts = (overrides: Partial<RunFacts> = {}): RunFacts => ({

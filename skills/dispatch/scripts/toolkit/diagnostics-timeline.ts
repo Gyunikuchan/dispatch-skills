@@ -319,7 +319,7 @@ export const roundWorkloadOf = (
   rounds: readonly ReviewedRound[],
   windows: readonly RoundWindow[],
   runOf: SlotRunOf,
-  hosts: HostReads | undefined
+  hosts: HostReads
 ): RoundWorkload[] =>
   rounds.map((round) => {
     const window = windows.find((candidate) => candidate.round === round);
@@ -331,7 +331,7 @@ export const roundWorkloadOf = (
       ...reviewerTurnsOf(round, runOf),
       ...(window && {
         calls: callsOf(window.captures),
-        ...hosts?.tokensOf(window.captures, roundPhase(round)),
+        ...hosts.tokensOf(window.captures, roundPhase(round)),
       }),
     };
   });

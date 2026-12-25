@@ -1,15 +1,16 @@
+import { hasLimitedResponses, responseBasis } from "../platform-registry.ts";
 import type { PlatformId } from "../platform-registry.ts";
 import { agy } from "./agy.ts";
 import { claudeCode } from "./claude.ts";
 import { codex } from "./codex.ts";
 import { copilot } from "./copilot.ts";
 import { opencode } from "./opencode.ts";
-import { LIMITED_RESPONSE_BASES, readGap } from "./rows.ts";
+import { readGap } from "./rows.ts";
 import type {
   HostUsageAdapter,
   HostUsageFs,
+  SessionTree,
   StoreQuery,
-  StoreRead,
 } from "./rows.ts";
 
 export const USAGE_ADAPTERS: Readonly<Record<PlatformId, HostUsageAdapter>> = {
@@ -26,14 +27,14 @@ export const readSessionTree = (
   query: StoreQuery,
   fs: HostUsageFs,
   floorStart = false
-): StoreRead => {
+): SessionTree => {
   const { read, treeStore } = USAGE_ADAPTERS[platform];
 
   const floored = floorStart
     ? Math.floor(query.startMs / 1000) * 1000
     : query.startMs;
 
-  const all = read({ ...query, startMs: floored }, fs);
+  const { limited, ...all } = read({ ...query, startMs: floored }, fs);
 
   const calls = all.calls.filter(
     ({ atMs, wholeSecond }) =>
@@ -45,9 +46,7 @@ export const readSessionTree = (
     : !calls.some((call) => call.role === "host");
 
   // A repeated record leaves open which of the two is the response.
-  const repeated = calls.some(
-    (call) => call.skipResponse === true && call.turns === undefined
-  );
+  const repeated = calls.some((call) => call.skip === "repeat");
 
   return {
     ...all,
@@ -57,10 +56,12 @@ export const readSessionTree = (
         (atMs) => atMs >= query.startMs && atMs <= query.endMs
       ),
     }),
-    ...(all.response &&
-      (repeated || LIMITED_RESPONSE_BASES.has(all.response.basis)) && {
-        response: { ...all.response, limited: true },
+    response: {
+      basis: responseBasis(platform),
+      ...((limited === true || repeated || hasLimitedResponses(platform)) && {
+        limited: true,
       }),
+    },
     ...(silent &&
       all.unavailable === undefined &&
       readGap(all.notes, "host") !== "stopped" && {

@@ -1,4 +1,3 @@
-import { responseBasis } from "../platform-registry.ts";
 import {
   opencodeDataDir,
   opencodeDbPath,
@@ -23,16 +22,15 @@ const callOf = ({
   // Empty parts fail the report gates and render as `—` without another label.
   model: model ?? "",
   atMs: createdMs,
-  turns: compaction ? 0 : 1,
-  ...(compaction && {
-    toolCalls: 0,
-    toolTurns: 0,
-    skipResponse: true as const,
-  }),
-  ...(toolCalls !== undefined && {
-    toolCalls,
-    toolTurns: toolCalls > 0 ? 1 : 0,
-  }),
+  ...(compaction
+    ? { skip: "other-context" as const }
+    : {
+        turns: 1,
+        ...(toolCalls !== undefined && {
+          toolCalls,
+          toolTurns: toolCalls > 0 ? 1 : 0,
+        }),
+      }),
 });
 
 const gapsOf = (read: OpencodeRead) => {
@@ -62,12 +60,9 @@ export const opencode: HostUsageAdapter = {
   storeRoot: opencodeDataDir,
   treeStore: true,
   read(query, fs) {
-    const response = { basis: responseBasis("opencode") };
-
     if (query.budget.remaining <= 0) {
       return {
         calls: [],
-        response,
         notes: { host: { "read budget reached": 1 } },
       };
     }
@@ -82,7 +77,7 @@ export const opencode: HostUsageAdapter = {
         })
       );
     } catch (error) {
-      return { calls: [], response, unavailable: readErrorReason(error) };
+      return { calls: [], unavailable: readErrorReason(error) };
     }
 
     const notes = gapsOf(read);
@@ -96,7 +91,7 @@ export const opencode: HostUsageAdapter = {
     return {
       calls: read.messages.map(callOf),
       // Skipped, unrecorded or row-capped messages can come from any session in the query.
-      response: { ...response, ...(notes.host && { limited: true }) },
+      ...(notes.host && { limited: true }),
       ...(read.userMessageTimes && { userMessages: read.userMessageTimes }),
       agents: [...descendants].map((id) => ({
         id,
