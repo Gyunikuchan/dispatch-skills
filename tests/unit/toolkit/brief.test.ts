@@ -19,11 +19,6 @@ import {
   specScope,
   WHOLE_SPEC_MAX_BYTES,
 } from "../../../skills/dispatch/scripts/toolkit/brief.ts";
-import { parsePlan } from "../../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
-import {
-  taskMarkdown,
-  selectTaskBrief,
-} from "../../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   currentHashes,
@@ -260,25 +255,11 @@ const fixture = async (design = false, source = PLAN) => {
   const call = async (task = "T1") => {
     const host = f.caller.host ?? "codex";
 
-    const { exit, output } = await callTool(f, [
-      "brief",
-      "render",
-      task,
-      "--host",
-      host,
-    ]);
+    const reply = await callTool(f, ["brief", "render", task, "--host", host]);
 
     assert.equal(processes, 0);
 
-    return {
-      exit,
-      output,
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      value:
-        (output.path ?? "").length > 0
-          ? JSON.parse(fs.readFileSync(defined(output.path), "utf-8"))
-          : null,
-    };
+    return reply;
   };
 
   return {
@@ -292,6 +273,12 @@ const fixture = async (design = false, source = PLAN) => {
     call,
   };
 };
+
+const writtenBrief = withFields({ briefPath: text, bytes: numeric });
+
+/** The text of the brief that a reply value names. */
+const briefOf = (value: unknown) =>
+  fs.readFileSync(narrow(value, writtenBrief).briefPath, "utf-8");
 
 /** Shared completeness properties for a rendered brief file: byte count, no placeholders, summary names the path. */
 const assertCompleteBrief = (
@@ -372,8 +359,7 @@ describe("writer brief", () => {
       fs.mkdirSync(worktree, { recursive: true });
       const result = await f.call();
       assert.equal(result.exit, 0, JSON.stringify(result.output));
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      const brief = fs.readFileSync(result.value.briefPath, "utf-8");
+      const brief = briefOf(result.value);
 
       const addresses = {
         spec: /Governing spec: `(?<g3>[^`]+)`/u.exec(brief)?.[1],
@@ -492,15 +478,13 @@ describe("writer brief", () => {
 
     const result = await f.call();
     assert.equal(result.exit, 0);
+    const { briefPath, bytes } = narrow(result.value, writtenBrief);
     assert.equal(
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      result.value.briefPath,
+      briefPath,
       path.join(f.session, ".state", "briefs", "T1-1.md")
     );
-    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.ok(result.output.summary.includes(result.value.briefPath));
-    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    const brief = fs.readFileSync(result.value.briefPath, "utf-8");
+    assert.ok(result.output.summary.includes(briefPath));
+    const brief = briefOf(result.value);
     const embedded = defined(brief.split("\n## Quality\n\n")[1]).trimEnd();
     assert.equal(embedded, briefQuality(f.deps.skillRoot, "writer"));
     assert.ok(!brief.includes("quality-bar.md"));
@@ -561,8 +545,7 @@ describe("writer brief", () => {
     );
 
     assert.ok(brief.includes(reportPath));
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(result.value.bytes, Buffer.byteLength(brief));
+    assert.equal(bytes, Buffer.byteLength(brief));
   });
 
   test("a spec above the whole-read size scopes the writer to its constraints, non-goals and the sorted REQ and DEC IDs the task cites", () => {
@@ -607,11 +590,7 @@ describe("writer brief", () => {
     const result = await f.call("T2");
     assert.equal(result.exit, 0, JSON.stringify(result.output));
 
-    const brief = fs.readFileSync(
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      result.value.briefPath,
-      "utf-8"
-    );
+    const brief = briefOf(result.value);
 
     const shared = defined(
       defined(brief.split("## Shared plan context\n\n")[1]).split(
@@ -690,8 +669,7 @@ const scenario = async (plan: string, spec: string, design = false) => {
     const result = await f.call();
     assert.equal(result.exit, 0, JSON.stringify(result.output));
 
-    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    return fs.readFileSync(result.value.briefPath, "utf-8");
+    return briefOf(result.value);
   };
 
   const restore = () => {
@@ -867,11 +845,7 @@ test("writer brief keeps the task behaviour and criterion line of collapsed plan
     JSON.stringify(collapsedRendered.output)
   );
 
-  const collapsedBrief = fs.readFileSync(
-    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    collapsedRendered.value.briefPath,
-    "utf-8"
-  );
+  const collapsedBrief = briefOf(collapsedRendered.value);
 
   for (const text of [
     "#### [NEW] src/first.ts",
@@ -944,8 +918,7 @@ test("diagnostics add only the friction request to each subagent reply list", as
       const result = await f.call();
       assert.equal(result.exit, 0, JSON.stringify(result.output));
 
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion
-      return fs.readFileSync(narrow(result.value.briefPath, text), "utf-8");
+      return briefOf(result.value);
     };
 
     // Each entry holds the reply-list text that the request follows, once per reply list; the verifier renders last, since its Git reads would trip the writer fixture's no-Git guard.
@@ -1003,50 +976,12 @@ const limitSkill = (skill: string) =>
     },
   });
 
+const explorerReply = withFields({
+  kind: text,
+  contextLimit: nullable(numeric),
+});
+
 describe("explorer brief", () => {
-  test("explorer map brief renders complete with no unfilled placeholder", async () => {
-    const f = await fixture();
-
-    await f.approve();
-
-    const values = {
-      objective: "Map a shared interface change.",
-      questions: "- Which callers and tests cover the interface?",
-      outputPath: ".scratch/session/work.spec.context.md",
-    };
-
-    const valuesPath = path.join(f.session, "explorer-values.json");
-    fs.writeFileSync(valuesPath, JSON.stringify(values));
-
-    const { output } = await expectCall(f, 0, [
-      "brief",
-      "explorer",
-      valuesPath,
-      "--host",
-      "codex",
-    ]);
-
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const value = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.ok((value.briefPath ?? "") !== "");
-    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    const brief = fs.readFileSync(value.briefPath, "utf-8");
-    // eslint-disable-next-line typescript/no-unsafe-argument -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
-    assertCompleteBrief(brief, value, output.summary, [
-      values.objective,
-      values.questions,
-      values.outputPath,
-      "lint run",
-      "dispatch.ts",
-      "16,384",
-    ]);
-    assert.ok(
-      !brief.includes("Writer focus"),
-      "explorer quality carries no writer directive"
-    );
-  });
-
   test("explorer brief carries a double-brace token in a question verbatim", async () => {
     const f = await fixture();
 
@@ -1060,7 +995,7 @@ describe("explorer brief", () => {
     const valuesPath = path.join(f.session, "explorer-braces.json");
     fs.writeFileSync(valuesPath, JSON.stringify(values));
 
-    const { output } = await expectCall(f, 0, [
+    const { value } = await expectCall(f, 0, [
       "brief",
       "explorer",
       valuesPath,
@@ -1068,11 +1003,7 @@ describe("explorer brief", () => {
       "codex",
     ]);
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const value = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
-
-    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    const brief = fs.readFileSync(value.briefPath, "utf-8");
+    const brief = briefOf(value);
 
     assert.ok(brief.includes(values.objective));
     assert.ok(brief.includes(values.questions));
@@ -1098,7 +1029,7 @@ describe("explorer brief", () => {
       const valuesPath = path.join(f.session, "explorer-values-sc4.json");
       fs.writeFileSync(valuesPath, JSON.stringify(values));
 
-      const { output } = await expectCall(f, 0, [
+      const { value } = await expectCall(f, 0, [
         "brief",
         "explorer",
         valuesPath,
@@ -1106,15 +1037,10 @@ describe("explorer brief", () => {
         "claude",
       ]);
 
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      const value = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
-
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.equal(value.kind, "map");
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.equal(value.contextLimit, 150_000);
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      const brief = fs.readFileSync(value.briefPath, "utf-8");
+      const { kind, contextLimit } = narrow(value, explorerReply);
+      assert.equal(kind, "map");
+      assert.equal(contextLimit, 150_000);
+      const brief = briefOf(value);
 
       assert.match(
         brief,
@@ -1172,7 +1098,7 @@ describe("explorer brief", () => {
         /300 KB of file and command output/u
       );
 
-      const { output: unresolved } = await expectCall(f, 0, [
+      const { value: unresolved } = await expectCall(f, 0, [
         "brief",
         "explorer",
         valuesPath,
@@ -1180,15 +1106,8 @@ describe("explorer brief", () => {
         "copilot",
       ]);
 
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      const unresValue = JSON.parse(
-        fs.readFileSync(defined(unresolved.path), "utf-8")
-      );
-
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.equal(unresValue.contextLimit, null);
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      const unresBrief = fs.readFileSync(unresValue.briefPath, "utf-8");
+      assert.equal(narrow(unresolved, explorerReply).contextLimit, null);
+      const unresBrief = briefOf(unresolved);
       assert.match(
         unresBrief,
         /utility.*not configured; the orchestrator reports a blocker/iu
@@ -1219,7 +1138,7 @@ describe("explorer brief", () => {
       const valuesPath = path.join(f.session, "research-values.json");
       fs.writeFileSync(valuesPath, JSON.stringify(researchValues));
 
-      const { output } = await expectCall(f, 0, [
+      const { value } = await expectCall(f, 0, [
         "brief",
         "explorer",
         valuesPath,
@@ -1227,15 +1146,10 @@ describe("explorer brief", () => {
         "claude",
       ]);
 
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      const value = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
-
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.equal(value.kind, "research");
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.equal(value.contextLimit, 150_000);
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      const brief = fs.readFileSync(value.briefPath, "utf-8");
+      const { kind, contextLimit } = narrow(value, explorerReply);
+      assert.equal(kind, "research");
+      assert.equal(contextLimit, 150_000);
+      const brief = briefOf(value);
 
       assert.match(
         brief,
@@ -1406,26 +1320,43 @@ const NESTING_TEXT = [
 const SCOPE_ROUND = /For a scope round/u;
 
 describe("explorer map brief selection", () => {
-  test("pre-spec map brief omits the scope-round paragraph and fills the lint command and budget", async () => {
+  test("explorer map brief before the spec renders complete, without the scope-round paragraph", async () => {
     const f = await fixture();
 
     await f.approve();
 
-    const { exit, output, brief } = await renderExplorer(
-      f,
-      "explorer-nested-pre",
-      {
-        objective: "Map a shared interface change.",
-        questions: "- Which callers cover the interface?",
-        outputPath: ".scratch/session/work.spec.context.md",
-      }
-    );
+    const values = {
+      objective: "Map a shared interface change.",
+      questions: "- Which callers and tests cover the interface?",
+      outputPath: ".scratch/session/work.spec.context.md",
+    };
 
-    assert.equal(exit, 0, JSON.stringify(output));
+    const valuesPath = path.join(f.session, "explorer-values.json");
+    fs.writeFileSync(valuesPath, JSON.stringify(values));
+
+    const { output, value } = await expectCall(f, 0, [
+      "brief",
+      "explorer",
+      valuesPath,
+      "--host",
+      "codex",
+    ]);
+
+    const brief = briefOf(value);
+    assertCompleteBrief(brief, narrow(value, writtenBrief), output.summary, [
+      values.objective,
+      values.questions,
+      values.outputPath,
+      "dispatch.ts",
+      "16,384",
+    ]);
+    assert.ok(
+      !brief.includes("Writer focus"),
+      "explorer quality carries no writer directive"
+    );
     assert.doesNotMatch(brief, SCOPE_ROUND);
     assert.doesNotMatch(brief, /<!--/u);
     assert.match(brief, LEAD_SENTENCE);
-    assert.match(brief, /16,384/u);
     assert.match(brief, /lint run "[^"]+" --session "[^"]+"/u);
   });
 
@@ -1815,26 +1746,20 @@ test("brief results name the host model and effort", async () => {
       })
     );
 
-    const { output: verifierOut } = await expectCall(f, 0, [
-      "brief",
-      "verifier",
-      verifierValuesPath,
-      "--host",
-      "opencode",
-    ]);
-
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const verifier = JSON.parse(
-      fs.readFileSync(defined(verifierOut.path), "utf-8")
+    const { output: verifierOut, value: verifierValue } = await expectCall(
+      f,
+      0,
+      ["brief", "verifier", verifierValuesPath, "--host", "opencode"]
     );
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+    const verifier = narrow(
+      verifierValue,
+      withFields({ model: listOf(text), effort: text, launchAs: text })
+    );
+
     assert.deepEqual(verifier.model, expOpen.model);
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.equal(verifier.effort, "exp-eff");
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.equal(verifier.launchAs, expOpen.launchAs);
-    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.ok(verifierOut.summary.includes(verifier.launchAs));
     // A missing config never refuses a render: launch values are null and the result warns.
     fs.unlinkSync(configPath);
@@ -2218,21 +2143,11 @@ test("a utility task without a utility entry refuses config-invalid before any b
   }
 });
 
-test("task markdown and brief render preserve fenced heading blocks and file entries", async () => {
+test("a writer brief preserves fenced heading blocks and file entries", async () => {
   const fencedHeadingPlan = PLAN.replace(
     "- Constraints: Preserve the first invariant.",
     "- Constraints: Preserve the first invariant.\n```markdown\n## Fenced Heading Two\n### Fenced Heading Three\n```"
   );
-
-  const parsed = parsePlan(fencedHeadingPlan);
-  assert.equal(parsed.ok, true);
-  const selected = selectTaskBrief(parsed.plan, "T1");
-  assert.ok(selected);
-  const markdown = taskMarkdown(selected);
-  assert.match(markdown, /## Fenced Heading Two/u);
-  assert.match(markdown, /### Fenced Heading Three/u);
-  assert.match(markdown, /#### \[NEW\] src\/first\.ts/u);
-  assert.match(markdown, /- Purpose: First implementation detail\./u);
 
   const f = await fixture(false, fencedHeadingPlan);
 
@@ -2240,8 +2155,7 @@ test("task markdown and brief render preserve fenced heading blocks and file ent
   await f.launch();
   const result = await f.call();
   assert.equal(result.exit, 0);
-  // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-  const brief = fs.readFileSync(result.value.briefPath, "utf-8");
+  const brief = briefOf(result.value);
   assert.match(brief, /## Fenced Heading Two/u);
   assert.match(brief, /### Fenced Heading Three/u);
   assert.match(brief, /#### \[NEW\] src\/first\.ts/u);
@@ -2262,7 +2176,7 @@ test("verifier brief renders the cycle, constraints and evidence paths, and blan
   const file = path.join(f.session, "values.json");
   fs.writeFileSync(file, JSON.stringify(values));
 
-  const { output } = await expectCall(f, 0, [
+  const { value } = await expectCall(f, 0, [
     "brief",
     "verifier",
     file,
@@ -2270,20 +2184,18 @@ test("verifier brief renders the cycle, constraints and evidence paths, and blan
     "codex",
   ]);
 
-  // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-  const value = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
-
-  // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-  assert.ok(fs.existsSync(value.evidenceDir));
-  // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-  assert.ok((value.briefPath ?? "") !== "");
-  assert.ok("model" in value && "effort" in value);
-  // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-  const brief = fs.readFileSync(value.briefPath, "utf-8");
-  assert.ok(
-    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    brief.includes(slash(value.evidenceDir))
+  const { evidenceDir } = narrow(
+    value,
+    withFields({
+      evidenceDir: text,
+      model: nullable(listOf(text)),
+      effort: nullable(text),
+    })
   );
+
+  assert.ok(fs.existsSync(evidenceDir));
+  const brief = briefOf(value);
+  assert.ok(brief.includes(slash(evidenceDir)));
   assert.ok(
     brief.includes(slash(path.join(f.session, "verification", "2"))),
     "the cycle directory is named"
@@ -2311,8 +2223,7 @@ test("writer briefs state the Git-write rule", async () => {
   await f.launch();
   const writerResult = await f.call();
   assert.equal(writerResult.exit, 0);
-  // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-  const writerBrief = fs.readFileSync(writerResult.value.briefPath, "utf-8");
+  const writerBrief = briefOf(writerResult.value);
 
   // NOTE: gate: delegates run no Git write commands; the integrating orchestrator owns Git state.
   assert.match(writerBrief, /Git write commands/u);

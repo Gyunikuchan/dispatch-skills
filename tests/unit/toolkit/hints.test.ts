@@ -42,6 +42,7 @@ import {
 } from "../../helpers/ledger-setup.ts";
 import { expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { ledgerRow } from "./helpers/ledger-row.ts";
 import { patchManifest } from "./helpers/session.ts";
 
 const SPEC_SOURCE = minimalSpec();
@@ -65,7 +66,6 @@ const PLAN_SOURCE = planOf(
   { checks: ['node -e "process.exit(0)"'] }
 );
 
-// SAFETY: quote is only present when non-empty; all other fields are required.
 const rec = (
   seq: number,
   kind: string,
@@ -73,16 +73,15 @@ const rec = (
   by = "orchestrator",
   quote?: string
 ) =>
-  // eslint-disable-next-line typescript/no-unsafe-type-assertion -- test restores the static fixture type the double was built with; the runtime shape is asserted below
-  ({
+  ledgerRow({
     seq,
     kind,
     key: `${kind}:${seq}`,
     at: "2026-01-01T00:00:00.000Z",
     by,
-    ...((quote ?? "").length > 0 && { quote }),
+    ...(quote !== undefined && { quote }),
     data,
-  }) as LedgerRecord;
+  });
 
 const makeFold = (...records: LedgerRecord[]) => ({
   records,

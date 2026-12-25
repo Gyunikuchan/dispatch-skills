@@ -144,77 +144,73 @@ const fixture = async () => {
   return { f, add, edits, run, write, approve, approvalGate, review };
 };
 
-test("lint edits record the explicit baseline and derive the next edit", async () => {
-  // one lint call records the explicit baseline and the next edit derives it
-  {
-    const { edits, run, write } = await fixture();
-    const before = artifactHash("plan", PLAN);
-    const after = write("First change");
-    const first = await run({ ...FIELDS, before });
-    assert.equal(first.exit, 0, first.summary);
-    assert.ok(first.value);
-    assert.equal(first.value.hash, after);
-    const [stored] = edits();
-    assert.equal(edits().length, 1);
-    assert.equal(defined(stored).key, "lint-edit:plan:1");
-    assert.equal(defined(stored).by, "orchestrator");
-    assert.deepEqual(defined(stored).data, {
-      ...FIELDS,
-      artifact: "plan",
-      before,
-      after,
-    });
-    assert.deepEqual(first.value.edit, {
-      seq: defined(stored).seq,
-      deduped: false,
-      before,
-      after,
-    });
-    assert.match(
-      first.summary,
-      new RegExp(`; edit seq ${defined(stored).seq} appended`, "u")
-    );
+test("a lint edit records its explicit baseline and the next edit derives it", async () => {
+  const { edits, run, write } = await fixture();
+  const before = artifactHash("plan", PLAN);
+  const after = write("First change");
+  const first = await run({ ...FIELDS, before });
+  assert.equal(first.exit, 0, first.summary);
+  assert.ok(first.value);
+  assert.equal(first.value.hash, after);
+  const [stored] = edits();
+  assert.equal(edits().length, 1);
+  assert.equal(defined(stored).key, "lint-edit:plan:1");
+  assert.equal(defined(stored).by, "orchestrator");
+  assert.deepEqual(defined(stored).data, {
+    ...FIELDS,
+    artifact: "plan",
+    before,
+    after,
+  });
+  assert.deepEqual(first.value.edit, {
+    seq: defined(stored).seq,
+    deduped: false,
+    before,
+    after,
+  });
+  assert.match(
+    first.summary,
+    new RegExp(`; edit seq ${defined(stored).seq} appended`, "u")
+  );
 
-    const next = write("Second change");
-    const second = await run(FIELDS);
-    assert.equal(second.exit, 0, second.summary);
-    assert.ok(second.value);
-    assert.equal(edits().length, 2);
-    assert.equal(defined(edits()[1]).key, "lint-edit:plan:2");
-    assert.deepEqual(second.value.edit, {
-      seq: defined(edits()[1]).seq,
-      deduped: false,
-      before: after,
-      after: next,
-    });
-  }
+  const next = write("Second change");
+  const second = await run(FIELDS);
+  assert.equal(second.exit, 0, second.summary);
+  assert.ok(second.value);
+  assert.equal(edits().length, 2);
+  assert.equal(defined(edits()[1]).key, "lint-edit:plan:2");
+  assert.deepEqual(second.value.edit, {
+    seq: defined(edits()[1]).seq,
+    deduped: false,
+    before: after,
+    after: next,
+  });
+});
 
-  // approval accepts an explicit new baseline and the following derived edit
-  {
-    const { edits, run, write, approve, approvalGate } = await fixture();
-    const before = artifactHash("plan", PLAN);
-    write("Earlier edit");
-    const earlier = await run({ ...FIELDS, before });
-    assert.equal(earlier.exit, 0, earlier.summary);
-    const approved = write("New baseline");
-    await approve(approved);
-    const after = write("Edit after approval");
-    const explicit = await run({ ...FIELDS, before: approved });
-    assert.equal(explicit.exit, 0, explicit.summary);
-    const current = write("Another edit after approval");
-    const derived = await run(FIELDS);
-    assert.equal(derived.exit, 0, derived.summary);
-    assert.deepEqual(
-      edits()
-        .slice(1)
-        .map((row) => [row.data.before, row.data.after]),
-      [
-        [approved, after],
-        [after, current],
-      ]
-    );
-    assert.deepEqual(approvalGate(current), { allowed: true });
-  }
+test("approval accepts a lint edit from an explicit new baseline and the derived edit after it", async () => {
+  const { edits, run, write, approve, approvalGate } = await fixture();
+  const before = artifactHash("plan", PLAN);
+  write("Earlier edit");
+  const earlier = await run({ ...FIELDS, before });
+  assert.equal(earlier.exit, 0, earlier.summary);
+  const approved = write("New baseline");
+  await approve(approved);
+  const after = write("Edit after approval");
+  const explicit = await run({ ...FIELDS, before: approved });
+  assert.equal(explicit.exit, 0, explicit.summary);
+  const current = write("Another edit after approval");
+  const derived = await run(FIELDS);
+  assert.equal(derived.exit, 0, derived.summary);
+  assert.deepEqual(
+    edits()
+      .slice(1)
+      .map((row) => [row.data.before, row.data.after]),
+    [
+      [approved, after],
+      [after, current],
+    ]
+  );
+  assert.deepEqual(approvalGate(current), { allowed: true });
 });
 
 test("lint run takes the edit fields as stdin - or inline --json and refuses an --edit file beside --json", async () => {
@@ -270,171 +266,158 @@ test("lint run takes the edit fields as stdin - or inline --json and refuses an 
   assert.equal(edits().length, 2);
 });
 
-test("retry and rebound edits preserve seq, baseline and approval", async () => {
-  // retry returns the stored seq only for matching fields and baseline
-  {
-    const { edits, run, write } = await fixture();
-    const before = artifactHash("plan", PLAN);
-    const after = write("Changed plan");
-    const first = await run({ ...FIELDS, before });
-    assert.equal(first.exit, 0, first.summary);
-    assert.ok(first.value?.edit);
+test("a lint edit retry returns the stored seq only for matching fields and baseline", async () => {
+  const { edits, run, write } = await fixture();
+  const before = artifactHash("plan", PLAN);
+  const after = write("Changed plan");
+  const first = await run({ ...FIELDS, before });
+  assert.equal(first.exit, 0, first.summary);
+  assert.ok(first.value?.edit);
 
-    let runResult: Awaited<ReturnType<typeof run>> | undefined;
-
-    for (const fields of [FIELDS, { ...FIELDS, before }]) {
-      const retry = await run(fields);
-      assert.equal(retry.exit, 0, retry.summary);
-      assert.ok(retry.value);
-      assert.deepEqual(retry.value.edit, {
-        ...first.value.edit,
-        deduped: true,
-      });
-      assert.match(
-        retry.summary,
-        new RegExp(`; edit seq ${first.value.edit.seq} deduped`, "u")
-      );
-
-      runResult = await run({
-        ...FIELDS,
-        rationale: "Another rationale",
-      });
-    }
-
-    if (runResult === undefined) {
-      throw new Error("Expected runResult");
-    }
-
-    assert.equal(runResult.reason, "no-change");
-    const runResult2 = await run({ ...FIELDS, before: after });
-
-    assert.equal(runResult2.reason, "no-change");
-    assert.equal(edits().length, 1);
-  }
-
-  // the first edit of a rebound plan derives from its approval
-  {
-    const { f, add, edits, run, write, approve, approvalGate } =
-      await fixture();
-
-    const oldAfter = write("Shared edited contents");
-    const first = await run({ ...FIELDS, before: artifactHash("plan", PLAN) });
-    assert.equal(first.exit, 0, first.summary);
-
-    const name = "rebound.plan.md";
-    const source = PLAN.replace("Change a file", "Approved rebound plan");
-    const file = f.artifact(name, source);
-    const baseline = artifactHash("plan", source);
-    await add({
-      kind: "bind",
-      by: "orchestrator",
-      key: "rebind",
-      data: { spec: "s.spec.md", plan: name },
-    });
-    await approve(baseline);
-
-    assert.equal(write("Shared edited contents", name), oldAfter);
-    const approvalBased = await run(FIELDS, file);
-    assert.equal(approvalBased.exit, 0, approvalBased.summary);
-    assert.equal(edits().length, 2);
-    assert.equal(defined(edits()[1]).data.before, baseline);
-    assert.equal(defined(edits()[1]).data.after, oldAfter);
-    assert.equal(defined(edits()[1]).key, "lint-edit:plan:2");
-    const after = write("Rebound plan edited", name);
-
-    const explicit = await run({ ...FIELDS, before: oldAfter }, file);
-    assert.equal(explicit.exit, 0, explicit.summary);
-    assert.ok(explicit.value);
-    assert.deepEqual(explicit.value.edit, {
-      seq: defined(edits()[2]).seq,
-      deduped: false,
-      before: oldAfter,
-      after,
-    });
-    assert.equal(defined(edits()[2]).key, "lint-edit:plan:3");
-
-    f.artifact("another.spec.md", SPEC);
-    await add({
-      kind: "bind",
-      by: "orchestrator",
-      key: "same-plan",
-      data: { spec: "another.spec.md", plan: `./${name}` },
-    });
-    const current = write("Rebound plan edited again", name);
-    const derived = await run(FIELDS, file);
-    assert.equal(derived.exit, 0, derived.summary);
-    assert.ok(derived.value);
-    assert.deepEqual(derived.value.edit, {
-      seq: defined(edits()[3]).seq,
-      deduped: false,
-      before: after,
-      after: current,
-    });
-    assert.equal(defined(edits()[3]).key, "lint-edit:plan:4");
-    assert.deepEqual(approvalGate(current), { allowed: true });
-  }
-
-  // retry after restoring an earlier plan binding preserves its approval
-  {
-    const { f, add, edits, run, write, approve, approvalGate } =
-      await fixture();
-
-    const before = artifactHash("plan", PLAN);
-    const after = write("First plan edited");
-    const first = await run({ ...FIELDS, before });
-    assert.equal(first.exit, 0, first.summary);
-    assert.ok(first.value);
-
-    const otherName = "other.plan.md";
-    const otherFile = f.artifact(otherName, PLAN);
-    await add({
-      kind: "bind",
-      by: "orchestrator",
-      key: "other",
-      data: { spec: "s.spec.md", plan: otherName },
-    });
-    const otherAfter = write("Other plan edited", otherName);
-    const other = await run({ ...FIELDS, before }, otherFile);
-    assert.equal(other.exit, 0, other.summary);
-    assert.ok(other.value);
-    assert.equal(other.value.hash, otherAfter);
-
-    await add({
-      kind: "bind",
-      by: "orchestrator",
-      key: "restore",
-      data: { spec: "s.spec.md", plan: `./${PLAN_NAME}` },
-    });
-    await approve(after);
-    const retry = await run({ ...FIELDS, before });
+  for (const fields of [FIELDS, { ...FIELDS, before }]) {
+    const retry = await run(fields);
     assert.equal(retry.exit, 0, retry.summary);
     assert.ok(retry.value);
-    assert.deepEqual(retry.value.edit, { ...first.value.edit, deduped: true });
-    assert.equal(edits().length, 2);
-    assert.deepEqual(approvalGate(after), { allowed: true });
-
-    const current = write("First plan edited again");
-    const derived = await run(FIELDS);
-    assert.equal(derived.exit, 0, derived.summary);
-    assert.ok(derived.value);
-    assert.deepEqual(derived.value.edit, {
-      seq: defined(edits()[2]).seq,
-      deduped: false,
-      before: after,
-      after: current,
+    assert.deepEqual(retry.value.edit, {
+      ...first.value.edit,
+      deduped: true,
     });
-    assert.equal(defined(edits()[2]).key, "lint-edit:plan:3");
-    assert.deepEqual(approvalGate(current), { allowed: true });
+    assert.match(
+      retry.summary,
+      new RegExp(`; edit seq ${first.value.edit.seq} deduped`, "u")
+    );
   }
+
+  for (const change of [
+    { rationale: "Another rationale" },
+    { before: after },
+  ]) {
+    const { reason } = await run({ ...FIELDS, ...change });
+
+    assert.equal(reason, "no-change");
+  }
+
+  assert.equal(edits().length, 1);
+});
+
+test("the first lint edit of a rebound plan derives from its approval", async () => {
+  const { f, add, edits, run, write, approve, approvalGate } = await fixture();
+
+  const oldAfter = write("Shared edited contents");
+  const first = await run({ ...FIELDS, before: artifactHash("plan", PLAN) });
+  assert.equal(first.exit, 0, first.summary);
+
+  const name = "rebound.plan.md";
+  const source = PLAN.replace("Change a file", "Approved rebound plan");
+  const file = f.artifact(name, source);
+  const baseline = artifactHash("plan", source);
+  await add({
+    kind: "bind",
+    by: "orchestrator",
+    key: "rebind",
+    data: { spec: "s.spec.md", plan: name },
+  });
+  await approve(baseline);
+
+  assert.equal(write("Shared edited contents", name), oldAfter);
+  const approvalBased = await run(FIELDS, file);
+  assert.equal(approvalBased.exit, 0, approvalBased.summary);
+  assert.equal(edits().length, 2);
+  assert.equal(defined(edits()[1]).data.before, baseline);
+  assert.equal(defined(edits()[1]).data.after, oldAfter);
+  assert.equal(defined(edits()[1]).key, "lint-edit:plan:2");
+  const after = write("Rebound plan edited", name);
+
+  const explicit = await run({ ...FIELDS, before: oldAfter }, file);
+  assert.equal(explicit.exit, 0, explicit.summary);
+  assert.ok(explicit.value);
+  assert.deepEqual(explicit.value.edit, {
+    seq: defined(edits()[2]).seq,
+    deduped: false,
+    before: oldAfter,
+    after,
+  });
+  assert.equal(defined(edits()[2]).key, "lint-edit:plan:3");
+
+  f.artifact("another.spec.md", SPEC);
+  await add({
+    kind: "bind",
+    by: "orchestrator",
+    key: "same-plan",
+    data: { spec: "another.spec.md", plan: `./${name}` },
+  });
+  const current = write("Rebound plan edited again", name);
+  const derived = await run(FIELDS, file);
+  assert.equal(derived.exit, 0, derived.summary);
+  assert.ok(derived.value);
+  assert.deepEqual(derived.value.edit, {
+    seq: defined(edits()[3]).seq,
+    deduped: false,
+    before: after,
+    after: current,
+  });
+  assert.equal(defined(edits()[3]).key, "lint-edit:plan:4");
+  assert.deepEqual(approvalGate(current), { allowed: true });
+});
+
+test("a lint edit retry after an earlier plan binding returns keeps its approval", async () => {
+  const { f, add, edits, run, write, approve, approvalGate } = await fixture();
+
+  const before = artifactHash("plan", PLAN);
+  const after = write("First plan edited");
+  const first = await run({ ...FIELDS, before });
+  assert.equal(first.exit, 0, first.summary);
+  assert.ok(first.value);
+
+  const otherName = "other.plan.md";
+  const otherFile = f.artifact(otherName, PLAN);
+  await add({
+    kind: "bind",
+    by: "orchestrator",
+    key: "other",
+    data: { spec: "s.spec.md", plan: otherName },
+  });
+  const otherAfter = write("Other plan edited", otherName);
+  const other = await run({ ...FIELDS, before }, otherFile);
+  assert.equal(other.exit, 0, other.summary);
+  assert.ok(other.value);
+  assert.equal(other.value.hash, otherAfter);
+
+  await add({
+    kind: "bind",
+    by: "orchestrator",
+    key: "restore",
+    data: { spec: "s.spec.md", plan: `./${PLAN_NAME}` },
+  });
+  await approve(after);
+  const retry = await run({ ...FIELDS, before });
+  assert.equal(retry.exit, 0, retry.summary);
+  assert.ok(retry.value);
+  assert.deepEqual(retry.value.edit, { ...first.value.edit, deduped: true });
+  assert.equal(edits().length, 2);
+  assert.deepEqual(approvalGate(after), { allowed: true });
+
+  const current = write("First plan edited again");
+  const derived = await run(FIELDS);
+  assert.equal(derived.exit, 0, derived.summary);
+  assert.ok(derived.value);
+  assert.deepEqual(derived.value.edit, {
+    seq: defined(edits()[2]).seq,
+    deduped: false,
+    before: after,
+    after: current,
+  });
+  assert.equal(defined(edits()[2]).key, "lint-edit:plan:3");
+  assert.deepEqual(approvalGate(current), { allowed: true });
 });
 
 test("lint edit refusals leave the ledger without edits", async () => {
   const { f, edits, run } = await fixture();
   const before = artifactHash("plan", PLAN);
   const fields = { ...FIELDS, before };
-  const runResult3 = await run(fields);
+  const unchanged = await run(fields);
 
-  assert.equal(runResult3.reason, "no-change");
+  assert.equal(unchanged.reason, "no-change");
   const bad = f.artifact(PLAN_NAME, PLAN.replace("[SC1]", "[SCx]"));
   const errors = await run(fields, bad);
   assert.equal(errors.exit, 4);
@@ -449,20 +432,20 @@ test("lint edit refusals leave the ledger without edits", async () => {
 
   const design = f.artifact("d.design.md", DESIGN);
 
-  const runResult4 = await run(fields, design);
+  const unboundDesign = await run(fields, design);
 
-  assert.match(runResult4.summary, /bound/u);
+  assert.match(unboundDesign.summary, /bound/u);
   const other = f.artifact("another.plan.md", PLAN);
-  const runResult5 = await run(fields, other);
+  const unboundPlan = await run(fields, other);
 
-  assert.match(runResult5.summary, /bound/u);
+  assert.match(unboundPlan.summary, /bound/u);
 
-  const runResult6 = await run({ ...fields, extra: true });
+  const extraField = await run({ ...fields, extra: true });
 
-  assert.equal(runResult6.reason, "invalid-input");
-  const runResult7 = await run(fields, undefined, ["ledger", "query"]);
+  assert.equal(extraField.reason, "invalid-input");
+  const otherAction = await run(fields, undefined, ["ledger", "query"]);
 
-  assert.match(runResult7.summary, /--edit is only for lint run/u);
+  assert.match(otherAction.summary, /--edit is only for lint run/u);
   assert.deepEqual(edits(), []);
 });
 
@@ -506,38 +489,34 @@ test("lint run --edit refuses broken-citation and succeeds when repaired", async
   assert.equal(accepted.value?.edit?.deduped, false);
 });
 
-test("lint edits derive before from the latest of edit, approval and confirmation", async () => {
-  // the first spec edit starts from the confirmed hash
-  {
-    const { f, edits, run } = await fixture();
-    const confirmed = artifactHash("spec", SPEC);
+test("the first lint edit of a spec starts from the confirmed hash", async () => {
+  const { f, edits, run } = await fixture();
+  const confirmed = artifactHash("spec", SPEC);
 
-    const spec = f.artifact(
-      "s.spec.md",
-      `${SPEC}- Acceptance: also works
+  const spec = f.artifact(
+    "s.spec.md",
+    `${SPEC}- Acceptance: also works
 `
-    );
+  );
 
-    const derived = await run(FIELDS, spec);
-    assert.equal(derived.exit, 0, derived.summary);
-    assert.equal(defined(edits()[0]).data.artifact, "spec");
-    assert.equal(defined(edits()[0]).data.before, confirmed);
-  }
+  const derived = await run(FIELDS, spec);
+  assert.equal(derived.exit, 0, derived.summary);
+  assert.equal(defined(edits()[0]).data.artifact, "spec");
+  assert.equal(defined(edits()[0]).data.before, confirmed);
+});
 
-  // a re-approval after an edit becomes the head of the next edit
-  {
-    const { edits, run, write, approve } = await fixture();
-    write("First change");
-    const first = await run({ ...FIELDS, before: artifactHash("plan", PLAN) });
-    assert.equal(first.exit, 0, first.summary);
-    const reapproved = write("Re-approved text");
-    await approve(reapproved);
-    const current = write("Edit after re-approval");
-    const derived = await run(FIELDS);
-    assert.equal(derived.exit, 0, derived.summary);
-    assert.equal(defined(edits()[1]).data.before, reapproved);
-    assert.equal(defined(edits()[1]).data.after, current);
-  }
+test("a re-approval after a lint edit becomes the head of the next edit", async () => {
+  const { edits, run, write, approve } = await fixture();
+  write("First change");
+  const first = await run({ ...FIELDS, before: artifactHash("plan", PLAN) });
+  assert.equal(first.exit, 0, first.summary);
+  const reapproved = write("Re-approved text");
+  await approve(reapproved);
+  const current = write("Edit after re-approval");
+  const derived = await run(FIELDS);
+  assert.equal(derived.exit, 0, derived.summary);
+  assert.equal(defined(edits()[1]).data.before, reapproved);
+  assert.equal(defined(edits()[1]).data.after, current);
 });
 
 test("lint edit refuses an explicit before that differs from the chain head", async () => {
@@ -567,146 +546,132 @@ test("lint edit refuses an explicit before that differs from the chain head", as
   assert.deepEqual(approvalGate(current), { allowed: true });
 });
 
-test("lint edit derives before from the latest completed review round", async () => {
-  // the first edit starts from the reviewed target of the latest completed round
-  {
-    const { edits, run, write, review } = await fixture();
-    review(artifactHash("plan", PLAN), 1);
-    const latest = write("Latest reviewed text");
-    review(latest, 2);
-    review(
-      artifactHash("plan", PLAN.replace("Change a file", "Unfinished")),
-      3,
-      false
-    );
-    const after = write("Edit after review");
-    const derived = await run(FIELDS);
-    assert.equal(derived.exit, 0, derived.summary);
-    assert.equal(defined(edits()[0]).data.before, latest);
-    assert.equal(defined(edits()[0]).data.after, after);
-  }
-
-  // the chain head wins over the reviewed target once an edit exists
-  {
-    const { edits, run, write, review } = await fixture();
-    review(artifactHash("plan", PLAN));
-    const afterFirst = write("First change");
-    const first = await run(FIELDS);
-    assert.equal(first.exit, 0, first.summary);
-    review(
-      artifactHash("plan", PLAN.replace("Change a file", "Another review")),
-      2
-    );
-    const current = write("Second change");
-    const second = await run(FIELDS);
-    assert.equal(second.exit, 0, second.summary);
-    assert.equal(defined(edits()[1]).data.before, afterFirst);
-    assert.equal(defined(edits()[1]).data.after, current);
-  }
-
-  // an explicit before that equals the chain head passes after the head moved past the snapshot
-  {
-    const { edits, run, write, review } = await fixture();
-    review(artifactHash("plan", PLAN));
-    const afterFirst = write("First change");
-    const first = await run(FIELDS);
-    assert.equal(first.exit, 0, first.summary);
-    write("Second change");
-    const explicit = await run({ ...FIELDS, before: afterFirst });
-    assert.equal(explicit.exit, 0, explicit.summary);
-    assert.equal(defined(edits()[1]).data.before, afterFirst);
-  }
-
-  // an explicit before that equals the reviewed target passes when no edit exists
-  {
-    const { edits, run, write, review } = await fixture();
-    const reviewed = artifactHash("plan", PLAN);
-    review(reviewed);
-    write("First change");
-    const explicit = await run({ ...FIELDS, before: reviewed });
-    assert.equal(explicit.exit, 0, explicit.summary);
-    assert.equal(defined(edits()[0]).data.before, reviewed);
-  }
+test("the first lint edit starts from the reviewed target of the latest completed round", async () => {
+  const { edits, run, write, review } = await fixture();
+  review(artifactHash("plan", PLAN), 1);
+  const latest = write("Latest reviewed text");
+  review(latest, 2);
+  review(
+    artifactHash("plan", PLAN.replace("Change a file", "Unfinished")),
+    3,
+    false
+  );
+  const after = write("Edit after review");
+  const derived = await run(FIELDS);
+  assert.equal(derived.exit, 0, derived.summary);
+  assert.equal(defined(edits()[0]).data.before, latest);
+  assert.equal(defined(edits()[0]).data.after, after);
 });
 
-test("lint edit refuses an explicit before that differs from the reviewed target and a first edit with no baseline", async () => {
-  // with no head, an explicit before that differs from the snapshot names both hashes
-  {
-    const { edits, run, write, review } = await fixture();
-    const reviewed = artifactHash("plan", PLAN);
-    review(reviewed);
-    write("First change");
-
-    const other = artifactHash(
-      "plan",
-      PLAN.replace("Change a file", "Elsewhere")
-    );
-
-    const refused = await run({ ...FIELDS, before: other });
-    assert.equal(refused.exit, 1, refused.summary);
-    assert.equal(refused.reason, "invalid-input");
-    assert.ok(refused.summary.includes(other), refused.summary);
-    assert.ok(refused.summary.includes(reviewed), refused.summary);
-    assert.deepEqual(edits(), []);
-  }
-
-  // a bind that stored no hash, no head, no completed round and no explicit before names the missing review round
-  {
-    const { f, edits, run, write, review } = await fixture();
-    review(artifactHash("plan", PLAN), 1, false);
-    const seq = foldLedger(f.session).lastSeq + 1;
-    writeDb(f.session, (tx) => {
-      insertLedgerRows(tx, [
-        {
-          seq,
-          kind: "bind",
-          key: "legacy-bind",
-          by: "orchestrator",
-          at: "now",
-          data: { spec: "s.spec.md", plan: PLAN_NAME },
-        },
-      ]);
-    });
-    write("First change");
-    const refused = await run(FIELDS);
-    assert.equal(refused.exit, 1, refused.summary);
-    assert.equal(refused.reason, "invalid-input");
-    assert.match(refused.summary, /plan-p.plan/u);
-    assert.match(refused.summary, /review round/u);
-    assert.deepEqual(edits(), []);
-  }
+test("the chain head wins over the reviewed target once a lint edit exists", async () => {
+  const { edits, run, write, review } = await fixture();
+  review(artifactHash("plan", PLAN));
+  const afterFirst = write("First change");
+  const first = await run(FIELDS);
+  assert.equal(first.exit, 0, first.summary);
+  review(
+    artifactHash("plan", PLAN.replace("Change a file", "Another review")),
+    2
+  );
+  const current = write("Second change");
+  const second = await run(FIELDS);
+  assert.equal(second.exit, 0, second.summary);
+  assert.equal(defined(edits()[1]).data.before, afterFirst);
+  assert.equal(defined(edits()[1]).data.after, current);
 });
 
-test("lint edit derives the first before from the bind hashes", async () => {
+test("a lint edit takes an explicit before that equals the chain head after it moved past the reviewed target", async () => {
+  const { edits, run, write, review } = await fixture();
+  review(artifactHash("plan", PLAN));
+  const afterFirst = write("First change");
+  const first = await run(FIELDS);
+  assert.equal(first.exit, 0, first.summary);
+  write("Second change");
+  const explicit = await run({ ...FIELDS, before: afterFirst });
+  assert.equal(explicit.exit, 0, explicit.summary);
+  assert.equal(defined(edits()[1]).data.before, afterFirst);
+});
+
+test("the first lint edit takes an explicit before that equals the reviewed target", async () => {
+  const { edits, run, write, review } = await fixture();
+  const reviewed = artifactHash("plan", PLAN);
+  review(reviewed);
+  write("First change");
+  const explicit = await run({ ...FIELDS, before: reviewed });
+  assert.equal(explicit.exit, 0, explicit.summary);
+  assert.equal(defined(edits()[0]).data.before, reviewed);
+});
+
+test("the first lint edit refuses an explicit before that differs from the reviewed target and names both hashes", async () => {
+  const { edits, run, write, review } = await fixture();
+  const reviewed = artifactHash("plan", PLAN);
+  review(reviewed);
+  write("First change");
+
+  const other = artifactHash(
+    "plan",
+    PLAN.replace("Change a file", "Elsewhere")
+  );
+
+  const refused = await run({ ...FIELDS, before: other });
+  assert.equal(refused.exit, 1, refused.summary);
+  assert.equal(refused.reason, "invalid-input");
+  assert.ok(refused.summary.includes(other), refused.summary);
+  assert.ok(refused.summary.includes(reviewed), refused.summary);
+  assert.deepEqual(edits(), []);
+});
+
+test("the first lint edit with no baseline refuses and names the missing review round", async () => {
+  const { f, edits, run, write, review } = await fixture();
+  review(artifactHash("plan", PLAN), 1, false);
+  const seq = foldLedger(f.session).lastSeq + 1;
+  writeDb(f.session, (tx) => {
+    insertLedgerRows(tx, [
+      {
+        seq,
+        kind: "bind",
+        key: "legacy-bind",
+        by: "orchestrator",
+        at: "now",
+        data: { spec: "s.spec.md", plan: PLAN_NAME },
+      },
+    ]);
+  });
+  write("First change");
+  const refused = await run(FIELDS);
+  assert.equal(refused.exit, 1, refused.summary);
+  assert.equal(refused.reason, "invalid-input");
+  assert.match(refused.summary, /plan-p.plan/u);
+  assert.match(refused.summary, /review round/u);
+  assert.deepEqual(edits(), []);
+});
+
+test("the first lint edit starts from the bind hash while the review round is incomplete", async () => {
   const bound = artifactHash("plan", PLAN);
+  const { edits, run, write, review } = await fixture();
+  review(bound, 1, false);
+  const after = write("First change");
+  const derived = await run(FIELDS);
+  assert.equal(derived.exit, 0, derived.summary);
+  assert.deepEqual(derived.value?.edit, {
+    seq: defined(edits()[0]).seq,
+    deduped: false,
+    before: bound,
+    after,
+  });
+});
 
-  // an incomplete review round leaves the bind hash as the first source
-  {
-    const { edits, run, write, review } = await fixture();
-    review(bound, 1, false);
-    const after = write("First change");
-    const derived = await run(FIELDS);
-    assert.equal(derived.exit, 0, derived.summary);
-    assert.deepEqual(derived.value?.edit, {
-      seq: defined(edits()[0]).seq,
-      deduped: false,
-      before: bound,
-      after,
-    });
-  }
-
-  // an explicit before that differs from the bind hash refuses and names both hashes
-  {
-    const { edits, run, write } = await fixture();
-    write("First change");
-    const other = artifactHash("plan", PLAN.replace("Change a file", "Other"));
-    const refused = await run({ ...FIELDS, before: other });
-    assert.equal(refused.exit, 1, refused.summary);
-    assert.equal(refused.reason, "invalid-input");
-    assert.ok(refused.summary.includes(other), refused.summary);
-    assert.ok(refused.summary.includes(bound), refused.summary);
-    assert.deepEqual(edits(), []);
-  }
+test("the first lint edit refuses an explicit before that differs from the bind hash and names both hashes", async () => {
+  const bound = artifactHash("plan", PLAN);
+  const { edits, run, write } = await fixture();
+  write("First change");
+  const other = artifactHash("plan", PLAN.replace("Change a file", "Other"));
+  const refused = await run({ ...FIELDS, before: other });
+  assert.equal(refused.exit, 1, refused.summary);
+  assert.equal(refused.reason, "invalid-input");
+  assert.ok(refused.summary.includes(other), refused.summary);
+  assert.ok(refused.summary.includes(bound), refused.summary);
+  assert.deepEqual(edits(), []);
 });
 
 test("lint run direct edit flags record the same edit as the JSON payload", async () => {

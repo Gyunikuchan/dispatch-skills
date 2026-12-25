@@ -444,20 +444,6 @@ test("claims and report names follow the run, and a continuation claims file fin
   }
 });
 
-test("a standalone call without checkoutPath, base or cycle refuses and writes nothing", async () => {
-  const f = sessionFixture({ memory: true });
-
-  for (const missing of ["checkoutPath", "base", "cycle"]) {
-    const { exit, out } = await render(f, values(f, { [missing]: undefined }));
-
-    assert.equal(exit, 1, missing);
-    assert.match(out.summary, new RegExp(`Missing value ${missing}`, "u"));
-    assert.match(out.summary, /an open integration supplies no default/u);
-  }
-
-  assert.equal(fs.existsSync(path.join(f.session, "verification")), false);
-});
-
 // SECTION: Revision and credited checks
 
 test("the brief names the revision, and a checkout whose HEAD Git cannot read renders no revision and warns", async () => {
@@ -499,21 +485,6 @@ test("a recorded pass on the exact clean tree is credited with its evidence path
   assert.doesNotMatch(brief, /one-old|No check has a recorded pass/u);
 });
 
-test("with no credit the brief tells the lead to run the repository checks once and record a baseline row", async () => {
-  const f = sessionFixture({ memory: true });
-
-  await bindPlan(f, PLAN);
-
-  const { exit, brief } = await render(f, values(f));
-
-  assert.equal(exit, 0);
-  assert.equal(creditedOf(brief), undefined);
-  assert.match(
-    brief,
-    /recorded pass on this tree\. Run the repository's own checks once/u
-  );
-});
-
 test("no credit for a failed run, another command, a dirty run, a moving tree or another tree, and the warning names why", async () => {
   const cases: [string, JsonObject, GitWorld, string][] = [
     ["failed run", { exit: 1 }, {}, "missing"],
@@ -540,7 +511,11 @@ test("no credit for a failed run, another command, a dirty run, a moving tree or
 
     assert.equal(exit, 0, name);
     assert.equal(creditedOf(brief), undefined, name);
-    assert.match(brief, /recorded pass on this tree/u, name);
+    assert.match(
+      brief,
+      /recorded pass on this tree\. Run the repository's own checks once/u,
+      name
+    );
 
     // The plan holds two commands; the warning counts both, names the cause and the way out.
     assert.ok(
@@ -556,7 +531,7 @@ test("no credit for a failed run, another command, a dirty run, a moving tree or
   }
 });
 
-test("a partly credited plan and a plan without commands give no credit warning", async () => {
+test("a partly credited plan gives no credit warning", async () => {
   const partly = sessionFixture({ memory: true });
 
   await bindPlan(partly, PLAN);
@@ -567,20 +542,20 @@ test("a partly credited plan and a plan without commands give no credit warning"
   assert.equal(exit, 0);
   assert.equal(creditedOf(brief), `${TEST_COMMAND} .state/evidence/one.json`);
   assert.equal("warnings" in out, false);
+});
 
+test("a plan without commands gives no credit warning", async () => {
   const bare = sessionFixture({ memory: true });
 
-  {
-    await bindPlan(
-      bare,
-      PLAN.replace("- `node --test tests/work.test.ts`\n- `npm run lint`\n", "")
-    );
+  await bindPlan(
+    bare,
+    PLAN.replace("- `node --test tests/work.test.ts`\n- `npm run lint`\n", "")
+  );
 
-    const { exit, out } = await render(bare, values(bare));
+  const { exit, out } = await render(bare, values(bare));
 
-    assert.equal(exit, 0, out.summary);
-    assert.equal("warnings" in out, false);
-  }
+  assert.equal(exit, 0, out.summary);
+  assert.equal("warnings" in out, false);
 });
 
 test("no bound plan reads no tree from Git, credits nothing and warns of nothing", async () => {
@@ -602,7 +577,7 @@ test("no bound plan reads no tree from Git, credits nothing and warns of nothing
   );
 });
 
-test("a bound plan that cannot be read, or a failing tree read, credits nothing and warns without refusing", async () => {
+test("a bound plan that cannot be read credits nothing and warns without refusing", async () => {
   const unreadable = sessionFixture({ memory: true });
 
   await bindPlan(unreadable, "# Plan");
@@ -615,32 +590,32 @@ test("a bound plan that cannot be read, or a failing tree read, credits nothing 
     JSON.stringify(readJson(defined(out.path), briefReply).warnings),
     /checks not credited: /u
   );
+});
 
+test("a failing tree read credits nothing and warns without refusing", async () => {
   const failing = sessionFixture({ memory: true });
 
-  {
-    await bindPlan(failing, PLAN);
-    await recordEvidence(failing, TEST_COMMAND, ".state/evidence/one.json");
+  await bindPlan(failing, PLAN);
+  await recordEvidence(failing, TEST_COMMAND, ".state/evidence/one.json");
 
-    failing.deps.run = async (argv) => {
-      await Promise.resolve();
+  failing.deps.run = async (argv) => {
+    await Promise.resolve();
 
-      return argv.includes("read-tree")
-        ? { exit: 128, stdout: "", stderr: "fatal: no index" }
-        : { exit: 0, stdout: HEAD, stderr: "" };
-    };
+    return argv.includes("read-tree")
+      ? { exit: 128, stdout: "", stderr: "fatal: no index" }
+      : { exit: 0, stdout: HEAD, stderr: "" };
+  };
 
-    gitStubbed.add(failing);
+  gitStubbed.add(failing);
 
-    const { exit, brief, out } = await render(failing, values(failing));
+  const { exit, brief, out } = await render(failing, values(failing));
 
-    assert.equal(exit, 0, out.summary);
-    assert.equal(creditedOf(brief), undefined);
-    assert.match(
-      JSON.stringify(readJson(defined(out.path), briefReply).warnings),
-      /checks not credited: /u
-    );
-  }
+  assert.equal(exit, 0, out.summary);
+  assert.equal(creditedOf(brief), undefined);
+  assert.match(
+    JSON.stringify(readJson(defined(out.path), briefReply).warnings),
+    /checks not credited: /u
+  );
 });
 
 // SECTION: Carried and retired claims

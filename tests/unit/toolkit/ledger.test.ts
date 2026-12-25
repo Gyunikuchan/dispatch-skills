@@ -147,7 +147,7 @@ test("a corrupt row names its sequence, its kind when readable and the failing f
   );
 });
 
-test("ledger append processes record arrays atomically", async () => {
+test("a record refuses batchEndSeq, which no row stores", () => {
   const stored = {
     kind: "note",
     key: "stored-note",
@@ -175,8 +175,9 @@ test("ledger append processes record arrays atomically", async () => {
     // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
     (error) => reasonOf(error) === "invalid-record"
   );
+});
 
-  // SECTION: sequential in-memory fold
+test("one batch may bind, confirm and approve, and each record sees the ones before it", async () => {
   const f = sessionFixture({ memory: true });
 
   f.artifact("mission.spec.md", "# Mission\n");
@@ -226,49 +227,49 @@ test("ledger append processes record arrays atomically", async () => {
   ]);
   assert.deepEqual(leaseNames(f.session), []);
   assert.deepEqual(foldLedger(f.session), appended.fold);
+});
 
-  // SECTION: bind validation rejects every batch item before any write
+test("a batch with an invalid bind stores none of its records", async () => {
   const g = sessionFixture({ memory: true });
 
-  {
-    g.artifact("mission.spec.md", "# Mission\n");
-    g.artifact("work.plan.md", "# Work\n");
-    g.artifact("strategy.design.md", "# Strategy\n");
+  g.artifact("mission.spec.md", "# Mission\n");
+  g.artifact("work.plan.md", "# Work\n");
+  g.artifact("strategy.design.md", "# Strategy\n");
 
-    const bind = {
-      kind: "bind",
-      key: "bind",
-      by: "orchestrator",
-      data: { spec: "mission.spec.md", plan: "work.plan.md" },
-    };
+  const bind = {
+    kind: "bind",
+    key: "bind",
+    by: "orchestrator",
+    data: { spec: "mission.spec.md", plan: "work.plan.md" },
+  };
 
-    const cases: [object, RegExp][] = [
-      [
-        { ...bind, data: { ...bind.data, plan: "../escape.plan.md" } },
-        /data\.plan/u,
-      ],
-      [
-        { ...bind, data: { ...bind.data, plan: "strategy.design.md" } },
-        /data\.plan/u,
-      ],
-      [
-        { ...bind, data: { ...bind.data, plan: "missing.plan.md" } },
-        /data\.plan/u,
-      ],
-    ];
+  const cases: [object, RegExp][] = [
+    [
+      { ...bind, data: { ...bind.data, plan: "../escape.plan.md" } },
+      /data\.plan/u,
+    ],
+    [
+      { ...bind, data: { ...bind.data, plan: "strategy.design.md" } },
+      /data\.plan/u,
+    ],
+    [
+      { ...bind, data: { ...bind.data, plan: "missing.plan.md" } },
+      /data\.plan/u,
+    ],
+  ];
 
-    for (const [record, pattern] of cases) {
-      await assert.rejects(
-        appendRecords(g.session, [record, note("after-bind")], g.deps),
-        (error) =>
-          reasonOf(error) === "invalid-record" &&
-          pattern.test(narrow(error, isError).message)
-      );
-      assert.equal(foldLedger(g.session).lastSeq, 0);
-    }
+  for (const [record, pattern] of cases) {
+    await assert.rejects(
+      appendRecords(g.session, [record, note("after-bind")], g.deps),
+      (error) =>
+        reasonOf(error) === "invalid-record" &&
+        pattern.test(narrow(error, isError).message)
+    );
+    assert.equal(foldLedger(g.session).lastSeq, 0);
   }
+});
 
-  // SECTION: onCommit and AppendResult shapes
+test("an append gives the seq of each record and dedupes a repeated one", async () => {
   const r = sessionFixture({ memory: true });
 
   const rulings = [
@@ -336,8 +337,12 @@ test("ledger append processes record arrays atomically", async () => {
     seq: 4,
     deduped: true,
   });
+});
 
-  // SECTION: failed batches leave the ledger unchanged
+test("a failed batch leaves the ledger unchanged", async () => {
+  const r = sessionFixture({ memory: true });
+
+  await appendRecords(r.session, note("stored"), r.deps);
   const before = foldLedger(r.session).records;
   await assert.rejects(
     appendRecords(
@@ -360,8 +365,13 @@ test("ledger append processes record arrays atomically", async () => {
     (error) => reasonOf(error) === "invalid-record"
   );
   assert.deepEqual(foldLedger(r.session).records, before);
+});
 
-  // SECTION: a failing second insert rolls back the whole batch
+test("a failing second insert rolls back the whole batch", async () => {
+  const r = sessionFixture({ memory: true });
+
+  await appendRecords(r.session, note("stored"), r.deps);
+  const before = foldLedger(r.session).records;
   writeDb(r.session, (tx) => {
     tx.exec(
       "CREATE TRIGGER abort_second BEFORE INSERT ON ledger WHEN NEW.key = 'trap' BEGIN SELECT RAISE(ABORT, 'trap'); END"
@@ -373,11 +383,11 @@ test("ledger append processes record arrays atomically", async () => {
   );
   assert.deepEqual(foldLedger(r.session).records, before);
   assert.deepEqual(leaseNames(r.session), []);
-  writeDb(r.session, (tx) => {
-    tx.exec("DROP TRIGGER abort_second");
-  });
+});
 
-  // SECTION: work after the append runs inside the lease, and its failure keeps the batch
+test("work after the append runs inside the lease, and its failure keeps the batch", async () => {
+  const r = sessionFixture({ memory: true });
+
   await assert.rejects(
     withLedger(r.session, r.deps, async ({ appendBatch }) => {
       await appendBatch([note("kept-a"), note("kept-b")]);
@@ -393,8 +403,11 @@ test("ledger append processes record arrays atomically", async () => {
     ["kept-a", "kept-b"]
   );
   assert.deepEqual(leaseNames(r.session), []);
+});
 
-  // SECTION: a same-host dead owner's lease yields one stale-lock note
+test("the lease of a dead owner on the same host yields one stale-lock note", async () => {
+  const r = sessionFixture({ memory: true });
+
   writeDb(r.session, (tx) => {
     tx.prepare(
       "INSERT INTO leases(name, pid, host, at) VALUES ('session', 7, 'test-host', '2026-01-01T00:00:00.000Z')"
@@ -408,8 +421,9 @@ test("ledger append processes record arrays atomically", async () => {
     ["stale-lock:test-host:7:2026-01-01T00:00:00.000Z"]
   );
   assert.deepEqual(leaseNames(r.session), []);
+});
 
-  // SECTION: an empty or non-object batch is refused before any write
+test("an empty or non-object batch is refused before any write", async () => {
   const e = sessionFixture({ memory: true });
 
   const { output } = await expectCall(e, 1, [
