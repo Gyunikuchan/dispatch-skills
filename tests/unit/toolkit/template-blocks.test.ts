@@ -21,13 +21,26 @@ describe("renderTemplate quoted slot names", () => {
     );
   });
 
-  test("a relative link in an inserted value refuses", () => {
+  test("a relative link refuses in the template and stays in an inserted value", () => {
+    const slots = { questions: "see [plan](docs/plan.md)" };
+
     assert.throws(
-      () =>
-        renderTemplate("t", "{{questions}}", {
-          slots: { questions: "see [plan](docs/plan.md)" },
-        }),
+      () => renderTemplate("t", "{{questions}} [plan](plan.md)", { slots }),
       { name: "ToolError", message: /relative link/u }
+    );
+    assert.equal(
+      renderTemplate("t", "Q: {{questions}}", { slots }),
+      "Q: see [plan](docs/plan.md)"
+    );
+  });
+
+  test("a relative link in a dropped block does not refuse", () => {
+    assert.equal(
+      renderTemplate("t", "<!-- x -->\n[plan](plan.md)\n<!-- /x -->\nend", {
+        blocks: [["x", false]],
+        slots: {},
+      }),
+      "end"
     );
   });
 });

@@ -4,7 +4,8 @@ import type { StructuralLine } from "./markdown-structure.ts";
 import type { Glance } from "./types.ts";
 
 /** The summary section that the spec, the plan and the design templates share. */
-export const GLANCE_HEADING = "## At a Glance";
+export const GLANCE_TITLE = "At a Glance";
+export const GLANCE_HEADING = `## ${GLANCE_TITLE}`;
 
 export const parseGlance = (
   lines: readonly StructuralLine[]

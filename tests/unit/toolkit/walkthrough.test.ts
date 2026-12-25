@@ -28,7 +28,6 @@ const view = (overrides: Partial<WalkthroughView> = {}) => ({
   },
   glance: {
     what: "The plan behaviour is visible to readers.",
-    visuals: "",
   },
   risk: "med",
   repositoryRoot: ".",
@@ -39,7 +38,7 @@ const view = (overrides: Partial<WalkthroughView> = {}) => ({
     inspectedChecks: [],
     declaredUnrunChecks: [],
   },
-  visuals: "",
+  visuals: null,
   focus: { bullets: [] },
   tasks: [
     {
@@ -51,7 +50,6 @@ const view = (overrides: Partial<WalkthroughView> = {}) => ({
   statuses: [],
   changes: [],
   edits: [],
-  unplannedPaths: [],
   openEscalations: [],
   deferredRulings: [],
   deferredEscalations: [],
@@ -61,6 +59,11 @@ const view = (overrides: Partial<WalkthroughView> = {}) => ({
   reviewFixes: [],
   ...overrides,
 });
+
+const PLAN_VISUALS = {
+  document: "plan",
+  path: "plans/report.plan.md",
+} as const;
 
 const section = (rendered: string, heading: string, nextHeading?: string) => {
   const start = rendered.indexOf(heading);
@@ -153,7 +156,7 @@ test("walkthrough follows reviewer order and states counts once", () => {
 });
 
 test("walkthrough states the delivery in the glance and shows Visuals only when one exists", () => {
-  const noGlance = { what: "", visuals: "" };
+  const noGlance = { what: "" };
   const landed = renderWalkthrough(view({ glance: noGlance }));
 
   // Delivery never repeats What: an empty What drops its line instead of echoing the delivery status.
@@ -285,7 +288,13 @@ test("walkthrough keeps the summary and follow-ups visible and folds the deviati
       statuses: [
         { criterion: "SC1", state: "verified", evidence: "evidence/sc1.json" },
       ],
-      changes: [{ action: "MODIFY", path: "src/a.ts", owners: [] }],
+      changes: [
+        {
+          action: "MODIFY",
+          path: "src/a.ts",
+          owners: [{ id: "T1", title: "Render reports" }],
+        },
+      ],
       edits: [
         {
           seq: 1,
@@ -395,7 +404,7 @@ test("walkthrough review focus points to attention details in their owning secti
           affects: ["T1"],
         },
       ],
-      unplannedPaths: ["src/orphan.ts"],
+      changes: [{ action: "NEW", path: "src/orphan.ts", owners: [] }],
       openEscalations: [{ id: "E-1", summary: "Confirm the remaining owner." }],
       deferredRulings: [{ review: "review-alpha", finding: "R1-F011" }],
       reviewRows: [
@@ -538,27 +547,12 @@ test("walkthrough review focus points to attention details in their owning secti
 });
 
 test("walkthrough links planned visuals or shows the recorded replacement", () => {
-  const planVisuals = [
-    "- Text summary: The map shows the request boundary.",
-    "- Note: Ignore this <!-- hidden --> marker.",
-    "",
-    "| Component | Role |",
-    "| --- | --- |",
-    "| Gateway | Accepts requests |",
-    "| Store | Persists responses |",
-    "",
-    "```mermaid",
-    "flowchart LR",
-    "  Gateway --> Store",
-    "```",
-  ].join("\n");
-
   const copied = renderWalkthrough(
     view({
       glance: {
         what: "The feature works.",
-        visuals: planVisuals,
       },
+      visuals: PLAN_VISUALS,
     })
   );
 
@@ -568,7 +562,6 @@ test("walkthrough links planned visuals or shows the recorded replacement", () =
       "See [plan visuals](plans/report.plan.md#at-a-glance)."
     )
   );
-  assert.ok(!copiedVisuals.includes("Gateway --> Store"));
 
   const replacement = [
     "- Text summary: The replacement shows the delivered retry path.",
@@ -583,15 +576,15 @@ test("walkthrough links planned visuals or shows the recorded replacement", () =
     view({
       glance: {
         what: "The feature works.",
-        visuals: planVisuals,
       },
+      visuals: PLAN_VISUALS,
       focus: { bullets: [], visual: replacement },
     })
   );
 
   const visuals = section(replaced, "## Visuals", "## Behaviour Changes");
   assert.ok(visuals.includes(replacement));
-  assert.ok(!visuals.includes("Gateway --> Store"));
+  assert.doesNotMatch(visuals, /plan visuals/u);
 });
 
 test("walkthrough appendix keeps evidence, user records and provenance", () => {
@@ -911,8 +904,8 @@ const linkFixture = () =>
     designHash: `sha256:${"c".repeat(64)}`,
     glance: {
       what: "Delivered.",
-      visuals: "Plan diagram content. ".repeat(30),
     },
+    visuals: PLAN_VISUALS,
     tasks: [1, 2, 3].map((n) => ({
       id: `T${n}`,
       title: "Path bytes",
@@ -935,13 +928,10 @@ test("walkthrough links governing artifacts instead of restating them", () => {
     assert.ok(rendered.includes(expected), expected);
   }
 
-  assert.doesNotMatch(rendered, /Plan diagram content/u);
-
   const noDesign = renderWalkthrough(
     view({
       repositoryRoot: "/repo",
-      glance: { what: "Done", visuals: "" },
-      visuals: "Design visual",
+      glance: { what: "Done" },
     }),
     "/sessions/run"
   );
@@ -951,8 +941,8 @@ test("walkthrough links governing artifacts instead of restating them", () => {
   const designVisual = renderWalkthrough(
     view({
       designPath: "designs/report.design.md",
-      visuals: "Design visual",
-      glance: { what: "Done", visuals: "" },
+      visuals: { document: "design", path: "designs/report.design.md" },
+      glance: { what: "Done" },
     })
   );
 

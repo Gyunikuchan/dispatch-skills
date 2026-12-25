@@ -262,23 +262,21 @@ export const renderFindingsSection = (
   rounds: readonly RoundLink[],
   fromDir: string,
   budget?: string,
-  coverage?: readonly string[]
+  coverage: readonly string[] = []
 ) => {
+  const coverageBlock = coverage.length > 0 ? ["", ...coverage] : [];
+
   if (!rounds.length) {
-    return "*No reviews conducted yet.*";
+    return ["*No reviews conducted yet.*", ...coverageBlock].join("\n");
   }
 
   const multiReview = new Set(rounds.map(({ review }) => review)).size > 1;
 
   const out = [
     `${plural(rows.length, "finding")} across ${plural(rounds.length, "round")} (${rows.filter((row) => row.ruling === null).length} open)${budget !== undefined && budget !== "" ? ` · ${budget}` : ""}`,
+    ...coverageBlock,
+    "",
   ];
-
-  if (coverage !== undefined && coverage.length > 0) {
-    out.push("", ...coverage);
-  }
-
-  out.push("");
 
   for (const round of rounds) {
     const target = path.isAbsolute(round.path)

@@ -432,12 +432,14 @@ test("rendered links are absolute angle-bracket targets on every OS", () => {
     text
   );
 
-  for (const role of DISPATCH_RULES_ROLES) {
-    assert.doesNotMatch(
-      render(role, { hostOs: "win32", diagnostics: true }),
-      /\]\((?![a-zA-Z][a-zA-Z0-9+.-]*:)(?![#<])[^)]+\)/u,
-      role
-    );
+  for (const platform of PLATFORMS) {
+    for (const role of DISPATCH_RULES_ROLES) {
+      assert.doesNotMatch(
+        render(role, { platform, hostOs: "win32", diagnostics: true }),
+        /\]\((?![a-zA-Z][a-zA-Z0-9+.-]*:)(?![#<])[^)]+\)/u,
+        `${platform} ${role}`
+      );
+    }
   }
 });
 

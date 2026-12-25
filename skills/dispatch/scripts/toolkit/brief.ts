@@ -8,8 +8,8 @@ import {
   briefQuality,
   briefSummary,
   frictionRequest,
+  renderBriefTemplate,
   resolveHost,
-  templatesDir,
   writeBrief,
 } from "./brief-shared.ts";
 import { readRepositoryFile, canonical } from "./contained-path.ts";
@@ -43,7 +43,6 @@ import type { Fold } from "./records.ts";
 import { sensitiveScan } from "./review-lookups.ts";
 import { openPlanReview } from "./review-resume.ts";
 import { sessionScope } from "./session-scope.ts";
-import { fillSlots } from "./template-blocks.ts";
 import {
   effectiveTier,
   launches,
@@ -274,8 +273,6 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
 
   const reportPath = writerReportFile(ctx.session, task, launch.launch);
 
-  const templates = templatesDir(ctx.deps.skillRoot);
-
   const specPath = path.resolve(ctx.manifest.repositoryRoot, bound.spec);
 
   const specBytes = fs.statSync(specPath).size;
@@ -314,12 +311,7 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
     contracts: plan.checks.map((command) => `- \`${command}\``).join("\n"),
   };
 
-  // NOTE: no assert, since authored plan text may quote `{{slot}}` or link syntax that renderTemplate refuses.
-  const text = fillSlots(
-    "writer",
-    fs.readFileSync(path.join(templates, "writer-brief.md"), "utf-8"),
-    slots
-  );
+  const text = renderBriefTemplate(ctx.deps.skillRoot, "writer", { slots });
 
   const file = writerBriefFile(ctx.session, task, launch.launch);
   writeBrief(ctx, file, "writer", text);

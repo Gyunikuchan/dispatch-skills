@@ -51,7 +51,7 @@ const readSource = (file: string) => {
   }
 };
 
-/** A recipient has no skill-root base, and `renderTemplate` refuses a relative link. */
+/** A recipient has no skill-root base. */
 const absoluteLinks = (text: string, directory: string) =>
   text.replaceAll(
     /\[(?<label>[^\]]+)\]\((?<target>[^)\s]+)\)/gu,

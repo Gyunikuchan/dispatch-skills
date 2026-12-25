@@ -9,6 +9,7 @@ import {
   RESOLUTION_TITLE,
 } from "./domain/document-lint.ts";
 import { formatDuration } from "./domain/format.ts";
+import { GLANCE_TITLE } from "./domain/glance.ts";
 import { foldDetails, headingSlug } from "./domain/markdown-structure.ts";
 import { HTTPS_LINK } from "./domain/relative-path.ts";
 import {
@@ -79,9 +80,9 @@ export interface WalkthroughView {
     branch: string;
     ref: string;
   } | null;
-  glance: { what: string; visuals: string } | null;
-  /** Parent-design visuals used only when the bound plan has no At a Glance visuals. */
-  visuals: string;
+  glance: { what: string } | null;
+  /** The document whose At a Glance section holds the planned visuals. */
+  visuals: { document: "plan" | "design"; path: string } | null;
   focus: {
     bullets: readonly { text: string; evidence: string }[];
     visual?: string;
@@ -105,7 +106,6 @@ export interface WalkthroughView {
     diffRef: string;
     affects: readonly string[];
   }[];
-  unplannedPaths: readonly string[];
   openEscalations: readonly { id: string; summary: string }[];
   deferredRulings: readonly { review: string; finding: string }[];
   deferredEscalations: readonly { id: string; summary: string }[];
@@ -121,6 +121,11 @@ export interface WalkthroughView {
   coverage?: Coverage;
   runtimeProof?: ProofView;
 }
+
+export const unplannedChanges = ({
+  changes,
+}: Pick<WalkthroughView, "changes">) =>
+  changes.filter((change) => !change.owners.length);
 
 const code = (value: string) => {
   const text = line(value);
@@ -493,26 +498,19 @@ const reviewFixFindings = (fix: ReviewFixReport) =>
     ? fix.metadata.findings.map(line).join(", ")
     : line(fix.commit).slice(0, 12);
 
-const statusTable = (statuses: readonly Status[], state: Status["state"]) => {
-  const rows = statuses.filter((row) => row.state === state);
+const verifiedTable = (statuses: readonly Status[]) => {
+  const rows = statuses.filter((row) => row.state === "verified");
 
-  if (!rows.length) {
-    return ["None."];
-  }
-
-  const out = ["| SC | Evidence |", "| --- | --- |"];
-
-  for (const row of rows) {
-    let evidence = "no eligible evidence";
-
-    if (row.state === "verified") {
-      evidence = row.evidence ?? "verified evidence";
-    }
-
-    out.push(`| ${cell(row.criterion)} | ${cell(evidence)} |`);
-  }
-
-  return out;
+  return rows.length
+    ? [
+        "| SC | Evidence |",
+        "| --- | --- |",
+        ...rows.map(
+          (row) =>
+            `| ${cell(row.criterion)} | ${cell(row.evidence ?? "verified evidence")} |`
+        ),
+      ]
+    : ["None."];
 };
 
 const exceptionSection = (
@@ -646,9 +644,9 @@ const reviewFocus = (view: WalkthroughView) => {
     }
   }
 
-  for (const file of view.unplannedPaths) {
+  for (const change of unplannedChanges(view)) {
     attention.push(
-      `- Unplanned path ${line(file)} — see Deviations & Follow-ups`
+      `- Unplanned path ${line(change.path)} — see Deviations & Follow-ups`
     );
   }
 
@@ -793,17 +791,11 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
       ? view.focus.visual
       : "";
 
-  let plannedVisual = "";
+  const plannedVisual = view.visuals
+    ? `See [${view.visuals.document} visuals](${href(view.visuals.path)}#${headingSlug(GLANCE_TITLE)}).`
+    : "";
 
-  if ((view.glance?.visuals ?? "") !== "") {
-    plannedVisual = `See [plan visuals](${planHref}#at-a-glance).`;
-  } else if (
-    view.visuals !== "" &&
-    view.designPath !== undefined &&
-    view.designPath !== ""
-  ) {
-    plannedVisual = `See [design visuals](${href(view.designPath)}#at-a-glance).`;
-  }
+  const unplanned = unplannedChanges(view);
 
   const out = [
     `# ${line(view.title)}`,
@@ -818,7 +810,7 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
     `- **Summary:** ${satisfied}/${criteria.length} criteria satisfied · ${plural(view.changes.length, "file")} changed · ${plural(openReviews, "open finding")} · ${plural(deferredFollowUps, "deferred follow-up")}`,
     "",
     ...foldDetails("Detailed counts", [
-      `- **Counts:** ${satisfied}/${criteria.length} criteria (verified ${verified}${inspected > 0 ? ` · inspected ${inspected}` : ""} · manual ${manual} · waived ${waived} · missing ${missing}); ${changeSummary}; ${plural(view.edits.length, "recorded edit")}; ${plural(view.unplannedPaths.length, "unplanned path")}; ${plural(view.openEscalations.length, "open escalation")}; ${plural(view.deferredRulings.length, "deferred ruling")}; ${plural(view.deferredEscalations.length, "deferred escalation")}; ${plural(view.reviewRows.length, "finding")} (${openReviews} open)`,
+      `- **Counts:** ${satisfied}/${criteria.length} criteria (verified ${verified}${inspected > 0 ? ` · inspected ${inspected}` : ""} · manual ${manual} · waived ${waived} · missing ${missing}); ${changeSummary}; ${plural(view.edits.length, "recorded edit")}; ${plural(unplanned.length, "unplanned path")}; ${plural(view.openEscalations.length, "open escalation")}; ${plural(view.deferredRulings.length, "deferred ruling")}; ${plural(view.deferredEscalations.length, "deferred escalation")}; ${plural(view.reviewRows.length, "finding")} (${openReviews} open)`,
     ]),
     "",
     "## Review Focus",
@@ -851,23 +843,17 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   const changeLine = (change: WalkthroughView["changes"][number]) =>
     `  - ${code(change.path)} · ${actionLabel[change.action]}`;
 
-  const taskIds = new Set(tasks.map((task) => task.id));
-
   const ownedBy = (task: { id: string }) =>
     view.changes.filter((change) =>
       change.owners.some((owner) => owner.id === task.id)
     );
-
-  const unplannedChanges = view.changes.filter(
-    (change) => !change.owners.some((owner) => taskIds.has(owner.id))
-  );
 
   const groups = [
     ...tasks.map((task) => ({
       label: `${line(task.id)} — ${line(task.title)}`,
       changes: ownedBy(task),
     })),
-    { label: "Unplanned changes", changes: unplannedChanges },
+    { label: "Unplanned changes", changes: unplanned },
   ].filter((group) => group.changes.length);
 
   if (!tasks.length && !view.changes.length) {
@@ -925,8 +911,8 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   );
 
   deviations.push(
-    ...view.unplannedPaths.map(
-      (unplanned) => `- Deviation: unplanned change ${line(unplanned)}`
+    ...unplanned.map(
+      (change) => `- Deviation: unplanned change ${line(change.path)}`
     ),
     ...view.reviewFixes.map(
       (fix) =>
@@ -976,8 +962,6 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
     out.push("None.", "");
   }
 
-  const coverage = coverageLines(view.coverage);
-
   out.push(
     RESOLUTION_HEADING,
     "",
@@ -986,14 +970,10 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
       view.reviewRounds,
       fromDir,
       undefined,
-      coverage
+      coverageLines(view.coverage)
     ),
     ""
   );
-
-  if (!view.reviewRounds.length && coverage.length) {
-    out.push(...coverage, "");
-  }
 
   const appendix = [
     "### Provenance",
@@ -1009,7 +989,7 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
     "",
     "### Verified Evidence",
     "",
-    ...statusTable(statuses, "verified"),
+    ...verifiedTable(statuses),
     "",
     "### User-Attributed Records",
     "",
