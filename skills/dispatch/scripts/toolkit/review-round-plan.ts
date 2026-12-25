@@ -7,17 +7,14 @@ import type { RosterSlot } from "../policy/roster.ts";
 import { rejectionRequest } from "./confirmations.ts";
 import type { ConfirmationRound } from "./confirmations.ts";
 import { canonical } from "./contained-path.ts";
-import { coverageState, liveCoverageSlots } from "./coverage.ts";
 import { governedText } from "./domain/document-lint.ts";
-import { isArtifactReviewKind, INTEGRATION_REVIEW } from "./domain/ids.ts";
+import { isArtifactReviewKind } from "./domain/ids.ts";
 import { changedHeadings } from "./domain/markdown-structure.ts";
 import { acceptedFindings, effectiveSeverity } from "./domain/severity.ts";
-import { underfillNote } from "./fanout/launch.ts";
 import { diffPaths, inputDiff } from "./git.ts";
 import { assertLintClean } from "./lint.ts";
 import { present } from "./narrow.ts";
 import { binding } from "./records.ts";
-import { rerunGranted } from "./repository-reports.ts";
 import { writeReviewerInput, writeRoundSnapshots } from "./review-capture.ts";
 import type { Capture } from "./review-capture.ts";
 import { carryCheckoutBaseline } from "./review-checkout.ts";
@@ -25,6 +22,7 @@ import { plannedNewPaths, reviewerLookups } from "./review-lookups.ts";
 import { diffPacket } from "./review-packet.ts";
 import {
   captureTarget,
+  noReviewer,
   rulingRows,
   rulingSnapshot,
 } from "./review-round-view.ts";
@@ -104,9 +102,6 @@ const decisiveRound = (
   );
 };
 
-const isRerunRound = ({ env: { ctx, review, cache }, n }: RoundView) =>
-  n > 1 && rerunGranted(ctx.session, cache.fold(), review, n - 1);
-
 /** A rerun decision repeats every logical slot of the round that it names, once. */
 const rerunSlots = (view: RoundView) => {
   const logical =
@@ -123,20 +118,6 @@ const rerunSlots = (view: RoundView) => {
   );
 
   return failedRound?.roster.filter((slot) => !slot.reserve) ?? [];
-};
-
-const openCoverage = ({ env: { ctx, review, cache }, n }: RoundView) => {
-  if (review !== INTEGRATION_REVIEW) {
-    return { live: [], skipped: [] };
-  }
-
-  const coverage = coverageState(ctx.session, cache.fold(), review);
-
-  if (coverage.state === "unreadable") {
-    throw new ToolError("coverage-required", coverage.message);
-  }
-
-  return liveCoverageSlots(ctx.session, coverage, review, n);
 };
 
 /** A saved round keeps its mark; a new one gets it when nothing requires it. */
@@ -175,8 +156,7 @@ const staffing = (
   captured: Capture
 ): Staffing => {
   const { pins, roster } = view.env;
-  const { n } = view;
-  const rerun = isRerunRound(view);
+  const { n, rerun, coverageSlots } = view;
   const optional = optionalMark(view, round) !== undefined;
   const unchanged = unchangedTarget(view, captured);
   const mode = n === 1 || rerun || optional || unchanged ? "full" : "rereview";
@@ -194,13 +174,12 @@ const staffing = (
   }
 
   // Open coverage replaces the narrowed slot, and a decisive finding keeps the full roster; both run at whole-target scope. A slot that only fails at launch replaces nothing, nor serves as the narrowed target.
-  const { live: open, skipped } = openCoverage(view);
+  const { live: open, skipped } = coverageSlots;
 
   const target = previous?.metadata.roster.find(
     (slot) => !slot.reserve && !skipped.includes(slot.slot)
   );
 
-  // A MUST accepted in the previous round, or a SHOULD accepted before the cap, keeps the full roster.
   const narrowed = decisiveRound(view, previous) ? undefined : target;
 
   if (open.length && n > 1) {
@@ -419,13 +398,6 @@ const scopeText = async (
 };
 
 // SECTION: Generation start
-
-const noReviewer = ({ cap, roster, level }: ReviewRoundEnv) =>
-  cap > 0
-    ? `No live or usable reviewer is configured for this review; restore a platform or configure one${underfillNote(
-        roster
-      )}`
-    : `Review at ${level} has no reviewers; raise the level to continue`;
 
 /** Refuses an unstaffed round; writes nothing. */
 // oxlint-disable-next-line eslint/complexity -- the plan branches per confirmation state, spare, overrides and optional field.

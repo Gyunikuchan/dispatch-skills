@@ -367,7 +367,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
   const targetWarnings =
     target === "worktree" ? worktreeWarnings(env.cache.fold()) : [];
 
-  const view = readRoundView(env, admitted.admitted);
+  const view = readRoundView(env, admitted.admitted, admitted.facts);
   const plan = await chooseRound(view, saved, current);
   const { round } = plan;
 

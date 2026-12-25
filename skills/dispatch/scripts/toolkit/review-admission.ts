@@ -95,6 +95,14 @@ export interface ReviewBudget {
   coverage?: BudgetCoverage;
 }
 
+/** What admission decided about the next round beside its budget; staffing builds the round on these, so both name one round. */
+export interface AdmittedFacts {
+  /** Whether a user decision reruns the round before it. */
+  rerun: boolean;
+  /** The integration review's open coverage slots; `skipped` ones would only fail at launch. */
+  coverageSlots: ReturnType<typeof liveCoverageSlots>;
+}
+
 const coverageAdmission = (input: {
   coverage: CoverageState;
   state: ReviewBudget["state"];
@@ -105,7 +113,7 @@ const coverageAdmission = (input: {
   past: boolean;
   withinCap: boolean;
   /** Whether round n would launch at least one open slot. */
-  live: () => boolean;
+  live: boolean;
 }): Pick<ReviewBudget, "state"> & { use?: "free" | "grant" } => {
   const { coverage, state, saved } = input;
   const { open, decision, freeUsed, unusedGrant } = coverage;
@@ -133,7 +141,7 @@ const coverageAdmission = (input: {
   }
 
   // A round that would run only dead slots reads nothing, so such a slot admits neither a free nor a granted round; a user decision still opens the accept escalation.
-  if (!input.live()) {
+  if (!input.live) {
     return {
       state: decision === "user" ? "requires-coverage-decision" : state,
     };
@@ -156,6 +164,16 @@ const coverageAdmission = (input: {
   };
 };
 
+const coverageSlotsOf = (
+  session: string,
+  coverage: Coverage | undefined,
+  review: string,
+  round: number
+): AdmittedFacts["coverageSlots"] =>
+  coverage?.state === "readable"
+    ? liveCoverageSlots(session, coverage, review, round)
+    : { live: [], skipped: [] };
+
 /** Only the integration review has one. */
 const coverageBudget = (
   session: string,
@@ -163,7 +181,7 @@ const coverageBudget = (
   coverage: Coverage | undefined,
   input: Pick<
     Parameters<typeof coverageAdmission>[0],
-    "state" | "eligible" | "past"
+    "state" | "eligible" | "past" | "live"
   > & { round: number; cap: number }
 ): Pick<ReviewBudget, "state" | "coverage"> => {
   const { round, cap, ...admitted } = input;
@@ -188,8 +206,6 @@ const coverageBudget = (
           )?.coverageUse
         : undefined,
     withinCap: round <= cap,
-    live: () =>
-      liveCoverageSlots(session, coverage, review, round).live.length > 0,
   });
 
   return {
@@ -259,6 +275,7 @@ export const admission = (
   );
 
   const past = completed && n > ceiling.ceiling;
+  const rerun = rerunGranted(session, fold, review, n - 1);
 
   const base = () => {
     if (
@@ -270,12 +287,10 @@ export const admission = (
 
     // Close and defer grant no rounds; a pending MUST rejection keeps its confirmation round.
     if (n > cap1 && !pending && (!fixed || (past && ceiling.deferred))) {
-      // A user's rerun decision admits the one round after the round it names, up to the ceiling.
-      const rerun =
-        n <= ceiling.ceiling && rerunGranted(session, fold, review, n - 1);
-
-      // An optional round that started must still reach its end.
-      return rerun || roundFile(n) ? "allowed" : "optional";
+      // A user's rerun decision admits the one round after the round it names, up to the ceiling; an optional round that started must still reach its end.
+      return (rerun && n <= ceiling.ceiling) || roundFile(n)
+        ? "allowed"
+        : "optional";
     }
 
     return past && !ceiling.deferred
@@ -290,6 +305,11 @@ export const admission = (
       ? coverageState(session, fold, review)
       : undefined;
 
+  const facts: AdmittedFacts = {
+    rerun,
+    coverageSlots: coverageSlotsOf(session, coverage, review, n),
+  };
+
   return {
     budget: {
       cap: cap1,
@@ -300,10 +320,12 @@ export const admission = (
         state,
         eligible: !fixed && !pending && n !== last?.number,
         past,
+        live: facts.coverageSlots.live.length > 0,
         round: n,
         cap: cap1,
       }),
     },
+    facts,
     rounds: rounds.length,
     openCeiling: ceiling.open,
     /** Why the coverage cannot be read; the budget holds only the state. */

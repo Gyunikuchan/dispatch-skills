@@ -766,6 +766,10 @@ test("coverage admission allows a rerun within the cap", () => {
       decision: "rerun",
     });
     assert.match(renderBudget(budget), /coverage rerun, open: codex\[0\]/u);
+    assert.deepEqual(admission(t.session, fold(), REVIEW).facts, {
+      rerun: false,
+      coverageSlots: { live: [A], skipped: [] },
+    });
   });
 });
 

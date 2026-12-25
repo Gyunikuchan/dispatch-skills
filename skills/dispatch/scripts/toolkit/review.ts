@@ -277,13 +277,6 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
 
   assertHostNotSandboxed(ctx, roster, nativeFailures.length > 0);
 
-  if (cache.rejections().some((state) => state.state === "escalated")) {
-    throw new ToolError(
-      "escalation-open",
-      "Resolve the disputed MUST rejection before another confirmation round"
-    );
-  }
-
   fs.mkdirSync(directory, { recursive: true });
 
   const lite = kind === "code" ? {} : owedLiteRound(session, fold);

@@ -66,13 +66,13 @@ import {
   NO_CHANGE,
   nextOwedLite,
   owedLiteRound,
-  reviewedSeqOf,
+  reviewedRoundOf,
 } from "./lite-debt.ts";
 import type { Fix } from "./lite-debt.ts";
 import { warningCount } from "./output.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import { binding, rowsOf } from "./records.ts";
-import { boundReviews, roundApplies } from "./review-binding.ts";
+import { boundReviews } from "./review-binding.ts";
 import { worktreeSnapshot } from "./review-capture.ts";
 import {
   plannedNewPaths,
@@ -81,13 +81,11 @@ import {
 } from "./review-lookups.ts";
 import {
   baseOf,
-  completedReviewRounds,
   headOf,
   latestArtifactRound,
   readRound,
   reviewDirectory,
   reviewRoundDirectory,
-  reviewedRound,
   reviewerInputPath,
   savedRound,
   specSnapshotFile,
@@ -259,7 +257,7 @@ const planDesignCollector = async (
               ]
             : []),
         ].join("\n"),
-        excludes: scan.excludes,
+        excludes: [...scope.excludes, ...scan.flagged],
         withheld,
         identity: { review, round: round.number },
         counts: { citations: kept.length, unresolved: unresolved.length },
@@ -284,17 +282,18 @@ const scanChanged = async (
 ) => {
   const listing = await listFiles(ctx.deps, root);
 
-  const scan = sensitiveScan(
+  const scope = sessionScope(ctx.manifest.repositoryRoot, ctx.session);
+
+  const { flagged } = sensitiveScan(
     root,
     [...new Set([...listing, ...changed])],
-    sessionScope(ctx.manifest.repositoryRoot, ctx.session),
-    new Set()
+    scope
   );
 
-  const excluded = new Set(scan.excludes);
+  const excluded = new Set(flagged);
 
   return {
-    excludes: scan.excludes,
+    excludes: [...scope.excludes, ...flagged],
     excluded,
     withheld: changed.flatMap((file) =>
       excluded.has(file)
@@ -898,16 +897,11 @@ const selectCodeReview = (
   fold: Fold,
   review: string
 ): CodeSelection => {
-  let reviewed: ReturnType<typeof reviewedRound>;
+  let reviewed: ReturnType<typeof reviewedRoundOf>;
   let base: string | undefined;
 
   try {
-    reviewed = reviewedRound(
-      completedReviewRounds(ctx.session, {
-        review,
-        applies: roundApplies(ctx.session, fold, review),
-      })
-    );
+    reviewed = reviewedRoundOf(ctx.session, fold, review);
 
     const target =
       reviewed &&
@@ -1046,7 +1040,11 @@ export const renderLiteReview = async (ctx: HandlerContext) => {
 
   if (target === undefined) {
     const fold = foldLedger(ctx.session);
-    const { sync, owed, artifact, warning } = nextOwedLite(ctx.session, fold);
+
+    const { sync, owed, artifact, reviewedSeq, warning } = nextOwedLite(
+      ctx.session,
+      fold
+    );
 
     if (sync) {
       return await renderLiteBrief(ctx, syncCollector(ctx, fold, sync));
@@ -1056,7 +1054,7 @@ export const renderLiteReview = async (ctx: HandlerContext) => {
       return await renderFixReviewLiteBrief(ctx, artifact);
     }
 
-    if (!owed) {
+    if (!owed || reviewedSeq === undefined) {
       throw new ToolError(
         "nothing-to-review",
         warning ?? "No lite review is owed"
@@ -1064,7 +1062,6 @@ export const renderLiteReview = async (ctx: HandlerContext) => {
     }
 
     const { review, round } = owed;
-    const reviewedSeq = reviewedSeqOf(ctx.session, fold);
 
     return await renderLiteBrief(
       ctx,

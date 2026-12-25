@@ -81,7 +81,7 @@ export interface OwedRoundResult {
   warning?: string;
 }
 
-/** `commits` are the ones that no note covers, oldest first. */
+/** `commits` are oldest first. */
 export type OwedLite =
   | (OwedRound & { kind: "code"; commits: string[] })
   | (OwedRound & { kind: "plan" | "design" });
@@ -90,6 +90,8 @@ interface OwedLiteResult {
   owed?: OwedLite;
   /** Absent for a code review. */
   artifact?: string;
+  /** Where the owed code round started; fixes after it are unreviewed. */
+  reviewedSeq?: number;
   warning?: string;
 }
 
@@ -207,17 +209,19 @@ export const codeFixes = (fold: Fold, reviewedSeq: number) => {
     .map((row) => fixOf(row));
 };
 
-const integrationReviewed = (session: string, fold: Fold) =>
+/** The last round of a review that reviewed the bound target. */
+export const reviewedRoundOf = (session: string, fold: Fold, review: string) =>
   reviewedRound(
     completedReviewRounds(session, {
-      applies: roundApplies(session, fold, INTEGRATION_REVIEW),
+      review,
+      applies: roundApplies(session, fold, review),
     })
   );
 
 /** 0 without a reviewed round, or when a round file cannot be read. */
-export const reviewedSeqOf = (session: string, fold: Fold) => {
+const reviewedSeqOf = (session: string, fold: Fold) => {
   try {
-    return integrationReviewed(session, fold)?.startSeq ?? 0;
+    return reviewedRoundOf(session, fold, INTEGRATION_REVIEW)?.startSeq ?? 0;
   } catch {
     // NOTE: `owedCodeRound` reports the unreadable file; here it proves no reviewed round.
     return 0;
@@ -243,7 +247,7 @@ const owedCodeRound = (session: string, fold: Fold): OwedLiteResult => {
   }
 
   try {
-    const reviewed = integrationReviewed(session, fold);
+    const reviewed = reviewedRoundOf(session, fold, INTEGRATION_REVIEW);
 
     if (!reviewed) {
       return {};
@@ -272,6 +276,7 @@ const owedCodeRound = (session: string, fold: Fold): OwedLiteResult => {
         round: reviewed.round,
         commits,
       },
+      reviewedSeq: reviewed.startSeq,
     };
   } catch (error) {
     return {

@@ -483,7 +483,6 @@ export const refreshFindingsSection = (
       path: path.resolve(session, round.path),
     }));
 
-    // Recomputed from the current ledger with the launch admission policy; showing it grants nothing.
     const budget = current.rounds.length
       ? `Budget (${line(review)}): ${renderBudget(admission(session, fold, review, { rejections }).budget)}`
       : undefined;

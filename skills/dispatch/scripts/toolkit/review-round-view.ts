@@ -17,6 +17,7 @@ import {
   reviewRulings,
 } from "./domain/severity.ts";
 import type { ReviewKind } from "./domain/types.ts";
+import { underfillNote } from "./fanout/launch.ts";
 import type { HandlerContext, NativeFailure } from "./handler.ts";
 import { withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
@@ -25,7 +26,7 @@ import { refuse } from "./output.ts";
 import { ceilingOptions, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { admission } from "./review-admission.ts";
-import type { ReviewBudget } from "./review-admission.ts";
+import type { AdmittedFacts, ReviewBudget } from "./review-admission.ts";
 import { captureReviewTarget } from "./review-capture.ts";
 import type { CodeTarget } from "./review-capture.ts";
 import { comparedDirs } from "./review-checkout.ts";
@@ -118,7 +119,7 @@ export interface ReviewRoundEnv {
 }
 
 /** The admitted round and the earlier rounds it builds on, read once; ledger-derived state is re-read where a move check needs it. */
-export interface RoundView {
+export interface RoundView extends AdmittedFacts {
   env: ReviewRoundEnv;
   admitted: ReviewBudget;
   n: number;
@@ -173,6 +174,13 @@ export const checkoutCheck = (
 
 // SECTION: Admission
 
+export const noReviewer = ({ cap, roster, level }: ReviewRoundEnv) =>
+  cap > 0
+    ? `No live or usable reviewer is configured for this review; restore a platform or configure one${underfillNote(
+        roster
+      )}`
+    : `Review at ${level} has no reviewers; raise the level to continue`;
+
 // The empty quote fails validation until the user's own words fill it.
 const ceilingSkeleton = (review: string, id: string) => ({
   kind: "escalation",
@@ -186,13 +194,14 @@ const ceilingSkeleton = (review: string, id: string) => ({
   },
 });
 
-/** The admitted budget, or the skip result of a fresh review at a zero-round level; every other admission outcome refuses. */
+/** The admitted budget and round facts, or the skip result of a fresh review at a zero-round level; every other admission outcome refuses. */
 export const admit = async (env: ReviewRoundEnv) => {
   const { level, review, cap, directory } = env;
   const { session, deps } = env.ctx;
 
   const {
     budget: admitted,
+    facts,
     rounds,
     openCeiling,
     unreadableCoverage,
@@ -277,18 +286,16 @@ export const admit = async (env: ReviewRoundEnv) => {
     !existingRound &&
     !env.cache.rejections().some((state) => state.state === "pending")
   ) {
-    throw new ToolError(
-      "level-unapproved",
-      `Review at ${level} has no reviewers; raise the level to continue`
-    );
+    throw new ToolError("level-unapproved", noReviewer(env));
   }
 
-  return { admitted } as const;
+  return { admitted, facts } as const;
 };
 
 export const readRoundView = (
   env: ReviewRoundEnv,
-  admitted: ReviewBudget
+  admitted: ReviewBudget,
+  facts: AdmittedFacts
 ): RoundView => {
   const { kind, review, directory, artifact } = env;
   const n = admitted.nextRound;
@@ -342,6 +349,7 @@ export const readRoundView = (
 
   return {
     env,
+    ...facts,
     admitted,
     n,
     cap1: admitted.cap,

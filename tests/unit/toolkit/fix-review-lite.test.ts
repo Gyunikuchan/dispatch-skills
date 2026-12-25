@@ -2881,6 +2881,7 @@ const withTextField = withFields({ text: textCheck });
 
 const codeOwed = (round: number, ...commits: string[]) => ({
   owed: { kind: "code", review: CODE_REVIEW, round, commits },
+  reviewedSeq: 0,
 });
 
 const CODE_OWED = codeOwed(1, SHA("e"));
@@ -2971,10 +2972,16 @@ test("owed lite code: every fix after the reviewed round's start is owed, plain 
     await recordFix(f, SHA("f"));
     seedCodeRound(f, 1, { startSeq });
     await recordFix(f, SHA("d"), {});
-    assert.deepEqual(owedCode(f), codeOwed(1, SHA("f"), SHA("d")));
+    assert.deepEqual(owedCode(f), {
+      ...codeOwed(1, SHA("f"), SHA("d")),
+      reviewedSeq: startSeq,
+    });
 
     await liteNote(f, CODE_REVIEW, 1, 1, codeNote(SHA("f")));
-    assert.deepEqual(owedCode(f), codeOwed(1, SHA("d")));
+    assert.deepEqual(owedCode(f), {
+      ...codeOwed(1, SHA("d")),
+      reviewedSeq: startSeq,
+    });
   } finally {
     f.cleanup();
   }

@@ -171,14 +171,14 @@ export const resolveCitations = ({
   return { kept: [...kept], unresolved, withheld, unrenderable };
 };
 
-/** The paths to keep out of a search; it scans afresh on every call, so no result outlives its diff. */
+/** The listed paths to keep out of a search, but no session path, which `scope` covers; it scans afresh on every call, so no result outlives its diff. */
 export const sensitiveScan = (
   root: string,
   listing: readonly string[],
   scope: SessionScope,
-  unrenderable: ReadonlySet<string>
+  unrenderable: ReadonlySet<string> = new Set()
 ) => {
-  const excludes: string[] = scope.inside ? [scope.rootRel] : [];
+  const flagged: string[] = [];
   const withheld: string[] = [];
 
   for (const rel of listing) {
@@ -192,14 +192,14 @@ export const sensitiveScan = (
       continue;
     }
 
-    excludes.push(rel);
+    flagged.push(rel);
 
     if (sensitive && !safePathspec(rel)) {
       withheld.push(safeText(`- \`${rel}\`: sensitive`));
     }
   }
 
-  return { excludes, withheld };
+  return { flagged, withheld };
 };
 
 // Unresolved and withheld lines carry the raw cited span, so every list item clips.

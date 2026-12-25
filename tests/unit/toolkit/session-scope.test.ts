@@ -22,8 +22,7 @@ test("a session reached through a link keeps its own and its siblings' paths in 
     ] as const) {
       const scope = sessionScope(checkout, session);
 
-      assert.equal(scope.inside, true);
-      assert.equal(scope.rootRel, ".scratch/sessions");
+      assert.deepEqual(scope.excludes, [".scratch/sessions"]);
       assert.equal(scope.inSessions(".scratch/sessions/sibling/plan.md"), true);
       assert.equal(scope.ownSession(".scratch/sessions/own/plan.md"), true);
       assert.equal(scope.ownSession(".scratch/sessions/own/.state/x"), false);
