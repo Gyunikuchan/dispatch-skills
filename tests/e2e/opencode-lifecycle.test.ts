@@ -25,6 +25,7 @@ import type {
   LifecycleStep,
   PreflightPorts,
   RunnerFs,
+  RunOutcome,
 } from "../../skills/dispatch/scripts/platforms/types.ts";
 import { defined, listOf, narrow, text } from "../helpers/guards.ts";
 import { withSettings } from "../unit/platforms/helpers/runner-harness.ts";
@@ -58,6 +59,10 @@ interface Hold {
   pidPath: string;
   armedAt: number | null;
 }
+
+/** The run ended without proof that its process tree is gone. */
+const unconfirmedExit = (outcome: RunOutcome) =>
+  outcome.status === "fail" && /verify process exit/u.test(outcome.detail);
 
 const held = (pidPath: string): Hold => ({ pidPath, armedAt: null });
 
@@ -646,7 +651,7 @@ test("OpenCode closed-stdio descendants expose the accepted Windows limit and se
               runnerPorts(fixture.binary, fixture.request.promptPath)
             );
 
-            lifecycleFailure = result.result?.lifecycleError !== undefined;
+            lifecycleFailure = unconfirmedExit(result.outcome);
             settled = JSON.stringify(result.outcome);
 
             if (process.platform === "win32") {
@@ -770,7 +775,7 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
           let request = { ...fixture.request };
 
           if (collect) {
-            request = { ...request, collectLifecycle: true };
+            request = { ...request, collectDiagnostics: true };
           }
 
           const run = await launchDelegate(
@@ -809,7 +814,7 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
             // The accepted Windows limit reports an unconfirmed tree; POSIX group settlement confirms it.
             assert.equal(
               defined(by.get("teardown"), "teardown").outcome,
-              run.result?.lifecycleError === undefined ? "ok" : "unconfirmed"
+              unconfirmedExit(run.outcome) ? "unconfirmed" : "ok"
             );
 
             if (process.platform === "win32") {

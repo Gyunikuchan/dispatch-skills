@@ -54,7 +54,7 @@ for (const [name, cls] of refusals) {
         ...req,
         model: "m",
         effort: "high",
-        collectLifecycle: true,
+        collectDiagnostics: true,
         onInvocation: (row) => {
           rows.push(row);
           throw new Error("observer");
@@ -189,8 +189,7 @@ test("preflight steps go once to the first row that this call launches, never to
       {
         ...req,
         resume: "sess1",
-        collectUsage: true,
-        collectLifecycle: true,
+        collectDiagnostics: true,
         ...(openLaunch && { openLaunch }),
         onInvocation: (row) => {
           rows.push(row);

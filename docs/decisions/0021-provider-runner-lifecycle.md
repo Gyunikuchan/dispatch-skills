@@ -16,7 +16,7 @@ The orchestrator needs only the rules that it acts on, and the [platforms refere
 ### Resume and wrap-up
 
 - **Resume before failover:** When the runner has the attempt's session id and deadline time remains, it resumes that session with a continue prompt after an idle stop, a provider capacity failure or an empty output. Otherwise it fails over.
-- **Resume limits:** Each model attempt gets `MAX_RESUMES` resumes, but only `MAX_EMPTY_OUTPUT_RESUMES` after consecutive empty outputs, because a session id alone does not prove that an empty stall is recoverable.
+- **Resume limits:** Each model attempt gets `MAX_RESUMES` resumes, but a resume that ends in an empty output again gets no further one, because a session id alone does not prove that an empty stall is recoverable.
 - **Capacity wait:** A capacity resume first waits the provider retry delay (default `CAPACITY_WAIT_MS`, at most `CAPACITY_WAIT_CAP_MS`).
 - **Wrap-up:** A run stops its session once and resumes it once with a wrap-up prompt, only when the session is nameable (its id appeared in output or the provider presets it). The stop comes `WRAP_UP_LEAD_MS` before the deadline when the run budget is at least `WRAP_UP_FLOOR_MS`, or earlier at a time that the caller arms (`softWrapUp`), whatever the budget.
 - **Early wrap-up:** Only a fresh launch takes an armed time, and only a review round arms one ([ADR 0005](0005-review-rounds-policy.md#review-latency)), which gives each voice at least 15 minutes, so the early stop only trims stragglers. The resumed launch gets at most `WRAP_UP_LEAD_MS`, so an early stop shortens the wait. An armed time for a session that cannot be named is recorded as skipped, and the launch keeps its deadline.

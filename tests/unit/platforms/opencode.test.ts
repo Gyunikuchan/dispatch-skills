@@ -193,23 +193,25 @@ test("`Variant unavailable` retries once without effort", async () => {
 
   const run = await launchDelegate(withSettings(opencode), base, "cli", p);
   assert.equal(run.outcome.status, "ok");
-  assert.equal(run.attempts, 2);
+  assert.equal(p.launches.length, 2);
   // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
   assert.ok(p.launches[0]?.argv.includes("lmstudio/qwen#high"));
   // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
   assert.ok(p.launches[1]?.argv.includes("lmstudio/qwen"));
 
+  const rejecting = ports([
+    result("", 1, "Variant unavailable"),
+    result("", 1, "Variant unavailable"),
+  ]);
+
   const twice = await launchDelegate(
     withSettings(opencode),
     base,
     "cli",
-    ports([
-      result("", 1, "Variant unavailable"),
-      result("", 1, "Variant unavailable"),
-    ])
+    rejecting
   );
 
-  assert.equal(twice.attempts, 2);
+  assert.equal(rejecting.launches.length, 2);
   assert.equal(twice.outcome.status, "fail");
 });
 

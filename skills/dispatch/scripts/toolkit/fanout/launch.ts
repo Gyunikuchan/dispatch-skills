@@ -15,7 +15,7 @@ import type { HandlerContext } from "../handler.ts";
 import { present } from "../narrow.ts";
 import { clipBytes, summaryWithItems } from "../output.ts";
 import { nativeSummaryItems } from "./store.ts";
-import type { cliWaveState, fallbacksOf, NativeOutcome } from "./store.ts";
+import type { fallbacksOf, FanoutState, NativeOutcome } from "./store.ts";
 
 export const parsePinsFlag = (raw: unknown): Pins | null => {
   if (raw === undefined || raw === null) {
@@ -191,10 +191,7 @@ export const fallbackNote = (fallbacks: ReturnType<typeof fallbacksOf>) => {
   );
 };
 
-const nativePendingNote = (
-  count: number,
-  wave: ReturnType<typeof cliWaveState>
-) => {
+const nativePendingNote = (count: number, wave: FanoutState["wave"]) => {
   const noun = count === 1 ? "native slot pending" : "native slots pending";
 
   // Review and delegate run list native entries under different result keys, so the text names neither.
@@ -211,7 +208,7 @@ const nativePendingNote = (
 /** `before` and `after` surround the pending note in its summary. */
 export const nativePendingReply = <T>(
   native: readonly NativeOutcome[],
-  wave: ReturnType<typeof cliWaveState>,
+  wave: FanoutState["wave"],
   { value, before, after }: { value: T; before: string; after: string }
 ) => ({
   ok: false,

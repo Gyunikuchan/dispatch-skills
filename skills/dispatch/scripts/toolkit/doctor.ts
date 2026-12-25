@@ -248,7 +248,7 @@ export const doctorFault = (error: unknown) =>
 
 const withProbe = async (
   { report, reasoning }: ReturnType<typeof readDoctor>,
-  probeDeps?: ProbeDeps
+  probeDeps: ProbeDeps
 ) => {
   if (report.config.problems.length) {
     return report;

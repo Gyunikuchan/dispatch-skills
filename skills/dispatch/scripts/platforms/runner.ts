@@ -20,7 +20,7 @@ import { nextLaunch, WRAP_UP_LEAD_MS } from "./next-launch.ts";
 import { startOwned } from "./owned-process.ts";
 import { KILL_ESCALATION_MS, sanitizeEnv } from "./process-policy.ts";
 import { failOutcome } from "./response.ts";
-import { launchMarksOf, NEW_SESSION } from "./types.ts";
+import { launchMarksOf, NEW_SESSION, stalledLogOf } from "./types.ts";
 import type {
   Clock,
   DelegateRequest,
@@ -35,6 +35,7 @@ import type {
   ProcessPort,
   ProcessResult,
   RunOutcome,
+  RunResult,
   RunnerFs,
   SessionBaseline,
   StdoutReport,
@@ -153,25 +154,11 @@ const record = (
 const refuse = (
   call: Call,
   outcome: Failure,
-  {
-    attempts = 0,
-    briefFile = null,
-    steps,
-  }: {
-    attempts?: number;
-    briefFile?: string | null;
-    steps?: readonly LifecycleStep[] | undefined;
-  } = {}
-) => {
+  steps?: readonly LifecycleStep[]
+): RunResult => {
   record(call, steps, { launched: false, outcome: outcome.cls });
 
-  return {
-    outcome,
-    result: null,
-    attempts,
-    briefFile,
-    invocations: call.invocations,
-  };
+  return { outcome, invocations: call.invocations };
 };
 
 // SECTION: Sessions
@@ -222,7 +209,6 @@ const readSession = (
   }
 };
 
-/** The window ends where the resume window starts. */
 const reportInterrupted = (run: Run, open: LaunchStart, sessionId: string) => {
   const endMs = run.ports.clock.now();
 
@@ -374,7 +360,7 @@ const launchCurrent = async (
         ? clock.now()
         : Math.max(clock.now(), run.previousEndMs + 1);
 
-    if (req.collectUsage === true) {
+    if (req.collectDiagnostics === true) {
       notifyObserver(() => {
         req.onLaunch?.({ startMs, ...marks });
       });
@@ -478,7 +464,7 @@ const recordLaunch = (
 
   let read: SessionRead | undefined;
 
-  if (req.collectUsage === true) {
+  if (req.collectDiagnostics === true) {
     read =
       unseparated || measuredId === null
         ? { complete: false }
@@ -577,16 +563,13 @@ const startRun = (call: Call, binary: string): Run => {
   });
 };
 
-const finish = (run: Run, outcome: RunOutcome, ended: Ended) => {
+const finish = (run: Run, outcome: RunOutcome, ended: Ended): RunResult => {
   const sessionId =
     sessionOf(run, ended.report, ended.result) ??
     validSessionId(run.current.resume);
 
   return {
     outcome: sessionId === null ? outcome : { ...outcome, sessionId },
-    result: ended.result,
-    attempts: run.attempts,
-    briefFile: run.current.briefFile,
     invocations: run.invocations,
   };
 };
@@ -596,7 +579,7 @@ const copyStalled = (
   { stdout }: ProcessResult
 ) => {
   try {
-    const stalledPath = `${req.logPath}.stalled`;
+    const stalledPath = stalledLogOf(req.logPath);
     let existing = "";
 
     try {
@@ -675,7 +658,7 @@ const runLaunches = async (run: Run) => {
 
   for (;;) {
     const steps: LifecycleStep[] | undefined =
-      req.collectLifecycle === true && spec.confirmTeardown === true
+      req.collectDiagnostics === true && spec.confirmTeardown === true
         ? []
         : undefined;
 
@@ -696,11 +679,7 @@ const runLaunches = async (run: Run) => {
         throw attempt.error;
       }
 
-      return refuse(run, attempt.outcome, {
-        attempts: run.attempts,
-        briefFile: run.current.briefFile,
-        steps,
-      });
+      return refuse(run, attempt.outcome, steps);
     }
 
     const { result, named } = attempt;
@@ -1072,7 +1051,7 @@ export const launchDelegate = async (
         env: ports.env,
         unlink: ports.fs.unlink,
       },
-      request.collectLifecycle === true ? call.preflight : undefined
+      request.collectDiagnostics === true ? call.preflight : undefined
     );
 
     if (resolved.kind === "fail") {
@@ -1089,7 +1068,7 @@ export const launchDelegate = async (
     const run = startRun(call, binary);
 
     if (
-      call.req.collectUsage === true &&
+      call.req.collectDiagnostics === true &&
       call.req.openLaunch !== undefined &&
       hasText(call.req.resume)
     ) {

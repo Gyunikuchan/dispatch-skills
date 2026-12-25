@@ -1314,10 +1314,9 @@ test("doctor run --probe reports probe-failed without the subprocess text", asyn
       ...f.deps,
       skillRoot,
       probe: {
+        ...f.deps.probe,
         discovery: {
-          resolve: () => ({ status: "path" as const, path: "codex" }),
-          doctor: () => [],
-          probes: 0,
+          resolve: () => "codex",
         },
         spawn: (binary: string) => {
           calls.push(binary);

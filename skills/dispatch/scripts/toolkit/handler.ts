@@ -73,7 +73,7 @@ export interface SlotRequest extends DelegateRequest {
 }
 
 export interface CliDeps {
-  probe?: ProbeDeps;
+  probe: ProbeDeps;
   readStdin?: () => string;
   hostUsageFs?: HostUsageFs;
   delegate: (

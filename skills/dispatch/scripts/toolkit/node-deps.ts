@@ -32,7 +32,7 @@ export const nodeDeps = (): CliDeps => {
 
   const modes = (platform: PlatformId) =>
     SPECS[platform].modes
-      .filter((mode) => discovery.resolve(platform, mode.id).status === "path")
+      .filter((mode) => discovery.resolve(platform, mode.id) !== null)
       .map((mode) => mode.id);
 
   return {
@@ -61,7 +61,7 @@ export const nodeDeps = (): CliDeps => {
         fs: nodeRunnerFs,
         env: process.env,
         osEnv,
-        binary: discovery.resolve(platform, mode).path,
+        binary: discovery.resolve(platform, mode),
         nonce: crypto.randomUUID,
         clock: nodeClock,
         readSession: (query) =>

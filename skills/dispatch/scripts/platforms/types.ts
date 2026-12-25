@@ -58,15 +58,14 @@ export type LaunchStart = { startMs: number } & LaunchMarks;
 export interface DelegateRequest {
   onInvocation?: (row: Invocation) => void;
   onResume?: (sessionId: string, resumesUsed: number) => void;
-  /** Called before each process starts; only with `collectUsage`. */
+  /** Called before each process starts; only with `collectDiagnostics`. */
   onLaunch?: (launch: LaunchStart) => void;
   /** Start of a launch an earlier process began without recording; the resume records it first. */
   openLaunch?: LaunchStart;
-  collectUsage?: boolean;
+  /** Set only by the diagnostics observer: the runner then reads session records for usage, and a spec with `confirmTeardown` or `resolveLaunch` records bounded lifecycle steps. */
+  collectDiagnostics?: boolean;
   /** The baseline that the resumed session's last invocation row carried. */
   baseline?: SessionBaseline;
-  /** Set only by the diagnostics observer; a spec with `confirmTeardown` or `resolveLaunch` then records bounded lifecycle steps. */
-  collectLifecycle?: boolean;
   promptPath: string;
   model: string | null;
   effort: string | null;
@@ -178,6 +177,9 @@ export interface LifecycleStep {
   budgetMs: number;
   outcome: (typeof LIFECYCLE_OUTCOMES)[number];
 }
+
+/** Where the output of a launch that another launch replaces is kept, beside the log. */
+export const stalledLogOf = (logPath: string) => `${logPath}.stalled`;
 
 /** `outcome` is `ok` or a failure class (`launch-failed` when the launch threw). */
 export interface Invocation extends LaunchMarks {

@@ -2,17 +2,24 @@ import path from "node:path";
 
 import type { Phases } from "../lib/config-types.ts";
 import { strictlyWithin, toPosixPath } from "../lib/fs-ext.ts";
-import { isRecord } from "../lib/json.ts";
 import type { Level } from "../lib/level.ts";
 import type { Manifest } from "../lib/session.ts";
+import type { createWorktree } from "./brief.ts";
+import type { CheckRecord, checkAction } from "./check.ts";
+import type { deliver } from "./deliver.ts";
 import { commandStates } from "./evidence.ts";
 import { confirmGate, gate, levelGate } from "./gates.ts";
+import type { Handler } from "./handler.ts";
 import {
   integrationRecord,
   landedDelivery,
   pendingIntegration,
   pendingSync,
 } from "./integration-state.ts";
+import type { land } from "./land.ts";
+import type { ledgerAppend } from "./ledger-command.ts";
+import type { lintRun } from "./lint-command.ts";
+import type { OwedRound } from "./lite-debt.ts";
 import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
 import { loadPlan, taskSection } from "./plan-view.ts";
@@ -24,14 +31,21 @@ import {
   rowsOf,
 } from "./records.ts";
 import type { BoundPaths, Fold, Hashes } from "./records.ts";
+import type { reviewRun } from "./review.ts";
 import { candidate, isStale } from "./writer-state.ts";
 
 export const HINT_MAX_BYTES = 240;
 
-export interface HintView {
+/** What `H` returns when a hint can follow it. */
+type ReplyValue<H extends Handler> = Exclude<
+  Awaited<ReturnType<H>>,
+  { ok: false }
+>["value"];
+
+export interface HintView<Value = unknown> {
   readonly fold: Fold;
   readonly current: Hashes;
-  readonly value: unknown;
+  readonly value: Value;
   readonly session: string;
   readonly manifest: Manifest;
   readonly phases: Phases;
@@ -39,33 +53,21 @@ export interface HintView {
   readonly codingLaunch: (level: Level) => string | undefined;
 }
 
-export type HintRule = (view: HintView) => string | undefined;
+export type HintRule<H extends Handler = Handler> = {
+  // oxlint-disable-next-line typescript/method-signature-style -- a method compares its parameter loosely, so one contract table can hold the rules of different handlers.
+  rule(view: HintView<ReplyValue<H>>): string | undefined;
+}["rule"];
 
 const formatHint = (text: string) =>
   clipBytes(text.replaceAll(/[\r\n]+/gu, " "), HINT_MAX_BYTES);
 
-const verifiedLiveTree = (value: unknown) => {
-  const checked: unknown = isRecord(value) ? value["checks"] : undefined;
+const verifiedLiveTree = (checks: readonly CheckRecord[] = []) => {
+  const tree = checks[0]?.tree;
 
-  if (!Array.isArray(checked) || checked.length === 0) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the unchecked and verified branches.
-    return undefined;
-  }
-
-  const rows: readonly unknown[] = checked;
-  const [head] = rows;
-  const first = isRecord(head) ? head["tree"] : undefined;
-
-  return typeof first === "string" &&
-    first &&
-    rows.every(
-      (row) =>
-        isRecord(row) &&
-        row["clean"] === true &&
-        row["before"] === row["after"] &&
-        row["tree"] === first
-    )
-    ? first
+  return checks.every(
+    (row) => row.clean && row.before === row.after && row.tree === tree
+  )
+    ? tree
     : undefined;
 };
 
@@ -106,47 +108,39 @@ const briefInSession = (session: string, briefPath: string) =>
 
 const FIX_VALUES = "(fix: proposed | alternative: <reason> if accepted)";
 
-const owedRound = (owedLite: unknown) =>
-  isRecord(owedLite) &&
-  typeof owedLite["review"] === "string" &&
-  typeof owedLite["round"] === "number"
-    ? {
-        review: owedLite["review"].replaceAll(/[\r\n]+/gu, " "),
-        round: owedLite["round"],
-      }
-    : undefined;
-
 const OWED_PREFIX = "; owed fix-review-lite note: ";
 
 // A name clipped to this many bytes still identifies the review.
 const OWED_NAME_BYTES = 16;
 
-const withOwedClause = (
-  hint: string,
-  owed: { review: string; round: number }
-) => {
+const withOwedClause = (hint: string, owed: OwedRound) => {
   const tail = ` round ${owed.round}`;
+  const review = owed.review.replaceAll(/[\r\n]+/gu, " ");
 
   const room =
     HINT_MAX_BYTES - Buffer.byteLength(`${hint}${OWED_PREFIX}${tail}`, "utf-8");
 
-  return `${hint}${OWED_PREFIX}${clipBytes(owed.review, Math.max(room, 3))}${tail}`;
+  return `${hint}${OWED_PREFIX}${clipBytes(review, Math.max(room, 3))}${tail}`;
 };
 
-const completedReviewHint = (value: unknown, bound: BoundPaths) => {
-  if (!isRecord(value) || value["skipped"] === true) {
+const completedReviewHint = (
+  value: ReplyValue<typeof reviewRun>,
+  bound: BoundPaths
+) => {
+  if (!("findingsCount" in value)) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
     return undefined;
   }
 
-  const { findingsCount, rulingsFile, stepBackDue, owedLite } = value;
+  const {
+    findingsCount,
+    rulingsFile,
+    stepBackDue: stepBack,
+    owedLite: owed,
+  } = value;
 
-  const stepBack = stepBackDue === true;
-
-  const owed = owedRound(owedLite);
-
-  if (stepBack || Number(findingsCount) > 0) {
-    if (typeof rulingsFile !== "string") {
+  if (stepBack || findingsCount > 0) {
+    if (rulingsFile === undefined) {
       // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
       return undefined;
     }
@@ -168,11 +162,6 @@ const completedReviewHint = (value: unknown, bound: BoundPaths) => {
     );
 
     return owed === undefined ? hint : withOwedClause(hint, owed);
-  }
-
-  if (findingsCount !== 0) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-    return undefined;
   }
 
   // NOTE: the owed round is behind this one, so no lite brief can address it; a clean round has no findings hint to keep.
@@ -245,7 +234,7 @@ const landable = (fold: Fold, plan: ReturnType<typeof loadPlan>) => {
 const landedTreeProven = (
   fold: Fold,
   checks: readonly string[],
-  checked: unknown
+  checked: readonly CheckRecord[] | undefined
 ) => {
   if (checks.length === 0 || rowsOf(fold, "integrate", "done").length === 0) {
     return true;
@@ -274,7 +263,7 @@ const landedTreeProven = (
   );
 };
 
-const landHint = (view: HintView, checked?: unknown) => {
+const landHint = (view: HintView, checked?: readonly CheckRecord[]) => {
   const { fold, manifest } = view;
   const integration = runningIntegration(view);
   const plan = integration && loadPlan(fold, manifest);
@@ -292,12 +281,13 @@ const landHint = (view: HintView, checked?: unknown) => {
   );
 };
 
-export const checkRunHint: HintRule = (view) => landHint(view, view.value);
+export const checkRunHint: HintRule<typeof checkAction> = (view) =>
+  landHint(view, "checks" in view.value ? view.value.checks : undefined);
 
-export const landRunHint: HintRule = (view) =>
-  landHint(view, isRecord(view.value) ? view.value["check"] : undefined);
+export const landRunHint: HintRule<typeof land> = (view) =>
+  landHint(view, view.value.check?.checks);
 
-export const reviewRunHint: HintRule = (view) => {
+export const reviewRunHint: HintRule<typeof reviewRun> = (view) => {
   const bound = confirmedBinding(view);
 
   return bound && completedReviewHint(view.value, bound);
@@ -310,12 +300,10 @@ const startsScopeRound = (fold: Fold) => {
   return last?.kind === "confirm" && last.by === "user" && !binding(fold);
 };
 
-export const lintRunHint: HintRule = (view) => {
-  const step = isRecord(view.value) ? view.value["confirm"] : undefined;
+export const lintRunHint: HintRule<typeof lintRun> = (view) => {
+  const step = "confirm" in view.value ? view.value.confirm : undefined;
 
-  return isRecord(step) &&
-    step["deduped"] === false &&
-    startsScopeRound(view.fold)
+  return step?.deduped === false && startsScopeRound(view.fold)
     ? SCOPE_ROUND
     : landHint(view);
 };
@@ -367,45 +355,37 @@ const approvalHint = (view: HintView) => {
     : "Seed increments — help increment — status show --resume --session <session>";
 };
 
-export const ledgerAppendHint: HintRule = (view) => {
-  const deduped = isRecord(view.value) && view.value["deduped"] === true;
+export const ledgerAppendHint: HintRule<typeof ledgerAppend> = (view) =>
+  (view.value.deduped ? undefined : freshRecordHint(view)) ??
+  approvalHint(view) ??
+  landHint(view);
 
-  return (
-    (deduped ? undefined : freshRecordHint(view)) ??
-    approvalHint(view) ??
-    landHint(view)
-  );
-};
-
-export const worktreeCreateHint: HintRule = (view) => {
+export const worktreeCreateHint: HintRule<typeof createWorktree> = (view) => {
   const { value, session } = view;
-  const task = isRecord(value) ? value["task"] : undefined;
-  const briefPath = isRecord(value) ? value["briefPath"] : undefined;
 
-  if (typeof task !== "string" || !runningIntegration(view)) {
+  if (!runningIntegration(view)) {
     return landHint(view);
   }
 
-  return typeof briefPath === "string"
+  return "briefPath" in value
     ? boundedHint(
         (file) =>
           `Launch writer — help worktree create — launch the writer on ${file} under <session>`,
-        briefInSession(session, briefPath),
+        briefInSession(session, value.briefPath),
         "<briefPath>"
       )
     : boundedHint(
         (name) =>
           `Render brief — help brief render — brief render ${name} --session <session> --host <platform>`,
-        task,
+        value.task,
         "<task>"
       );
 };
 
-export const worktreeDeliverHint: HintRule = (view) => {
+export const worktreeDeliverHint: HintRule<typeof deliver> = (view) => {
   const { value } = view;
 
-  return isRecord(value) &&
-    (value["committed"] === true || value["noop"] === true) &&
+  return (value.committed || ("noop" in value && value.noop)) &&
     runningIntegration(view)
     ? "Complete report — help report complete — report complete --session <session>"
     : landHint(view);
@@ -418,12 +398,12 @@ export const reportCompleteHint: HintRule = (view) =>
 
 export const stepHint = (
   rule: false | HintRule | undefined,
-  { ok, reason }: { ok: boolean; reason?: string | undefined },
+  ok: boolean,
   read: () => HintView
 ) => {
   let hint: string | undefined;
 
-  if (rule !== false && ok && reason !== "native-pending") {
+  if (rule !== false && ok) {
     try {
       const view = read();
 

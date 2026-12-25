@@ -9,15 +9,9 @@ import type { ModeId } from "./types.ts";
 
 export interface DiscoveryFs {
   list: (dir: string) => readonly string[];
-  exists: (file: string) => boolean;
   /** Launchable regular file (POSIX execute bit; Windows: exists). */
   executable: (file: string) => boolean;
 }
-
-type Resolution =
-  | { status: "path"; path: string }
-  | { status: "missing"; path: null }
-  | { status: "unlaunchable"; path: string };
 
 const isAbsolute = (file: string) => /^(?:[a-zA-Z]:[/\\]|[/\\])/u.test(file);
 
@@ -63,77 +57,48 @@ const onPath = (name: string, env: OsEnv) => {
 };
 
 export interface Discovery {
-  resolve: (platform: PlatformId, mode: ModeId) => Resolution;
+  /** The launchable binary of the mode; null when no candidate launches. */
+  resolve: (platform: PlatformId, mode: ModeId) => string | null;
 }
 
 export const createDiscovery = (env: OsEnv, fs: DiscoveryFs): Discovery => {
-  const cache = new Map<string, Resolution>();
-  const probed = new Map<string, "exec" | "present" | "absent">();
+  const cache = new Map<string, string | null>();
+  const probed = new Map<string, boolean>();
 
-  const probe = (file: string) => {
-    const known = probed.get(file);
+  const executable = (file: string) => {
+    const known = probed.get(file) ?? fs.executable(file);
 
-    if (known) {
-      return known;
-    }
+    probed.set(file, known);
 
-    let state: "exec" | "present" | "absent";
-
-    if (fs.exists(file)) {
-      state = fs.executable(file) ? "exec" : "present";
-    } else {
-      state = "absent";
-    }
-
-    probed.set(file, state);
-
-    return state;
+    return known;
   };
 
-  const resolve = (platform: PlatformId, mode: ModeId) => {
-    const key = `${platform}:${mode}`;
-    const hit = cache.get(key);
-
-    if (hit) {
-      return hit;
-    }
-
+  const search = (platform: PlatformId, mode: ModeId) => {
     const spec = SPECS[platform].modes.find((entry) => entry.id === mode);
-    let unlaunchable: string | null = null;
-    let found: Resolution | null = null;
 
     for (const candidate of spec ? spec.candidates(env) : []) {
       const paths = isAbsolute(candidate)
         ? expandCandidate(candidate, fs)
         : onPath(candidate, env);
 
-      for (const file of paths) {
-        const state = probe(file);
+      const found = paths.find(executable);
 
-        if (state === "exec") {
-          found = { status: "path", path: file };
-          break;
-        }
-
-        if (state === "present") {
-          unlaunchable ??= file;
-        }
-      }
-
-      if (found) {
-        break;
+      if (found !== undefined) {
+        return found;
       }
     }
 
-    const result: Resolution =
-      found ??
-      (unlaunchable === null
-        ? { status: "missing", path: null }
-        : { status: "unlaunchable", path: unlaunchable });
+    return null;
+  };
 
-    cache.set(key, result);
+  const resolve = (platform: PlatformId, mode: ModeId) => {
+    const key = `${platform}:${mode}`;
+    const hit = cache.get(key);
+    const found = hit === undefined ? search(platform, mode) : hit;
 
-    return result;
+    cache.set(key, found);
+
+    return found;
   };
 
   return { resolve };
@@ -148,7 +113,6 @@ export const createNodeDiscovery = (osEnv: OsEnv) =>
         return [];
       }
     },
-    exists: nodeFs.existsSync,
     executable(file) {
       try {
         const stat = nodeFs.statSync(file);

@@ -13,10 +13,11 @@ import {
   launchMarksOf,
   MAX_RESUMES,
   NEW_SESSION,
+  stalledLogOf,
 } from "../../platforms/types.ts";
 import type { LaunchStart, SessionBaseline } from "../../platforms/types.ts";
 import type { Position } from "../../policy/cascade.ts";
-import { savedOutcome } from "./store.ts";
+import { LOGS_DIR, savedOutcome } from "./store.ts";
 
 export const MAX_REPORT_RESUMES = 3;
 
@@ -55,7 +56,6 @@ interface SavedPlace {
   platform: string;
   model: string | null;
   mode: string;
-  position: Position;
 }
 
 type SavedSession = Omit<VoiceSession, "baseline"> & {
@@ -68,10 +68,7 @@ const isSavedPlace = (value: unknown): value is SavedPlace =>
   typeof value["physicalSlot"] === "string" &&
   typeof value["platform"] === "string" &&
   (value["model"] === null || typeof value["model"] === "string") &&
-  typeof value["mode"] === "string" &&
-  isRecord(value["position"]) &&
-  isCount(value["position"]["model"]) &&
-  isCount(value["position"]["mode"]);
+  typeof value["mode"] === "string";
 
 const isSavedSession = (value: unknown): value is SavedSession =>
   isRecord(value) &&
@@ -106,7 +103,7 @@ const validOpenLaunch = (value: unknown): LaunchStart | undefined => {
 };
 
 const stateFile = (dir: string, slot: string) =>
-  path.join(dir, "logs", `${slot}.state.json`);
+  path.join(dir, LOGS_DIR, `${slot}.state.json`);
 
 const readSaved = (file: string) => {
   let saved: unknown;
@@ -135,7 +132,7 @@ export const openVoiceSession = (
 ) => {
   const { physicalSlot, platform, models, modes, reportPromptPath } = voice;
   const statePath = stateFile(dir, logicalSlot);
-  const logPath = path.join(dir, "logs", `${logicalSlot}.log`);
+  const logPath = path.join(dir, LOGS_DIR, `${logicalSlot}.log`);
 
   // The log of the last launch; empty once it is kept in the stalled log and a new launch owns the file.
   let leftover = "";
@@ -145,7 +142,7 @@ export const openVoiceSession = (
     leftover = fs.readFileSync(logPath, "utf-8");
 
     if (leftover) {
-      fs.appendFileSync(`${logPath}.stalled`, leftover);
+      fs.appendFileSync(stalledLogOf(logPath), leftover);
     }
   } catch (error) {
     logPreserved = nodeErrorCode(error) === "ENOENT";
@@ -165,10 +162,23 @@ export const openVoiceSession = (
     }
   };
 
+  /** Found by name, because the launchable modes and the model order can differ between two calls. */
+  const placeOf = (saved: SavedPlace): Position | undefined => {
+    const model = models.indexOf(saved.model);
+    const mode = modes.indexOf(saved.mode);
+
+    return saved.physicalSlot === physicalSlot &&
+      saved.platform === platform &&
+      model !== -1 &&
+      mode !== -1
+      ? { model, mode }
+      : undefined;
+  };
+
   const startOf = (
     saved: SavedPlace & SavedSession
   ): VoiceStart | undefined => {
-    const { position, openLaunch } = saved;
+    const position = placeOf(saved);
     const baseline = savedBaseline(saved.baseline);
 
     const sessionId =
@@ -177,11 +187,7 @@ export const openVoiceSession = (
 
     if (
       sessionId === null ||
-      saved.physicalSlot !== physicalSlot ||
-      saved.platform !== platform ||
-      position.model >= models.length ||
-      position.mode >= modes.length ||
-      saved.model !== models[position.model] ||
+      position === undefined ||
       saved.resumesUsed >= MAX_RESUMES ||
       saved.reportResumes > MAX_REPORT_RESUMES ||
       baseline === undefined ||
@@ -200,7 +206,7 @@ export const openVoiceSession = (
         baseline,
       },
       position,
-      openLaunch: validOpenLaunch(openLaunch),
+      openLaunch: validOpenLaunch(saved.openLaunch),
     };
   };
 
@@ -217,21 +223,15 @@ export const openVoiceSession = (
       const outcome = savedOutcome(from, logicalSlot);
       const saved = readSaved(stateFile(from, logicalSlot));
       const sessionId = validSessionId(saved?.sessionId);
-
-      const position = {
-        model: saved ? models.indexOf(saved.model) : -1,
-        mode: saved ? modes.indexOf(saved.mode) : -1,
-      };
+      const position = saved && placeOf(saved);
 
       if (
         outcome?.state !== "done" ||
         outcome.responder.native ||
         outcome.responder.slot !== logicalSlot ||
-        saved?.physicalSlot !== logicalSlot ||
-        saved.platform !== platform ||
+        saved === undefined ||
         sessionId === null ||
-        position.model === -1 ||
-        position.mode === -1
+        position === undefined
       ) {
         return undefined;
       }
@@ -292,7 +292,7 @@ export const openVoiceSession = (
             const old = fs.readFileSync(logPath);
 
             if (old.length && !leftover) {
-              fs.appendFileSync(`${logPath}.stalled`, old);
+              fs.appendFileSync(stalledLogOf(logPath), old);
             }
 
             fs.writeFileSync(logPath, "");
@@ -315,7 +315,6 @@ export const openVoiceSession = (
           platform,
           model: models[position.model],
           mode: modes[position.mode],
-          position,
           ...session,
           openLaunch,
         });
