@@ -3,10 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import {
-  insertLedgerRows,
-  writeDb,
-} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { formatFixCommit } from "../../../skills/dispatch/scripts/toolkit/fix-commit.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
@@ -50,7 +46,6 @@ import { sessionFixture } from "../../helpers/session-world.ts";
 import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { openIntegration } from "./helpers/integration-git.ts";
 import type { IntegrationGit } from "./helpers/integration-git.ts";
-import { seedRows } from "./helpers/ledger-row.ts";
 import {
   reportPlan,
   append,
@@ -1605,44 +1600,6 @@ const addRuling = async (
     f.deps
   );
 
-// Stores a row past the append checks, which read the spec file.
-const seedRecord = (
-  f: Fixture,
-  row: { kind: string; key: string; data: JsonObject }
-) => {
-  const seq = foldLedger(f.session).lastSeq + 1;
-
-  writeDb(f.session, (tx) => {
-    insertLedgerRows(
-      tx,
-      seedRows([
-        { ...row, seq, by: "orchestrator", at: "2026-01-01T00:00:00.000Z" },
-      ])
-    );
-  });
-};
-
-// The spec file went away after the append.
-const seedMissingSpec = (f: Fixture, noOp: boolean) => {
-  seedRecord(f, {
-    kind: "integrate",
-    key: "verification:missing-spec",
-    data: {
-      phase: "verification",
-      cycle: 1,
-      outcome: noOp ? "no-op" : "partial",
-      head: HEAD,
-      reason: "cycle 1 reason",
-      open: [],
-      spec: "missing.spec.md",
-      ...(!noOp && {
-        report: "verification/report.txt",
-        rows: [inspectedRow("A1", "REQ-1", { cycle: 1, evidence: [] })],
-      }),
-    },
-  });
-};
-
 const withProof = async (body: (f: ProofFixture) => Promise<void>) => {
   const f = await fixture();
 
@@ -1883,16 +1840,6 @@ test("report render proof warnings name each spec form and stay silent for a no-
   assert.deepEqual(await warningsOf({}, true), [
     "no spec named; REQ gaps not computed",
   ]);
-
-  for (const noOp of [false, true]) {
-    await withProof(async (f) => {
-      seedMissingSpec(f, noOp);
-
-      assert.deepEqual(warningLines(await renderedProof(f)), [
-        "spec missing.spec.md cannot be read; REQ gaps not computed",
-      ]);
-    });
-  }
 });
 
 test("report render proof warnings join concerns of either target", async () => {

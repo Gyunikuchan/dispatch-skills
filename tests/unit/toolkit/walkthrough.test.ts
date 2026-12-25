@@ -1505,7 +1505,10 @@ test("proof images render a session path with a lone surrogate", () => {
 test("proof section strips terminal control sequences from record text and code text", () => {
   const text = proofSection(
     proof({
-      spec: { path: "docs/\u001B[31mx.spec.md" },
+      spec: {
+        path: "docs/\u001B[31mx.spec.md",
+        hash: `sha256:${"a".repeat(64)}`,
+      },
       rows: [
         claimRow({
           claim:
@@ -1584,7 +1587,10 @@ test("proof warnings list limits, concerns with dispositions, warnings and later
           alternative: "one lane...",
         },
       ],
-      warnings: ["REQ-6 has no row (gap)", "spec my_spec.md cannot be read"],
+      warnings: [
+        "REQ-6 has no row (gap)",
+        "spec my_spec.md has no readable REQ list",
+      ],
       laterNoOps: [{ cycle: 3, reason: "no verifier launched" }],
     })
   );
@@ -1601,7 +1607,7 @@ test("proof warnings list limits, concerns with dispositions, warnings and later
         "- Limit, cycle 1: no browser",
         String.raw`- Limit, cycle 2: \!\[x\](https://example.com/p.png) \<img src=x\> a|b`,
         "- Warning: REQ-6 has no row (gap)",
-        String.raw`- Warning: spec my\_spec.md cannot be read`,
+        String.raw`- Warning: spec my\_spec.md has no readable REQ list`,
         "",
         "</details>",
         "",

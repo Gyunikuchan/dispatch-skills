@@ -39,7 +39,7 @@ export interface ProofView {
   head: string;
   reason: string;
   dirty?: boolean;
-  spec?: { path: string; hash?: string };
+  spec?: { path: string; hash: string };
   report?: string;
   /** The other cycle and lane reports of the selected records. */
   reports: string[];
@@ -102,12 +102,10 @@ const recordWarnings = (
   proof: VerificationRow
 ) => {
   const warnings: string[] = [];
-  const { spec, specHash, gaps } = proof.data;
+  const { spec, gaps } = proof.data;
 
   if (spec === undefined) {
     warnings.push("no spec named; REQ gaps not computed");
-  } else if (specHash === undefined) {
-    warnings.push(`spec ${spec} cannot be read; REQ gaps not computed`);
   } else if (gaps !== undefined) {
     warnings.push(...gaps.map((gap) => `${gap} has no row (gap)`));
   } else if (proof.data.outcome !== "no-op") {
@@ -210,12 +208,8 @@ export const proofView = (
     head: proof.data.head,
     reason: proof.data.reason,
     ...(dirty === true && { dirty }),
-    ...(spec !== undefined && {
-      spec: {
-        path: spec,
-        ...(specHash !== undefined && { hash: specHash }),
-      },
-    }),
+    ...(spec !== undefined &&
+      specHash !== undefined && { spec: { path: spec, hash: specHash } }),
     ...(report !== undefined && { report }),
     reports,
     rechecks:

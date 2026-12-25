@@ -433,7 +433,7 @@ const proofSection = (
     ...meta([
       ...(proof.spec
         ? [
-            `- **Spec:** ${proofCode(proof.spec.path)}${proof.spec.hash === undefined ? "" : ` · ${hashPrefix(proof.spec.hash)}`}`,
+            `- **Spec:** ${proofCode(proof.spec.path)} · ${hashPrefix(proof.spec.hash)}`,
           ]
         : []),
       ...(proof.report === undefined
