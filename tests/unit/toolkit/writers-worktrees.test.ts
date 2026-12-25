@@ -3,7 +3,6 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import type { TestContext } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
@@ -808,7 +807,7 @@ const lintWarned = withFields({
   lintWarnings: optional(listOf(text)),
 });
 
-const briefReady = async (t: TestContext, source: string, files = {}) => {
+const briefReady = async (source: string, files = {}) => {
   const r = await checkRepo(source, files);
   skipLowApproval(r);
   await r.level();
@@ -817,9 +816,8 @@ const briefReady = async (t: TestContext, source: string, files = {}) => {
 };
 
 describe("writer brief lint gate", () => {
-  it("refuses a briefed create on a plan with lint errors and leaves no worktree, record or brief", async (t) => {
+  it("refuses a briefed create on a plan with lint errors and leaves no worktree, record or brief", async () => {
     const r = await briefReady(
-      t,
       FILE_PLAN.replace("implements behavior.", "see `src/file.ts:9`.")
     );
 
@@ -836,12 +834,12 @@ describe("writer brief lint gate", () => {
     );
   });
 
-  it("returns every lint warning from a briefed create and brief render, and no key for a clean plan", async (t) => {
+  it("returns every lint warning from a briefed create and brief render, and no key for a clean plan", async () => {
     for (const [source, codes] of [
       [warnedPlan(), ["missing-seams", "missing-section"]],
       [cleanPlan(), []],
     ] as const) {
-      const r = await briefReady(t, source);
+      const r = await briefReady(source);
 
       for (const args of [
         briefedCreate("T1"),
@@ -864,9 +862,8 @@ describe("writer brief lint gate", () => {
     }
   });
 
-  it("briefs a later task after a landed task shortened a file that the plan cites by line", async (t) => {
+  it("briefs a later task after a landed task shortened a file that the plan cites by line", async () => {
     const r = await briefReady(
-      t,
       twoTaskPlan("T1").replace("other.", "follows `src/file.ts:3`."),
       { "src/file.ts": "one\ntwo\nthree\n" }
     );
