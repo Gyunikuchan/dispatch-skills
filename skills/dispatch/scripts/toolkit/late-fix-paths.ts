@@ -18,6 +18,8 @@ const matchesDeclared = (diffPath: string, declared: readonly string[]) => {
 
 const DOC_PATH = /\.(?:md|mdx|txt|rst|adoc)$/iu;
 
+export const isDocPath = (file: string) => DOC_PATH.test(normalizePath(file));
+
 /** `pinned` also holds the files of each task that owns a `check` criterion, because tests run against them. */
 export interface LateFixScope {
   testPaths: readonly string[];
@@ -72,7 +74,7 @@ export const requiredLateFixPaths = (
 ) =>
   files.filter(
     (file) =>
-      !DOC_PATH.test(normalizePath(file)) ||
+      !isDocPath(file) ||
       isTestOwned(file, scope) ||
       matchesDeclared(file, scope.pinned) ||
       !matchesDeclared(file, scope.declared)

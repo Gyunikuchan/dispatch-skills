@@ -23,10 +23,9 @@ import {
 import { REQUIRED_RULES_BY_CONSUMER } from "../../skills/dispatch/scripts/toolkit/domain/quality-families.ts";
 import type { QualityConsumer } from "../../skills/dispatch/scripts/toolkit/domain/quality-families.ts";
 import { parseSpec } from "../../skills/dispatch/scripts/toolkit/domain/spec.ts";
+import { checkStory } from "../../skills/dispatch/scripts/toolkit/domain/story.ts";
 import { reviewPrompt } from "../../skills/dispatch/scripts/toolkit/prompts.ts";
 import { isRelativeLinkTarget } from "../../skills/dispatch/scripts/toolkit/template-blocks.ts";
-import { renderWalkthrough } from "../../skills/dispatch/scripts/toolkit/walkthrough.ts";
-import type { WalkthroughView } from "../../skills/dispatch/scripts/toolkit/walkthrough.ts";
 import { defined, narrow } from "../helpers/guards.ts";
 import { markdownFiles, readOverlay } from "./scan.ts";
 
@@ -85,31 +84,6 @@ test("a rendered review prompt lists its per-round sections before the closing C
   ]);
   assert.match(prompt.trimEnd(), /- Scope: Re-review round 2$/u);
 });
-
-const headings = (text: string) =>
-  [...text.matchAll(/^##? .+$/gmu)].flatMap((match) =>
-    match[0].startsWith("## ") ? [match[0]] : []
-  );
-
-const summaryLabels = (text: string) =>
-  [
-    ...text.matchAll(
-      /^- \*\*(?<g1>What|Delivery|Artifacts|Summary|Counts):\*\*/gmu
-    ),
-  ].map((match) => match[1]);
-
-// Counts and placeholders differ between the skeleton and a render; the label text must not.
-const foldLabels = (text: string) =>
-  [
-    ...new Set(
-      [...text.matchAll(/^\s*<summary>(?<label>.+)<\/summary>$/gmu)].map(
-        (match) =>
-          defined(match.groups?.["label"])
-            .replace(/\((?:<n>|\d+)\)$/u, "(<n>)")
-            .replace(/^Round (?:<n>|\d+)/u, "Round <n>")
-      )
-    ),
-  ].toSorted();
 
 // NOTE: fences are ````markdown only when the body holds fenced blocks.
 const skeletonOf = (template: string) =>
@@ -211,175 +185,20 @@ test("templates: skeletons parse under layered lint", async (t) => {
   );
 
   await t.test(
-    "walkthrough template headings and summary labels match the renderer",
+    "walkthrough template story example passes the story check",
     () => {
-      const template = readTemplate("walkthrough.md");
+      const example = /```json\n(?<body>[\s\S]*?)```/u.exec(
+        readTemplate("walkthrough.md")
+      )?.groups?.["body"];
 
-      const skeleton = skeletonOf(template);
-
-      const example: WalkthroughView = {
-        title: "Example",
-        specPath: "example.spec.md",
-        specHash: `sha256:${"a".repeat(64)}`,
-        planPath: "example.plan.md",
-        planHash: `sha256:${"b".repeat(64)}`,
-        risk: "med",
-        repositoryRoot: ".",
-        verificationContext: {
-          seams: [],
-          executedChecks: [],
-          waivedChecks: [],
-          inspectedChecks: [],
-          declaredUnrunChecks: [],
-        },
-        visuals: null,
-        delivered: null,
-        glance: {
-          what: "The example shows the result.",
-        },
-        focus: { bullets: [] },
-        tasks: [
-          {
-            id: "T1",
-            title: "Add a file",
-            outcome: "The new file supports the feature.",
-          },
-        ],
-        statuses: [
-          {
-            criterion: "SC1",
-            state: "manual",
-            seq: 1,
-            quote: "approved",
-            evidence: "manual/proof.md",
-          },
-        ],
-        changes: [
-          {
-            action: "NEW",
-            path: "src/new.ts",
-            owners: [{ id: "T1", title: "Add a file" }],
-          },
-        ],
-        edits: [],
-        openEscalations: [],
-        deferredRulings: [],
-        deferredEscalations: [],
-        userRecords: [],
-        reviewRows: [],
-        reviewRounds: [],
-        reviewFixes: [],
-      };
-
-      const rendered = renderWalkthrough(example);
-
-      // Every fold and optional section appears once so the skeleton must match the renderer exactly.
-      const full = renderWalkthrough({
-        ...example,
-        delivered: {
-          integrated: 1,
-          total: 1,
-          source: "task/t1",
-          commit: "c".repeat(40),
-          noop: false,
-          branch: "feature",
-          ref: "HEAD",
-        },
-        visuals: { document: "plan", path: "example.plan.md" },
-        changes: [
-          ...example.changes,
-          { action: "MODIFY", path: "src/other.ts", owners: [] },
-        ],
-        edits: [
-          {
-            seq: 2,
-            artifact: "example.plan.md",
-            class: "tactical",
-            rationale: "clarify",
-            diffRef: "diffs/1.patch",
-            affects: [],
-          },
-        ],
-        reviewRows: [
-          {
-            review: "code-1",
-            id: "R1-F001",
-            round: 1,
-            severity: "MUST",
-            ruling: "accepted",
-            rationale: "fixed",
-          },
-        ],
-        reviewRounds: [
-          { review: "code-1", round: 1, findings: 1, path: "r1/findings.json" },
-        ],
-        runtimeProof: {
-          outcome: "partial",
-          cycle: 1,
-          head: "d".repeat(40),
-          reason: "exercised",
-          report: "verification/report.txt",
-          reports: [],
-          rechecks: [],
-          artifacts: ["verification/shot.png"],
-          rows: [
-            {
-              id: "A1",
-              req: "REQ-1",
-              claim: "Login works",
-              grade: "observed",
-              cycle: 1,
-              evidence: ["verification/shot.png"],
-              source: [],
-            },
-          ],
-          limits: [{ cycle: 1, text: "no browser" }],
-          concerns: [
-            {
-              id: "C1",
-              cycle: 1,
-              questions: "Is the session kept?",
-              evidence: "log",
-              alternative: "none",
-              disposition: { ruling: "accepted", rationale: "kept" },
-            },
-          ],
-          warnings: [],
-          cycles: [],
-          laterNoOps: [],
-          fixes: [
-            {
-              commit: "e".repeat(40),
-              reason: "retry",
-              state: "re-checked",
-              cycle: 2,
-            },
-          ],
-        },
-        verificationContext: {
-          seams: ["tests/a.test.ts"],
-          executedChecks: ["npm test"],
-          waivedChecks: [],
-          inspectedChecks: [],
-          declaredUnrunChecks: [],
-        },
+      const checked = checkStory(defined(example), {
+        files: null,
+        claims: [],
+        criteria: [],
+        ids: [],
       });
 
-      assert.deepEqual(headings(skeleton), headings(full));
-      assert.deepEqual(
-        headings(rendered),
-        headings(full).filter((heading) => heading !== "## Visuals")
-      );
-      assert.deepEqual(summaryLabels(skeleton), summaryLabels(full));
-      assert.deepEqual(foldLabels(skeleton), foldLabels(full));
-      assert.match(
-        rendered,
-        /\| \[T1 — Add a file\]\(example\.plan\.md#t1--add-a-file\) \| The new file supports the feature\. \| 1 \|\n\n<details>\n<summary>Changed files \(1\)<\/summary>\n\n- \*\*T1 — Add a file\*\*\n {2}- `src\/new\.ts` · created\n\n<\/details>/u
-      );
-      assert.match(
-        rendered,
-        /- \*\*Manual \(1\):\*\*\n {2}- SC1 · User evidence: manual\/proof\.md; quote: approved/u
-      );
+      assert.ok("story" in checked, JSON.stringify(checked));
     }
   );
 

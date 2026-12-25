@@ -12,6 +12,7 @@ export const TASK_ID_SOURCE = "T[1-9][0-9]*";
 export const INCREMENT_ID_SOURCE = "I[0-9]{2,}";
 export const REQ_ID_SOURCE = "REQ-[1-9][0-9]*";
 export const DEC_ID_SOURCE = "DEC-[1-9][0-9]*";
+export const DESIGN_DECISION_ID_SOURCE = "AD-[0-9]+";
 
 export const FINDING_ID_SOURCE = "R[0-9]+-F[0-9]{3,}";
 
@@ -32,7 +33,7 @@ export const isTaskId = whole(TASK_ID_SOURCE);
 export const isIncrementId = whole(INCREMENT_ID_SOURCE);
 export const isRequirementId = whole(REQ_ID_SOURCE);
 
-const wholeWords = (source: string) => {
+export const wholeWords = (source: string) => {
   const token = new RegExp(String.raw`(?<![\w-])(?:${source})\b`, "gu");
 
   return (text: string): readonly string[] => text.match(token) ?? [];

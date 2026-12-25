@@ -9,7 +9,6 @@ import {
   gatingSeverity,
   rejectionSettles,
 } from "./domain/severity.ts";
-import type { ParsedPlan } from "./domain/types.ts";
 import {
   criterionStatuses,
   currentTree,
@@ -26,12 +25,13 @@ import { nextOwedLite } from "./lite-debt.ts";
 import type { OwedLite } from "./lite-debt.ts";
 import { present } from "./narrow.ts";
 import { checks, loadPlan } from "./plan-view.ts";
-import { latest, openEscalations, rowsOf } from "./records.ts";
+import { openEscalations, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { admission } from "./review-admission.ts";
 import { roundApplies } from "./review-binding.ts";
 import { completedReviewRounds, reviewedRound } from "./review-state.ts";
 import type { CompletedRound } from "./review-state.ts";
+import { storyState } from "./story-state.ts";
 import {
   currentRuntimeVerification,
   openRechecks,
@@ -49,7 +49,7 @@ export const DELIVERY_REASONS = [
   "sync-review-required",
   "fix-review-lite-required",
   "verification-required",
-  "focus-required",
+  "story-required",
 ] as const satisfies readonly RefusalReason[];
 
 type DeliveryReason = (typeof DELIVERY_REASONS)[number];
@@ -64,7 +64,7 @@ type DeliveryRoute =
   | "verification-pending"
   | "review-settled"
   | "fix-review-lite-pending"
-  | "focus-required";
+  | "story-required";
 
 export interface DeliveryBlock {
   reason: DeliveryReason;
@@ -392,17 +392,34 @@ const owedCodeBlock = (
   message: `Fixes after review round ${owed.round} need a lite review; run brief fix-review-lite, rule its claims, append the skeleton that the brief returns, then rerun worktree deliver; owed for ${owed.commits.join(", ")}`,
 });
 
-// SECTION: focus
+// SECTION: story
 
-export const focusRefusal = (fold: Fold, plan: ParsedPlan) => {
-  const bullets = latest(fold, "focus")?.data.bullets ?? [];
+/** The message lists this many problems; `report render` returns all of them. */
+const PROBLEMS_SHOWN = 3;
 
-  return plan.risk.level !== "low" && bullets.length < 3
-    ? new ToolError(
-        "focus-required",
-        "At least three review focus bullets are required for med- or high-risk plans"
-      )
-    : undefined;
+export const storyRefusal = ({
+  path: file,
+  state,
+  problems,
+}: Awaited<ReturnType<typeof storyState>>) => {
+  if (state === "valid") {
+    return null;
+  }
+
+  const rest = problems.length - PROBLEMS_SHOWN;
+
+  const cause =
+    state === "missing"
+      ? "the file is missing"
+      : `${problems
+          .slice(0, PROBLEMS_SHOWN)
+          .map(({ part, message }) => `${part}: ${message}`)
+          .join("; ")}${rest > 0 ? `; and ${rest} more` : ""}`;
+
+  return new ToolError(
+    "story-required",
+    `No valid story at ${file}: ${cause}; write it by the walkthrough template and check it with report render`
+  );
 };
 
 // SECTION: predicate
@@ -421,7 +438,7 @@ export const rejectionBlock = (states: readonly RejectionState[]) => {
 
 /**
  * Both callers read the same gates in one order, so status routes the step that deliver would refuse. A missing automated row comes first; inspection rows, then the user's `manual-complete` rows, wait behind every step that can move the integration tree, so a later re-check cannot invalidate them.
- * Focus moves no tree, so it comes last.
+ * The story moves no tree, so it comes last.
  */
 export const deliveryReadiness = async (
   ctx: Pick<HandlerContext, "deps" | "session" | "manifest" | "phases">,
@@ -511,13 +528,13 @@ export const deliveryReadiness = async (
     return missingBlock;
   }
 
-  const focus = focusRefusal(fold, plan);
+  const story = storyRefusal(await storyState(ctx, fold, cwd));
 
-  return focus
+  return story
     ? {
-        reason: "focus-required",
-        route: "focus-required",
-        message: focus.message,
+        reason: "story-required",
+        route: "story-required",
+        message: story.message,
       }
     : null;
 };

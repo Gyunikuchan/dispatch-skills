@@ -224,11 +224,11 @@ export const reviewYieldFacts = (
             ...(isRecord(item) &&
               typeof item["locus"] === "string" &&
               typeof item["category"] === "string" &&
-              typeof item["defect"] === "string" && {
+              typeof item.defect === "string" && {
                 identity: {
                   locus: item["locus"],
                   category: item["category"],
-                  text: item["defect"],
+                  text: item.defect,
                   ...(Array.isArray(item["alternateTags"]) &&
                     item["alternateTags"].every(
                       (tag) => typeof tag === "string"

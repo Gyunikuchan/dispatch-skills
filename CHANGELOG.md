@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+Finish any open session on the version that started it.
+
+- **Breaking:** The walkthrough is now one self-contained HTML file (`<plan>.walkthrough.html`) instead of Markdown. It explains the change to someone with no context: status, why, what changed with its code and proof, what could still go wrong and what to check, with diffs and detail folded. It leaves out chat, hashes and local paths, and holds source code. GitHub and Gmail show it as raw code, so a recipient downloads it and opens it in a browser ([the walkthrough page](skills/dispatch/references/readme/implement.md#the-walkthrough-page)).
+- **Breaking:** Delivery and completion need a valid story at every risk level (`story-required`): your agent writes a short explanation and Dispatch checks its citations and proof. This replaces the `focus` record and `focus-required`.
+- On a medium- or high-risk plan, a `utility` agent with no project context reads the page once before delivery, and your agent corrects what it agrees with.
 - The diagnostics report shows the agents of `delegate run` as `voice`, not `reviewer`; runs captured earlier keep `reviewer`.
 
 ## [0.9.4] - 2026-12-25

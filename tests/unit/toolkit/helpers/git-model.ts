@@ -1504,6 +1504,10 @@ export const gitModel = (ignored: readonly string[] = []) => {
   const catFile = (checkout: Checkout, args: readonly string[]) => {
     const [mode, spec, ...extra] = args;
 
+    if (mode === "-s" && spec?.includes(":") === true && extra.length === 0) {
+      return sizeOf(checkout, spec);
+    }
+
     if (
       (mode !== "-e" && mode !== "-t") ||
       spec === undefined ||
@@ -1525,6 +1529,18 @@ export const gitModel = (ignored: readonly string[] = []) => {
     return at.kind === undefined
       ? fatal("git cat-file: could not get object info")
       : ok(`${at.kind}\n`);
+  };
+
+  // Only `cat-file -s <rev>:<path>` is modelled: the byte size of that blob.
+  const sizeOf = (checkout: Checkout, spec: string) => {
+    const rev = spec.slice(0, spec.indexOf(":"));
+    const file = spec.slice(rev.length + 1);
+    const entries = treeIshOf(checkout, rev);
+    const blob = entries?.get(file);
+
+    return blob === undefined
+      ? fatal(`path '${file}' does not exist in '${rev}'`)
+      : ok(`${blobs.get(blob)?.length}\n`);
   };
 
   // Only `show <rev>:<path>` is modelled: it prints that blob.

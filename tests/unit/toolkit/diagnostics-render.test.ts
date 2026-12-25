@@ -1391,7 +1391,7 @@ test("a design session render aggregates its completed increment sessions and wa
           increment: id,
           sessionDir: `.scratch/dispatch-skills/${folder}`,
           commit: "c".repeat(40),
-          walkthrough: "docs/done.md",
+          plan: "docs/done.plan.md",
         },
       },
       f.deps

@@ -2649,8 +2649,7 @@ const GIT_COMMIT = "c".repeat(40);
 const incrementFolder = (id: string) =>
   `.scratch/dispatch-skills/20261023T0000Z-${id.toLowerCase()}`;
 
-const walkthroughFile = (id: string) =>
-  `docs/${id.toLowerCase()}.walkthrough.md`;
+const priorPlanFile = (id: string) => `docs/${id.toLowerCase()}.plan.md`;
 
 type IncrementPhase = "seeded" | "launched" | "completed" | "blocked";
 
@@ -2662,7 +2661,7 @@ interface DesignSessionOptions {
   source?: string;
 }
 
-/** Binds, confirms and approves a design in `session`; a `mark` appends one `increment` record and creates the folders and walkthrough it names. */
+/** Binds, confirms and approves a design in `session`; a `mark` appends one `increment` record and creates the folders and plan it names. */
 const seedDesignSession = async (
   f: ReturnType<typeof sessionFixture>,
   session: string,
@@ -2735,7 +2734,7 @@ const seedDesignSession = async (
 
     if (phase === "completed" && folder) {
       fs.mkdirSync(path.join(f.root, "docs"), { recursive: true });
-      fs.writeFileSync(path.join(f.root, walkthroughFile(id)), `${id} done\n`);
+      fs.writeFileSync(path.join(f.root, priorPlanFile(id)), `${id} plan\n`);
     }
 
     await append({
@@ -2748,7 +2747,7 @@ const seedDesignSession = async (
         sessionDir: incrementFolder(id),
         ...(phase === "completed" && {
           commit: GIT_COMMIT,
-          walkthrough: walkthroughFile(id),
+          plan: priorPlanFile(id),
         }),
         ...(phase === "blocked" && { reason: "needs a user decision" }),
       },
@@ -2878,7 +2877,7 @@ test("brief orchestrator derives every value from the design ledger, the bound d
   assert.ok(brief.includes("- Parent model and effort: claude-sonnet, high\n"));
   assert.ok(
     brief.includes(
-      `- Prior walkthroughs: \`${at(walkthroughFile("I01"))}\` (I01)\n`
+      `- Prior increments: \`${at(priorPlanFile("I01"))}\` at ${GIT_COMMIT.slice(0, 12)} (I01)\n`
     )
   );
 
@@ -3007,12 +3006,12 @@ test("brief orchestrator takes the parent model and effort from the host that in
   }
 });
 
-test("brief orchestrator states no prior walkthroughs when no increment is completed", async () => {
+test("brief orchestrator states no prior increments when no increment is completed", async () => {
   const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]]);
 
   assert.match(
     await renderedOrchestrator(f, "I01"),
-    /- Prior walkthroughs: none\n/u
+    /- Prior increments: none\n/u
   );
 });
 
@@ -3101,7 +3100,7 @@ test("brief orchestrator refuses an unusable request and writes no brief", async
 
   const unseeded = await designFixture(SAFE_INCREMENTS, []);
 
-  const lostWalkthrough = await designFixture(SAFE_INCREMENTS, [
+  const lostPlan = await designFixture(SAFE_INCREMENTS, [
     ["I01", "seeded"],
     ["I01", "completed"],
     ["I02", "seeded"],
@@ -3116,7 +3115,7 @@ test("brief orchestrator refuses an unusable request and writes no brief", async
       .readFileSync(designFile, "utf-8")
       .replace("Run everything.", "Run all twice.")
   );
-  fs.rmSync(path.join(lostWalkthrough.f.root, walkthroughFile("I01")));
+  fs.rmSync(path.join(lostPlan.f.root, priorPlanFile("I01")));
 
   const cases: [string, Fixture, string[], string, string][] = [
     [
@@ -3148,11 +3147,11 @@ test("brief orchestrator refuses an unusable request and writes no brief", async
       "I09",
     ],
     [
-      "an unreadable prior walkthrough",
-      lostWalkthrough.f,
+      "an unreadable prior plan",
+      lostPlan.f,
       orchestratorFlags("I02"),
       "invalid-input",
-      path.normalize(walkthroughFile("I01")),
+      path.normalize(priorPlanFile("I01")),
     ],
     [
       "a values file",

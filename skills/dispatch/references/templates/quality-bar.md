@@ -100,7 +100,7 @@
 
 <!-- for: author -->
 
-- Artifact layout: a fresh reader needs orientation before detail, so order the five canonical documents (`spec`, `design`, `plan`, `walkthrough`, `diagnostics`) as orientation, substance, judgment and risk, then, in an artifact that has one, folded worker or audit detail (`## Agent Details`; a walkthrough has none); read the [visual-aid guide](../artifact-readability.md) before authoring a visual. Give each artifact one outcome summary: At a Glance **What** states it and **How it works** adds one method line (specs use **Outcome**; walkthroughs omit it). State each visible fact once; a summary adds a distinct view. Keep callouts inside sections, machine fields outside them, and every required field. Walkthroughs show one outcome per task and link plan **How it works**, visuals and behaviour.
+- Artifact layout: a fresh reader needs orientation before detail, so order the four Markdown documents (`spec`, `design`, `plan`, `diagnostics`) as orientation, substance, judgment and risk, then, in an artifact that has one, folded worker or audit detail (`## Agent Details`); read the [visual-aid guide](../artifact-readability.md) before authoring a visual. Give each artifact one outcome summary: At a Glance **What** states it and **How it works** adds one method line (specs use **Outcome**). State each visible fact once; a summary adds a distinct view. Keep callouts inside sections, machine fields outside them, and every required field. The walkthrough is an HTML page for people that the toolkit lays out; you write only its [story](../templates/walkthrough.md#story).
 
 ## code
 

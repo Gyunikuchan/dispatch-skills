@@ -7,6 +7,7 @@ import { isRecord } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
 import { artifactHash } from "../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import { rowsOf } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { addCriterion, contextMap, FILE_PLAN } from "../helpers/artifacts.ts";
 import {
@@ -20,6 +21,7 @@ import {
   withFields,
 } from "../helpers/guards.ts";
 import { integrationDir, noOpVerification } from "../helpers/ledger-setup.ts";
+import { writeStory } from "../helpers/story.ts";
 import { fixture, CLEAN } from "./helpers/e2e.ts";
 import { processReply } from "./helpers/repo-cli.ts";
 import { DELIVER } from "./helpers/toolkit-repo.ts";
@@ -214,6 +216,12 @@ test("one caller commit through public entry preserves standalone review", async
   ]);
 
   const callerHead = f.git("rev-parse", "HEAD").trim();
+
+  const { output: refused } = await run([...DELIVER, "--session", session], 4);
+
+  assert.equal(refused.reason, "story-required");
+  await writeStory({ session, deps: nodeDeps() });
+
   const delivered = await tool(DELIVER);
 
   assert.ok(text(delivered.source));
@@ -234,13 +242,16 @@ test("one caller commit through public entry preserves standalone review", async
 
   const report = await tool(["report", "complete"]);
 
-  const walkthrough = fs.readFileSync(
+  const page = fs.readFileSync(
     path.resolve(session, narrow(defined(report.path), text)),
     "utf-8"
   );
 
-  assert.match(walkthrough, /Verified[\s\S]*SC1/u);
-  assert.match(walkthrough, /Manual[\s\S]*SC2/u);
+  // The page holds the story, the delivered code and the proof of each criterion.
+  assert.match(page, /The file now holds the new work/u);
+  assert.match(page, /export const value = 2;/u);
+  assert.match(page, /<span class="chip t">Tested<\/span>/u);
+  assert.match(page, /<span class="chip t">Confirmed by the user<\/span>/u);
 
   await tool(["worktree", "cleanup"]);
 

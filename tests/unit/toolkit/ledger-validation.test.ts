@@ -105,7 +105,7 @@ const INCREMENT_PHASES = {
     increment: "I10",
     sessionDir: SEEDED_DIR,
     commit: INCREMENT_COMMIT,
-    walkthrough: `${SEEDED_DIR}/x.walkthrough.md`,
+    plan: `${SEEDED_DIR}/x.plan.md`,
   },
   blocked: {
     phase: "blocked",
@@ -236,13 +236,6 @@ test("ledger authority is limited to approval, exceptions and user-selected leve
         },
         { phase: "closed", reason: "Session complete" },
       ],
-      focus: [
-        {
-          bullets: [
-            { text: "Review the completion gate", evidence: "src/report.ts" },
-          ],
-        },
-      ],
       increment: [
         { phase: "seeded", increment: "I01", sessionDir: "session" },
         { phase: "launched", increment: "I01", sessionDir: "session" },
@@ -251,7 +244,7 @@ test("ledger authority is limited to approval, exceptions and user-selected leve
           increment: "I01",
           sessionDir: "session",
           commit,
-          walkthrough: "walkthrough.md",
+          plan: "x.plan.md",
         },
         {
           phase: "blocked",
@@ -519,16 +512,8 @@ test("increment records refuse a malformed id, path, commit or reason", () => {
       { sessionDir: ".scratch//session" },
     ],
     ["a short commit", "completed", { commit: "abc123" }],
-    [
-      "an absolute walkthrough",
-      "completed",
-      { walkthrough: "/tmp/x.walkthrough.md" },
-    ],
-    [
-      "an escaping walkthrough",
-      "completed",
-      { walkthrough: "../x.walkthrough.md" },
-    ],
+    ["an absolute plan", "completed", { plan: "/tmp/x.plan.md" }],
+    ["an escaping plan", "completed", { plan: "../x.plan.md" }],
     ["a blank reason", "blocked", { reason: "  " }],
   ];
 
@@ -833,193 +818,6 @@ test("ledger records validate closed fields and user-only input", async () => {
   const accepted = await add("note", { text: "persisted" });
   assert.equal(accepted.exit, 0);
   assert.equal(latest(foldLedger(f.session), "note")?.data.text, "persisted");
-});
-
-test("review focus records require link evidence on every bullet", async () => {
-  const f = sessionFixture({ memory: true });
-
-  let n = 0;
-
-  const append = async (record: unknown) => {
-    const file = f.artifact(`focus-${(n += 1)}.json`, JSON.stringify(record));
-
-    return await callTool(f, ["ledger", "append", file]);
-  };
-
-  const bullets = [
-    {
-      text: "Check report completion behavior",
-      evidence: "skills/dispatch/scripts/toolkit/report.ts",
-    },
-    {
-      text: "Check the acceptance contract",
-      evidence: "https://example.test/review",
-    },
-  ];
-
-  const accepted = await append({
-    kind: "focus",
-    by: "orchestrator",
-    key: "focus:valid",
-    data: { bullets, visual: "graph TD" },
-  });
-
-  assert.equal(accepted.exit, 0, accepted.output.summary);
-
-  const stored = defined(foldLedger(f.session).records.at(-1));
-
-  assert.equal(stored.kind, "focus");
-  assert.deepEqual(stored.data.bullets, bullets);
-
-  const emptyUser = await append({
-    kind: "focus",
-    by: "user",
-    key: "focus:empty",
-    data: { bullets: [] },
-  });
-
-  assert.equal(emptyUser.exit, 0, emptyUser.output.summary);
-  assert.doesNotThrow(() =>
-    validateRecord({
-      kind: "focus",
-      by: "orchestrator",
-      key: "focus:five",
-      data: {
-        bullets: Array.from({ length: 5 }, (_, index) => ({
-          text: `Point ${index}`,
-          evidence: `notes/point-${index}.md`,
-        })),
-      },
-    })
-  );
-
-  const invalid = await append({
-    kind: "focus",
-    by: "orchestrator",
-    key: "focus:invalid-evidence",
-    data: {
-      bullets: [
-        bullets[0],
-        { text: "A claim without a link", evidence: "checked" },
-      ],
-    },
-  });
-
-  assert.equal(invalid.exit, 1);
-  assert.equal(invalid.output.reason, "invalid-record");
-  assert.match(invalid.output.summary, /data\.bullets\.1\.evidence/u);
-
-  for (const evidence of [
-    "checked",
-    "http://example.test/review",
-    "/absolute/report.txt",
-    "C:/repo/report.txt",
-    String.raw`\\server\share\report.txt`,
-  ]) {
-    assert.throws(
-      () =>
-        validateRecord({
-          kind: "focus",
-          by: "orchestrator",
-          key: "focus:bad-link",
-          data: { bullets: [{ text: "Review this", evidence }] },
-        }),
-      (error) => {
-        assert.equal(narrow(error, toolFailure).reason, "invalid-record");
-        assert.match(
-          narrow(error, isError).message,
-          /data\.bullets\.0\.evidence/u
-        );
-
-        return true;
-      },
-      evidence
-    );
-  }
-
-  for (const [record, field] of [
-    [
-      {
-        kind: "focus",
-        by: "orchestrator",
-        key: "focus:blank-text",
-        data: { bullets: [{ text: " ", evidence: "notes/review.md" }] },
-      },
-      "data.bullets.0.text",
-    ],
-    [
-      {
-        kind: "focus",
-        by: "orchestrator",
-        key: "focus:unknown-bullet-field",
-        data: {
-          bullets: [
-            {
-              text: "Review this",
-              evidence: "notes/review.md",
-              url: "notes/other.md",
-            },
-          ],
-        },
-      },
-      "data.bullets.0.url",
-    ],
-    [
-      {
-        kind: "focus",
-        by: "orchestrator",
-        key: "focus:too-many",
-        data: {
-          bullets: Array.from({ length: 6 }, (_, index) => ({
-            text: `Point ${index}`,
-            evidence: `notes/point-${index}.md`,
-          })),
-        },
-      },
-      "data.bullets",
-    ],
-    [
-      {
-        kind: "focus",
-        by: "orchestrator",
-        key: "focus:blank-visual",
-        data: { bullets: [], visual: " " },
-      },
-      "data.visual",
-    ],
-    [
-      {
-        kind: "focus",
-        by: "tool",
-        key: "focus:wrong-author",
-        data: { bullets: [] },
-      },
-      "record.by",
-    ],
-  ] as const) {
-    assert.throws(
-      () => validateRecord(record),
-      // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
-      (error) => {
-        assert.equal(narrow(error, toolFailure).reason, "invalid-record");
-        assert.match(narrow(error, isError).message, new RegExp(field, "u"));
-
-        return true;
-      }
-    );
-  }
-
-  assert.throws(
-    () =>
-      validateRecord({
-        kind: "focus",
-        by: "orchestrator",
-        data: { bullets: [] },
-      }),
-    {
-      reason: "missing-key",
-    }
-  );
 });
 
 const integrateRecord = (data: JsonObject) =>
@@ -2077,6 +1875,36 @@ const openVerification = (data: JsonObject) => ({
     report: "reports/a.md",
     ...data,
   },
+});
+
+test("a verification record takes only an HTTPS URL or a relative path as evidence", () => {
+  assert.doesNotThrow(() =>
+    validateRecord(
+      openVerification({
+        report: "https://example.test/review",
+        reports: ["reports/a.md"],
+      })
+    )
+  );
+
+  for (const evidence of [
+    "two words",
+    "http://example.test/review",
+    "/absolute/report.txt",
+    "C:/repo/report.txt",
+    String.raw`\\server\share\report.txt`,
+  ]) {
+    assert.throws(
+      () => validateRecord(openVerification({ report: evidence })),
+      { reason: "invalid-record", message: /^data\.report /u },
+      evidence
+    );
+    assert.throws(
+      () => validateRecord(openVerification({ reports: [evidence] })),
+      { reason: "invalid-record", message: /^data\.reports/u },
+      evidence
+    );
+  }
 });
 
 test("a verification record input refuses the fields that only the append stores", () => {

@@ -1,197 +1,74 @@
-# Walkthrough template
+# Walkthrough story
 
-Toolkit report tools render this reviewer-first debrief. See [review rules](../review-rules.md) for findings and resolution records.
+`report render` builds the walkthrough page, one HTML file, from the records, the delivered diff and a story that you write to `<session>/<plan stem>.story.json`. The toolkit adds status, proof labels, code and diffs itself, so write only the story. `report render` returns `story.problems`, each with the part to fix; `worktree deliver` and `report complete` refuse `story-required` until there is none.
 
-```markdown
-# <task title>
+## Story
 
-## At a Glance
+The reader has not seen the task, the repository or this session, and decides from the page whether to trust the change. Write plain language about observable behaviour, and explain each term that the reader cannot know.
 
-- **What:** <plan At a Glance What>
-- **Delivery:** <branch> · <12-character commit> | not delivered[ (<integrated>/<total> tasks integrated)]
-- **Artifacts:** [spec](<relative href>) · [plan](<relative href>)[ · [design](<relative href>)]
-- **Summary:** <satisfied>/<total> criteria satisfied · <n> files changed · <n> open findings · <n> deferred follow-ups
-
-<details>
-<summary>Detailed counts</summary>
-
-- **Counts:** <satisfied>/<total> criteria (verified <n>[ · inspected <n>] · manual <n> · waived <n> · missing <n>); <n> files (<n> new · <n> modified · <n> deleted); <n> recorded edits; <n> unplanned paths; <n> open escalations; <n> deferred rulings; <n> deferred escalations; <n> findings (<n> open)
-
-</details>
-
-## Review Focus
-
-- **Merge risk:** <low | med | high>[ — <plan Risk reason>]
-  - <merge-readiness signal> — see <section>
-- <authored focus bullet> — Evidence: <relative href>
-
-## Visuals
-
-See [plan visuals](<relative href>#at-a-glance).
-
-## Behaviour Changes
-
-| Task | Outcome | Files |
-| --- | --- | --- |
-| [T<n> — <task title>](<relative href>#<task heading slug>) | <Task Map outcome> | <n> |
-
-<details>
-<summary>Changed files (<n>)</summary>
-
-- **T<n> — <task title>**
-  - `<relative-path>` · <created | modified | deleted>
-- **Unplanned changes**
-  - `<relative-path>` · <created | modified | deleted>
-
-</details>
-
-## Verification & Runtime Proof
-
-- **Status:** <complete | exceptions recorded>
-- **Inspected (<n>):**
-  - <SC> · Orchestrator ruling: <rationale>
-- **Manual (<n>):**
-  - <SC> · User evidence: <evidence>; quote: <quote>
-- **Waived (<n>):**
-  - <SC> · Reason: <reason>; quote: <quote>
-- **Missing (<n>):**
-  - <SC> · <reason>
-- **Outcome:** <outcome> (cycle <n>)
-- **Reason:** <reason>
-- **How it was tested:**
-  - Checks run (<n>): `<command>`
-  - Waived by the user, not passing (<n>): `<command>`
-  - Orchestrator inspection, no command run (<n>): `<SC>`
-  - Declared but not run (<n>): `<command>`
-  - Test seams: <entry point>
-  - Runtime claims (<n>): <grade> <n> · not proved <n> · failed <n>
-  - Coverage limits: <n> recorded, see Limits & warnings | none
-- **Failed claims:**
-  - <ID> (<REQ>): <claim> — <issue>
-- **Re-check open:**
-  - cycle <n> at `<head>`: <reason>
-- **Unresolved concerns:**
-  - <ID> (cycle <n>): <questions>. Evidence: <evidence>. Alternative: <alternative>. Disposition: none
-
-<details>[ `<details open>` when a claim failed]
-<summary>Claims (<n>)</summary>
-
-| ID | REQ | Claim | Grade | Detail | Cycle | Evidence | Source |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| <ID> | <REQ> | <claim> | <grade> | <action → observed, reason or issue> | <n> | [<name>](<relative href>) | `<citation>` |
-
-</details>
-
-<details>
-<summary>Evidence screenshots (<n>)</summary>
-
-- <ID>: ![<name>](<relative href>)
-
-</details>
-
-<details>
-<summary>Limits & warnings</summary>
-
-- Limit, cycle <n>: <limit>
-- Warning: <warning>
-
-</details>
-
-<details>
-<summary>Concerns</summary>
-
-- <resolved concern with its disposition>
-
-</details>
-
-<details>
-<summary>Fixes & no-ops</summary>
-
-- Fix `<commit>`: <reason> — unaddressed | re-checked in cycle <n> | unaffected: <rationale>
-- No-op, cycle <n>: <reason>
-
-</details>
-
-<details>
-<summary>Run metadata</summary>
-
-- **HEAD:** `<full HEAD>`[ plus uncommitted changes]
-- **Spec:** `<spec path>` · <12-character hash>
-- **Report:** [<report>](<relative href>)
-- **Reports:**
-  - [<other report>](<relative href>)
-- **Cycles:**
-  - cycle <n>: <span> · reports returned <v> · briefs rendered <b>
-
-</details>
-
-<details>
-<summary>Artifacts (<n>)</summary>
-
-- [<artifact>](<relative href>)
-
-</details>
-
-## Deviations & Follow-ups
-
-- Follow-up: <open escalation or follow-up>
-
-<details>
-<summary>Deviations (<n>)</summary>
-
-- Deviation: <recorded plan edit and diff reference>
-
-</details>
-
-## Review Findings & Resolutions
-
-<n> findings across <n> rounds (<n> open)
-
-- <coverage status, if applicable>
-
-- **Round <n>**[ (`<review>`), multi-review only]: <n> findings (<severity counts> · <ruling counts>) — [full findings](<relative path>)
-  <details open>[ `<details>` once every finding has a ruling]
-  <summary>Round <n> details (<n>)</summary>
-
-  | ID | Severity | Source | Status | Ruling |
-  | --- | --- | --- | --- | --- |
-  | R1-F001 | MUST | <model/effort> | Accepted | <first ruling line> |
-
-  </details>
-
-## Appendix
-
-<details>
-<summary>Audit records</summary>
-
-### Provenance
-
-- Spec: [<path>](<relative href>) · sha256:<12-character hash>
-- Plan: [<path>](<relative href>) · sha256:<12-character hash>
-- Design: [<path>](<relative href>) · sha256:<12-character hash> (when bound)
-- Integration: <source branch and ref>
-
-### Verified Evidence
-
-| SC    | Evidence                     |
-| ----- | ---------------------------- |
-| SC<n> | <eligible recorded evidence> |
-
-### User-Attributed Records
-
-- <record with verbatim quote, or None.>
-
-</details>
+```json
+{
+  "title": "You can now ask for another review round at any time",
+  "outcome": "A finished review no longer blocks a second look.",
+  "why": {
+    "text": "A late doubt had no way back into review.",
+    "detail": { "label": "How it showed", "text": "The request was refused." }
+  },
+  "flow": {
+    "before": ["Review ends", "A second request is refused"],
+    "after": ["Review ends", "A second request starts a new round"]
+  },
+  "ideas": [
+    {
+      "title": "An extra round is allowed",
+      "before": "The request was refused once the review had passed.",
+      "after": "The request starts one more round.",
+      "code": [
+        { "path": "src/rounds.ts", "lines": "12-20", "note": "The new rule" }
+      ],
+      "proof": [
+        { "refs": ["A1.1"], "text": "A request after a pass starts a round." }
+      ]
+    }
+  ],
+  "risks": [
+    {
+      "text": "Rounds can be requested without end.",
+      "effect": "Review cost grows with each request."
+    }
+  ],
+  "undo": { "text": "Revert the commit; no stored data changes." },
+  "checks": [
+    {
+      "title": "Ask twice",
+      "why": "The second request must start a round.",
+      "run": "npm test"
+    }
+  ]
+}
 ```
+
+| Part | Answers for the reader |
+| --- | --- |
+| `title`, `outcome` | What can I now do or expect? One sentence each. |
+| `why` | What problem made the change necessary? |
+| `flow` (optional) | How did the steps go before, and how do they go now? |
+| `ideas` | What changed, which lines show it and what proves it? |
+| `risks` | What could still go wrong, and who feels it (`effect`)? |
+| `undo` | How do I take the change back? |
+| `checks` | What can I try to see it work? |
+
+- Shape: at least one idea and one risk, and 1 to 3 checks. A check takes `run` (a command), `path` (a file to read) or neither. Unknown keys are refused.
+- Ideas: the first three show in full. Each further one shows its title and expands to the rest.
+- Word limit: 500 visible words, split on whitespace. `detail.text` and everything but the title of the fourth and later ideas do not count.
+- Detail: any of `why`, an idea, a risk, `undo` and a check takes `detail: {label, text}`. Add it to explain a visible point further; never put the only sign of a problem there.
+- IDs: name no requirement, decision, criterion, task, finding or claim ID outside `refs`, `ref` and the path of a delivered file. Say what the thing is instead.
+- Citations: every idea cites at least one file of the delivered diff. `lines` is `"n"` or `"n-m"` on the new side: at most 25 diff lines inside one hunk, removed lines included, with at least one changed line. `note` says what to look for.
+- Proof: each `refs` entry is a claim ID of the verification record, else a criterion ID. A `missing` criterion proves nothing. The toolkit labels the line by its weakest ref, so write what the proof shows and leave the grade to the label.
 
 ## Field notes
 
-The renderer owns layout, ordering and folding. These notes name author inputs and derived sections:
-
-- At a Glance: the plan's `What` states the delivered behaviour in one line; the walkthrough repeats it.
-- Risk: the plan's Risk line gives the Merge risk tier and, after its em dash, the reason; the renderer adds the merge-readiness signals.
-- Task Map: each task's outcome cell fills the Outcome column of the task table; write it as observable behaviour.
-- `focus` bullets: each `{text, evidence}` appears under Review Focus, so cite evidence on every one.
-- `focus.visual`: Markdown that replaces the linked plan or design visuals. Use it when a linked visual is stale or misleading. Distinguish proposed diagrams from observed delivery, cite actual before/after evidence without inventing a baseline, and keep a one-line text summary with each diagram.
-- `## Verification & Runtime Proof` is derived from records and takes no authored input.
-- Inspected criteria: the `inspection:SC<n>` ruling rationale shows as the orchestrator ruling; write it so a reader can judge the criterion from it.
+- `code[].side`: `"old"` reads `lines` on the removed side; the default is `"new"`.
+- `gaps`: `[{ "ref": "SC3", "text": "…" }]` rewords an unproved claim or missing criterion in plain words. The page lists it either way.
+- A delivered diff with no file (no-op): an idea needs no citation, so give `code` as `[]`.
+- A binary, generated, withheld or empty file has no shown diff: cite its `path` without `lines`.

@@ -71,7 +71,7 @@ const addSlotOutcome = (
 const render = (
   f: ReturnType<typeof fixture>,
   result: ReturnType<typeof reviewRows>,
-  extra: { budget?: string; coverage?: readonly string[] } = {}
+  budget?: string
 ) =>
   renderFindingsSection(
     result.rows,
@@ -80,8 +80,7 @@ const render = (
       path: path.resolve(f.session, round.path),
     })),
     path.join(f.session, "docs"),
-    extra.budget,
-    extra.coverage
+    budget
   );
 
 /** Stores ledger rows as written, so a row may name artifacts that do not exist or hold data `validateRecord` refuses. */
@@ -208,21 +207,22 @@ test("settled rounds fold closed, open rounds fold open, and the review name sho
   assert.match(multi, /^5 findings across 3 rounds \(2 open\)/u);
 });
 
-test("budget and coverage lines join the top summary", () => {
+test("the budget line joins the top summary", () => {
   const f = fixture();
 
   const review = "plan-work.plan";
   addRound(f.session, review, 1, []);
   const result = reviewRows(f.session, foldLedger(f.session), [], [review]);
 
-  const rendered = render(f, result, {
-    budget: "Budget (plan-work.plan): next round 2 allowed",
-    coverage: ["- Coverage state unreadable"],
-  });
+  const rendered = render(
+    f,
+    result,
+    "Budget (plan-work.plan): next round 2 allowed"
+  );
 
   assert.equal(
-    rendered.split("\n").slice(0, 3).join("\n"),
-    "0 findings across 1 round (0 open) · Budget (plan-work.plan): next round 2 allowed\n\n- Coverage state unreadable"
+    rendered.split("\n").slice(0, 2).join("\n"),
+    "0 findings across 1 round (0 open) · Budget (plan-work.plan): next round 2 allowed\n"
   );
 });
 

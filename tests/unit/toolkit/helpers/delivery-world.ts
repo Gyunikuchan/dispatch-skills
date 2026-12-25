@@ -32,6 +32,7 @@ import { saveIntegrationRound } from "../../../helpers/review-round.ts";
 import { callTool } from "../../../helpers/session-call.ts";
 import { isCleanup } from "../../../helpers/session-results.ts";
 import { sessionFixture } from "../../../helpers/session-world.ts";
+import { writeStory } from "../../../helpers/story.ts";
 import { gitModel } from "./git-model.ts";
 
 const slash = (file: string) => file.replaceAll("\\", "/");
@@ -280,6 +281,11 @@ export const world = async (options: { bound?: boolean } = {}) => {
   };
 
   const deliverCli = async (args: string[] = []) => {
+    // The story gate is last, so a bound session needs a story of the diff it delivers.
+    if (options.bound === true) {
+      await writeStory(f);
+    }
+
     const { exit, output } = await callTool(f, [
       "worktree",
       "deliver",

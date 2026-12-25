@@ -36,6 +36,7 @@ import {
   SESSION_FOLDER,
   sessionManifest,
 } from "../../helpers/session-world.ts";
+import { writeStory } from "../../helpers/story.ts";
 import { processReply, REPO_CLI, REPO_CLI_ENV } from "./repo-cli.ts";
 
 // One caller commit lands the delivery; the message is the only required input.
@@ -270,11 +271,15 @@ const repoAt = async (root: string, bind: boolean) => {
       });
     };
 
-    /** Records what `worktree deliver` needs and the test did not record: a review round, check evidence and a verification outcome. */
+    /** Records what `worktree deliver` needs and the test did not record: a review round, check evidence, a verification outcome and a story of the integration diff. */
     const seedDeliverable = async () => {
       seedReviewed();
       await seedEvidence();
       await seedProof();
+
+      if (rowsOf(foldLedger(target), "integrate", "opened").length > 0) {
+        await writeStory(world);
+      }
     };
 
     const run = async (

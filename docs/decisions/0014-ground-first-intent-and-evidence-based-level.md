@@ -54,6 +54,6 @@ A recommendation, a run level or a spec that comes before the problem is underst
 
 - Every standalone review and every small request pays for explorers before it starts.
 - Only the rule and the `session init` text enforce grounding, so compliance rests on the orchestrator.
-- A plan or walkthrough carries no commit pin, so its currency rests on the check at source, not on `lint run`.
+- A walkthrough is for people and settles no request ([ADR 0027](0027-portable-html-walkthrough.md)). A plan carries no commit pin, so its currency rests on the check at source, not on `lint run`.
 - A standalone plan or design needs one more explorer turn after confirmation.
 - Explorer configuration does not depend on the level, and the spec template does not vary by level.

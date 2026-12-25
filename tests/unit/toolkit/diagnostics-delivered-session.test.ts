@@ -22,6 +22,7 @@ import {
 import { expectCall } from "../../helpers/session-call.ts";
 import { createSession } from "../../helpers/session-world.ts";
 import { minimalConfig } from "../../helpers/skill-copy.ts";
+import { writeStory } from "../../helpers/story.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
 import { diagnosedSession } from "./helpers/diagnosed-session.ts";
 import { reportRow } from "./helpers/report-table.ts";
@@ -81,6 +82,8 @@ test("report complete, diagnostics render and the run measure agree on a deliver
     exit: 0,
     stdout: "M\0src/file.ts\0",
   });
+
+  await writeStory(f);
 
   const complete = await call("report", "complete");
 
@@ -280,7 +283,7 @@ const designWithIncrements = async (windows: [number, number][]) => {
           increment: id,
           sessionDir: posix(path.relative(f.root, dir)),
           commit: "c".repeat(40),
-          walkthrough: "mission.design.md",
+          plan: "mission.design.md",
         },
       },
       f.deps

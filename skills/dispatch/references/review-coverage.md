@@ -16,7 +16,7 @@ The `decision` follows from the open slots:
 | --- | --- | --- |
 | `none` | No open slot, no incomplete round | Continues |
 | `rerun` | An open slot has no rerun, or a round is incomplete | Refuses |
-| `majority` | Every open slot has a rerun and more than half of the saved target slots completed | Continues; the walkthrough records the reduced coverage |
+| `majority` | Every open slot has a rerun and more than half of the saved target slots completed | Continues; the walkthrough page shows the reduced coverage |
 | `user` | Every open slot has a rerun and half or fewer of the target slots completed | Refuses until the user decides |
 
 **Rounds.** At `rerun`, run `review run` again: the toolkit admits a coverage round, free or continued, picks its slots and reviews the whole target, and its findings follow the normal ruling, `MUST` and final-round rules. At decision `user`, or on a `coverage-decision` refusal, no coverage round runs until the user decides. Delivery also refuses `coverage-required` when coverage state cannot be read; the message names the file.

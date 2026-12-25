@@ -26,23 +26,6 @@ const AGENT_APPENDED = [
 ];
 
 describe("contracts and help call table", () => {
-  test("the focus call table row names the text and evidence fields of a bullet", () => {
-    const focus = recordSchemas().find((schema) => schema.kind === "focus");
-    assert.ok(focus && !focus.phased);
-    assert.ok(
-      focus.required.includes("bullets"),
-      "schema keeps the plain name"
-    );
-
-    assert.equal(
-      renderCallTable()
-        .split("\n")
-        .find((line) => line.startsWith("| record | focus |")),
-      // NOTE: parity: the call table renders the focus bullet shape into toolkit.md.
-      "| record | focus | bullets {text, evidence}[], visual? |"
-    );
-  });
-
   test("the call table lists only the phases an agent appends with ledger append", () => {
     const phased = renderCallTable()
       .split(/\r?\n/u)

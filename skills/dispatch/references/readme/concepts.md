@@ -13,7 +13,7 @@ Dispatch follows **Spec → Design (optional) → Plan → Implementation**. Eac
 | **Plan** (tactics) | Concrete tasks, file ownership, prerequisites, `[SC<n>]` criteria, and the checks (commands) that prove them. |
 | **Implementation** | Code and routine mechanics chosen by the implementation writers. |
 
-The **Walkthrough** is the post-execution debrief. It records delivered behavior, file changes, verification evidence, deviations, follow-ups, and review resolutions.
+The **Walkthrough** is the post-execution debrief for people: one HTML page with what changed and why, its proof, the risks and what to check ([the walkthrough page](implement.md#the-walkthrough-page)).
 
 - **Clarifying intent:** For `plan` and `design`, [spec authoring](../spec-authoring.md) grounds your request on problem, approach, scope, and cost/risk. It lays out 2–3 approach options with a recommendation (including the simplest worth considering, each with its trade-off, limitation and risk), asks only decisions that change scope, behavior, or risk, and skips questions when nothing is open (for the other lenses it proposes an alternative only when materially better, otherwise stating in one line why the premise holds). After you confirm the spec, Dispatch grounds the confirmed scope before writing a standalone plan or design.
 - **One canonical spec:** Every work verb uses one governing spec (reusing a supplied artifact's spec or authoring one in the session folder; a review with no spec also uses the map beside the diff and labels inferred requirements). A resolved supplied spec keeps its path, including across sessions, and any stray planning output is merged into it.

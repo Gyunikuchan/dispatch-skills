@@ -5,11 +5,7 @@ import { test } from "node:test";
 
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { loadRejections } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
-import {
-  currentHashes,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { withHeader } from "../../helpers/artifacts.ts";
 import {
   defined,
@@ -25,6 +21,7 @@ import { recordPlanChecks } from "../../helpers/ledger-setup.ts";
 import type { StoredRound } from "../../helpers/review-round.ts";
 import { saveRound } from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { writeStory } from "../../helpers/story.ts";
 import { openIntegration } from "./helpers/integration-git.ts";
 import {
   REJECTED_ROSTER,
@@ -353,7 +350,7 @@ test("report complete statuses enforces user records and counts unique integrate
   assert.match(result.output.summary, /SC2/u);
   assert.match(result.output.summary, /SC3/u);
   assert.equal(
-    fs.existsSync(path.join(f.session, "report.walkthrough.md")),
+    fs.existsSync(path.join(f.session, "report.walkthrough.html")),
     false
   );
   fs.rmSync(path.dirname(malformedReview), { recursive: true, force: true });
@@ -449,35 +446,23 @@ test("report complete statuses enforces user records and counts unique integrate
   assert.equal(result.exit, 0, result.output.summary);
   assert.equal(foldLedger(f.session).records.length, recordCount + 1);
 
-  const walkthrough = fs.readFileSync(
-    path.join(f.session, "report.walkthrough.md"),
+  const page = fs.readFileSync(
+    path.join(f.session, "report.walkthrough.html"),
     "utf-8"
   );
 
-  // Every row rests on the same commands, so each is waived and the contract row lists each waived command once.
+  // The page lists each waived command once, with its reason and not the user's chat words.
+  assert.match(page, /2 waived checks/u);
   assert.match(
-    walkthrough,
-    /- \*\*Waived \(5\):\*\*\n[\s\S]*? {2}- SC1 · Waived commands; see contract\n/u
+    page,
+    /node verify-3\.js: waived by the user\. Reason: approved exception/u
   );
   assert.match(
-    walkthrough,
-    / {2}- contract · node verify-3\.js · Reason: approved exception; quote: verify-3 approved\n {2}- contract · node verify-4\.js · Reason: never ran here; quote: verify-4 approved\n/u
+    page,
+    /node verify-4\.js: waived by the user\. Reason: never ran here/u
   );
-  assert.match(
-    walkthrough,
-    new RegExp(`Delivery:\\*\\* main · ${repo.head.slice(0, 12)}\\n`, "u")
-  );
-
-  // Only passed commands read as run; the waived ones are named as waived, never as run.
-  assert.match(
-    walkthrough,
-    / {2}- Checks run \(3\): `node verify-1\.js` · `node verify-2\.js` · `node contract-check\.js`\n/u
-  );
-  assert.match(
-    walkthrough,
-    / {2}- Waived by the user, not passing \(2\): `node verify-3\.js` · `node verify-4\.js`\n/u
-  );
-  assert.doesNotMatch(walkthrough, /Orchestrator inspection, no command run/u);
+  assert.doesNotMatch(page, /verify-3 approved/u);
+  assert.ok(page.includes(`Commit ${repo.head.slice(0, 12)} on main`), page);
 });
 
 const resumeView = async (f: ReturnType<typeof sessionFixture>) => {
@@ -548,7 +533,7 @@ test("a completion note write fault after publishing leaves resume at delivered 
 
   assert.equal(faulted.output.reason, "state-unreadable");
   assert.equal(
-    fs.existsSync(path.join(f.session, "report.walkthrough.md")),
+    fs.existsSync(path.join(f.session, "report.walkthrough.html")),
     true
   );
   assert.equal(foldLedger(f.session).records.length, recordCount);
@@ -626,8 +611,16 @@ test("report complete delivery binds evidence and delivery to the locked tree an
     return await repo.git.run(argv, options);
   };
 
+  // Only the reads of the gate count, not those of the fixture's story.
+  const delivered = async (head: string) => {
+    const reads = treeReadLocked.length;
+
+    await recordDelivered(f, head);
+    treeReadLocked.length = reads;
+  };
+
   await recordPlanChecks(f, repo.tree);
-  await recordDelivered(f, repo.head);
+  await delivered(repo.head);
   const invokeResult11 = await invoke(f, "report", "complete");
 
   assert.equal(invokeResult11.exit, 0);
@@ -650,7 +643,7 @@ test("report complete delivery binds evidence and delivery to the locked tree an
   result = await invoke(f, "report", "complete");
   assert.equal(result.exit, 4);
   assert.equal(result.output.reason, "undelivered");
-  await recordDelivered(f, next.head);
+  await delivered(next.head);
   const invokeResult12 = await invoke(f, "report", "complete");
 
   assert.equal(invokeResult12.exit, 0);
@@ -719,103 +712,59 @@ test("report complete low session accepts bound evidence and a user contract wai
       diffRef: "plan-edit.diff",
     },
   });
-  const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
   await recordDelivered(f, repo.head);
 
   const result = await invoke(f, "report", "complete");
   assert.equal(result.exit, 0, result.output.summary);
 
-  const walkthrough = fs.readFileSync(
-    path.join(f.session, "report.walkthrough.md"),
+  const page = fs.readFileSync(
+    path.join(f.session, "report.walkthrough.html"),
     "utf-8"
   );
 
-  assert.ok(
-    walkthrough.includes(
-      `- Spec: [brief.spec.md](${path.relative(f.session, path.join(f.root, "brief.spec.md")).replaceAll("\\", "/")}) · sha256:${defined(hashes.spec).slice(7, 19)}`
-    )
-  );
-  assert.ok(
-    walkthrough.includes(
-      `- Plan: [report.plan.md](${path.relative(f.session, path.join(f.root, "report.plan.md")).replaceAll("\\", "/")}) · sha256:${defined(hashes.plan).slice(7, 19)}`
-    )
-  );
-  assert.ok(walkthrough.includes("Waived commands; see contract"));
   assert.match(
-    walkthrough,
-    /- contract · node contract-check\.js · Reason: manual contract acceptance; quote: contract waiver quote/u
+    page,
+    /node contract-check\.js: waived by the user\. Reason: manual contract acceptance/u
   );
   assert.match(
-    walkthrough,
-    /- Deviation: plan edit \(intent\) seq \d+: clarified the acceptance boundary; diff plan-edit\.diff; affects SC1/u
+    page,
+    /Changed the plan \(intent\): clarified the acceptance boundary/u
   );
+  assert.doesNotMatch(page, /contract waiver quote|sha256:|brief\.spec\.md/u);
   assert.equal(
     foldLedger(f.session).records.some((record) => record.kind === "approval"),
     false
   );
 });
 
-test("a medium-risk report completes only while its latest focus record is sufficient", async () => {
-  const fMed = await fixture(1, "med");
+test("report complete refuses story-required at every risk tier until the story is valid", async () => {
+  for (const tier of ["low", "med", "high"]) {
+    const f = await fixture(1, tier);
 
-  const repo = await openIntegration(fMed);
-  let result = await invoke(fMed, "report", "complete");
-  assert.equal(result.output.reason, "criteria-unmet");
-  await recordPlanChecks(fMed, repo.tree);
-  result = await invoke(fMed, "report", "complete");
-  assert.equal(result.output.reason, "undelivered");
-  await recordDelivered(fMed, repo.head);
-  result = await invoke(fMed, "report", "complete");
-  assert.equal(result.exit, 4);
-  assert.equal(result.output.reason, "focus-required");
-  assert.equal(
-    fs.existsSync(path.join(fMed.session, "report.walkthrough.md")),
-    false
-  );
+    skipLowApproval(f);
+    const repo = await openIntegration(f);
+    await recordPlanChecks(f, repo.tree);
+    await recordDelivered(f, repo.head);
+    fs.rmSync(path.join(f.session, "report.story.json"));
 
-  const focus = async (key: string, count: number) =>
-    await append(fMed, {
-      kind: "focus",
-      by: "orchestrator",
-      key,
-      data: {
-        bullets: Array.from({ length: count }, (_, index) => ({
-          text: `Review point ${index + 1}`,
-          evidence: `src/task-${index + 1}.ts`,
-        })),
-      },
-    });
+    const refused = await invoke(f, "report", "complete");
+    assert.equal(refused.exit, 4);
+    assert.equal(refused.output.reason, "story-required");
+    assert.match(refused.output.summary, /the file is missing/u);
+    assert.equal(
+      fs.existsSync(path.join(f.session, "report.walkthrough.html")),
+      false
+    );
 
-  await focus("focus:med:sufficient", 3);
-  const invokeResult13 = await invoke(fMed, "report", "complete");
+    await writeStory(f, { title: "" });
+    const invalid = await invoke(f, "report", "complete");
+    assert.equal(invalid.output.reason, "story-required");
+    assert.match(invalid.output.summary, /: title: /u);
 
-  assert.equal(invokeResult13.exit, 0);
-  await focus("focus:med:superseding-short", 2);
-  result = await invoke(fMed, "report", "complete");
-  assert.equal(
-    result.output.reason,
-    "focus-required",
-    "the latest short record must supersede earlier sufficient focus"
-  );
-  await focus("focus:med:latest-sufficient", 3);
-  const invokeResult14 = await invoke(fMed, "report", "complete");
-
-  assert.equal(invokeResult14.exit, 0);
-});
-
-test("a low-risk report completes without a focus record", async () => {
-  const f = await fixture(1, "low");
-
-  skipLowApproval(f);
-  const repo = await openIntegration(f);
-  await recordPlanChecks(f, repo.tree);
-  await recordDelivered(f, repo.head);
-  const result = await invoke(f, "report", "complete");
-  assert.equal(result.exit, 0, result.output.summary);
-  assert.equal(
-    foldLedger(f.session).records.some((record) => record.kind === "focus"),
-    false
-  );
+    await writeStory(f);
+    const completed = await invoke(f, "report", "complete");
+    assert.equal(completed.exit, 0, completed.output.summary);
+  }
 });
 
 test("a landed delivery completes by source and ignores later caller history", async () => {
@@ -838,6 +787,7 @@ test("a landed delivery completes by source and ignores later caller history", a
     by: "tool",
     data: { phase: "committed", commit: "e".repeat(40), source: repo.head },
   });
+  await writeStory(f);
   f.artifact("later.txt", "caller work after the delivery\n");
   repo.git.commit(f.root);
   const invokeResult15 = await invoke(f, "report", "complete");
@@ -988,6 +938,7 @@ test("report complete lists the integration changes against the current base aft
     data: { phase: "committed", commit: "e".repeat(40), source: merge.head },
   });
 
+  await writeStory(f);
   const completed = await invoke(f, "report", "complete");
   assert.equal(completed.exit, 0, completed.output.summary);
 

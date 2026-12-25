@@ -58,12 +58,14 @@ export interface ReviewRow {
   sources?: readonly string[];
   ruling: FindingRuling | null;
   rationale: string;
+  /** The finding's defect text. */
+  summary: string;
   recurrence?: string;
   unresolved?: string;
   origin?: string;
 }
 
-export interface RoundLink {
+interface RoundLink {
   review: string;
   round: number;
   findings: number;
@@ -176,6 +178,7 @@ export const reviewRows = (
           (confirmation && confirmation.state !== "confirmed"
             ? `[${confirmation.state} reviewer confirmation] `
             : "") + (ruling?.data.rationale ?? ""),
+        summary: finding.defect ?? "",
         ...(typeof finding.recurrence?.of === "string" && {
           recurrence: finding.recurrence.of,
         }),
@@ -261,20 +264,16 @@ export const renderFindingsSection = (
   rows: readonly ReviewRow[],
   rounds: readonly RoundLink[],
   fromDir: string,
-  budget?: string,
-  coverage: readonly string[] = []
+  budget?: string
 ) => {
-  const coverageBlock = coverage.length > 0 ? ["", ...coverage] : [];
-
   if (!rounds.length) {
-    return ["*No reviews conducted yet.*", ...coverageBlock].join("\n");
+    return "*No reviews conducted yet.*";
   }
 
   const multiReview = new Set(rounds.map(({ review }) => review)).size > 1;
 
   const out = [
     `${plural(rows.length, "finding")} across ${plural(rounds.length, "round")} (${rows.filter((row) => row.ruling === null).length} open)${budget !== undefined && budget !== "" ? ` · ${budget}` : ""}`,
-    ...coverageBlock,
     "",
   ];
 

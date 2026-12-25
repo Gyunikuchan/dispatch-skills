@@ -26,7 +26,7 @@ A row says what a term is, not the rules or fields it carries: those live in the
 | tool | CLI operation invoked by the orchestrator. |  |
 | ledger | Append-only record of approvals, edits, evidence, writers and integration, stored in the session's `session.db`. |  |
 | result file | Full output artifact named by a tool's compact stdout path. |  |
-| canonical document | One of the session's five human-read documents: `spec`, `design`, `plan`, `walkthrough`, and `diagnostics` when enabled. |  |
+| canonical document | One of the session's five human-read documents: `spec`, `design`, `plan`, `walkthrough` (an HTML page), and `diagnostics` when enabled. |  |
 | criterion | Checkable governing outcome. |  |
 | check | Plan command that `check run` executes, listed in `### Checks & Seams`. | contract command |
 | verification stage | Stage that runs checks first, then runtime verification led by a verifier lead (run by `verify` and `implement`). |  |

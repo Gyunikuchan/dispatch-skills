@@ -656,7 +656,7 @@ test("host-sensitive actions refuse missing or unknown host without manifest cha
       incrementSession: "`docs/increment-session`",
       level: "medium",
       parentModelEffort: "claude-sonnet, high",
-      priorWalkthroughs: "none",
+      priorIncrements: "none",
       launchAuthority: "native subagents, inherited from the parent",
     })
   );

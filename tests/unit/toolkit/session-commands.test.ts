@@ -204,7 +204,7 @@ const seedRepo = async (
           sessionDir,
           ...(phase === "completed" && {
             commit: COMMIT,
-            walkthrough: `docs/${id.toLowerCase()}.walkthrough.md`,
+            plan: `docs/${id.toLowerCase()}.plan.md`,
           }),
           ...(phase === "blocked" && { reason: "stuck" }),
         },

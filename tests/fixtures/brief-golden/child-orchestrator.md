@@ -6,7 +6,7 @@
 - Increment session and ID: `<repo>/.scratch/dispatch-skills/20260101T0002Z-i02` (increment `I02`)
 - Inherited level: medium
 - Parent model and effort: claude-sonnet, high
-- Prior walkthroughs: `<repo>/docs/i01.walkthrough.md` (I01)
+- Prior increments: `<repo>/docs/i01.plan.md` at aaaaaaaaaaaa (I01)
 - Launch authority: Level medium: the parent appends your plan approval under the all-increments opt-in.
 - Increment facts:
 - Summary: Step I02
@@ -105,7 +105,7 @@ Report only Dispatch issues, with fixes that hold on any repository, and no user
 
 ## Increment instructions
 
-The parent alone answers to the user, so it owns design and user records, such as `manual-complete`; request one with `gate-request`. You own one increment: plan it, then implement the approved pinned plan: under the fixed controller path, `verbs/implement.md` until the last task lands, then `verbs/implement-finish.md`. Start your mandatory increment grounding round from the design context maps and inherited requirements, which never replace it.
+The parent alone answers to the user, so it owns design and user records, such as `manual-complete`; request one with `gate-request`. You own one increment: plan it, then implement the approved pinned plan: under the fixed controller path, `verbs/implement.md` until the last task lands, then `verbs/implement-finish.md`. Start your mandatory increment grounding round from the design context maps and inherited requirements.
 
 Pass the increment session above as `--session` on every session-scoped toolkit call. Run no `session init` or `session reactivate`, take no design route and create no increment sessions. Write only the increment plan, session and owned worktrees (toolkit writes for integration and delivery included), and land the verified increment as one caller commit. Rule `inspection:SC<n>` yourself in the finish guide's final inspection.
 

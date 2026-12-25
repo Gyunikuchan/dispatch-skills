@@ -66,6 +66,7 @@ export const PACK_CEILINGS: readonly Pack[] = [
     render: "review-plan-native",
   },
   { label: "review prompt (design)", limit: 11_800, render: "review-design" },
+  { label: "cold-read brief", limit: 535, render: "cold-read" },
   { label: "delegate prompt", render: "delegate" },
 ];
 

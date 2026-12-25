@@ -12,11 +12,30 @@ Dispatch first grounds the objective, settles the spec, and you confirm its exac
 4. **Your decisions:** For each `review` criterion, your host agent gathers evidence after code review and its own rulings, then asks you once for all of them, immediately before delivery. Your decision binds to the tree you judged, so any later commit voids it and Dispatch asks again. If a plan command still fails and you accept that, you can waive that one command by its exact text; a waiver binds to no tree, so it also excuses every later failure of that command. Waive each command on its own.
 5. **Deliver & clean up worktrees:** Dispatch lands the verified result as **one local commit** on your current branch, then cleans up internal worktrees. Your plan approval is the instruction to commit, so Dispatch does not ask again. It never pushes or opens a PR. If your branch moved while Dispatch worked, it merges your commits into its integration worktree, re-runs checks and reviews any hand-resolved conflict before it lands; your checkout stays untouched until the commit.
    - Delivery requires Git 2.38 or later, an empty index and no overlapping edited, untracked, or ignored files (other changes stay; a refusal preserves your work). A conflict is resolved in the integration worktree, not in your checkout.
-   - Before it writes your branch, delivery checks that proof is current. It refuses `review-confirmation-required` while a MUST rejection lacks its confirmation, `sync-review-required` or `fix-review-lite-required` while a sync repair or a fix after the last code review round lacks its lite review, `checks-required` while a plan command has neither a pass on the current tree nor a waiver, or a criterion lacks its ruling or decision, `verification-required` while a targeted re-check is open or a late fix to a required path has neither a covering verification nor a recorded `unaffected` ruling, and `focus-required` when a medium- or high-risk plan lacks three review focus bullets. Your host agent's rulings on `inspect` criteria come after those (`inspection-pending`), and your decisions on `review` criteria come last (`manual-complete-pending`), after every step that can change the tree. A refusal leaves your branch and checkout untouched. See [Troubleshooting](troubleshooting.md).
+   - Before it writes your branch, delivery checks that proof is current. It refuses `review-confirmation-required` while a MUST rejection lacks its confirmation, `sync-review-required` or `fix-review-lite-required` while a sync repair or a fix after the last code review round lacks its lite review, `checks-required` while a plan command has neither a pass on the current tree nor a waiver, or a criterion lacks its ruling or decision, and `verification-required` while a targeted re-check is open or a late fix to a required path has neither a covering verification nor a recorded `unaffected` ruling. Your host agent's rulings on `inspect` criteria come after those (`inspection-pending`), then your decisions on `review` criteria (`manual-complete-pending`), after every step that can change the tree. Last, at every risk level, it refuses `story-required` while the [walkthrough page](#the-walkthrough-page) has no valid story. A refusal leaves your branch and checkout untouched. See [Troubleshooting](troubleshooting.md).
    - To undo, run `git revert <commit>`, or `git reset --soft HEAD~1` when nothing was committed after it.
    - The verified source remains at `refs/dispatch/<id>/delivered-source` (`git restore --source=refs/dispatch/<id>/delivered-source -- <path>`). An already-delivered run returns the recorded result; further changes need a new run. See [delivery](../toolkit.md#worktree-deliver) and [delivery recovery](../toolkit.md#worktree-deliver-recovery).
 
 See the [flow diagram](../../README.md#what-happens-in-a-run) for the whole sequence.
+
+## The walkthrough page
+
+Each run writes one HTML file, `<plan>.walkthrough.html`, in the session folder, for a reader who has not seen the task. Your host agent writes a short story; Dispatch adds the status, proof labels, code and diffs from its records and Git. It answers, in this order:
+
+| Question | Where on the page |
+| --- | --- |
+| What can I now do, and is it delivered? | Title and outcome, then commit, branch and size |
+| Is something waiting for my decision? | Status: `No open blockers`, or `Needs your decision` with each item; the risk level and its reason; how much is tested, only read or not proved |
+| Why was it made? | `Why this change` |
+| What changed? | `What changed`: before and after, the lines of code that matter, and their proof |
+| What are the risks? | Risks, unproved claims, problems put off, waived checks, limits, unreviewed fixes, and how to undo |
+| How do I try it? | `Check it yourself` |
+| Where is everything else? | `Full detail`, folded or listed: each changed file and its diff, all claims and checks, screenshots, review findings, departures from the plan |
+
+- **Proof labels:** `Tested` (run or covered by a check), `Confirmed by the user`, `Read only` (inspected, not run), `Waived by the user`, `Not proved` and `Failed`. A line with several proofs shows the weakest. Neither a label nor the status says that the change is safe to merge.
+- **Cold read:** before delivery of a medium- or high-risk plan, a `utility` agent with no project context reads the page once. It sees the visible text and the labels of the expandable parts. Your host agent rules on its answers and corrects the story where it agrees. A failed launch is reported and does not block delivery. A low-risk change has no cold read.
+- **Left out:** chat quotes, artifact hashes, raw records and local paths stay in the session folder. Commit IDs and the text inside diffs stay as they are. A diff or screenshot too large for the page is named, and a diff gets the Git command that prints it.
+- **Passing it on:** GitHub and Gmail show an HTML file as raw code, so the recipient downloads it and opens it in a browser. It runs no script and needs no network. It holds source code from the change, so send it only to people who may see that code.
 
 ## How to use it
 

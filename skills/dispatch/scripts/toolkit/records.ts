@@ -319,17 +319,9 @@ const specPath = check(
   (value): value is string => isString(value) && isPlainPath(value)
 );
 
-const focusEvidence = check(
+const evidencePath = check(
   "an HTTPS URL or relative file path without whitespace or a root prefix",
   isEvidencePath
-);
-
-const focusBullet = nested({ text, evidence: focusEvidence });
-
-const focusBullets = listOf(
-  focusBullet,
-  "an array of zero to five review focus bullets",
-  (items) => items.length <= 5
 );
 
 // SECTION: Coverage decisions
@@ -696,8 +688,6 @@ const checkLiteNotePlaceholder = ({ by, key, data }: Authored) => {
 
 const AUTHORS = ["user", "orchestrator", "tool"] as const;
 
-type Author = (typeof AUTHORS)[number];
-
 interface DataContract {
   readonly fields: Fields;
   /** Cross-field rules on data that passed its field rules; `stored` marks a row read back from the ledger. */
@@ -729,7 +719,6 @@ interface Authored {
 interface Authorship {
   /** `true`: every record needs by user and a nonblank quote; a function names the record that needs it, if any. */
   readonly userOnly?: true | ((record: Authored) => string | undefined);
-  readonly authors?: readonly Author[];
   /** Rules that run after the user-only gate, such as the grammar of a user decision. */
   readonly after?: (record: Authored) => void;
   /** `required`: an append carries `key`; a function checks the key of an append. Stored rows skip key rules. */
@@ -892,12 +881,10 @@ const LEDGER_KINDS = {
           head: git,
           reason: text,
           open: array,
-          report: optional(focusEvidence),
-          reports: optional(
-            listOf(focusEvidence, "an array of evidence paths")
-          ),
+          report: optional(evidencePath),
+          reports: optional(listOf(evidencePath, "an array of evidence paths")),
           artifacts: optional(
-            listOf(focusEvidence, "an array of evidence paths")
+            listOf(evidencePath, "an array of evidence paths")
           ),
           dirty: optional(bool),
           target: optional(choice("integration", "other")),
@@ -1002,7 +989,7 @@ const LEDGER_KINDS = {
         fields: {
           ...incrementIdentity,
           commit: git,
-          walkthrough: repositoryPath,
+          plan: repositoryPath,
         },
         author: "agent",
       },
@@ -1012,11 +999,6 @@ const LEDGER_KINDS = {
       },
     },
     key: checkIncrementKey,
-  },
-  focus: {
-    fields: { bullets: focusBullets, visual: optional(text) },
-    authors: ["user", "orchestrator"],
-    key: "required",
   },
   confirm: { fields: { spec: hash }, userOnly: true, key: "required" },
 } satisfies Record<
@@ -1255,10 +1237,6 @@ export const isQuotedByUser = <Row extends Pick<Authored, "by" | "quote">>(
   row.by === "user" && (row.quote?.trim() ?? "") !== "";
 
 const authorize = (contract: Authorship, value: Authored) => {
-  if (contract.authors) {
-    choice(...contract.authors).parse(value.by, "record.by");
-  }
-
   const userOnly =
     contract.userOnly === true ? "record" : contract.userOnly?.(value);
 

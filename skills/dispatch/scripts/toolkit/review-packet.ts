@@ -4,6 +4,8 @@ import { toPosixPath } from "../lib/fs-ext.ts";
 import { nodeRunnerFs } from "../platforms/node-process.ts";
 import { findSensitiveMatch } from "../platforms/sensitive-paths.ts";
 import { excludeSpec } from "./domain/fix-review-lite.ts";
+import { patchFiles } from "./domain/patch.ts";
+import type { PatchHunk } from "./domain/patch.ts";
 import { safeText } from "./domain/sanitize.ts";
 import { CONTENT_DIFF_FLAGS, diffPaths, git, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
@@ -17,10 +19,8 @@ export const DIFF_PACKET_BYTES = 12_288;
 const PACKET_LIST_BYTES = 4096;
 const PACKET_NOTICE_BYTES = 1024;
 
-interface PacketHunk {
+interface PacketHunk extends PatchHunk {
   file: string;
-  header: string;
-  body: string;
 }
 
 interface PacketFile {
@@ -32,37 +32,6 @@ interface PacketFile {
 // NOTE: a name with a control character would break out of its list line.
 const packetName = (name: string) =>
   /\p{Cc}/u.test(name) ? JSON.stringify(name) : name;
-
-// NOTE: split after `\n` only: the `m` flag also breaks at `\r` and U+2028, which file content may hold.
-const hunksOf = (section: string) => {
-  const [head = "", ...bodies] = section.split(/(?<=\n)(?=@@ )/u);
-
-  const header = head
-    .split("\n")
-    .filter((row) => /^(?:---|\+\+\+) /u.test(row))
-    .join("\n");
-
-  return bodies.map((body) => ({ header, body: body.replace(/\n$/u, "") }));
-};
-
-/** The hunks of each file of a patch, in patch order; a type change prints two sections under one title. */
-const patchFiles = (patch: string) => {
-  const files: ReturnType<typeof hunksOf>[] = [];
-  let previous = "";
-
-  for (const section of patch.split(/(?<=\n)(?=diff --git )/u)) {
-    const [title = ""] = section.split("\n", 1);
-
-    if (title !== previous) {
-      files.push([]);
-      previous = title;
-    }
-
-    files.at(-1)?.push(...hunksOf(section));
-  }
-
-  return files;
-};
 
 const packetList = (files: readonly PacketFile[]) => {
   const lines: string[] = [];

@@ -433,9 +433,9 @@ export const RESUME_ROUTES = {
     action: "user manual-complete",
     guide: "finish",
   },
-  "focus-required": {
+  "story-required": {
     next: "continue",
-    action: "ledger append",
+    action: "report render",
     guide: "finish",
   },
   "verification-pending": {

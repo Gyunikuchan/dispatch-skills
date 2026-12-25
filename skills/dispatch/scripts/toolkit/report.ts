@@ -1,33 +1,35 @@
+import fs from "node:fs";
 import path from "node:path";
 
 import { toPosixPath } from "../lib/fs-ext.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
+import { statePath } from "../lib/session-paths.ts";
 import { ToolError } from "../lib/tool-error.ts";
+import { writeBrief } from "./brief-shared.ts";
+import { coldReadBrief } from "./cold-read.ts";
 import { boundRejections } from "./confirmations.ts";
 import type { RejectionState } from "./confirmations.ts";
-import { readRepositoryFile } from "./contained-path.ts";
+import { sessionRegularFile } from "./contained-path.ts";
 import { coverageState } from "./coverage.ts";
-import { focusRefusal } from "./delivery-gates.ts";
+import { storyRefusal } from "./delivery-gates.ts";
 import { optionalDiagnostics } from "./diagnostics.ts";
 import { joinWarnings } from "./domain/format.ts";
-import { parseGlance } from "./domain/glance.ts";
+import { renderHtml, visibleText } from "./domain/html.ts";
 import {
   CEILING_ID,
+  DEVIATION_SUBJECT,
   INTEGRATION_REVIEW,
   parseReviewSubject,
 } from "./domain/ids.ts";
-import { structuralLines } from "./domain/markdown-structure.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import {
   criterionStatusCounts,
   criterionStatuses,
   currentTree,
   inspectionSubjects,
-  skipsCheckEvidence,
   verifiedStage,
 } from "./evidence.ts";
-import type { CriterionStatus } from "./evidence.ts";
-import { commitPaths, git, headCommit, isAncestor } from "./git.ts";
+import { commitPaths, headCommit, isAncestor } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { diagnosticsOn } from "./host-config.ts";
 import { preservedInspections } from "./inspection-sync.ts";
@@ -39,8 +41,9 @@ import {
   integrationRecord,
   landedDelivery,
 } from "./integration-state.ts";
+import { lateFixScope } from "./late-fix-paths.ts";
 import { withLedger } from "./ledger-append.ts";
-import { currentHashes, foldLedger } from "./ledger.ts";
+import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { checks, loadPlan, ownedPaths } from "./plan-view.ts";
 import { proofView } from "./proof-view.ts";
@@ -48,29 +51,36 @@ import type { ProofView } from "./proof-view.ts";
 import {
   binding,
   ceilingDecision,
-  latest,
   latestEscalations,
   rowsOf,
 } from "./records.ts";
-import type { BoundPaths, Fold } from "./records.ts";
+import type { BoundPaths, Fold, ReviewFix } from "./records.ts";
 import { deliveredSourceRef } from "./refs.ts";
 import { retroWarning } from "./retro.ts";
 import { reviewRows } from "./review-findings.ts";
 import { completedReviewRounds } from "./review-state.ts";
-import {
-  renderVerificationSummary,
-  renderWalkthrough,
-  unplannedChanges,
-} from "./walkthrough.ts";
-import type {
-  ReviewFixReport,
-  VerificationContext,
-  WalkthroughView,
-} from "./walkthrough.ts";
+import { planStem, storyState } from "./story-state.ts";
+import { currentRuntimeVerification } from "./verification-state.ts";
+import { renderVerificationSummary } from "./verification-summary.ts";
+import { isScreenshot, walkthroughPage } from "./walkthrough-page.ts";
+import type { WalkthroughView } from "./walkthrough-page.ts";
+
+interface ReviewFixReport {
+  commit: string;
+  reason: string;
+  metadata: ReviewFix;
+  status: "re-reviewed" | "verified but not re-reviewed" | "not verified";
+  paths: string[];
+  verification?: {
+    tree: string;
+    criteria: string[];
+    contract: string[];
+  };
+}
 
 type Snapshot = Awaited<ReturnType<typeof capture>>;
 
-type ReportFacts = Snapshot & { view: WalkthroughView; otherProof?: ProofView };
+type StoryState = Awaited<ReturnType<typeof storyState>>;
 
 const SUMMARY_FILE = "verification-summary.md";
 
@@ -83,8 +93,8 @@ const completedReviewHeads = (session: string) => [
   ),
 ];
 
-const walkthroughPaths = (session: string, { planStem }: Snapshot) => {
-  const file = path.join(session, `${planStem}.walkthrough.md`);
+const walkthroughPaths = (session: string, snapshot: Snapshot) => {
+  const file = path.join(session, `${snapshot.planStem}.walkthrough.html`);
 
   return { file, relative: toPosixPath(path.relative(session, file)) };
 };
@@ -95,10 +105,6 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
   const plan = loadPlan(fold, ctx.manifest);
   const bound = present(binding(fold), "the bind record");
   const planPath = present(bound.plan, "the bound plan path");
-  const specPath = bound.spec;
-  const hashes = currentHashes(ctx.manifest.repositoryRoot, bound);
-  const specHash = hashes.spec ?? "unavailable";
-  const planHash = hashes.plan ?? "unavailable";
   const integration = integrationRecord(fold);
   const integrationPath = integrationCheckout(ctx.session, fold);
 
@@ -208,13 +214,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
     planTaskIds.has(task)
   );
 
-  const risk = plan.risk.level;
-
-  const planStem =
-    path.basename(planPath).replace(/\.plan\.md$/iu, "") ||
-    // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- empty stems and titles fall through to the walkthrough default.
-    plan.title ||
-    "walkthrough";
+  const stem = planStem(planPath, plan.title);
 
   let rejectionConfirmations: RejectionState[] = [];
   let confirmationError: string | undefined;
@@ -238,13 +238,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
     fold,
     bound,
     plan,
-    planPath,
-    planHash,
-    planStem,
-    specPath,
-    specHash,
-    designHash: hashes.design ?? undefined,
-    risk,
+    planStem: stem,
     integration,
     integrationPath,
     head,
@@ -260,100 +254,52 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
   };
 };
 
-/** The entries of `git diff --name-status -z` without renames: a status, then its path. */
-const parseNameStatus = (bytes: string) => {
-  const parts = bytes.split("\0").filter(Boolean);
-  const changes: { status: string; path: string }[] = [];
+const readEvidence = (session: string, entry: string) => {
+  const file = sessionRegularFile(session, entry);
 
-  for (let index = 0; index < parts.length; index += 2) {
-    changes.push({
-      status: present(parts[index], "a name-status token"),
-      path: present(parts[index + 1], "a name-status path"),
-    });
+  if (file === undefined) {
+    return null;
   }
 
-  return changes;
+  try {
+    return fs.readFileSync(file);
+  } catch {
+    return null;
+  }
 };
 
-/** Only a passed command counts as executed; every other one never reads as run. */
-const verificationContextOf = (
-  plan: ParsedPlan,
-  statuses: readonly CriterionStatus[]
-): VerificationContext => {
-  const contract = statuses.find((row) => row.criterion === "contract");
-  const waived = new Set(contract?.waived?.map(({ command }) => command));
-  const unrun = new Set(contract?.commands);
-  const inspected = new Set<string>();
-  const states = new Map(statuses.map((row) => [row.criterion, row.state]));
+const screenshotsOf = (session: string, proof: ProofView | undefined) =>
+  new Map(
+    (proof?.rows ?? [])
+      .flatMap((row) => row.evidence.filter(isScreenshot))
+      .map((entry) => [entry, readEvidence(session, entry)])
+  );
 
-  for (const check of checks(plan)) {
-    const state = states.get(check.criterion);
+const changeAction = {
+  added: "NEW",
+  deleted: "DELETE",
+  changed: "MODIFY",
+} as const;
 
-    if (state === "inspected") {
-      inspected.add(check.criterion);
-    } else if (skipsCheckEvidence(check)) {
-      unrun.add(`${check.criterion} (${state ?? "missing"})`);
-    }
-  }
+// oxlint-disable-next-line eslint/complexity -- materialization branches per ledger kind and view field.
+const materialize = (
+  ctx: HandlerContext,
+  snapshot: Snapshot,
+  story: StoryState
+) => {
+  const { plan, landed, integration } = snapshot;
 
-  return {
-    seams: plan.seams,
-    executedChecks: contract
-      ? plan.checks.filter(
-          (command) => !waived.has(command) && !unrun.has(command)
-        )
-      : [],
-    waivedChecks: [...waived],
-    inspectedChecks: [...inspected],
-    declaredUnrunChecks: [...unrun],
-  };
-};
+  const changes = story.files.map((file) => ({
+    action: changeAction[file.action],
+    path: file.path,
+    owners: plan.tasks
+      .filter((task) => ownedPaths(plan, task.id).includes(file.path))
+      .map((task) => ({ id: task.id, title: task.title })),
+  }));
 
-// oxlint-disable-next-line eslint/complexity -- materialization branches per command exit, name-status action, and ledger kind.
-const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
-  const changes: WalkthroughView["changes"][number][] = [];
-
-  if (snapshot.integrationPath !== null && snapshot.integration) {
-    const result = await git(ctx.deps, snapshot.integrationPath, [
-      "diff",
-      "--name-status",
-      "--no-renames",
-      "-z",
-      currentBase(snapshot.fold),
-      snapshot.head ?? "HEAD",
-    ]);
-
-    if (result.exit !== 0) {
-      throw new ToolError(
-        "fault",
-        result.stderr || result.stdout || "Git diff failed"
-      );
-    }
-
-    for (const change of parseNameStatus(result.stdout)) {
-      const relative = toPosixPath(change.path);
-
-      const owners = snapshot.plan.tasks
-        .filter((task) => ownedPaths(snapshot.plan, task.id).includes(relative))
-        .map((task) => ({ id: task.id, title: task.title }));
-
-      let action: "NEW" | "DELETE" | "MODIFY";
-
-      if (change.status === "A") {
-        action = "NEW";
-      } else if (change.status === "D") {
-        action = "DELETE";
-      } else {
-        action = "MODIFY";
-      }
-
-      changes.push({
-        action,
-        path: relative,
-        owners,
-      });
-    }
-  }
+  const unplanned = changes
+    .filter((change) => change.owners.length === 0)
+    .map((change) => change.path);
 
   const root = ctx.manifest.repositoryRoot;
   let bindingAtEdit: BoundPaths = {};
@@ -410,20 +356,28 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
         : []
   );
 
-  const rulings = new Map(
-    rowsOf(snapshot.fold, "ruling").map((record) => [
-      record.data.subject,
-      record,
-    ])
-  );
+  const rulings = [
+    ...new Map(
+      rowsOf(snapshot.fold, "ruling").map((record) => [
+        record.data.subject,
+        record,
+      ])
+    ).values(),
+  ];
 
-  const deferredRulings = [...rulings.values()].flatMap((record) => {
+  const deferredRulings = rulings.flatMap((record) => {
     const reviewed = parseReviewSubject(record.data.subject);
 
     return record.data.ruling === "deferred" && reviewed
       ? [{ review: reviewed.review, finding: reviewed.finding }]
       : [];
   });
+
+  const deviations = rulings.flatMap(({ data }) =>
+    data.ruling === "accepted" && DEVIATION_SUBJECT.has(data.subject)
+      ? [data.rationale]
+      : []
+  );
 
   const userRecords = snapshot.fold.records
     .filter((record) => record.by === "user")
@@ -455,134 +409,133 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     review = { rows: [], rounds: [] };
   }
 
-  const { glance } = snapshot.plan;
-  const focusRecord = latest(snapshot.fold, "focus");
-  const { design: designPath } = snapshot.bound;
-  let visuals: WalkthroughView["visuals"] = null;
-
-  if ((glance?.visuals ?? "") !== "") {
-    visuals = { document: "plan", path: snapshot.planPath };
-  } else if (designPath !== undefined) {
-    const source = readRepositoryFile(ctx.manifest.repositoryRoot, designPath);
-
-    if (
-      source !== null &&
-      (parseGlance(structuralLines(source))?.visuals ?? "") !== ""
-    ) {
-      visuals = { document: "design", path: designPath };
-    }
-  }
-
-  const runtimeProof = proofView(snapshot.fold, "integration");
-
-  const riskReason = snapshot.plan.risk.reason;
+  const proof = proofView(snapshot.fold, "integration");
+  const commit = landed?.commit ?? null;
 
   const view: WalkthroughView = {
     // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- an empty plan title falls back to the plan stem.
-    title: snapshot.plan.title || snapshot.planStem,
-    specPath: snapshot.specPath,
-    specHash: snapshot.specHash,
-    planPath: snapshot.planPath,
-    planHash: snapshot.planHash,
-    risk: snapshot.risk,
-    ...(riskReason !== null && { riskReason }),
-    verificationContext: verificationContextOf(
-      snapshot.plan,
-      snapshot.statuses
-    ),
-    delivered: snapshot.integration
-      ? {
-          integrated: snapshot.integrated,
-          total: snapshot.plan.tasks.length,
-          source: snapshot.landed?.record.data.source ?? null,
-          commit: snapshot.landed?.commit ?? null,
-          noop: snapshot.landed?.record.data.noop === true,
-          branch: snapshot.integration.data.dest.branch,
-          ref: deliveredSourceRef(ctx.manifest.safeSessionId),
-        }
-      : null,
-    glance: glance ? { what: glance.what } : null,
-    repositoryRoot: ctx.manifest.repositoryRoot,
-    ...(designPath !== undefined && {
-      designPath,
-      designHash: snapshot.designHash ?? "unavailable",
-    }),
-    ...(runtimeProof && { runtimeProof }),
-    visuals,
-    focus: focusRecord
-      ? {
-          bullets: focusRecord.data.bullets,
-          ...(focusRecord.data.visual !== undefined && {
-            visual: focusRecord.data.visual,
-          }),
-        }
-      : null,
-    tasks: snapshot.plan.tasks.map((task) => ({
-      id: task.id,
-      title: task.title,
-      outcome: task.summary,
+    planTitle: plan.title || snapshot.planStem,
+    repositoryRoot: root,
+    session: ctx.session,
+    commit,
+    branch: integration?.data.dest.branch ?? null,
+    noop: landed?.record.data.noop === true,
+    diffRange: {
+      // NOTE: without an integration there is no base, and no file to diff.
+      base: integration ? currentBase(snapshot.fold) : "HEAD",
+      commit: commit ?? snapshot.head ?? "HEAD",
+    },
+    risk: { tier: plan.risk.level, reason: plan.risk.reason },
+    story: story.story ?? null,
+    storyProblems: story.problems,
+    files: story.files,
+    scope: lateFixScope(plan),
+    criteria: snapshot.statuses.map((row) => ({
+      ...row,
+      title:
+        plan.criteria.find((criterion) => criterion.id === row.criterion)
+          ?.title ?? row.criterion,
     })),
+    ...(proof && { proof }),
+    proofFinal:
+      !proof || currentRuntimeVerification(snapshot.fold) !== undefined,
+    screenshots: screenshotsOf(ctx.session, proof),
+    openEscalations,
+    findings: review.rows.map((row) => ({
+      summary: row.summary,
+      severity: row.severity,
+      ruling: row.ruling,
+      rationale: row.rationale,
+      ...(row.downgradedFrom !== undefined && {
+        downgradedFrom: row.downgradedFrom,
+      }),
+      confirmed: snapshot.rejectionConfirmations.some(
+        (state) =>
+          state.state === "confirmed" &&
+          state.request.review === row.review &&
+          state.request.finding === row.id
+      ),
+    })),
+    reviewsUnreadable: confirmationError !== undefined,
+    ...(snapshot.coverage !== undefined && { coverage: snapshot.coverage }),
+    reviewFixes: snapshot.reviewFixes,
+    unplanned,
+    edits,
+    deviations,
+    deferred: deferredEscalations.map((item) => item.summary),
+  };
+
+  const delivered = integration
+    ? {
+        integrated: snapshot.integrated,
+        total: plan.tasks.length,
+        source: landed?.record.data.source ?? null,
+        commit,
+        noop: view.noop,
+        branch: integration.data.dest.branch,
+        ref: deliveredSourceRef(ctx.manifest.safeSessionId),
+      }
+    : null;
+
+  const value = {
     statuses: snapshot.statuses,
     changes,
-    edits,
+    deviations: { edits, unplannedPaths: unplanned },
     openEscalations,
     deferredRulings,
     deferredEscalations,
     userRecords,
-    reviewRows: review.rows,
-    reviewRounds: review.rounds,
-    reviewFixes: snapshot.reviewFixes,
-    ...(snapshot.coverage !== undefined && { coverage: snapshot.coverage }),
-  };
-
-  const otherProof = proofView(snapshot.fold, "other");
-
-  return {
-    ...snapshot,
+    delivered,
+    rejectionConfirmations: snapshot.rejectionConfirmations,
     confirmationError,
-    view,
-    ...(otherProof && { otherProof }),
+    reviewFixes: snapshot.reviewFixes,
+    story: { path: story.path, state: story.state, problems: story.problems },
   };
+
+  return { view, value };
 };
 
-const resultValue = (facts: ReportFacts, relativePath: string) => ({
-  path: relativePath,
-  statuses: facts.statuses,
-  changes: facts.view.changes,
-  deviations: {
-    edits: facts.view.edits,
-    unplannedPaths: unplannedChanges(facts.view).map((change) => change.path),
-  },
-  openEscalations: facts.view.openEscalations,
-  deferredRulings: facts.view.deferredRulings,
-  deferredEscalations: facts.view.deferredEscalations,
-  userRecords: facts.view.userRecords,
-  delivered: facts.view.delivered,
-  rejectionConfirmations: facts.rejectionConfirmations,
-  confirmationError: facts.confirmationError,
-  reviewFixes: facts.reviewFixes,
-});
-
+/** The page is written first, so a failed later write leaves it in place and the next run rewrites all of them from the ledger. */
 const publishReport = (
   ctx: HandlerContext,
-  facts: ReportFacts,
+  snapshot: Snapshot,
+  story: StoryState,
   outcome: "rendered" | "complete",
   diagnostics: boolean
 ) => {
-  const { file, relative } = walkthroughPaths(ctx.session, facts);
+  const { view, value } = materialize(ctx, snapshot, story);
+  const { file, relative } = walkthroughPaths(ctx.session, snapshot);
+  const page = walkthroughPage(view);
 
-  writeAtomic(file, renderWalkthrough(facts.view, ctx.session));
+  writeAtomic(file, `<!doctype html>${renderHtml(page)}`);
 
-  // The walkthrough is written first; a failed summary write leaves it in place, and the next run rewrites both from the ledger.
-  if (facts.otherProof) {
+  const otherProof = proofView(snapshot.fold, "other");
+
+  if (otherProof) {
     writeAtomic(
       path.join(ctx.session, SUMMARY_FILE),
-      renderVerificationSummary(facts.otherProof)
+      renderVerificationSummary(otherProof)
+    );
+  }
+
+  let coldRead: string | undefined;
+
+  if (
+    story.state === "valid" &&
+    view.risk.tier !== "low" &&
+    snapshot.landed === undefined
+  ) {
+    coldRead = statePath(ctx.session, "briefs", "cold-read.md");
+    writeBrief(
+      ctx,
+      coldRead,
+      "utility",
+      coldReadBrief(ctx.deps.skillRoot, visibleText(page))
     );
   }
 
   const written = diagnostics
-    ? optionalDiagnostics(ctx.session, facts.fold, outcome, {
+    ? optionalDiagnostics(ctx.session, snapshot.fold, outcome, {
         manifest: ctx.manifest,
         host: ctx.host,
         config: ctx.config,
@@ -599,17 +552,17 @@ const publishReport = (
       : undefined
   );
 
-  const counts = criterionStatusCounts(facts.statuses);
+  const counts = criterionStatusCounts(snapshot.statuses);
 
   const deviations =
-    facts.view.edits.length + unplannedChanges(facts.view).length;
+    value.deviations.edits.length + value.deviations.unplannedPaths.length;
 
-  const summary = `walkthrough ${relative}; SC verified ${counts.verified}${counts.inspected > 0 ? `, inspected ${counts.inspected}` : ""}, manual ${counts.manual}, waived ${counts.waived}, missing ${counts.missing}; deviations ${deviations}; user records ${facts.view.userRecords.length}`;
+  const summary = `walkthrough ${relative}; SC verified ${counts.verified}${counts.inspected > 0 ? `, inspected ${counts.inspected}` : ""}, manual ${counts.manual}, waived ${counts.waived}, missing ${counts.missing}; deviations ${deviations}; user records ${value.userRecords.length}; story ${story.state}${coldRead === undefined ? "" : `; cold read ${coldRead}`}`;
 
   const confirmation =
-    complete || facts.confirmationError === undefined
+    complete || value.confirmationError === undefined
       ? ""
-      : `; confirmation unavailable: ${facts.confirmationError}`;
+      : `; confirmation unavailable: ${value.confirmationError}`;
 
   return {
     ok: true,
@@ -620,12 +573,14 @@ const publishReport = (
       confirmation +
       (warning === undefined ? "" : `; ${warning}`),
     value: {
-      ...resultValue(facts, relative),
-      ...(facts.otherProof && { summaryPath: SUMMARY_FILE }),
+      path: relative,
+      ...value,
+      ...(coldRead !== undefined && { coldRead }),
+      ...(otherProof && { summaryPath: SUMMARY_FILE }),
       ...(written?.path !== undefined && { diagnostics: written.path }),
       ...(warning !== undefined && { warning }),
     },
-    postFold: facts.fold,
+    postFold: snapshot.fold,
   };
 };
 
@@ -667,9 +622,10 @@ export const reportRender = async (ctx: HandlerContext) => {
   }
 
   const diagnostics = diagnosticsOn(ctx.config);
-  const facts = await materialize(ctx, await capture(ctx, fold));
+  const snapshot = await capture(ctx, fold);
+  const story = await storyState(ctx, fold, snapshot.integrationPath);
 
-  return publishReport(ctx, facts, "rendered", diagnostics);
+  return publishReport(ctx, snapshot, story, "rendered", diagnostics);
 };
 
 const nextActions = (plan: ParsedPlan, missing: readonly string[]) => {
@@ -735,19 +691,27 @@ const refusal = (snapshot: Snapshot) => {
     );
   }
 
-  return focusRefusal(snapshot.fold, snapshot.plan) ?? null;
+  return null;
 };
 
 export const reportComplete = async (ctx: HandlerContext) => {
   const captured = await withLedger(ctx.session, ctx.deps, async (tx) => {
     const snapshot = await capture(ctx, tx.fold);
+    const blocked = refusal(snapshot);
 
-    return { snapshot, refusal: refusal(snapshot) };
+    // The diff is read only when every other delivery gate passes.
+    if (blocked) {
+      return { snapshot, refusal: blocked };
+    }
+
+    const story = await storyState(ctx, tx.fold, snapshot.integrationPath);
+
+    return { snapshot, story, refusal: storyRefusal(story) };
   });
 
-  if (captured.refusal) {
-    const { snapshot } = captured;
+  const { snapshot } = captured;
 
+  if (captured.refusal) {
     return {
       ok: false,
       exit: captured.refusal.exit,
@@ -763,11 +727,10 @@ export const reportComplete = async (ctx: HandlerContext) => {
     };
   }
 
-  const facts = await materialize(ctx, captured.snapshot);
-
   const published = publishReport(
     ctx,
-    facts,
+    snapshot,
+    present(captured.story, "the story state"),
     "complete",
     diagnosticsOn(ctx.config)
   );
@@ -776,7 +739,7 @@ export const reportComplete = async (ctx: HandlerContext) => {
   await withLedger(
     ctx.session,
     ctx.deps,
-    async (tx) => await tx.append(completionNote(facts.fold))
+    async (tx) => await tx.append(completionNote(snapshot.fold))
   );
 
   return published;

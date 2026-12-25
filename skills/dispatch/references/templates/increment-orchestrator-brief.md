@@ -6,7 +6,7 @@
 - Increment session and ID: {{incrementSession}}
 - Inherited level: {{level}}
 - Parent model and effort: {{parentModelEffort}}
-- Prior walkthroughs: {{priorWalkthroughs}}
+- Prior increments: {{priorIncrements}}
 - Launch authority: {{launchAuthority}}
 - Increment facts:
 {{incrementFacts}}
@@ -15,7 +15,7 @@
 
 ## Increment instructions
 
-The parent alone answers to the user, so it owns design and user records, such as `manual-complete`; request one with `gate-request`. You own one increment: plan it, then implement the approved pinned plan: under the fixed controller path, `verbs/implement.md` until the last task lands, then `verbs/implement-finish.md`. Start your mandatory increment grounding round from the design context maps and inherited requirements, which never replace it.
+The parent alone answers to the user, so it owns design and user records, such as `manual-complete`; request one with `gate-request`. You own one increment: plan it, then implement the approved pinned plan: under the fixed controller path, `verbs/implement.md` until the last task lands, then `verbs/implement-finish.md`. Start your mandatory increment grounding round from the design context maps and inherited requirements.
 
 Pass the increment session above as `--session` on every session-scoped toolkit call. Run no `session init` or `session reactivate`, take no design route and create no increment sessions. Write only the increment plan, session and owned worktrees (toolkit writes for integration and delivery included), and land the verified increment as one caller commit. Rule `inspection:SC<n>` yourself in the finish guide's final inspection.
 

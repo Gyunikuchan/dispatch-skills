@@ -173,7 +173,7 @@ export const BRIEF_GOLDEN_INPUTS = {
     mapFile: "fixture.context.md",
     preSpecMapFile: "fixture.spec.context.md",
   },
-  // NOTE: the child orchestrator brief reads a fixture design session: I01 completed with a walkthrough, I02 seeded with one note, and an approval that holds the all-increments opt-in.
+  // NOTE: the child orchestrator brief reads a fixture design session: I01 completed with a plan, I02 seeded with one note, and an approval that holds the all-increments opt-in.
   orchestrator: {
     increment: "I02",
     parentModelEffort: "claude-sonnet, high",
@@ -182,7 +182,7 @@ export const BRIEF_GOLDEN_INPUTS = {
       ["I01", "none", "I02", "none"],
       ["I02", "I01", "I01", "none"],
     ] satisfies readonly IncrementRow[],
-    walkthroughFile: "docs/i01.walkthrough.md",
+    planFile: "docs/i01.plan.md",
     note: "Keep the fixture state pure.",
   },
   verifier: {
@@ -190,6 +190,7 @@ export const BRIEF_GOLDEN_INPUTS = {
     constraints: "The first module serves the fixture state.",
   },
   delegate: "Which module owns the fixture state?",
+  coldReadPage: "The fixture module now keeps its state pure.",
 } as const;
 
 /** Ledger rows that open the writer gate: bind, user confirmation, level, open integration, approval, one launched task. */
@@ -254,7 +255,7 @@ export const goldenIncrementFolder = (id: string) =>
 
 interface CompletedData {
   commit?: string;
-  walkthrough?: string;
+  plan?: string;
 }
 
 const goldenIncrement = (
@@ -278,8 +279,7 @@ export const goldenDesignRecords = (hashes: {
   spec: string;
   design: string;
 }) => {
-  const { designFile, walkthroughFile, note } =
-    BRIEF_GOLDEN_INPUTS.orchestrator;
+  const { designFile, planFile, note } = BRIEF_GOLDEN_INPUTS.orchestrator;
 
   return [
     {
@@ -303,7 +303,7 @@ export const goldenDesignRecords = (hashes: {
     goldenIncrement("I01", "seeded"),
     goldenIncrement("I01", "completed", {
       commit: COMMIT,
-      walkthrough: walkthroughFile,
+      plan: planFile,
     }),
     goldenIncrement("I02", "seeded"),
     { kind: "note", key: "increment:I02:decision", data: { text: note } },

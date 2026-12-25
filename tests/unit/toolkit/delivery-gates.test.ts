@@ -42,6 +42,7 @@ import {
   failedAttempt,
 } from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { writeStory } from "../../helpers/story.ts";
 import { confirmRejection, rejectMust } from "./helpers/rejection.ts";
 
 const BASE = "a".repeat(40);
@@ -189,6 +190,11 @@ const scriptedGit =
           .map((file) => `${file}\0`)
           .join("")
       );
+    }
+
+    // The delivered diff that the story gate reads is empty.
+    if (command === "diff") {
+      return out();
     }
 
     throw new Error(`Unscripted Git argv: ${JSON.stringify(argv)}`);
@@ -503,8 +509,12 @@ const build = async (plan = PLAN) => {
     );
   };
 
+  const story = await writeStory(f);
+  script.calls.length = 0;
+
   return {
     f,
+    story,
     script,
     append,
     round,
@@ -586,7 +596,9 @@ test("the predicate reads Git only through read-only commands", async () => {
       assert.ok(
         tempIndex
           ? ["read-tree", "add", "write-tree"].includes(argv[1] ?? "")
-          : (["rev-parse", "merge-base", "rev-list"].includes(argv[1] ?? "") &&
+          : (["rev-parse", "merge-base", "rev-list", "diff"].includes(
+              argv[1] ?? ""
+            ) &&
               env?.["GIT_OPTIONAL_LOCKS"] === "0") ||
               argv.join(" ").endsWith("rev-parse HEAD^{tree}"),
         argv.join(" ")
@@ -2140,7 +2152,7 @@ test("delivery passes on a manual-complete of the current tree and asks again af
   }, DOC_PLAN);
 });
 
-// SECTION: focus
+// SECTION: story
 
 const riskPlan = (risk: string) =>
   withHeader(PLAN, { risk: `${risk} — gate fixture` });
@@ -2151,56 +2163,36 @@ const blockReason = async (s: Gates) => {
   return block?.reason;
 };
 
-const focus = async (s: Gates, key: string, count: number) =>
-  await s.append(
-    "focus",
-    key,
-    {
-      bullets: Array.from({ length: count }, (_, index) => ({
-        text: `Review point ${index + 1}`,
-        evidence: "src/file.ts",
-      })),
-    },
-    "orchestrator"
-  );
+test("delivery gates refuse story-required at every risk tier until the story is valid, and name the part to fix", async () => {
+  for (const risk of ["low", "med", "high"]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one session at a time.
+    await withGates(async (s) => {
+      await reviewedAndProved(s);
+      fs.rmSync(s.story);
 
-test("delivery gates refuse focus-required for a med-risk plan until three focus bullets exist, and a low-risk plan needs none", async () => {
-  await withGates(async (s) => {
-    await reviewedAndProved(s);
+      assert.equal(await blockReason(s), "story-required");
 
-    assert.equal(await blockReason(s), "focus-required");
+      await writeStory(s.f, { risks: [] });
+      const invalid = await s.readiness();
 
-    await focus(s, "focus-short", 2);
+      assert.equal(invalid?.route, "story-required");
+      assert.match(invalid.message ?? "", /risks: /u);
 
-    assert.equal(await blockReason(s), "focus-required");
-
-    await focus(s, "focus-enough", 3);
-    assert.equal(await s.readiness(), null);
-  }, riskPlan("med"));
-
-  await withGates(async (s) => {
-    await reviewedAndProved(s);
-    assert.equal(await s.readiness(), null);
-  }, riskPlan("low"));
+      await writeStory(s.f);
+      assert.equal(await s.readiness(), null);
+    }, riskPlan(risk));
+  }
 });
 
-test("missing inspection rows refuse checks-required before a missing focus is reached", async () => {
-  await withGates(
-    async (s) => {
-      await reviewedAndProved(s);
+test("missing inspection rows refuse checks-required before a missing story is reached", async () => {
+  await withGates(async (s) => {
+    await reviewedAndProved(s);
+    fs.rmSync(s.story);
 
-      assert.equal(await blockReason(s), "checks-required");
+    assert.equal(await blockReason(s), "checks-required");
 
-      await s.inspected();
+    await s.inspected();
 
-      assert.equal(await blockReason(s), "focus-required");
-    },
-    riskPlan("med").replace(
-      "- [SC1] Works (REQ-1 · check)",
-      [
-        "- [SC1] Works (REQ-1 · inspect)",
-        "  - Review: artifact: src/file.ts; scenario: read the source; pass: it matches the outcome",
-      ].join("\n")
-    )
-  );
+    assert.equal(await blockReason(s), "story-required");
+  }, INSPECT_PLAN);
 });

@@ -286,6 +286,7 @@ type RoundFile = Pick<Round, "round" | "generation" | "cap"> & {
 
 interface FindingsFileEntry {
   id: string;
+  defect?: string;
   severity?: string;
   impact?: unknown;
   trigger?: unknown;

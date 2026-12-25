@@ -123,7 +123,7 @@ const designContextMaps = (
   return maps.join(", ") || "none";
 };
 
-const priorWalkthroughs = (
+const priorIncrements = (
   { fold, completed }: IncrementBriefSource,
   id: string,
   repositoryRoot: string
@@ -139,16 +139,17 @@ const priorWalkthroughs = (
           );
 
     if (done !== undefined) {
-      const file = path.resolve(repositoryRoot, done.data.walkthrough);
+      const { commit, plan } = done.data;
+      const file = path.resolve(repositoryRoot, plan);
 
       if (!isReadableFile(file)) {
         throw new ToolError(
           "invalid-input",
-          `The walkthrough ${file} of ${other} is unreadable`
+          `The plan ${file} of ${other} is unreadable`
         );
       }
 
-      lines.push(`\`${file}\` (${other})`);
+      lines.push(`\`${file}\` at ${commit.slice(0, 12)} (${other})`);
     }
   }
 
@@ -178,7 +179,7 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
   const source = incrementBriefSource(ctx, id);
   const { fold, specFile, designFile, row, seeded, hashes } = source;
   const { repositoryRoot } = ctx.manifest;
-  const walkthroughs = priorWalkthroughs(source, id, repositoryRoot);
+  const prior = priorIncrements(source, id, repositoryRoot);
   const resolved = resolveHost(ctx);
   const level = recordedLevel(fold);
 
@@ -212,7 +213,7 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
         incrementSession: `\`${path.resolve(repositoryRoot, seeded.data.sessionDir)}\` (increment \`${id}\`)`,
         level,
         parentModelEffort,
-        priorWalkthroughs: walkthroughs,
+        priorIncrements: prior,
         launchAuthority: `Level ${level}: ${launchAuthority(
           !planApprovalSkipped(fold, ctx.phases["plan-review"]),
           optIn

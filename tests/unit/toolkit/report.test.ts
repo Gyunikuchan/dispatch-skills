@@ -14,7 +14,9 @@ import {
   checks,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
+import { proofView } from "../../../skills/dispatch/scripts/toolkit/proof-view.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { renderVerificationSummary } from "../../../skills/dispatch/scripts/toolkit/verification-summary.ts";
 import { cleanSpec, withHeader } from "../../helpers/artifacts.ts";
 import { writeJson } from "../../helpers/files.ts";
 import {
@@ -44,6 +46,7 @@ import {
 } from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { minimalConfig } from "../../helpers/skill-copy.ts";
+import { writeStory } from "../../helpers/story.ts";
 import { openIntegration } from "./helpers/integration-git.ts";
 import type { IntegrationGit } from "./helpers/integration-git.ts";
 import {
@@ -91,45 +94,40 @@ const completeFixture = async (f: Awaited<ReturnType<typeof fixture>>) => {
   return repo;
 };
 
+const pageOf = (f: { session: string }, stem = "report") =>
+  fs.readFileSync(path.join(f.session, `${stem}.walkthrough.html`), "utf-8");
+
+const statusOf = (output: { path: string | null }, criterion: string) =>
+  readJson(
+    defined(output.path),
+    withFields({
+      statuses: listOf(withFields({ criterion: jsonText, state: jsonText })),
+    })
+  ).statuses.find((row) => row.criterion === criterion)?.state;
+
 test("report render writes every missing criterion without Git and rewrites the same walkthrough", async () => {
   const f = await fixture();
 
   const first = await invoke(f, "report", "render");
-  assert.equal(first.exit, 0);
-  const walkthrough = path.join(f.session, "report.walkthrough.md");
-  const initial = fs.readFileSync(walkthrough, "utf-8");
-  assert.match(initial, /- \*\*Runtime proof:\*\* Not recorded\./u);
+  assert.equal(first.exit, 0, first.output.summary);
+  const initial = pageOf(f);
 
-  const verification = initial.slice(
-    initial.indexOf("## Verification"),
-    initial.indexOf("## Deviations & Follow-ups")
-  );
+  assert.ok(initial.startsWith("<!doctype html><html"), initial);
+  assert.match(initial, /This change is not delivered yet\./u);
+  assert.match(initial, /The written explanation of this change is missing\./u);
+  assert.match(initial, /Needs your decision \(5\)/u);
+  assert.match(initial, /of 4 acceptance checks\./u);
 
-  for (const id of ["SC1", "SC2", "SC3", "SC4", "contract"]) {
-    assert.match(verification, new RegExp(`- ${id} · No pass or waiver`, "u"));
-  }
-
-  assert.match(initial, /- \*\*Missing \(5\):\*\*/u);
-
-  // Nothing ran: every plan check is declared but unrun, and none reads as executed.
-  assert.match(initial, / {2}- Checks run \(0\): none\n/u);
-  assert.match(
-    initial,
-    / {2}- Declared but not run \(5\): `node verify-1\.js` · .*`node contract-check\.js`\n/u
-  );
-  assert.match(
-    initial,
-    /## Behaviour Changes\n\n\| Task \| Outcome \| Files \|\n\| --- \| --- \| --- \|\n\| \[T1 — Task 1\]\(.+#t1--task-1\) \| Works \| 0 \|/u
-  );
-  assert.doesNotMatch(initial, /Changed files/u);
-  assert.doesNotMatch(initial, /## Visuals|\*\*What:\*\*/u);
-  assert.match(initial, /- \*\*Delivery:\*\* not delivered\n/u);
-  fs.writeFileSync(walkthrough, "stale");
+  fs.writeFileSync(path.join(f.session, "report.walkthrough.html"), "stale");
   const second = await invoke(f, "report", "render");
   assert.equal(second.exit, 0);
-  assert.equal(fs.readFileSync(walkthrough, "utf-8"), initial);
+  assert.equal(pageOf(f), initial);
+  assert.equal(
+    fs.existsSync(path.join(f.session, "report.walkthrough.md")),
+    false
+  );
 
-  // A waived command reads as waived, never as run, while other commands are still missing.
+  // A waived command shows with its reason and never with the user's chat words.
   await appendRecords(
     f.session,
     {
@@ -141,15 +139,76 @@ test("report render writes every missing criterion without Git and rewrites the 
     f.deps
   );
   await invoke(f, "report", "render");
-  const waived = fs.readFileSync(walkthrough, "utf-8");
-  assert.match(waived, / {2}- Checks run \(0\): none\n/u);
+  const waived = pageOf(f);
   assert.match(
     waived,
-    /Waived by the user, not passing \(1\): `node verify-1\.js`\n/u
+    /node verify-1\.js: waived by the user\. Reason: known flake/u
   );
+  assert.doesNotMatch(waived, /skip that one/u);
+});
+
+test("report render prepares a cold read only for an undelivered med or high risk story", async () => {
+  for (const tier of ["low", "med", "high"] as const) {
+    const f = await fixture(1, withHeader(reportPlan(1), { risk: tier }));
+    const repo = await openIntegration(f);
+    await recordPlanChecks(f, repo.tree);
+
+    const value = async () => {
+      const result = await invoke(f, "report", "render");
+      assert.equal(result.exit, 0, result.output.summary);
+
+      return readJson(
+        defined(result.output.path),
+        withFields({
+          story: withFields({ path: jsonText, state: jsonText }),
+          coldRead: optional(jsonText),
+        })
+      );
+    };
+
+    const unwritten = await value();
+    assert.equal(unwritten.story.state, "missing");
+    assert.equal(unwritten.coldRead, undefined);
+
+    const file = await writeStory(f);
+    const written = await value();
+    assert.deepEqual(written.story, {
+      path: file,
+      state: "valid",
+      problems: [],
+    });
+
+    if (tier === "low") {
+      assert.equal(written.coldRead, undefined);
+      continue;
+    }
+
+    const brief = path.join(f.session, ".state", "briefs", "cold-read.md");
+    assert.equal(written.coldRead, brief);
+    assert.match(
+      fs.readFileSync(brief, "utf-8"),
+      /The file now holds the new work/u
+    );
+
+    await recordDelivered(f, repo.head);
+    const delivered = await value();
+    assert.equal(delivered.coldRead, undefined);
+  }
+});
+
+test("report render marks an invalid story on the page with its problems", async () => {
+  const f = await fixture(1);
+
+  const { tree } = await openIntegration(f);
+  await recordPlanChecks(f, tree);
+  await writeStory(f, { title: "" });
+
+  const result = await invoke(f, "report", "render");
+  assert.equal(result.exit, 0, result.output.summary);
+  assert.match(result.output.summary, /story invalid/u);
   assert.match(
-    waived,
-    /- contract · node verify-1\.js · Reason: known flake; quote: skip that one/u
+    pageOf(f),
+    /left out because it has problems:<\/p><ul><li>title/u
   );
 });
 
@@ -182,15 +241,9 @@ test("report deferral renders only the latest ceiling deferrals as follow-ups", 
   const result = await invoke(f, "report", "render");
   assert.equal(result.exit, 0, result.output.summary);
 
-  const walkthrough = fs.readFileSync(
-    path.join(f.session, "report.walkthrough.md"),
-    "utf-8"
-  );
-
-  assert.match(walkthrough, /; 1 deferred escalation;/u);
-  assert.deepEqual(
-    walkthrough.match(/^- Follow-up: deferred escalation .*$/gmu),
-    [`- Follow-up: deferred escalation ${deferId}: defer: revisit next release`]
+  assert.match(
+    pageOf(f),
+    /1 problem put off<\/summary><ul><li>defer: revisit next release<\/li><\/ul>/u
   );
 });
 
@@ -212,12 +265,7 @@ test("report deferral renders no follow-up for a deferred escalation outside the
   const result = await invoke(f, "report", "render");
   assert.equal(result.exit, 0, result.output.summary);
 
-  const walkthrough = fs.readFileSync(
-    path.join(f.session, "report.walkthrough.md"),
-    "utf-8"
-  );
-
-  assert.doesNotMatch(walkthrough, /^- Follow-up: deferred escalation /mu);
+  assert.doesNotMatch(pageOf(f), /put off/u);
 });
 
 test("report edit scope: reports the bound plan and spec edits when plans share a hash", async () => {
@@ -290,18 +338,11 @@ test("report edit scope: reports the bound plan and spec edits when plans share 
   const result = await invoke(f, "report", "render");
   assert.equal(result.exit, 0, result.output.summary);
 
-  const walkthrough = fs.readFileSync(
-    path.join(f.session, "next.walkthrough.md"),
-    "utf-8"
-  );
+  const page = pageOf(f, "next");
 
-  assert.match(walkthrough, /Deviation: spec edit .*updated the shared spec/u);
-  assert.match(walkthrough, /Deviation: plan edit .*updated the second plan/u);
-  assert.doesNotMatch(
-    walkthrough,
-    /Deviation: plan edit .*updated the first plan/u
-  );
-  assert.match(walkthrough, /; 2 recorded edits;/u);
+  assert.match(page, /Changed the spec \(intent\): updated the shared spec/u);
+  assert.match(page, /Changed the plan \(intent\): updated the second plan/u);
+  assert.doesNotMatch(page, /updated the first plan/u);
 });
 
 test("report render keeps tool evidence for review criteria in the missing section", async () => {
@@ -321,15 +362,10 @@ test("report render keeps tool evidence for review criteria in the missing secti
     /SC verified 1, manual 0, waived 0, missing 1/u
   );
 
-  const walkthrough = fs.readFileSync(
-    path.join(f.session, "report.walkthrough.md"),
-    "utf-8"
-  );
-
-  assert.match(walkthrough, /- SC1 · no eligible evidence/u);
+  assert.equal(statusOf(result.output, "SC1"), "missing");
 });
 
-test("report render shows each completed review round link", async () => {
+test("report render lists the open findings of every completed review round", async () => {
   const f = await fixture();
 
   for (const [round, id] of [
@@ -337,27 +373,21 @@ test("report render shows each completed review round link", async () => {
     [2, "F002"],
   ] as const) {
     saveRound(f.session, "review-alpha", round, {
-      findings: [{ id, severity: "SHOULD" }],
+      findings: [{ id, severity: "SHOULD", defect: `Fault ${id}` }],
     });
   }
 
   const result = await invoke(f, "report", "render");
   assert.equal(result.exit, 0, result.output.summary);
 
-  const walkthrough = fs.readFileSync(
-    path.join(f.session, "report.walkthrough.md"),
-    "utf-8"
-  );
+  const page = pageOf(f);
 
-  assert.match(walkthrough, /^ {2}\| F001 \| SHOULD \| — \| Open \| {2}\|$/mu);
-  assert.match(walkthrough, /^ {2}\| F002 \| SHOULD \| — \| Open \| {2}\|$/mu);
-
-  // One review: no review label on the round lines; each open round opens its fold.
-  assert.deepEqual(walkthrough.match(/^- \*\*Round \d+\*\*.*$/gmu), [
-    "- **Round 1**: 1 finding (1 SHOULD · 1 open) — [full findings](.state/reviews/review-alpha/round-1/findings.json)",
-    "- **Round 2**: 1 finding (1 SHOULD · 1 open) — [full findings](.state/reviews/review-alpha/round-2/findings.json)",
+  assert.deepEqual(page.match(/Open review finding: [^<]*/gu), [
+    "Open review finding: Fault F001",
+    "Open review finding: Fault F002",
   ]);
-  assert.equal(walkthrough.match(/^ {2}<details open>$/gmu)?.length, 2);
+  assert.match(page, /2 review findings and/u);
+  assert.doesNotMatch(page, /\.state/u);
 });
 
 test("report render rejects early complete, unbound and positional input cases", async () => {
@@ -367,7 +397,7 @@ test("report render rejects early complete, unbound and positional input cases",
   assert.equal(complete.exit, 4);
   assert.equal(complete.output.reason, "no-integration");
   assert.equal(
-    fs.existsSync(path.join(f.session, "report.walkthrough.md")),
+    fs.existsSync(path.join(f.session, "report.walkthrough.html")),
     false
   );
 
@@ -460,7 +490,7 @@ test("json write: report complete keeps its gate result and puts the JSON warnin
     assert.equal(completed.output.ok, true);
     assert.equal(fs.existsSync(diagnosticsJsonPath(f)), false);
     assert.equal(
-      fs.existsSync(path.join(f.session, "report.walkthrough.md")),
+      fs.existsSync(path.join(f.session, "report.walkthrough.html")),
       true
     );
     assert.match(
@@ -577,7 +607,7 @@ test("report render maps invalid or unreadable config to config-invalid", async 
     assert.equal(result.exit, 2);
     assert.equal(result.output.reason, "config-invalid");
     assert.equal(
-      fs.existsSync(path.join(f.session, "report.walkthrough.md")),
+      fs.existsSync(path.join(f.session, "report.walkthrough.html")),
       false
     );
   }
@@ -618,7 +648,7 @@ test("diagnostics damage cannot suppress successful report completion", async ()
     "diagnostics" in readJson(defined(result.output.path), withFields({})),
     false
   );
-  assert.ok(fs.existsSync(path.join(f.session, "report.walkthrough.md")));
+  assert.ok(fs.existsSync(path.join(f.session, "report.walkthrough.html")));
 });
 
 test("a landed delivery renders its caller commit from source with its retained ref", async () => {
@@ -652,19 +682,24 @@ test("a landed delivery renders its caller commit from source with its retained 
   const result = await invoke(f, "report", "render");
   assert.equal(result.exit, 0);
 
-  const text = fs.readFileSync(
-    path.join(f.session, "report.walkthrough.md"),
-    "utf-8"
+  assert.match(pageOf(f), /Commit dddddddddddd on main/u);
+
+  const { delivered } = readJson(
+    defined(result.output.path),
+    withFields({
+      delivered: withFields({
+        source: jsonText,
+        commit: jsonText,
+        branch: jsonText,
+        ref: jsonText,
+      }),
+    })
   );
 
-  assert.match(text, /\n- \*\*Delivery:\*\* main · dddddddddddd\n/u);
-  assert.match(
-    text,
-    new RegExp(
-      `- Integration: source ${head} · commit d{40} · branch main · ref refs/dispatch/[^\\s/]+/delivered-source`,
-      "u"
-    )
-  );
+  assert.equal(delivered.source, head);
+  assert.equal(delivered.commit, "d".repeat(40));
+  assert.equal(delivered.branch, "main");
+  assert.match(delivered.ref, /^refs\/dispatch\/[^\s/]+\/delivered-source$/u);
 });
 
 const commitReviewFix = async (
@@ -737,14 +772,10 @@ test("review fix status: no current verification leaves the fix not verified", a
   assert.deepEqual(fix.metadata, reviewFix);
   assert.equal(fix.status, "not verified");
 
-  const text = fs.readFileSync(
-    path.join(f.session, "report.walkthrough.md"),
-    "utf-8"
+  assert.match(
+    pageOf(f),
+    /Fix after review: repair accepted SHOULD \(not verified\)/u
   );
-
-  assert.match(text, /R3-F001/u);
-  assert.match(text, /not verified/iu);
-  assert.doesNotMatch(text, /verified but not re-reviewed/iu);
 
   // Without its paths the fix would look empty, so a failed read stops the render.
   repo.git.fail((args) => args[0] === "diff-tree", {
@@ -758,10 +789,10 @@ test("review fix status: no current verification leaves the fix not verified", a
 
 test("report render states the plan risk tier alone when its Risk field has no em-dash reason", async () => {
   for (const [risk, expected] of [
-    ["high", /^- \*\*Merge risk:\*\* high$/mu],
+    ["high", /<b>High risk<\/b><span>No reason recorded\.<\/span>/u],
     [
       "low — keeps old layout — and more",
-      /^- \*\*Merge risk:\*\* low — keeps old layout — and more$/mu,
+      /<b>Low risk<\/b><span>keeps old layout — and more<\/span>/u,
     ],
   ] as const) {
     const f = await fixture(1);
@@ -774,10 +805,7 @@ test("report render states the plan risk tier alone when its Risk field has no e
     const result = await invoke(f, "report", "render");
     assert.equal(result.exit, 0, result.output.summary);
 
-    assert.match(
-      fs.readFileSync(path.join(f.session, "report.walkthrough.md"), "utf-8"),
-      expected
-    );
+    assert.match(pageOf(f), expected);
   }
 });
 
@@ -796,64 +824,9 @@ const reviewedFixOf = (output: { path: string | null }) =>
 test("review fix status: completed re-review retains earlier fixes and their paths", async () => {
   const f = await fixture(1);
 
-  const source = withHeader(reportPlan(1), {
-    risk: "med — inspect the delivered behavior",
-  }).replace(
-    "## Task Map",
-    [
-      "## At a Glance",
-      "- **What:** Plan output is delivered without a legacy summary.",
-      "- **How it works:** The renderer joins the bound plan with ledger facts.",
-      "",
-      "## Task Map",
-    ].join("\n")
-  );
-
-  fs.writeFileSync(path.join(f.root, "report.plan.md"), source);
-  f.artifact(
-    "parent.design.md",
-    [
-      "# Parent design",
-      "",
-      "## At a Glance",
-      "- **What:** Requests pass through the gateway to storage.",
-      "- **How it works:** The gateway validates requests before storage.",
-      "",
-      "- Text summary: The map shows the request boundary.",
-      "",
-      "| Component | Boundary |",
-      "| --- | --- |",
-      "| Gateway | Validates requests |",
-      "| Store | Persists responses |",
-      "",
-      "```mermaid",
-      "flowchart LR",
-      "  Gateway --> Store",
-      "```",
-      "",
-    ].join("\n")
-  );
-  await recordBound(f, {
-    spec: "brief.spec.md",
-    plan: "report.plan.md",
-    design: "parent.design.md",
-  });
-  await appendRecords(
-    f.session,
-    {
-      kind: "focus",
-      by: "orchestrator",
-      key: "focus:report",
-      data: {
-        bullets: [
-          {
-            text: "Inspect the delivered retry boundary.",
-            evidence: "evidence/retry-boundary.md",
-          },
-        ],
-      },
-    },
-    f.deps
+  fs.writeFileSync(
+    path.join(f.root, "report.plan.md"),
+    withHeader(reportPlan(1), { risk: "med — inspect the delivered behavior" })
   );
 
   saveRound(f.session, "review-alpha", 1, {
@@ -863,8 +836,8 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       target: { base: "c".repeat(40), head: "d".repeat(40) },
     },
     findings: [
-      { id: "R1-F001", severity: "SHOULD" },
-      { id: "R1-F002", severity: "SHOULD" },
+      { id: "R1-F001", severity: "SHOULD", defect: "First fault" },
+      { id: "R1-F002", severity: "SHOULD", defect: "Second fault" },
     ],
   });
   await appendRecords(
@@ -1002,64 +975,17 @@ test("review fix status: completed re-review retains earlier fixes and their pat
   );
   assert.equal(defined(defined(value.reviewFixes[0])).verification?.tree, tree);
 
-  const text = fs.readFileSync(
-    path.join(f.session, "report.walkthrough.md"),
-    "utf-8"
-  );
+  const page = pageOf(f);
 
+  assert.match(page, /Moderate, rejected: <\/b>First fault/u);
   assert.match(
-    text,
-    /- \*\*What:\*\* Plan output is delivered without a legacy summary\./u
+    page,
+    /1 problem put off<\/summary><ul><li>Second fault<\/li><\/ul>/u
   );
-
-  const focus = text.slice(
-    text.indexOf("## Review Focus"),
-    text.indexOf("## Behaviour Changes")
-  );
-
+  assert.match(page, /1 unreviewed fix/u);
   assert.match(
-    focus,
-    /- \*\*Merge risk:\*\* med — inspect the delivered behavior/u
-  );
-  assert.match(focus, /Rejected SHOULD finding review-alpha:R1-F001/u);
-  assert.match(
-    focus,
-    /Deferred finding review-alpha:R1-F002 — see Deviations & Follow-ups/u
-  );
-  assert.doesNotMatch(focus, /More evidence is needed/iu);
-  assert.match(
-    focus,
-    /Inspect the delivered retry boundary\. — Evidence: \[evidence\/retry-boundary\.md\]\(evidence\/retry-boundary\.md\)/u
-  );
-
-  const deviations = text.slice(
-    text.indexOf("## Deviations & Follow-ups"),
-    text.indexOf("## Review Findings & Resolutions")
-  );
-
-  assert.match(deviations, /- Follow-up: deferred review-alpha:R1-F002/u);
-
-  const visuals = text.slice(
-    text.indexOf("## Visuals"),
-    text.indexOf("## Behaviour Changes")
-  );
-
-  assert.match(visuals, /\[design visuals\]\(/u);
-  assert.doesNotMatch(visuals, /\| Component \| Boundary \|/u);
-  const bind = defined(binding(foldLedger(f.session)));
-
-  const hashes = currentHashes(f.root, bind);
-  const appendix = defined(text.split("## Appendix")[1]);
-
-  assert.ok(
-    appendix.includes(
-      `Spec: [brief.spec.md](${path.relative(f.session, path.join(f.root, "brief.spec.md")).replaceAll("\\", "/")}) · sha256:${defined(hashes.spec).slice(7, 19)}`
-    )
-  );
-  assert.ok(
-    appendix.includes(
-      `Plan: [report.plan.md](${path.relative(f.session, path.join(f.root, "report.plan.md")).replaceAll("\\", "/")}) · sha256:${defined(hashes.plan).slice(7, 19)}`
-    )
+    page,
+    /Fix after review: repair accepted SHOULD \(verified but not re-reviewed\)/u
   );
 
   saveRound(f.session, "code-integration", 4, {
@@ -1079,18 +1005,6 @@ test("review fix status: completed re-review retains earlier fixes and their pat
     "re-reviewed",
     "Retain the fix after the integration review starts after it"
   );
-  assert.match(
-    focus,
-    /Review fix R3-F001: verified but not re-reviewed — see Deviations & Follow-ups/u
-  );
-  assert.match(
-    deviations,
-    new RegExp(
-      `- Deviation: review fix R3-F001: verified but not re-reviewed; commit ${commit.slice(0, 12)}; paths src/shared\\.ts, src/task-1\\.ts`,
-      "u"
-    )
-  );
-
   saveRound(f.session, "code-integration", 5, {
     metadata: {
       generation: 2,
@@ -1114,24 +1028,12 @@ test("review fix status: completed re-review retains earlier fixes and their pat
     assert.equal(fix.status, "re-reviewed");
     assert.deepEqual(fix.paths, ["src/shared.ts", "src/task-1.ts"]);
 
-    const retained = fs.readFileSync(
-      path.join(f.session, "report.walkthrough.md"),
-      "utf-8"
-    );
+    const retained = pageOf(f);
 
-    assert.doesNotMatch(
-      retained.slice(
-        retained.indexOf("## Review Focus"),
-        retained.indexOf("## Behaviour Changes")
-      ),
-      /Review fix R3-F001/u
-    );
+    assert.doesNotMatch(retained, /unreviewed fix/u);
     assert.match(
       retained,
-      new RegExp(
-        `- Deviation: review fix R3-F001: re-reviewed; commit ${commit.slice(0, 12)}; paths src/shared\\.ts, src/task-1\\.ts`,
-        "u"
-      )
+      /Fix after review: repair accepted SHOULD \(re-reviewed\)/u
     );
   }
 });
@@ -1241,18 +1143,17 @@ test("walkthrough reports coverage unreadable state and open slots beside review
     const result = await invoke(f, "report", "render");
     assert.equal(result.exit, 0, result.output.summary);
 
-    return fs.readFileSync(
-      path.join(f.session, "report.walkthrough.md"),
-      "utf-8"
-    );
+    return pageOf(f);
   };
 
   // A failed slot file with no failure entry cannot be trusted, yet the report still renders.
   const unreadable = await render();
-  assert.match(unreadable, /^- Coverage state unreadable$/mu);
-  assert.match(unreadable, /R1-F001/u);
+  assert.match(unreadable, /The review records cannot be read/u);
   saveAttempts(dir, [failedAttempt("codex[0]", 1)]);
-  assert.match(await render(), /^- Open coverage slots: codex\[0\]$/mu);
+  assert.match(
+    await render(),
+    /Reviewer codex\[0\] did not complete a review of the whole change\./u
+  );
 });
 
 test("report render lists every other report of the verification records once and the proof report only on its Report line", async () => {
@@ -1313,10 +1214,7 @@ test("report render lists every other report of the verification records once an
   const rendered = await invoke(f, "report", "render");
   assert.equal(rendered.exit, 0);
 
-  const text = fs.readFileSync(
-    path.join(f.session, "report.walkthrough.md"),
-    "utf-8"
-  );
+  const text = defined(integrationProof(f));
 
   assert.ok(
     text.includes(
@@ -1365,12 +1263,7 @@ test("report render reports missing after a later failure on the same tree", asy
     /SC verified 0, manual 0, waived 0, missing 2/u
   );
 
-  const walkthrough = fs.readFileSync(
-    path.join(f.session, "report.walkthrough.md"),
-    "utf-8"
-  );
-
-  assert.match(walkthrough, /- SC1 · No pass or waiver; see contract/u);
+  assert.equal(statusOf(failed.output, "SC1"), "missing");
 });
 
 const putRoot = (f: { root: string }, relative: string, body: string) => {
@@ -1430,10 +1323,7 @@ const summaryAfterCleanSync = async (changed: boolean) => {
 
   return {
     summary: rendered.output.summary,
-    walkthrough: fs.readFileSync(
-      path.join(f.session, "report.walkthrough.md"),
-      "utf-8"
-    ),
+    page: pageOf(f),
   };
 };
 
@@ -1446,12 +1336,7 @@ test("report render counts an inspection that a clean sync preserved and asks ag
   );
 
   // The preserved inspection reads as inspected, never as a run command.
-  assert.match(
-    preserved.walkthrough,
-    /^ {2}- Orchestrator inspection, no command run \(1\): `SC1`$/mu
-  );
-  assert.match(preserved.walkthrough, /^ {2}- Checks run \(0\): none$/mu);
-  assert.doesNotMatch(preserved.walkthrough, /SC1 \(missing\)/u);
+  assert.match(preserved.page, /<span class="chip r">Read only<\/span>/u);
 
   const changed = await summaryAfterCleanSync(true);
 
@@ -1459,11 +1344,7 @@ test("report render counts an inspection that a clean sync preserved and asks ag
     changed.summary,
     /SC verified 0, manual 0, waived 0, missing 2;/u
   );
-  assert.match(changed.walkthrough, /`SC1 \(missing\)`/u);
-  assert.doesNotMatch(
-    changed.walkthrough,
-    /Orchestrator inspection, no command run/u
-  );
+  assert.doesNotMatch(changed.page, /<span class="chip r">Read only<\/span>/u);
 });
 
 // SECTION: proof section
@@ -1615,30 +1496,29 @@ const readOutput = (f: Fixture, name: string) => {
   return fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : undefined;
 };
 
+/** The integration proof of the ledger, as the summary renderer words it. */
+const integrationProof = (f: Fixture) => {
+  const proof = proofView(foldLedger(f.session), "integration");
+
+  return proof && renderVerificationSummary(proof);
+};
+
 const renderReport = async (f: Fixture) => {
   const result = await invoke(f, "report", "render");
   assert.equal(result.exit, 0, result.output.summary);
 
   return {
     result,
-    walkthrough: readOutput(f, "report.walkthrough.md"),
+    page: readOutput(f, "report.walkthrough.html"),
+    proof: integrationProof(f),
     summary: readOutput(f, "verification-summary.md"),
   };
 };
 
-const runtimeProofOf = (walkthrough: string | undefined) => {
-  const text = defined(walkthrough);
-
-  return text.slice(
-    text.indexOf("## Verification & Runtime Proof"),
-    text.indexOf("## Deviations & Follow-ups")
-  );
-};
-
 const renderedProof = async (f: Fixture) => {
-  const { walkthrough } = await renderReport(f);
+  const { proof } = await renderReport(f);
 
-  return runtimeProofOf(walkthrough);
+  return defined(proof);
 };
 
 const warningLines = (rendered: string) =>
@@ -1786,7 +1666,7 @@ test("report render proof warnings list gaps, a reported concern and concern rul
       proof.includes("- **Spec:** `docs/verified.spec.md` · sha256:"),
       proof
     );
-    assert.deepEqual(warningLines(proof), [
+    assert.deepEqual(warningLines(defined(proof)), [
       "REQ-2 has no row (gap)",
       "REQ-3 has no row (gap)",
       "concern 1:C2 reported as C1",
@@ -1861,10 +1741,10 @@ test("report render proof warnings join concerns of either target", async () => 
     await addRuling(f, "concern:3:C2", "accepted", "agreed");
     await addRuling(f, "concern:8:C1", "accepted");
 
-    const { walkthrough, summary } = await renderReport(f);
+    const { proof, summary } = await renderReport(f);
 
     // A concern of either target is not unmatched in any output.
-    assert.deepEqual(warningLines(runtimeProofOf(walkthrough)), [
+    assert.deepEqual(warningLines(defined(proof)), [
       "no spec named; REQ gaps not computed",
       "concern subject concern:8:C1 matches no stored concern",
     ]);
@@ -1930,7 +1810,7 @@ test("report render late fix lines show re-checked, unaffected and unaddressed s
     const proof = await renderedProof(f);
 
     // An unaddressed fix leads the Fixes & no-ops fold, ahead of the settled ones.
-    assert.deepEqual(fixLines(proof), [
+    assert.deepEqual(fixLines(defined(proof)), [
       `- Fix \`${lateCommit("open")}\`: repair c — unaddressed`,
       `- Fix \`${lateCommit("rechecked")}\`: repair a — re-checked in cycle 2`,
       `- Fix \`${lateCommit("unaffected")}\`: repair b — unaffected: docs only ${String.raw`\[x\]`}(https://example.com) | cell`,
@@ -2020,10 +1900,9 @@ test("report render late fix warnings join the proof section of their kind", asy
       covers: [lateCommit("rechecked")],
     });
 
-    const { walkthrough, summary } = await renderReport(f);
-    const proof = runtimeProofOf(walkthrough);
+    const { proof, summary } = await renderReport(f);
 
-    assert.deepEqual(warningLines(proof), [
+    assert.deepEqual(warningLines(defined(proof)), [
       "no spec named; REQ gaps not computed",
       `covers ${lateCommit("open")} in cycle 2 matches no late fix`,
       `late-fix subject late-fix:${lateCommit("before")} matches no late fix`,
@@ -2200,12 +2079,9 @@ test("cycle metrics: the only cycle pending renders Not recorded", async () => {
   await withProof(async (f) => {
     await addBrief(f, 1, 0);
 
-    const { walkthrough } = await renderReport(f);
-
-    assert.match(
-      defined(walkthrough),
-      /- \*\*Runtime proof:\*\* Not recorded\./u
-    );
+    // A brief alone records no proof.
+    const { proof } = await renderReport(f);
+    assert.equal(proof, undefined);
   });
 });
 
@@ -2218,12 +2094,12 @@ test("cycle metrics: the summary of records of another tree lists only its own c
     atSecond(f, 90);
     await addOther(f, 2, [inspectedRow("C1", "REQ-1")]);
 
-    const { summary, walkthrough } = await renderReport(f);
+    const { summary, proof } = await renderReport(f);
 
     assert.deepEqual(cycleLines(defined(summary)), [
       "cycle 2: 1m 0s · reports returned 1 · briefs rendered 1",
     ]);
-    assert.deepEqual(cycleLines(runtimeProofOf(walkthrough)), [
+    assert.deepEqual(cycleLines(defined(proof)), [
       "cycle 1: 20s · reports returned 1 · briefs rendered 1",
     ]);
   });
@@ -2328,9 +2204,7 @@ test("report render standalone summary writes only the summary without a bound p
   );
   assertLinksResolve(f, summary);
   assert.deepEqual(
-    fs
-      .readdirSync(f.session)
-      .filter((name) => name.endsWith(".walkthrough.md")),
+    fs.readdirSync(f.session).filter((name) => name.includes(".walkthrough.")),
     []
   );
 });
@@ -2411,14 +2285,13 @@ test("report render standalone summary writes both outputs in a bound session an
 
     await addOther(f, 2, [inspectedRow("B1", "REQ-2")], { reason: "named" });
 
-    const { result, walkthrough, summary } = await renderReport(f);
-    assert.ok(defined(walkthrough).includes("| A1 | REQ-1 |"));
-    assert.ok(!defined(walkthrough).includes("| B1 |"));
+    const { result, page, summary } = await renderReport(f);
+    assert.ok(defined(page).includes("claim A1"));
+    assert.ok(!defined(page).includes("claim B1"));
     assert.ok(defined(summary).includes("| B1 | REQ-2 |"));
     assert.ok(!defined(summary).includes("| A1 |"));
     // The plan's checks never leak into another tree's summary.
     assert.doesNotMatch(defined(summary), /Checks run|Declared but not run/u);
-    assert.match(defined(walkthrough), /^ {2}- Checks run \(\d+\)/mu);
     assert.equal(
       readJson(
         defined(result.output.path),
@@ -2429,7 +2302,7 @@ test("report render standalone summary writes both outputs in a bound session an
   });
 });
 
-test("report render standalone summary returns its write fault after the walkthrough and rewrites both on the next run", async () => {
+test("report render standalone summary returns its write fault after the page and rewrites both on the next run", async () => {
   await withProof(async (f) => {
     await addOther(f, 1, [inspectedRow("B1", "REQ-2")]);
 
@@ -2438,17 +2311,13 @@ test("report render standalone summary returns its write fault after the walkthr
 
     const failed = await invoke(f, "report", "render");
     assert.notEqual(failed.exit, 0);
-    assert.ok(
-      defined(readOutput(f, "report.walkthrough.md")).includes(
-        "## Verification & Runtime Proof"
-      )
-    );
+    assert.ok(defined(readOutput(f, "report.walkthrough.html")));
 
     fs.rmSync(target, { recursive: true });
-    fs.rmSync(path.join(f.session, "report.walkthrough.md"));
+    fs.rmSync(path.join(f.session, "report.walkthrough.html"));
 
-    const { walkthrough, summary } = await renderReport(f);
-    assert.ok(defined(walkthrough).includes("## Verification & Runtime Proof"));
+    const { page, summary } = await renderReport(f);
+    assert.ok(defined(page));
     assert.ok(defined(summary).includes("| B1 | REQ-2 |"));
   });
 });

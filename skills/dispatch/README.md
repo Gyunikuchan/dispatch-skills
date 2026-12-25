@@ -118,7 +118,7 @@ flowchart TD
 
     subgraph Deliver["Deliver"]
         direction LR
-        Manual{{"✋ You judge what<br/>checks cannot, if any"}} --> Commit["📦 One local commit<br/>on your branch"] --> Walkthrough["📋 Walkthrough<br/>of the evidence"]
+        Manual{{"✋ You judge what<br/>checks cannot, if any"}} --> Commit["📦 One local commit<br/>on your branch"] --> Walkthrough["📋 Walkthrough page<br/>of the evidence"]
     end
 
     classDef you fill:#fff3cd,stroke:#b58900,stroke-width:2px,color:#000
@@ -131,7 +131,7 @@ flowchart TD
 2. **Plan and review:** Dispatch writes the **plan** (or a **design** for large work), and reviewers on other platforms try to break it. You can approve a plan while they work. `plan` and `design` stop here.
 3. **Build:** writers implement each task in its own worktree, working to the plan's check commands.
 4. **Prove:** Dispatch runs every plan check on the combined result, then proves the behaviour by running it while the code is reviewed. Fixes run the affected tests, a fix that changes proved behaviour is proved again, and every plan check runs once more on a changed final tree.
-5. **Deliver:** you get one local commit on your branch and a walkthrough. A design repeats steps 2–5 for each increment.
+5. **Deliver:** you get one local commit on your branch and a walkthrough page. A design repeats steps 2–5 for each increment.
 
 ### When Dispatch asks you
 
@@ -149,9 +149,11 @@ Questions, code reviews and `verify` have no spec or plan approval. A plan or de
 | **Spec** | What you asked for: intent, constraints, decisions and how to tell it is done |
 | **Design** | How large work is split: architecture, risks and ordered increments |
 | **Plan** | How the change is built: tasks, files, acceptance criteria and checks |
-| **Walkthrough** | What was delivered, with evidence for each criterion and any follow-ups |
+| **Walkthrough** | One HTML page for someone who has not seen the task: what changed and why, what is proved, the risks and what to check ([the walkthrough page](references/readme/implement.md#the-walkthrough-page)) |
 
-Start each document at **At a Glance**. `> [!IMPORTANT]` marks a decision for you.
+Start each Markdown document at **At a Glance**. `> [!IMPORTANT]` marks a decision for you.
+
+To pass the walkthrough on, send the file: GitHub and Gmail show HTML as raw code, so the recipient downloads it and opens it in a browser. It holds source code from the change.
 
 ## Safety and your branch
 

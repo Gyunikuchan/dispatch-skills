@@ -450,10 +450,10 @@ const seedDesignSession = (f: ReturnType<typeof sessionFixture>) => {
   );
 
   f.artifact(orchestrator.designFile, incrementDesignSource(orchestrator.rows));
-  fs.mkdirSync(path.dirname(path.join(f.root, orchestrator.walkthroughFile)), {
+  fs.mkdirSync(path.dirname(path.join(f.root, orchestrator.planFile)), {
     recursive: true,
   });
-  fs.writeFileSync(path.join(f.root, orchestrator.walkthroughFile), "done\n");
+  fs.writeFileSync(path.join(f.root, orchestrator.planFile), "done\n");
 
   for (const [id] of orchestrator.rows) {
     fs.mkdirSync(path.join(f.root, goldenIncrementFolder(id)), {

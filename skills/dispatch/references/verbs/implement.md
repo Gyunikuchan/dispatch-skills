@@ -1,6 +1,6 @@
 # Implement: build
 
-Run outline, build part. Input is an approved plan: from the `plan` verb, a design increment or this run. Build stages: ground and approve, baseline, create worktrees, supervise writers, inspect and land. Still owed afterwards, in the finish guide: criteria inspection; the full check, which covers the unchecked landings; code review (review rules) beside verification (verify guide); review sign-off, then verification sign-off; final inspection; focus record; delivery, report and cleanup.
+Run outline, build part. Input is an approved plan: from the `plan` verb, a design increment or this run. Build stages: ground and approve, baseline, create worktrees, supervise writers, inspect and land. Still owed afterwards, in the finish guide: criteria inspection through cleanup, with the full check that covers the unchecked landings.
 
 ## Procedure
 

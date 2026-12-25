@@ -4,7 +4,7 @@
 
 ![Dispatch Skills — Orchestrator, Explorers, Reviewers, Writers, Verifiers, and Cleaners](docs/assets/banner.webp)
 
-**Dispatch makes your coding agent your deputy:** it orchestrates native subagents and external platform delegates to deliver verified work at proportional cost and minimal routine coordination. Type `/dispatch`, confirm what you want, and get back **one local commit** with a walkthrough of the evidence. Your agent settles everything evidence can settle and asks you only for the decisions that are yours.
+**Dispatch makes your coding agent your deputy:** it orchestrates native subagents and external platform delegates to deliver verified work at proportional cost and minimal routine coordination. Type `/dispatch`, confirm what you want, and get back **one local commit** with a walkthrough of the evidence: one HTML page that opens in any browser and that you can pass on. Your agent settles everything evidence can settle and asks you only for the decisions that are yours.
 
 ## Why Dispatch?
 
@@ -72,7 +72,7 @@ flowchart TD
 
     subgraph Deliver["Deliver"]
         direction LR
-        Manual{{"✋ You judge what<br/>checks cannot, if any"}} --> Commit["📦 One local commit<br/>on your branch"] --> Walkthrough["📋 Walkthrough<br/>of the evidence"]
+        Manual{{"✋ You judge what<br/>checks cannot, if any"}} --> Commit["📦 One local commit<br/>on your branch"] --> Walkthrough["📋 Walkthrough page<br/>of the evidence"]
     end
 
     classDef you fill:#fff3cd,stroke:#b58900,stroke-width:2px,color:#000

@@ -26,7 +26,7 @@ Use for a design or plan. Append its `bind` record, which lints it: fix errors a
 Spec: intent, REQ acceptance, constraints, user DECs. Design (optional): strategy, ADs. Plan: tactics, tasks, interfaces, verification. Implementation: routine writer choices. Walkthrough: delivered behavior, evidence, deviations, findings. Cite upstream IDs instead of restating their layer.
 <!-- /slot:document-layers -->
 
-Authors and reviewers read the whole governing spec; writers read what their brief names: the whole spec when it is small, else its sections, plus the plan context, task, criteria and checks it names. Diagnostics (when enabled) is the fifth canonical document.
+Authors and reviewers read the whole governing spec; writers read what their brief names: the whole spec when it is small, else its sections, plus the plan context, task, criteria and checks it names. Walkthroughs are HTML for people. Diagnostics (when enabled) is the fifth canonical document.
 
 ## Revision protocol
 

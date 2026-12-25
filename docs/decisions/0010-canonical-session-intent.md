@@ -14,7 +14,7 @@ Scattering temporary files across the repository or moving sessions to OS temp c
 
 ### Session artifact governance
 
-Keep human deliverables (`.spec.md`, `.design.md`, `.plan.md`, `.walkthrough.md`, context maps) and machine evidence (`session.db`, `.state/`) together in one authoritative workspace session folder (`.scratch/dispatch-skills/<session>/`), identified in the handoff and retained until deliberate cleanup. An existing resolved spec keeps its path rather than copying into the session.
+Keep human deliverables (`.spec.md`, `.design.md`, `.plan.md`, context maps, and the [HTML walkthrough](0027-portable-html-walkthrough.md)) and machine evidence (`session.db`, `.state/`) together in one authoritative workspace session folder (`.scratch/dispatch-skills/<session>/`), identified in the handoff and retained until deliberate cleanup. An existing resolved spec keeps its path rather than copying into the session.
 
 ### Layered governing documents
 
@@ -25,7 +25,7 @@ Governing documents follow a strict hierarchy where each downstream layer cites 
 | **Spec** | Why/what, `REQ` acceptance, non-goals, constraints, user-made `DEC`s, discussion, and open questions | Canonical intent owner ([spec template](../../skills/dispatch/references/templates/spec.md)) |
 | **Design** (optional) | Strategy, `REQ`-to-component mapping, architecture/boundaries, architectural decisions (`AD`), risk/operations, increment graph, and optional advisory `Grounding leads:` | Pins direct spec path and `sha256` `Parent:` |
 | **Plan** | Code background, tactical decisions, Task Map, scoped file changes, criteria (`SC<n>` tracing to `REQ-<n>`), verification, and rollback ([ADR 0008](0008-task-based-plans-and-bounded-parallel-writers.md)) | Pins direct spec (or design increment `Parent:` with transitive spec resolution) |
-| **Implementation & Walkthrough** | Code, routine writer choices, and post-execution record of delivered behavior, criterion evidence, deviations, and review resolutions | Follows plan scope and criteria |
+| **Implementation & Walkthrough** | Code, routine writer choices, and post-execution record of delivered behavior, criterion evidence, deviations, and review resolutions; the walkthrough is a [page for people](0027-portable-html-walkthrough.md), not a source for agents | Follows plan scope and criteria |
 
 ### Identity, approval, and readers
 

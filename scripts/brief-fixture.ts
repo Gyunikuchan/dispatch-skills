@@ -89,8 +89,8 @@ const unused = (): never => {
 
 // NOTE: the toolkit loads on demand, so the no-argument path-bytes gate keeps its startup cost.
 const loadToolkit = async () => {
-  const [cli, session, ids, state, prompt, prompts, ledger] = await Promise.all(
-    [
+  const [cli, session, ids, state, prompt, prompts, ledger, coldRead] =
+    await Promise.all([
       import("../skills/dispatch/scripts/toolkit/cli.ts"),
       import("../skills/dispatch/scripts/toolkit/session-commands.ts"),
       import("../skills/dispatch/scripts/toolkit/domain/ids.ts"),
@@ -98,10 +98,10 @@ const loadToolkit = async () => {
       import("../skills/dispatch/scripts/toolkit/domain/prompt.ts"),
       import("../skills/dispatch/scripts/toolkit/prompts.ts"),
       import("../skills/dispatch/scripts/toolkit/ledger.ts"),
-    ]
-  );
+      import("../skills/dispatch/scripts/toolkit/cold-read.ts"),
+    ]);
 
-  return { cli, session, ids, state, prompt, prompts, ledger };
+  return { cli, session, ids, state, prompt, prompts, ledger, coldRead };
 };
 
 type Toolkit = Awaited<ReturnType<typeof loadToolkit>>;
@@ -329,13 +329,13 @@ const seedSession = (layout: Layout, kit: Toolkit) => {
 
 const seedDesignSession = (layout: Layout, kit: Toolkit) => {
   const { repo, designSession, incrementDesignPath } = layout;
-  const { designFile, rows, walkthroughFile } = FIXTURE.orchestrator;
+  const { designFile, rows, planFile } = FIXTURE.orchestrator;
 
   fs.mkdirSync(designSession, { recursive: true });
-  fs.mkdirSync(path.dirname(path.join(repo, walkthroughFile)), {
+  fs.mkdirSync(path.dirname(path.join(repo, planFile)), {
     recursive: true,
   });
-  fs.writeFileSync(path.join(repo, walkthroughFile), "I01 done\n");
+  fs.writeFileSync(path.join(repo, planFile), "I01 plan\n");
   fs.writeFileSync(incrementDesignPath, incrementDesignSource(rows));
 
   for (const [id] of rows) {
@@ -524,6 +524,9 @@ export const briefRenders = (fixture: BriefFixture): BriefRender[] => {
     onIntegration(
       "fix-review-lite",
       async () => await brief(["brief", "fix-review-lite", layout.planPath])
+    ),
+    onIntegration("cold-read", () =>
+      kit.coldRead.coldReadBrief(skillRoot, FIXTURE.coldReadPage)
     ),
     onIntegration("delegate", () =>
       kit.prompt.delegatePrompt(FIXTURE.delegate, false)

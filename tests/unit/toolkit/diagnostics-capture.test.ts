@@ -1002,7 +1002,7 @@ test("refusal capture keeps refused-request reasons only", () => {
     "prerequisite-pending",
     "caller-moved",
     "fix-review-lite-required",
-    "focus-required",
+    "story-required",
   ];
 
   const dropped = [

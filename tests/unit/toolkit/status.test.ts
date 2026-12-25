@@ -74,6 +74,7 @@ import {
 import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { minimalConfig } from "../../helpers/skill-copy.ts";
+import { writeStory } from "../../helpers/story.ts";
 import { gitModel } from "./helpers/git-model.ts";
 import { integrationGit, openIntegration } from "./helpers/integration-git.ts";
 import {
@@ -2805,6 +2806,9 @@ const syncFixture = async (plan = PLAN) => {
     return { reason: view["reason"], action: view["action"] };
   };
 
+  // The story gate is last, so a settled session needs a story.
+  await writeStory(f);
+
   return {
     f,
     script,
@@ -2985,29 +2989,20 @@ test("resume with a settled review and no sync returns delivery-pending only onc
   assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
 });
 
-test("resume with a settled review and proof but no focus record returns focus-required", async () => {
+test("resume with a settled review and proof but no story returns story-required", async () => {
   const s = await syncFixture(withHeader(PLAN, { risk: "high — gates" }));
 
   s.completeRound();
   await s.verification();
   await s.evidence();
+  fs.rmSync(path.join(s.f.session, "work.story.json"));
 
   assert.deepEqual(await s.resume(), {
-    reason: "focus-required",
-    action: "ledger append",
+    reason: "story-required",
+    action: "report render",
   });
 
-  await s.append(
-    "focus",
-    "focus-1",
-    {
-      bullets: [1, 2, 3].map((n) => ({
-        text: `Review point ${n}`,
-        evidence: "src/file.ts",
-      })),
-    },
-    "orchestrator"
-  );
+  await writeStory(s.f);
   assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
 });
 
@@ -3641,7 +3636,7 @@ const designFixture = async (
         sessionDir: incrementDir(id),
         ...(phase === "completed" && {
           commit: COMMIT,
-          walkthrough: `docs/${id.toLowerCase()}.walkthrough.md`,
+          plan: `docs/${id.toLowerCase()}.plan.md`,
         }),
         ...(phase === "blocked" && { reason: "needs a user decision" }),
       },
@@ -5160,7 +5155,7 @@ test("each resume reason names the guide that holds its step, and a blocker name
     "checks-pending": finish,
     "inspection-pending": finish,
     "manual-complete-pending": finish,
-    "focus-required": finish,
+    "story-required": finish,
     "verification-pending": finish,
     "review-pending": finish,
     "sync-conflict": finish,

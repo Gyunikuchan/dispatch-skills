@@ -10,6 +10,7 @@ import { callTool } from "../../../helpers/session-call.ts";
 import type { CallScope } from "../../../helpers/session-call.ts";
 import { sessionFixture } from "../../../helpers/session-world.ts";
 import { minimalConfig } from "../../../helpers/skill-copy.ts";
+import { writeStory } from "../../../helpers/story.ts";
 import type { LedgerInput } from "./ledger-row.ts";
 
 type Session = ReturnType<typeof sessionFixture>;
@@ -52,7 +53,15 @@ export const reportFixture = async (
 ) => {
   const f = sessionFixture({ memory: true });
   const skillRoot = path.join(f.root, "isolated-skill");
-  fs.mkdirSync(skillRoot);
+  // A med or high risk render prepares a cold read from the shipped template.
+  const template = "references/templates/cold-read-brief.md";
+  fs.mkdirSync(path.dirname(path.join(skillRoot, template)), {
+    recursive: true,
+  });
+  fs.writeFileSync(
+    path.join(skillRoot, template),
+    fs.readFileSync(path.resolve("skills/dispatch", template))
+  );
   f.deps.skillRoot = skillRoot;
 
   if (!diagnostics) {
@@ -69,7 +78,7 @@ export const reportFixture = async (
   return { ...f, skillRoot };
 };
 
-/** Records the delivery of the integration commit `head` as one that the caller already holds. */
+/** Records the delivery of the integration commit `head` as one that the caller already holds, with the story that a delivery needs. */
 export const recordDelivered = async (
   f: Pick<Session, "root" | "session" | "deps">,
   head: string
@@ -85,6 +94,7 @@ export const recordDelivered = async (
       noop: true,
     },
   });
+  await writeStory(f);
 };
 
 /** `callTool` with the arguments spread. */

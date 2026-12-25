@@ -248,6 +248,7 @@ test("report renders every actor pack through its renderer", async () => {
     ["review prompt (plan)", [FIXTURE.planFile]],
     ["review prompt (plan, native slot)", [FIXTURE.planFile]],
     ["review prompt (design)", [FIXTURE.designFile]],
+    ["cold-read brief", ["# Cold-read brief", FIXTURE.coldReadPage]],
     ["delegate prompt", ["# Delegate", FIXTURE.delegate]],
   ];
 

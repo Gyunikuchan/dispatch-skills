@@ -51,17 +51,21 @@ const citationOf = (span: string, last: string | null): FileRef | null => {
   return WHOLE_FILE.test(span) ? { path: span, start: null, end: null } : null;
 };
 
-// Literal for a safe path; otherwise a glob with one `?` per UTF-8 byte outside the safe set, so no shell or pathspec metacharacter survives.
+// One `?` per UTF-8 byte outside the safe set, so no shell or pathspec metacharacter survives.
+const shellSafeGlob = (value: string) =>
+  [...Buffer.from(value, "utf-8")]
+    .map((byte) => String.fromCodePoint(byte))
+    .map((char) => (SAFE_CHAR.test(char) ? char : "?"))
+    .join("");
+
+/** A pathspec to put in double quotes. */
+export const includeSpec = (value: string) =>
+  safePathspec(value) ? value : `:(glob)${shellSafeGlob(value)}`;
+
 export const excludeSpec = (value: string) =>
   safePathspec(value)
     ? `:(exclude,literal)${value}`
-    : `:(exclude,glob)${[...Buffer.from(value, "utf-8")]
-        .map((byte) =>
-          SAFE_CHAR.test(String.fromCodePoint(byte))
-            ? String.fromCodePoint(byte)
-            : "?"
-        )
-        .join("")}`;
+    : `:(exclude,glob)${shellSafeGlob(value)}`;
 
 /** The command that the explorer runs with `<name>` replaced; the brief states when it adds `-w`. */
 export const consumerSearchText = (excludes: readonly string[]) =>

@@ -54,9 +54,8 @@ Stdout is `{ok, summary, path, reason?}` plus the string or number value of `bri
 | record | integrate (verification-recheck) | cycle, head, reason |
 | record | integrate (final-integration) | head, checks, outcome |
 | record | increment (launched) | increment, sessionDir |
-| record | increment (completed) | increment, sessionDir, commit, walkthrough |
+| record | increment (completed) | increment, sessionDir, commit, plan |
 | record | increment (blocked) | increment, sessionDir, reason |
-| record | focus | bullets {text, evidence}[], visual? |
 | record | confirm | spec |
 | session | session init | `session init --objective "<objective>" --host <platform> [--session-id <id>]` |
 | session | session reactivate | `session reactivate --session-dir <session> --host <platform>` |
@@ -111,17 +110,17 @@ Refusals: invalid input/kind/revision, malformed `--pins`, unknown or excluded p
 
 ### report render
 
-Arguments: <!-- GENERATED: action:report-render -->`report render --session <session>`<!-- END GENERATED: action:report-render -->. Result: walkthrough path, criterion statuses, Review Focus (derived departures plus authored `focus` bullets), visuals, deviations, user records, findings, rejection and coverage states, evidence references; `inspected` rulings show under Proof. It renders the current snapshot and claims no completion.
-`## Verification & Runtime Proof` shows the latest non-`no-op` integration verification record (else the latest).
-A record of target `other` gives the same proof in `<session>/verification-summary.md`; the result adds `summaryPath`.
+Arguments: <!-- GENERATED: action:report-render -->`report render --session <session>`<!-- END GENERATED: action:report-render -->. It writes one HTML page, `<session>/<plan stem>.walkthrough.html`, from the records, the delivered diff and the [story](templates/walkthrough.md#story) at `<session>/<plan stem>.story.json`. The page shows the latest non-`no-op` integration verification record (else the latest), and before delivery it says so. It renders the current snapshot and claims no completion.
+Result: `path`, criterion statuses, `changes`, `deviations`, user records, review fixes (`re-reviewed`, `verified but not re-reviewed` or `not verified`), rejection states, and `story` `{path, state, problems}`; `state` is `valid`, `missing` or `invalid`, and the page renders without a valid story and marks the gap. On `story-required`, fix each problem and render again. `coldRead`, the brief path `<session>/.state/briefs/cold-read.md`, is present for a valid story of a plan of Risk `med` or `high` that is not delivered.
+A record of target `other` gives its proof in `<session>/verification-summary.md`; the result adds `summaryPath`.
 With no bound plan (no bind record, or one without `plan`), the call writes only that file and returns `path`, `target`, `cycle` and `outcome`. Refusals: invalid arguments, unreadable bound artifacts, invalid plan; with no bound plan and no record of target `other`, `lint-errors` with `No bound plan and no verification record of another tree`.
 
 ### report complete
 
 Arguments: <!-- GENERATED: action:report-complete -->`report complete --session <session>`<!-- END GENERATED: action:report-complete -->.
-Result: completed walkthrough path, criterion statuses, deviations, optional diagnostics path and a non-blocking `warning` (diagnostics on and the retro uncollected, holding a refused note or a friction note without a valid `rule`, or without a valid `grounding-<phase>` item after a map explorer brief). The walkthrough labels each review fix `re-reviewed`, `verified but not re-reviewed` or `not verified`. For plan/design corrections, record baseline, correction and verification in a `focus` bullet with evidence (Review Focus). A record of target `other` also gives `verification-summary.md` and `summaryPath`.
+Result: the fields of [report render](#report-render) without `coldRead`, optional diagnostics path and a non-blocking `warning` (diagnostics on and the retro uncollected, holding a refused note or a friction note without a valid `rule`, or without a valid `grounding-<phase>` item after a map explorer brief). A record of target `other` also gives `verification-summary.md` and `summaryPath`.
 Only a `missing` criterion refuses ([evidence](#evidence)). Each plan command must pass on the current tree or carry a waiver naming it (the `contract` row takes no other decision). An `inspect` criterion closes with an `inspected` ruling, the user's `manual-complete` or a waiver naming it; a `review` one with either of the last two.
-Refusals: `review-confirmation-required`, `no-integration`, `criteria-unmet`, `undelivered`, and `focus-required` (exit 4: a `med` or `high` Risk plan lacks a latest `focus` record with at least three bullets). Only a successful result is completion.
+Refusals: `review-confirmation-required`, `no-integration`, `criteria-unmet`, `undelivered`, and `story-required` (exit 4: at every Risk tier, no [valid story](templates/walkthrough.md#story); the message names the part to fix). Only a successful result is completion.
 
 ### brief render
 
@@ -154,7 +153,7 @@ Refusals (none writes a file): no matching round, accepted finding, fix commit o
 Arguments: <!-- GENERATED: action:brief-orchestrator -->`brief orchestrator --increment <id> [--parent-model-effort <text>] --session <session> --host <platform>`<!-- END GENERATED: action:brief-orchestrator -->. `--session` is the design session. Only `--increment` and `--parent-model-effort` are input; the latter is optional on a host whose child inherits the parent's model and effort (`claude`: the brief reads `inherited`), required elsewhere. Values files, stdin and `--json` refuse `invalid-input`.
 The brief states launch authority (whether the parent appends the child's plan approval, from the design approval's `allIncrements`, or the child plan returns to the user) and carries each design-ledger `note` keyed `increment:<id>:...`, the way to pass the child an instruction.
 Result: `<session>/.state/briefs/orchestrator-<n>.md` and bytes. No `launchAs`: the [launch rules](templates/dispatch-rules.md#launch) say how the child gets the parent's model and effort.
-Refusals write no brief: `design-approval-pending`; `increment-not-seeded` (run [session seed-increment](#session-seed-increment) first); `increment-unsafe` (`<id> is unsafe beside <ids>`: incompatible with a `seeded` or `launched` increment under the [parallel rule](#increment), also on a retry of a blocked one; wait and rerun); `invalid-input` (unknown increment, missing flag, unreadable prior walkthrough, values source, `--host`).
+Refusals write no brief: `design-approval-pending`; `increment-not-seeded` (run [session seed-increment](#session-seed-increment) first); `increment-unsafe` (`<id> is unsafe beside <ids>`: incompatible with a `seeded` or `launched` increment under the [parallel rule](#increment), also on a retry of a blocked one; wait and rerun); `invalid-input` (unknown increment, missing flag, unreadable prior plan, values source, `--host`).
 
 ### worktree continue
 
@@ -189,9 +188,9 @@ Gates, in order, the first failing one refuses (`status show` routes from the sa
 6. `sync-review-required`, then `fix-review-lite-required` ([lite review](#brief-fix-review-lite)), which can move the tree.
 7. `verification-required` (no verification outcome since opening, a nonempty open list, a later accepted verification ruling, an open `verification-recheck`, or a late fix that touches a required path and is unaddressed, per `covers` under [verification re-check](#verification-re-check): any non-doc file, test or `Test paths:` path, a file of a task owning a `check` criterion, or an undeclared path; the refusal names commits and remedy).
 8. `checks-required` for a `missing` `inspect` then `review` criterion: an `inspection:SC<n>` ruling (`inspect`), the user's `manual-complete` (`review`) last, since a fix or re-check moves the tree and stales them.
-9. `focus-required` (plan Risk `med` or `high` without a latest [`focus`](#focus) record of at least three bullets).
+9. `story-required` (at every plan Risk, no valid [story](templates/walkthrough.md#story) of the delivered diff; the message names the part to fix, and [`report render`](#report-render) lists every problem).
 
-A `focus-required` or earlier gate refuses before the call writes the caller branch (`status show --resume` routes `focus-required`). A rerun of a started write skips every gate after `review-confirmation-required`.
+A `story-required` or earlier gate refuses before the call writes the caller branch (`status show --resume` routes `story-required` to `report render`). A rerun of a started write skips every gate after `review-confirmation-required`.
 
 Inspection carry. A `met` `inspection:SC<n>` ruling stays `inspected` across clean syncs only (no `resolved` path, no fix or repair commit) when every path the criterion or its `Review:` lines name is byte-identical.
 
@@ -265,7 +264,7 @@ Arguments: <!-- GENERATED: action:check-run -->`check run --session <session> [-
 ### brief verifier
 
 Arguments: <!-- GENERATED: action:brief-verifier -->`brief verifier [<values.json|->] [--json <json|->] [--constraints <text>] [--cycle <n>] [--checkout-path <path>] [--base <ref>] [--spec-path <path>] --session <session> --host <platform>`<!-- END GENERATED: action:brief-verifier -->; values come from JSON (file, `-`, `--json`) or the flags, which set `constraints`, `cycle` (positive integer), `checkoutPath`, `base`, `specPath`. Flags beside JSON are `invalid-input`. It renders one utility-tier verifier lead brief.
-Constraints: the lead plans its own proof from the spec, diff and credited checks. Pass `constraints` only for a hard safety or environment limit, a user concern or a non-obvious non-goal; never probe methods or per-module test scripts. A blank value or a JSON `focus` is `invalid-input`.
+Constraints: the lead plans its own proof from the spec, diff and credited checks. Pass `constraints` only for a hard safety or environment limit, a user concern or a non-obvious non-goal; never probe methods or per-module test scripts. A blank or unknown JSON value is `invalid-input`.
 Defaults apply only when a backing record exists: `checkoutPath` the open integration worktree, `base` its base, `specPath` the bound spec, `cycle` the open `verification-recheck` cycle, else highest recorded + 1, else 1. A standalone run names `checkoutPath`, `base`, `cycle`, and `specPath` without a `bind`. A value with no default is `invalid-input`.
 Credited checks: with a bound plan the brief lists `<command> <session-relative path>` of each plan command whose latest [`check run`](#check-run) passed on the exact clean tree of `checkoutPath`, which the lead does not rerun; with none it runs the repository's checks once. `no plan check earned credit for <n> command(s)` ending `(missing)`, `(dirty)` or `(stale)`: run `check run` (for `(dirty)`, commit or discard first).
 Result: `briefPath`, `bytes`, `evidenceDir` (`<session>/verification/`), `utility` launch values, `warnings` (non-next `cycle`, `checks not credited`, uncarried claims file, reused row ID, unreadable HEAD, increment scope).
@@ -327,7 +326,7 @@ Refusals: positional arguments; `diagnostics-failed` (exit 4) leaves the earlier
 
 ## Ledger records
 
-Append JSON objects with kind, by, data, optional key and optional quote. Allowed by values are user, orchestrator and tool, except the user-only rules below. Tools supply seq and at on storage. Use stable explicit keys for bind, approval, confirm, level, escalation, edit, ruling, note and focus; remaining kinds can derive idempotency keys. Reusing a key with different content refuses. Preserve quotes verbatim; never invent user evidence. Every read validates each stored record again: a malformed one refuses `ledger-corrupt` with `invalid record at seq <n>[, kind <kind>]: <cause>`, and the cause names the failing field.
+Append JSON objects with kind, by, data, optional key and optional quote. Allowed by values are user, orchestrator and tool, except the user-only rules below. Tools supply seq and at on storage. Use stable explicit keys for bind, approval, confirm, level, escalation, edit, ruling and note; remaining kinds can derive idempotency keys. Reusing a key with different content refuses. Preserve quotes verbatim; never invent user evidence. Every read validates each stored record again: a malformed one refuses `ledger-corrupt` with `invalid record at seq <n>[, kind <kind>]: <cause>`, and the cause names the failing field.
 
 ### bind
 
@@ -374,14 +373,10 @@ Refused `invalid-record`: invalid value, a `severity` key, `impact` or `trigger`
 
 data: text. For a confirmed standalone spec edit that cannot be recorded as a validated bound edit chain, include the spec path, before and after canonical hashes, diff reference, rationale and standalone review result path in the note. This fallback is weaker than a validated edit chain and grants no edit or approval authority. Requires a key. Allowed by: user, orchestrator, tool. A note under a `fix-review-lite:` or `sync-review:` key is by orchestrator: `ledger append` refuses one by tool (`invalid-input`; only the toolkit mints one) and refuses `invalid-record` while its text holds a placeholder ([note grammar](#brief-fix-review-lite)).
 
-### focus
-
-data: `bullets` is an array of 0–5 `{text, evidence}` items; each `evidence` is an HTTPS URL or a relative path with no whitespace, leading `/` or drive letter. Optional `visual` is Markdown that replaces copied walkthrough visuals. Allowed by: user or orchestrator. Requires a key; the latest record is used. `worktree deliver` and `report complete` refuse `focus-required` for a plan of Risk `med` or `high` whose latest record has fewer than three bullets.
-
 ### edit
 
 Edit a spec, plan or design at its bound path, then record it with `--edit` (file or `-`), `--json` or all four of `--class`, `--rationale`, `--affects` (IDs), `--diff-ref`: fields `class`, `affects`, `rationale`, `diffRef`, optional `before` (JSON only). `after` is the current hash and `before` is derived from the chain; `before` is the first that exists of: the previous edit's `after`, the approval hash, a spec's confirm hash, the latest completed review round's target, the `bind` hash. Pass it only for a path bound with no `hashes` (a differing one is `invalid-input`). Lint errors, bad input or an unchanged hash (`no-change`) refuse. Exact retries dedupe. Value adds `edit: {seq, deduped, before, after}`.
-data: artifact (spec/plan/design), `before`, `after`, `class` (non-intent/intent/dependency/discard), `affects` (task IDs), `rationale`, `diffRef`. Requires a key. Allowed by: user, orchestrator, tool. For a confirmed spec revision before initial bind, retain canonical hashes, diff reference and rationale, bind the revised spec, then append its `edit` record. Non-intent edits extend approved hashes. Other classes need a new approval tuple under [revision protocol](spec-stage.md#revision-protocol). For each edited artifact per fix batch, run `lint run --edit`. Name every accepted finding the batch fixes in its rationale. Record a qualifying plan/design SHOULD correction as [report complete](#report-complete) states. Include every edit as a walkthrough deviation.
+data: artifact (spec/plan/design), `before`, `after`, `class` (non-intent/intent/dependency/discard), `affects` (task IDs), `rationale`, `diffRef`. Requires a key. Allowed by: user, orchestrator, tool. For a confirmed spec revision before initial bind, retain canonical hashes, diff reference and rationale, bind the revised spec, then append its `edit` record. Non-intent edits extend approved hashes. Other classes need a new approval tuple under [revision protocol](spec-stage.md#revision-protocol). For each edited artifact per fix batch, run `lint run --edit`. Name every accepted finding the batch fixes in its rationale. The walkthrough page lists every edit under its departures from the plan.
 
 ### evidence
 
@@ -428,7 +423,7 @@ data: `phase`, `increment` (an ID `I<nn>` of the bound design) and `sessionDir` 
 | --- | --- | --- |
 | `seeded` | none | `session seed-increment`, by tool |
 | `launched` | none | parent orchestrator, after it starts the child |
-| `completed` | `commit` (full Git object ID of the landed caller commit), `walkthrough` (repository-relative path) | parent orchestrator, after it verifies both |
+| `completed` | `commit` (full Git object ID of the landed caller commit), `plan` (repository-relative path) | parent orchestrator, after it verifies both |
 | `blocked` | `reason` (nonblank) | parent orchestrator |
 
 Every `increment` append except the tool's keyless `seeded` requires `key` `increment:<id>:<phase>:<attempt>` with its own `increment` and `phase`, attempt from 1, so a relaunch after a block does not dedupe to the earlier record; a missing key refuses `missing-key` and another shape `invalid-record`. [Status show](#status-show) derives each increment's state from the latest record. Allowed by: user, orchestrator, tool.
