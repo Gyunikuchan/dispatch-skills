@@ -336,6 +336,7 @@ const repoAt = async (root: string, bind: boolean) => {
       repositoryRoot: root,
       sessionId,
       sessionTitle: "second",
+      objective: "second",
       now: new Date("2026-10-23T00:01:00Z"),
     });
 

@@ -76,6 +76,7 @@ const manifestFor = (name: string, sessionId: string): Manifest => ({
   safeSessionId: sessionId,
   repositoryRoot: "/repo",
   sessionTitle: "demo",
+  objective: "demo",
   createdAt: now.toISOString(),
 });
 
@@ -130,6 +131,7 @@ test("session matching skips corrupt unrelated directories and matches by manife
     repositoryRoot: root,
     sessionId: "s1",
     sessionTitle: "demo",
+    objective: "demo",
     now,
   });
 
@@ -142,6 +144,7 @@ test("session matching skips corrupt unrelated directories and matches by manife
       repositoryRoot: root,
       sessionId: "s1",
       sessionTitle: "other",
+      objective: "other",
       now,
     }),
     {
@@ -161,6 +164,7 @@ test("session matching skips corrupt unrelated directories and matches by manife
       repositoryRoot: root,
       sessionId: "s1",
       sessionTitle: "demo",
+      objective: "demo",
       now,
     }).path,
     dir
@@ -171,6 +175,7 @@ test("session matching skips corrupt unrelated directories and matches by manife
     repositoryRoot: root,
     sessionId: "s3",
     sessionTitle: "healthy",
+    objective: "healthy",
     now,
   }).path;
 
@@ -182,6 +187,7 @@ test("session matching skips corrupt unrelated directories and matches by manife
     repositoryRoot: root,
     sessionId: "s4",
     sessionTitle: "damaged",
+    objective: "damaged",
     now,
   }).path;
 
@@ -196,6 +202,7 @@ test("held claim waits for the winner and reuses its folder", (t) => {
     repositoryRoot: root,
     sessionId: "c1",
     sessionTitle: "demo",
+    objective: "demo",
     now,
   }).path;
 
@@ -216,6 +223,7 @@ test("held claim waits for the winner and reuses its folder", (t) => {
       repositoryRoot: root,
       sessionId: "c2",
       sessionTitle: "demo",
+      objective: "demo",
       now,
     }).path,
     fs.realpathSync(winner)
@@ -234,6 +242,7 @@ test("held claim waits for the winner and reuses its folder", (t) => {
         repositoryRoot: root,
         sessionId: "c2",
         sessionTitle: "demo",
+        objective: "demo",
         now,
       }),
     /still claimed/u
@@ -247,6 +256,7 @@ test("session reactivate validates repository and rejects external locations", (
     repositoryRoot: root,
     sessionId: "r1",
     sessionTitle: "demo",
+    objective: "demo",
     now,
   }).path;
 
@@ -287,6 +297,7 @@ test("two sessions with one objective in one minute land in distinct folders", (
         repositoryRoot: root,
         sessionId,
         sessionTitle: "same objective",
+        objective: "same objective",
         now,
       }).path
     )
@@ -307,6 +318,7 @@ test("a failed database creation removes the reserved folder", (t) => {
     repositoryRoot: root,
     sessionId: "s1",
     sessionTitle: "demo",
+    objective: "demo",
     now,
   };
 
@@ -441,6 +453,7 @@ const sessionDir = (t: TestContext) => {
     repositoryRoot: root,
     sessionId: "w1",
     sessionTitle: "demo",
+    objective: "demo",
     now,
   }).path;
 };

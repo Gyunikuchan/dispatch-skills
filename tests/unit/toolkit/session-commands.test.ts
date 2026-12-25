@@ -110,6 +110,7 @@ const seedRepo = async (
     repositoryRoot: root,
     sessionId: "design-1",
     sessionTitle: "Importer design",
+    objective: "Importer design",
     now: NOW,
   }).path;
 
@@ -838,6 +839,7 @@ const listRepo = () => {
       repositoryRoot: root,
       sessionId: id,
       sessionTitle: id,
+      objective: id,
       now,
     });
 

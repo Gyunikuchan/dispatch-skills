@@ -46,12 +46,8 @@ test("config resolution is first-existing-wins with no merge", () => {
 
   const local = parsedFile((file) => files.get(file) ?? null);
   assert.equal(local.path, path.join("/s", "config.local.jsonc"));
-  assert.deepEqual(local.source, {
-    reasoning: { claude: [] },
-    coding: {},
-    utility: {},
-    phases: {},
-  });
+  assert.deepEqual(local.source, { reasoning: { claude: [] } });
+  assert.deepEqual(local.config.phases, {});
 
   const only = parsedFile((file) =>
     file.endsWith(`${path.sep}config.jsonc`) ? (files.get(file) ?? null) : null

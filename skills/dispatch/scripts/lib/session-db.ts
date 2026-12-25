@@ -91,7 +91,6 @@ export const fileSessionDbFactory: SessionDbFactory = {
 
 let factory = fileSessionDbFactory;
 
-/** `null` restores the file factory. */
 export const setSessionDbFactory = (next: SessionDbFactory | null) => {
   factory = next ?? fileSessionDbFactory;
 };
