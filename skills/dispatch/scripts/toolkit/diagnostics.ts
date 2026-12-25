@@ -208,21 +208,10 @@ const verificationOf = (
 };
 
 const startOf = (
-  session: string,
   [first]: readonly StoredCapture[],
-  hostContext: HostRenderContext | undefined
+  { manifest }: HostRenderContext
 ) => {
-  const createdMs = () => {
-    try {
-      const { createdAt } = hostContext?.manifest ?? readManifest(session);
-
-      return Date.parse(createdAt);
-    } catch {
-      return Number.NaN;
-    }
-  };
-
-  const at = first?.start ?? createdMs();
+  const at = first?.start ?? Date.parse(manifest.createdAt);
 
   if (!Number.isFinite(at)) {
     return {};
@@ -323,7 +312,7 @@ const readRun = (
   session: string,
   fold: Fold,
   outcome: string,
-  hostContext?: HostRenderContext
+  hostContext: HostRenderContext
 ): RunRead => {
   const problems = { corrupt: 0, unreadable: 0 };
 
@@ -347,22 +336,20 @@ const readRun = (
   const { phases, milestones } = phasesOf(captures, rounds, places);
   const windows = roundWindows(captures, places, fold.records);
 
-  const hosts =
-    hostContext &&
-    hostsOf(
-      session,
-      fold,
-      captures,
-      milestones,
-      roundMilestones(windows),
-      hostContext
-    );
+  const hosts = hostsOf(
+    session,
+    fold,
+    captures,
+    milestones,
+    roundMilestones(windows),
+    hostContext
+  );
 
   // Yield, timing and workload read the native spans, so the host read comes before them.
   const invocations = withNativeSpans(
     session,
     rounds,
-    hosts?.spans ?? [],
+    hosts.spans,
     launchesOf(captures, rounds, places)
   );
 
@@ -408,7 +395,7 @@ const readRun = (
     ...opt("captureSpan", captureSpanOf(captures)),
     os: process.platform,
     ...(hostNames.length && { hosts: hostNames }),
-    ...startOf(session, captures, hostContext),
+    ...startOf(captures, hostContext),
     phases,
     invocations,
     reviews: rounds.flatMap((round) => reviewFacts(round, fold) ?? []),
@@ -418,12 +405,12 @@ const readRun = (
       roundTiming: roundTimingOf(rounds, runOf),
       roundWorkload: roundWorkloadOf(rounds, windows, runOf, hosts),
     }),
-    ...(hosts && hosts.usages.length > 0 && { hostUsages: hosts.usages }),
-    ...(hosts && hosts.unread > 0 && { unreadHostSessions: hosts.unread }),
+    ...(hosts.usages.length > 0 && { hostUsages: hosts.usages }),
+    ...(hosts.unread > 0 && { unreadHostSessions: hosts.unread }),
     ...(verifications.length > 0 && {
       verification: verificationOf(verifications),
     }),
-    ...readRetro(statePath(session, "retro.json"), hostContext?.deps.skillRoot),
+    ...readRetro(statePath(session, "retro.json"), hostContext.deps.skillRoot),
     collection: {
       completed,
       ...faults,
@@ -447,7 +434,7 @@ const readRun = (
     relaunches: relaunchesOf(fold, tasks),
   };
 
-  return { facts, hostLog: hosts?.log ?? [] };
+  return { facts, hostLog: hosts.log };
 };
 
 export const sessionFacts = (...run: Parameters<typeof readRun>) =>
@@ -500,17 +487,15 @@ export const optionalDiagnostics = (
   session: string,
   fold: Fold,
   outcome: string,
-  host?: HostRenderContext &
+  host: HostRenderContext &
     Pick<HandlerContext, "config"> & { deps: Pick<CliDeps, "skillRoot"> },
   siblings: readonly RunRead[] = []
 ): Partial<DiagnosticsWritten> => {
   try {
-    const own = readRun(
-      session,
-      fold,
-      outcome,
-      host && { ...host, excludeWindows: windowsOf(siblings) }
-    );
+    const own = readRun(session, fold, outcome, {
+      ...host,
+      excludeWindows: windowsOf(siblings),
+    });
 
     const runs = [own, ...siblings];
 
@@ -526,7 +511,7 @@ export const optionalDiagnostics = (
 
         return repeated > 0 ? { ...facts, usageCountedOnce: repeated } : facts;
       }),
-      host && loadPricing(host.deps.skillRoot, host.config)
+      loadPricing(host.deps.skillRoot, host.config)
     );
   } catch (error) {
     return { warning: failureText("diagnostics render failed", error) };

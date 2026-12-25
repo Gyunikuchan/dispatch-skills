@@ -16,10 +16,7 @@ import {
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import {
-  sessionFacts,
-  writeDiagnosticsPair,
-} from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import { writeDiagnosticsPair } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { currentHashes } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { cleanSpec } from "../../helpers/artifacts.ts";
@@ -28,6 +25,7 @@ import { writeJson } from "../../helpers/files.ts";
 import { defined } from "../../helpers/guards.ts";
 import { reportingDelegate } from "../../helpers/reporting-delegate.ts";
 import { expectCall, callTool } from "../../helpers/session-call.ts";
+import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { minimalConfig, copySkill } from "../../helpers/skill-copy.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";

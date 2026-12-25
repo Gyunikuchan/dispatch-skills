@@ -27,10 +27,7 @@ import { readManifest } from "../../skills/dispatch/scripts/lib/session.ts";
 import { readDelegateSession } from "../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import { nodeHostUsageFs } from "../../skills/dispatch/scripts/lib/usage/index.ts";
 import { hostThreadOf } from "../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
-import {
-  sessionFacts,
-  writeDiagnosticsPair,
-} from "../../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import { writeDiagnosticsPair } from "../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { observe } from "../helpers/call-context.ts";
@@ -39,6 +36,7 @@ import { defined, errorCode } from "../helpers/guards.ts";
 import { reportingDelegate } from "../helpers/reporting-delegate.ts";
 import { saveRound } from "../helpers/review-round.ts";
 import { useMemorySessionDb } from "../helpers/session-db.ts";
+import { sessionFacts } from "../helpers/session-facts.ts";
 import { sessionManifest, createSession } from "../helpers/session-world.ts";
 import { slotRequest } from "../helpers/slot-request.ts";
 import { writeCapture, captureBody } from "../unit/toolkit/helpers/session.ts";

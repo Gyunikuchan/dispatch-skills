@@ -1,5 +1,7 @@
 import { formatCost, sumCost, sumCostIfAll } from "../../lib/cost.ts";
 import type { Cost, CostRange, PricedCost } from "../../lib/cost.ts";
+import { isFailureClass } from "../../lib/failure-class.ts";
+import type { FailureClass } from "../../lib/failure-class.ts";
 import { hasText } from "../../lib/json.ts";
 import { stateRel, writerReportName } from "../../lib/session-paths.ts";
 import type { HostUsageFacts } from "../../lib/usage/rows.ts";
@@ -95,59 +97,62 @@ const PREFLIGHT = [
   "Detect this condition in the preflight check and skip the platform before launch.",
 ] as const;
 
-// Keyed by a recorded failure class or tool action, so any string may be looked up.
-interface FailureFixes {
-  [cls: string]: readonly [string, string] | undefined;
-}
-
-interface ToolModules {
-  readonly [action: string]: string | undefined;
-}
-
-const FAILURE_FIXES: FailureFixes = {
-  "model-not-found": [
-    "scripts/policy/cascade.ts",
-    "Check configured model names in the preflight and cascade past unknown models before launch.",
-  ],
-  "model-not-loaded": [
-    "references/platforms.md",
-    "Check that the configured model is installed and loadable on the platform, or replace it in config.",
-  ],
-  quota: [
-    "references/platforms.md",
-    "Reorder or remove the exhausted model alias, or check its quota; quota limits may be shared.",
-  ],
-  capacity: [
-    "references/platforms.md",
-    "Check the platform capacity and retry delay; reduce concurrent launches on that platform or wait before re-running.",
-  ],
-  "no-report": [
-    "references/templates/review-prompt.md",
-    "Keep the required report JSON in the prompt and inspect the slot log when an answer ends without a report.",
-  ],
-  timeout: [
-    "references/platforms.md",
-    `Inspect the slot log nudge rows: if the stall persisted through ${MAX_RESUMES} resumes, check platform health and model load before re-running.`,
-  ],
-  blocked: [
-    "references/platforms.md",
-    "Read the blocked reason; fix the denied path or brief, or replace the model.",
-  ],
-  "context-overflow": [
-    "scripts/toolkit/prompts.ts",
-    "Bound prompt and attachment bytes per voice before launch so prompts fit the model context.",
-  ],
-  auth: PREFLIGHT,
-  "cli-outdated": PREFLIGHT,
-  "not-found": PREFLIGHT,
-  "sandbox-unsupported": PREFLIGHT,
-  config: PREFLIGHT,
-};
-
 const DEFAULT_FIX = [
   "references/platforms.md",
   "Inspect the slot log for the delegate's last output and consider replacing the model or platform.",
 ] as const;
+
+// Keyed by a recorded tool action, so any string may be looked up.
+interface ToolModules {
+  readonly [action: string]: string | undefined;
+}
+
+const FAILURE_FIXES: Readonly<Record<FailureClass, readonly [string, string]>> =
+  {
+    "model-not-found": [
+      "scripts/policy/cascade.ts",
+      "Check configured model names in the preflight and cascade past unknown models before launch.",
+    ],
+    "model-not-loaded": [
+      "references/platforms.md",
+      "Check that the configured model is installed and loadable on the platform, or replace it in config.",
+    ],
+    quota: [
+      "references/platforms.md",
+      "Reorder or remove the exhausted model alias, or check its quota; quota limits may be shared.",
+    ],
+    capacity: [
+      "references/platforms.md",
+      "Check the platform capacity and retry delay; reduce concurrent launches on that platform or wait before re-running.",
+    ],
+    "no-report": [
+      "references/templates/review-prompt.md",
+      "Keep the required report JSON in the prompt and inspect the slot log when an answer ends without a report.",
+    ],
+    timeout: [
+      "references/platforms.md",
+      `Inspect the slot log nudge rows: if the stall persisted through ${MAX_RESUMES} resumes, check platform health and model load before re-running.`,
+    ],
+    blocked: [
+      "references/platforms.md",
+      "Read the blocked reason; fix the denied path or brief, or replace the model.",
+    ],
+    "context-overflow": [
+      "scripts/toolkit/prompts.ts",
+      "Bound prompt and attachment bytes per voice before launch so prompts fit the model context.",
+    ],
+    auth: PREFLIGHT,
+    "cli-outdated": PREFLIGHT,
+    "not-found": PREFLIGHT,
+    "sandbox-unsupported": PREFLIGHT,
+    config: PREFLIGHT,
+    buffer: DEFAULT_FIX,
+    "empty-output": DEFAULT_FIX,
+    refusal: DEFAULT_FIX,
+    truncated: DEFAULT_FIX,
+    "launch-error": DEFAULT_FIX,
+    integrity: DEFAULT_FIX,
+  };
 
 // The domain layer cannot import contracts.ts; scripts/maintain.ts generates this map from the module exporting each handler.
 const TOOL_MODULES: ToolModules = {
@@ -191,7 +196,6 @@ const attemptIdentity = (i: InvocationFacts) =>
 const failureClass = (i: InvocationFacts) =>
   i.outcome === "ok" ? defined(i.validationOutcome) : i.outcome;
 
-// One clear refusal is not a pattern.
 const rejection = (item: { tool: string; action: string; cls: string }) =>
   `${item.tool} ${item.action}: ${item.cls}`;
 
@@ -294,7 +298,10 @@ const h1Failures = (
   );
 
   for (const [cls, items] of Map.groupBy(wasted, failureClass)) {
-    const [component, fix] = FAILURE_FIXES[cls] ?? DEFAULT_FIX;
+    const [component, fix] = isFailureClass(cls)
+      ? FAILURE_FIXES[cls]
+      : DEFAULT_FIX;
+
     const spent = sum(items.map((i) => i.durationMs));
     const quota = cls === "quota";
     const cost = citedCostOf(items, costOf);
@@ -342,7 +349,7 @@ const patchStreak = (
 };
 
 const h2Reviews = (run: RunFacts, add: AddFinding) => {
-  for (const [key, rows] of Map.groupBy(run.reviews, (r) => r.phase ?? "")) {
+  for (const [key, rows] of Map.groupBy(run.reviews, (r) => r.phase)) {
     const rounds = Math.max(...rows.map((r) => r.round));
     const reraised = [...new Set(rows.flatMap((r) => r.reraised ?? []))];
 
@@ -417,7 +424,7 @@ const h3Rejections = (run: RunFacts, add: AddFinding) => {
         "Rejected findings cost reviewer tokens and host ruling time without changing the artifact.",
       proposedFix:
         "Read the rejection rulings; where reviewers misread scope or criteria, state that boundary in the artifact the prompt cites.",
-      sources: reviewSourcesOf(run, r.phase ?? ""),
+      sources: reviewSourcesOf(run, r.phase),
     });
   }
 };
@@ -592,6 +599,7 @@ const h8RejectedTools = (run: RunFacts, add: AddFinding) => {
   for (const items of classes.values()) {
     const [first] = items;
 
+    // One clear refusal is not a pattern.
     if (items.length < 2 || !first) {
       continue;
     }
@@ -617,9 +625,9 @@ const h8RejectedTools = (run: RunFacts, add: AddFinding) => {
 };
 
 const h9Relaunches = (run: RunFacts, add: AddFinding) => {
-  // One relaunch without a recorded cause is not a pattern.
-  const relaunches = run.relaunches ?? 0;
+  const { relaunches } = run;
 
+  // One relaunch without a recorded cause is not a pattern.
   if (relaunches < 2) {
     return;
   }
@@ -682,15 +690,16 @@ export interface CostContext {
   pastCap?: { reviews: readonly string[]; rounds: number; cost: CostValue };
 }
 
-const COST_COMPONENTS: Partial<Record<RoleLabel, string>> = {
+const COST_COMPONENTS: Readonly<Record<RoleLabel, string>> = {
+  host: "SKILL.md",
   explorer: "references/grounding.md",
   writer: "references/verbs/implement.md",
   "verifier-lead": "references/verbs/verify.md",
   reviewer: "references/review-rules.md",
+  utility: "SKILL.md",
+  "child-orchestrator": "SKILL.md",
+  unknown: "SKILL.md",
 };
-
-const costComponentOf = (role: RoleLabel) =>
-  COST_COMPONENTS[role] ?? "SKILL.md";
 
 const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
   const T = DIAGNOSTIC_THRESHOLDS;
@@ -735,7 +744,7 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
       add({
         source: "H11",
         category: "token-economy",
-        component: costComponentOf(g.dispatchRole),
+        component: COST_COMPONENTS[g.dispatchRole],
         stake: covered ? NO_STAKE : costValueOf(g.cost),
         evidence: groupEvidence,
         impact:
@@ -753,7 +762,7 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
     add({
       source: "H11",
       category: "token-economy",
-      component: costComponentOf(g.dispatchRole),
+      component: COST_COMPONENTS[g.dispatchRole],
       stake: costValueOf(same.cost),
       evidence: `${groupEvidence} ${evidenceOf(`${same.dispatchRole} agent ${same.id}`, same.cost)}`,
       impact:
@@ -768,7 +777,7 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
     add({
       source: "H11",
       category: "token-economy",
-      component: costComponentOf(a.dispatchRole),
+      component: COST_COMPONENTS[a.dispatchRole],
       stake: costValueOf(a.cost),
       evidence: evidenceOf(`${a.dispatchRole} agent ${a.id}`, a.cost),
       impact:

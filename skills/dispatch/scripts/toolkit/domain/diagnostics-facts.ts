@@ -333,19 +333,19 @@ const cap: Gate<number> = (raw) => {
 };
 
 const reviewFacts = object({
-  phase: optional(phaseKey),
+  phase: phaseKey,
   round: positive,
   accepted: zero,
   rejected: zero,
-  duplicate: optional(zero),
-  deferred: optional(zero),
-  open: optional(zero),
-  raised: optional(object({ MUST: zero, SHOULD: zero, CONSIDER: zero })),
-  recurring: optional(count),
-  /** Sits on a review's last round; it is the driver's own convergence result, never a re-derivation. */
+  duplicate: zero,
+  deferred: zero,
+  open: zero,
+  raised: object({ MUST: zero, SHOULD: zero, CONSIDER: zero }),
+  recurring: zero,
+  /** The driver's own convergence result, never a re-derivation. */
   reraised: optional(someOf(itemId)),
   cap: optional(cap),
-  /** The saved round cause's primary; absent on round 1, older sessions and invalid values. */
+  /** The saved round cause's primary; absent on round 1 and for an invalid value. */
   cause: optional(oneOf(ROUND_CAUSES)),
   /** Present only when nonzero. */
   fixInduced: optional(positive),
@@ -639,13 +639,13 @@ const runFacts = object({
       MAX_LIST
     )
   ),
-  relaunches: optional(clamped),
-  os: optional(token),
+  relaunches: tally,
+  os: token,
   verb: optional(
     oneOf(["spec", "design", "plan", "review", "verify", "implement"] as const)
   ),
   level: optional(oneOf(LEVELS)),
-  outcome: optional(token),
+  outcome: token,
   phases: listOf(phaseFacts),
   invocations: listOf(invocationFacts),
   reviews: listOf(reviewFacts),

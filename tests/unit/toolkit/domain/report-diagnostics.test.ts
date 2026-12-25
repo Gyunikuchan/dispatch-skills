@@ -58,6 +58,7 @@ import {
   facts,
   invocation,
   only,
+  reviewRow,
 } from "../../../helpers/run-facts.ts";
 import { missingDb } from "../../../helpers/usage-fs.ts";
 
@@ -365,6 +366,7 @@ test("diagnostics render collection health and provenance within privacy limits"
     facts({
       collection: {
         ...EMPTY_RUN.collection,
+        partial: 4,
         corrupt: 2,
         incomplete: 1,
         storageFailed: 1,
@@ -869,14 +871,16 @@ test("diagnostics report: prints retro notes first, then findings by severity", 
       invocation({ outcome: "quota" }),
       invocation({ usage: { input: 9000, cacheRead: 100, output: 0 } }),
     ],
-    reviews: [1, 2, 3].map((round) => ({
-      phase: "review",
-      round,
-      accepted: 1,
-      rejected: 0,
-      cap: 3,
-      ...(round === 3 && { reraised: ["R1-F001"] }),
-    })),
+    reviews: [1, 2, 3].map((round) =>
+      reviewRow({
+        phase: "review",
+        round,
+        accepted: 1,
+        rejected: 0,
+        cap: 3,
+        ...(round === 3 && { reraised: ["R1-F001"] }),
+      })
+    ),
     observations: [observation()],
   });
 
@@ -1353,13 +1357,13 @@ test("retro observations: rejects locators in ids models and config", () => {
           }),
         ],
         reviews: [
-          {
+          reviewRow({
             phase: "review",
             round: 1,
             accepted: 1,
             rejected: 0,
             reraised: [locator, "R1-F001"],
-          },
+          }),
         ],
         observations: [observation({ id: locator })],
       }),
@@ -1474,13 +1478,13 @@ test("diagnostics report: never renders resume objective or absolute paths", () 
       },
     ],
     reviews: [
-      {
+      reviewRow({
         phase: "review",
         round: 1,
         reraised: ["C:/canary", "F1"],
         accepted: 0,
         rejected: 1,
-      },
+      }),
     ],
     rejectedEvents: [
       { eventType: "RULINGS", reason: "bad path /Users/canary/repo/file.ts" },
@@ -2155,7 +2159,7 @@ test("round workload notes storage failures once and is omitted without review r
           calls: { total: 1, phases: [{ key: "lint-run", count: 1 }] },
         },
       ],
-      collection: { ...EMPTY_RUN.collection, storageFailed: 2 },
+      collection: { ...EMPTY_RUN.collection, partial: 2, storageFailed: 2 },
     }),
   ]);
 
@@ -2767,14 +2771,20 @@ const multiRoundFixture = () => {
       }),
     ],
     reviews: [
-      {
+      reviewRow({
         phase: "plan-review",
         round: 1,
         accepted: 2,
         rejected: 1,
         recurring: 0,
-      },
-      { phase: review, round: 1, accepted: 3, rejected: 0, recurring: 0 },
+      }),
+      reviewRow({
+        phase: review,
+        round: 1,
+        accepted: 3,
+        rejected: 0,
+        recurring: 0,
+      }),
     ],
     roundTiming: [
       {
@@ -3117,7 +3127,9 @@ test("Review health consolidates round timing and responder yield and omits empt
             usage: { input: 900, output: 100, turns: 3 },
           }),
         ],
-        reviews: [{ phase: review, round: 1, accepted: 2, rejected: 1 }],
+        reviews: [
+          reviewRow({ phase: review, round: 1, accepted: 2, rejected: 1 }),
+        ],
         roundTiming: [
           {
             review,
@@ -3523,10 +3535,8 @@ test("Summary qualifies missing host turns without degrading Platform delegates 
         collection: {
           ...EMPTY_RUN.collection,
           completed: 5,
+          partial: 1,
           incomplete: 1,
-          corrupt: 0,
-          unreadable: 0,
-          storageFailed: 0,
         },
         invocations: [
           invocation({
@@ -3873,8 +3883,8 @@ test("Review health shows per-round rows, a measured native-then-CLI span, unmea
           { key: "delegate", name: "delegate", outcome: "ok", wallMs: 300 },
         ],
         reviews: [
-          { phase: review, round: 1, accepted: 1, rejected: 0 },
-          { phase: review, round: 2, accepted: 0, rejected: 1 },
+          reviewRow({ phase: review, round: 1, accepted: 1, rejected: 0 }),
+          reviewRow({ phase: review, round: 2, accepted: 0, rejected: 1 }),
         ],
         roundTiming: [
           {
@@ -3924,18 +3934,29 @@ test("Review health shows per-round rows, a measured native-then-CLI span, unmea
   );
 
   assert.match(text, /Host turns ≥4 \(1 unmeasured\)/u);
-  assert.match(text, /\| review \| 1 \| 5s \| — \| — \| 1 accepted \|/u);
-  assert.match(text, /\| review \| 2 \| 3s \| — \| 0 \| 1 rejected \|/u);
+  assert.match(
+    text,
+    /\| review \| 1 \| 5s \| 1 \(0\/1\/0\) \| — \| 1 accepted \|/u
+  );
+  assert.match(
+    text,
+    /\| review \| 2 \| 3s \| 1 \(0\/1\/0\) \| 0 \| 1 rejected \|/u
+  );
   assert.match(text, /\| review \| 1 \| [^|]* \| 100 \| 4 \| 2 \|/u);
   assert.match(text, /\| plan, delegate \| ok \| <1s \|/u);
 
   // Identical review and round ids of several runs keep separate round rows.
   const reviewRun = (n: number) =>
     facts({
-      collection: { ...EMPTY_RUN.collection, completed: 1, incomplete: 1 },
+      collection: {
+        ...EMPTY_RUN.collection,
+        completed: 1,
+        partial: 1,
+        incomplete: 1,
+      },
       reviews: [
-        { phase: review, round: 1, accepted: n, rejected: 0 },
-        { phase: review, round: 3, accepted: 0, rejected: 1 },
+        reviewRow({ phase: review, round: 1, accepted: n, rejected: 0 }),
+        reviewRow({ phase: review, round: 3, accepted: 0, rejected: 1 }),
       ],
       roundWorkload: [
         {
@@ -3970,11 +3991,11 @@ test("Review health shows per-round rows, a measured native-then-CLI span, unmea
   );
   assert.match(
     multiRun,
-    /\| 1 \| review \| 1 \| — \| — \| — \| 2 accepted \|/u
+    /\| 1 \| review \| 1 \| — \| 2 \(0\/2\/0\) \| — \| 2 accepted \|/u
   );
   assert.match(
     multiRun,
-    /\| 2 \| review \| 3 \| — \| — \| 0 \| 1 rejected \|/u
+    /\| 2 \| review \| 3 \| — \| 1 \(0\/1\/0\) \| 0 \| 1 rejected \|/u
   );
 });
 
@@ -5247,7 +5268,7 @@ test("no-label count: a host read that dropped agents makes the count a lower bo
   });
 });
 
-test("no-label count: a capture with no agentsDropped field is a lower bound with that record as its unmeasured count", () => {
+test("no-label count: a capture that names no dropped agents keeps the count exact", () => {
   const { model } = renderDiagnostics(
     [
       facts({
@@ -5264,11 +5285,7 @@ test("no-label count: a capture with no agentsDropped field is a lower bound wit
     testPricer()
   );
 
-  assert.deepEqual(whole(model).agents.noLabel, {
-    state: "lowerBound",
-    value: 1,
-    unmeasured: 1,
-  });
+  assert.deepEqual(whole(model).agents.noLabel, { state: "exact", value: 1 });
 });
 
 const priceableCounters = { input: 1000, output: 100 };
@@ -5442,20 +5459,20 @@ test("list cap: grounding rows stop at twenty for the report and print the omitt
 
 test("list cap: rounds past cap, fix choices and step-backs stop at eight lines and print the omitted count", () => {
   const reviews = Array.from({ length: 9 }, (_, index) => [
-    {
+    reviewRow({
       phase: `review-${String(index).padStart(16, "a")}`,
       round: 1,
       accepted: 1,
       rejected: 0,
       cap: 1,
-    },
-    {
+    }),
+    reviewRow({
       phase: `review-${String(index).padStart(16, "a")}`,
       round: 2,
       accepted: 1,
       rejected: 0,
       cap: 1,
-    },
+    }),
   ]).flat();
 
   const reviewChoices = Array.from({ length: 9 }, (_, index) => ({
@@ -5584,13 +5601,15 @@ const boundRun = (index: number) =>
     ],
     // Twenty rounds at cap 1 give nineteen past-cap causes, more than one line holds.
     reviews: Array.from({ length: 9 }, (_, n) =>
-      Array.from({ length: 20 }, (__, round) => ({
-        phase: `review-${index.toString(16).padStart(2, "0")}${n.toString(16).padStart(14, "0")}`,
-        round: round + 1,
-        accepted: 1,
-        rejected: 0,
-        cap: 1,
-      }))
+      Array.from({ length: 20 }, (__, round) =>
+        reviewRow({
+          phase: `review-${index.toString(16).padStart(2, "0")}${n.toString(16).padStart(14, "0")}`,
+          round: round + 1,
+          accepted: 1,
+          rejected: 0,
+          cap: 1,
+        })
+      )
     ).flat(),
     reviewChoices: Array.from({ length: 9 }, (_, n) => ({
       phase: `review-${index.toString(16).padStart(2, "0")}${n.toString(16).padStart(14, "0")}`,
@@ -5634,7 +5653,9 @@ test("diagnostics json: a finding's sources and the rows they cite hold run and 
   const { model } = renderDiagnostics(
     [
       facts({
-        reviews: [{ phase: key, round: 1, accepted: 1, rejected: 3 }],
+        reviews: [
+          reviewRow({ phase: key, round: 1, accepted: 1, rejected: 3 }),
+        ],
         invocations: [invocation(), failedInvocation(), failedInvocation()],
       }),
     ],
@@ -5760,7 +5781,9 @@ test("finding sources: a two-run review source resolves to the round row of its 
   const key = "review-0123456789abcdef";
 
   const reviewFacts = () =>
-    facts({ reviews: [{ phase: key, round: 1, accepted: 1, rejected: 3 }] });
+    facts({
+      reviews: [reviewRow({ phase: key, round: 1, accepted: 1, rejected: 3 })],
+    });
 
   const { text } = renderDiagnostics(
     [reviewFacts(), reviewFacts()],
@@ -6735,13 +6758,15 @@ const churnFacts = (overrides: Partial<RunFacts> = {}) =>
     phases: [{ key: churnKey, name: "code review", outcome: "complete" }],
     hostUsages: [churnHostUsage()],
     invocations: [],
-    reviews: [1, 2, 3].map((round) => ({
-      phase: churnKey,
-      round,
-      accepted: 1,
-      rejected: 0,
-      cap: 2,
-    })),
+    reviews: [1, 2, 3].map((round) =>
+      reviewRow({
+        phase: churnKey,
+        round,
+        accepted: 1,
+        rejected: 0,
+        cap: 2,
+      })
+    ),
     roundWorkload: [1, 2, 3].map((round) => churnRound(round)),
     ...overrides,
   });
@@ -6907,14 +6932,16 @@ test("review churn: a round past the cap is churn, priced from the round's host 
 
 test("review churn: an under-cap fix-induced round is churn but not past the cap", () => {
   const scenario = churnFacts({
-    reviews: [1, 2].map((round) => ({
-      phase: churnKey,
-      round,
-      accepted: 1,
-      rejected: 0,
-      cap: 5,
-      ...(round === 2 && { fixInduced: 1 }),
-    })),
+    reviews: [1, 2].map((round) =>
+      reviewRow({
+        phase: churnKey,
+        round,
+        accepted: 1,
+        rejected: 0,
+        cap: 5,
+        ...(round === 2 && { fixInduced: 1 }),
+      })
+    ),
     roundWorkload: [churnRound(1), churnRound(2)],
   });
 
@@ -6958,13 +6985,15 @@ test("review churn: a band-straddling host round keeps the low-high range", () =
 
 test("review churn: an unmeasured slot in a round that is not churn leaves the churn complete", () => {
   const scenario = churnFacts({
-    reviews: [1, 2, 3].map((round) => ({
-      phase: churnKey,
-      round,
-      accepted: 1,
-      rejected: 0,
-      cap: 2,
-    })),
+    reviews: [1, 2, 3].map((round) =>
+      reviewRow({
+        phase: churnKey,
+        round,
+        accepted: 1,
+        rejected: 0,
+        cap: 2,
+      })
+    ),
     invocations: [
       bare({
         phase: churnKey,
@@ -7315,26 +7344,30 @@ test("H11: a group of several agents keeps its own finding beside each agent fin
 
 test("H12: review churn past the cap fires per run and cites the reviews; the other run stays silent", () => {
   const quiet = churnFacts({
-    reviews: [1, 2].map((round) => ({
-      phase: churnKey,
-      round,
-      accepted: 1,
-      rejected: 0,
-      cap: 3,
-    })),
+    reviews: [1, 2].map((round) =>
+      reviewRow({
+        phase: churnKey,
+        round,
+        accepted: 1,
+        rejected: 0,
+        cap: 3,
+      })
+    ),
     roundWorkload: [churnRound(1), churnRound(2)],
   });
 
   const found = findingsOf(
     [
       churnFacts({
-        reviews: [1, 2, 3].map((round) => ({
-          phase: churnKey,
-          round,
-          accepted: 1,
-          rejected: 0,
-          cap: 1,
-        })),
+        reviews: [1, 2, 3].map((round) =>
+          reviewRow({
+            phase: churnKey,
+            round,
+            accepted: 1,
+            rejected: 0,
+            cap: 1,
+          })
+        ),
       }),
       quiet,
     ],
@@ -7348,14 +7381,16 @@ test("H12: review churn past the cap fires per run and cites the reviews; the ot
 
 test("H12: under-cap fix-induced churn above the thresholds does not fire", () => {
   const scenario = churnFacts({
-    reviews: [1, 2].map((round) => ({
-      phase: churnKey,
-      round,
-      accepted: 1,
-      rejected: 0,
-      cap: 5,
-      fixInduced: 1,
-    })),
+    reviews: [1, 2].map((round) =>
+      reviewRow({
+        phase: churnKey,
+        round,
+        accepted: 1,
+        rejected: 0,
+        cap: 5,
+        fixInduced: 1,
+      })
+    ),
     roundWorkload: [1, 2].map((round) => churnRound(round)),
   });
 
@@ -8284,6 +8319,7 @@ test("the round table shows past-cap, fix-induced and each ruling, per review of
   const none = { MUST: 0, SHOULD: 0, CONSIDER: 0 };
 
   const ruled = {
+    recurring: 0,
     accepted: 0,
     rejected: 0,
     duplicate: 0,
@@ -8380,13 +8416,15 @@ test("H12 cites a review without a key as omitted", () => {
   const found = findingsOf(
     [
       churnFacts({
-        reviews: [1, 2, 3].map((round) => ({
-          phase: "review",
-          round,
-          accepted: 1,
-          rejected: 0,
-          cap: 1,
-        })),
+        reviews: [1, 2, 3].map((round) =>
+          reviewRow({
+            phase: "review",
+            round,
+            accepted: 1,
+            rejected: 0,
+            cap: 1,
+          })
+        ),
         roundWorkload: [],
         // Only the launches price these rounds; their phase is no review key.
         invocations: [2, 3].map((reviewRound) =>

@@ -4,10 +4,7 @@ import path from "node:path";
 import test from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
-import {
-  sessionFacts,
-  writeDiagnosticsPair,
-} from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import { writeDiagnosticsPair } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { uncached } from "../../../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
@@ -17,6 +14,7 @@ import { writeJson } from "../../helpers/files.ts";
 import { defined, narrow, text } from "../../helpers/guards.ts";
 import { saveRound } from "../../helpers/review-round.ts";
 import { EMPTY_RUN } from "../../helpers/run-facts.ts";
+import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";

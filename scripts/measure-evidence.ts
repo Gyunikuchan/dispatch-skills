@@ -80,7 +80,7 @@ export interface RunEvidence {
     rounds: number;
     accepted: number | undefined;
     rejected: number | undefined;
-    recurring: number | null;
+    recurring: number | undefined;
   } | null;
 }
 
@@ -100,9 +100,7 @@ const reviewOutcomesOf = (
         rounds: rounds.length,
         accepted: sum(rounds.map((round) => round.accepted)),
         rejected: sum(rounds.map((round) => round.rejected)),
-        recurring: rounds.every((round) => round.recurring !== undefined)
-          ? (sum(rounds.map((round) => round.recurring)) ?? null)
-          : null,
+        recurring: sum(rounds.map((round) => round.recurring)),
       };
 
 const costEvidenceOf = (cost: CostValue, partial: boolean): CostEvidence =>

@@ -32,13 +32,16 @@ const TIER_REASONING_STAGES: ReadonlySet<string> = new Set(
   REVIEW_KINDS.map(reviewStageOf)
 );
 
-const TIER_BY_DISPATCH_ROLE: Partial<Record<DispatchRole, DispatchTier>> = {
+const TIER_BY_DISPATCH_ROLE: Readonly<
+  Record<DispatchRole, DispatchTier | undefined>
+> = {
   explorer: "utility",
   utility: "utility",
   writer: "coding",
   reviewer: "reasoning",
   "child-orchestrator": "orchestrator",
   "verifier-lead": "utility",
+  unknown: undefined,
 };
 
 export const TIER_GAP_ROLES: Partial<Record<DispatchTier, string>> = {

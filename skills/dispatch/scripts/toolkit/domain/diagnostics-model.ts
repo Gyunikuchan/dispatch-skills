@@ -560,22 +560,16 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   const hostCut = capList(hosts, LIST_CAPS.hosts);
 
   const osCut = capList(
-    [...new Set(runs.map((run) => run.os ?? DASH))],
+    [...new Set(runs.map((run) => run.os))],
     LIST_CAPS.osValues
   );
 
   const hostsText = cappedText(hostCut);
   const { rateBasis } = cover;
 
-  const collectionPartial = runs.some((r) =>
-    Object.entries(r.collection).some(
-      ([key, n]) => key !== "completed" && n > 0
-    )
-  );
-
   let collectionState: CollectionHealthValues["state"] = "unknown";
 
-  if (collectionPartial) {
+  if (runs.some((r) => r.collection.partial > 0)) {
     collectionState = "partial";
   } else if (runs.some((r) => r.collection.completed > 0)) {
     collectionState = "complete for observed captures";

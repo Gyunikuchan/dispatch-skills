@@ -11,10 +11,7 @@ import { measureLaunch } from "../../../skills/dispatch/scripts/platforms/measur
 import { nodeProcess } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
 import { NEW_SESSION } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import type { LifecycleStep } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import {
-  sessionFacts,
-  writeDiagnosticsPair,
-} from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import { writeDiagnosticsPair } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { heuristics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { recoveryTargetHash } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
@@ -31,6 +28,7 @@ import {
 } from "../../helpers/guards.ts";
 import { mainWith } from "../../helpers/main-with.ts";
 import { reportingDelegate } from "../../helpers/reporting-delegate.ts";
+import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";

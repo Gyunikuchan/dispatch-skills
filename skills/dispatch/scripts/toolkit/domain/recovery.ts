@@ -13,7 +13,6 @@ import type {
   CountValue,
   RecoveryValues,
 } from "./diagnostics-types.ts";
-import { DASH } from "./format.ts";
 import { phaseName, reviewSubjectKey } from "./phase-names.ts";
 import {
   UNAVAILABLE_COUNT,
@@ -70,7 +69,7 @@ export const reviewRoundsOf = (run: RunFacts) => {
   const workload = run.roundWorkload ?? [];
 
   const keys = new Set([
-    ...run.reviews.map((r) => r.phase ?? DASH),
+    ...run.reviews.map((r) => r.phase),
     ...timing.map((t) => t.review),
     ...workload.map((w) => w.review),
   ]);
@@ -82,7 +81,7 @@ export const reviewRoundsOf = (run: RunFacts) => {
   return [...keys]
     .toSorted((a, b) => placeOf(a) - placeOf(b))
     .map((key) => {
-      const reviews = run.reviews.filter((r) => (r.phase ?? DASH) === key);
+      const reviews = run.reviews.filter((r) => r.phase === key);
       const timed = timing.filter((t) => t.review === key);
       const worked = workload.filter((w) => w.review === key);
 

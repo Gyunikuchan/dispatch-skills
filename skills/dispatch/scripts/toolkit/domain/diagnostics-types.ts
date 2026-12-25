@@ -24,7 +24,7 @@ export const bySeverity = <T extends { category: Category }>(
     (a, b) => RANK.indexOf(a.category) - RANK.indexOf(b.category)
   );
 
-/** The record a heuristic reads with no report row: toolkit refusals (H8) and writer launches (H9). */
+/** The record a heuristic reads with no report row. */
 export type RecordKind = "toolkit refusals" | "writer launches" | "host usage";
 
 export interface SourceRef {

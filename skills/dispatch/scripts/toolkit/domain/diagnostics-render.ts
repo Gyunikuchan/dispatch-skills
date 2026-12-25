@@ -1131,7 +1131,7 @@ const appendix = (runs: readonly RunFacts[]) => {
 
   for (const [index, run] of runs.entries()) {
     lines.push(
-      `Run ${index + 1}: ${run.verb ?? DASH} · ${run.level ?? DASH} · pins ${DASH} · ${run.outcome ?? DASH}.`,
+      `Run ${index + 1}: ${run.verb ?? DASH} · ${run.level ?? DASH} · pins ${DASH} · ${run.outcome}.`,
       ""
     );
 

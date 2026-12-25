@@ -6,10 +6,7 @@ import test from "node:test";
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { readCaptures } from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
 import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
-import {
-  sessionFacts,
-  writeDiagnosticsPair,
-} from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import { writeDiagnosticsPair } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type { Handler } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
@@ -20,6 +17,7 @@ import { defined } from "../../helpers/guards.ts";
 import { reportingDelegate } from "../../helpers/reporting-delegate.ts";
 import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 import { expectCall } from "../../helpers/session-call.ts";
+import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";

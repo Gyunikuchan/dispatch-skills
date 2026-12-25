@@ -5,6 +5,7 @@ import type {
   RoundGeneration,
 } from "./diagnostics-rounds.ts";
 import { recordedAsNative, recordedModel } from "./diagnostics-rounds.ts";
+import { yieldIssueKeyOf } from "./domain/diagnostic-events.ts";
 import type {
   InvocationFacts,
   RunFacts,
@@ -196,7 +197,7 @@ export const reviewYieldFacts = (
       (a, b) => b.generation - a.generation
     )) {
       const keyOf = (id: string) =>
-        `${round.key}/${round.round}/g${generation.generation}/${id}`;
+        yieldIssueKeyOf(round.key, round.round, generation.generation, id);
 
       if (generation === round.current) {
         for (const item of round.findings?.findings ?? []) {
