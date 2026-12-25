@@ -14,7 +14,14 @@ import { ToolError } from "../lib/tool-error.ts";
 import { containedSessionPath } from "./contained-path.ts";
 import { doctorReport } from "./doctor.ts";
 import { isGitObjectId } from "./domain/ids.ts";
-import { gitOk, gitRaw, isIgnored, refCommit } from "./git.ts";
+import {
+  gitOk,
+  gitRaw,
+  isIgnored,
+  refCommit,
+  splitPaths,
+  withTempIndex,
+} from "./git.ts";
 import type { GitDeps } from "./git.ts";
 
 const SKILL_TREE = "skills/dispatch";
@@ -50,7 +57,7 @@ const assertRegularFiles = async (
   tree: string
 ) => {
   const listing = await gitRaw(deps, root, ["ls-tree", "-r", "-z", tree]);
-  const entries = listing.split("\0").filter(Boolean);
+  const entries = splitPaths(listing);
 
   if (entries.length === 0) {
     throw refusal(`${tree} holds no files`);
@@ -165,7 +172,6 @@ export const captureController = async ({
 
   const stagingRelative = `controller/.stage-${crypto.randomUUID()}`;
   const staging = path.join(session, ...stagingRelative.split("/"));
-  const index = `${staging}.index`;
   let published = false;
   let inventoried = false;
   let captured = false;
@@ -175,21 +181,22 @@ export const captureController = async ({
     containedSessionPath(session, stagingRelative);
 
     // NOTE: a temporary index keeps the repository index and working tree untouched; `core.autocrlf=false` keeps the bytes equal to the committed blobs.
-    const env = { GIT_INDEX_FILE: index };
-    await gitOk(deps, root, ["read-tree", tree], env);
+    await withTempIndex(`${staging}.index`, async (env) => {
+      await gitOk(deps, root, ["read-tree", tree], env);
 
-    await gitOk(
-      deps,
-      root,
-      [
-        "-c",
-        "core.autocrlf=false",
-        "checkout-index",
-        "-a",
-        `--prefix=${toPosixPath(staging)}/`,
-      ],
-      env
-    );
+      await gitOk(
+        deps,
+        root,
+        [
+          "-c",
+          "core.autocrlf=false",
+          "checkout-index",
+          "-a",
+          `--prefix=${toPosixPath(staging)}/`,
+        ],
+        env
+      );
+    });
 
     assertNoLinks(staging);
 
@@ -245,10 +252,6 @@ export const captureController = async ({
     throw error;
   } finally {
     fs.rmSync(staging, { recursive: true, force: true });
-
-    for (const file of [index, `${index}.lock`]) {
-      fs.rmSync(file, { force: true });
-    }
 
     if (!captured && !controllerExisted) {
       try {

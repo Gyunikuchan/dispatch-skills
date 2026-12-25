@@ -1,3 +1,4 @@
+import { sha256 } from "../lib/hash.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { requireGate } from "./gates.ts";
 import {
@@ -107,11 +108,7 @@ const pickState = async (ctx: HandlerContext, cwd: string, hash: string) => {
 };
 
 const done = async (tx: LedgerTransaction, id: string, commit: string) => {
-  await tx.append({
-    kind: "integrate",
-    by: "tool",
-    data: { phase: "done", task: id, commit },
-  });
+  await tx.event("integrate", { phase: "done", task: id, commit });
 
   return result({ task: id, commit });
 };
@@ -119,20 +116,18 @@ const done = async (tx: LedgerTransaction, id: string, commit: string) => {
 const conflicts = async (
   tx: LedgerTransaction,
   id: string,
-  paths: readonly string[]
+  paths: string[]
 ) => {
-  // NOTE: the started seq and paths digest keep relaunch and rerun conflicts from hitting key-conflict.
   const attempt = present(
     pendingIntegration(tx.fold),
     "the started integration"
   );
 
-  await tx.append({
-    kind: "integrate",
-    by: "tool",
-    key: `integrate:conflict:${id}:${attempt.seq}:${pathsDigest(paths)}`,
-    data: { phase: "conflict", task: id, paths },
-  });
+  await tx.event(
+    "integrate",
+    { phase: "conflict", task: id, paths },
+    `${attempt.seq}:${pathsDigest(paths)}`
+  );
 
   return {
     ok: false as const,
@@ -198,7 +193,7 @@ export const integrate = async (ctx: HandlerContext, id: string) =>
       await tx.append({
         kind: "ruling",
         by: "orchestrator",
-        key: `ack-stale:${hash}`,
+        key: `ack-stale:${hash}:${sha256(ack).slice(0, 16)}`,
         data: {
           subject: `stale-candidate ${id} ${hash}`,
           ruling: "accepted",
@@ -208,11 +203,10 @@ export const integrate = async (ctx: HandlerContext, id: string) =>
     }
 
     if (!active) {
-      await tx.append({
-        kind: "integrate",
-        by: "tool",
-        key: `integrate-started:${id}:${launch.launch}:${hash}`,
-        data: { phase: "started", task: id, candidate: hash },
+      await tx.event("integrate", {
+        phase: "started",
+        task: id,
+        candidate: hash,
       });
     }
 
@@ -321,11 +315,11 @@ export const abort = async (ctx: HandlerContext) => {
       abandonedRef(ctx.manifest.safeSessionId, id, launch.launch),
       hash,
     ]);
-    await tx.append({
-      kind: "integrate",
-      by: "tool",
-      key: `integrate-abandoned:${id}:${launch.launch}:${hash}`,
-      data: { phase: "abandoned", task: id, candidate: hash, reason: why },
+    await tx.event("integrate", {
+      phase: "abandoned",
+      task: id,
+      candidate: hash,
+      reason: why,
     });
 
     return result({ task: id, candidate: hash, abandoned: true });

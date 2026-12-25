@@ -80,9 +80,20 @@ interface AppendBatch {
   warnings: string[];
 }
 
+type EventKind = "integrate" | "writer";
+
 export interface LedgerTransaction {
   fold: Fold;
   append: (input: unknown) => Promise<AppendResult>;
+  /**
+   * Records an event that the toolkit made. The key names what the event follows, not its data, so a later event with equal data still records.
+   * Without `follows` the event is new by the caller's own state check; a caller whose rerun meets a recorded event again passes a value that the rerun repeats.
+   */
+  event: <K extends EventKind>(
+    kind: K,
+    data: RecordInput<K>["data"],
+    follows?: string
+  ) => Promise<AppendResult>;
   /** `admit` judges each new record before the batch commits. */
   appendBatch: (
     items: readonly unknown[],
@@ -229,6 +240,13 @@ export const withLedger = async <T>(
     return await fn({
       fold,
       append,
+      event: async (kind, data, follows = String(fold.lastSeq)) =>
+        await append({
+          kind,
+          by: "tool",
+          key: `${kind}:${data.phase}:${follows}`,
+          data,
+        }),
       appendBatch: async (items, admit) =>
         await commitBatch(session, fold, deps, items, admit),
     });

@@ -7,6 +7,7 @@ import { isRecord } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { statePath } from "../lib/session-paths.ts";
 import { ToolError } from "../lib/tool-error.ts";
+import type { RefusalReason } from "../lib/tool-error.ts";
 
 export interface ToolResult {
   ok: boolean;
@@ -72,15 +73,15 @@ export const inStep = (error: unknown, step: string, detail?: string) => {
 };
 
 export function refuse(
-  reason: string,
-  message = reason,
+  reason: RefusalReason,
+  message: string = reason,
   skeleton?: JsonObject
 ): never {
   throw new ToolError(reason, message, undefined, skeleton);
 }
 
 // Counts stay in `head` so a truncated list never hides totals; the omission notice is budgeted before any item.
-const SUMMARY_ITEM_LIMIT = 5;
+export const SUMMARY_ITEM_LIMIT = 5;
 const SUMMARY_ITEM_BYTES = 200;
 
 export const clipBytes = (text: string, max: number) => {

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { REFUSALS } from "../../skills/dispatch/scripts/lib/tool-error.ts";
 import {
   ACTION_CONTRACTS,
   SESSION_CONTRACTS,
@@ -10,7 +11,7 @@ import {
   TOOL_ACTIONS,
 } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import type { ActionContract } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
-import { DELIVERY_REASONS } from "../../skills/dispatch/scripts/toolkit/domain/delivery-reasons.ts";
+import { DELIVERY_REASONS } from "../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
 import {
   CONCERN_SUBJECT,
   COVERAGE_ID,
@@ -126,13 +127,11 @@ test("help has one section for the call table, each action, record kind and sess
   );
 });
 
-test("the toolkit reference names every refusal code that a script raises, and the delivery help every code that delivery raises", () => {
-  const raised = [...SOURCES].flatMap(([file, source]) =>
-    raisedCodes(source).map((code) => ({ file, code }))
-  );
-
-  const delivery = raised.filter(({ file }) =>
+test("the toolkit reference names every refusal code, and the delivery help every code that delivery raises", () => {
+  const delivery = [...SOURCES].flatMap(([file, source]) =>
     /\/(?:deliver|delivery-gates|caller-sync)\.ts$/u.test(file)
+      ? raisedCodes(source)
+      : []
   );
 
   assert.ok(delivery.length > 0, "delivery codes found");
@@ -143,11 +142,8 @@ test("the toolkit reference names every refusal code that a script raises, and t
 
   assert.deepEqual(
     [
-      ...raised.filter(({ code }) => !namesCode(reference, code)),
-      ...[
-        ...delivery.map(({ code }) => code),
-        ...Object.keys(DELIVERY_REASONS),
-      ].filter((code) => {
+      ...Object.keys(REFUSALS).filter((code) => !namesCode(reference, code)),
+      ...[...delivery, ...DELIVERY_REASONS].filter((code) => {
         const heading = entries[code];
 
         return !namesCode(
@@ -161,11 +157,7 @@ test("the toolkit reference names every refusal code that a script raises, and t
 });
 
 test("each refusal reason that a recovery section names leads there or is resolved by the action's own section", () => {
-  const codes = new Set([
-    ...[...SOURCES.values()].flatMap(raisedCodes),
-    ...Object.keys(DELIVERY_REASONS),
-    "native-pending",
-  ]);
+  const codes = new Set([...Object.keys(REFUSALS), "native-pending"]);
 
   const unrouted = RESOLVED_BY_ACTION.flatMap(
     ([action, resolved]: readonly [string, readonly string[]]) => {

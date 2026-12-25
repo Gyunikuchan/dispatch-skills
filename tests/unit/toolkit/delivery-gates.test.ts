@@ -4,15 +4,11 @@ import path from "node:path";
 import { test } from "node:test";
 
 import type { Phases } from "../../../skills/dispatch/scripts/lib/config-types.ts";
-import { readConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { LevelMap } from "../../../skills/dispatch/scripts/lib/level.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { rejectionRequest } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
-import {
-  deliveryGates,
-  deliveryReadiness,
-} from "../../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
+import { deliveryReadiness } from "../../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import {
   currentHashes,
@@ -1996,8 +1992,6 @@ test("a missing review row routes to the user's manual-complete, names the crite
     assert.match(block?.message ?? "", /SC3/u);
     assert.match(block?.message ?? "", /manual-complete/u);
     assert.doesNotMatch(block?.message ?? "", /check run/u);
-
-    await assert.rejects(gates(s), { reason: "checks-required" });
   }, DOC_PLAN);
 });
 
@@ -2136,7 +2130,6 @@ test("with inspect and review rows both missing the ruling comes first, then the
     await judged(s);
 
     assert.equal(await s.readiness(), null);
-    await gates(s);
   }, INSPECT_DOC_PLAN);
 });
 
@@ -2146,7 +2139,6 @@ test("delivery passes on a manual-complete of the current tree and asks again af
     await judged(s);
 
     assert.equal(await s.readiness(), null);
-    await gates(s);
 
     // A clean sync moves the head tree, so the earlier decision no longer counts.
     await s.sync();
@@ -2154,12 +2146,10 @@ test("delivery passes on a manual-complete of the current tree and asks again af
     const moved = await s.readiness();
 
     assert.deepEqual(asBlock(moved), MANUAL_BLOCK);
-    await assert.rejects(gates(s), { reason: "checks-required" });
 
     await judged(s);
 
     assert.equal(await s.readiness(), null);
-    await gates(s);
   }, DOC_PLAN);
 });
 
@@ -2168,27 +2158,10 @@ test("delivery passes on a manual-complete of the current tree and asks again af
 const riskPlan = (risk: string) =>
   withHeader(PLAN, { risk: `${risk} — gate fixture` });
 
-const gates = async (s: Gates) => {
-  await deliveryGates(
-    {
-      session: s.f.session,
-      manifest: readManifest(s.f.session),
-      host: s.f.caller.host,
-      config: readConfig(s.f.deps.skillRoot),
-      deps: s.f.deps,
-      args: [],
-      values: {},
-      phases: {},
-    },
-    {
-      fold: s.fold(),
-      append: async () =>
-        await Promise.reject(new Error("the gates append nothing")),
-      appendBatch: async () =>
-        await Promise.reject(new Error("the gates append nothing")),
-    },
-    integrationDir(s.f.session)
-  );
+const blockReason = async (s: Gates) => {
+  const block = await s.readiness();
+
+  return block?.reason;
 };
 
 const focus = async (s: Gates, key: string, count: number) =>
@@ -2208,19 +2181,19 @@ test("delivery gates refuse focus-required for a med-risk plan until three focus
   await withGates(async (s) => {
     await reviewedAndProved(s);
 
-    await assert.rejects(gates(s), { reason: "focus-required" });
+    assert.equal(await blockReason(s), "focus-required");
 
     await focus(s, "focus-short", 2);
 
-    await assert.rejects(gates(s), { reason: "focus-required" });
+    assert.equal(await blockReason(s), "focus-required");
 
     await focus(s, "focus-enough", 3);
-    await gates(s);
+    assert.equal(await s.readiness(), null);
   }, riskPlan("med"));
 
   await withGates(async (s) => {
     await reviewedAndProved(s);
-    await gates(s);
+    assert.equal(await s.readiness(), null);
   }, riskPlan("low"));
 });
 
@@ -2229,11 +2202,11 @@ test("missing inspection rows refuse checks-required before a missing focus is r
     async (s) => {
       await reviewedAndProved(s);
 
-      await assert.rejects(gates(s), { reason: "checks-required" });
+      assert.equal(await blockReason(s), "checks-required");
 
       await s.inspected();
 
-      await assert.rejects(gates(s), { reason: "focus-required" });
+      assert.equal(await blockReason(s), "focus-required");
     },
     riskPlan("med").replace(
       "- [SC1] Works (REQ-1 · check)",

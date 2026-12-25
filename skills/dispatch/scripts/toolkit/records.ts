@@ -693,7 +693,6 @@ const checkLiteNotePlaceholder = ({ by, key, data }: Authored) => {
 };
 
 // SECTION: Kind registry
-// `KINDS` takes its order from here.
 
 const AUTHORS = ["user", "orchestrator", "tool"] as const;
 

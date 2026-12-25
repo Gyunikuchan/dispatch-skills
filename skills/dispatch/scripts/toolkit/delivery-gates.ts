@@ -1,8 +1,8 @@
 import { ToolError } from "../lib/tool-error.ts";
+import type { RefusalReason } from "../lib/tool-error.ts";
 import { boundRejections } from "./confirmations.ts";
 import type { RejectionState } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
-import type { DeliveryReason } from "./domain/delivery-reasons.ts";
 import { INTEGRATION_REVIEW } from "./domain/ids.ts";
 import {
   findingRulings,
@@ -22,11 +22,9 @@ import type { HandlerContext } from "./handler.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import type { OwedSyncReview } from "./integration-state.ts";
 import { lateFixScope } from "./late-fix-paths.ts";
-import type { LedgerTransaction } from "./ledger-append.ts";
 import { nextOwedLite } from "./lite-debt.ts";
 import type { OwedLite } from "./lite-debt.ts";
 import { present } from "./narrow.ts";
-import { refuse } from "./output.ts";
 import { checks, loadPlan } from "./plan-view.ts";
 import { latest, openEscalations, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
@@ -41,6 +39,20 @@ import {
   verificationRows,
   verifierOut,
 } from "./verification-state.ts";
+
+/** Each reason of a delivery block; the delivery help names them all. */
+export const DELIVERY_REASONS = [
+  "review-confirmation-required",
+  "coverage-required",
+  "review-required",
+  "checks-required",
+  "sync-review-required",
+  "fix-review-lite-required",
+  "verification-required",
+  "focus-required",
+] as const satisfies readonly RefusalReason[];
+
+type DeliveryReason = (typeof DELIVERY_REASONS)[number];
 
 /** The status route that a block selects; `review` routes by the round state, the others name the step that clears the gate. */
 type DeliveryRoute =
@@ -508,16 +520,4 @@ export const deliveryReadiness = async (
         message: focus.message,
       }
     : null;
-};
-
-export const deliveryGates = async (
-  ctx: HandlerContext,
-  tx: LedgerTransaction,
-  cwd: string
-) => {
-  const block = await deliveryReadiness(ctx, tx.fold, cwd);
-
-  if (block) {
-    refuse(block.reason, block.message);
-  }
 };

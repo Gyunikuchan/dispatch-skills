@@ -11,7 +11,7 @@ import {
 } from "./caller-tree.ts";
 import type { CallerTree, TreeEntry } from "./caller-tree.ts";
 import { boundRejections } from "./confirmations.ts";
-import { deliveryGates, rejectionBlock } from "./delivery-gates.ts";
+import { deliveryReadiness, rejectionBlock } from "./delivery-gates.ts";
 import {
   diffPaths,
   git,
@@ -253,10 +253,11 @@ const withdraw = async (
     refuse("caller-dirty");
   }
 
-  await tx.append({
-    kind: "integrate",
-    by: "tool",
-    data: { phase: "withdrawn", dest, from: stale.from, source: stale.source },
+  await tx.event("integrate", {
+    phase: "withdrawn",
+    dest,
+    from: stale.from,
+    source: stale.source,
   });
 };
 
@@ -463,11 +464,7 @@ const land = async (
   const data = { dest, from, source };
 
   if (!resuming) {
-    await tx.append({
-      kind: "integrate",
-      by: "tool",
-      data: { phase: "deliver-started", ...data },
-    });
+    await tx.event("integrate", { phase: "deliver-started", ...data });
   }
 
   const noop = !entries.length;
@@ -481,10 +478,10 @@ const land = async (
   await requireApplied(delivery);
 
   if (!(resuming && write?.data.phase === "delivered")) {
-    await tx.append({
-      kind: "integrate",
-      by: "tool",
-      data: { phase: "delivered", ...data, ...(noop && { noop: true }) },
+    await tx.event("integrate", {
+      phase: "delivered",
+      ...data,
+      ...(noop && { noop: true }),
     });
   }
 
@@ -504,15 +501,11 @@ const land = async (
   const commit = await commitSource(delivery, message);
   const differing = await pathsOffSource(delivery);
 
-  await tx.append({
-    kind: "integrate",
-    by: "tool",
-    data: {
-      phase: "committed",
-      commit,
-      source,
-      ...(differing.length && { differing }),
-    },
+  await tx.event("integrate", {
+    phase: "committed",
+    commit,
+    source,
+    ...(differing.length && { differing }),
   });
 
   return result({
@@ -580,14 +573,12 @@ const deliverOnce = async (
 
   await requireSource(deps, cwd, source);
 
-  if (resuming) {
-    const rejection = rejectionBlock(boundRejections(ctx, tx.fold));
+  const block = resuming
+    ? rejectionBlock(boundRejections(ctx, tx.fold))
+    : await deliveryReadiness(ctx, tx.fold, cwd);
 
-    if (rejection) {
-      refuse(rejection.reason, rejection.message);
-    }
-  } else {
-    await deliveryGates(ctx, tx, cwd);
+  if (block) {
+    refuse(block.reason, block.message);
   }
 
   // The one lock of every Dispatch session that delivers into this repository.
@@ -655,6 +646,7 @@ export const close = async (ctx: HandlerContext) => {
       return result({ closed: false, reason: "no integration was opened" });
     }
 
+    // No state check stops a repeated close, so the data keys the row.
     await tx.append({
       kind: "integrate",
       by: "tool",

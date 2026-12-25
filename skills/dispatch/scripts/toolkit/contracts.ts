@@ -36,7 +36,11 @@ import { abort, continueIntegration } from "./integrate.ts";
 import { land } from "./land.ts";
 import { ledgerAppend, ledgerQuery } from "./ledger-command.ts";
 import { lintRun } from "./lint-command.ts";
-import { STRUCTURED_SUMMARY_MAX_BYTES, SUMMARY_MAX_BYTES } from "./output.ts";
+import {
+  STRUCTURED_SUMMARY_MAX_BYTES,
+  SUMMARY_ITEM_LIMIT,
+  SUMMARY_MAX_BYTES,
+} from "./output.ts";
 import { recordSchemas } from "./records.ts";
 import { reportComplete, reportRender } from "./report.ts";
 import { CODE_TARGETS } from "./review-capture.ts";
@@ -78,7 +82,7 @@ export interface ActionContract {
   /** A JSON summary prints whole up to the structured bound: always, or under the named boolean flag. */
   readonly structured?: true | string;
   readonly okReason?: string;
-  /** The step whose refusal points `help` at this action; `<step>:<reason>` takes one reason only. */
+  /** The step whose refusal points `help` at this action. */
   readonly step?: string;
   /** The help heading of a refusal reason whose recovery text stands outside the action's own section. */
   readonly refusalHelp?: Readonly<Record<string, string>>;
@@ -128,12 +132,11 @@ const callTableIntro = (): readonly string[] => [
             ]
     ),
     "or"
-  )}: whole up to ${STRUCTURED_SUMMARY_MAX_BYTES} B, else \`{"truncated":true,"bytes":<n>}\` (read \`path\` for the value); \`path\` is session JSON or null on usage/write failure. Items: counts, \`first <k>:\` (<=5), \`+<n> more in result\`. Exit: 0 returned, 1 invalid input/usage, 2 fault, 3 lock held, 4 gate or \`native-pending\`.`,
+  )}: whole up to ${STRUCTURED_SUMMARY_MAX_BYTES} B, else \`{"truncated":true,"bytes":<n>}\` (read \`path\` for the value); \`path\` is session JSON or null on usage/write failure. Items: counts, \`first <k>:\` (<=${SUMMARY_ITEM_LIMIT}), \`+<n> more in result\`. Exit: 0 returned, 1 invalid input/usage, 2 fault, 3 lock held, 4 gate or \`native-pending\`.`,
   "`node <skills-dir>/dispatch/scripts/dispatch.ts help <heading words...>` prints raw text (exit 0, no session); an unknown or empty heading returns `usage` with valid headings, unreadable help `fault` (2). Refusals may include `help` (next heading), except `native-pending`.",
   "`\\|` separates alternatives; `?` marks optional record fields. `<...|->` reads a UTF-8 file or stdin (`-`, BOM ignored); prefer `-` or a file above 4,096 B. `ledger append <record.json|-> --session <session>` reads an object or array. `help <kind>` lists fields. Phased records list only the phases an agent appends with `ledger append`; `help writer`, `help increment` and, for `integrate`, `help integrate` with `help ledger query` list every phase.",
 ];
 
-/** Each reason maps to `heading`. */
 const helpAt = (heading: string, reasons: readonly string[]) =>
   Object.fromEntries(reasons.map((reason) => [reason, heading]));
 
@@ -267,7 +270,6 @@ export const ACTION_CONTRACTS = {
     handler: createWorktree,
     positionals: ONE_TASK,
     hint: worktreeCreateHint,
-    step: "integrate:integration-abandoned",
     hostWith: "brief",
   },
   "worktree land": {
@@ -276,6 +278,7 @@ export const ACTION_CONTRACTS = {
     handler: land,
     positionals: ONE_TASK,
     hint: landRunHint,
+    refusalHelp: { "integration-abandoned": "worktree create" },
   },
   "worktree abandon": {
     arguments: "worktree abandon <task> --session <session> --reason <reason>",
@@ -691,7 +694,6 @@ export const renderCallTable = () => {
 
   for (const schema of recordSchemas()) {
     if (schema.phased) {
-      // Only the phases an agent appends with `ledger append`; `help writer`, `help increment`, and `help integrate` with `help ledger query` list all.
       for (const phase of schema.phases.filter(
         ({ author }) => author === "agent"
       )) {

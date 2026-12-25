@@ -1,56 +1,106 @@
 import type { JsonObject } from "./json.ts";
 
-/** The exit class of every reason that is not a gate refusal; `toolkit.md` documents the classes. */
-const EXIT_CLASSES = {
-  1: [
-    "approval-stale",
-    "increment-not-ready",
-    "increment-not-seeded",
-    "increment-unsafe",
-    "invalid-input",
-    "invalid-record",
-    "invalid-review-fix",
-    "design-approval-pending",
-    "missing-key",
-    "no-change",
-    "usage",
-    "user-only",
-  ],
-  2: [
-    "config-invalid",
-    "fault",
-    "key-conflict",
-    "ledger-corrupt",
-    "review-corrupt",
-    "review-failed",
-    "state-unreadable",
-  ],
-  3: ["lock-held"],
-};
+interface Refusal {
+  /** `toolkit.md` documents the exit classes. */
+  readonly exit: 1 | 2 | 3 | 4;
+  /** Whether the host could have avoided the refusal by checking a documented precondition before the call; H8 counts these. Waits, faults, work outcomes and user-gate stops are not avoidable. */
+  readonly avoidable: boolean;
+}
 
-const GATE_EXIT = 4;
+export const REFUSALS = {
+  "approval-stale": { exit: 1, avoidable: true },
+  "design-approval-pending": { exit: 1, avoidable: false },
+  "increment-not-ready": { exit: 1, avoidable: false },
+  "increment-not-seeded": { exit: 1, avoidable: false },
+  "increment-unsafe": { exit: 1, avoidable: false },
+  "invalid-input": { exit: 1, avoidable: true },
+  "invalid-record": { exit: 1, avoidable: true },
+  "invalid-review-fix": { exit: 1, avoidable: true },
+  "missing-key": { exit: 1, avoidable: true },
+  "no-change": { exit: 1, avoidable: false },
+  usage: { exit: 1, avoidable: true },
+  "user-only": { exit: 1, avoidable: true },
+  "config-invalid": { exit: 2, avoidable: false },
+  fault: { exit: 2, avoidable: false },
+  "key-conflict": { exit: 2, avoidable: true },
+  "ledger-corrupt": { exit: 2, avoidable: false },
+  "review-corrupt": { exit: 2, avoidable: false },
+  "review-failed": { exit: 2, avoidable: false },
+  "state-unreadable": { exit: 2, avoidable: false },
+  "lock-held": { exit: 3, avoidable: false },
+  "already-integrated": { exit: 4, avoidable: false },
+  "caller-detached": { exit: 4, avoidable: false },
+  "caller-dirty": { exit: 4, avoidable: true },
+  "caller-moved": { exit: 4, avoidable: true },
+  "candidate-pending": { exit: 4, avoidable: false },
+  "checks-required": { exit: 4, avoidable: true },
+  "commit-differs": { exit: 4, avoidable: false },
+  "commit-failed": { exit: 4, avoidable: false },
+  "coverage-decision": { exit: 4, avoidable: false },
+  "coverage-required": { exit: 4, avoidable: false },
+  "criteria-unmet": { exit: 4, avoidable: false },
+  "delivered-content-changed": { exit: 4, avoidable: false },
+  "escalation-open": { exit: 4, avoidable: false },
+  "fix-review-lite-required": { exit: 4, avoidable: true },
+  "focus-required": { exit: 4, avoidable: true },
+  "host-sandboxed": { exit: 4, avoidable: false },
+  "integration-dirty": { exit: 4, avoidable: false },
+  "intent-change": { exit: 4, avoidable: false },
+  "integration-pending": { exit: 4, avoidable: false },
+  "legacy-session": { exit: 4, avoidable: false },
+  "level-unapproved": { exit: 4, avoidable: false },
+  "lint-errors": { exit: 4, avoidable: false },
+  "missing-approval": { exit: 4, avoidable: false },
+  "missing-confirmation": { exit: 4, avoidable: false },
+  "missing-worktree": { exit: 4, avoidable: true },
+  "no-candidate": { exit: 4, avoidable: true },
+  "no-changes": { exit: 4, avoidable: false },
+  "no-integration": { exit: 4, avoidable: true },
+  "no-open-launch": { exit: 4, avoidable: true },
+  "no-pending-integration": { exit: 4, avoidable: true },
+  "nothing-to-review": { exit: 4, avoidable: false },
+  "out-of-scope": { exit: 4, avoidable: true },
+  "plan-review-open": { exit: 4, avoidable: true },
+  "prerequisite-pending": { exit: 4, avoidable: true },
+  "recovery-blocked": { exit: 4, avoidable: false },
+  "review-ceiling": { exit: 4, avoidable: false },
+  "review-confirmation-required": { exit: 4, avoidable: false },
+  "review-required": { exit: 4, avoidable: true },
+  "staged-changes": { exit: 4, avoidable: true },
+  "stale-candidate": { exit: 4, avoidable: false },
+  "stale-worktree": { exit: 4, avoidable: true },
+  "submit-pending": { exit: 4, avoidable: false },
+  "sync-conflict": { exit: 4, avoidable: false },
+  "sync-pending": { exit: 4, avoidable: false },
+  "sync-review-required": { exit: 4, avoidable: true },
+  "target-moved": { exit: 4, avoidable: false },
+  undelivered: { exit: 4, avoidable: false },
+  "unrecorded-change": { exit: 4, avoidable: true },
+  "unresolved-conflict": { exit: 4, avoidable: false },
+  "unsupported-entry": { exit: 4, avoidable: false },
+  "unsupported-sparse": { exit: 4, avoidable: false },
+  "verification-required": { exit: 4, avoidable: true },
+  "writer-open": { exit: 4, avoidable: true },
+  "wrong-task": { exit: 4, avoidable: true },
+} as const satisfies Record<string, Refusal>;
 
-const EXIT_CODES = new Map(
-  Object.entries(EXIT_CLASSES).flatMap(([exit, reasons]) =>
-    reasons.map((reason) => [reason, Number(exit)] as const)
-  )
-);
+export type RefusalReason = keyof typeof REFUSALS;
 
 export class ToolError extends Error {
   readonly exit: number;
-  readonly reason: string;
+  readonly reason: RefusalReason;
   readonly step: string | undefined;
   /** A ledger record to fill and append; the CLI returns it as `value.skeleton` and ends the summary with it. */
   readonly skeleton: JsonObject | undefined;
   constructor(
-    reason: string,
+    reason: RefusalReason,
     message: string,
     step?: string,
     skeleton?: JsonObject
   ) {
     super(message);
     this.name = "ToolError";
-    this.exit = EXIT_CODES.get(reason) ?? GATE_EXIT;
+    this.exit = REFUSALS[reason].exit;
     this.reason = reason;
     this.step = step;
     this.skeleton = skeleton;

@@ -391,4 +391,72 @@ describe("worktree land on the Git model", () => {
       r.cleanup();
     }
   });
+
+  test("a landing that stopped after its stale acknowledgment takes a reworded one on the rerun", async () => {
+    const r = await checkRepo();
+
+    try {
+      await submitted(r, ONE);
+
+      const { plan } = currentHashes(
+        r.root,
+        defined(binding(foldLedger(r.session)), "bind")
+      );
+
+      await r.edit({
+        artifact: "plan",
+        before: plan,
+        after: plan,
+        class: "non-intent",
+        affects: ["T1"],
+        rationale: "changed context",
+        diffRef: "none",
+      });
+
+      const { run } = r.deps;
+      let broken = true;
+
+      r.deps.run = async (argv, options) => {
+        if (broken && argv.includes("cherry-pick")) {
+          return { exit: 128, stdout: "", stderr: "fatal: no pick" };
+        }
+
+        // The model holds no patches; an empty patch ID matches no commit.
+        return ["show", "patch-id"].includes(argv[1] ?? "")
+          ? { exit: 0, stdout: "", stderr: "" }
+          : await run(argv, options);
+      };
+
+      const failed = await r.run([
+        "worktree",
+        "land",
+        "T1",
+        "--ack-stale",
+        "reviewed",
+      ]);
+
+      broken = false;
+
+      assert.equal(failed.exit, 2, JSON.stringify(failed));
+
+      const rerun = await r.run([
+        "worktree",
+        "land",
+        "T1",
+        "--ack-stale",
+        "reviewed again",
+      ]);
+
+      assert.equal(rerun.exit, 0, JSON.stringify(rerun));
+      assert.equal(doneRows(r).length, 1);
+      assert.deepEqual(
+        rowsOf(foldLedger(r.session), "ruling").map(
+          ({ data }) => data.rationale
+        ),
+        ["reviewed", "reviewed again"]
+      );
+    } finally {
+      r.cleanup();
+    }
+  });
 });

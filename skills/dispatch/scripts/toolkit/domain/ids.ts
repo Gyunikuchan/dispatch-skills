@@ -308,7 +308,7 @@ export const parseRepositoryNoteKey = (key: string) => {
 export const INCREMENT_KEY = prefixed(
   "increment:",
   "increment:<id>:<phase>:<attempt from 1>",
-  `(?<id>${INCREMENT_ID_SOURCE}):(?<phase>seeded|launched|completed|blocked):${POSITIVE}`
+  `(?<id>${INCREMENT_ID_SOURCE}):(?<phase>${PART}):${POSITIVE}`
 );
 
 export const incrementKeyPrefix = (id: string) =>

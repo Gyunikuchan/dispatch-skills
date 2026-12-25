@@ -330,9 +330,14 @@ describe("integrate steps on the Git model", () => {
       fs.writeFileSync(path.join(r.integration, "src/file.ts"), "resolved\n");
       await r.gitOut(["add", "src/file.ts"], r.integration);
 
-      const rerun = await integrateStep(r, "T1");
+      // The second rerun meets the conflict that the first one recorded.
+      for (const _ of [1, 2]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each rerun reads the ledger the previous one wrote
+        const rerun = await integrateStep(r, "T1");
 
-      assert.equal(rerun.output.reason, "conflict");
+        assert.equal(rerun.output.reason, "conflict");
+      }
+
       assert.deepEqual(
         rowsOf(r, "integrate").flatMap(({ data }) =>
           data.phase === "conflict" ? [data.paths] : []

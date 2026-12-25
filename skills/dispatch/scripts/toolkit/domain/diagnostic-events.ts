@@ -1,6 +1,6 @@
 import type { FailureClass } from "../../lib/failure-class.ts";
+import { REFUSALS } from "../../lib/tool-error.ts";
 import { MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
-import { DELIVERY_REASONS } from "./delivery-reasons.ts";
 
 /** Diagnostic id grammar: the capture and diagnostics modules mint these ids, and the sanitizer accepts exactly these shapes. */
 export const SUBJECT_ID = /^[a-f0-9]{16}$/u;
@@ -79,40 +79,9 @@ export type DiagnosticEvent = {
     }
 );
 
-/**
- * Refusals a host could have avoided by checking a documented precondition before the call: the
- * refusal-reason set for capture and H8. Waits, faults, work outcomes and user-gate stops are excluded.
- * A reason outside this set is not counted; only the delivery reasons are checked for completeness.
- */
-export const REFUSED_REQUESTS: ReadonlySet<string> = new Set([
-  // Input
-  "invalid-input",
-  "invalid-record",
-  "invalid-review-fix",
-  "usage",
-  "key-conflict",
-  "missing-key",
-  // Record authority
-  "approval-stale",
-  "user-only",
-  // Call order
-  "out-of-scope",
-  "plan-review-open",
-  "unrecorded-change",
-  "wrong-task",
-  "no-open-launch",
-  "no-candidate",
-  "no-pending-integration",
-  "no-integration",
-  "prerequisite-pending",
-  "caller-dirty",
-  "caller-moved",
-  "staged-changes",
-  "stale-worktree",
-  "writer-open",
-  "missing-worktree",
-  // Delivery gates
-  ...Object.entries(DELIVERY_REASONS).flatMap(([reason, avoidable]) =>
+/** The avoidable refusals: the refusal-reason set for capture and H8. */
+export const REFUSED_REQUESTS: ReadonlySet<string> = new Set(
+  Object.entries(REFUSALS).flatMap(([reason, { avoidable }]) =>
     avoidable ? [reason] : []
-  ),
-]);
+  )
+);

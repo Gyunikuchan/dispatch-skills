@@ -21,7 +21,6 @@ import {
   pendingIntegration,
   pendingSync,
 } from "./integration-state.ts";
-import type { IntegrateRow } from "./integration-state.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
 import { refuse } from "./output.ts";
 import { requireBoundPlan } from "./plan-view.ts";
@@ -55,18 +54,6 @@ const attached = (branch: string | null) => {
 
   return branch;
 };
-
-const recordOpening = async (
-  tx: LedgerTransaction,
-  opening: Omit<IntegrateRow<"opened">["data"], "phase">,
-  key?: string
-) =>
-  await tx.append({
-    kind: "integrate",
-    by: "tool",
-    ...(key !== undefined && { key }),
-    data: { phase: "opened", ...opening },
-  });
 
 export const ensureIntegration = async (
   tx: LedgerTransaction,
@@ -125,7 +112,8 @@ export const ensureIntegration = async (
 
   const base = await headCommit(deps, cwd);
 
-  await recordOpening(tx, {
+  await tx.event("integrate", {
+    phase: "opened",
     path: relative,
     branch,
     base,
@@ -194,17 +182,13 @@ export const refreshIntegration = async (
 
   const { path: relative, branch } = lag.opened;
 
-  // NOTE: the default key hashes the data, so a caller that returns to an earlier commit would dedupe to the old opening.
-  await recordOpening(
-    tx,
-    {
-      path: relative,
-      branch,
-      base: lag.head,
-      dest: { path: root, branch: caller },
-    },
-    `integrate:opened:${tx.fold.lastSeq}`
-  );
+  await tx.event("integrate", {
+    phase: "opened",
+    path: relative,
+    branch,
+    base: lag.head,
+    dest: { path: root, branch: caller },
+  });
 
   return cwd;
 };
