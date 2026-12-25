@@ -359,6 +359,9 @@ const owedLiteNotice = ({ owed, warning }: OwedRoundResult) =>
     ...(warning === undefined ? [] : [warning]),
   ].join("; ");
 
+const countSuffix = (count: number, name: string) =>
+  count ? `, ${count} ${name}` : "";
+
 // oxlint-disable-next-line eslint/complexity -- the summary adds one optional field or suffix per round outcome.
 export const roundResult = (
   view: RoundView,
@@ -391,10 +394,7 @@ export const roundResult = (
     (finding) => finding.origin === "fix-induced"
   ).length;
 
-  const omittedCount = pending.omitted?.length ?? 0;
   const replyWarnings = pending.warnings ?? [];
-
-  const file = reviewFindingsFile(dir);
 
   const refreshed = isArtifactReviewKind(kind)
     ? refreshFindingsSection(session, manifest, review)
@@ -419,7 +419,16 @@ export const roundResult = (
     rejections: cache.rejections(),
   });
 
-  const countsAndFiles = ` round ${n}/${round.cap}: ${counts("MUST")} MUST, ${counts("SHOULD")} SHOULD, ${counts("CONSIDER")} CONSIDER, ${recurrences} recurrences${omittedCount ? `, ${omittedCount} omitted` : ""}, ${renderBudget(budget)}, ${pending.failed.length} failed slots${unresolved.length ? `, ${unresolved.length} unresolved loci` : ""}${fixInduced ? `, ${fixInduced} fix-induced` : ""}; findings ${findingsFile}${rulingsFile === undefined ? "" : `; rulings ${rulingsFile}`}`;
+  const severities = SEVERITIES.map((name) => `${counts(name)} ${name}`);
+  const omitted = countSuffix(pending.omitted?.length ?? 0, "omitted");
+  const loci = countSuffix(unresolved.length, "unresolved loci");
+  const induced = countSuffix(fixInduced, "fix-induced");
+
+  const rulingsNote =
+    rulingsFile === undefined ? "" : `; rulings ${rulingsFile}`;
+
+  const roundCounts = `${severities.join(", ")}, ${recurrences} recurrences${omitted}, ${renderBudget(budget)}, ${pending.failed.length} failed slots${loci}${induced}`;
+  const countsAndFiles = ` round ${n}/${round.cap}: ${roundCounts}; findings ${findingsFile}${rulingsNote}`;
 
   // Leave room for the cap's ellipsis if the notices push the summary over budget.
   const summaryReview =
@@ -467,7 +476,7 @@ export const roundResult = (
     ok: true,
     exit: 0,
     value: {
-      path: file,
+      path: reviewFindingsFile(dir),
       review,
       round: n,
       budget,

@@ -91,10 +91,16 @@ export const settledSection = (
       return `- ${entry.id} — user decision: ${clip(head(entry.summary), ROW_CLIP)} — quote: "${clip(head(entry.quote), ROW_CLIP)}"`;
     }
 
-    const reasonLine = head(entry.reason);
-
     if (entry.ruling === "accepted") {
-      return `- ${entry.id} ${entry.locus}: ${showsDefectWhole(entry) ? entry.defect : clip(head(entry.defect), ROW_CLIP)} — accepted${acceptedNew?.has(entry.id) === true ? " (new)" : ""}${reasonLine ? `: ${clip(reasonLine, ROW_CLIP)}` : ""}${ratingTag(entry.rating)}`;
+      const defect = showsDefectWhole(entry)
+        ? entry.defect
+        : clip(head(entry.defect), ROW_CLIP);
+
+      const newMark = acceptedNew?.has(entry.id) === true ? " (new)" : "";
+      const reasonLine = clip(head(entry.reason), ROW_CLIP);
+      const reason = reasonLine ? `: ${reasonLine}` : "";
+
+      return `- ${entry.id} ${entry.locus}: ${defect} — accepted${newMark}${reason}${ratingTag(entry.rating)}`;
     }
 
     if (entry.ruling === "duplicate") {
@@ -396,23 +402,11 @@ const filterSection = (
       continue;
     }
 
-    const subheading = /^###\s/u.test(line);
-
-    if (subheading) {
+    if (/^###\s/u.test(line)) {
       active = pending;
       pending = null;
-
       bullet = null;
-
-      if (!audienceAllows(active, consumer)) {
-        continue;
-      }
-
-      out.push(line);
-      continue;
-    }
-
-    if (pending) {
+    } else if (pending) {
       if (line.trim() === "") {
         continue;
       }
@@ -425,16 +419,7 @@ const filterSection = (
 
       bullet = pending;
       pending = null;
-
-      if (!audienceAllows(bullet, consumer)) {
-        continue;
-      }
-
-      out.push(line);
-      continue;
-    }
-
-    if (line.startsWith("- ")) {
+    } else if (line.startsWith("- ")) {
       if (TAGGED_SECTIONS.has(section)) {
         throw new Error(
           `Untagged bullet in quality section "${section}": ${line.slice(0, 60)}`
@@ -444,11 +429,9 @@ const filterSection = (
       bullet = active;
     }
 
-    if (!audienceAllows(bullet ?? active, consumer)) {
-      continue;
+    if (audienceAllows(bullet ?? active, consumer)) {
+      out.push(line);
     }
-
-    out.push(line);
   }
 
   if (pending) {

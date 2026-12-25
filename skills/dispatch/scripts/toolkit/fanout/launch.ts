@@ -163,7 +163,15 @@ export const underfillNote = (roster: { underfill?: Underfill }) => {
     return "";
   }
 
-  return `; underfill ${u.resolved}/${u.configured} targets, host ${u.host ?? "undetected"}, excluded native-only: ${u.excluded.join(", ") || "none"}${u.sandboxUnsupported !== undefined && u.sandboxUnsupported.length > 0 ? `, sandbox unsupported: ${u.sandboxUnsupported.join(", ")}` : ""}`;
+  const nativeOnly = u.excluded.join(", ") || "none";
+  const sandboxed = u.sandboxUnsupported ?? [];
+
+  const sandboxNote =
+    sandboxed.length > 0
+      ? `, sandbox unsupported: ${sandboxed.join(", ")}`
+      : "";
+
+  return `; underfill ${u.resolved}/${u.configured} targets, host ${u.host ?? "undetected"}, excluded native-only: ${nativeOnly}${sandboxNote}`;
 };
 
 const FALLBACKS_SHOWN = 3;
