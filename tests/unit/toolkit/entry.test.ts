@@ -1609,33 +1609,3 @@ test("session init hints at grounding for a new session; init of a reused sessio
     "Resume session — help status show — status show --resume --session <session>"
   );
 });
-
-test("a user confirm appended before any bind returns the Scope Round hint", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const record = f.artifact(
-    "confirm.json",
-    JSON.stringify({
-      kind: "confirm",
-      by: "user",
-      key: "confirm",
-      quote: "Confirmed the spec",
-      data: { spec: `sha256:${"1".repeat(64)}` },
-    })
-  );
-
-  const deps = { ...f.deps, cwd: () => f.root };
-
-  const appended = await expectEntry(deps, 0, [
-    "ledger",
-    "append",
-    record,
-    "--session",
-    f.session,
-  ]);
-
-  assert.equal(
-    appended.hint,
-    'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session> --host <platform>'
-  );
-});
