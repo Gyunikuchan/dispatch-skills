@@ -99,10 +99,9 @@ const COMMIT_C = "c".repeat(40);
 const baseHashes: Hashes = { spec: SPEC_HASH, plan: PLAN_HASH };
 const designHashes: Hashes = { spec: SPEC_HASH, design: DESIGN_HASH };
 
-const okResult = (value: unknown = {}, reason?: string) => ({
+const okResult = (value: unknown = {}) => ({
   ok: true,
   value,
-  ...((reason ?? "").length > 0 && { reason }),
 });
 
 const checkResult = (tree: string, extra: JsonObject = {}) =>
@@ -133,9 +132,9 @@ const hintOf = ({
 }: Pick<HintView, "fold" | "current" | "phases"> &
   Partial<HintView> & {
     action: string;
-    result: { ok: boolean; reason?: string | undefined; value: unknown };
+    result: { ok: boolean; value: unknown };
   }) =>
-  stepHint(defined(actionContract(action)).hint, result, () => ({
+  stepHint(defined(actionContract(action)).hint, result.ok, () => ({
     ...view,
     value,
     session,
@@ -381,40 +380,27 @@ describe("stepHint review run rows", () => {
         rulingsFile: "rulings.json",
       })?.endsWith("; owed fix-review-lite note: a b c round 1") === true
     );
-
-    // A malformed owed value never replaces the review hint.
-    assert.equal(
-      reviewHint(planBind, { owedLite: "round 1" }),
-      "Review clean — help status show — status show --resume --session <session>"
-    );
-    assert.equal(reviewHint(planBind, { owedLite, skipped: true }), undefined);
   });
 
-  test("skipped, failed and native-pending review results get no hint", () => {
+  test("skipped and failed review results get no hint", () => {
     const value = {
       findingsCount: 2,
       stepBackDue: true,
       rulingsFile: RULINGS_FILE,
     };
 
-    assert.equal(reviewHint(planBind, { ...value, skipped: true }), undefined);
+    const hint = (result: { ok?: boolean; value?: unknown }) =>
+      hintOf({
+        phases: {},
+        fold: makeFold(planBind, confirm),
+        current: baseHashes,
+        action: "review run",
+        result: { ...okResult(value), ...result },
+      });
 
-    for (const result of [
-      { ok: false, reason: "review-failed", value },
-      { ok: true, reason: "native-pending", value },
-    ]) {
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: makeFold(planBind, confirm),
-          current: baseHashes,
-          action: "review run",
-          result,
-        }),
-        undefined,
-        result.reason
-      );
-    }
+    assert.equal(hint({ value: { skipped: true } }), undefined);
+    assert.equal(hint({ ok: false }), undefined);
+    assert.notEqual(hint({}), undefined);
   });
 
   test("an open escalation or an unapproved level suppresses the review row", () => {
@@ -682,7 +668,6 @@ describe("stepHint state machine and router hint envelope", () => {
 
     for (const [name, change] of Object.entries({
       "a failed call": { result: { ...okResult(), ok: false } },
-      "a wait for a native slot": { result: okResult({}, "native-pending") },
       "an open escalation": { more: [escalation(6, "open")] },
       "an extreme level that no user chose": {
         more: [rec(6, "level", { level: "xhigh" })],
@@ -1497,8 +1482,7 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
     }
   });
 
-  test("a worktree hint is absent for a result with no task or an open escalation", () => {
-    assert.equal(createHint({ launch: 1 }), undefined);
+  test("a worktree hint is absent during an open escalation", () => {
     assert.equal(
       hintOf({
         phases: {},

@@ -9,12 +9,14 @@ import { loadPlan, ownedPaths } from "./plan-view.ts";
 import { launches } from "./writer-state.ts";
 import { submit } from "./writers.ts";
 
+type LandFailure = HandlerResult & { ok: false };
+
 const landFailure = (
   step: "integrate" | "check",
   outcome: { exit: number; reason: string; value: unknown },
   counts: string,
   items: readonly string[]
-): HandlerResult => ({
+): LandFailure => ({
   ok: false,
   exit: outcome.exit,
   reason: outcome.reason,
@@ -51,7 +53,7 @@ const landTask = async (
   ctx: HandlerContext,
   id: string,
   label: string | undefined
-): Promise<{ failure: HandlerResult } | { landed: LandedTask }> => {
+): Promise<{ failure: LandFailure } | { landed: LandedTask }> => {
   const latest = () => launches(foldLedger(ctx.session), id).at(-1);
   const before = latest();
   const needsSubmit = before === undefined || !("finished" in before);
@@ -135,7 +137,7 @@ const taskList = (ctx: HandlerContext) => {
   return ids;
 };
 
-export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
+export const land = async (ctx: HandlerContext) => {
   const skipChecks = ctx.values["no-check"] === true;
 
   if (skipChecks && ctx.values["no-reuse"] === true) {

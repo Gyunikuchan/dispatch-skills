@@ -84,7 +84,7 @@ const refreshEvidenceIndex = (session: string, fold: Fold) => {
 
 // SECTION: Command run
 
-interface CheckRecord {
+export interface CheckRecord {
   command: string;
   tree: string;
   clean: boolean;

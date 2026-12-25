@@ -257,7 +257,7 @@ export const main = async (
     const reason =
       outcome.reason ?? (outcome.ok ? contract.okReason : undefined);
 
-    const hint = stepHint(contract.hint, { ok: outcome.ok, reason }, () => {
+    const hint = stepHint(contract.hint, outcome.ok, () => {
       const fold = outcome.postFold ?? foldLedger(session);
 
       return {
