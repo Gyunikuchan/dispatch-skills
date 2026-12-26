@@ -92,7 +92,8 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
   - A cache-rebuild cost is an estimate from token counts and leaves out platform delegates.
   - Work before the session starts and after the last toolkit call is outside the capture window, so its cost is omitted.
   - DeepSeek charges double at peak hours (01:00–04:00 and 06:00–10:00 UTC, Monday to Friday, except Chinese public holidays); the report prices at the off-peak rate, so peak-hour spend reads low.
-  - Fast mode, regional processing, web search fees and OpenAI cache writes are not priced, so a run that uses them reads low.
+  - Fast mode, regional processing, and web search fees are not priced, so a run that uses them reads low.
+  - A model that reports nonzero `cacheWrite` tokens without `cacheWrite5m`/`cacheWrite1h` rates (such as OpenAI cache writes) leaves that unit unpriced rather than reading low.
   - A failed OpenCode launch can leave a step with no token record; only that step is absent from the total.
   - Claude CLI output gives an incomplete cache-lifetime split when the advisor ran, so a launch that falls back to it can show a range.
   - A transcript gives no effort for an advisor call, so its effort shows as not reported.

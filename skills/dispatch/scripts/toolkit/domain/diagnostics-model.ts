@@ -408,9 +408,9 @@ export const reconcileChecks = (input: ReconcileInput): ReconcileValues[] => [
 const centsOf = (costs: readonly (Cost | CostValue)[]) =>
   Math.round(100 * costs.reduce((n, c) => n + (midOrNone(c) ?? 0), 0));
 
-/** A row's cost and tokens come from the same turn rows as its stages, so they are their sums. */
+/** A row's cost and tokens come from the same usage units as its stages, so they are their sums. */
 const followUpRowsOf = (
-  { run }: PricedRun,
+  { run, units }: PricedRun,
   turnRows: ReturnType<typeof turnRowsOf>,
   runNumber: number
 ): FollowUpRowValues[] => {
@@ -418,22 +418,23 @@ const followUpRowsOf = (
   const records = hostRecordsOf(run);
   const gapRoles = gapRolesOf(run);
 
-  const groups = followUps.map((_, index) =>
-    turnRows.filter((r) => r.followUp === index + 1)
+  const unitGroups = followUps.map((_, index) =>
+    units.filter((u) => u.followUp === index + 1)
   );
 
   // The work before the first follow-up completes the cost of the run.
   const shares = computeShares(
-    [...groups, turnRows.filter((r) => r.followUp === undefined)].map(
+    [...unitGroups, units.filter((u) => u.followUp === undefined)].map(
       costBasisOf
     )
   );
 
   return followUps.map(({ startMs, state, landedMs }, index) => {
-    const own = defined(groups[index]);
-    const basis = costBasisOf(own);
+    const ownUnits = defined(unitGroups[index]);
+    const ownRows = turnRows.filter((r) => r.followUp === index + 1);
+    const basis = costBasisOf(ownUnits);
 
-    const stages = [...Map.groupBy(own, (r) => r.stage)]
+    const stages = [...Map.groupBy(ownUnits, (u) => u.stage)]
       .map(([stage, rows]) => ({ stage, ...costBasisOf(rows) }))
       .toSorted(byCost);
 
@@ -445,8 +446,8 @@ const followUpRowsOf = (
       share: shareValueOf(shares[index] ?? null),
       tokens: tokenCountOf(basis),
       llmTurns: usageCountsOf(
-        own,
-        gapRoles.filter((role) => own.some((r) => r.role === role)).length
+        ownRows,
+        gapRoles.filter((role) => ownRows.some((r) => r.role === role)).length
       ).llmTurns,
       userTurns: countOf(
         records.map((h) =>
@@ -752,7 +753,7 @@ export const reportData = (
     };
 
     return {
-      ...costBasisOf(tRows),
+      ...costBasisOf(sUnits),
       counts: {
         cacheHit: cacheHitOf(sUnits, stPartial),
         userTurns,

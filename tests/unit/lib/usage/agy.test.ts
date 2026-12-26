@@ -418,6 +418,7 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       cacheRead: 10,
       reasoning: 8,
       dispatchRole: "unknown",
+      parentActor: hostId,
     },
     {
       stage: "plan",
@@ -434,6 +435,7 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       output: 6,
       reasoning: 4,
       dispatchRole: "unknown",
+      parentActor: hostId,
     },
     {
       stage: "plan",
@@ -451,6 +453,7 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       cacheRead: 5,
       reasoning: 2,
       dispatchRole: "unknown",
+      parentActor: child1Id,
     },
   ]);
 });
@@ -580,6 +583,7 @@ test("a missing agy database keeps the transcript counters under the fallback mo
       input: 80,
       output: 10,
       dispatchRole: "unknown",
+      parentActor: hostId,
     },
   ]);
 });
@@ -1300,4 +1304,172 @@ test("thinking tokens are part of output for host and subagent rows", () => {
     assert.equal(r.reasoning, 160);
     assert.equal(billedTokens(r, "agy"), 310);
   }
+});
+
+test("agy ignores consecutive tokenless gen_metadata rows and still flags tokenless-only DB with steps", () => {
+  const tokenless = decodeAgyGenMetadata(new Uint8Array(0));
+  assert.equal(tokenless.input, undefined);
+
+  const emptyBlob = new Uint8Array(0);
+  const blob0 = genBlob(0, 10, 1, "gemini-4-argon", "High", 1);
+  const blob1 = genBlob(2, 20, 2, "gemini-3.8-flash", "Low", 2);
+
+  const fsWithTokenless = createAgyFs(
+    {
+      [hostTranscript]: lines(resyncStep(1, 10, 1), resyncStep(3, 20, 2)),
+      [hostDb]: Buffer.alloc(10),
+    },
+    {},
+    {
+      [hostDb]: [emptyBlob, emptyBlob, emptyBlob, emptyBlob, blob0, blob1],
+    }
+  );
+
+  const aligned = readStore(
+    "agy",
+    { ...query, sessionId: hostId, startMs: 0, endMs: 10_000 },
+    fsWithTokenless
+  );
+
+  assert.equal(aligned.notes?.host?.["unparsed lines"], undefined);
+  assert.deepEqual(
+    aligned.rows.map((r) => [r.model, r.effort, r.reasoning]),
+    [
+      ["gemini-4-argon", "high", 1],
+      ["gemini-3.8-flash", "low", 2],
+    ]
+  );
+
+  const fsTokenlessOnly = createAgyFs(
+    {
+      [hostTranscript]: lines(resyncStep(1, 10, 1)),
+      [hostDb]: Buffer.alloc(10),
+    },
+    {},
+    { [hostDb]: [emptyBlob, emptyBlob] }
+  );
+
+  const unmatched = readStore(
+    "agy",
+    { ...query, sessionId: hostId, startMs: 0, endMs: 10_000 },
+    fsTokenlessOnly
+  );
+
+  assert.equal(unmatched.notes?.host?.["unparsed lines"], 1);
+});
+
+test("agy anchors GENERIC subagent discovery to payload start with optional timestamp headers", () => {
+  const realChildId = "real-child";
+
+  const realChildTranscript = path.join(
+    root,
+    "brain",
+    realChildId,
+    ".system_generated",
+    "logs",
+    "transcript.jsonl"
+  );
+
+  const fs = createAgyFs({
+    [hostTranscript]: lines(
+      {
+        step_index: 1,
+        type: "GENERIC",
+        created_at: new Date(1500).toISOString(),
+        content:
+          'Showing lines 1-3 of 3\n1: Created the following subagent:\n2: {\n3:   "conversationId": "fake-child"\n4: }',
+      },
+      {
+        step_index: 2,
+        type: "GENERIC",
+        created_at: new Date(1600).toISOString(),
+        content: `Created At: 2026-12-26T00:00:00Z\nCompleted At: 2026-12-26T00:00:01Z\nCreated the following subagent:\n{\n  "conversationId": "${realChildId}"\n}`,
+      }
+    ),
+    [realChildTranscript]: lines({
+      step_index: 1,
+      type: "PLANNER_RESPONSE",
+      created_at: new Date(2000).toISOString(),
+      input_tokens: 12,
+      output_tokens: 3,
+    }),
+  });
+
+  const res = readStore(
+    "agy",
+    { ...query, sessionId: hostId, startMs: 0, endMs: 10_000 },
+    fs
+  );
+
+  assert.equal(res.notes?.subagent?.["unreadable files"], undefined);
+  assert.deepEqual(res.childSessionIds, [realChildId]);
+  assert.deepEqual(
+    res.rows.map((r) => [r.responseActor, r.parentActor]),
+    [[realChildId, hostId]]
+  );
+});
+
+test("agy uses normalized PLANNER_RESPONSE.model when gen_metadata is absent while preferring matched gen_metadata", () => {
+  const stepWithModel = {
+    step_index: 1,
+    type: "PLANNER_RESPONSE",
+    created_at: new Date(1500).toISOString(),
+    model: "gemini-4-neon-high",
+    input_tokens: 10,
+    output_tokens: 2,
+  };
+
+  const stepWithoutModel = {
+    step_index: 3,
+    type: "PLANNER_RESPONSE",
+    created_at: new Date(2500).toISOString(),
+    input_tokens: 20,
+    output_tokens: 4,
+  };
+
+  const fsNoDb = createAgyFs({
+    [hostTranscript]: lines(stepWithModel, stepWithoutModel),
+  });
+
+  const noDbRes = readStore(
+    "agy",
+    {
+      ...query,
+      sessionId: hostId,
+      startMs: 0,
+      endMs: 10_000,
+      hostModel: "fallback-host",
+    },
+    fsNoDb
+  );
+
+  assert.deepEqual(
+    noDbRes.rows.map((r) => [r.model, r.effort, r.modelAssumed]),
+    [
+      ["gemini-4-neon", "high", undefined],
+      ["fallback-host", null, true],
+    ]
+  );
+
+  const dbBlob = genBlob(0, 10, 2, "gemini-4-argon", "Low", 5);
+
+  const fsWithDb = createAgyFs(
+    {
+      [hostTranscript]: lines(stepWithModel),
+      [hostDb]: Buffer.alloc(10),
+    },
+    {},
+    { [hostDb]: [dbBlob] }
+  );
+
+  const withDbRes = readStore(
+    "agy",
+    { ...query, sessionId: hostId, startMs: 0, endMs: 10_000 },
+    fsWithDb
+  );
+
+  assert.deepEqual(
+    withDbRes.rows.map((r) => [r.model, r.effort, r.reasoning, r.modelAssumed]),
+    [["gemini-4-argon", "low", 5, undefined]]
+  );
 });

@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/delegate.ts";
+import { MAX_ACTUAL_MODELS } from "../../../skills/dispatch/scripts/lib/usage/launch-usage.ts";
 import { MAX_TOTAL_BYTES } from "../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
 import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
@@ -525,6 +526,48 @@ test("agy's envelope names its models and effort", () => {
     "gemini-3.8-flash",
   ]);
   assert.equal(agreed?.actualEffort, "medium");
+});
+
+test("agy stdout envelope caps actualModels at MAX_ACTUAL_MODELS without false ambiguity", () => {
+  const models = Object.fromEntries(
+    Array.from({ length: MAX_ACTUAL_MODELS + 2 }, (_, i) => [
+      `gemini-m${i}`,
+      { input_tokens: 10, output_tokens: 5 },
+    ])
+  );
+
+  const parsed = usageOf(
+    agy,
+    JSON.stringify({
+      usage: { input_tokens: 100, output_tokens: 50 },
+      models,
+    })
+  );
+
+  assert.equal(parsed?.actualModels?.length, MAX_ACTUAL_MODELS);
+  assert.deepEqual(
+    parsed?.actualModels,
+    Array.from({ length: MAX_ACTUAL_MODELS }, (_, i) => `gemini-m${i}`)
+  );
+
+  const f = sessionFixture({ memory: true });
+  const base = sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete");
+
+  const facts = sanitizeFacts({
+    ...base,
+    invocations: [
+      {
+        platform: "agy",
+        model: "gemini-m0",
+        launched: true,
+        reportedModels: parsed?.actualModels,
+        usage: parsed,
+      },
+    ],
+  });
+
+  assert.equal(facts.invocations[0]?.reportedModels?.length, MAX_ACTUAL_MODELS);
+  assert.equal(facts.invocations[0]?.reportedModelAmbiguous, undefined);
 });
 
 test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeCall -> sanitizeFacts without leaking session data", async () => {

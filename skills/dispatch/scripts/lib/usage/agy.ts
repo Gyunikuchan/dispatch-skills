@@ -35,6 +35,9 @@ const MAX_LOOKAHEAD = 3;
 
 const ID_REGEX = /^[A-Za-z0-9-]+$/u;
 
+const SUBAGENT_CREATED_PREFIX =
+  /^(?:(?:Created|Completed) At:[^\r\n]*\r?\n)*Created the following subagent:\r?\n/u;
+
 const conversationDir = (root: string, id: string) =>
   path.join(root, "brain", id, ".system_generated");
 
@@ -203,7 +206,8 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
     id: string,
     role: HostRole,
     fallbackModel: string,
-    depth: number
+    depth: number,
+    parentActor?: string
   ) => {
     const discoveredChildren: string[] = [];
 
@@ -268,6 +272,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
         const stepIndex = entry["step_index"];
         const input = entry["input_tokens"];
         const output = entry["output_tokens"];
+        const rawModel = entry["model"];
         const cacheRead = entry["cache_read_tokens"];
         const rawCalls = entry["tool_calls"];
 
@@ -293,6 +298,10 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
           output_tokens: output,
           toolCalls: toolCalls.length,
         };
+
+        if (typeof rawModel === "string" && hasText(rawModel)) {
+          parsed.model = rawModel;
+        }
 
         if (cacheRead !== undefined) {
           parsed.cache_read_tokens = cacheRead;
@@ -324,7 +333,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
 
         if (
           typeof content === "string" &&
-          content.includes("Created the following subagent:")
+          SUBAGENT_CREATED_PREFIX.test(content)
         ) {
           const matches = content.matchAll(
             /"conversationId"\s*:\s*"(?<rg1>[A-Za-z0-9-]+)"/gu
@@ -356,6 +365,10 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
     const matched = new Map<number, GenMetadata>();
 
     if (rows.length > 0) {
+      const countedRows = rows.filter(
+        (r) => r.input !== undefined || r.output !== undefined
+      );
+
       let stepIdx = 0;
       let rowIdx = 0;
       let lastMatchedStepIndex: number | undefined;
@@ -371,9 +384,9 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
         gen.model !== null;
 
       // A step without a row, or a row without a step, skips ahead instead of dropping every later pair.
-      while (stepIdx < steps.length && rowIdx < rows.length) {
+      while (stepIdx < steps.length && rowIdx < countedRows.length) {
         const step = steps[stepIdx];
-        const gen = rows[rowIdx];
+        const gen = countedRows[rowIdx];
 
         if (step && gen && fits(step, gen)) {
           matched.set(stepIdx, gen);
@@ -386,7 +399,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
         let skip = 0;
 
         for (let d = 1; d <= MAX_LOOKAHEAD && skip === 0; d += 1) {
-          if (fits(step, rows[rowIdx + d])) {
+          if (fits(step, countedRows[rowIdx + d])) {
             rowIdx += d;
             skip = d;
           } else if (fits(steps[stepIdx + d], gen)) {
@@ -401,7 +414,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
         }
       }
 
-      if (matched.size < steps.length || rows.length !== steps.length) {
+      if (matched.size < steps.length || countedRows.length !== steps.length) {
         note(notes, role, "unparsed lines");
       }
     }
@@ -413,17 +426,39 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
       seenSteps.add(step.step_index);
       const generation = matched.get(i);
 
+      const normalizedStep = hasText(step.model)
+        ? normalizeAgyModelEffort(step.model)
+        : undefined;
+
+      let modelFields: Pick<
+        ModelCall,
+        "model" | "effort" | "reasoning" | "modelAssumed"
+      >;
+
+      if (hasText(generation?.model)) {
+        modelFields = {
+          model: generation.model,
+          effort: generation.effort,
+          ...(generation.reasoning !== undefined && {
+            reasoning: generation.reasoning,
+          }),
+        };
+      } else if (hasText(normalizedStep?.model)) {
+        modelFields = {
+          model: normalizedStep.model,
+          effort: normalizedStep.effort,
+        };
+      } else {
+        modelFields = {
+          model: fallbackModel,
+          effort: null,
+          modelAssumed: true,
+        };
+      }
+
       calls.push({
         role,
-        ...(hasText(generation?.model)
-          ? {
-              model: generation.model,
-              effort: generation.effort,
-              ...(generation.reasoning !== undefined && {
-                reasoning: generation.reasoning,
-              }),
-            }
-          : { model: fallbackModel, effort: null, modelAssumed: true }),
+        ...modelFields,
         depth,
         ...step.time,
         ...(repeated ? { skip: "repeat" as const } : turnWith(step.toolCalls)),
@@ -433,6 +468,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
           cacheRead: step.cache_read_tokens,
         }),
         responseActor: id,
+        ...(hasText(parentActor) && { parentActor }),
       });
     }
 
@@ -474,10 +510,26 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
     return level;
   };
 
-  let currentQueue = unvisitedSorted([
+  const subagentParents = new Map<string, string>();
+
+  const recordChildrenParent = (
+    parentId: string,
+    children: readonly string[]
+  ) => {
+    for (const childId of children) {
+      if (!subagentParents.has(childId)) {
+        subagentParents.set(childId, parentId);
+      }
+    }
+  };
+
+  const hostChildren = [
     ...getDescriptorChildren(query.sessionId),
     ...hostResult.discoveredChildren,
-  ]);
+  ];
+
+  recordChildrenParent(query.sessionId, hostChildren);
+  let currentQueue = unvisitedSorted(hostChildren);
 
   let liveCount = 0;
   let excess = 0;
@@ -532,7 +584,8 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
         childId,
         "subagent",
         fallback,
-        depth
+        depth,
+        subagentParents.get(childId)
       );
 
       if (readGap(notes, "subagent") === "stopped") {
@@ -541,10 +594,13 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
 
       agents.push({ id: childId, launchPrompt: childRes.launchPrompt });
 
-      candidates.push(
+      const childChildren = [
         ...getDescriptorChildren(childId),
-        ...childRes.discoveredChildren
-      );
+        ...childRes.discoveredChildren,
+      ];
+
+      recordChildrenParent(childId, childChildren);
+      candidates.push(...childChildren);
     }
 
     currentQueue = unvisitedSorted(candidates);
@@ -808,6 +864,7 @@ const generationOf = ({
 interface ParsedStep {
   step_index: number;
   time: RecordTime;
+  model?: string;
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens?: number;

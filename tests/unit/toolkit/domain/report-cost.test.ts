@@ -2150,3 +2150,103 @@ test("a launch that failed otherwise, or a refused one with a response, still ma
     assert.doesNotMatch(text, /Quota refusals/u);
   }
 });
+
+test("a stage with only an unmeasured delegate launch and a synthetic zero-token subagent turn row reports unavailable tokens while keeping observed LLM turns", () => {
+  const run = facts({
+    invocations: [
+      bare({
+        platform: "codex",
+        model: "alpha",
+        effort: "high",
+        responses: [
+          {
+            stage: "code review",
+            role: "subagent",
+            agent: "delegate-child-0000000000000001",
+            basis: defined(HOST_RESPONSE_BASES[0]),
+            coverage: "complete",
+            observed: 3,
+          },
+        ],
+      }),
+    ],
+  });
+
+  const rendered = renderDiagnostics([run], pricer);
+  assert.equal(rendered.model.truncated, false);
+
+  const stageRow = defined(
+    rendered.model.stages.find((row) => row.stage === "code review")
+  );
+
+  assert.deepEqual(stageRow.tokens, { state: "unavailable" });
+  assert.deepEqual(stageRow.llmTurns, {
+    state: "lowerBound",
+    value: 3,
+    unmeasured: 2,
+  });
+
+  const tableRow = defined(
+    reportTable(rendered.text, "### Spend & Turns by Stage").find(
+      (row) => row["Stage"] === "code review"
+    )
+  );
+
+  assert.equal(tableRow["Tokens (all classes)"], "—");
+  assert.equal(tableRow["LLM turns"], "≥3 (2 unmeasured, limited)");
+});
+
+test("a follow-up with only an unmeasured delegate launch and a synthetic zero-token subagent turn row reports unavailable tokens while keeping observed LLM turns", () => {
+  const run = facts({
+    followUps: [{ startMs: 1000, state: "open" }],
+    phases: [{ key: "p1", name: "code review" }],
+    invocations: [
+      bare({
+        platform: "codex",
+        model: "alpha",
+        effort: "high",
+        phase: "p1",
+        startMs: 2000,
+        responses: [
+          {
+            stage: "code review",
+            role: "subagent",
+            agent: "delegate-child-0000000000000001",
+            basis: defined(HOST_RESPONSE_BASES[0]),
+            coverage: "complete",
+            observed: 3,
+          },
+        ],
+      }),
+    ],
+  });
+
+  const rendered = renderDiagnostics([run], pricer);
+  assert.equal(rendered.model.truncated, false);
+
+  const followUpRow = defined(rendered.model.followUps[0]);
+
+  assert.deepEqual(followUpRow.tokens, { state: "unavailable" });
+  assert.deepEqual(followUpRow.share, { state: "unavailable" });
+  assert.deepEqual(followUpRow.llmTurns, {
+    state: "lowerBound",
+    value: 3,
+    unmeasured: 2,
+  });
+  assert.deepEqual(followUpRow.stages, [
+    {
+      stage: "code review",
+      cost: { state: "unavailable" },
+      tokens: { state: "unavailable" },
+    },
+  ]);
+
+  const tableRow = defined(
+    reportTable(rendered.text, "### Follow-ups").find(
+      (row) => row["Follow-up"] === "1"
+    )
+  );
+
+  assert.equal(tableRow["Tokens (all classes)"], "—");
+  assert.equal(tableRow["Share"], "—");
+});

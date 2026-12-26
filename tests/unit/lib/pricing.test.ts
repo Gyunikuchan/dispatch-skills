@@ -799,6 +799,42 @@ test("shipped rate table prices every model in the sample config", () => {
   }
 });
 
+test("shipped rate table prices Gemini 4 short aliases identically to gemini-4-* entries", () => {
+  const table: unknown = JSON.parse(tableText);
+  assert.ok(typeof table === "object" && table !== null && "models" in table);
+  assert.ok(typeof table.models === "object" && table.models !== null);
+  const keys = Object.keys(table.models);
+  assert.deepEqual(keys, keys.toSorted());
+
+  const pricer = defined(load(readTable(tableText)));
+  const usage = { input: 100_000, output: 20_000, cacheRead: 50_000 };
+
+  const pairs = [
+    ["gemini-carbon", "gemini-4-carbon", "2026-11-30"],
+    ["gemini-carbon", "gemini-4-carbon", "2026-12-01"],
+    ["gemini-hydrogen", "gemini-4-hydrogen", "2026-11-30"],
+    ["gemini-neon", "gemini-4-neon", "2026-11-30"],
+  ] as const;
+
+  for (const [alias, canonical, date] of pairs) {
+    const aliasPrice = pricedOf(pricer.price(alias, usage, undefined, date));
+
+    const canonicalPrice = pricedOf(
+      pricer.price(canonical, usage, undefined, date)
+    );
+
+    near(aliasPrice.low, canonicalPrice.low);
+    near(aliasPrice.high, canonicalPrice.high);
+  }
+
+  // Period boundary on gemini-carbon doubles the base rate starting 2026-12-01.
+  near(
+    pricedOf(pricer.price("gemini-carbon", usage, undefined, "2026-12-01")).low,
+    pricedOf(pricer.price("gemini-carbon", usage, undefined, "2026-11-30"))
+      .low * 2
+  );
+});
+
 const only =
   (text: string | null | Error) =>
   (file: string): string | null => {

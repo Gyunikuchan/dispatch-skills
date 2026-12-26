@@ -9,6 +9,7 @@ import {
   pickCounters,
 } from "../lib/usage/counters.ts";
 import type { DiagnosticModelUsage } from "../lib/usage/counters.ts";
+import { MAX_ACTUAL_MODELS } from "../lib/usage/launch-usage.ts";
 import { mapCounters } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";
 import { flag } from "./flags.ts";
@@ -122,7 +123,7 @@ const envelopeUsage = (envelope: JsonObject): StdoutUsage | undefined => {
       attributed: true,
       counters: {
         ...usage,
-        actualModels: names,
+        actualModels: names.slice(0, MAX_ACTUAL_MODELS),
         models,
         ...((effort !== null ||
           modelsEffort !== undefined ||
