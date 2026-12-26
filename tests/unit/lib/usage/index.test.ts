@@ -1918,3 +1918,140 @@ test("a rebuild of a call that wrote both classes survives the read-side gate", 
 
   assert.deepEqual(kept.hostUsages?.[0]?.rows[0]?.rebuilds, tally);
 });
+
+const turn = (atMs: number, extra: Partial<ModelCall> = {}): ModelCall => ({
+  role: "host",
+  model: "m",
+  effort: null,
+  input: 10,
+  output: 2,
+  turns: 1,
+  atMs,
+  ...extra,
+});
+
+/** The stage of each call, by its `atMs`, when `marks` are placed on it. */
+const markedStages = (
+  calls: ModelCall[],
+  marks: readonly { atMs: number; hostId?: string }[],
+  agents: readonly { id: string; launchPrompt?: string }[] = []
+) =>
+  readHostUsage(
+    "claude",
+    {
+      ...unnamedQuery,
+      endMs: 20_000,
+      env: () => "host",
+      stages: [{ stage: "code review", atMs: 0 }],
+      launches: {
+        sessionName: "design",
+        launches: [
+          { role: "child-orchestrator", file: launchDigest("child.md") },
+          { role: "utility", file: launchDigest("cold.md") },
+        ],
+      },
+      renders: {
+        marks,
+        launches: {
+          sessionName: "design",
+          launches: [{ role: "utility", file: launchDigest("cold.md") }],
+        },
+      },
+    },
+    usageFs({}),
+    { claude: { read: () => ({ calls, agents: [...agents] }) } }
+  )
+    .rows.map((row) => `${row.role}/${row.dispatchRole ?? "-"}/${row.stage}`)
+    .toSorted();
+
+/** The inputs of the rows that a mark at `atMs` moves; each call has its own power of two, so a sum names its calls. */
+const stageOf = (calls: ModelCall[], atMs: number) => {
+  const input = calls.map((call, index) => ({ ...call, input: 2 ** index }));
+
+  return readHostUsage(
+    "claude",
+    {
+      ...unnamedQuery,
+      endMs: 20_000,
+      env: () => "host",
+      stages: [{ stage: "code review", atMs: 0 }],
+      renders: {
+        marks: [{ atMs }],
+        launches: { sessionName: "design", launches: [] },
+      },
+    },
+    usageFs({}),
+    { claude: { read: () => ({ calls: input }) } }
+  ).rows.flatMap((row) => (row.stage === "walkthrough" ? [row.input] : []));
+};
+
+test("a mark takes the latest turn that had started, for later records and whole seconds too", () => {
+  // The message's later records follow the mark.
+  assert.deepEqual(
+    stageOf([turn(1000), turn(5000, { firstAtMs: 2000 }), turn(6000)], 3000),
+    [2]
+  );
+  // A whole-second turn counts from the end of its second, so the next one in the mark's second is not picked.
+  assert.deepEqual(
+    stageOf(
+      [turn(1000, { wholeSecond: true }), turn(3000, { wholeSecond: true })],
+      3500
+    ),
+    [1]
+  );
+  // A skipped row is never chosen, and every row of the chosen message moves, a skipped one too.
+  assert.deepEqual(
+    stageOf(
+      [
+        turn(1000),
+        turn(1000),
+        turn(1000, { skip: "other-context" }),
+        turn(2000, { skip: "other-context" }),
+      ],
+      3000
+    ),
+    [7]
+  );
+  assert.deepEqual(stageOf([turn(1000)], 20_001), []);
+});
+
+test("a mark stays with the agent that ran the render, and the cold-read agent is walkthrough", () => {
+  const calls = [
+    turn(1000),
+    turn(2000, {
+      role: "subagent",
+      responseActor: "c",
+    }),
+    turn(2500, { role: "subagent", responseActor: "w" }),
+    turn(9000, { role: "subagent", responseActor: "r" }),
+  ];
+
+  const agents = [
+    { id: "c", launchPrompt: "Read design/child.md" },
+    { id: "w" },
+    { id: "r", launchPrompt: "Read design/cold.md" },
+  ];
+
+  // Without a host id of another session, the latest of host and child orchestrator ran it.
+  assert.deepEqual(markedStages(calls, [{ atMs: 3000 }], agents), [
+    "host/-/code review",
+    "subagent/child-orchestrator/walkthrough",
+    "subagent/unknown/code review",
+    "subagent/utility/walkthrough",
+  ]);
+  assert.deepEqual(markedStages(calls, [{ atMs: 3000, hostId: "w" }], agents), [
+    "host/-/code review",
+    "subagent/child-orchestrator/code review",
+    "subagent/unknown/walkthrough",
+    "subagent/utility/walkthrough",
+  ]);
+  assert.deepEqual(
+    markedStages(calls, [{ atMs: 3000, hostId: "elsewhere" }], agents),
+    [
+      "host/-/code review",
+      "subagent/child-orchestrator/code review",
+      "subagent/unknown/code review",
+      "subagent/utility/walkthrough",
+    ]
+  );
+});

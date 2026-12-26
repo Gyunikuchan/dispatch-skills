@@ -61,6 +61,8 @@ const captureRecord = object({
   hostId: optional(hostId),
   ...BUILD_SNAPSHOT,
   launches: optional(launchRecords),
+  /** A render that reached the walkthrough page; `storyAt` is when its story file was last written. */
+  walkthrough: optional(object({ storyAt: optional(instant) })),
   invocations: listOf(capturedInvocation),
 });
 
@@ -80,11 +82,11 @@ export const callKeyOf = ({
 }: Pick<CaptureRecord, "tool" | "action" | "kind">) =>
   `${tool}-${action}${tool === "review" ? `-${kind ?? "code"}` : ""}`;
 
-/** The host stage of each action: `review` takes the stage of its review kind, and null marks an action that is not captured, because it reads what the captures hold. */
+/** The host stage of each action: `review` takes the stage of its review kind, and null marks an action that is not captured, because it reads what the captures hold. A `report render` capture only dates the walkthrough work and names its agents, so no count of toolkit calls holds it. */
 export const CALL_STAGES = {
   "delegate run": "delegate",
   "review run": "review",
-  "report render": null,
+  "report render": "walkthrough",
   "report complete": null,
   "brief render": "implementation",
   "brief explorer": "implementation",

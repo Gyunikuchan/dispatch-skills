@@ -10,7 +10,7 @@ import {
   nodeHostUsageFs,
   foldHostUsage,
 } from "../lib/usage/index.ts";
-import type { AliasSerials } from "../lib/usage/index.ts";
+import type { AliasSerials, RenderMark } from "../lib/usage/index.ts";
 import { readErrorReason } from "../lib/usage/read.ts";
 import type {
   HostWindow,
@@ -287,6 +287,11 @@ interface HostRun {
   phases: readonly PhaseMilestone[];
   launches: LaunchScope;
   parentLaunches: LaunchScope | undefined;
+  /** `host` is the platform that ran the render, when it was detected. */
+  renders: {
+    marks: readonly (RenderMark & { host?: string | undefined })[];
+    launches: LaunchScope;
+  };
   /** Spans of host sessions that other runs of the same report count; this run drops the rows inside them. */
   excludeWindows: readonly HostWindow[] | undefined;
   roundPhases: readonly PhaseMilestone[];
@@ -306,6 +311,15 @@ const readHostSessions = (sessions: readonly HostSession[], run: HostRun) => {
       phases: run.phases,
       launches: run.launches,
       parentLaunches: run.parentLaunches,
+      renders: {
+        launches: run.renders.launches,
+        // A mark without a host id belongs to the rendering host's session.
+        marks: run.renders.marks.filter(
+          ({ host, hostId }) =>
+            (host === undefined || host === session.platform) &&
+            (hostId !== undefined || session.kind === "env")
+        ),
+      },
       excludeWindows: run.excludeWindows,
       ...(run.roundPhases.length > 0 && { roundPhases: run.roundPhases }),
       // NOTE: the rendering host's model variables name no model of another host session.

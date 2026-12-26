@@ -157,6 +157,25 @@ interface RunRead {
   hostLog: HostReadLog;
 }
 
+const isRender = (capture: StoredCapture) =>
+  capture.tool === "report" && capture.action === "render";
+
+/** Only a finished render marks turns, because the store may not yet hold the turn of an open one. */
+const rendersOf = (session: string, captures: readonly StoredCapture[]) => ({
+  marks: captures.flatMap(({ walkthrough, result, start, host, hostId }) =>
+    walkthrough && result
+      ? [
+          start,
+          ...(walkthrough.storyAt === undefined ? [] : [walkthrough.storyAt]),
+        ].map((atMs) => ({ atMs, host, hostId }))
+      : []
+  ),
+  launches: {
+    sessionName: path.basename(session),
+    launches: captures.flatMap((capture) => capture.launches ?? []),
+  },
+});
+
 /** A read failure leaves the record unavailable and never gates rendering. */
 const hostsOf = (
   session: string,
@@ -164,6 +183,7 @@ const hostsOf = (
   captures: readonly StoredCapture[],
   phases: readonly PhaseMilestone[],
   roundPhases: readonly PhaseMilestone[],
+  renders: ReturnType<typeof rendersOf>,
   context: HostRenderContext
 ) => {
   const { manifest, host, deps, envOnly = false, excludeWindows } = context;
@@ -182,8 +202,12 @@ const hostsOf = (
       phases,
       launches: {
         sessionName: path.basename(session),
-        launches: captures.flatMap((capture) => capture.launches ?? []),
+        launches: [
+          ...captures.flatMap((capture) => capture.launches ?? []),
+          ...renders.launches.launches,
+        ],
       },
+      renders,
       parentLaunches: designScopeOf(fold, context),
       excludeWindows,
       roundPhases,
@@ -340,7 +364,13 @@ const readRun = (
   const places = placesOf(rounds);
   const dropped = droppedSpans(fold);
   const { captures: stored, ...store } = readStore();
-  const captures = detachDropped(stored, dropped);
+
+  // Render captures feed only the walkthrough stage and the roles of their agents.
+  const captures = detachDropped(
+    stored.filter((capture) => !isRender(capture)),
+    dropped
+  );
+
   const { phases, milestones } = phasesOf(captures, rounds, places);
   const windows = roundWindows(captures, places, fold.records);
 
@@ -350,6 +380,7 @@ const readRun = (
     captures,
     milestones,
     roundMilestones(windows),
+    rendersOf(session, stored.filter(isRender)),
     hostContext
   );
 
@@ -570,7 +601,7 @@ const incrementRuns = (
   return { runs, warnings };
 };
 
-// NOTE: Render is not captured as a tool observation, so it cannot describe its own run.
+// NOTE: `diagnostics render` is not captured as a tool observation, so it cannot describe its own run.
 // oxlint-disable-next-line eslint/require-await -- handler signature requires async; render builds synchronously.
 export const diagnosticsRender = async ({
   session,

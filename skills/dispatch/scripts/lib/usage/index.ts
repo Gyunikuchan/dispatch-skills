@@ -345,6 +345,12 @@ const foldHostResponses = (
   return { responses: aggregates, agentsDropped };
 };
 
+/** A time at which an agent ran a render or wrote its story; `hostId` names the host session of that agent. */
+export interface RenderMark {
+  atMs: number;
+  hostId?: string | undefined;
+}
+
 interface HostUsageInput {
   startMs: number;
   endMs: number;
@@ -355,6 +361,8 @@ interface HostUsageInput {
   launches?: LaunchScope | undefined;
   /** The design session of an increment: its `child-orchestrator` launches also match. */
   parentLaunches?: LaunchScope | undefined;
+  /** The marks of this session's renders, and the launch records of the render calls, whose agents did walkthrough work. */
+  renders?: { marks: readonly RenderMark[]; launches: LaunchScope } | undefined;
   /** Spans of host sessions that other runs of the report already count; this read drops the rows inside them. */
   excludeWindows?: readonly HostWindow[] | undefined;
   /** Read instead of the session that the environment names; the same id checks apply. */
@@ -421,13 +429,64 @@ const spansOf = (
       : [];
   });
 
+/** A whole-second time counts from the end of its second: from its start, a mark in that second would often pick the next turn. */
+const startOfCall = ({ firstAtMs, atMs, wholeSecond }: ModelCall) =>
+  (firstAtMs ?? atMs) + (wholeSecond ? 999 : 0);
+
+const messageKey = ({ role, responseActor, atMs }: ModelCall) =>
+  JSON.stringify([role, responseActor, atMs]);
+
+/** For each mark, the message of the latest call that the marking agent had started by then. A mark after the window marks nothing, because its turn was not read. */
+const markedMessages = (
+  calls: readonly ModelCall[],
+  roles: ReadonlyMap<string, DispatchRole>,
+  marks: readonly RenderMark[],
+  { sessionId, endMs }: { sessionId: string; endMs: number }
+) =>
+  new Set(
+    marks.flatMap(({ atMs, hostId }) => {
+      if (atMs > endMs) {
+        return [];
+      }
+
+      // The session's own id also covers a child orchestrator that shares it; another id names a child session of this read.
+      const marking =
+        hostId === undefined || hostId === sessionId
+          ? ({ role, responseActor }: ModelCall) =>
+              role === "host" ||
+              roles.get(responseActor ?? "") === "child-orchestrator"
+          : ({ responseActor }: ModelCall) => responseActor === hostId;
+
+      let latest: ModelCall | undefined;
+
+      for (const call of calls) {
+        if (
+          call.skip === undefined &&
+          marking(call) &&
+          startOfCall(call) <= atMs &&
+          (latest === undefined || startOfCall(call) > startOfCall(latest))
+        ) {
+          latest = call;
+        }
+      }
+
+      return latest ? [messageKey(latest)] : [];
+    })
+  );
+
 export const placeCalls = (
   read: SessionTree,
   {
     stages,
     launches,
     parentLaunches,
-  }: Pick<HostUsageInput, "stages" | "launches" | "parentLaunches">
+    renders,
+    sessionId,
+    endMs,
+  }: Pick<
+    HostUsageInput,
+    "stages" | "launches" | "parentLaunches" | "renders" | "endMs"
+  > & { sessionId: string }
 ): HostUsageResult => {
   const { calls, agents = [], response, unavailable, notes } = read;
 
@@ -440,10 +499,25 @@ export const placeCalls = (
 
   const spans = spansOf(agents, calls, launches);
 
+  const marked = markedMessages(calls, roles, renders?.marks ?? [], {
+    sessionId,
+    endMs,
+  });
+
+  const renderAgents = new Set(
+    agents.flatMap(({ id, launchPrompt }) =>
+      launchesIn(launchPrompt ?? "", renders?.launches).length > 0 ? [id] : []
+    )
+  );
+
   return {
     rows: calls.map((call) => ({
       ...call,
-      stage: stageAt(stages, call.atMs),
+      stage:
+        marked.has(messageKey(call)) ||
+        renderAgents.has(call.responseActor ?? "")
+          ? "walkthrough"
+          : stageAt(stages, call.atMs),
       ...(call.role === "subagent" && {
         dispatchRole: roles.get(call.responseActor ?? "") ?? "unknown",
       }),
@@ -508,7 +582,7 @@ export const readHostRaw = (
       fsPort
     );
 
-    const placed = placeCalls(read, input);
+    const placed = placeCalls(read, { ...input, sessionId });
 
     return { ...placed, rows: placed.rows.filter((row) => !owned(row)) };
   } catch (error) {

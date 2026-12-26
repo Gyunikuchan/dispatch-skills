@@ -1272,3 +1272,38 @@ test("dispatch role: a codex subagent is unknown even when its rollout names a l
     ["unknown"]
   );
 });
+
+const item = (at: number, type: string, role?: string) => ({
+  type: "response_item",
+  timestamp: new Date(at).toISOString(),
+  payload: { type, ...(role !== undefined && { role }) },
+});
+
+test("a codex call starts at the first item that the model produced for it", () => {
+  const result = readStore(
+    "codex",
+    { ...query, budget: { remaining: 100_000 } },
+    usageFs({
+      [rollout("00-01", "host")]: lines(
+        meta("", ""),
+        // An item of a turn that ended without a count dates no later call.
+        item(1100, "reasoning"),
+        context,
+        item(2100, "message", "user"),
+        item(2200, "message", "developer"),
+        item(2300, "function_call"),
+        item(2400, "function_call_output"),
+        event(15, 2500),
+        item(2600, "function_call_output"),
+        event(30, 2700),
+        item(2800, "message", "assistant"),
+        event(45, 2900)
+      ),
+    })
+  );
+
+  assert.deepEqual(
+    result.rows.map((row) => row.firstAtMs),
+    [2300, undefined, 2800]
+  );
+});

@@ -463,6 +463,10 @@ export const observeCall = (
     return {
       observer: {
         launch: recordLaunch,
+        walkthrough(storyAt) {
+          record.walkthrough = { ...opt("storyAt", storyAt) };
+          save();
+        },
         rosterLaunch(file) {
           recordLaunch(rosterRole(stage), file);
         },

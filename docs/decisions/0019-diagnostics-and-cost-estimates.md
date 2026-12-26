@@ -46,6 +46,7 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 - **Reviewer yield:** Raised findings measure thoroughness, accepted and exclusive issues measure usefulness, and a cumulative total compares fairly only beside the rounds behind it.
 - **Shared columns:** The Role, Tier and Stage tables share their columns, so a reader compares one measure across them. A cache-read share column is left out because it nearly repeats `Cache hit`.
 - **Rejected: attributing host and subagent spend to a phase by time.** It guesses at overlap; that spend stays in the Stage table.
+- **Walkthrough turns come from recorded renders:** The walkthrough step has no fixed place in a run, so a time window misses story writing, and transcript text also matches mentions of a render and needs a reader per platform. Recording the render and the story write time needs only the time of each turn.
 - **One driver row per agent:** A row per agent and stage splits one costly agent into rows that each look small. Cost parts show what to change.
 - **Notes first, then findings by stake:** A retro note names a cause and a file to change, while an automatic finding names a symptom. Among automatic findings, an order by category puts seconds of lost time above most of a run's cost.
 - **No host cost finding:** It fired in every run and repeated the cost tables, and Dispatch controls neither the host's brief nor its model.

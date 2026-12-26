@@ -24,7 +24,9 @@ import { writeJson } from "../../helpers/files.ts";
 import {
   anything,
   defined,
+  jsonObject,
   listOf,
+  narrow,
   numeric,
   optional,
   readJson,
@@ -59,7 +61,12 @@ import {
   openFollowUpWork,
   recordDelivered,
 } from "./helpers/report-fixture.ts";
-import { writeCapture, failRename } from "./helpers/session.ts";
+import {
+  writeCapture,
+  failRename,
+  listCaptures,
+  clearCaptures,
+} from "./helpers/session.ts";
 
 // Record data only: no test reads these two from Git.
 const HEAD = "a".repeat(40);
@@ -293,6 +300,56 @@ test("report render refuses content that it cannot read and leaves the page as i
     },
   });
   await refuses("recovery-blocked");
+});
+
+const captured = (f: { session: string }) =>
+  listCaptures(f.session).map(({ body }) => narrow(body, jsonObject));
+
+const walkthroughs = (f: { session: string }) =>
+  captured(f).flatMap((body) =>
+    "walkthrough" in body ? [body["walkthrough"]] : []
+  );
+
+test("report render stores its time and the story time only with diagnostics on and a bound plan", async (t) => {
+  const render = async (f: Awaited<ReturnType<typeof fixture>>) => {
+    clearCaptures(f.session);
+    const { exit, output } = await invoke(f, "report", "render");
+    assert.equal(exit, 0, output.summary);
+
+    return walkthroughs(f);
+  };
+
+  const on = await fixture(1);
+  const repo = await openIntegration(on);
+  await recordPlanChecks(on, repo.tree);
+
+  enableDiagnostics(on);
+  assert.deepEqual(await render(on), [{}]);
+
+  const story = await writeStory(on);
+  const { statSync } = fs;
+
+  // The in-memory session holds no file times.
+  t.mock.method(fs, "statSync", (...args: Parameters<typeof statSync>) =>
+    args[0] === story ? { mtimeMs: 5000.5 } : statSync(...args)
+  );
+  assert.deepEqual(await render(on), [{ storyAt: 5000 }]);
+
+  const off = await fixture(1);
+
+  fs.writeFileSync(
+    path.join(off.skillRoot, "config.local.jsonc"),
+    JSON.stringify(minimalConfig({ diagnostics: false }))
+  );
+  await render(off);
+  assert.deepEqual(captured(off), []);
+
+  const unbound = sessionFixture({ memory: true });
+
+  enableDiagnostics(on);
+  unbound.deps.skillRoot = on.skillRoot;
+  await invoke(unbound, "report", "render");
+  assert.deepEqual(walkthroughs(unbound), []);
 });
 
 test("report render marks an invalid story on the page with its problems", async () => {

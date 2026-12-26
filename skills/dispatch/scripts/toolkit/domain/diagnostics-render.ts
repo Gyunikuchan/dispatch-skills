@@ -851,7 +851,7 @@ const sectionText = (
       "",
       "### Tokens by stage",
       "",
-      "Host/subagent stages are time-derived; delegates recorded.",
+      "Host/subagent stages are time-derived, except verifier-lead and walkthrough rows; delegates recorded.",
       "",
       ...tableOrEmpty(
         ["Stage", "Platform", "Role", "Model", "Effort", ...tokenColumns],

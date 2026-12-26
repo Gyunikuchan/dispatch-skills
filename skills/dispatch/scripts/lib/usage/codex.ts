@@ -33,6 +33,26 @@ const codexStoreRoot: HostUsageAdapter["storeRoot"] = (home, env) => {
   return hasText(codexHome) ? codexHome : path.join(home, ".codex");
 };
 
+const MODEL_ITEMS: ReadonlySet<unknown> = new Set([
+  "reasoning",
+  "function_call",
+  "custom_tool_call",
+  "local_shell_call",
+  "web_search_call",
+]);
+
+/** The time of a `response_item` that the model produced; a whole second could put it before the start of the launch that owns it. */
+const producedAt = (entry: Row, payload: Row | null | undefined) => {
+  const produced =
+    payload?.["type"] === "message"
+      ? payload["role"] === "assistant"
+      : MODEL_ITEMS.has(payload?.["type"]);
+
+  const time = produced ? recordTime(entry["timestamp"]) : undefined;
+
+  return time?.wholeSecond ? undefined : time?.atMs;
+};
+
 // oxlint-disable-next-line eslint/complexity -- temporal session replay mirrors the JSONL schema; refactor deferred to avoid behavior drift.
 const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
   const notes: HostNotes = {};
@@ -147,6 +167,7 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
     let effort: string | null = null;
     let hasResponseItems = false;
     let pendingToolCalls = 0;
+    let firstAtMs: number | undefined;
     const fileCalls: ModelCall[] = [];
 
     for (const entry of rows) {
@@ -165,11 +186,14 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
         model = typeof payload?.["model"] === "string" ? payload["model"] : "";
         effort =
           typeof payload?.["effort"] === "string" ? payload["effort"] : null;
+        // An item of a turn that ended without a count must not date the next turn, which a later launch can own.
+        firstAtMs = undefined;
         continue;
       }
 
       if (entry["type"] === "response_item") {
         hasResponseItems = true;
+        firstAtMs ??= producedAt(entry, payload);
 
         if (
           payload?.["type"] === "function_call" ||
@@ -234,11 +258,14 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
         effort,
         depth,
         ...time,
+        ...(firstAtMs !== undefined && { firstAtMs }),
         turns: 1,
         toolCalls,
         toolTurns: toolCalls > 0 ? 1 : 0,
         responseActor: actor,
       });
+
+      firstAtMs = undefined;
     }
 
     for (const call of fileCalls) {

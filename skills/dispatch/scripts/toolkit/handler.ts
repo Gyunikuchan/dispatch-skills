@@ -35,6 +35,8 @@ export interface CallObserver {
   launch: (role: LaunchRole, file: string) => void;
   /** A voice of a roster run; the observer names its role from the stage of the call. */
   rosterLaunch: (file: string) => void;
+  /** The call renders the walkthrough page of a story last written at `storyAt`. */
+  walkthrough: (storyAt: number | undefined) => void;
   recovery: (
     ref: unknown,
     actual: Omit<RecoverySelection, "targetHash"> & {

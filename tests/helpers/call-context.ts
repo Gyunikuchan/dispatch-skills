@@ -23,6 +23,9 @@ const silent: CallObserver = {
   rosterLaunch: () => {
     void 0;
   },
+  walkthrough: () => {
+    void 0;
+  },
   recovery: () => {
     void 0;
   },

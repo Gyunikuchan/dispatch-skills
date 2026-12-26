@@ -1865,7 +1865,6 @@ describe("structured summary framing", () => {
     const captures = () => listCaptures(f.session).length;
 
     for (const args of [
-      ["report", "render"],
       ["report", "complete"],
       ["diagnostics", "render"],
     ]) {

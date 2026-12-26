@@ -553,3 +553,114 @@ test("reconcile: a usage row found in two runs' sets fails usage-counted-once an
   ]);
   assert.deepEqual(countedOnce(readLogOf(1, 2), readLogOf(3)), []);
 });
+
+const agentPrompt = (file: string) =>
+  JSON.stringify({ type: "user", message: { content: `Read ${file}` } });
+
+/** Two host sessions, one subagent that is the cold read, one other subagent and a session that only renders. */
+const renderedRun = (renders: boolean) => {
+  const f = sessionFixture({ memory: true });
+
+  const hostFs = claudeFamilyFs({
+    "parent-id": {
+      lines: [
+        usageLine("p1", 1050, 1, 1),
+        usageLine("p2", 1500, 2, 1),
+        usageLine("p3", 1900, 4, 1),
+      ],
+      agents: {
+        cold: [
+          agentPrompt(`${path.basename(f.session)}/cold.md`),
+          usageLine("c1", 1600, 8, 1),
+        ],
+        worker: [usageLine("w1", 1800, 16, 1)],
+      },
+    },
+    "other-id": {
+      lines: [usageLine("o1", 2050, 32, 1), usageLine("o2", 2500, 64, 1)],
+    },
+    "render-only": { lines: [usageLine("r1", 1000, 128, 1)] },
+  });
+
+  hostCapture(f, "parent-id", 1000, 2000);
+  hostCapture(f, "other-id", 2000, 3000);
+
+  const render = (
+    start: number,
+    fields: { hostId?: string; end?: number; storyAt?: number } & {
+      unmarked?: true;
+      launches?: unknown;
+    }
+  ) => {
+    const { hostId, end, storyAt, unmarked, launches } = fields;
+
+    writeCapture(
+      f.session,
+      `render-${start}.json`,
+      captureBody("report-render", {
+        start,
+        end,
+        ...(hostId !== undefined && { host: "claude", hostId }),
+        ...(!unmarked && {
+          walkthrough: { ...(storyAt !== undefined && { storyAt }) },
+        }),
+        ...(launches !== undefined && { launches }),
+      })
+    );
+  };
+
+  if (renders) {
+    // Ran in the turn of p2; the story was last written in the turn of p1.
+    render(1600, {
+      hostId: "parent-id",
+      end: 1650,
+      storyAt: 1100,
+      launches: [{ role: "utility", file: launchDigest("cold.md") }],
+    });
+    render(1850, { hostId: "worker", end: 1860 });
+    // No host id: only the rendering host's session.
+    render(2100, { end: 2110 });
+    // Without a result, after the session's window, or without the mark: nothing.
+    render(1950, { hostId: "parent-id" });
+    render(2400, { hostId: "parent-id", end: 2410 });
+    render(1960, { hostId: "parent-id", end: 1970, unmarked: true });
+    render(1010, { hostId: "render-only", end: 1020 });
+  }
+
+  return familyFacts(f, hostFs, { CLAUDE_CODE_SESSION_ID: "other-id" });
+};
+
+test("render captures move the turns they mark to walkthrough and change nothing else", () => {
+  const rowsOf = (facts: ReturnType<typeof renderedRun>) =>
+    (facts.hostUsages ?? []).map((usage) =>
+      usage.rows
+        .map(
+          ({ role, dispatchRole, stage, input }) =>
+            `${role}/${dispatchRole ?? "-"}/${stage === "walkthrough" ? stage : "clock"} ${input}`
+        )
+        .toSorted()
+    );
+
+  const marked = renderedRun(true);
+  const plain = renderedRun(false);
+
+  assert.deepEqual(rowsOf(marked), [
+    ["host/-/clock 64", "host/-/walkthrough 32"],
+    [
+      "host/-/clock 4",
+      "host/-/walkthrough 3",
+      "subagent/unknown/walkthrough 16",
+      "subagent/utility/walkthrough 8",
+    ],
+  ]);
+
+  for (const key of [
+    "captureSpan",
+    "collection",
+    "phases",
+    "invocations",
+    "provenance",
+  ] as const) {
+    assert.deepEqual(marked[key], plain[key], key);
+  }
+});

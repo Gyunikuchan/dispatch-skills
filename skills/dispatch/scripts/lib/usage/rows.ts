@@ -79,6 +79,7 @@ export const STAGE_ORDER = [
   "implementation",
   "verification",
   "code review",
+  "walkthrough",
   "delegate",
 ] as const;
 
@@ -263,7 +264,7 @@ export type ModelCall = TurnCounters & {
   role: HostRole;
   depth?: number;
   atMs: number;
-  /** The time of the message's first record, when the store writes one message in several. */
+  /** The time of the message's first record, when the store writes one message in several; on Codex, of the first item that the model produced for the response. */
   firstAtMs?: number;
   wholeSecond?: true;
   responseActor?: string;

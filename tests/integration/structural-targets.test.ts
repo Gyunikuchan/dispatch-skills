@@ -46,7 +46,7 @@ test("toolkit stays within the structural size limits", () => {
     .reduce((total, { text }) => total + text.split("\n").length - 1, 0);
 
   const sizes: [string, number, number][] = [
-    ["toolkit source lines", lines, 77_424],
+    ["toolkit source lines", lines, 77_590],
     ["ledger kinds", KINDS.length, 14],
     ["SKILL.md bytes", Buffer.byteLength(readSkill("SKILL.md")), 6800],
     // Every run reads `hostRules` at its start.

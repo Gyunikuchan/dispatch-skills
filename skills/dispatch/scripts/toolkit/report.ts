@@ -643,6 +643,16 @@ const unboundSummary = (ctx: HandlerContext, fold: Fold) => {
   };
 };
 
+/** Undefined for a file that cannot be read. */
+const writtenAt = (file: string) => {
+  try {
+    return Math.floor(fs.statSync(file).mtimeMs);
+  } catch {
+    // oxlint-disable-next-line unicorn/no-useless-undefined -- consistent-return needs a value here.
+    return undefined;
+  }
+};
+
 export const reportRender = async (ctx: HandlerContext) => {
   const fold = foldLedger(ctx.session);
 
@@ -658,6 +668,7 @@ export const reportRender = async (ctx: HandlerContext) => {
   }
 
   const story = await storyState(ctx, fold, snapshot.integrationPath);
+  ctx.observer?.walkthrough(writtenAt(story.path));
 
   return publishReport(ctx, snapshot, story, "rendered", diagnostics);
 };
