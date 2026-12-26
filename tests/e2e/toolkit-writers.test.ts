@@ -49,6 +49,10 @@ describe("toolkit writer worktrees", () => {
     r.git(["add", "."]);
     r.git(["commit", "-m", "fixture"]);
 
+    const baseline = await r.run(["check", "run"]);
+
+    assert.equal(baseline.exit, 0, JSON.stringify(baseline.output));
+
     const created = await r.run(["worktree", "create", "T1"]);
 
     assert.equal(created.exit, 0);
@@ -117,6 +121,9 @@ describe("toolkit writer worktrees", () => {
 
   it("keeps a stranded recovery sibling registered through the restore of another worktree, so cleanup recovers it", async () => {
     const r = await toolkitRepo();
+    const baseline = await r.run(["check", "run"]);
+
+    assert.equal(baseline.exit, 0);
     await r.run(["worktree", "create", "T1"]);
 
     const stranded = launchPath(r);
@@ -150,6 +157,9 @@ describe("toolkit writer worktrees", () => {
 
   it("restores a missing integration checkout from its own recovery sibling, so cleanup still completes", async () => {
     const r = await toolkitRepo();
+    const baseline = await r.run(["check", "run"]);
+
+    assert.equal(baseline.exit, 0);
     await r.run(["worktree", "create", "T1"]);
     await r.run(["worktree", "abandon", "T1", "--reason", "restart"]);
 

@@ -159,8 +159,8 @@ const nativeStep = (
     return { do: "settle", native, text: reply.text, reused: nativeOnly };
   }
 
-  // A native-only voice has no CLI, so the host may correct a bad reply; a blocked host cannot.
-  return nativeOnly && !(reply.blocked && hostOwns(host, native.platform))
+  // Malformed replies stay open so the host can fix syntax without losing settled slots; a blocked host-owned voice ends the attempt.
+  return !reply.blocked || (nativeOnly && !hostOwns(host, native.platform))
     ? { do: "reject", native, reply }
     : over(replyEnd(reply), replyEvidence(native, reply), true);
 };

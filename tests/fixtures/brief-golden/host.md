@@ -14,7 +14,7 @@ Only a child orchestrator takes the parent's tier: set the parent's model and an
 
 Launch each research explorer read-only: a write-capable one can edit unreviewed files.
 
-If the host cannot apply the launch or configured models run out, launch no substitute, because the user chose the models and their cost. Do an explorer's or utility worker's work yourself and tell the user what failed; for any other role, report a blocker with retained evidence.
+When a subagent tool exists and a launch fails or configured models run out, launch no substitute (the user chose the models and cost). Do an explorer or utility worker's work yourself and report the failure; for other roles, report a blocker with retained evidence.
 
 ## Await and continue
 
@@ -29,7 +29,7 @@ Launch fresh on a compact brief for anything else (later stage, late fix, new to
 
 Treat replies as claims; verify load-bearing ones at source.
 
-If you cannot launch subagents at all (no such tool), do the work yourself, one part at a time, and say so, since no other agent checks it.
+Only when no subagent tool exists at all, do the work yourself, one part at a time, and say so, since no other agent checks it.
 
 ## Explorer leads
 
@@ -41,7 +41,7 @@ Two task writers never share a worktree: each lands as one change.
 
 ## Write boundaries
 
-Keep your temporary files (scripts, data, backups) in `<session>/.state/scratch/`, and assign that folder to utility workers you brief, so they stay with the run.
+Keep temporary files (scripts, data, backups) in `<session>/.state/scratch/`, and assign that folder to utility workers you brief.
 
 Each role writes only inside its boundary; no role you launch runs Git write commands ([Git boundary](<<skill-root>/references/quality-bar.md#shared>)). You launch:
 

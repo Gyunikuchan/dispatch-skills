@@ -82,7 +82,7 @@
 
 <!-- for: author -->
 
-- One exception to that Git boundary: to verify another revision, the orchestrator may add and remove a temporary detached worktree, which changes no branch, index or caller file.
+- Git boundary: dispatched roles run no Git write commands (`add`, `stash`, `commit`, `checkout`, `reset`, `restore`). Sole exception: to verify another revision, the orchestrator may add and remove a temporary detached worktree, which changes no branch, index or caller file.
 
 ## spec
 
@@ -116,19 +116,19 @@
 
 <!-- for: code -->
 
-- **testing** — A durable test costs run time, tokens and upkeep on every change, so it stays only through four gates:
-  1. Contract: it observes behaviour (returns, errors, persisted state, effects) some consumer, internal included, relies on, traced to a REQ, DEC, doc or past defect.
-  2. Defect: it names a plausible regression that is severe (contract, data, security, protocol) or non-obvious (past defect, review-missed surprise).
-  3. Oracle: requirement-derived (exact, else a property or tolerance); fails on broken behaviour, survives refactors; pairs each never-happens assertion with a case where it happens; asserts the error type callers branch on, not wording.
-  4. Unique kill: no other retained test or static check catches it; static checks never prove runtime authorization or transitions.
+- **testing** — Durable tests cost run time, tokens and upkeep on every change; keep one only through four gates:
+  1. Contract: observes behaviour (returns, errors, persisted state, effects) a consumer (internal included) relies on, traced to a REQ, DEC, doc or past defect.
+  2. Defect: names a plausible severe (contract, data, security, protocol) or non-obvious (past defect, review-missed surprise) regression.
+  3. Oracle: derived from the requirement (exact, else property or tolerance); fails on broken behaviour, survives refactors; pairs each never-happens check with a positive case; checks branched error types, not wording.
+  4. Unique kill: no other retained test or static check catches it (static checks never prove runtime authorization or transitions).
 
 <!-- for: code,writer -->
 
-- Shape: each layer up costs more on every run, so test one case per equivalence class and boundary at the cheapest layer that observes it (logic > unit > integration > end-to-end); merge only within one consumer scenario. Prefer typed boundary fakes proved by shared contract checks, and state over call counts; amortize setup at the highest level. Add no browser/E2E harness to a repository lacking one; if setup or mocks outweigh regression risk, use the closest executable or review evidence and record the limit.
+- Shape: test one case per equivalence class and boundary at the cheapest observing layer (logic > unit > integration > end-to-end), merging only within one consumer scenario. Prefer typed boundary fakes proved by contract checks and state over call counts; amortize setup at the highest level. Add no browser/E2E harness to a repository lacking one; when setup or mocks outweigh regression risk, use the closest executable or review evidence and record the limit.
 
 <!-- for: code -->
 
-- Prune: the burden is on the test: without one line of gate evidence, delete, merge or downgrade it. Failure classes: tests of **the past** (superseded spec or code), **nothing** (runtime, framework or type guarantees; self-mocked, self-derived or source-restated assertions; padding; duplicates: same defect, same entry point) and **the implementation** (mirrored logic, private state, call order, mock counts, non-contract wording), plus dedicated tests of glue or wrappers without nested control flow, compound booleans, regexes, parsers, formulas or simplicity-floor, auth, persistence or protocol boundaries. A test a plan check selects meets the same bar. Strengthen weak oracles; flag uncovered contracts, failures and seams, and unused test-only production helpers. Code review enforces this and never reverses bar-compliant pruning.
+- Prune: burden is on the test; without one line of gate evidence, delete, merge or downgrade it. Failure classes: **the past** (superseded spec or code), **nothing** (runtime, framework or type guarantees; self-mocked, self-derived or source-restated assertions; padding; duplicate defect at the same entry point) and **the implementation** (mirrored logic, private state, call order, mock counts, non-contract wording), plus dedicated tests of glue or wrappers lacking nested control flow, compound booleans, regexes, parsers, formulas or simplicity-floor, authorization, persistence or protocol boundaries. Plan-selected tests meet the same bar. Strengthen weak oracles; flag uncovered contracts, failures, seams and unused test-only production helpers. Code review enforces this and never reverses bar-compliant pruning.
 
 ## plan
 

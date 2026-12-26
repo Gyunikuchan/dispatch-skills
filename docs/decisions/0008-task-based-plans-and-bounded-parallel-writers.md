@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-02
-- **Updated**: 2026-12-23
+- **Updated**: 2026-12-26
 - **Audience**: Maintainers
 
 ## Context
@@ -33,7 +33,7 @@ Preserve unrelated caller work and recovery evidence. Reconcile writer state bef
 ### 4. Review fix routing
 
 - **Rulings and repair are separate.** The [fix rules](../../skills/dispatch/references/review-rules.md#fix) own the routing: the orchestrator applies plan, design and standalone review fixes, and in implementation keeps only a fix that costs less inline than a launch. Why: an orchestrator that applies every fix is both adjudicator and author, and pays lead-model rates for large edits.
-- **Fixes run in the integration worktree, one set at a time.** A fix writer gets a fresh compact brief and no new worktree, so each delta stays attributable ([writer and utility fixes](../../skills/dispatch/references/review-rules.md#writer-and-utility-fixes), [implement finish guide](../../skills/dispatch/references/verbs/implement-finish.md)).
+- **Fixes run in the integration worktree, one set at a time.** A fix writer gets a fresh compact brief and no new worktree, so each delta stays attributable ([writer and utility fixes](../../skills/dispatch/references/review-fixes.md#writer-and-utility-fixes), [implement finish guide](../../skills/dispatch/references/verbs/implement-finish.md)).
 
 ## Consequences and trade-offs
 

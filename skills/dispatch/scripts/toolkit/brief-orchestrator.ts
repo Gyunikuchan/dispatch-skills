@@ -184,20 +184,20 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
   const optIn = latestDesignApproval(fold)?.data.allIncrements === true;
 
   const facts = [
-    `- Summary: ${row.summary}`,
-    `- Paths: ${row.paths.join(", ")}`,
-    `- Design revision: ${textValue(hashes.design)}`,
-    `- Inherited requirements: ${row.requirements.join(", ") || "none"}`,
-    `- Design context maps: ${designContextMaps(ctx, source)}`,
+    `  - Summary: ${row.summary}`,
+    `  - Paths: ${row.paths.join(", ")}`,
+    `  - Design revision: ${textValue(hashes.design)}`,
+    `  - Inherited requirements: ${row.requirements.join(", ") || "none"}`,
+    `  - Design context maps: ${designContextMaps(ctx, source)}`,
     ...(row.behaviour.length > 0
-      ? [`- Behaviour: ${row.behaviour.join(" ")}`]
+      ? [`  - Behaviour: ${row.behaviour.join(" ")}`]
       : []),
     ...Object.entries(row.contract).map(
-      ([field, value]) => `- ${field}: ${value}`
+      ([field, value]) => `  - ${field}: ${value}`
     ),
     ...rowsOf(fold, "note")
       .filter((item) => item.key.startsWith(incrementKeyPrefix(id)))
-      .map((item) => `- Note: ${item.data.text}`),
+      .map((item) => `  - Note: ${item.data.text}`),
   ];
 
   const text = renderBriefTemplate(

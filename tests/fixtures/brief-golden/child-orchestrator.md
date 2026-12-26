@@ -9,20 +9,20 @@
 - Prior increments: `<repo>/docs/i01.plan.md` at aaaaaaaaaaaa (I01)
 - Launch authority: Level medium: the parent appends your plan approval under the all-increments opt-in.
 - Increment facts:
-- Summary: Step I02
-- Paths: src/i02.ts
-- Design revision: sha256:cc1fa5b18d08573bacfd3ae5511729b39b7c244b2f55f8efce273504ec73bbbf
-- Inherited requirements: none
-- Design context maps: none
-- Behaviour: I02 behaviour is implemented.
-- Scope: src/i02.ts
-- Non-scope: other modules
-- Affected contracts: `I02 contract`
-- Validation: node --test I02
-- Rollback boundary: revert `I02 contract`
-- Parallel with: I01
-- Conflicts with: none
-- Note: Keep the fixture state pure.
+  - Summary: Step I02
+  - Paths: src/i02.ts
+  - Design revision: sha256:cc1fa5b18d08573bacfd3ae5511729b39b7c244b2f55f8efce273504ec73bbbf
+  - Inherited requirements: none
+  - Design context maps: none
+  - Behaviour: I02 behaviour is implemented.
+  - Scope: src/i02.ts
+  - Non-scope: other modules
+  - Affected contracts: `I02 contract`
+  - Validation: node --test I02
+  - Rollback boundary: revert `I02 contract`
+  - Parallel with: I01
+  - Conflicts with: none
+  - Note: Keep the fixture state pure.
 
 ## Launch
 
@@ -36,7 +36,7 @@ Utility tier for this host — launch: model claude-haiku-5-5, effort medium.
 
 Launch each research explorer read-only: a write-capable one can edit unreviewed files.
 
-If the host cannot apply the launch or configured models run out, launch no substitute, because the user chose the models and their cost. Do an explorer's or utility worker's work yourself and tell the user what failed; for any other role, report a blocker with retained evidence.
+When a subagent tool exists and a launch fails or configured models run out, launch no substitute (the user chose the models and cost). Do an explorer or utility worker's work yourself and report the failure; for other roles, report a blocker with retained evidence.
 
 ## Await and continue
 
@@ -51,7 +51,7 @@ Launch fresh on a compact brief for anything else (later stage, late fix, new to
 
 Treat replies as claims; verify load-bearing ones at source.
 
-Return `blocked` when you cannot launch native subagents at all in your own context; the parent then runs this increment itself.
+Return `blocked` when you cannot launch native subagents at all (no subagent tool in your context); the parent then runs this increment itself.
 
 ## Explorer leads
 
@@ -63,7 +63,7 @@ Two task writers never share a worktree: each lands as one change.
 
 ## Write boundaries
 
-Keep your temporary files (scripts, data, backups) in `<session>/.state/scratch/`, and assign that folder to utility workers you brief, so they stay with the run.
+Keep temporary files (scripts, data, backups) in `<session>/.state/scratch/`, and assign that folder to utility workers you brief.
 
 Each role writes only inside its boundary; no role you launch runs Git write commands ([Git boundary](<<skill-root>/references/quality-bar.md#shared>)). You launch:
 

@@ -55,6 +55,7 @@ Heavy reading, routine utility work and multi-increment designs bloat orchestrat
 - **Rejected: a host-CLI fallback for these voices.** It hides the voice from the host UI.
 - **Accepted: no CLI sandbox.** Native voices rely on the prompt write boundary (`replyPath` only), so a round with a native voice compares each review checkout before launch and after the replies ([repository changes](../../skills/dispatch/references/review-coverage.md#repository-changes-from-native-voices)).
 - **Host reserve waits:** A host reserve that takes over from a failed CLI voice waits until the running CLI voices finish, because only the host can launch it.
+- **Malformed native replies stay open:** When a native voice writes invalid JSON, fails schema validation, or returns a blank reply (without an explicit `BLOCKED:` marker), `fanout/step.ts` quarantines `replyPath` to `.invalid-N` and keeps the round open as `native-pending` with `error: reply.reason` so the host can inspect `.invalid-N`, repair syntax back to `replyPath`, and rerun consume, or explicitly mark it with `--native-failed`. Explicit `BLOCKED:` replies keep the existing failover or reject route.
 - **Rejected: stopping those voices to return earlier.** It discards their work to replace one voice; a `model` array falls back inside the wave at no such cost.
 
 ### Stage-boundary continuation and escalation

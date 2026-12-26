@@ -10,7 +10,7 @@
 
 ## Reading bound
 
-Read only the inputs and the files they name, the listed citations and matches, and consumer search hits. Run the search from the repository root, replacing `<name>` with one argument quoted for your shell: `{{consumerSearch}}`. Add `-w` before `-e` when the name starts and ends with a word character.
+Read only the inputs and the files they name, the listed citations and matches, and consumer search hits. Find all consumers of each deleted or narrowed qualifier, branch or field from the repository root using the repository's code index or search tool, or fall back to `{{consumerSearch}}` (replacing `<name>` with the symbol).
 
 ## Reply
 

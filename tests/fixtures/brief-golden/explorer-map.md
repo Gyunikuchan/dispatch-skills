@@ -43,7 +43,7 @@ Await completion notices: polling, rereading or sleep loops only cost.
 
 Treat replies as claims; verify load-bearing ones at source.
 
-If you cannot launch subagents at all (no such tool), do the work yourself, one part at a time, and say so, since no other agent checks it.
+Only when no subagent tool exists at all, do the work yourself, one part at a time, and say so, since no other agent checks it.
 
 ## Explorer leads
 

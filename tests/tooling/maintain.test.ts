@@ -164,6 +164,71 @@ test("quality bar copy drops comment lines with their blank line, keeps inline t
   );
 });
 
+test("quality bar copy omits strictly writer-only bullets while keeping author, code and multi-audience blocks cleanly spaced", () => {
+  const source = [
+    "# Quality bar",
+    "",
+    "## shared",
+    "",
+    "<!-- for: all -->",
+    "",
+    "- Shared rule.",
+    "",
+    "<!-- for: writer -->",
+    "",
+    "- Writer-only Git ban.",
+    "",
+    "<!-- for: author -->",
+    "",
+    "- Git boundary for direct readers.",
+    "",
+    "## code",
+    "",
+    "- Untagged section stays.",
+    "",
+    "## testing",
+    "",
+    "<!-- for: writer -->",
+    "",
+    "- **testing** — Writer-only duplicate.",
+    "",
+    "<!-- for: code -->",
+    "",
+    "- **testing** — Four gates.",
+    "  1. Contract.",
+    "",
+    "<!-- for: code,writer -->",
+    "",
+    "- Shape: shared with writer.",
+    "",
+  ].join("\n");
+
+  assert.equal(
+    qualityBarCopy(source),
+    [
+      "# Quality bar",
+      "",
+      "## shared",
+      "",
+      "- Shared rule.",
+      "",
+      "- Git boundary for direct readers.",
+      "",
+      "## code",
+      "",
+      "- Untagged section stays.",
+      "",
+      "## testing",
+      "",
+      "- **testing** — Four gates.",
+      "  1. Contract.",
+      "",
+      "- Shape: shared with writer.",
+      "",
+    ].join("\n")
+  );
+});
+
 test("maintain reports a stale or missing quality bar copy and writes it only in generation mode", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "maintain-copy-"));
 

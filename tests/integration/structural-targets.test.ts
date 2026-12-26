@@ -50,7 +50,7 @@ test("toolkit stays within the structural size limits", () => {
     ["ledger kinds", KINDS.length, 14],
     ["SKILL.md bytes", Buffer.byteLength(readSkill("SKILL.md")), 6800],
     // Every run reads `hostRules` at its start.
-    ["hostRules bytes", dispatchRulesBytes("host"), 5060],
+    ["hostRules bytes", dispatchRulesBytes("host"), 4870],
   ];
 
   assert.deepEqual(
@@ -63,7 +63,7 @@ test("toolkit stays within the structural size limits", () => {
 });
 
 // About 1% above the largest pair when set.
-const GUIDE_LIMIT = 16_100;
+const GUIDE_LIMIT = 14_700;
 
 test("SKILL.md plus any one verb guide file stays within the guide limit", () => {
   const skillBytes = Buffer.byteLength(readSkill("SKILL.md"));

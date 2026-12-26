@@ -53,6 +53,10 @@ describe("worktree land across tasks", () => {
 
     skipLowApproval(r);
     await r.level();
+    const baseline = await r.run(["check", "run"]);
+
+    assert.equal(baseline.exit, 0);
+    const before = ledgerEvidence(r).length;
     await writeTo(r, "T1", "src/file.ts", "one\n");
     await writeTo(r, "T2", "src/other.ts", "two\n");
 
@@ -85,7 +89,9 @@ describe("worktree land across tasks", () => {
       ["T1", "T2"]
     );
     assert.deepEqual(
-      ledgerEvidence(r).map((row) => row.data.command),
+      ledgerEvidence(r)
+        .slice(before)
+        .map((row) => row.data.command),
       PLAN_COMMANDS
     );
   });
@@ -95,6 +101,10 @@ describe("worktree land across tasks", () => {
 
     skipLowApproval(r);
     await r.level();
+    const baseline = await r.run(["check", "run"]);
+
+    assert.equal(baseline.exit, 0);
+    const before = ledgerEvidence(r).length;
     await write(r, "T1", "one\n");
     await write(r, "T2", "two\n");
 
@@ -109,7 +119,7 @@ describe("worktree land across tasks", () => {
       doneRows(r).map((row) => row.data.task),
       ["T1"]
     );
-    assert.equal(ledgerEvidence(r).length, 0);
+    assert.equal(ledgerEvidence(r).length, before);
 
     fs.writeFileSync(path.join(r.integration, "src/file.ts"), "resolved\n");
     await r.gitOut(["add", "src/file.ts"], r.integration);

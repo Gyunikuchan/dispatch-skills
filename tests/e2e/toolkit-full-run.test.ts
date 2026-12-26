@@ -164,6 +164,9 @@ test("a session goes from init to one caller commit and its report through the p
     },
   });
 
+  await tool(["check", "run"]);
+  const beforeEvidence = rowsOf(foldLedger(session), "evidence").length;
+
   const writer = await tool(["worktree", "create", "T1"]);
   const brief = await tool(["brief", "render", "T1"]);
 
@@ -180,9 +183,9 @@ test("a session goes from init to one caller commit and its report through the p
 
   await tool(["worktree", "land", "T1"]);
 
-  const commands = rowsOf(foldLedger(session), "evidence").map(
-    (record) => record.data.command
-  );
+  const commands = rowsOf(foldLedger(session), "evidence")
+    .slice(beforeEvidence)
+    .map((record) => record.data.command);
 
   // The land check step records the plan's two commands, and the review criterion adds none.
   assert.equal(commands.length, 2);

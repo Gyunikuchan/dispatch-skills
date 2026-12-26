@@ -21,6 +21,7 @@ const COMPONENTS = "scripts/toolkit/domain/components.ts";
 const QUALITY_BAR = "references/templates/quality-bar.md";
 const QUALITY_BAR_COPY = "references/quality-bar.md";
 const COMMENT_ONLY_LINE = /^<!--(?:(?!-->).)*-->$/u;
+const FOR_TAG = /^\s*<!--\s*for:\s*(?<audiences>[^>]+?)\s*-->\s*$/u;
 const INLINE_COMMENT = /<!--.*?-->/gu;
 
 const TABLE_HEADING = "### call table";
@@ -339,18 +340,54 @@ const refreshComponents = (skillDir: string, check: boolean) =>
     check
   );
 
+const isWriterOnlyTag = (line: string) => {
+  const audiences = FOR_TAG.exec(line)?.groups?.["audiences"];
+
+  if (audiences === undefined) {
+    return null;
+  }
+
+  const list = audiences
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part !== "");
+
+  return list.length === 1 && list[0] === "writer";
+};
+
 export const qualityBarCopy = (source: string) => {
   const kept: string[] = [];
   const lines = source.split(/\r?\n/u);
+  let skipWriterOnly = false;
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
+
+    if (/^#{1,6}\s/u.test(line)) {
+      skipWriterOnly = false;
+    }
+
+    const writerOnly = isWriterOnlyTag(line);
+
+    if (writerOnly !== null) {
+      skipWriterOnly = writerOnly;
+
+      if (lines[index + 1]?.trim() === "") {
+        index += 1;
+      }
+
+      continue;
+    }
 
     if (COMMENT_ONLY_LINE.test(line)) {
       if (lines[index + 1]?.trim() === "") {
         index += 1;
       }
 
+      continue;
+    }
+
+    if (skipWriterOnly) {
       continue;
     }
 

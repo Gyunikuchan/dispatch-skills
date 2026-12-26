@@ -83,6 +83,16 @@ test("each rule renders only for the roles that it binds", () => {
     ["- Child orchestrator (", "host"],
     ["research explorer", "host", "child-orchestrator", "explorer"],
     ["do the work yourself", "host", "explorer", "verifier-lead"],
+    [
+      "verifier lead or child orchestrator across stages",
+      "host",
+      "child-orchestrator",
+    ],
+    [
+      "Continue a retained verifier only for an immediate follow-up",
+      "verifier-lead",
+    ],
+    ["Treat replies as claims", "host", "child-orchestrator", "explorer"],
   ] as const) {
     assert.deepEqual(
       DISPATCH_RULES_ROLES.filter((role) => render(role).includes(rule)),

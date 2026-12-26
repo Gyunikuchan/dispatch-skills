@@ -29,6 +29,7 @@ export const REFUSALS = {
   "state-unreadable": { exit: 2, avoidable: false },
   "lock-held": { exit: 3, avoidable: false },
   "already-integrated": { exit: 4, avoidable: false },
+  "baseline-pending": { exit: 4, avoidable: true },
   "caller-detached": { exit: 4, avoidable: false },
   "caller-dirty": { exit: 4, avoidable: true },
   "caller-moved": { exit: 4, avoidable: true },

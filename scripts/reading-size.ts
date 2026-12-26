@@ -85,11 +85,11 @@ const LIFECYCLE = "references/spec-stage.md#artifact-lifecycle";
 
 /** The byte limit of each verb's reading, at most about 2% above its size when set, so a small fix passes and growth fails. Cut or merge first; after a large cut, lower the limit. */
 export const READING_LIMITS: Record<Verb, number> = {
-  design: 53_400,
-  review: 31_150,
+  design: 36_100,
+  review: 24_950,
   verify: 13_400,
-  plan: 60_100,
-  implement: 56_900,
+  plan: 40_100,
+  implement: 51_400,
 };
 
 // SECTION: Measure

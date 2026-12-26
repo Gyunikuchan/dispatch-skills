@@ -650,6 +650,20 @@ test("each review kind prompt fills the spec hash and states the reviewer bar on
       1,
       `${kind}: reviewer read-only and subagent bar`
     );
+    assert.ok(
+      prompt.includes("Read the whole spec at Spec Path first"),
+      `${kind}: full-spec read preserved`
+    );
+    assert.match(
+      prompt,
+      /Apply Proportionality: host-rule and reachable intent or correctness defects qualify, preference never\./u,
+      `${kind}: concise proportionality reference`
+    );
+    assert.doesNotMatch(
+      prompt,
+      /Outside the simplicity floor, harm must exceed/u,
+      `${kind}: no restated harm-exceeds-cost clause`
+    );
   }
 });
 

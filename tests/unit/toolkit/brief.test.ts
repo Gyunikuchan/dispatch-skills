@@ -2019,7 +2019,7 @@ test("brief orchestrator names the design revision, the inherited requirements a
   const brief1 = await renderedOrchestrator(f, "I02");
   assert.ok(
     brief1.includes(
-      `- Paths: src/i02.ts\n- Design revision: ${revision}\n- Inherited requirements: REQ-1, REQ-3\n- Design context maps: none\n`
+      `  - Paths: src/i02.ts\n  - Design revision: ${revision}\n  - Inherited requirements: REQ-1, REQ-3\n  - Design context maps: none\n`
     )
   );
 
@@ -2027,7 +2027,7 @@ test("brief orchestrator names the design revision, the inherited requirements a
   const brief2 = await renderedOrchestrator(f, "I02");
   assert.ok(
     brief2.includes(
-      `- Design context maps: \`${map("increments.design.context.md")}\`\n`
+      `  - Design context maps: \`${map("increments.design.context.md")}\`\n`
     )
   );
 
@@ -2036,7 +2036,7 @@ test("brief orchestrator names the design revision, the inherited requirements a
   const brief3 = await renderedOrchestrator(f, "I01");
   assert.ok(
     brief3.includes(
-      `- Inherited requirements: REQ-1\n- Design context maps: \`${map("mission.spec.context.md")}\`, \`${map("increments.design.context.md")}\`\n`
+      `  - Inherited requirements: REQ-1\n  - Design context maps: \`${map("mission.spec.context.md")}\`, \`${map("increments.design.context.md")}\`\n`
     )
   );
 });
@@ -2307,7 +2307,10 @@ test("brief orchestrator refuses a retried blocked increment beside an incompati
 
   // The blocked increment keeps its seeded record, so it retries once the clash completes.
   await mark("I02", "completed");
-  assert.match(await renderedOrchestrator(f, "I03"), /- Increment facts:\n/u);
+  assert.match(
+    await renderedOrchestrator(f, "I03"),
+    /- Increment facts:\n {2}- Summary:/u
+  );
 });
 
 test("brief orchestrator renders beside a blocked incompatible increment", async () => {
@@ -2319,7 +2322,10 @@ test("brief orchestrator renders beside a blocked incompatible increment", async
     ["I03", "seeded"],
   ]);
 
-  assert.match(await renderedOrchestrator(f, "I03"), /- Increment facts:\n/u);
+  assert.match(
+    await renderedOrchestrator(f, "I03"),
+    /- Increment facts:\n {2}- Summary:/u
+  );
 });
 
 test("brief orchestrator embeds the diagnostics and Windows sections by config and injected OS", async () => {

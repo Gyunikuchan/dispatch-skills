@@ -940,3 +940,47 @@ test("a re-check with no bound plan renders no list, no limit line and no refusa
   assert.equal(exit, 0);
   assert.doesNotMatch(brief, /Re-check: /u);
 });
+
+test("fresh cycle 1 verifier briefs omit continuation-only prose, while continuation and carried runs include it", async () => {
+  const continuationMarkers = [
+    /On a continuation, leave earlier files unchanged/u,
+    /Answer a batch of rejected issues once/u,
+    /a re-graded claim keeps its ID/u,
+    /`limits` replaces the earlier list/u,
+  ];
+
+  const fresh = sessionFixture({ memory: true });
+  const first = await render(fresh, values(fresh));
+
+  assert.equal(first.exit, 0, first.out.summary);
+  assert.doesNotMatch(first.brief, /<!--/u);
+
+  for (const pattern of continuationMarkers) {
+    assert.doesNotMatch(first.brief, pattern, `fresh: ${pattern.source}`);
+  }
+
+  const carried = sessionFixture({ memory: true });
+  await recordFirstCycle(carried, "carried first");
+
+  const cycle2 = await render(
+    carried,
+    values(carried, { cycle: "2", specPath: "work.spec.md" })
+  );
+
+  assert.equal(cycle2.exit, 0, cycle2.out.summary);
+  assert.doesNotMatch(cycle2.brief, /<!--/u);
+
+  for (const pattern of continuationMarkers) {
+    assert.match(cycle2.brief, pattern, `cycle 2 carried: ${pattern.source}`);
+  }
+
+  const rerun = sessionFixture({ memory: true });
+  await reopenedCycle(rerun);
+  const run2 = await render(rerun, values(rerun, { cycle: "2" }));
+
+  assert.equal(run2.exit, 0, run2.out.summary);
+
+  for (const pattern of continuationMarkers) {
+    assert.match(run2.brief, pattern, `run 2: ${pattern.source}`);
+  }
+});

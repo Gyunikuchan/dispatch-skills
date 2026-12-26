@@ -884,7 +884,7 @@ const syncHasConflict = async (
 };
 
 /** A plan that does not read owes a run, so that `check run` reports why. */
-const baselineIncomplete = async (
+export const baselineIncomplete = async (
   { deps, manifest }: SessionScope,
   fold: Fold,
   cwd: string | null

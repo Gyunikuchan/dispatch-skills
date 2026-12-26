@@ -1786,9 +1786,10 @@ test("reply quarantine failure preserves evidence or surfaces instead of silentl
     }
   );
 
-  const [failed] = await fanOutcomes(copied.input, f);
+  const [rejected] = await fanOutcomes(copied.input, f);
 
-  assert.equal(failed?.state, "failed");
+  assert.equal(rejected?.state, "native");
+  assert.ok(rejected?.state === "native" && rejected.error !== undefined);
   assert.equal(
     fs.readFileSync(`${copied.pending.replyPath}.invalid-1`, "utf-8"),
     "   "
@@ -4019,7 +4020,84 @@ test("a blocked reply ends a host native-only slot, by its marker or by the vali
   }
 });
 
-test("a rejected native reply keeps the validator's class, and a retry with no voice left adds no second attempt", async () => {
+const jsonOnly = (raw: string) => {
+  try {
+    JSON.parse(raw);
+
+    return { ok: true as const, text: raw };
+  } catch {
+    return {
+      ok: false as const,
+      cls: "no-report" as const,
+      reason: "invalid JSON",
+    };
+  }
+};
+
+test("malformed non-BLOCKED native reply stays open with quarantine while sibling settles, and BLOCKED or --native-failed still ends the attempt", async () => {
+  const f = sessionFixture({ memory: true });
+  const dir = path.join(f.session, "native-malformed-repair");
+
+  f.caller.host = "claude";
+  f.script("agy", "good", '{"ok":true}');
+
+  const input = {
+    dir,
+    slots: [slot("claude"), slot("agy")],
+    validate: jsonOnly,
+    review: reviewLaunch(f),
+  };
+
+  const { replyPath } = nativeAt(await fanOutcomes(input, f), "claude[0]");
+  await fanOutcomes(input, f);
+
+  // Malformed JSON quarantines to .invalid-1, keeps claude[0] in state: "native" with error, and settles agy[0].
+  fs.writeFileSync(replyPath, "{not-json");
+  const afterBad = await fanOutcomes(input, f);
+  const badNative = nativeAt(afterBad, "claude[0]");
+
+  assert.equal(badNative.error, "invalid JSON");
+  assert.equal(afterBad.find((item) => item.slot === "agy[0]")?.state, "done");
+  assert.equal(fs.readFileSync(`${replyPath}.invalid-1`, "utf-8"), "{not-json");
+  assert.equal(fs.existsSync(replyPath), false);
+
+  // Repairing the syntax in replyPath settles claude[0] cleanly without re-running agy[0].
+  fs.writeFileSync(replyPath, '{"repaired":true}');
+  const afterRepair = await fanOutcomes(input, f);
+
+  assert.equal(
+    afterRepair.find((item) => item.slot === "claude[0]")?.state,
+    "done"
+  );
+  assert.equal(
+    afterRepair.find((item) => item.slot === "agy[0]")?.state,
+    "done"
+  );
+
+  // Explicit --native-failed still ends the attempt.
+  const failDir = path.join(f.session, "native-failed-ends");
+
+  const failInput = {
+    dir: failDir,
+    slots: [slot("claude")],
+    validate: jsonOnly,
+    review: reviewLaunch(f),
+  };
+
+  const pendingFail = nativeAt(await fanOutcomes(failInput, f), "claude[0]");
+
+  const [endedByReport] = await fanOutcomes(
+    {
+      ...failInput,
+      nativeFailures: [gone(pendingFail, "model refused")],
+    },
+    f
+  );
+
+  assert.equal(endedByReport?.state, "failed");
+});
+
+test("a rejected native reply stays open for syntax repair, while a BLOCKED reply ends the attempt and adds no second attempt on retry", async () => {
   const f = sessionFixture({ memory: true });
 
   const dir = path.join(f.session, "native-class");
@@ -4039,23 +4117,33 @@ test("a rejected native reply keeps the validator's class, and a retry with no v
   await fanOutcomes(input, f);
   fs.writeFileSync(replyPath, "no verdict");
 
-  const failed = {
-    slot: "claude[0]",
-    state: "failed",
-    cls: "no-report",
-    reason: "uncovered-scope: none",
-  };
+  const [pending] = await fanOutcomes(input, f);
+
+  assert.equal(pending?.state, "native");
+  assert.equal(
+    pending?.state === "native" ? pending.error : undefined,
+    "uncovered-scope: none"
+  );
+  assert.equal(
+    fs.readFileSync(`${replyPath}.invalid-1`, "utf-8"),
+    "no verdict"
+  );
+
+  fs.writeFileSync(replyPath, "BLOCKED: no verdict");
 
   const [first] = await fanOutcomes(input, f);
   const [retried] = await fanOutcomes(input, f);
 
-  assert.deepEqual([first, retried], [failed, failed]);
+  assert.equal(first?.state, "failed");
+  assert.equal(first.cls, "blocked");
+  assert.equal(first.reason, "blocked: no verdict");
+  assert.deepEqual(retried, first);
   assert.deepEqual(readJson(path.join(dir, "attempts.json"), anything), [
     {
       slot: "claude[0]",
       seq: lastSeq(f.session),
       wholeTarget: true,
-      outcome: "no-report",
+      outcome: "blocked",
     },
   ]);
 });

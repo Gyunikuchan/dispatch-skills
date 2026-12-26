@@ -427,6 +427,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       ["credited", credit.credited.length > 0],
       ["no-credited", credit.credited.length === 0],
       ["carried", carried.rows.length > 0],
+      ["continuation", run > 1 || carried.rows.length > 0],
       ["limits", carried.limits.length > 0],
       ["retired", carried.retired.length > 0],
       ["recheckIncluded", included.length > 0],

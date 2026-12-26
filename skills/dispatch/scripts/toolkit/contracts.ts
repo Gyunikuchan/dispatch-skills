@@ -306,6 +306,7 @@ export const ACTION_CONTRACTS = {
     positionals: ONE_TASK,
     hint: worktreeCreateHint,
     onHost: "brief",
+    refusalHelp: { "baseline-pending": "check run" },
   },
   "worktree land": {
     arguments:
