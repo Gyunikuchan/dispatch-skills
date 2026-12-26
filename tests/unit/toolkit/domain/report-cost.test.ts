@@ -2021,3 +2021,178 @@ test("cache rebuilds print their cost, count and longest wait, and an agent that
     /^- Cache rebuilds \(host and subagents\): —$/mu
   );
 });
+
+test("a lite review row shows in every table that groups by stage", () => {
+  const run = agentRun(
+    agentHost("subagent-1", { input: 3 * M }),
+    agentHost("subagent-1", { stage: "lite review", input: M })
+  );
+
+  defined(run.hostUsages?.[0]).responses = [
+    {
+      stage: "lite review",
+      agent: "subagent-1",
+      role: "subagent",
+      basis: "claude-assistant-message",
+      coverage: "complete",
+      observed: 1,
+      uncachedInput: 1,
+    },
+  ];
+
+  const text = costRender([run]);
+
+  for (const heading of [
+    "### Spend & Turns by Stage",
+    "### Tokens by stage",
+    "### Context efficiency by stage and role",
+  ]) {
+    assert.ok(
+      reportTable(text, heading).some((row) => row["Stage"] === "lite review"),
+      heading
+    );
+  }
+
+  assert.equal(
+    defined(driverRows(text)[0])["Stages"],
+    "plan 75%, lite review 25%"
+  );
+});
+
+/** One landed, one dropped and one open follow-up, with host, subagent and delegate spend. */
+const followUpRun = () =>
+  facts({
+    followUps: [
+      { startMs: 1000, state: "landed", landedMs: 61_000 },
+      { startMs: 100_000, state: "dropped" },
+      { startMs: 200_000, state: "open" },
+    ],
+    phases: [
+      { key: "p1", name: "code review" },
+      { key: "dropped-follow-ups", name: "dropped follow-ups" },
+    ],
+    hostUsages: [
+      {
+        platform: "claude",
+        userTurns: 6,
+        userTurnsByFollowUp: [2, 1, 0],
+        rows: [
+          { ...host(undefined, "host", "alpha", M), turns: 9 },
+          {
+            ...host(undefined, "host", "alpha", M / 10),
+            stage: "implementation",
+            followUp: 1,
+            turns: 2,
+          },
+          {
+            ...host(undefined, "subagent", "beta", M),
+            stage: "lite review",
+            followUp: 1,
+            turns: 1,
+          },
+          {
+            ...host(undefined, "host", "mystery", 500),
+            stage: "walkthrough",
+            followUp: 3,
+            turns: 1,
+          },
+        ],
+      },
+    ],
+    invocations: [
+      mega("beta", "low", M, { phase: "p1", startMs: 2000 }),
+      mega("beta", "low", M, {
+        phase: "dropped-follow-ups",
+        startMs: 100_000,
+      }),
+    ],
+  });
+
+test("each follow-up shows one row whose cost and tokens are the sum of its stages", () => {
+  const { text, model } = renderDiagnostics([followUpRun()], pricer);
+
+  assert.deepEqual(
+    reportTable(text, "### Follow-ups").map((row) => [
+      row["Follow-up"],
+      row["State"],
+      row["Cost"],
+      row["Share"]?.split(" ").at(-1),
+      row["Tokens (all classes)"],
+      row["User turns"],
+      row["Request to commit"],
+      row["Cost by stage"],
+    ]),
+    [
+      [
+        "1",
+        "landed",
+        "~$5.00",
+        "29%",
+        "2,100,000",
+        "2",
+        "1m 0s",
+        "lite review ~$2.00 · code review ~$2.00 · implementation ~$1.00",
+      ],
+      [
+        "2",
+        "dropped",
+        "~$2.00",
+        "12%",
+        "1,000,000",
+        "1",
+        "n/a",
+        "unattributed ~$2.00",
+      ],
+      ["3", "open", "—", "—", "500", "0", "n/a", "walkthrough 500 tokens"],
+    ]
+  );
+
+  assert.ok(!model.truncated);
+  assert.deepEqual(
+    model.followUps.map(({ llmTurns }) => llmTurns),
+    [
+      { state: "lowerBound", value: 3, unmeasured: 1 },
+      { state: "unavailable" },
+      { state: "exact", value: 1 },
+    ]
+  );
+
+  for (const { cost, tokens, stages } of model.followUps) {
+    assert.deepEqual(sumCosts(stages.map((s) => s.cost)), sumCosts([cost]));
+    assert.deepEqual(
+      sumCounts(stages.map((s) => s.tokens)),
+      sumCounts([tokens])
+    );
+  }
+});
+
+test("follow-up rows name their run, stop at the cap and show nothing without one", () => {
+  const two = renderDiagnostics([followUpRun(), followUpRun()], pricer);
+
+  assert.deepEqual(
+    reportTable(two.text, "### Follow-ups").map(
+      (row) => `${row["Run"]}.${row["Follow-up"]}`
+    ),
+    ["1.1", "1.2", "1.3", "2.1", "2.2", "2.3"]
+  );
+
+  const many = renderDiagnostics([
+    facts({
+      followUps: Array.from({ length: 22 }, (_, index) => ({
+        startMs: index,
+        state: "open" as const,
+      })),
+    }),
+  ]);
+
+  assert.ok(!many.model.truncated);
+  assert.equal(many.model.followUps.length, 20);
+  assert.equal(many.model.omitted.followUpRows, 2);
+  assert.match(many.text, /^\+2 omitted at the list cap$/mu);
+
+  const none = renderDiagnostics([agentRun(agentHost("subagent-1"))], pricer);
+
+  assert.ok(!none.model.truncated);
+  assert.deepEqual(none.model.followUps, []);
+  assert.doesNotMatch(none.text, /^### Follow-ups$/mu);
+});

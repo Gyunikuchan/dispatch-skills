@@ -70,6 +70,7 @@ export const DIAGNOSTIC_LIMITS = {
 // NOTE: Each list cap holds for the whole report, whatever its run count, so the fixed part of a report stays under reportBytes.
 export const LIST_CAPS = {
   groundingRows: 20,
+  followUpRows: 20,
   roundsPastCapLines: 8,
   fixChoiceLines: 8,
   stepBackLines: 8,
@@ -104,6 +105,7 @@ export interface AgentRow {
 /** The count each list cap omitted from the printed text; `0` when the text prints the whole list. */
 interface ListOmitted {
   groundingRows: number;
+  followUpRows: number;
   roundsPastCapLines: number;
   fixChoiceLines: number;
   stepBackLines: number;
@@ -154,6 +156,22 @@ interface StageRowValues extends TurnRowValues {
   stage: string;
   coverage: RoleCoverageValues;
   limited: boolean;
+}
+
+/** One follow-up after delivery. `requestToCommitMs` is `notApplicable` for one that did not land. */
+export interface FollowUpRowValues {
+  run: number;
+  followUp: number;
+  state: "landed" | "dropped" | "open";
+  cost: CostValue;
+  /** Of the cost of its run. */
+  share: CountValue;
+  tokens: CountValue;
+  llmTurns: CountValue;
+  userTurns: CountValue;
+  requestToCommitMs: CountValue;
+  /** Largest first; the stages that its cost and tokens split into. */
+  stages: { stage: string; cost: CostValue; tokens: CountValue }[];
 }
 
 /** One invocation row of the appendix; `id` is its Attempt id, the ordinal in print order within its run. */
@@ -561,6 +579,7 @@ export type ReportModel =
       roles: RoleRowValues[];
       tiers: TierRowValues[];
       stages: StageRowValues[];
+      followUps: FollowUpRowValues[];
       costDrivers: CostDriverValues[];
       grounding: GroundingRowValues[];
       tokensByPlatform: TokenPlatformRowValues[];

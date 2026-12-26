@@ -580,6 +580,16 @@ const runFacts = object({
   recoveryExecutions: optional(listOf(recoveryExecution, MAX_LIST)),
   /** One record per host session; hold no raw host id. */
   hostUsages: optional(someOf(hostUsage)),
+  /** The follow-ups after delivery, in ordinal order. */
+  followUps: optional(
+    someOf(
+      object({
+        startMs: millis,
+        state: oneOf(["landed", "dropped", "open"] as const),
+        landedMs: optional(millis),
+      })
+    )
+  ),
   /** Host sessions the render could not read; adds to the coverage reason `host sessions unread`. */
   unreadHostSessions: optional(count),
   /** Raw usage rows this run holds that another run of the same report also holds; absent when none. */

@@ -9,6 +9,7 @@ import type { HostReadLog } from "../../../skills/dispatch/scripts/toolkit/diagn
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { reconcileChecks } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
 import { saveRound } from "../../helpers/review-round.ts";
@@ -22,7 +23,9 @@ import {
   reviewRun,
   usageLine,
   launchDigest,
+  isoTime,
 } from "./helpers/diagnosed-session.ts";
+import { ledgerRow } from "./helpers/ledger-row.ts";
 import { writeCapture, captureBody } from "./helpers/session.ts";
 
 // A query's own session id would name the session and bypass the env lookup under test.
@@ -174,9 +177,10 @@ const familyFacts = (
   f: ReturnType<typeof sessionFixture>,
   hostFs: ReturnType<typeof claudeFamilyFs>,
   env: Record<string, string> = {},
-  scope: { envOnly?: true } = {}
+  scope: { envOnly?: true } = {},
+  records: Fold["records"] = []
 ) =>
-  sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete", {
+  sessionFacts(f.session, { records, lastSeq: records.length }, "complete", {
     ...scope,
     manifest: {
       ...readManifest(f.session),
@@ -663,4 +667,60 @@ test("render captures move the turns they mark to walkthrough and change nothing
   ] as const) {
     assert.deepEqual(marked[key], plain[key], key);
   }
+});
+
+/** A transcript with one request and the turn that answers it. */
+const conversation = (name: string) => ({
+  lines: [
+    JSON.stringify({
+      type: "user",
+      timestamp: isoTime(1000),
+      message: { role: "user", content: "change it" },
+    }),
+    usageLine(name, 1500, 1, 1),
+  ],
+});
+
+test("only the host session that ran a reopening dates its follow-up from the user's request", () => {
+  const f = sessionFixture({ memory: true });
+
+  hostCapture(f, "reopening", 200, 1800);
+  hostCapture(f, "other", 400, 1800);
+  writeCapture(
+    f.session,
+    "reopen.json",
+    captureBody("worktree-reopen", {
+      start: 1900,
+      end: 2100,
+      host: "claude",
+      hostId: "reopening",
+    })
+  );
+
+  const facts = familyFacts(
+    f,
+    claudeFamilyFs({
+      reopening: conversation("r1"),
+      other: conversation("o1"),
+    }),
+    {},
+    {},
+    [
+      ledgerRow({
+        seq: 1,
+        key: "reopened",
+        by: "tool",
+        kind: "integrate",
+        at: isoTime(2000),
+        data: { phase: "reopened" },
+      }),
+    ]
+  );
+
+  assert.deepEqual(
+    (facts.hostUsages ?? []).map(({ rows }) => rows.map(({ stage }) => stage)),
+    [["implementation"], ["spec"]]
+  );
+  // The follow-up starts at the request that the reopening session dated.
+  assert.deepEqual(facts.followUps, [{ startMs: 1000, state: "open" }]);
 });

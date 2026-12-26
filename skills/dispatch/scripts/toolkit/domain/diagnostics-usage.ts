@@ -41,6 +41,7 @@ import {
   millis,
   modelName,
   phaseKey,
+  positive,
   responseAgent,
   factor,
   token,
@@ -418,6 +419,7 @@ const hostRow: Gate<HostUsageRow> = refine(
   object({
     stage: oneOf(STAGE_ORDER),
     phase: optional(phaseKey),
+    followUp: optional(positive),
     role: oneOf(HOST_ROLES),
     model: orElse(modelName, DASH),
     effort: orElse(token, null),
@@ -451,6 +453,7 @@ export const hostUsage: Gate<HostUsageFacts> = refine(
     agentsDropped: optional(boolean),
     userTurns: optional(count),
     userTurnsByStage: optional(keyed(STAGE_ORDER, count)),
+    userTurnsByFollowUp: optional(listOf(count)),
     subagentCount: optional(count),
     maxSubagentDepth: optional(count),
     unavailable: optional(oneOf(HOST_UNAVAILABLE)),

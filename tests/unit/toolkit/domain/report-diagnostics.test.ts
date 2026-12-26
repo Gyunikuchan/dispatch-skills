@@ -5932,6 +5932,7 @@ const JSON_SECTIONS = [
   "roles",
   "tiers",
   "stages",
+  "followUps",
   "costDrivers",
   "grounding",
   "tokensByPlatform",

@@ -27,6 +27,7 @@ import type {
   CollectionHealthValues,
   CountValue,
   Finding,
+  FollowUpRowValues,
   GroundingRowValues,
   ProvenanceValues,
   ReconcileId,
@@ -59,6 +60,7 @@ import {
   cappedText,
   costShareOf,
   costValueOf,
+  countCell,
   countOf,
   firstText,
   shareValueOf,
@@ -197,6 +199,66 @@ export const reconcileChecks = (input: ReconcileInput): ReconcileValues[] => [
 
 const centsOf = (costs: readonly Cost[]) =>
   Math.round(100 * costs.reduce((n, c) => n + (midOrNone(c) ?? 0), 0));
+
+/** A row's cost and tokens come from the same turn rows as its stages, so they are their sums. */
+const followUpRowsOf = (
+  { run }: PricedRun,
+  turnRows: ReturnType<typeof turnRowsOf>,
+  runNumber: number
+): FollowUpRowValues[] => {
+  const followUps = run.followUps ?? [];
+  const records = hostRecordsOf(run);
+  const gapRoles = gapRolesOf(run);
+
+  const groups = followUps.map((_, index) =>
+    turnRows.filter((r) => r.followUp === index + 1)
+  );
+
+  // The work before the first follow-up completes the cost of the run.
+  const shares = computeShares(
+    [...groups, turnRows.filter((r) => r.followUp === undefined)].map(
+      costBasisOf
+    )
+  );
+
+  return followUps.map(({ startMs, state, landedMs }, index) => {
+    const own = defined(groups[index]);
+    const basis = costBasisOf(own);
+
+    const stages = [...Map.groupBy(own, (r) => r.stage)]
+      .map(([stage, rows]) => ({ stage, ...costBasisOf(rows) }))
+      .toSorted(byCost);
+
+    return {
+      run: runNumber,
+      followUp: index + 1,
+      state,
+      cost: costValueOf(basis.cost),
+      share: shareValueOf(shares[index] ?? null),
+      tokens: tokenCountOf(basis),
+      llmTurns: usageCountsOf(
+        own,
+        gapRoles.filter((role) => own.some((r) => r.role === role)).length
+      ).llmTurns,
+      userTurns: countOf(
+        records.map((h) =>
+          hostCoverageOf(h).userTurns === undefined
+            ? undefined
+            : (h?.userTurnsByFollowUp?.[index] ?? 0)
+        )
+      ),
+      requestToCommitMs:
+        landedMs === undefined
+          ? NOT_APPLICABLE_COUNT
+          : countCell(landedMs - startMs),
+      stages: stages.map((s) => ({
+        stage: isUnattributed(s.stage) ? "unattributed" : s.stage,
+        cost: costValueOf(s.cost),
+        tokens: tokenCountOf(s),
+      })),
+    };
+  });
+};
 
 // oxlint-disable-next-line eslint/complexity -- the report values branch per role, stage, tier, coverage and provenance rule.
 export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
@@ -490,6 +552,13 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     ];
   });
 
+  const followUpCut = capList(
+    priced.flatMap((run, index) =>
+      followUpRowsOf(run, defined(turnRowsByRun[index]), index + 1)
+    ),
+    LIST_CAPS.followUpRows
+  );
+
   const tiersShown = allTurnRows.some((r) => r.role !== "host")
     ? tierGroups
     : [];
@@ -664,6 +733,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     hostTurnsComplete,
     roleRows: spendRowsOf(roleGroups),
     stageRows: spendRowsOf(stageGroups),
+    followUpCut,
     summaryValues,
     drivers,
     sections,
@@ -771,6 +841,7 @@ export const reportModel = ({
     roles: data.roleRows.map((r) => r.value),
     tiers: rows.tiers.map((r) => r.value),
     stages: data.stageRows.map((r) => r.value),
+    followUps: data.followUpCut.kept,
     costDrivers: drivers?.drivers ?? [],
     grounding: sections.groundingValues,
     tokensByPlatform: rows.platform,
@@ -790,6 +861,7 @@ export const reportModel = ({
       : [],
     omitted: {
       ...sections.omitted,
+      followUpRows: data.followUpCut.omitted,
       hosts: data.hostCut.omitted,
       osValues: data.osCut.omitted,
       findings: omittedFindings,

@@ -284,6 +284,7 @@ interface HostRun {
   deps: HostPorts;
   startMs: number;
   stages: readonly Milestone[];
+  followUps: readonly { reopenedMs: number }[];
   phases: readonly PhaseMilestone[];
   launches: LaunchScope;
   parentLaunches: LaunchScope | undefined;
@@ -302,12 +303,20 @@ interface HostRun {
  * A session that an other session of its platform lists as a descendant is absorbed: its transcript already sits in that parent's read, so it is not a host session of its own.
  * The parent's window grows to the absorbed sessions' ends and its read repeats, since a window can reveal more descendants; `absorbed` maps each absorbed session to its kept root.
  */
-const readHostSessions = (sessions: readonly HostSession[], run: HostRun) => {
+const readHostSessions = (
+  sessions: readonly HostSession[],
+  run: HostRun,
+  reopeners: readonly (HostSession | undefined)[]
+) => {
   const inputOf = (session: HostSession, endMs: number) =>
     hostUsageInput(run.deps, {
       startMs: run.startMs,
       endMs,
       stages: run.stages,
+      followUps: run.followUps.map(({ reopenedMs }, index) => ({
+        reopenedMs,
+        own: reopeners[index] === session,
+      })),
       phases: run.phases,
       launches: run.launches,
       parentLaunches: run.parentLaunches,
@@ -512,10 +521,15 @@ const readHostSessions = (sessions: readonly HostSession[], run: HostRun) => {
     parentOf.has(index) ? [] : (raw.subagentSpans ?? [])
   );
 
+  const followUpStarts = slots.flatMap(({ raw }, index) =>
+    parentOf.has(index) ? [] : (raw.followUpStarts ?? [])
+  );
+
   return {
     reads,
     absorbed,
     spans,
+    followUpStarts,
     log: readLogOf(slots, run.startMs, parentOf),
   };
 };
@@ -556,6 +570,8 @@ export interface HostReads {
   usages: HostUsageFacts[];
   unread: number;
   spans: readonly SubagentSpan[];
+  /** The follow-up starts that a kept read took from a user message. */
+  followUpStarts: NonNullable<HostUsageResult["followUpStarts"]>;
   log: HostReadLog;
   /** A round's host tokens: those of the one session that ran all its captures; none when they span sessions or reach an unread one. */
   tokensOf: (
@@ -589,7 +605,24 @@ export const readHosts = (
     envOnly
   );
 
-  const { reads, absorbed, spans, log } = readHostSessions(order, run);
+  // The session of the `worktree reopen` call that was running at each reopening.
+  const reopeners = run.followUps.map(({ reopenedMs }) => {
+    const call = captures.findLast(
+      ({ tool, action, start, result }) =>
+        tool === "worktree" &&
+        action === "reopen" &&
+        start <= reopenedMs &&
+        (result === undefined || result.end >= reopenedMs)
+    );
+
+    return call && owner.get(call);
+  });
+
+  const { reads, absorbed, spans, followUpStarts, log } = readHostSessions(
+    order,
+    run,
+    reopeners
+  );
 
   const readOf = (owned: HostSession | undefined) => {
     const kept = owned && (absorbed.get(owned) ?? owned);
@@ -601,6 +634,7 @@ export const readHosts = (
     usages: reads.map(({ facts }) => facts),
     unread: envOnly ? 0 : unreadHostSessionCount(reads),
     spans,
+    followUpStarts,
     log,
     tokensOf: (called, phase) => {
       const [usage, ...others] = new Set(

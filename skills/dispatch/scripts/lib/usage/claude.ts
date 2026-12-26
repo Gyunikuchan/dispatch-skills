@@ -71,8 +71,12 @@ const claudeStoreRoot: HostUsageAdapter["storeRoot"] = (home, env) => {
 /** Whether a user record is a prompt of the user, not a tool result or a note of the CLI. */
 const isPrompt = (entry: Row) => {
   const content = row(entry["message"])?.["content"];
+  // Older transcripts name no origin.
+  const origin = row(entry["origin"])?.["kind"];
 
   return (
+    (origin === undefined || origin === "human") &&
+    entry["isCompactSummary"] !== true &&
     entry["isMeta"] !== true &&
     entry["toolUseResult"] === undefined &&
     !(

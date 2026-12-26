@@ -19,6 +19,7 @@ import type { DispatchRole, LaunchScope } from "./dispatch-role.ts";
 import { MAX_TOTAL_BYTES, phaseAt, readErrorReason, stageAt } from "./read.ts";
 import {
   activitySum,
+  followUpAt,
   mergeEvidence,
   foldResponses,
   HOST_ROLES,
@@ -114,7 +115,7 @@ const sumRebuilds = (
 
 // oxlint-disable-next-line eslint/complexity -- host row folding mirrors every role/phase/coverage combination; refactor deferred.
 const foldHostRows = (
-  rows: readonly (UsageRow & { stage: HostStage })[],
+  rows: HostUsageResult["rows"],
   phases: readonly PhaseMilestone[],
   hostComplete: boolean,
   subagentComplete: boolean,
@@ -125,6 +126,7 @@ const foldHostRows = (
     {
       stage: HostStage;
       phase: string | undefined;
+      followUp: number | undefined;
       role: HostRole;
       rows: UsageRow[];
       agent?: string;
@@ -134,16 +136,17 @@ const foldHostRows = (
 
   for (const r of rows) {
     const phase = phaseAt(phases, r.atMs);
-    const { role } = r;
+    const { role, followUp } = r;
     const agent = aliases.get(r.responseActor ?? "");
     // Agents of different Dispatch roles stay apart, so the row keeps the role that its tier needs.
     const stage = effectiveStageOf(r);
     const advisor = r.advisor === true;
-    const gKey = `${stage}\0${phase ?? ""}\0${role}\0${agent ?? ""}\0${r.dispatchRole ?? ""}\0${advisor}`;
+    const gKey = `${stage}\0${phase ?? ""}\0${role}\0${agent ?? ""}\0${r.dispatchRole ?? ""}\0${advisor}\0${followUp ?? ""}`;
 
     const group = groups.get(gKey) ?? {
       stage,
       phase,
+      followUp,
       role,
       rows: [],
       advisor,
@@ -241,6 +244,7 @@ const foldHostRows = (
         ...(parent !== undefined && group.agent !== undefined && { parent }),
         ...(evidence && { evidence }),
         ...(!(group.phase === undefined) && { phase: group.phase }),
+        ...(group.followUp !== undefined && { followUp: group.followUp }),
         role: group.role,
         ...(group.role === "subagent" && {
           dispatchRole: commonDispatchRole(inputs, labelled),
@@ -357,6 +361,8 @@ interface HostUsageInput {
   home: string;
   env: (name: string) => string | undefined;
   stages: readonly Milestone[];
+  /** The follow-ups in time order, dropped ones included; `own` marks those that this host session reopened. */
+  followUps?: readonly { reopenedMs: number; own: boolean }[];
   phases?: readonly PhaseMilestone[];
   launches?: LaunchScope | undefined;
   /** The design session of an increment: its `child-orchestrator` launches also match. */
@@ -383,7 +389,8 @@ type HostSessionRead = HostUsageFacts & {
 
 const userTurnsOf = (
   { userMessages, unavailable, notes }: StoreRead,
-  stages: readonly Milestone[]
+  stages: readonly Milestone[],
+  followUpStartMs: readonly number[]
 ) => {
   if (
     !userMessages ||
@@ -400,7 +407,71 @@ const userTurnsOf = (
     userTurnsByStage[stage] = (userTurnsByStage[stage] ?? 0) + 1;
   }
 
-  return { userTurns: userMessages.length, userTurnsByStage };
+  const userTurnsByFollowUp = followUpStartMs.map(
+    (_, index) =>
+      userMessages.filter(
+        (atMs) => followUpAt(followUpStartMs, atMs) === index + 1
+      ).length
+  );
+
+  return {
+    userTurns: userMessages.length,
+    userTurnsByStage,
+    ...(userTurnsByFollowUp.length > 0 && { userTurnsByFollowUp }),
+  };
+};
+
+/** A follow-up starts at the user's request: the last message before its reopening, in the session that reopened it. */
+const followUpStartsOf = (
+  { userMessages = [] }: StoreRead,
+  followUps: NonNullable<HostUsageInput["followUps"]>
+) =>
+  followUps.flatMap(({ reopenedMs, own }, index) => {
+    const after = followUps[index - 1]?.reopenedMs ?? -Infinity;
+
+    const requests = own
+      ? userMessages.filter((atMs) => atMs > after && atMs <= reopenedMs)
+      : [];
+
+    return requests.length > 0
+      ? [{ reopenedMs, startMs: Math.max(...requests) }]
+      : [];
+  });
+
+const keepsItsStage = (stage: HostStage) =>
+  stage === "verification" || stage === "lite review";
+
+/**
+ * From the first request to its reopening, only a verification or a lite review keeps its stage.
+ * Before a later reopening the clock already reads `implementation`, so only the first follow-up changes it.
+ */
+const clockFromRequest = (
+  clock: readonly Milestone[],
+  [first]: NonNullable<HostUsageInput["followUps"]>,
+  starts: ReturnType<typeof followUpStartsOf>
+): readonly Milestone[] => {
+  const request = starts.find(
+    ({ reopenedMs }) => reopenedMs === first?.reopenedMs
+  );
+
+  if (!request) {
+    return clock;
+  }
+
+  const { startMs, reopenedMs } = request;
+
+  return [
+    ...clock.map((milestone): Milestone =>
+      milestone.atMs > startMs &&
+      milestone.atMs < reopenedMs &&
+      !keepsItsStage(milestone.stage)
+        ? { ...milestone, stage: "implementation" }
+        : milestone
+    ),
+    ...(keepsItsStage(stageAt(clock, startMs))
+      ? []
+      : [{ stage: "implementation" as const, atMs: startMs }]),
+  ];
 };
 
 /** Only a store that dates the start of a message can give a span. */
@@ -477,7 +548,8 @@ const markedMessages = (
 export const placeCalls = (
   read: SessionTree,
   {
-    stages,
+    stages: clock,
+    followUps = [],
     launches,
     parentLaunches,
     renders,
@@ -485,7 +557,7 @@ export const placeCalls = (
     endMs,
   }: Pick<
     HostUsageInput,
-    "stages" | "launches" | "parentLaunches" | "renders" | "endMs"
+    "stages" | "followUps" | "launches" | "parentLaunches" | "renders" | "endMs"
   > & { sessionId: string }
 ): HostUsageResult => {
   const { calls, agents = [], response, unavailable, notes } = read;
@@ -495,6 +567,17 @@ export const placeCalls = (
       id,
       dispatchRoleOf(launchPrompt, [launches, parentLaunches]),
     ])
+  );
+
+  const followUpStarts = followUpStartsOf(read, followUps);
+
+  const stages = clockFromRequest(clock, followUps, followUpStarts);
+
+  // A session that dated no request for a follow-up counts it from the reopening.
+  const followUpStartMs = followUps.map(
+    ({ reopenedMs }) =>
+      followUpStarts.find((start) => start.reopenedMs === reopenedMs)
+        ?.startMs ?? reopenedMs
   );
 
   const spans = spansOf(agents, calls, launches);
@@ -511,27 +594,33 @@ export const placeCalls = (
   );
 
   return {
-    rows: calls.map((call) => ({
-      ...call,
-      stage:
-        marked.has(messageKey(call)) ||
-        renderAgents.has(call.responseActor ?? "")
-          ? "walkthrough"
-          : stageAt(stages, call.atMs),
-      ...(call.role === "subagent" && {
-        dispatchRole: roles.get(call.responseActor ?? "") ?? "unknown",
-      }),
-    })),
+    rows: calls.map((call) => {
+      const followUp = followUpAt(followUpStartMs, call.atMs);
+
+      return {
+        ...call,
+        ...(followUp !== undefined && { followUp }),
+        stage:
+          marked.has(messageKey(call)) ||
+          renderAgents.has(call.responseActor ?? "")
+            ? "walkthrough"
+            : stageAt(stages, call.atMs),
+        ...(call.role === "subagent" && {
+          dispatchRole: roles.get(call.responseActor ?? "") ?? "unknown",
+        }),
+      };
+    }),
     ...(agents.length > 0 && { childSessionIds: agents.map(({ id }) => id) }),
     ...(spans.length > 0 && { subagentSpans: spans }),
+    ...(followUpStarts.length > 0 && { followUpStarts }),
     response,
-    ...userTurnsOf(read, stages),
+    ...userTurnsOf(read, stages, followUpStartMs),
     ...(unavailable !== undefined && { unavailable }),
     ...(notes && { notes }),
   };
 };
 
-/** A failed check or read gives a rowless result that names why. `childSessionIds` never reaches the folded facts. */
+/** A failed check or read gives a rowless result that names why. `childSessionIds` and `followUpStarts` never reach the folded facts. */
 export const readHostRaw = (
   platform: PlatformId | null,
   input: HostUsageInput,
@@ -658,6 +747,9 @@ export const foldHostUsage = (
       aliasNext,
       ...(res.userTurns !== undefined && { userTurns: res.userTurns }),
       ...(res.userTurnsByStage && { userTurnsByStage: res.userTurnsByStage }),
+      ...(res.userTurnsByFollowUp && {
+        userTurnsByFollowUp: res.userTurnsByFollowUp,
+      }),
       ...(!(subagentCount === undefined) && { subagentCount }),
       ...(!(maxSubagentDepth === undefined) && { maxSubagentDepth }),
       ...(!(unavailable === undefined) && { unavailable }),

@@ -19,6 +19,7 @@ Finish any open session on the version that started it.
 - Writers and reviewers now prefer plain code over short, dense code; your repository's own style rules still come first.
 - The sample configuration now explains each concept and shows the variations, uses current models, and sets the Claude Haiku reading limit to 150,000; an existing configuration does not change, so copy what you want from the sample.
 - With diagnostics on, the report shows what producing the walkthrough page cost as its own `walkthrough` stage; run totals do not change.
+- With diagnostics on, the report shows light reviews as their own `lite review` stage and counts follow-up work after delivery as `implementation`, not `code review`; on Claude Code, `User turns` no longer counts agent notifications and compaction summaries. A new `Follow-ups` table shows what each follow-up after delivery cost, split by stage.
 
 ## [0.9.4] - 2026-12-25
 

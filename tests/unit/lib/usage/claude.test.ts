@@ -802,7 +802,20 @@ test("claude extracts root host user turns by stage while excluding meta and too
       },
       {
         type: "user",
+        timestamp: new Date(2700).toISOString(),
+        origin: { kind: "task-notification" },
+        message: { role: "user", content: "agent finished" },
+      },
+      {
+        type: "user",
+        timestamp: new Date(2800).toISOString(),
+        isCompactSummary: true,
+        message: { role: "user", content: "summary of the conversation" },
+      },
+      {
+        type: "user",
         timestamp: new Date(3000).toISOString(),
+        origin: { kind: "human" },
         message: { role: "user", content: "second plan prompt" },
       },
       assistant("h2", 3200),

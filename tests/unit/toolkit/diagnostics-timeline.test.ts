@@ -12,7 +12,10 @@ import {
   callKeyOf,
   callStageOf,
 } from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
-import { stageMilestones } from "../../../skills/dispatch/scripts/toolkit/diagnostics-timeline.ts";
+import {
+  followUpsOf,
+  stageMilestones,
+} from "../../../skills/dispatch/scripts/toolkit/diagnostics-timeline.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
@@ -76,7 +79,7 @@ test("design-led milestones enter plan after the last design review and implemen
     lastSeq: 1,
   };
 
-  assert.deepEqual(stageMilestones(basic, [], 0), [
+  assert.deepEqual(stageMilestones(basic, [], 0, []), [
     { stage: "spec", atMs: 0 },
     { stage: "plan", atMs: 1 },
   ]);
@@ -118,7 +121,8 @@ test("design-led milestones enter plan after the last design review and implemen
       finishedReview("design", 5, 6),
       finishedReview("plan", 7, 8),
     ],
-    1
+    1,
+    []
   );
 
   assert.deepEqual(stages, [
@@ -133,7 +137,8 @@ test("design-led milestones enter plan after the last design review and implemen
     stageMilestones(
       { records: [], lastSeq: 0 },
       [finishedReview("design", 3, 4)],
-      1
+      1,
+      []
     ),
     [{ stage: "design review", atMs: 1 }]
   );
@@ -570,7 +575,7 @@ test("verification stage keeps the aggregate when host usage is unavailable and 
 });
 
 const milestones = (records: Fold["records"]) =>
-  stageMilestones(foldOf(records), [], stageMin(0));
+  stageMilestones(foldOf(records), [], stageMin(0), []);
 
 test("verification stage intervals cover a standalone session and follow-up records, and skip pending and zero spans", () => {
   // no confirm record: the base list is one milestone and each interval overlays it
@@ -726,4 +731,230 @@ test("verification stage names a brief verifier capture and collects nothing whe
       assert.doesNotMatch(JSON.stringify(output), /diagnostic|retro/iu);
     }
   }
+});
+
+const call = (
+  name: "review run" | "brief fix-review-lite" | "lint run",
+  minutes: number,
+  { endMinutes = minutes, outcome = "ok", launched = false } = {}
+): StoredCapture => {
+  const [tool = "", action = ""] = name.split(" ");
+
+  return {
+    ref: `${name}-${minutes}`,
+    tool,
+    action,
+    start: stageMin(minutes),
+    result: { end: stageMin(endMinutes), outcome },
+    invocations: [],
+    ...(launched && {
+      launches: [{ role: "reviewer", file: "0123456789abcdef" }],
+    }),
+  };
+};
+
+const phaseRow = (seq: number, minutes: number, phase: string) =>
+  stageRecord(seq, "integrate", minutes, { phase });
+
+const findingRuling = (seq: number, minutes: number) =>
+  stageRecord(seq, "ruling", minutes, {
+    subject: "review:code-a:R1-F001",
+    ruling: "accepted",
+  });
+
+const note = (seq: number, minutes: number, key: string, text: string) => ({
+  ...stageRecord(seq, "note", minutes, { text }),
+  key,
+});
+
+const codeNote = (seq: number, minutes: number) =>
+  note(seq, minutes, "fix-review-lite:code-a:1:1", "kind code; commits=abc");
+
+/** A dropped follow-up from minute 20 to 40 and a landed one from minute 50. */
+const followedUp: Fold = {
+  records: [
+    stageRecord(1, "confirm", 1, {}),
+    stageRecord(2, "approval", 2, {}),
+    phaseRow(10, 50, "reopened"),
+    findingRuling(11, 63),
+    codeNote(12, 70),
+    note(13, 74, "fix-review-lite:plan-a:1:1", "mode=reviewed"),
+    note(14, 81, "fix-review-lite:code-a:2:1", "mode=skipped; hash=a"),
+    cycleBrief(15, 90, 1),
+    note(16, 94, "sync-review:abc:1", "kind sync; commits=abc"),
+    cycleRecord(17, 96, 1),
+    findingRuling(18, 98),
+    note(19, 104, "fix-review-lite:design-a:1:1", "mode=reviewed"),
+    stageRecord(20, "integrate", 110, { phase: "delivered", noop: true }),
+  ],
+  dropped: [
+    phaseRow(3, 20, "reopened"),
+    findingRuling(4, 28),
+    codeNote(5, 33),
+    cycleBrief(6, 35, 1),
+    cycleRecord(7, 38, 1),
+    phaseRow(8, 40, "dropped"),
+  ],
+  lastSeq: 20,
+};
+
+const followedUpCaptures = [
+  finishedReview("code", stageMin(3), stageMin(4)),
+  call("review run", 25, { endMinutes: 26 }),
+  call("brief fix-review-lite", 30, { launched: true }),
+  call("review run", 52, { endMinutes: 53, outcome: "native-pending" }),
+  call("review run", 60, { endMinutes: 61 }),
+  call("lint run", 65, { launched: true }),
+  call("lint run", 72),
+  call("brief fix-review-lite", 80, { launched: true }),
+  call("review run", 91),
+  call("brief fix-review-lite", 92, { launched: true }),
+  call("brief fix-review-lite", 100, { launched: true }),
+  call("brief fix-review-lite", 102, { launched: true }),
+];
+
+test("follow-up work counts as implementation unless a review, verification or lite review covers it", () => {
+  const followUps = followUpsOf(followedUp);
+
+  assert.deepEqual(followUps, [
+    { reopenedMs: stageMin(20), state: "dropped" },
+    { reopenedMs: stageMin(50), state: "landed", landedMs: stageMin(110) },
+  ]);
+
+  const stages = stageMilestones(
+    followedUp,
+    followedUpCaptures,
+    stageMin(0),
+    followUps
+  );
+
+  for (const [minutes, stage] of [
+    // before the first follow-up, the clock stands
+    [10, "code review"],
+    // the dropped follow-up
+    [21, "implementation"],
+    [27, "code review"],
+    [29, "implementation"],
+    [31, "lite review"],
+    [34, "implementation"],
+    [36, "verification"],
+    [39, "implementation"],
+    // native reviewers are out until the next run; its rulings end that one
+    [57, "code review"],
+    [62, "code review"],
+    [64, "implementation"],
+    // a brief that `lint run` rendered, then a `lint run` without one
+    [68, "lite review"],
+    [73, "implementation"],
+    // a skipped note
+    [80.5, "implementation"],
+    // lite review over verification over a full review
+    [91.5, "verification"],
+    [93, "lite review"],
+    [95, "verification"],
+    [97, "code review"],
+    [99, "implementation"],
+    // the last render before a note
+    [101, "implementation"],
+    [103, "lite review"],
+    [105, "implementation"],
+  ] as const) {
+    assert.equal(stageAt(stages, stageMin(minutes)), stage, `${minutes}`);
+  }
+});
+
+test("a re-check in a follow-up keeps the verification stage of the first delivery", () => {
+  const rechecked = foldOf([
+    cycleBrief(1, 10, 1),
+    cycleRecord(2, 16, 1),
+    phaseRow(3, 20, "reopened"),
+    cycleRecheck(4, 30, 1),
+    cycleBrief(5, 31, 1),
+    cycleRecord(6, 36, 1),
+  ]);
+
+  const stages = stageMilestones(
+    rechecked,
+    [],
+    stageMin(0),
+    followUpsOf(rechecked)
+  );
+
+  assert.deepEqual(
+    [5, 12, 18, 25, 33, 40].map((minutes) =>
+      stageAt(stages, stageMin(minutes))
+    ),
+    [
+      "spec",
+      "verification",
+      "spec",
+      "implementation",
+      "verification",
+      "implementation",
+    ]
+  );
+});
+
+test("a follow-up without a landing is open, and a brief without a note moves nothing", () => {
+  const open: Fold = {
+    records: [phaseRow(1, 20, "reopened")],
+    lastSeq: 1,
+  };
+
+  const followUps = followUpsOf(open);
+
+  assert.deepEqual(followUps, [{ reopenedMs: stageMin(20), state: "open" }]);
+  assert.equal(
+    stageAt(
+      stageMilestones(
+        open,
+        [call("brief fix-review-lite", 30, { launched: true })],
+        stageMin(0),
+        followUps
+      ),
+      stageMin(31)
+    ),
+    "implementation"
+  );
+});
+
+test("a host turn and a subagent between a lite-review brief and its note count under lite review", () => {
+  const f = sessionFixture({ memory: true });
+
+  writeCapture(
+    f.session,
+    "brief.json",
+    captureBody("brief-render", {
+      action: "fix-review-lite",
+      start: stageMin(10),
+      end: stageMin(11),
+      launches: [{ role: "reviewer", file: "0123456789abcdef" }],
+    })
+  );
+
+  const facts = sessionFacts(f.session, foldOf([codeNote(1, 16)]), "complete", {
+    manifest: {
+      ...readManifest(f.session),
+      createdAt: new Date(stageMin(0)).toISOString(),
+    },
+    host: "claude",
+    deps: claudeHostDeps(f, {
+      clock: stageMin(50),
+      main: [
+        usageLine("before", stageMin(9), 1, 1),
+        usageLine("in", stageMin(12), 2, 1),
+        usageLine("after", stageMin(17), 4, 1),
+      ],
+      subagent: [usageLine("sub", stageMin(13), 8, 1)],
+    }),
+  });
+
+  const inputOf = (stage: string, role: string) =>
+    facts.hostUsages?.[0]?.rows
+      .filter((row) => row.stage === stage && row.role === role)
+      .reduce((total, row) => total + row.input, 0);
+
+  assert.equal(inputOf("lite review", "host"), 2);
+  assert.equal(inputOf("lite review", "subagent"), 8);
+  assert.equal(inputOf("spec", "host"), 1 + 4);
 });

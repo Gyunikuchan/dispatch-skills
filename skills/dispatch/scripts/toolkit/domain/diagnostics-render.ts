@@ -1169,6 +1169,55 @@ const appendix = (runs: readonly RunFacts[]) => {
 // NOTE: The byte cut keeps 256 bytes for its closing line, so a smaller limit cannot hold a cut report.
 const MIN_REPORT_BYTES = 4096;
 
+const followUpLines = (
+  { kept, omitted }: ReturnType<typeof reportData>["followUpCut"],
+  multiRun: boolean
+) => {
+  if (kept.length === 0) {
+    return [];
+  }
+
+  return [
+    "### Follow-ups",
+    "",
+    ...tableHeader([
+      ...(multiRun ? ["Run"] : []),
+      "Follow-up",
+      "State",
+      ":Cost",
+      "Share",
+      ":Tokens (all classes)",
+      ":LLM turns",
+      ":User turns",
+      ":Request to commit",
+      "Cost by stage",
+    ]),
+    ...kept.map((f) =>
+      row([
+        ...(multiRun ? [String(f.run)] : []),
+        String(f.followUp),
+        f.state,
+        costValueText(f.cost),
+        shareBar(f.share),
+        countText(f.tokens),
+        countText(f.llmTurns),
+        countText(f.userTurns),
+        f.requestToCommitMs.state === "notApplicable"
+          ? NA
+          : spanText(f.requestToCommitMs),
+        f.stages
+          .map(
+            ({ stage, cost: stageCost, tokens }) =>
+              `${stage} ${"low" in stageCost ? formatCost(stageCost) : `${countText(tokens)} tokens`}`
+          )
+          .join(" · ") || NA,
+      ])
+    ),
+    ...(omitted === 0 ? [] : ["", omittedAtCap(omitted)]),
+    "",
+  ];
+};
+
 const verificationLine = (runs: readonly RunFacts[]) => {
   const parts = runs.flatMap((run) =>
     run.verification ? [run.verification] : []
@@ -1370,6 +1419,7 @@ export const renderDiagnostics = (
 
   const glossaryLines = folded("Glossary & metric definitions", [
     "- Responder yield: Raised: every finding in the row's own replies, across all rounds and generations, at the severity that reviewer gave; repeats, duplicates, shared and rejected findings all count. Rounds: review rounds in which the row gave a completed reply. Unique: distinct issues the row raised; Unique = Exclusive + Shared. Exclusive: unique issues that no other row raised. Shared: unique issues that another row also raised. Accepted and Rejected: unique issues that the orchestrator accepted or rejected.",
+    "- Follow-up: the work after a delivered session was reopened. It starts at the user's last message before the reopening in the host session that ran it, else at the reopening, and ends where the next follow-up starts or the capture ends.",
     "- Capture span: earliest capture start to latest recorded end, across runs; it includes the time between toolkit calls. `≥` marks a capture with no recorded end. Toolkit time: the sum of phase wall times, so overlapping phases add up.",
     "- Tokens (all classes): input, output, cache-read and cache-write tokens, plus reasoning tokens where the platform bills them apart. Cache hit: cache-read tokens ÷ (input + cache-read + cache-write) of the units that report cache counters.",
     "- Tool calls: tool invocations. Tool turns: LLM turns with at least one tool call.",
@@ -1515,6 +1565,7 @@ export const renderDiagnostics = (
     ),
     "",
     ...verificationLine(runs),
+    ...followUpLines(data.followUpCut, runs.length > 1),
     ...costDriverLines(data.drivers, data.allUnits),
   ];
 

@@ -114,6 +114,13 @@ const landingBetween = (
     : undefined;
 };
 
+/** Each reopening of the open integration, with the delivery that landed its follow-up. */
+export const followUpLandings = (fold: Fold) =>
+  reopenings(fold).map((row, index, all) => ({
+    row,
+    landed: landingBetween(fold, row.seq, all[index + 1]?.seq),
+  }));
+
 const lastReopening = (fold: Fold) => reopenings(fold).at(-1)?.seq ?? 0;
 
 export const landedDelivery = (fold: Fold): LandedDelivery | undefined => {

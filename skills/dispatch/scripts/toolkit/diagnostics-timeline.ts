@@ -1,5 +1,9 @@
 import { stageAt } from "../lib/usage/read.ts";
-import type { Milestone, PhaseMilestone } from "../lib/usage/rows.ts";
+import type {
+  HostStage,
+  Milestone,
+  PhaseMilestone,
+} from "../lib/usage/rows.ts";
 import type { StoredCapture } from "./capture-store.ts";
 import { callStageOf, callKeyOf } from "./capture-store.ts";
 import type { HostReads } from "./diagnostics-hosts.ts";
@@ -12,11 +16,18 @@ import { opt } from "./domain/defined.ts";
 import { reviewSubjectOf } from "./domain/diagnostic-events.ts";
 import { completeDelegateResponses } from "./domain/diagnostics-facts.ts";
 import type { RoundWorkload } from "./domain/diagnostics-facts.ts";
-import { reviewSubjectPrefix, liteNoteKeyPrefix } from "./domain/ids.ts";
+import { isLiteNoteKey } from "./domain/fix-review-lite.ts";
+import {
+  liteNoteKeyPrefix,
+  REVIEW_SUBJECT,
+  reviewSubjectPrefix,
+} from "./domain/ids.ts";
 import { isLaunchedCli } from "./domain/usage-math.ts";
+import { followUpLandings } from "./integration-state.ts";
+import { droppedSpans } from "./ledger.ts";
 import type { Fold } from "./records.ts";
-import { rowsOf, isPhase } from "./records.ts";
-import { verificationCycles } from "./verification-state.ts";
+import { allRows, rowsOf, isPhase } from "./records.ts";
+import { prefixFold, verificationCycles } from "./verification-state.ts";
 
 const baseMilestones = (
   fold: Fold,
@@ -91,56 +102,196 @@ const baseMilestones = (
   return stages.toSorted((a, b) => a.atMs - b.atMs);
 };
 
-const verificationIntervals = (fold: Fold) => {
-  const spans = verificationCycles(fold).flatMap((entry) => {
-    const start = entry.start && Date.parse(entry.start.at);
-    const end = entry.record && Date.parse(entry.record.at);
+// SECTION: follow-ups
 
-    return typeof entry.span === "object" &&
-      entry.span.ms > 0 &&
-      start !== undefined &&
-      end !== undefined
-      ? [{ start, end }]
-      : [];
-  });
+export interface FollowUp {
+  reopenedMs: number;
+  state: "landed" | "dropped" | "open";
+  landedMs?: number;
+}
 
-  const merged: { start: number; end: number }[] = [];
+/** The follow-ups in time order; one's ordinal is its position plus 1. */
+export const followUpsOf = (fold: Fold): FollowUp[] =>
+  [
+    ...followUpLandings(fold).map(({ row, landed }): FollowUp => {
+      const reopenedMs = Date.parse(row.at);
 
-  for (const span of spans.toSorted((a, b) => a.start - b.start)) {
-    const last = merged.at(-1);
-
-    if (last && span.start <= last.end) {
-      last.end = Math.max(last.end, span.end);
-    } else {
-      merged.push({ ...span });
-    }
-  }
-
-  return merged;
-};
+      return landed
+        ? {
+            reopenedMs,
+            state: "landed",
+            // A no-op delivery writes no commit.
+            landedMs: Date.parse((landed.committed ?? landed.record).at),
+          }
+        : { reopenedMs, state: "open" };
+    }),
+    ...droppedSpans(fold).map(({ startMs }): FollowUp => ({
+      reopenedMs: startMs,
+      state: "dropped",
+    })),
+  ].toSorted((a, b) => a.reopenedMs - b.reopenedMs);
 
 // SECTION: stage overlay
+
+interface StageInterval {
+  stage: HostStage;
+  start: number;
+  end: number;
+}
+
+/** The interval takes the clock; at its end the stage below it resumes. */
+const overlaid = (
+  below: Milestone[],
+  { stage, start, end }: StageInterval
+): Milestone[] =>
+  [
+    ...below.filter(({ atMs }) => atMs < start || atMs > end),
+    { stage, atMs: start },
+    { stage: stageAt(below, end), atMs: end },
+  ].toSorted((a, b) => a.atMs - b.atMs);
+
+/** A review of a follow-up lasts while its findings are ruled, and while native reviewers are out. */
+const fullReviewIntervals = (
+  fold: Fold,
+  captures: readonly StoredCapture[],
+  fromMs: number
+): StageInterval[] => {
+  const runs = captures.filter(
+    ({ tool, action }) => tool === "review" && action === "run"
+  );
+
+  const rulings = allRows(fold).flatMap((row) =>
+    row.kind === "ruling" && REVIEW_SUBJECT.has(row.data.subject)
+      ? [Date.parse(row.at)]
+      : []
+  );
+
+  return runs.flatMap((run, index) => {
+    const { start, result } = run;
+
+    if (!result || start < fromMs) {
+      return [];
+    }
+
+    const next = runs[index + 1]?.start;
+
+    const answers = rulings.filter(
+      (at) => at >= start && at < (next ?? Infinity)
+    );
+
+    if (result.outcome === "native-pending" && next !== undefined) {
+      answers.push(next);
+    }
+
+    return [
+      {
+        stage: callStageOf(run),
+        start,
+        end: Math.max(result.end, ...answers),
+      },
+    ];
+  });
+};
+
+const verificationIntervals = (fold: Fold): StageInterval[] =>
+  verificationCycles(fold).flatMap(({ start, record, span }) =>
+    typeof span === "object" && span.ms > 0 && start && record
+      ? [
+          {
+            stage: "verification",
+            start: Date.parse(start.at),
+            end: Date.parse(record.at),
+          },
+        ]
+      : []
+  );
+
+/** A re-check in a follow-up reopens its cycle, so each earlier delivery is read as it stood. */
+const earlierVerificationIntervals = (fold: Fold) =>
+  followUpLandings(fold).flatMap(({ row }) =>
+    verificationIntervals(prefixFold(fold, row.seq - 1))
+  );
+
+/** A cycle number can repeat after a drop, so each dropped follow-up is read alone. */
+const droppedVerificationIntervals = (fold: Fold) =>
+  droppedSpans(fold).flatMap((span) =>
+    verificationIntervals({
+      records: (fold.dropped ?? []).filter((row) => {
+        const at = Date.parse(row.at);
+
+        return at >= span.startMs && at <= span.endMs;
+      }),
+      lastSeq: fold.lastSeq,
+    })
+  );
+
+/** From each rendered lite-review brief to the note that ends that review. */
+const liteReviewIntervals = (
+  fold: Fold,
+  captures: readonly StoredCapture[]
+): StageInterval[] => {
+  // Only a call that rendered a brief holds a launch record.
+  const briefs = captures.flatMap(({ tool, action, start, launches }) =>
+    ((tool === "brief" && action === "fix-review-lite") ||
+      (tool === "lint" && action === "run")) &&
+    launches !== undefined &&
+    launches.length > 0
+      ? [start]
+      : []
+  );
+
+  return allRows(fold).flatMap((row) => {
+    const text = row.kind === "note" ? row.data.text : undefined;
+
+    if (
+      !isLiteNoteKey(row.key) ||
+      typeof text !== "string" ||
+      text.startsWith("mode=skipped")
+    ) {
+      return [];
+    }
+
+    const end = Date.parse(row.at);
+    const index = briefs.findLastIndex((start) => start <= end);
+
+    return index === -1
+      ? []
+      : briefs
+          .splice(index, 1)
+          .map((start) => ({ stage: "lite review", start, end }));
+  });
+};
+
 export const stageMilestones = (
   fold: Fold,
   captures: readonly StoredCapture[],
-  startMs: number
+  startMs: number,
+  followUps: readonly FollowUp[]
 ): Milestone[] => {
   const base = baseMilestones(fold, captures, startMs);
-  const intervals = verificationIntervals(fold);
+  const fromMs = followUps[0]?.reopenedMs ?? Infinity;
 
-  if (!intervals.length) {
-    return base;
+  // From the first follow-up on, the clock reads implementation wherever no interval covers it.
+  let milestones: Milestone[] = [
+    ...base.filter(({ atMs }) => atMs < fromMs),
+    ...followUps.map(({ reopenedMs }): Milestone => ({
+      stage: "implementation",
+      atMs: reopenedMs,
+    })),
+  ];
+
+  // A later interval wins over an earlier one.
+  for (const interval of [
+    ...fullReviewIntervals(fold, captures, fromMs),
+    ...earlierVerificationIntervals(fold),
+    ...verificationIntervals(fold),
+    ...droppedVerificationIntervals(fold),
+    ...liteReviewIntervals(fold, captures),
+  ]) {
+    milestones = overlaid(milestones, interval);
   }
 
-  return [
-    ...base.filter(
-      (m) => !intervals.some((i) => i.start <= m.atMs && m.atMs <= i.end)
-    ),
-    ...intervals.flatMap((i): Milestone[] => [
-      { stage: "verification", atMs: i.start },
-      { stage: stageAt(base, i.end), atMs: i.end },
-    ]),
-  ].toSorted((a, b) => a.atMs - b.atMs);
+  return milestones;
 };
 
 // SECTION: round windows

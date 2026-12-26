@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-15
-- **Updated**: 2026-12-23
+- **Updated**: 2026-12-26
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0020 (diagnostics.json)
 
@@ -45,7 +45,9 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 - **Tier rollup:** Spend rolls up by Dispatch tier, so a maintainer sees which tier tuning moves.
 - **Reviewer yield:** Raised findings measure thoroughness, accepted and exclusive issues measure usefulness, and a cumulative total compares fairly only beside the rounds behind it.
 - **Shared columns:** The Role, Tier and Stage tables share their columns, so a reader compares one measure across them. A cache-read share column is left out because it nearly repeats `Cache hit`.
-- **Rejected: attributing host and subagent spend to a phase by time.** It guesses at overlap; that spend stays in the Stage table.
+- **Rejected: attributing host and subagent spend to a phase by time.** Phase spans can overlap and leave gaps, so it guesses; that spend is not in the Phases table. A follow-up differs: its borders are recorded and its spans never overlap, so each turn falls in at most one.
+- **Stages say what the work was, the Follow-ups table says when:** A follow-up holds several kinds of work, so `lite review` is a stage of its own and the table splits each follow-up by stage. One `follow-up` stage would hide the lite-review and walkthrough parts.
+- **A follow-up starts at the user's request:** Reading and thinking about the request belong to its cost, while the closing report of the delivery before it and earlier talk do not.
 - **Walkthrough turns come from recorded renders:** The walkthrough step has no fixed place in a run, so a time window misses story writing, and transcript text also matches mentions of a render and needs a reader per platform. Recording the render and the story write time needs only the time of each turn.
 - **One driver row per agent:** A row per agent and stage splits one costly agent into rows that each look small. Cost parts show what to change.
 - **Notes first, then findings by stake:** A retro note names a cause and a file to change, while an automatic finding names a symptom. Among automatic findings, an order by category puts seconds of lost time above most of a run's cost.

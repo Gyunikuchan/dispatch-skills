@@ -294,7 +294,7 @@ const expectedHead = (
     .map((row) => recordedHead(row))
     .findLast((head) => head !== undefined) ?? recheck.data.head;
 
-const prefixFold = (fold: Fold, seq: number): Fold => ({
+export const prefixFold = (fold: Fold, seq: number): Fold => ({
   ...fold,
   records: fold.records.filter((row) => row.seq <= seq),
 });

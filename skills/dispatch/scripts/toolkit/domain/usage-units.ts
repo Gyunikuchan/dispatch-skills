@@ -7,6 +7,7 @@ import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import {
   LIMITED_RESPONSE_BASES,
   STAGE_ORDER,
+  followUpAt,
   splitUsageKey,
   withoutActivity,
   MAX_RESPONSE_AGENTS,
@@ -119,6 +120,8 @@ export const cacheHitOf = (
 export interface Unit {
   platform: string;
   phase?: string;
+  /** The ordinal of the follow-up after delivery that the unit falls in. */
+  followUp?: number;
   stage: string;
   role: string;
   model: string;
@@ -153,6 +156,7 @@ export const unitSamples = (units: readonly Unit[]): UsageSample[] =>
 interface TurnRow {
   platform: string;
   stage: string;
+  followUp?: number;
   role: string;
   dispatchRole?: DispatchRole;
   usage?: ModelUsage;
@@ -327,6 +331,7 @@ const hostUnitOf = (
 ): Unit => ({
   platform,
   ...opt("phase", h.phase),
+  ...opt("followUp", h.followUp),
   stage: h.stage,
   role: h.role,
   model: h.model,
@@ -385,6 +390,15 @@ export const agentLabelsOf = (run: RunFacts) => {
   return { labels, unlabelled: unlabelled.size };
 };
 
+/** A launch belongs to the follow-up in which it started. */
+const followUpOfLaunch = (run: RunFacts, { startMs }: InvocationFacts) =>
+  startMs === undefined
+    ? undefined
+    : followUpAt(
+        (run.followUps ?? []).map((followUp) => followUp.startMs),
+        startMs
+      );
+
 export const unitsOf = (
   run: RunFacts,
   pricer: Pricer | undefined,
@@ -415,6 +429,7 @@ export const unitsOf = (
       ).map((unit) => ({
         ...unit,
         phase: launch.phase,
+        ...opt("followUp", followUpOfLaunch(run, launch)),
         launch,
         ...(label !== undefined && { agent: `${runPrefix}${label}` }),
       }));
@@ -443,6 +458,7 @@ export const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
   const out: TurnRow[] = units.map((u) => ({
     platform: u.platform,
     stage: u.stage,
+    ...opt("followUp", u.followUp),
     role: u.role,
     ...opt("dispatchRole", u.dispatchRole),
     ...(u.usage && { usage: u.usage }),
@@ -460,6 +476,7 @@ export const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
     }
 
     const stage = stageForPhase(run, i.phase);
+    const followUp = followUpOfLaunch(run, i);
 
     for (const r of i.responses ?? []) {
       if (r.role !== "subagent") {
@@ -477,6 +494,7 @@ export const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
       out.push({
         platform: i.platform,
         stage,
+        ...opt("followUp", followUp),
         role: "subagent",
         dispatchRole: r.dispatchRole ?? "unknown",
         cost: undefined,

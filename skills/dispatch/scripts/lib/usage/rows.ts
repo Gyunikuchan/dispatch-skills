@@ -79,6 +79,7 @@ export const STAGE_ORDER = [
   "implementation",
   "verification",
   "code review",
+  "lite review",
   "walkthrough",
   "delegate",
 ] as const;
@@ -281,6 +282,8 @@ export type UsageRow = ModelCall & { dispatchRole?: DispatchRole };
 export type HostUsageRow = {
   stage: HostStage;
   phase?: string;
+  /** The ordinal of the follow-up after delivery that its calls fall in; absent before the first. */
+  followUp?: number;
   role: HostRole;
   model: string;
   effort: string | null;
@@ -314,6 +317,8 @@ export interface HostUsageFacts {
   agentsDropped?: boolean;
   userTurns?: number;
   userTurnsByStage?: Partial<Record<HostStage, number>>;
+  /** One count per follow-up, in ordinal order. */
+  userTurnsByFollowUp?: number[];
   subagentCount?: number;
   maxSubagentDepth?: number;
   unavailable?: HostUnavailable;
@@ -405,14 +410,17 @@ export type SessionTree = Omit<StoreRead, "limited"> & {
 };
 
 export interface HostUsageResult {
-  rows: (UsageRow & { stage: HostStage })[];
+  rows: (UsageRow & { stage: HostStage; followUp?: number })[];
   /** In memory only, so a dedup can drop these sessions from the report. */
   childSessionIds?: string[];
+  /** The follow-up starts that this read took from a user message; in memory only. */
+  followUpStarts?: { reopenedMs: number; startMs: number }[];
   /** Per host subagent whose first prompt names launched prompt files: those files' digests and the subagent's first and last message time; in memory only, so a native slot can take its wall span. */
   subagentSpans?: { files: string[]; startMs: number; endMs: number }[];
   response?: ResponseSource;
   userTurns?: number;
   userTurnsByStage?: Partial<Record<HostStage, number>>;
+  userTurnsByFollowUp?: number[];
   unavailable?: HostUnavailable;
   notes?: HostNotes;
 }
@@ -677,3 +685,7 @@ export const labelActors = <R extends ModelCall>(
 
   return labels;
 };
+
+/** The ordinal of the last follow-up that started at or before `atMs`; undefined before the first. */
+export const followUpAt = (starts: readonly number[], atMs: number) =>
+  starts.findLastIndex((startMs) => startMs <= atMs) + 1 || undefined;

@@ -72,6 +72,7 @@ const JSON_KEYS = {
   roles: true,
   tiers: true,
   stages: true,
+  followUps: true,
   costDrivers: true,
   grounding: true,
   tokensByPlatform: true,

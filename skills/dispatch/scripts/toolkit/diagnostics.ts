@@ -31,6 +31,7 @@ import {
   roundTimingOf,
 } from "./diagnostics-rounds.ts";
 import {
+  followUpsOf,
   stageMilestones,
   roundWindows,
   roundMilestones,
@@ -184,6 +185,7 @@ const hostsOf = (
   phases: readonly PhaseMilestone[],
   roundPhases: readonly PhaseMilestone[],
   renders: ReturnType<typeof rendersOf>,
+  followUps: ReturnType<typeof followUpsOf>,
   context: HostRenderContext
 ) => {
   const { manifest, host, deps, envOnly = false, excludeWindows } = context;
@@ -197,8 +199,9 @@ const hostsOf = (
       deps,
       startMs,
       stages: Number.isFinite(startMs)
-        ? stageMilestones(fold, captures, startMs)
+        ? stageMilestones(fold, captures, startMs, followUps)
         : [],
+      followUps,
       phases,
       launches: {
         sessionName: path.basename(session),
@@ -373,6 +376,7 @@ const readRun = (
 
   const { phases, milestones } = phasesOf(captures, rounds, places);
   const windows = roundWindows(captures, places, fold.records);
+  const followUps = followUpsOf(fold);
 
   const hosts = hostsOf(
     session,
@@ -381,6 +385,7 @@ const readRun = (
     milestones,
     roundMilestones(windows),
     rendersOf(session, stored.filter(isRender)),
+    followUps,
     hostContext
   );
 
@@ -448,6 +453,15 @@ const readRun = (
     }),
     ...(hosts.usages.length > 0 && { hostUsages: hosts.usages }),
     ...(hosts.unread > 0 && { unreadHostSessions: hosts.unread }),
+    ...(followUps.length > 0 && {
+      followUps: followUps.map(({ reopenedMs, state, landedMs }) => ({
+        startMs:
+          hosts.followUpStarts.find((start) => start.reopenedMs === reopenedMs)
+            ?.startMs ?? reopenedMs,
+        state,
+        ...opt("landedMs", landedMs),
+      })),
+    }),
     ...(verifications.length > 0 && {
       verification: verificationOf(verifications),
     }),
