@@ -22,7 +22,7 @@ Once the last task has landed, read the [finish guide](implement-finish.md) in t
 
 ## Interruption recovery
 
-On re-entry, run `session reactivate`, then `status show --resume` before any implementation step; read only the session-relative evidence that its result indicates and run `action` at its procedure step. Single-word actions: `plan` and `approval` belong to grounding and approval; `writer` (`writer-open`) reconciles the host writer handle and never lands an active writer; `adjudicate` reads `evidence` and rules and repairs plan findings under [adjudication](../review-rules.md#adjudicate) and [fix steps](../review-rules.md#fix). Handling that the result cannot state:
+On re-entry, run `session reactivate`, then `status show --resume` before any implementation step; open the session-relative evidence that it names and run `action` at its procedure step. Single-word actions: `plan` and `approval` belong to grounding and approval; `writer` (`writer-open`) reconciles the host writer handle and never lands an active writer; `adjudicate` reads `evidence` and rules and repairs plan findings under [adjudication](../review-rules.md#adjudicate) and [fix steps](../review-rules.md#fix). Handling that the result cannot state:
 
 - `integration-conflict`: resolve as at landing, run `action`, then rerun `worktree land` with the same tasks.
 - `writer-open` with `untouched: true` (clean at base, no report): a live writer looks the same, so reconcile the host handle first. Only with no live handle for that launch, rerun its `worktree create` call and launch on the returned brief without `--relaunch`, as no old writer needs a stop. With a live or unknown handle, launch nothing.

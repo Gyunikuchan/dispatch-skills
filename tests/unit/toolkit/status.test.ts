@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
 import type { IncrementRow } from "../../../scripts/fixtures/brief-golden-inputs.ts";
+import { toPosixPath } from "../../../skills/dispatch/scripts/lib/fs-ext.ts";
 import {
   writeDb,
   writeManifestBody,
@@ -71,7 +72,7 @@ import {
   REJECTED_REVIEW,
   rejectMust,
 } from "./helpers/rejection.ts";
-import { withoutGuide } from "./helpers/resume-session.ts";
+import { resumeStep } from "./helpers/resume-session.ts";
 import {
   patchManifest,
   skipLowApproval,
@@ -421,7 +422,14 @@ const resumeShown = async (f: ReturnType<typeof sessionFixture>) => {
 };
 
 const resumeCompact = async (f: ReturnType<typeof sessionFixture>) =>
-  withoutGuide(await resumeShown(f));
+  resumeStep(await resumeShown(f));
+
+/** The next step with its guide; the `governing` table test owns the documents. */
+const resumeRoute = async (f: ReturnType<typeof sessionFixture>) => {
+  const { governing: _governing, ...route } = await resumeShown(f);
+
+  return route;
+};
 
 const UNREADABLE = {
   next: "inspect",
@@ -440,7 +448,7 @@ test("an unbound session resumes by the state of the specs in its folder", async
   const f = sessionFixture({ memory: true });
   const spec = path.join(f.session, "mission.spec.md");
 
-  const resume = async () => await resumeShown(f);
+  const resume = async () => await resumeRoute(f);
 
   fs.writeFileSync(spec, cleanSpec());
   assert.deepEqual(await resume(), unboundView("spec-unconfirmed"));
@@ -472,14 +480,156 @@ test("an unbound session resumes by the state of the specs in its folder", async
   assert.deepEqual(await resume(), unboundView("plan-pending", "plan"));
 });
 
+type Fixture = ReturnType<typeof sessionFixture>;
+
+const inFolder = (f: Fixture, name: string, source = cleanSpec()) => {
+  fs.writeFileSync(path.join(f.session, name), source);
+
+  return toPosixPath(path.relative(f.root, path.join(f.session, name)));
+};
+
+const confirmSpec = async (f: Fixture, source: string) =>
+  await appendOne(
+    f.session,
+    {
+      kind: "confirm",
+      key: "confirm",
+      by: "user",
+      quote: "confirmed",
+      data: { spec: artifactHash("spec", source) },
+    },
+    f.deps
+  );
+
+const corruptLedger = (f: Fixture) => {
+  writeDb(f.session, (tx) => {
+    tx.prepare(
+      "INSERT INTO ledger(seq, kind, key, by, at, record) VALUES (99, 'note', 'bad', 'tool', 'x', 'not json')"
+    ).run();
+  });
+};
+
+const OBJECTIVE = { objective: "Add CSV export" };
+
+const GOVERNING: readonly {
+  name: string;
+  arrange: (f: Fixture) => Promise<object> | object;
+}[] = [
+  {
+    name: "a bound spec and plan, over another spec in the folder",
+    arrange: async (f) => {
+      await bindPlan(f);
+      inFolder(f, "other.spec.md");
+
+      return { spec: "mission.spec.md", plan: "work.plan.md" };
+    },
+  },
+  {
+    name: "the confirmed spec among several in the folder",
+    arrange: async (f) => {
+      inFolder(f, "a.spec.md", cleanSpec(2));
+      const spec = inFolder(f, "b.spec.md");
+      await confirmSpec(f, cleanSpec());
+
+      return { spec };
+    },
+  },
+  {
+    name: "the only spec in the folder, confirmed or not",
+    arrange: async (f) => {
+      const spec = inFolder(f, "a.spec.md");
+      await confirmSpec(f, cleanSpec(2));
+
+      return { spec };
+    },
+  },
+  {
+    name: "no spec in the folder, one confirmed elsewhere",
+    arrange: async (f) => {
+      await confirmSpec(f, cleanSpec());
+
+      return OBJECTIVE;
+    },
+  },
+  {
+    name: "several specs and no match",
+    arrange: (f) => {
+      inFolder(f, "a.spec.md");
+      inFolder(f, "b.spec.md", cleanSpec(2));
+
+      return OBJECTIVE;
+    },
+  },
+  {
+    name: "an unreadable ledger and one spec",
+    arrange: (f) => {
+      const spec = inFolder(f, "a.spec.md");
+      corruptLedger(f);
+
+      return { spec };
+    },
+  },
+  {
+    name: "an unreadable ledger and several specs",
+    arrange: (f) => {
+      inFolder(f, "a.spec.md");
+      inFolder(f, "b.spec.md", cleanSpec(2));
+      corruptLedger(f);
+
+      return OBJECTIVE;
+    },
+  },
+];
+
+for (const { name, arrange } of GOVERNING) {
+  test(`resume names the governing documents: ${name}`, async () => {
+    const f = sessionFixture({ memory: true });
+    patchManifest(f.session, OBJECTIVE);
+    const expected = await arrange(f);
+
+    const { governing } = await resumeShown(f);
+
+    assert.deepEqual(governing, expected);
+  });
+}
+
+test("resume names the bound design of a design session", async () => {
+  const d = await designFixture([["I01", "none", "all", "none"]]);
+
+  const { governing } = await resumeShown(d.f);
+
+  assert.deepEqual(governing, {
+    spec: "mission.spec.md",
+    design: "work.design.md",
+  });
+});
+
+test("resume cuts a long objective and keeps a parseable summary", async () => {
+  const f = sessionFixture({ memory: true });
+  patchManifest(f.session, { objective: "é".repeat(3000) });
+
+  const { output } = await expectCall(f, 0, ["status", "show", "--resume"]);
+  const value = await resumeShown(f);
+  const { governing } = narrow(value, withFields({ governing: jsonObject }));
+  const objective = textValue(governing["objective"]);
+
+  assert.ok(Buffer.byteLength(objective, "utf-8") <= 300);
+  assert.match(objective, /^é+…$/u);
+
+  assert.partialDeepStrictEqual(parseJson(output.summary, jsonObject), {
+    next: "continue",
+    reason: "spec-missing",
+  });
+});
+
 test("a session without a spec resumes as spec-missing, on an empty ledger too", async () => {
   const f = sessionFixture({ memory: true });
 
-  assert.deepEqual(await resumeShown(f), unboundView("spec-missing"));
+  assert.deepEqual(await resumeRoute(f), unboundView("spec-missing"));
 
   await appenderOf(f)("note", "retained", { text: "Session retained" });
 
-  assert.deepEqual(await resumeShown(f), unboundView("spec-missing"));
+  assert.deepEqual(await resumeRoute(f), unboundView("spec-missing"));
 });
 
 test("a corrupt ledger record resumes as state-unreadable with its sequence as evidence", async () => {
@@ -491,7 +641,7 @@ test("a corrupt ledger record resumes as state-unreadable with its sequence as e
     ).run();
   });
 
-  const { evidence, ...view } = await resumeShown(f);
+  const { evidence, ...view } = await resumeCompact(f);
 
   assert.deepEqual(view, UNREADABLE);
   // The cause that follows the sequence is the JSON parser's own text.
@@ -1010,7 +1160,7 @@ for (const kind of ["traversing path", "link"] as const) {
       launchedWriter("T1", { path: stored, commit: base })
     );
 
-    assert.deepEqual(await resumeShown(f), UNREADABLE);
+    assert.deepEqual(await resumeCompact(f), UNREADABLE);
 
     const { value } = await expectCall(f, 0, ["status", "show"]);
 
@@ -1044,7 +1194,7 @@ test("status runs no Git for an integration path that leaves the session, and hi
     path: stored,
   });
 
-  assert.deepEqual(await resumeShown(f), UNREADABLE);
+  assert.deepEqual(await resumeCompact(f), UNREADABLE);
 
   const { value } = await expectCall(f, 0, ["status", "show"]);
   const Unavailable = withFields({ state: text, reason: text });
@@ -2895,7 +3045,7 @@ test("a completed design is complete only while a final-integration record names
 
   await d.integrate(DESIGN_HEAD);
 
-  assert.deepEqual(await resumeShown(d.f), {
+  assert.deepEqual(await resumeRoute(d.f), {
     next: "done",
     reason: "design-complete",
     guide: "references/verbs/design.md",
@@ -3304,7 +3454,7 @@ test("an increment session bound to a design without a plan still routes to plan
     writeManifestBody(tx, manifest);
   });
 
-  assert.deepEqual(await resumeShown(d.f), unboundView("plan-pending", "plan"));
+  assert.deepEqual(await resumeRoute(d.f), unboundView("plan-pending", "plan"));
 });
 
 test("an unreadable graph header resumes as state-unreadable with the graph-header defect as evidence", async () => {
@@ -3317,7 +3467,7 @@ test("an unreadable graph header resumes as state-unreadable with the graph-head
 
   d.f.artifact("work.design.md", legacy);
 
-  const { evidence, ...view } = await resumeShown(d.f);
+  const { evidence, ...view } = await resumeCompact(d.f);
 
   assert.deepEqual(view, { ...UNREADABLE, increments: [] });
   assert.match(textValue(evidence), /graph-header: /u);
@@ -3728,7 +3878,7 @@ test("an accepted MUST plan batch that round 2 re-reviews routes review-required
   await seedLiteRound(f, "plan-work.plan", "work.plan.md", {
     severity: "MUST",
   });
-  assert.deepEqual(await resumeShown(f), {
+  assert.deepEqual(await resumeRoute(f), {
     ...REVIEW_ROUTE,
     guide: "references/verbs/implement.md",
   });
@@ -3770,7 +3920,7 @@ test("an accepted design batch routes to its lite round or, with a MUST, to a fu
       });
 
       assert.deepEqual(
-        await resumeShown(d.f),
+        await resumeRoute(d.f),
         { ...expected, guide: "references/verbs/design.md" },
         `${severity} ${JSON.stringify(gates)}`
       );

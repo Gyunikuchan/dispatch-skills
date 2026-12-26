@@ -1,10 +1,12 @@
 import fs from "node:fs";
+import path from "node:path";
 
 import type { PhasePolicy } from "../lib/config-types.ts";
 import { inheritsModelEffort } from "../lib/platform-registry.ts";
 import type { Manifest } from "../lib/session.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { artifactKind, readSpec } from "./artifacts.ts";
+import { normalizeBindPath } from "./bind-path.ts";
 import { pendingRejectionWarnings } from "./confirmations.ts";
 import { storedPath } from "./contained-path.ts";
 import type { StoredPath } from "./contained-path.ts";
@@ -63,6 +65,7 @@ import { currentSnapshot, foldLedger } from "./ledger.ts";
 import { owedLite, owedLiteRound } from "./lite-debt.ts";
 import type { OwedRound } from "./lite-debt.ts";
 import { present } from "./narrow.ts";
+import { clipBytes } from "./output.ts";
 import { boundPlan, checks } from "./plan-view.ts";
 import type { Check } from "./plan-view.ts";
 import { proofWarnings } from "./proof-view.ts";
@@ -73,7 +76,7 @@ import {
   openEscalations,
   rowsOf,
 } from "./records.ts";
-import type { Fold, LedgerRecord } from "./records.ts";
+import type { BoundPaths, Fold, LedgerRecord } from "./records.ts";
 import { openRepositoryReports } from "./repository-reports.ts";
 import { admission } from "./review-admission.ts";
 import type { ReviewBudget } from "./review-admission.ts";
@@ -586,6 +589,7 @@ interface ResumeView {
   guide?: string;
   evidence?: string;
   round?: string;
+  governing: BoundPaths | { objective: string };
   owedLite?: OwedRound;
   untouched?: true;
   increments?: readonly IncrementEntry[];
@@ -916,6 +920,57 @@ const baselineIncomplete = async (
   );
 };
 
+const folderSpecs = (session: string) =>
+  entriesOrEmpty(session)
+    .filter((entry) => entry.isFile() && artifactKind(entry.name) === "spec")
+    .map(({ name }) => name);
+
+const confirmedSpec = (session: string, specs: readonly string[], fold: Fold) =>
+  specs.find(
+    (name) => confirmGate(fold, readSpec(session, name)?.hash).allowed
+  );
+
+const OBJECTIVE_MAX_BYTES = 300;
+
+/** The documents that rule the run, as repository-relative paths; the objective stands in while no spec can be named. */
+const governingDocuments = (
+  { session, manifest }: SessionScope,
+  fold: Fold | undefined
+): ResumeView["governing"] => {
+  const bound = fold && binding(fold);
+
+  if (bound) {
+    return bindPaths(bound);
+  }
+
+  try {
+    const specs = folderSpecs(session);
+
+    const name =
+      (fold && confirmedSpec(session, specs, fold)) ??
+      (specs.length === 1 ? specs[0] : undefined);
+
+    if (name !== undefined) {
+      const spec = normalizeBindPath(
+        path.resolve(session, name),
+        manifest.repositoryRoot,
+        process.platform
+      );
+
+      if ("path" in spec) {
+        return { spec: spec.path };
+      }
+    }
+  } catch {
+    // NOTE: the error path of `resumeStatus` calls this too, so a folder fault must not escape.
+  }
+
+  // NOTE: the manifest gate does not check `objective`, so a manifest without one must still resume.
+  return {
+    objective: clipBytes(manifest.objective ?? "", OBJECTIVE_MAX_BYTES),
+  };
+};
+
 /** A session with no bound plan or design has no bound spec, so its own files and records tell its state; a confirmed spec can lie outside the folder. */
 const unplannedReason = (
   { session, manifest }: SessionScope,
@@ -925,19 +980,15 @@ const unplannedReason = (
     return "plan-pending";
   }
 
-  const specs = entriesOrEmpty(session).filter(
-    (entry) => entry.isFile() && artifactKind(entry.name) === "spec"
-  );
+  const specs = folderSpecs(session);
 
   if (specs.length === 0) {
     return latest(fold, "confirm") ? "plan-pending" : "spec-missing";
   }
 
-  return specs.some(
-    ({ name }) => confirmGate(fold, readSpec(session, name)?.hash).allowed
-  )
-    ? "plan-pending"
-    : "spec-unconfirmed";
+  return confirmedSpec(session, specs, fold) === undefined
+    ? "spec-unconfirmed"
+    : "plan-pending";
 };
 
 // oxlint-disable-next-line eslint/complexity -- resume branches per fold tear, integration open state, and checkpoint ancestry.
@@ -985,6 +1036,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
         ...(guide !== undefined && { guide }),
         ...fields,
         ...(postFold && compactLateFixes(postFold)),
+        governing: governingDocuments(ctx, postFold),
       },
       ...(recoverySelection !== undefined && { recoverySelection }),
       ...(postFold && { postFold }),

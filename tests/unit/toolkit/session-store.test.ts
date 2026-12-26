@@ -345,5 +345,6 @@ test("a child seeded from a design session resumes from its own session database
     reason: "plan-pending",
     action: "plan",
     guide: "references/verbs/implement.md",
+    governing: { spec: "mission.spec.md", design: "increments.design.md" },
   });
 });

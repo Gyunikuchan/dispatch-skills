@@ -45,12 +45,12 @@ export const PLAN = planOf([
   },
 ]);
 
-export const withoutGuide = (value: unknown) => {
+export const resumeStep = (value: unknown) => {
   assert.ok(jsonObject(value));
 
-  const { guide: _guide, ...rest } = value;
+  const { guide: _guide, governing: _governing, ...step } = value;
 
-  return rest;
+  return step;
 };
 
 // A session of PLAN whose integration and writer checkouts live in the Git model; each helper appends the records that the toolkit writes between two resumes.
@@ -150,7 +150,7 @@ export const resumeSession = async (
     resume: async () => {
       const { value } = await shown();
 
-      return withoutGuide(value);
+      return resumeStep(value);
     },
     guide: async () => {
       const { value } = await shown();
