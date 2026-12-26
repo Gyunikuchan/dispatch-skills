@@ -2,7 +2,7 @@
 
 [![Version](https://img.shields.io/badge/version-v0.9.4-blue.svg)](package.json) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) [![Node.js](https://img.shields.io/badge/node-%5E22.23.5%20%7C%7C%20%3E%3D24.11-brightgreen.svg)](package.json)
 
-![Dispatch Skills — Orchestrator, Explorers, Reviewers, Writers, Verifiers, and Cleaners](docs/assets/banner.webp)
+![Dispatch Skills — Orchestrator, Explorers, Writers, Reviewers, and Verifiers](docs/assets/banner.webp)
 
 **Dispatch makes your coding agent your deputy:** it orchestrates native subagents and external platform delegates to deliver verified work at proportional cost and minimal routine coordination. Type `/dispatch`, confirm what you want, and get back **one local commit** with a walkthrough of the evidence: one HTML page that opens in any browser and that you can pass on. Your agent settles everything evidence can settle and asks you only for the decisions that are yours.
 
