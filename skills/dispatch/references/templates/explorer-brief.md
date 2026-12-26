@@ -1,5 +1,9 @@
 # Explorer brief
 
+<!-- nesting -->
+You are the explorer lead for the whole topic.
+
+<!-- /nesting -->
 ## Objective
 
 {{objective}}
@@ -26,11 +30,11 @@ Reading budget for this host: {{budget}}.<!-- solo --> Finish the topic whole in
 
 <!-- nesting -->
 
-Work solo by default. Add up the file and command output that you expect to read, and look for a split only above the budget. The budget only decides whether to split; it never ends coverage early.
+Work solo by default. Add up the file and command output you expect to read, and look for a split only above the budget. The budget only decides whether to split; it never ends coverage early.
 
 After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining reading within the budget, at most four, as each adds claims to verify.
 
-If no independent sub-topic qualifies, coherent single-topic work stays solo past the budget: finish it whole.
+If none qualifies, stay solo past the budget and finish the topic whole.
 
 {{dispatchRules}}
 
