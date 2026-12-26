@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-03
-- **Updated**: 2026-12-23
+- **Updated**: 2026-12-26
 - **Audience**: Maintainers
 
 ## Context
@@ -30,6 +30,8 @@ The orchestrator needs only the rules that it acts on, and the [platforms refere
 - **Private server per command:** Each run and each settings inspection starts its own server with `--standalone` ([private launches](../../skills/dispatch/references/platforms.md#opencode-private-launches)); the doctor probe also runs `--standalone debug agents`. Each server uses the filtered environment of its invocation. One run argument builder serves the CLI, Desktop and VS Code adapter modes.
 - **No shared-service fallback:** A binary that rejects `--standalone` fails, and Dispatch never falls back to the shared service. Inline `OPENCODE_CONFIG_CONTENT` is refused. Why: Dispatch cannot verify the effective config in either case. Dispatch does not edit global settings or stop the shared service.
 - **Bounded teardown:** OpenCode commands use Windows process-tree or POSIX process-group termination and report a lifecycle failure without confirmed exit evidence ([private launches](../../skills/dispatch/references/platforms.md#opencode-private-launches)). Only OpenCode needs this proof, because each command starts a server that can outlive the CLI. For other platforms, Dispatch stops the process tree and waits for the CLI alone.
+- **Config output stays off disk:** `opencode debug config` (which can print API keys) and `taskkill` omit the log file path so resolved configuration never lands in a temporary file.
+- **Dead-holder GPU lock takeover:** A dead lock holder no longer blocks the OpenCode GPU lock (older and newer Dispatch versions do not coordinate takeover, so do not run them side by side).
 
 ## Consequences
 

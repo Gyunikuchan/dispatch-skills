@@ -76,7 +76,7 @@ The [review rules](../../skills/dispatch/references/review-rules.md) own the pro
 
 ### Step-back
 
-- **Trigger:** From round 2, `review run` saves `stepBack` in `findings.json` when any condition holds. No agent reference states them, because the script computes them (`toolkit/findings.ts`, `toolkit/domain/finding-units.ts`):
+- **Trigger:** From round 2, `review run` saves `stepBack` in `findings.json` when any condition holds. No agent reference states them, because the script computes them (`skills/dispatch/scripts/toolkit/findings.ts`, `skills/dispatch/scripts/toolkit/domain/finding-units.ts`):
   - **Hot streak:** A unit has `hotStreak` of at least 2. A unit is hot in a round when it has a finding and had an accepted finding in the previous round. The `artifact` and `unresolved` units are never hot.
   - **MUST recurrence:** A unit that had an accepted MUST fix in the previous round draws a MUST again. MUST status is the higher of the stored and ruling-corrected severity. An unresolved locus never counts. The marker lists the units of both unit conditions.
   - **Fix-induced share:** At least two findings of the round, and more than half of them, are fix-induced. The marker holds `[count, total]`.

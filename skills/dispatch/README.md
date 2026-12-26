@@ -49,7 +49,7 @@ Typical runs:
 /dispatch review code: main..HEAD
 
 # Ask one platform and model directly, then check its answer against your code
-/dispatch (codex): Ask gpt-6.1-terra at max effort: does the cache invalidation have a race?
+/dispatch (codex): Ask gpt-6.3-astra at max effort: does the cache invalidation have a race?
 ```
 
 - **Level** (`low`, `medium`, `high`, `xhigh`, `max`): how strong the models are and how hard the reviews push. Leave it out and Dispatch proposes one; `xhigh` and `max` run only when you ask.
@@ -69,7 +69,7 @@ Not sure whether you need `plan` or `design`? Ask for either; Dispatch recommend
 
 ## What happens in a run
 
-`implement` runs the full workflow; the other verbs run part of it.
+`implement` runs the full workflow; the other verbs run part of it. ✋ marks the planned points where Dispatch waits for you.
 
 ```mermaid
 flowchart TD
@@ -111,7 +111,7 @@ flowchart TD
         Verify["🧪 Verifier runs it to<br/>prove the behaviour"] --> Rule["⚖️ Your agent checks each<br/>finding against the code"]
         Review["⚡ Independent reviewers<br/>review the code"] --> Rule
         Rule --> Fixes["🛠️ Accepted fixes land,<br/>affected tests run"]
-        Fixes --> Final["✅ All plan checks again<br/>if the tree changed"]
+        Fixes --> Final["✅ Re-review, full checks &<br/>re-verify if changed"]
     end
 
     Prove --> Deliver
@@ -153,13 +153,15 @@ Questions, code reviews and `verify` have no spec or plan approval. A plan or de
 
 Start each Markdown document at **At a Glance**. `> [!IMPORTANT]` marks a decision for you.
 
-To pass the walkthrough on, send the file: GitHub and Gmail show HTML as raw code, so the recipient downloads it and opens it in a browser. It holds source code from the change.
+To pass the walkthrough on, send the HTML file for the recipient to open in a browser; see [the walkthrough page](references/readme/implement.md#the-walkthrough-page) for sharing and privacy details.
+
+For document layers, roles, tiers, session layout and diagnostics, see [Concepts](references/readme/concepts.md).
 
 ## Safety and your branch
 
 - **One local commit:** Dispatch works in its own worktrees and lands the verified result as one commit on your current branch. Your approval of the plan covers it, and the prompt says so. A change that you ask for after delivery gets its own commit. Dispatch never pushes or opens a PR. Undo a commit with `git revert`.
 - **Your work is safe:** your checkout stays untouched until delivery, and delivery refuses rather than overwrite your uncommitted changes.
-- **Contained platform delegates:** external agents run without your ambient credentials, inside an OS sandbox where the platform has one, and reviewers work read-only: they output only their reply, launch no subagents and run no test or build command. [Sandboxing](references/readme/configuration.md#sandboxing-and-platform-details) has the per-platform details.
+- **Contained platform delegates:** external agents run headless with read and write access, ambient credentials stripped, inside an OS sandbox where the platform has one. Review briefs instruct reviewers to work read-only: output only their reply, launch no subagents and run no test or build command. [Sandboxing](references/readme/configuration.md#sandboxing-and-platform-details) has the per-platform details.
 - **Interrupted runs resume:** reuse the same chat, or ask your agent to list Dispatch sessions and pick one.
 
 ## If something goes wrong

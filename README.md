@@ -65,7 +65,7 @@ flowchart TD
         Verify["🧪 Verifier runs it to<br/>prove the behaviour"] --> Rule["⚖️ Your agent checks each<br/>finding against the code"]
         Review["⚡ Independent reviewers<br/>review the code"] --> Rule
         Rule --> Fixes["🛠️ Accepted fixes land,<br/>affected tests run"]
-        Fixes --> Final["✅ All plan checks again<br/>if the tree changed"]
+        Fixes --> Final["✅ Re-review, full checks &<br/>re-verify if changed"]
     end
 
     Prove --> Deliver
@@ -92,21 +92,17 @@ flowchart TD
 # Ask a question: explorers read the code, and your agent answers with checked, cited facts
 /dispatch: Why do expired sessions sometimes survive a restart?
 
-# Plan a change: you confirm a spec, then reviewers attack the plan at high depth; stops at the approved plan
-/dispatch high plan: Add idempotency keys to webhook delivery
-
 # Build a change: the full workflow, ending in one local commit
 /dispatch implement: Add CSV export to the reports page
-
-# Prove behaviour by running it: a verifier lead exercises the feature and reports graded evidence and its limits
-/dispatch verify: CSV export includes every row the reports page shows
 
 # Review your branch's commits: your agent rules on each finding and fixes the accepted ones
 /dispatch review code: main..HEAD
 
 # Ask one platform and model directly, then check its answer against your code
-/dispatch (codex): Ask gpt-6.1-terra at max effort: does the cache invalidation have a race?
+/dispatch (codex): Ask gpt-6.3-astra at max effort: does the cache invalidation have a race?
 ```
+
+See [all commands and examples](skills/dispatch/README.md#commands) for `plan`, `design`, `verify`, levels and pins.
 
 ## Install
 
@@ -137,10 +133,11 @@ Optional extras:
 ## Learn more
 
 - [Dispatch guide](skills/dispatch/README.md): commands, verbs, approvals, safety and recovery
+- [Concepts](skills/dispatch/references/readme/concepts.md): document layers, roles, tiers, session layout and diagnostics
 - [Configuration](skills/dispatch/references/readme/configuration.md): models per tier, levels, pins, sandboxing and cost rates
 - [Troubleshooting](skills/dispatch/references/readme/troubleshooting.md): setup errors, resuming sessions and diagnostics
 - Aliases: `dispatch-plan`, `dispatch-implement`, `dispatch-verify` and `dispatch-code-review` map familiar slash commands to `/dispatch`
-- Contributing: see [AGENTS.md](AGENTS.md) and [CHANGELOG.md](CHANGELOG.md)
+- Contributing: see [AGENTS.md](AGENTS.md), [CHANGELOG.md](CHANGELOG.md) and [ADRs](docs/decisions/README.md)
 
 ## License
 

@@ -2,6 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-25
+- **Updated**: 2026-12-26
 - **Audience**: Maintainers
 
 ## Context
