@@ -62,7 +62,7 @@ import type {
 import { joinWarnings } from "./domain/format.ts";
 import { clockFromRequests } from "./domain/host-calls.ts";
 import { reviewStageOf } from "./domain/ids.ts";
-import { DROPPED_PHASE, stageTimesOf } from "./domain/stages.ts";
+import { DROPPED_PHASE, stageTimesOf, userWaitsOf } from "./domain/stages.ts";
 import type { Milestone, PhaseMilestone } from "./domain/stages.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { diagnosticsOn } from "./host-config.ts";
@@ -439,6 +439,27 @@ const readRun = (
   );
 
   const completed = captures.filter(({ result }) => result).length;
+  const clock = clockFromRequests(stages, hosts.followUpStarts);
+
+  // Render calls and killed calls are work too; a killed one has only its start.
+  const work = [
+    ...stored.map(({ start, result }) => ({
+      start,
+      end: result?.end ?? start,
+    })),
+    ...hosts.activity,
+  ];
+
+  // A ledger record older than the first recorded call shows that earlier calls went unrecorded. Seeded records carry the creation time, and their call is recorded in the design session.
+  const firstCall = stored.find((capture) => !isRender(capture))?.start;
+
+  const unrecordedStart =
+    firstCall !== undefined &&
+    fold.records.some(({ at }) => {
+      const atMs = Date.parse(at);
+
+      return atMs > createdMs && atMs < firstCall;
+    });
 
   const faults = {
     corrupt: problems.corrupt + store.corrupt,
@@ -474,11 +495,17 @@ const readRun = (
     ...opt("captureSpan", captureSpan),
     ...(captureSpan &&
       stages.length > 0 && {
-        stageTimes: stageTimesOf(
-          clockFromRequests(stages, hosts.followUpStarts),
-          captureSpan
-        ),
+        stageTimes: stageTimesOf(clock, captureSpan),
+        ...(hosts.userMessageTimes && {
+          userWaits: userWaitsOf(
+            clock,
+            captureSpan,
+            hosts.userMessageTimes,
+            work
+          ),
+        }),
       }),
+    ...opt("usageUntil", hosts.usageUntil),
     os: process.platform,
     ...(hostNames.length && { hosts: hostNames }),
     ...startOf(captures, hostContext),
@@ -511,7 +538,10 @@ const readRun = (
     collection: {
       completed,
       ...faults,
-      partial: Object.values(faults).reduce((sum, times) => sum + times, 0),
+      partial: Object.values(faults).reduce(
+        (sum, times) => sum + times,
+        Number(unrecordedStart)
+      ),
     },
     provenance: provenanceOf(captures),
     ...(recoverySelections.length && { recoverySelections }),
@@ -596,15 +626,19 @@ export const writeDiagnosticsPair = (
   }
 };
 
-/** Renders the report as an extra of another command: a failure gives no path and a warning, never an error. */
-export const optionalDiagnostics = (
+/** What one render reads of the session, or the warning that says why it could not. */
+type Measurement =
+  | { runs: RunFacts[]; pricer: Pricer | undefined }
+  | { failure: string };
+
+export const measureRun = (
   session: string,
   fold: Fold,
   outcome: string,
   host: HostRenderContext &
     Pick<HandlerContext, "config"> & { deps: Pick<CliDeps, "skillRoot"> },
   siblings: readonly RunRead[] = []
-): Partial<DiagnosticsWritten> => {
+): Measurement => {
   try {
     const own = readRun(session, fold, outcome, {
       ...host,
@@ -618,19 +652,37 @@ export const optionalDiagnostics = (
         ? rowsInSeveralRuns(runs.map(({ hostLog }) => hostLog))
         : [];
 
-    return writeDiagnosticsPair(
-      session,
-      runs.map(({ facts }, index) => {
+    return {
+      runs: runs.map(({ facts }, index) => {
         const repeated = shared[index] ?? 0;
 
         return repeated > 0 ? { ...facts, usageCountedOnce: repeated } : facts;
       }),
-      loadPricing(host.deps.skillRoot, host.config)
-    );
+      pricer: loadPricing(host.deps.skillRoot, host.config),
+    };
+  } catch (error) {
+    return { failure: failureText("diagnostics render failed", error) };
+  }
+};
+
+/** Writes the report as an extra of another command: a failure gives no path and a warning, never an error. */
+export const writeMeasured = (
+  session: string,
+  measurement: Measurement
+): Partial<DiagnosticsWritten> => {
+  if ("failure" in measurement) {
+    return { warning: measurement.failure };
+  }
+
+  try {
+    return writeDiagnosticsPair(session, measurement.runs, measurement.pricer);
   } catch (error) {
     return { warning: failureText("diagnostics render failed", error) };
   }
 };
+
+export const optionalDiagnostics = (...run: Parameters<typeof measureRun>) =>
+  writeMeasured(run[0], measureRun(...run));
 
 const incrementRuns = (
   fold: Fold,

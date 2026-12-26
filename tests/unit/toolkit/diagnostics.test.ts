@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
+import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { writeDiagnosticsPair } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { uncached } from "../../../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
@@ -15,6 +16,7 @@ import { saveRound } from "../../helpers/review-round.ts";
 import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { usageFs } from "../../helpers/usage-fs.ts";
 import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";
 import {
   workloadCapture,
@@ -455,4 +457,45 @@ test("uncached tokens add reasoning only where the platform counts it apart from
   assert.equal(uncached(usage, "opencode"), 22);
   assert.equal(uncached(usage, "claude"), 17);
   assert.equal(uncached(usage, undefined), 17);
+});
+
+const partialAfter = (recordAtMs: number) => {
+  const f = sessionFixture({ memory: true });
+  writeTimedCapture(f.session, "first", { start: 5000, end: 6000 });
+  // A render alone is no recorded start.
+  writeCapture(
+    f.session,
+    "render.json",
+    captureBody("report-render", { start: 100, end: 200 })
+  );
+
+  const record = ledgerRow({
+    seq: 1,
+    key: "level",
+    by: "tool",
+    kind: "level",
+    at: new Date(recordAtMs).toISOString(),
+    data: { level: "low" },
+  });
+
+  return sessionFacts(
+    f.session,
+    { records: [record], lastSeq: 1 },
+    "complete",
+    {
+      manifest: {
+        ...readManifest(f.session),
+        createdAt: new Date(1000).toISOString(),
+      },
+      host: null,
+      deps: { env: {}, clock: () => 0, hostUsageFs: usageFs({}) },
+    }
+  ).collection.partial;
+};
+
+test("a ledger record older than the first recorded call makes the collection partial, a seeded record does not", () => {
+  assert.equal(partialAfter(3000), 1);
+  // Seeding stamps its records with the creation time of the session.
+  assert.equal(partialAfter(1000), 0);
+  assert.equal(partialAfter(7000), 0);
 });

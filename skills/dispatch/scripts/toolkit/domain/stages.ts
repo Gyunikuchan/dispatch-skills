@@ -79,6 +79,49 @@ export const stageTimesOf = (
   return times;
 };
 
+/**
+ * The milliseconds that the run waited for the user, by the stage that the clock reads, within `span`.
+ * A wait runs to a message from the end of the work that had started before it. There is none while that work still runs, or after an earlier message of the same gap.
+ */
+export const userWaitsOf = (
+  clock: readonly Milestone[],
+  span: { start: number; end: number },
+  messages: readonly number[],
+  work: readonly { start: number; end: number }[]
+) => {
+  const waits: Partial<Record<HostStage, number>> = {};
+  let previous = -Infinity;
+
+  for (const atMs of messages.toSorted((a, b) => a - b)) {
+    let workEnd = -Infinity;
+
+    for (const { start, end } of work) {
+      if (start < atMs && end > workEnd) {
+        workEnd = end;
+      }
+    }
+
+    if (previous < workEnd) {
+      const times = stageTimesOf(clock, {
+        start: Math.max(workEnd, span.start),
+        end: Math.min(atMs, span.end),
+      });
+
+      for (const stage of STAGE_ORDER) {
+        const ms = times[stage];
+
+        if (ms !== undefined) {
+          waits[stage] = (waits[stage] ?? 0) + ms;
+        }
+      }
+    }
+
+    previous = atMs;
+  }
+
+  return waits;
+};
+
 export const phaseAt = (phases: readonly PhaseMilestone[], ms: number) => {
   let selected: PhaseMilestone | undefined;
 

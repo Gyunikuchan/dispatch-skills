@@ -5,6 +5,7 @@ import type { Pricer } from "../../lib/pricing.ts";
 import { MAX_RESPONSE_AGENTS } from "../../lib/usage/folds.ts";
 import {
   costCoverage,
+  isLowerBound,
   coverageCountsOf,
   gapRolesOf,
   hostRecordsOf,
@@ -150,7 +151,7 @@ const coverageNotesOf = (
 ];
 
 /** `notes` only feeds the printed Coverage cell. */
-const spendRowsOf = <V extends object>(
+const spendRowsOf = <V extends object, L = never>(
   groups: readonly {
     cost: Cost;
     tokens: number;
@@ -158,6 +159,8 @@ const spendRowsOf = <V extends object>(
     counts: Omit<TurnRowValues, "share" | "cost" | "tokens">;
     own: V;
     notes: readonly string[];
+    /** Kept beside `value`, which the report files hold. */
+    lowerBound?: L;
   }[],
   isLast: (own: V) => boolean = () => false
 ) => {
@@ -176,6 +179,7 @@ const spendRowsOf = <V extends object>(
       ...g.own,
     },
     notes: g.notes,
+    lowerBound: g.lowerBound,
   }));
 };
 
@@ -219,6 +223,18 @@ const stageTimeOf = (
     ? { state: "lowerBound", value: time.value, unmeasured: open }
     : time;
 };
+
+/** A measured run that never waited in the stage gives it 0 ms; no stage asks for the whole run. */
+const userWaitOf = (runs: readonly RunFacts[], stage?: HostStage) =>
+  countOf(
+    runs.map(
+      ({ userWaits }) =>
+        userWaits &&
+        (stage === undefined
+          ? Object.values(userWaits).reduce((total, ms) => total + ms, 0)
+          : (userWaits[stage] ?? 0))
+    )
+  );
 
 const earliestStartOf = (runs: readonly RunFacts[]) =>
   runs
@@ -413,7 +429,7 @@ const followUpRowsOf = (
   { run, units }: PricedRun,
   turnRows: ReturnType<typeof turnRowsOf>,
   runNumber: number
-): FollowUpRowValues[] => {
+): { value: FollowUpRowValues; lowerBound: boolean }[] => {
   const followUps = run.followUps ?? [];
   const records = hostRecordsOf(run);
   const gapRoles = gapRolesOf(run);
@@ -438,7 +454,15 @@ const followUpRowsOf = (
       .map(([stage, rows]) => ({ stage, ...costBasisOf(rows) }))
       .toSorted(byCost);
 
-    return {
+    const lowerBound = ROLE_KEYS.some((role) =>
+      isLowerBound(
+        role,
+        ownUnits.filter((u) => u.role === role),
+        [run]
+      )
+    );
+
+    const row: FollowUpRowValues = {
       run: runNumber,
       followUp: index + 1,
       state,
@@ -466,6 +490,8 @@ const followUpRowsOf = (
         tokens: tokenCountOf(s),
       })),
     };
+
+    return { value: row, lowerBound };
   });
 };
 
@@ -650,6 +676,7 @@ export const reportData = (
         userTurns: role === "host" ? userTurnsTotal : NOT_APPLICABLE_COUNT,
         ...usageCountsOf(tRows, roleGapUnits(role)),
       },
+      lowerBound: isLowerBound(role, rUnits, runs),
       own: {
         role,
         label: ROLE_LABELS[role],
@@ -707,6 +734,7 @@ export const reportData = (
       ...STAGE_ORDER.filter(
         (s) =>
           allTurnRows.some((r) => r.stage === s) ||
+          runs.some((run) => run.stageTimes?.[s] !== undefined) ||
           runs.some(
             (run) =>
               run.hostUsages?.some(
@@ -738,6 +766,8 @@ export const reportData = (
 
     const stPartial = sUnits.some((u) => roleGap(u.role));
 
+    const timeMs = hostStage ? stageTimeOf(runs, hostStage) : UNAVAILABLE_COUNT;
+
     const { coverage, notes } = groupCoverageOf(
       sUnits,
       ["host", "subagent"].filter((role) => sUnits.some((u) => u.role === role))
@@ -754,6 +784,14 @@ export const reportData = (
 
     return {
       ...costBasisOf(sUnits),
+      // One flag for each part, in the order of `ROLE_KEYS`.
+      lowerBound: ROLE_KEYS.map((role) =>
+        isLowerBound(
+          role,
+          sUnits.filter((u) => u.role === role),
+          runs
+        )
+      ),
       counts: {
         cacheHit: cacheHitOf(sUnits, stPartial),
         userTurns,
@@ -761,7 +799,11 @@ export const reportData = (
       },
       own: {
         stage,
-        timeMs: hostStage ? stageTimeOf(runs, hostStage) : UNAVAILABLE_COUNT,
+        timeMs,
+        userWaitMs:
+          timeMs.state === "unavailable"
+            ? UNAVAILABLE_COUNT
+            : userWaitOf(runs, hostStage),
         hostCost: costOfRole("host"),
         subagentCost: costOfRole("subagent"),
         delegateCost: costOfRole("delegate"),
@@ -812,12 +854,17 @@ export const reportData = (
     ];
   });
 
-  const followUpCut = capList(
+  const followUpRows = capList(
     priced.flatMap((run, index) =>
       followUpRowsOf(run, defined(turnRowsByRun[index]), index + 1)
     ),
     LIST_CAPS.followUpRows
   );
+
+  const followUpCut = {
+    ...followUpRows,
+    kept: followUpRows.kept.map((row) => row.value),
+  };
 
   const tiersShown = allTurnRows.some((r) => r.role !== "host")
     ? tierGroups
@@ -835,7 +882,7 @@ export const reportData = (
         (u) => (u.rebuilds?.count ?? 0) > 0 && u.rebuildCost?.priced !== true
       ));
 
-  const drivers = costDriversOf(allUnits);
+  const drivers = costDriversOf(allUnits, runs);
   const [topDriver] = drivers?.rows ?? [];
   const contextValues = contextSourcesOf(hostRecords);
 
@@ -858,6 +905,7 @@ export const reportData = (
   const summaryValues: SummaryValues = {
     runs: runs.length,
     captureSpanMs: captureSpanOf(runs),
+    userWaitMs: userWaitOf(runs),
     toolkitMs: countOf([
       sum(runs.flatMap((run) => run.phases.map((p) => p.wallMs))),
     ]),
@@ -1028,6 +1076,7 @@ export const reportData = (
     roleRows: spendRowsOf(roleGroups),
     stageRows: spendRowsOf(stageGroups, ({ stage }) => isUnattributed(stage)),
     followUpCut,
+    followUpLowerBounds: followUpRows.kept.map((row) => row.lowerBound),
     summaryValues,
     drivers,
     sections,

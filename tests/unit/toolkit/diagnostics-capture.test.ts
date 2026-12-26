@@ -954,9 +954,13 @@ const pendingHandler: Handler = async () => ({
   value: { pending: [] },
 });
 
-test("disabled toolkit diagnostics add no fields or artifacts and diagnostic I/O cannot change a result", async () => {
+test("disabled diagnostics record the call and change no output, and diagnostic I/O cannot change a result", async () => {
+  const replies = [];
+
   for (const enabled of [false, true]) {
     const f = diagnosedSession({ enabled });
+    let now = 0;
+    f.deps.clock = () => (now += 1000);
 
     if (enabled) {
       dropDocs(f.session);
@@ -971,12 +975,81 @@ test("disabled toolkit diagnostics add no fields or artifacts and diagnostic I/O
 
     assert.equal(output.reason, "native-pending");
     assert.doesNotMatch(JSON.stringify(output), /diagnostic|retro/u);
+    replies.push([output.ok, output.reason, output.summary]);
 
     if (!enabled) {
-      assert.deepEqual(listCaptures(f.session), []);
+      assert.partialDeepStrictEqual(onlyCapture(f.session), {
+        start: 1000,
+        result: { end: 2000, outcome: "native-pending" },
+      });
     }
   }
+
+  assert.deepEqual(replies[0], replies[1]);
 });
+
+for (const [label, configured] of [
+  ["diagnostics off", true],
+  ["no config file", false],
+] as const) {
+  test(`with ${label}, a delegate launch records times, host session and usage, and a failing store changes no result`, async () => {
+    const f = configured
+      ? diagnosedSession({ enabled: false })
+      : sessionFixture({ memory: true });
+
+    if (!configured) {
+      f.deps.skillRoot = path.join(f.root, "no-config");
+    }
+
+    f.deps.clock = () => 5000;
+    f.deps.env = { CLAUDE_CODE_SESSION_ID: "host-thread-1" };
+    f.deps.delegate = reportingDelegate(async () => ({
+      outcome: { status: "ok", text: "answer", sessionId: null },
+      invocations: [
+        {
+          platform: "codex",
+          model: "m",
+          effort: null,
+          mode: "cli",
+          launched: true,
+          outcome: "ok",
+          usage: { input: 60, output: 10, provenance: "stdout" },
+        },
+      ],
+    }));
+
+    const handler: Handler = async ({ deps }) => {
+      await deps.delegate("codex", slotRequest(f.session, "codex[0]"), "cli");
+
+      return { ok: true, exit: 0, summary: "done", value: null };
+    };
+
+    const run = async () => {
+      const { output } = await expectCall(
+        f,
+        0,
+        ["delegate", "run", "--host", "claude"],
+        { handler }
+      );
+
+      return [output.ok, output.summary];
+    };
+
+    const recorded = await run();
+    const capture = onlyCapture(f.session);
+
+    assert.partialDeepStrictEqual(capture, {
+      start: 5000,
+      hostId: "host-thread-1",
+      result: { end: 5000 },
+      invocations: [{ usage: { input: 60, output: 10 } }],
+    });
+    assert.equal("config" in capture, configured);
+
+    dropDocs(f.session);
+    assert.deepEqual(await run(), recorded);
+  });
+}
 
 test("diagnostics keep durable attempts across a later crash and exclude cumulative or unlaunched usage", async () => {
   const f = diagnosedSession();
@@ -1146,30 +1219,44 @@ test("capture records the raw host id beside an unchanged host thread", () => {
   }
 });
 
-test("refusal message is captured when enabled and absent when disabled", () => {
+test("refusal message and recovery selection are captured only when diagnostics are on", () => {
   const summary =
     "Unknown value incrementFacts in /Users/alice/Client Acme/plan.md";
 
   const captureOf = (enabled: boolean) => {
     const f = diagnosedSession({ enabled });
 
-    const observer = observe(f, "delegate run");
-
-    observer?.finish({
+    defined(observe(f, "delegate run")).finish({
       ok: false,
       reason: "invalid-input",
       summary,
       value: null,
     });
 
+    const resumeRef = defined(observe(f, "status show")).finish({
+      ok: true,
+      summary: "done",
+      value: null,
+      recoverySelection: {
+        review: "code-integration",
+        targetHash: "a".repeat(64),
+        round: 1,
+        generation: 1,
+      },
+    });
+
     return {
+      resumeRef,
       bodies: captureBodies(f.session),
       rejected: sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete")
         .rejectedTools,
     };
   };
 
-  const { bodies, rejected } = captureOf(true);
+  const { bodies, rejected, resumeRef } = captureOf(true);
+
+  assert.equal(typeof resumeRef, "string");
+  assert.match(JSON.stringify(bodies), /recoverySelection/u);
 
   assert.deepEqual(rejected, [
     {
@@ -1180,7 +1267,17 @@ test("refusal message is captured when enabled and absent when disabled", () => 
     },
   ]);
   assert.doesNotMatch(JSON.stringify(bodies), /alice|Acme|plan\.md/u);
-  assert.deepEqual(captureOf(false), { bodies: [], rejected: [] });
+  const off = captureOf(false);
+
+  assert.equal(off.resumeRef, undefined);
+  assert.equal(off.bodies.length, 2);
+  assert.doesNotMatch(
+    JSON.stringify(off.bodies),
+    /recoverySelection|message|incrementFacts/u
+  );
+  assert.deepEqual(off.rejected, [
+    { tool: "delegate", action: "run", cls: "invalid-input" },
+  ]);
 
   // A hand-edited capture passes the same allowlist on read.
   assert.deepEqual(

@@ -208,6 +208,8 @@ export interface StoreRead {
   calls: ModelCall[];
   /** Absent when the store does not tell. */
   userMessages?: number[];
+  /** When the user answered a question of the host's question tool; an answer is no message of its own. */
+  questionAnswers?: number[];
   agents?: { id: string; launchPrompt?: string | undefined }[];
   /** Every message of the root session in order, also outside the query window; absent when the store does not tell. */
   contextMessages?: ContextMessage[];

@@ -48,13 +48,17 @@ export const readSessionTree = (
   // A repeated record leaves open which of the two is the response.
   const repeated = calls.some((call) => call.skip === "repeat");
 
+  const inWindow = (atMs: number) =>
+    atMs >= query.startMs && atMs <= query.endMs;
+
   return {
     ...all,
     calls,
     ...(all.userMessages && {
-      userMessages: all.userMessages.filter(
-        (atMs) => atMs >= query.startMs && atMs <= query.endMs
-      ),
+      userMessages: all.userMessages.filter(inWindow),
+    }),
+    ...(all.questionAnswers && {
+      questionAnswers: all.questionAnswers.filter(inWindow),
     }),
     response: {
       basis: responseBasis(platform),

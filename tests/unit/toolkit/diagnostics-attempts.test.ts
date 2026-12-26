@@ -1142,7 +1142,7 @@ test("status returns a recovery ref only after an enabled capture completes", as
   writeJson(config, minimalConfig({ diagnostics: false }));
   assert.equal(await run(), 0);
   assert.deepEqual(result, value);
-  assert.deepEqual(listCaptures(f.session), []);
+  assert.equal(listCaptures(f.session).length, 1);
 
   writeJson(config, minimalConfig({ diagnostics: true }));
   const restoreWrites = failCaptureWrites(f.session);

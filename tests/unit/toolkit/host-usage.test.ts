@@ -1924,3 +1924,18 @@ test("a subagent of a store that dates no message keeps its identity and takes t
   ]);
   assert.equal(defined(folded.rows[0]).agent, "subagent-1");
 });
+
+const timesOf = (userMessages?: number[]) =>
+  readRaw("copilot", { ...unnamedQuery, env: () => "host" }, usageFs({}), {
+    copilot: {
+      read: () => ({
+        calls: [turn(1500, { input: 1 })],
+        ...(userMessages && { userMessages }),
+      }),
+    },
+  }).userMessageTimes;
+
+test("a read that does not date the user's messages gives no message times", () => {
+  assert.deepEqual(timesOf([1000]), [1000]);
+  assert.equal(timesOf(), undefined);
+});

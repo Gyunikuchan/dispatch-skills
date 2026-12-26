@@ -127,6 +127,61 @@ const gapText = (reason: string) => {
   return GAP_TEXTS.get(reason) ?? `host records are incomplete: ${reason}`;
 };
 
+const delegateReasonsOf = (launches: readonly InvocationFacts[]) =>
+  [...new Set(launches.flatMap((i) => i.coverage ?? []))].toSorted();
+
+/** What the records of these delegate launches lack. */
+const delegateGapsOf = (launches: readonly InvocationFacts[]) => {
+  const sources = sourcesOf(launches);
+
+  return new Set([
+    ...(sources.unmeasured ? ["delegate usage unavailable"] : []),
+    ...(sources["stdout fallback"] ? ["delegate stdout fallback"] : []),
+    ...delegateReasonsOf(launches).map(
+      (reason) => `${DELEGATE_REASON}${reason}`
+    ),
+  ]);
+};
+
+/** What the host records of these runs lack for one role. */
+const hostGapsOf = (role: HostRole, runs: readonly RunFacts[]) => {
+  const coverage = runs.flatMap(hostRecordsOf).map(hostCoverageOf);
+  const gaps = new Set<string>();
+
+  if (coverage.some((record) => record[role].missing)) {
+    gaps.add(
+      role === "host" ? "host usage unavailable" : "subagent usage unavailable"
+    );
+  }
+
+  const unread = sum(runs.map((run) => run.unreadHostSessions)) ?? 0;
+
+  if (role === "host" && unread > 0) {
+    gaps.add(`${UNREAD_SESSIONS}${unread}`);
+  }
+
+  for (const note of coverage.flatMap((record) => record[role].notes)) {
+    gaps.add(note);
+  }
+
+  return gaps;
+};
+
+const isCapturePartial = (runs: readonly RunFacts[]) =>
+  runs.some((run) => run.collection.partial > 0);
+
+/** Whether the amount of one role's units is a lower bound, by the gaps that also mark the total partial. */
+export const isLowerBound = (
+  role: string,
+  units: readonly Unit[],
+  runs: readonly RunFacts[]
+) =>
+  // A lost call record can hide a launch, a host session or the start of the run.
+  isCapturePartial(runs) ||
+  units.some((unit) => unit.cost?.priced !== true) ||
+  delegateGapsOf(units.flatMap((unit) => unit.launch ?? [])).size > 0 ||
+  ((role === "host" || role === "subagent") && hostGapsOf(role, runs).size > 0);
+
 export const costCoverage = (
   priced: readonly PricedRun[],
   pricer: Pricer | undefined
@@ -137,20 +192,13 @@ export const costCoverage = (
 
   const total = sumCost(costs);
 
-  const hostCoverage = runs.flatMap(hostRecordsOf).map(hostCoverageOf);
-
   const delegates = runs.flatMap((run) =>
     run.invocations.filter((i) => isLaunchedCli(i) && !isQuotaRefusal(i))
   );
 
   const sources = sourcesOf(delegates);
 
-  const delegateReasons = [
-    ...new Set(delegates.flatMap((i) => i.coverage ?? [])),
-  ].toSorted();
-
-  const unreadHostSessions =
-    sum(runs.map((run) => run.unreadHostSessions)) ?? 0;
+  const delegateReasons = delegateReasonsOf(delegates);
 
   const pricedUnits = costs.filter((c) => c.priced).length;
   const reasons = new Set<string>(total.reasons);
@@ -170,51 +218,17 @@ export const costCoverage = (
     reasons.add("bounded cost range");
   }
 
-  if (runs.some((run) => run.collection.partial > 0)) {
+  if (isCapturePartial(runs)) {
     partial = true;
     reasons.add("captures partial");
     gapTexts.add(gapText("captures partial"));
   }
 
-  const roleGapsOf = (role: (typeof ROLE_KEYS)[number]) => {
-    const gaps = new Set<string>();
-
-    if (role === "delegate") {
-      if (sources.unmeasured) {
-        gaps.add("delegate usage unavailable");
-      }
-
-      if (sources["stdout fallback"]) {
-        gaps.add("delegate stdout fallback");
-      }
-
-      for (const reason of delegateReasons) {
-        gaps.add(`delegate coverage: ${reason}`);
-      }
-    } else {
-      if (hostCoverage.some((coverage) => coverage[role].missing)) {
-        gaps.add(
-          role === "host"
-            ? "host usage unavailable"
-            : "subagent usage unavailable"
-        );
-      }
-
-      if (role === "host" && unreadHostSessions > 0) {
-        gaps.add(`host sessions unread ${unreadHostSessions}`);
-      }
-
-      for (const note of hostCoverage.flatMap((c) => c[role].notes)) {
-        gaps.add(note);
-      }
-    }
-
-    return gaps;
-  };
-
   const roles = ROLE_KEYS.map((role) => {
     const own = units.filter((u) => u.role === role);
-    const gaps = roleGapsOf(role);
+
+    const gaps =
+      role === "delegate" ? delegateGapsOf(delegates) : hostGapsOf(role, runs);
 
     if (gaps.size > 0) {
       partial = true;
@@ -270,6 +284,8 @@ export const costCoverage = (
     rateBasis,
     roles,
     delegateReasons,
+    /** Each delegate launch once, however many models it used. */
+    launched: delegates.length,
   };
 };
 

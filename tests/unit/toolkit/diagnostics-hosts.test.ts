@@ -671,3 +671,69 @@ const contextTokens = (excluded: boolean) => {
 test("context that another run's window counts adds to no source of this run", () => {
   assert.deepEqual([contextTokens(false), contextTokens(true)], [400, 300]);
 });
+
+const userLine = (at: number, content: unknown = "go on") =>
+  JSON.stringify({
+    type: "user",
+    timestamp: isoTime(at),
+    message: { role: "user", content },
+  });
+
+const questionLine = (id: string, at: number) =>
+  JSON.stringify({
+    type: "assistant",
+    timestamp: isoTime(at),
+    message: {
+      id,
+      model: "m",
+      content: [{ type: "tool_use", id: "q1", name: "AskUserQuestion" }],
+      usage: { input_tokens: 1, output_tokens: 1 },
+    },
+  });
+
+const waitingRun = (withUnread: boolean) => {
+  const f = sessionFixture({ memory: true });
+  hostCapture(f, "a", 200, 1000);
+  hostCapture(f, "a", 20_000, 21_000);
+
+  if (withUnread) {
+    hostCapture(f, "gone", 1000, 1100);
+  }
+
+  return familyFacts(
+    f,
+    claudeFamilyFs({
+      a: {
+        lines: [
+          userLine(150),
+          questionLine("h1", 1500),
+          userLine(3000, [{ type: "tool_result", tool_use_id: "q1" }]),
+          usageLine("h2", 3500, 1, 1),
+          userLine(9000),
+          userLine(14_000),
+          userLine(15_000),
+        ],
+        // The subagent runs one long command between its two calls.
+        agents: {
+          worker: [usageLine("w1", 4000, 1, 1), usageLine("w2", 10_000, 1, 1)],
+        },
+      },
+    })
+  );
+};
+
+test("an answer and a message end a wait, and time with a running subagent is none", () => {
+  const facts = waitingRun(false);
+
+  // 1500 to the answer at 3000, and from the subagent's last call to the message at 14 000.
+  assert.deepEqual(facts.userWaits, { spec: 1500 + 4000 });
+  assert.equal(facts.usageUntil, 21_000);
+});
+
+test("an unread host session leaves the waiting time unmeasured", () => {
+  const facts = waitingRun(true);
+
+  assert.equal(facts.unreadHostSessions, 1);
+  assert.ok(facts.stageTimes);
+  assert.equal(facts.userWaits, undefined);
+});

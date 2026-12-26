@@ -1045,7 +1045,7 @@ test("a seeded increment's report shows its orchestrator as a child orchestrator
   assert.match(report, /\| Orchestrator \|[^\n]*child-orchestrator/u);
 });
 
-test("with diagnostics off the seed stores no capture and its reply matches the reply with diagnostics on, bar brief size", async () => {
+test("with diagnostics off the seed is recorded and its reply matches the reply with diagnostics on, bar brief size", async () => {
   const r = await seedRepo();
 
   const { path: session } = await r.seed("I01");
@@ -1053,7 +1053,7 @@ test("with diagnostics off the seed stores no capture and its reply matches the 
   useDiagnostics(r, false);
   const off = await seedWith(r, "claude", "--brief");
 
-  assert.deepEqual(listCaptures(r.design), []);
+  assert.equal(listCaptures(r.design).length, 1);
   assert.deepEqual(listCaptures(session), []);
 
   fs.rmSync(designBriefs(r), { recursive: true });
@@ -1068,6 +1068,6 @@ test("with diagnostics off the seed stores no capture and its reply matches the 
   });
 
   assert.deepEqual(unsized(on), unsized(off));
-  assert.equal(listCaptures(r.design).length, 1);
+  assert.equal(listCaptures(r.design).length, 2);
   assert.deepEqual(listCaptures(session), []);
 });

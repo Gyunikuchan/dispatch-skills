@@ -1,7 +1,8 @@
 import { sumCost } from "../../lib/cost.ts";
 import type { Cost } from "../../lib/cost.ts";
-import { knownSourceNotes, rateNotes } from "./cost-coverage.ts";
+import { isLowerBound, knownSourceNotes, rateNotes } from "./cost-coverage.ts";
 import { defined } from "./defined.ts";
+import type { RunFacts } from "./diagnostics-facts.ts";
 import { LIST_CAPS } from "./diagnostics-types.ts";
 import type {
   CostDriverGroupValues,
@@ -282,7 +283,10 @@ const notesOf = (units: readonly Unit[]) => [
 ];
 
 /** `null` with no priced cost or tokens. */
-export const costDriversOf = (units: readonly Unit[]) => {
+export const costDriversOf = (
+  units: readonly Unit[],
+  runs: readonly RunFacts[]
+) => {
   const all = [...Map.groupBy(units, driverKeyOf)].map(([key, own]) =>
     driverOf(key, own)
   );
@@ -377,7 +381,11 @@ export const costDriversOf = (units: readonly Unit[]) => {
       ),
     };
 
-    return { value, notes: notesOf(g.units) };
+    return {
+      value,
+      notes: notesOf(g.units),
+      lowerBound: isLowerBound(g.role, g.units, runs),
+    };
   });
 
   return {

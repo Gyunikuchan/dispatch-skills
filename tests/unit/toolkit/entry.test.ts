@@ -571,7 +571,7 @@ test("session reactivate still opens the session when the doctor finds a corrupt
   await faultOf("ledger-corrupt");
 });
 
-test("disabled diagnostics add neither lifecycle collection requests nor capture artifacts for OpenCode", async () => {
+test("disabled diagnostics still request delegate collection and record the OpenCode call", async () => {
   const f = sessionFixture({ memory: true });
 
   const skill = path.join(f.root, "skill");
@@ -619,9 +619,9 @@ test("disabled diagnostics add neither lifecycle collection requests nor capture
   });
   assert.deepEqual(
     requests.map((r) => r.collectDiagnostics),
-    [undefined]
+    [true]
   );
-  assert.deepEqual(listCaptures(f.session), []);
+  assert.equal(listCaptures(f.session).length, 1);
 });
 
 // SECTION: help command and session refusal pointer

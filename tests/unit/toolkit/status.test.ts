@@ -1064,22 +1064,27 @@ test("status runs no Git for an integration path that leaves the session, and hi
   });
 });
 
-test("compact status with diagnostics resumeRef keeps result within 2048 B and stdout summary JSON within the summary cap", async () => {
+test("compact status prints a resumeRef only with diagnostics on, keeping its result within 2048 B and stdout summary JSON within the summary cap", async () => {
   const f = sessionFixture({ memory: true });
 
   const skill = path.join(f.root, "skill");
   fs.mkdirSync(skill, { recursive: true });
-  fs.writeFileSync(
-    path.join(skill, "config.jsonc"),
-    JSON.stringify(
-      minimalConfig({
-        diagnostics: true,
-        phases: {
-          "plan-review": { targets: { low: 0 }, rounds: { low: 1 } },
-        },
-      })
-    )
-  );
+
+  const configure = (diagnostics: boolean) => {
+    fs.writeFileSync(
+      path.join(skill, "config.jsonc"),
+      JSON.stringify(
+        minimalConfig({
+          diagnostics,
+          phases: {
+            "plan-review": { targets: { low: 0 }, rounds: { low: 1 } },
+          },
+        })
+      )
+    );
+  };
+
+  configure(true);
   f.deps.skillRoot = skill;
 
   const base = "a".repeat(40);
@@ -1153,6 +1158,13 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
   assert.equal(parsedSummary.reason, "native-pending");
   assert.equal(parsedSummary.action, "review run");
   assert.deepEqual(JSON.parse(resultBytes.toString("utf-8")), parsedSummary);
+
+  configure(false);
+  const off = await expectCall(f, 0, ["status", "show", "--resume"]);
+  const { resumeRef, ...unreferenced } = parsedSummary;
+
+  assert.ok(resumeRef);
+  assert.deepEqual(JSON.parse(off.output.summary), unreferenced);
 });
 
 test("compact status reports gate-blocked in open integration before review round 1 when the gate fails", async () => {

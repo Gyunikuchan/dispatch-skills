@@ -266,3 +266,13 @@ test("the allowlist keeps the host tokens and platform of a round and drops malf
     ]
   );
 });
+
+const waitsOf = (userWaits: unknown) =>
+  sanitizeFacts({ ...EMPTY_RUN, userWaits }).userWaits;
+
+test("the allowlist keeps an empty record of waits, which says that the run never waited", () => {
+  assert.deepEqual(waitsOf({}), {});
+  assert.deepEqual(waitsOf({ spec: 5, other: 1 }), { spec: 5 });
+  assert.equal(waitsOf({ spec: -1 }), undefined);
+  assert.equal(waitsOf(undefined), undefined);
+});

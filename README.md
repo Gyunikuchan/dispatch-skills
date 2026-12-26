@@ -19,7 +19,7 @@ One agent doing everything means one model makes the assumptions, fills its cont
 | **🧪 Checked, runtime-proved** | Writers work to the plan's checks; then a fresh verifier lead proves the behaviour by running it beside code review and reports missed tests and static checks for a writer to add. |
 | **🌿 Your branch stays clean** | Work happens in internal worktrees and lands as one local commit, with another for each [change you ask for after delivery](skills/dispatch/references/readme/implement.md#change-something-after-delivery). Dispatch never pushes or opens a PR. |
 | **🛡️ Contained platform delegates** | External agents run headless with ambient credentials stripped, inside an OS sandbox where the platform has one. |
-| **🎚️ Cost that fits the task** | Pick a level from `low` to `max`; it scales models and review depth. Use the subscriptions you already pay for, and turn on cost diagnostics when you want numbers. |
+| **🎚️ Cost that fits the task** | Pick a level from `low` to `max`; it scales models and review depth. Use the subscriptions you already pay for. Every walkthrough shows cost and time; turn on diagnostics for a detailed report. |
 
 ## How it works
 

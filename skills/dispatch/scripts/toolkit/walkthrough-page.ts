@@ -1479,8 +1479,11 @@ const head = (title: string) =>
     styleElement(WALKTHROUGH_CSS)
   );
 
-/** The writer of the file adds the doctype. */
-export const walkthroughPage = (view: WalkthroughView): HtmlElement => {
+/** The writer of the file adds the doctype. `spend` holds the cost and time section, which the cold read leaves out. */
+export const walkthroughPage = (
+  view: WalkthroughView,
+  spend: readonly HtmlNode[] = []
+): HtmlElement => {
   const files = changedFiles(view);
   const figuresOf = claimFigures(view);
   const open = unsettled(view);
@@ -1503,6 +1506,7 @@ export const walkthroughPage = (view: WalkthroughView): HtmlElement => {
           ...howChecked(view),
           ...couldGoWrong(view, open.nodes),
           ...checkYourself(view, files.anchors),
+          ...spend,
           ...fullDetail(view, files.node, figuresOf)
         )
       )

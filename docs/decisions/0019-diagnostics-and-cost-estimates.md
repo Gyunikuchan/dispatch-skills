@@ -14,6 +14,13 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 
 [Diagnostics format](../../skills/dispatch/references/diagnostics-format.md) owns the report layout, columns, field semantics, JSON contract, markers and reasons. The decisions below give the why.
 
+### Recording and the setting
+
+- **Always record:** Every session records its toolkit call times and outcomes, host session ids, platform delegate usage, native launch roles and hashes, and build and configuration identity, with `diagnostics` on or off. These figures cannot be recovered later, recording costs milliseconds and no tokens, and the [walkthrough page](0027-portable-html-walkthrough.md) shows cost and time from them. The records stay in the session folder.
+- **The setting gates what costs tokens or serves only the report:** `diagnostics` controls the report, the retro notes and their instructions, and whether refusal messages and recovery selections are stored.
+- **Rejected: record only the host session id.** It loses platform delegate cost and call times, so the stage split is unreliable.
+- **Rejected: find the host transcript only at render.** It misses the earlier host sessions of the run and all platform delegates.
+
 ### Usage layer and cost source
 
 - **One usage layer:** It parses host, platform delegate and nested subagent usage per request, without persisting raw requests.
@@ -62,7 +69,7 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 
 ### Roles from launch records
 
-- **Recorded, never inferred:** With diagnostics enabled, each producer of a native launch file stores its role and a hash, and render matches an agent's launch prompt to it. No role comes from the model or host agent type.
+- **Recorded, never inferred:** Each producer of a native launch file stores its role and a hash, with diagnostics on or off, and render matches an agent's launch prompt to it. No role comes from the model or host agent type.
 - **Hash, not path:** The hash is a SHA-256 prefix of the file's session-relative path, because a native prompt directory can hold an artifact slug.
 
 ### Retro notes

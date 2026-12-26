@@ -18,6 +18,8 @@ import {
   walkthroughPage,
 } from "../../../skills/dispatch/scripts/toolkit/walkthrough-page.ts";
 import type { WalkthroughView } from "../../../skills/dispatch/scripts/toolkit/walkthrough-page.ts";
+import { walkthroughSpend } from "../../../skills/dispatch/scripts/toolkit/walkthrough-spend.ts";
+import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 
 const textFile = (path: string, body = "@@ -1 +1 @@\n-old\n+new") => ({
   path,
@@ -171,6 +173,47 @@ test("the page shows its parts in the reader's order", () => {
     "Full detail",
     "All 1 changed file",
   ]);
+});
+
+const spendPage = (model: string) =>
+  renderHtml(
+    walkthroughPage(
+      view(),
+      walkthroughSpend([
+        {
+          ...EMPTY_RUN,
+          collection: { ...EMPTY_RUN.collection, completed: 1 },
+          hostUsages: [
+            {
+              platform: "claude",
+              rows: [
+                {
+                  stage: "plan",
+                  role: "host",
+                  model,
+                  effort: null,
+                  input: 1,
+                  output: 1,
+                },
+              ],
+            },
+          ],
+        },
+      ])
+    )
+  );
+
+test("the cost section stands before the full detail, without scripts, links or private paths", () => {
+  const page = spendPage("D:\\secret\\model");
+
+  assertOrder(page, ["Check it yourself", "Cost and time", "Full detail"]);
+  assert.ok(page.includes("Costliest agents"));
+  assert.ok(!page.includes("<script"));
+  assert.ok(!page.includes("secret"), "the model name is cleaned");
+
+  for (const match of page.matchAll(/ (?:href|src)="(?<target>[^"]*)"/gu)) {
+    assert.match(match.groups?.["target"] ?? "", /^(?:#|data:)/u);
+  }
 });
 
 test("only a file that other commits also changed carries the mark", () => {

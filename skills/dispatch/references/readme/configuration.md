@@ -16,7 +16,7 @@ If both files exist, `config.local.jsonc` is used on its own; settings are not m
 | `coding` | Required for your host platform | Coding tier: native writer models per level; the default for plan tasks |
 | `utility` | Required for your host platform | Utility tier: one native model for explorers, utility workers and plan tasks that declare `- Tier: utility`, with `context-limit` (tokens); ignores the level. A launch on the utility tier is refused without this entry |
 | `phases` | Optional | Review target counts, rounds, platform filters, reviewer order and early wrap-up of slow reviewers |
-| `pricing` | Optional | Model rates that replace or extend the shipped rates behind the cost estimates in `diagnostics.md` |
+| `pricing` | Optional | Model rates that replace or extend the shipped rates behind the cost estimates on the walkthrough page and in `diagnostics.md` |
 
 The `write-concurrency` value must be a positive safe integer; omission defaults to `5`.
 
@@ -200,11 +200,11 @@ Use the strongest available model for the orchestrator, because cheap explorers 
 - **`utility`:** Define one `{ model, effort?, "context-limit": <tokens> }` entry for your host platform, plus any other platform you run Dispatch from (level-independent; `context-limit` is a required positive integer of total context tokens, e.g. `150000` for `claude`, `250000` to `300000` for others). Doctor and briefs show it as a reading budget of `1 KB per 1,000 tokens` (`150000` reads as `150 KB`): an explorer looks for a split only above it, so a higher value means fewer splits. Some models charge more for a prompt above a size: Claude Haiku 5.5 costs five times more above 100,000 tokens, and a prompt also holds the agent's instructions and tools. A lower limit trades that cost for more explorers, which can miss a link between files that no single one reads. Without a valid entry for the host platform, Doctor reports a missing-entry blocker. Independent topics can run in parallel, and retained agents can be continued for immediate follow-ups ([routing](../../SKILL.md#routing)).
 
 - `"write-concurrency"` bounds active task writers and verifiers that a verifier lead runs at once. Lower it below `5` when your host platform cannot run that many native subagents at once. It is an admission limit, not a capacity check.
-- Set `"diagnostics": true` to write a local `diagnostics.md` retrospective at report completion or a verb's final handoff; nothing is uploaded automatically. With diagnostics on, every verb receives retro instructions at session start; with diagnostics off, none load. See [Optional session diagnostics](concepts.md#optional-session-diagnostics) for what the report covers and [price overrides](#override-rates-for-cost-estimates) for cost estimates.
+- Set `"diagnostics": true` to write a local `diagnostics.md` retrospective at report completion or a verb's final handoff; nothing is uploaded automatically. With diagnostics on, every verb receives retro instructions at session start; with diagnostics off, none load. The walkthrough page shows cost and time either way, from records that every session keeps in its folder. See [Optional session diagnostics](concepts.md#optional-session-diagnostics) for what the report covers and [price overrides](#override-rates-for-cost-estimates) for cost estimates.
 
 ## Override rates for cost estimates
 
-`diagnostics.md` prices token usage with the shipped table `references/pricing.json`; rendering reads no network resource. The optional `pricing` setting adds or replaces entries. An entry you leave out keeps its shipped rate.
+The walkthrough page and `diagnostics.md` price token usage with the shipped table `references/pricing.json`; rendering reads no network resource. The optional `pricing` setting adds or replaces entries. An entry you leave out keeps its shipped rate.
 
 ```jsonc
 {

@@ -181,17 +181,10 @@ test("build cache: a failed cache write never fails the capture", () => {
   assert.equal(x.hasCache(), false);
 });
 
-test("build cache: disabled diagnostics store no cache or capture row", () => {
-  const f = sessionFixture({ memory: true });
-  const skill = path.join(f.root, "skill");
-  writeSkill(skill, false);
-  f.deps.skillRoot = skill;
+test("build cache: disabled diagnostics still record the build of the call", () => {
+  const x = fixture();
+  writeSkill(x.skill, false);
 
-  assert.equal(observe(f, "delegate run"), undefined);
-  assert.deepEqual(listCaptures(f.session), []);
-  assert.equal(
-    readDb(f.session, (db) => getDoc(db, "build_cache", CACHE_KEY)),
-    undefined
-  );
-  assert.equal(fs.existsSync(path.join(f.session, ".state")), false);
+  assert.equal(x.observedBuild(), uncachedBuild(x.skill).slice(0, 12));
+  assert.equal(x.readCache().build, uncachedBuild(x.skill));
 });

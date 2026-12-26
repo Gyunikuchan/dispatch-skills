@@ -161,6 +161,8 @@ interface StageRowValues extends TurnRowValues {
   stage: string;
   /** Clock time in the stage; `unavailable` for work that has no clock time of its own. */
   timeMs: CountValue;
+  /** The part of `timeMs` that waited for the user. */
+  userWaitMs: CountValue;
   /** The parts of `cost` by who ran the work; `unavailable` for a part without a priced unit. */
   hostCost: CostValue;
   subagentCost: CostValue;
@@ -368,6 +370,8 @@ export interface SummaryValues {
   runs: number;
   /** Milliseconds; a lower bound counts the runs with no closed span as `unmeasured`. */
   captureSpanMs: CountValue;
+  /** The part of the run's time that it waited for the user. */
+  userWaitMs: CountValue;
   toolkitMs: CountValue;
   verb: TextValue;
   level: TextValue;

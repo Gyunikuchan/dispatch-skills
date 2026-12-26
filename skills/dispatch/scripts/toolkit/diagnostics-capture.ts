@@ -367,12 +367,8 @@ export const observeCall = (
   contained(() => {
     const { session, config, deps } = scope;
 
-    if (
-      CALL_STAGES[name] === null ||
-      !("config" in config) ||
-      !diagnosticsOn(config)
-    ) {
-      // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the disabled and observer branches.
+    if (CALL_STAGES[name] === null) {
+      // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the stageless and observer branches.
       return undefined;
     }
 
@@ -383,7 +379,7 @@ export const observeCall = (
       action,
       ...opt("kind", kind),
       start: deps.clock(),
-      config: config.source,
+      ...opt("config", "config" in config ? config.source : undefined),
       ...hostIdentity(scope),
       ...buildSnapshot(session, deps.skillRoot),
       invocations: [],
@@ -502,19 +498,21 @@ export const observeCall = (
       finish(reply) {
         return contained(() => {
           const outcome = reply.ok ? "ok" : reply.reason;
+          // Refusal text and the recovery selection serve only the report, so they need the setting.
+          const report = diagnosticsOn(config);
 
           record.result = {
             end: deps.clock(),
             outcome,
             ...opt(
               "message",
-              REFUSED_REQUESTS.has(outcome)
+              report && REFUSED_REQUESTS.has(outcome)
                 ? refusalMessage(reply.summary)
                 : undefined
             ),
             ...opt(
               "recoverySelection",
-              reply.ok ? reply.recoverySelection : undefined
+              report && reply.ok ? reply.recoverySelection : undefined
             ),
             ...opt("recoveryExecution", recovery.execution()),
           };

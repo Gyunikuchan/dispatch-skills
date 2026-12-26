@@ -25,6 +25,10 @@ export interface HostUsageResult {
   subagentSpans?: { files: string[]; startMs?: number; endMs?: number }[];
   /** The raw id of each `subagentSpans` entry, in the same order; in memory only. */
   subagentActors?: string[];
+  /** When the user wrote or answered a question; absent as `userTurns` is. In memory only. */
+  userMessageTimes?: number[];
+  /** When the host model or a subagent ran; in memory only. */
+  activity?: { start: number; end: number }[];
   response?: ResponseSource;
   /** What filled the context of the root session; absent where its store does not tell. */
   contextSources?: ContextSources;
@@ -54,7 +58,7 @@ export interface PlacementInput {
 }
 
 const userTurnsOf = (
-  { userMessages, unavailable, notes }: StoreRead,
+  { userMessages, questionAnswers = [], unavailable, notes }: StoreRead,
   stages: readonly Milestone[],
   followUpStartMs: readonly number[]
 ) => {
@@ -81,6 +85,7 @@ const userTurnsOf = (
   );
 
   return {
+    userMessageTimes: [...userMessages, ...questionAnswers],
     userTurns: userMessages.length,
     userTurnsByStage,
     ...(userTurnsByFollowUp.length > 0 && { userTurnsByFollowUp }),
@@ -169,6 +174,17 @@ const spansOf = (
         }
       : [];
   });
+
+/** A host call runs from its first record to its last; a subagent runs from its first call to its last, also between them. */
+const activityOf = (calls: readonly ModelCall[]) =>
+  [
+    ...Map.groupBy(calls, (call) =>
+      call.role === "subagent" ? (call.responseActor ?? call) : call
+    ).values(),
+  ].map((own) => ({
+    start: Math.min(...own.map(({ firstAtMs, atMs }) => firstAtMs ?? atMs)),
+    end: Math.max(...own.map(({ atMs }) => atMs)),
+  }));
 
 /** A whole-second time counts from the end of its second: from its start, a mark in that second would often pick the next turn. */
 const startOfCall = ({ firstAtMs, atMs, wholeSecond }: ModelCall) =>
@@ -306,6 +322,7 @@ export const placeCalls = (
       subagentActors: spans.map(({ actor }) => actor),
     }),
     ...(followUpStarts.length > 0 && { followUpStarts }),
+    activity: activityOf(calls),
     response,
     ...userTurnsOf(read, stages, followUpStartMs),
     ...(unavailable !== undefined && { unavailable }),

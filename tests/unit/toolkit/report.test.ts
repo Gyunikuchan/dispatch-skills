@@ -61,6 +61,7 @@ import {
   recordDelivered,
 } from "./helpers/report-fixture.ts";
 import {
+  captureBody,
   writeCapture,
   failRename,
   listCaptures,
@@ -192,6 +193,8 @@ test("report render prepares a cold read only for an undelivered med or high ris
 
     const brief = path.join(f.session, ".state", "briefs", "cold-read.md");
     assert.equal(written.coldRead, brief);
+    assert.ok(pageOf(f).includes("Cost and time"));
+    assert.ok(!fs.readFileSync(brief, "utf-8").includes("Cost and time"));
     assert.match(
       fs.readFileSync(brief, "utf-8"),
       /The file now holds the new work/u
@@ -307,7 +310,7 @@ const walkthroughs = (f: { session: string }) =>
     "walkthrough" in body ? [body["walkthrough"]] : []
   );
 
-test("report render stores its time and the story time only with diagnostics on and a bound plan", async (t) => {
+test("report render stores its time and the story time only with a bound plan, also with diagnostics off", async (t) => {
   const render = async (f: Awaited<ReturnType<typeof fixture>>) => {
     clearCaptures(f.session);
     const { exit, output } = await invoke(f, "report", "render");
@@ -338,8 +341,9 @@ test("report render stores its time and the story time only with diagnostics on 
     path.join(off.skillRoot, "config.local.jsonc"),
     JSON.stringify(minimalConfig({ diagnostics: false }))
   );
-  await render(off);
-  assert.deepEqual(captured(off), []);
+  const recorded = await render(off);
+
+  assert.equal(recorded.length, 1);
 
   const unbound = sessionFixture({ memory: true });
 
@@ -710,6 +714,50 @@ test("report render diagnostics toggle honors config setting for render and comp
     fs.readFileSync(diagnosticsJsonPath(fDisabled), "utf-8"),
     "keep\n"
   );
+});
+
+const sectionOf = (f: { session: string }) =>
+  defined(/<section class="spend">.*?<\/section>/su.exec(pageOf(f))?.[0]);
+
+test("the cost section is the same with diagnostics on and off", async () => {
+  const f = await fixture(1);
+
+  writeCapture(
+    f.session,
+    "work.json",
+    captureBody("check-run", { start: 1000, end: 6000 })
+  );
+  const first = await invoke(f, "report", "render");
+  assert.equal(first.exit, 0);
+  const off = sectionOf(f);
+  assert.match(off, /Total time<\/dt><dd>5s</u);
+
+  enableDiagnostics(f);
+  const second = await invoke(f, "report", "render");
+  assert.equal(second.exit, 0);
+  assert.equal(sectionOf(f), off);
+});
+
+test("a measurement that fails leaves a complete page and, with diagnostics off, no warning", async () => {
+  const f = await fixture(1);
+
+  // Fails only the reads of the measurement, which is the one part of a render that reads the host.
+  f.deps.env = new Proxy(f.deps.env, {
+    get: (env, name: string) => {
+      if (new Error("probe").stack?.includes("readRun") === true) {
+        throw new Error("host store");
+      }
+
+      return env[name];
+    },
+  });
+
+  const result = await invoke(f, "report", "render");
+
+  assert.equal(result.exit, 0, result.output.summary);
+  assert.equal(warningOf(result.output), undefined);
+  assert.ok(sectionOf(f).includes("Cost and time were not measured"));
+  assert.ok(pageOf(f).includes("Full detail"));
 });
 
 // The seam fails only the rename to one file, so the other writes and the gate run as in production.

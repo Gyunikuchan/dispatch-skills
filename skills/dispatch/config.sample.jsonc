@@ -193,6 +193,7 @@
   // How many writers, or verifiers under one lead, run at the same time. Default: 5.
   "write-concurrency": 5,
   // true writes a diagnostics.md report on each run's cost and friction. It uses extra tokens.
+  // The walkthrough page shows cost and time either way, at no token cost.
   "diagnostics": false,
   // Prices for the cost estimates in diagnostics.md, in USD per 1M tokens. Add only models that
   // Dispatch does not know or that cost you something else. "lmstudio/*" matches every model there.

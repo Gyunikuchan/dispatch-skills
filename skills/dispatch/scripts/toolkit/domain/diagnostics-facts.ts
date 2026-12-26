@@ -578,6 +578,12 @@ const hosts: Gate<string[]> = (raw) => {
 
 const MAX_LIST = 1000;
 
+const stageMillis = keyed(STAGE_ORDER, millis);
+
+/** An empty record says that the run never waited, so it stays. */
+const userWaits: Gate<NonNullable<ReturnType<typeof stageMillis>>> = (raw) =>
+  isRecord(raw) && Object.keys(raw).length === 0 ? {} : stageMillis(raw);
+
 const runFacts = object({
   recoverySelections: optional(
     listOf(object({ ...RECOVERY_SELECTION, ref: recoveryRef }), MAX_LIST)
@@ -620,7 +626,11 @@ const runFacts = object({
     "collected",
   ] as const),
   /** Milliseconds per stage of the capture span, as the clock reads it; a stage that the clock never reads is absent. */
-  stageTimes: optional(keyed(STAGE_ORDER, millis)),
+  stageTimes: optional(stageMillis),
+  /** Milliseconds that the run waited for the user, by the stage that the clock read; absent when not measured. */
+  userWaits: optional(userWaits),
+  /** The latest time up to which a host session was read. */
+  usageUntil: optional(millis),
   /** Verification cycles with a record; `untimed` counts cycles whose start no brief record marks. */
   verification: optional(
     object({

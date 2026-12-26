@@ -16,7 +16,7 @@ import type { RejectionState } from "./confirmations.ts";
 import { sessionRegularFile } from "./contained-path.ts";
 import { coverageState } from "./coverage.ts";
 import { storyCause, storyRefusal } from "./delivery-gates.ts";
-import { optionalDiagnostics } from "./diagnostics.ts";
+import { measureRun, writeMeasured } from "./diagnostics.ts";
 import { joinWarnings } from "./domain/format.ts";
 import { renderHtml, visibleText } from "./domain/html.ts";
 import {
@@ -75,6 +75,7 @@ import {
 import { renderVerificationSummary } from "./verification-summary.ts";
 import { walkthroughPage } from "./walkthrough-page.ts";
 import type { WalkthroughView } from "./walkthrough-page.ts";
+import { walkthroughSpend } from "./walkthrough-spend.ts";
 
 interface ReviewFixReport {
   commit: string;
@@ -491,7 +492,7 @@ const writeColdRead = (
   ctx: HandlerContext,
   snapshot: Snapshot,
   story: StoryState,
-  page: ReturnType<typeof walkthroughPage>
+  view: WalkthroughView
 ): string | undefined => {
   const delivered = (snapshot.history?.landings ?? []).length > 0;
 
@@ -509,10 +510,23 @@ const writeColdRead = (
     ctx,
     file,
     "utility",
-    coldReadBrief(ctx.deps.skillRoot, visibleText(page))
+    coldReadBrief(ctx.deps.skillRoot, visibleText(walkthroughPage(view)))
   );
 
   return file;
+};
+
+/** A fault gives the section that says that nothing was measured, so it never stops the report. */
+const spendOf = (measurement: ReturnType<typeof measureRun>) => {
+  if ("failure" in measurement) {
+    return walkthroughSpend();
+  }
+
+  try {
+    return walkthroughSpend(measurement.runs, measurement.pricer);
+  } catch {
+    return walkthroughSpend();
+  }
 };
 
 /** The page is written first, so a failed later write leaves it in place and the next run rewrites all of them from the ledger. */
@@ -526,7 +540,15 @@ const publishReport = (
 ) => {
   const { view, value } = materialize(ctx, snapshot, story);
   const { file, relative } = walkthroughPaths(ctx.session, snapshot);
-  const page = walkthroughPage(view);
+
+  const measurement = measureRun(ctx.session, snapshot.fold, outcome, {
+    manifest: ctx.manifest,
+    host: ctx.host,
+    config: ctx.config,
+    deps: ctx.deps,
+  });
+
+  const page = walkthroughPage(view, spendOf(measurement));
 
   writeAtomic(file, `<!doctype html>${renderHtml(page)}`);
 
@@ -542,15 +564,10 @@ const publishReport = (
     );
   }
 
-  const coldRead = writeColdRead(ctx, snapshot, story, page);
+  const coldRead = writeColdRead(ctx, snapshot, story, view);
 
   const written = diagnostics
-    ? optionalDiagnostics(ctx.session, snapshot.fold, outcome, {
-        manifest: ctx.manifest,
-        host: ctx.host,
-        config: ctx.config,
-        deps: ctx.deps,
-      })
+    ? writeMeasured(ctx.session, measurement)
     : undefined;
 
   const complete = outcome === "complete";

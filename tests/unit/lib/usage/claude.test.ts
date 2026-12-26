@@ -1317,3 +1317,41 @@ test("claude counts each call above the standard rate once in host and subagent 
     ]
   );
 });
+
+const toolResult = (at: number, toolUseId: string) => ({
+  type: "user",
+  timestamp: new Date(at).toISOString(),
+  toolUseResult: {},
+  message: {
+    role: "user",
+    content: [{ type: "tool_result", tool_use_id: toolUseId }],
+  },
+});
+
+test("claude dates the answer to its question tool, which is no user turn", () => {
+  const fs = usageFs({
+    "/home/.claude/projects/p/host.jsonl": lines(
+      {
+        ...assistant("h1", 1900),
+        message: {
+          ...assistant("h1", 1900).message,
+          content: [
+            { type: "tool_use", id: "ask", name: "AskUserQuestion" },
+            { type: "tool_use", id: "run", name: "Bash" },
+          ],
+        },
+      },
+      toolResult(2500, "run"),
+      toolResult(3000, "ask")
+    ),
+  });
+
+  const read = readStore(
+    "claude",
+    { ...query, budget: { remaining: 100_000 } },
+    fs
+  );
+
+  assert.deepEqual(read.userMessageTimes, [3000]);
+  assert.equal(read.userTurns, 0);
+});

@@ -272,6 +272,30 @@ const readLogOf = (
           ]
   );
 
+/** An absorbed session's first message is its parent's launch prompt, so only its activity counts. */
+const timingOf = (
+  slots: readonly HostSlot[],
+  absorbed: ReadonlyMap<number, number>
+) => {
+  const roots = slots.filter((_, index) => !absorbed.has(index));
+
+  const dated =
+    roots.length > 0 &&
+    roots.every(({ raw }) => raw.userMessageTimes !== undefined);
+
+  const readEnds = slots.flatMap(({ endMs, raw, unreadable }) =>
+    unreadable === undefined && raw.unavailable === undefined ? [endMs] : []
+  );
+
+  return {
+    activity: slots.flatMap(({ raw }) => raw.activity ?? []),
+    ...(dated && {
+      userMessageTimes: roots.flatMap(({ raw }) => raw.userMessageTimes ?? []),
+    }),
+    ...(readEnds.length > 0 && { usageUntil: Math.max(...readEnds) }),
+  };
+};
+
 interface HostRun {
   host: PlatformId | null;
   deps: HostPorts;
@@ -525,6 +549,7 @@ const readHostSessions = (
     absorbed,
     spans,
     followUpStarts,
+    ...timingOf(slots, parentOf),
     log: readLogOf(slots, run.startMs, parentOf),
   };
 };
@@ -564,6 +589,11 @@ export interface HostReads {
   unread: number;
   spans: readonly SubagentSpan[];
   followUpStarts: NonNullable<HostUsageResult["followUpStarts"]>;
+  activity: NonNullable<HostUsageResult["activity"]>;
+  /** The user's messages of every session; absent when one was unread or does not date them. */
+  userMessageTimes?: number[];
+  /** The latest time up to which a session was read; absent when none was. */
+  usageUntil?: number;
   log: HostReadLog;
   /** A round's host tokens: those of the one session that ran all its captures; none when they span sessions or reach an unread one. */
   tokensOf: (
@@ -601,11 +631,7 @@ export const readHosts = (
     return call && owner.get(call);
   });
 
-  const { reads, absorbed, spans, followUpStarts, log } = readHostSessions(
-    order,
-    run,
-    reopeners
-  );
+  const { reads, absorbed, ...found } = readHostSessions(order, run, reopeners);
 
   const readOf = (owned: HostSession | undefined) => {
     const kept = owned && (absorbed.get(owned) ?? owned);
@@ -616,9 +642,7 @@ export const readHosts = (
   return {
     usages: reads.map(({ facts }) => facts),
     unread: unreadHostSessionCount(reads),
-    spans,
-    followUpStarts,
-    log,
+    ...found,
     tokensOf: (called, phase) => {
       const [usage, ...others] = new Set(
         called.length > 0

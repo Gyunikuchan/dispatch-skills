@@ -1196,7 +1196,7 @@ const modelNameOf = ({
   `${configuredModelOf(model, configured, advisor)} ${effort}`;
 
 /** Unique per driver, except that agents without a label share a name. */
-const driverNameOf = (
+export const driverNameOf = (
   { agent, role, dispatchRoles, launches, platform, models }: NamedDriver,
   agentName: (label: string) => string | undefined
 ) => {
@@ -1221,7 +1221,7 @@ const workText = (stages: CostDriverValues["stages"]) => {
 };
 
 /** The row that agents without a label share. */
-const isSharedRow = ({ name }: { name: string }) =>
+export const isSharedRow = ({ name }: { name: string }) =>
   name.endsWith("Other agents");
 
 /** A warning that the Gaps line already states in plain words. */
@@ -1235,6 +1235,7 @@ const agentSpendOf = (name: string, drivers: readonly CostDriverValues[]) => {
 
   return {
     name,
+    role: first?.role,
     work: workText(drivers.flatMap((driver) => driver.stages)),
     model:
       model === undefined
@@ -1257,6 +1258,15 @@ const agentSpendOf = (name: string, drivers: readonly CostDriverValues[]) => {
   };
 };
 
+/** The drivers of one name are one agent, in the order of the first of them. */
+export const agentSpendsOf = (
+  drivers: readonly CostDriverValues[],
+  agentName: (label: string) => string | undefined
+) =>
+  [...Map.groupBy(drivers, (driver) => driverNameOf(driver, agentName))].map(
+    ([name, own]) => agentSpendOf(name, own)
+  );
+
 const topAgentLines = (
   drivers: ReturnType<typeof costDriversOf>,
   agentName: (label: string) => string | undefined
@@ -1267,12 +1277,10 @@ const topAgentLines = (
     return [...head, "No priced cost or tokens.", ""];
   }
 
-  const byName = [
-    ...Map.groupBy(
-      drivers.rows.map(({ value }) => value),
-      (driver) => driverNameOf(driver, agentName)
-    ),
-  ].map(([name, own]) => agentSpendOf(name, own));
+  const byName = agentSpendsOf(
+    drivers.rows.map(({ value }) => value),
+    agentName
+  );
 
   const named = byName.filter((spend) => !isSharedRow(spend));
   const rest = named.slice(FIRST_SCREEN_ROWS);
@@ -1315,6 +1323,7 @@ const stageSpendLines = (
       [":Cost", (v) => costValueText(v.cost)],
       [":Share", (v) => shareText(v.share)],
       [":Time", (v) => spanText(v.timeMs)],
+      [":Waiting", (v) => spanText(v.userWaitMs)],
       [":Host", (v) => costValueText(v.hostCost)],
       [":Subagents", (v) => costValueText(v.subagentCost)],
       [":Delegates", (v) => costValueText(v.delegateCost)],
@@ -1322,7 +1331,7 @@ const stageSpendLines = (
     NA
   ),
   "",
-  `Host is the main agent, subagents are agents that it starts, delegates run on other platforms. Host cost counts to the stage that was open at that time.${rows.some(({ value }) => value.stage === "walkthrough") ? " Walkthrough work is counted on its own; its time is part of the other stages." : ""}${multiRun ? " `Time` is summed over the runs, which can overlap." : ""}`,
+  `Host is the main agent, subagents are agents that it starts, delegates run on other platforms. Host cost counts to the stage that was open at that time.${rows.some(({ value }) => value.stage === "walkthrough") ? " Walkthrough work is counted on its own; its time is part of the other stages." : ""} \`Waiting\` is the part of \`Time\` that waited for the user.${multiRun ? " `Time` and `Waiting` are summed over the runs, which can overlap." : ""}`,
   "",
 ];
 
@@ -1501,7 +1510,7 @@ export const renderDiagnostics = (
           `- Rate basis: table ${plainText(rateBasis.tableAsOf)} · UTC day ${plainText(rateBasis.effectiveDay)} · ${rateBasis.originCounts.shipped} shipped, ${rateBasis.originCounts.override} override · ${rateBasis.matchCounts.qualified} qualified, ${rateBasis.matchCounts.wildcard} wildcard, ${rateBasis.matchCounts.generic} generic`,
         ]
       : []),
-    `- Timing scope: summed tool-call durations (overlap possible); host reasoning, user wait, ${hasHostRows ? "native/writer timing" : "native/writer usage"}, pre-enablement work unavailable.`,
+    `- Timing scope: summed tool-call durations (overlap possible); host reasoning and ${hasHostRows ? "native/writer timing" : "native/writer usage"} unavailable.`,
     hasHostRows
       ? "- Full conversation totals: host/subagent rows cover recorded host sessions in their windows; full collection and storage loss are unobservable."
       : "- Full conversation totals unavailable: CLI launches only; full collection and storage loss are unobservable.",
@@ -1539,7 +1548,9 @@ export const renderDiagnostics = (
   };
 
   const summaryLines = () => {
-    const { captureSpanMs, cost, costPartial, gaps } = summaryValues;
+    const { captureSpanMs, userWaitMs, cost, costPartial, gaps } =
+      summaryValues;
+
     const [top] = data.drivers?.rows ?? [];
 
     const costText = pricer
@@ -1557,7 +1568,7 @@ export const renderDiagnostics = (
       "",
       `- Cost: ${costText}`,
       "value" in captureSpanMs
-        ? `- Time: ${spanText(captureSpanMs)} from the first to the last Dispatch record${summaryValues.runs > 1 ? `, over ${summaryValues.runs} runs` : ""}`
+        ? `- Time: ${spanText(captureSpanMs)} from the first to the last Dispatch record${summaryValues.runs > 1 ? `, over ${summaryValues.runs} runs` : ""}; waiting for the user ${"value" in userWaitMs ? spanText(userWaitMs) : "not measured"}`
         : "- Time: not measured",
       comparisonLine(summaryValues),
       `- Largest cost: ${top ? `${driverNameOf(top.value, agentName)}, ${costValueText(summaryValues.largestCost.cost)}, ${shareText(summaryValues.largestCost.share)} of the cost` : DASH}`,
@@ -1576,7 +1587,7 @@ export const renderDiagnostics = (
     "- Agent names: the Dispatch role of the agent and its place among the agents of that role; `Host (main agent)` runs the session. The `Cost drivers` table gives the label that `diagnostics.json` uses for each name. Reviewers table: `Found` is the distinct issues the reviewer raised, `Time` is its summed launch time.",
     "- Responder yield: Raised: every finding in the row's own replies, across all rounds and generations, at the severity that reviewer gave; repeats, duplicates, shared and rejected findings all count. Rounds: review rounds in which the row gave a completed reply. Unique: distinct issues the row raised; Unique = Exclusive + Shared. Exclusive: unique issues that no other row raised. Shared: unique issues that another row also raised. Accepted and Rejected: unique issues that the orchestrator accepted or rejected.",
     "- Follow-up: the work after a delivered session was reopened. It starts at the user's last message before the reopening in the host session that ran it, else at the reopening, and ends where the next follow-up starts or the capture ends.",
-    "- Time: earliest capture start to latest recorded end, across runs; it includes the time between toolkit calls. `≥` marks a capture with no recorded end. Toolkit time: the sum of phase wall times, so overlapping phases add up.",
+    "- Time: earliest capture start to latest recorded end, across runs; it includes the time between toolkit calls. `≥` marks a capture with no recorded end. Toolkit time: the sum of phase wall times, so overlapping phases add up. Waiting: the time from the end of the last running work to the user's next message or answer.",
     "- Tokens (all classes): input, output, cache-read and cache-write tokens, plus reasoning tokens where the platform bills them apart. Cache hit: cache-read tokens ÷ (input + cache-read + cache-write) of the units that report cache counters.",
     "- Share bars: cost-midpoint share, or token share when unpriced.",
     "- Tool calls: tool invocations. Tool turns: LLM turns with at least one tool call.",

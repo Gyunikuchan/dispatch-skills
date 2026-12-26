@@ -24,6 +24,8 @@ import type {
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
+import { formatDuration } from "../../../skills/dispatch/scripts/toolkit/domain/format.ts";
+import { costValueText } from "../../../skills/dispatch/scripts/toolkit/domain/report-values.ts";
 import type { RoundCausePrimary } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { unitsOf } from "../../../skills/dispatch/scripts/toolkit/domain/usage-units.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
@@ -656,6 +658,16 @@ test("report render and complete collect host usage without gating outcomes", as
 
   const { counter, hostUsageFs } = countedHostFs(line);
   f.deps.hostUsageFs = hostUsageFs;
+  writeCapture(
+    f.session,
+    "work.json",
+    captureBody("check-run", { start: 1000, end: 6000 })
+  );
+  writeJson(path.join(f.skillRoot, "references", "pricing.json"), {
+    asOf: "2026-11-19",
+    source: ["https://example.test/pricing"],
+    models: { m: { rates: { input: 1_000_000, output: 0 } } },
+  });
   const { head, tree } = await openIntegration(f);
   await recordPlanChecks(f, tree);
   await recordDelivered(f, head);
@@ -667,7 +679,8 @@ test("report render and complete collect host usage without gating outcomes", as
   const invokeResult2 = await invoke(f, "report", "complete");
 
   assert.equal(invokeResult2.exit, 0);
-  assert.equal(counter.reads, 0);
+  // The page needs the usage, whatever the setting says.
+  assert.equal(counter.reads, 2);
   fs.writeFileSync(
     path.join(f.skillRoot, "config.local.jsonc"),
     JSON.stringify(minimalConfig({ diagnostics: true }))
@@ -682,6 +695,33 @@ test("report render and complete collect host usage without gating outcomes", as
 
   assert.equal(invokeResult4.exit, 0);
   assert.match(reportOf(f), /\| claude \| 12 \|/u);
+
+  const { summary } = readJson(
+    path.join(f.session, "diagnostics.json"),
+    withFields({
+      summary: withFields({
+        cost: withFields({ low: numeric, high: numeric }),
+        captureSpanMs: withFields({ value: numeric }),
+        userWaitMs: withFields({ value: numeric }),
+      }),
+    })
+  );
+
+  const page = fs.readFileSync(
+    path.join(f.session, "report.walkthrough.html"),
+    "utf-8"
+  );
+
+  for (const figure of [
+    costValueText(summary.cost),
+    formatDuration(summary.captureSpanMs.value),
+  ]) {
+    assert.ok(page.includes(`<dd>${figure}`), figure);
+  }
+
+  // The transcript holds no message of the user, so the run never waited.
+  assert.equal(summary.userWaitMs.value, 0);
+  assert.match(page, /Waiting for you<\/dt><dd>none</u);
 });
 
 test("diagnostics render warns on a missing host retro", async () => {

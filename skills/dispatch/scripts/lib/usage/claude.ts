@@ -90,6 +90,21 @@ const isPrompt = (entry: JsonObject) => {
   );
 };
 
+const answersOne = (entry: JsonObject, questions: ReadonlySet<unknown>) => {
+  const content = row(entry["message"])?.["content"];
+
+  return (
+    Array.isArray(content) &&
+    content.some((rawBlock: unknown) => {
+      const block = row(rawBlock);
+
+      return (
+        block?.["type"] === "tool_result" && questions.has(block["tool_use_id"])
+      );
+    })
+  );
+};
+
 const DISPATCH_SKILL = /(?:^|:)dispatch(?:-[a-z]+)*$/u;
 
 const LOADED_SKILL = /^Base directory for this skill: (?<folder>[^\r\n]+)/u;
@@ -420,6 +435,8 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
   const tools = toolCounter();
   const causes = causeCollector();
   const prompts: number[] = [];
+  const questions = new Set<unknown>();
+  const answers: number[] = [];
 
   for (const entry of transcriptRows(text)) {
     if (entry === undefined) {
@@ -443,6 +460,8 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
 
       if (time && isPrompt(entry)) {
         prompts.push(time.atMs);
+      } else if (time && answersOne(entry, questions)) {
+        answers.push(time.atMs);
       }
 
       continue;
@@ -459,6 +478,14 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
     if (typeof id === "string" && id && Array.isArray(content)) {
       tools.add(id, content);
       causes.called(content);
+
+      for (const rawBlock of content) {
+        const block = row(rawBlock);
+
+        if (block?.["name"] === "AskUserQuestion") {
+          questions.add(block["id"]);
+        }
+      }
     }
 
     if (!("usage" in message)) {
@@ -538,7 +565,7 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
     [...messages.values()].filter(({ model }) => model !== "<synthetic>")
   );
 
-  return { calls, prompts, context };
+  return { calls, prompts, answers, context };
 };
 
 const findClaudeTranscript = (
@@ -661,6 +688,7 @@ const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
 
       if (role === "host") {
         result.userMessages = parsed.prompts;
+        result.questionAnswers = parsed.answers;
         result.contextMessages = parsed.context;
       }
 

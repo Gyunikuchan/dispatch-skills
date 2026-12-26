@@ -35,6 +35,7 @@ import {
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import type { DelegateResponseFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import { formatDuration } from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
+import { clockFromRequests } from "../../../../skills/dispatch/scripts/toolkit/domain/host-calls.ts";
 import type {
   HostResponseAggregate,
   HostUsageFacts,
@@ -44,6 +45,7 @@ import {
   retroObservations,
   ruleOfForm,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/retro-notes.ts";
+import { userWaitsOf } from "../../../../skills/dispatch/scripts/toolkit/domain/stages.ts";
 import { defined, jsonObject, narrow } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
 import { readHostUsage } from "../../../helpers/host-usage.ts";
@@ -4505,7 +4507,7 @@ test("capture span: two runs span the earliest start to the latest end, not the 
   for (const text of [disjoint, overlapping]) {
     assert.match(
       text,
-      /^- Time: 8s from the first to the last Dispatch record, over 2 runs$/mu
+      /^- Time: 8s from the first to the last Dispatch record, over 2 runs; waiting for the user not measured$/mu
     );
   }
 });
@@ -8357,4 +8359,114 @@ test("reconcile: stage times that miss the capture span warn stage-times, and a 
     ["stage-split", true],
     ["stage-times", false],
   ]);
+});
+
+const MINUTE = 60_000;
+
+const minuteSpan = (start: number, end: number) => ({
+  start: start * MINUTE,
+  end: end * MINUTE,
+});
+
+const waitedMinutes = (
+  clock: Parameters<typeof userWaitsOf>[0],
+  work: [number, number][],
+  messages: number[],
+  [start, end]: [number, number] = [0, 2000]
+) =>
+  Object.fromEntries(
+    Object.entries(
+      userWaitsOf(
+        clock,
+        minuteSpan(start, end),
+        messages.map((at) => at * MINUTE),
+        work.map(([from, to]) => minuteSpan(from, to))
+      )
+    ).map(([stage, ms]) => [stage, ms / MINUTE])
+  );
+
+test("a wait runs from the end of the last running work to the next message, and splits by stage", () => {
+  const clock = [
+    { stage: "spec" as const, atMs: 0 },
+    { stage: "implementation" as const, atMs: 17 * MINUTE },
+    { stage: "code review" as const, atMs: 189 * MINUTE },
+  ];
+
+  assert.deepEqual(
+    waitedMinutes(
+      clock,
+      [
+        [0, 13],
+        [17, 198],
+      ],
+      [17, 207]
+    ),
+    { spec: 4, "code review": 9 }
+  );
+  // A gap that ends because work resumed is no wait.
+  assert.deepEqual(
+    waitedMinutes(
+      clock,
+      [
+        [0, 10],
+        [60, 70],
+      ],
+      [80]
+    ),
+    { implementation: 10 }
+  );
+  // A message while work runs ends no wait, and a second message adds nothing.
+  assert.deepEqual(waitedMinutes(clock, [[0, 10]], [5, 12, 15]), { spec: 2 });
+  // Only the part inside the capture span counts.
+  assert.deepEqual(waitedMinutes(clock, [[0, 1]], [3, 12], [5, 8]), {});
+  assert.deepEqual(waitedMinutes(clock, [[0, 1]], [12], [5, 8]), { spec: 3 });
+});
+
+test("an idle day before a follow-up request waits in the stage of the delivery", () => {
+  const day = 24 * 60;
+
+  const clock = clockFromRequests(
+    [{ stage: "delivery", atMs: 0 }],
+    [{ startMs: day * MINUTE, reopenedMs: (day + 5) * MINUTE }]
+  );
+
+  assert.deepEqual(waitedMinutes(clock, [[0, 10]], [day], [0, 2000]), {
+    delivery: day - 10,
+  });
+});
+
+test("the report shows the waiting time in total and for each stage, also for a stage without usage", () => {
+  const timed = measuredRun({
+    captureSpan: { start: 0, end: 20 * MINUTE },
+    stageTimes: { spec: 15 * MINUTE, plan: 5 * MINUTE },
+    userWaits: { spec: 4 * MINUTE },
+  });
+
+  const { text, model } = renderDiagnostics([timed], testPricer());
+  const { summary, stages } = whole(model);
+
+  const waitOf = (name: string) =>
+    stages.find((row) => row.stage === name)?.userWaitMs;
+
+  assert.deepEqual(summary.userWaitMs, { state: "exact", value: 4 * MINUTE });
+  assert.deepEqual(waitOf("spec"), { state: "exact", value: 4 * MINUTE });
+  assert.deepEqual(waitOf("plan"), { state: "exact", value: 0 });
+  assert.match(text, /^- Time: 20m 0s .*; waiting for the user 4m 0s$/mu);
+  assert.match(text, /^\| plan \|.*\| 5m 0s \| <1s \|/mu);
+
+  const mixed = whole(
+    renderDiagnostics([timed, measuredRun()], testPricer()).model
+  );
+
+  assert.equal(mixed.summary.userWaitMs.state, "lowerBound");
+
+  const unmeasured = renderDiagnostics(
+    [measuredRun({ stageTimes: { plan: MINUTE } })],
+    testPricer()
+  );
+
+  assert.deepEqual(whole(unmeasured.model).summary.userWaitMs, {
+    state: "unavailable",
+  });
+  assert.match(unmeasured.text, /^\| plan \|.*\| 1m 0s \| — \|/mu);
 });
