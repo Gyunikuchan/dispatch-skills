@@ -2,7 +2,6 @@ import path from "node:path";
 
 import type { StoredCapture } from "./capture-store.ts";
 import { callKeyOf } from "./capture-store.ts";
-import type { SubagentSpan } from "./diagnostics-hosts.ts";
 import type { ReviewedRound, placesOf } from "./diagnostics-rounds.ts";
 import {
   recordedAsNative,
@@ -20,6 +19,7 @@ import type {
   CapturedInvocation,
 } from "./domain/diagnostics-facts.ts";
 import { promptFileDigest } from "./domain/dispatch-role.ts";
+import type { SubagentSpan } from "./domain/host-usage.ts";
 import { DROPPED_PHASE } from "./domain/stages.ts";
 import { nativePromptName, PROMPTS_DIR } from "./fanout/store.ts";
 import type { SlotOutcome } from "./fanout/store.ts";
@@ -240,36 +240,64 @@ export const launchesOf = (
   return [...cli, ...[...native.values()].map(({ row }) => row)];
 };
 
-/** Zero or several matching subagents leave a native launch untimed. */
+const subagentOf = (
+  matches: readonly SubagentSpan[],
+  hostRead: boolean
+): Pick<
+  InvocationFacts,
+  "hostAgent" | "hostAgentGap" | "startMs" | "endMs"
+> => {
+  const [only, ...others] = matches;
+
+  if (only === undefined) {
+    return { hostAgentGap: hostRead ? "no match" : "host not read" };
+  }
+
+  if (others.length > 0) {
+    return { hostAgentGap: "several matches" };
+  }
+
+  return {
+    ...(only.agent === undefined
+      ? { hostAgentGap: "no label" as const }
+      : { hostAgent: only.agent }),
+    ...opt("startMs", only.startMs),
+    ...opt("endMs", only.endMs),
+  };
+};
+
+/** Names the one subagent that ran each native slot, with its wall span, or why none can be named; `hostRead` says that every host session was read. */
 export const withNativeSpans = (
   session: string,
   rounds: readonly ReviewedRound[],
   spans: readonly SubagentSpan[],
+  hostRead: boolean,
   invocations: readonly InvocationFacts[]
 ) => {
-  const spanOf = new Map<string, SubagentSpan>();
+  const matchesOf = new Map<string, SubagentSpan[]>();
 
-  for (const { roster, current } of spans.length > 0 ? rounds : []) {
-    for (const { slot } of roster) {
-      const prompt = promptFileDigest(
-        session,
-        path.join(current.dir, PROMPTS_DIR, nativePromptName(slot))
-      );
+  for (const { roster, generations } of rounds) {
+    for (const { dir, subject } of generations) {
+      for (const { slot } of roster) {
+        const prompt = promptFileDigest(
+          session,
+          path.join(dir, PROMPTS_DIR, nativePromptName(slot))
+        );
 
-      const [only, ...others] = spans.filter((span) =>
-        span.files.includes(prompt)
-      );
-
-      if (only !== undefined && others.length === 0) {
-        spanOf.set(slotRunKey({ subject: current.subject, slot }), only);
+        matchesOf.set(
+          slotRunKey({ subject, slot }),
+          spans.filter((span) => span.files.includes(prompt))
+        );
       }
     }
   }
 
-  return invocations.map((row) => {
-    const span =
-      row.surface === "native" ? spanOf.get(slotRunKey(row)) : undefined;
-
-    return span ? { ...row, startMs: span.startMs, endMs: span.endMs } : row;
-  });
+  return invocations.map((row) =>
+    row.surface === "native"
+      ? {
+          ...row,
+          ...subagentOf(matchesOf.get(slotRunKey(row)) ?? [], hostRead),
+        }
+      : row
+  );
 };

@@ -31,6 +31,7 @@ import type {
   AliasSerials,
   HostUsageFacts,
   HostUsageRow,
+  SubagentSpan,
 } from "./domain/host-usage.ts";
 import type { Milestone, PhaseMilestone } from "./domain/stages.ts";
 import { billedTokens } from "./domain/usage-math.ts";
@@ -109,14 +110,11 @@ export const rowsInSeveralRuns = (logs: readonly HostReadLog[]) => {
   );
 };
 
-export type SubagentSpan = NonNullable<
-  HostUsageResult["subagentSpans"]
->[number];
-
 interface SessionUsage {
   session: HostSession;
   facts: HostUsageFacts;
   roundRows?: HostUsageRow[];
+  spans?: SubagentSpan[];
 }
 
 const hostPlatform = (host: string | undefined) =>
@@ -484,7 +482,7 @@ const readHostSessions = (
         return [];
       }
 
-      const { aliasNext, roundRows, ...facts } = foldHostUsage(
+      const { aliasNext, roundRows, subagentSpans, ...facts } = foldHostUsage(
         session.platform,
         {
           stages: run.stages,
@@ -497,7 +495,14 @@ const readHostSessions = (
 
       aliasStart = aliasNext;
 
-      return [{ session, facts, ...(roundRows && { roundRows }) }];
+      return [
+        {
+          session,
+          facts,
+          ...(roundRows && { roundRows }),
+          ...(subagentSpans && { spans: subagentSpans }),
+        },
+      ];
     }
   );
 
@@ -508,10 +513,8 @@ const readHostSessions = (
     ])
   );
 
-  // An absorbed session's subagents already sit in its root's read.
-  const spans = slots.flatMap(({ raw }, index) =>
-    parentOf.has(index) ? [] : (raw.subagentSpans ?? [])
-  );
+  // An absorbed session has no read of its own: its subagents already sit in its root's read.
+  const spans = reads.flatMap((read) => read.spans ?? []);
 
   const followUpStarts = slots.flatMap(({ raw }, index) =>
     parentOf.has(index) ? [] : (raw.followUpStarts ?? [])

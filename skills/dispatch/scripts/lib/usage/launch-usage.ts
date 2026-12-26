@@ -4,6 +4,7 @@ import type {
   Counters,
   BandedCounters,
   DiagnosticModelUsage,
+  Surcharges,
 } from "./counters.ts";
 import type {
   HostResponseBasis,
@@ -42,7 +43,8 @@ export interface DelegateResponse extends ResponseCounts {
 export const MAX_ACTUAL_MODELS = 8;
 
 export type MeasuredUsage = Counters &
-  Activity & {
+  Activity &
+  Surcharges & {
     evidence?: CallEvidence;
     actors?: ActorUsage[];
     actualModels?: string[];

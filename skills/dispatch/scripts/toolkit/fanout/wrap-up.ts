@@ -1,15 +1,6 @@
 import type { WrapUpPolicy } from "../../policy/roster.ts";
+import { median } from "../domain/usage-math.ts";
 import type { SoftWrapUp, WrapUpRecord } from "./store.ts";
-
-const median = (values: readonly number[]) => {
-  const sorted = values.toSorted((a, b) => a - b);
-  const middle = sorted.length / 2;
-
-  return (
-    ((sorted[Math.floor(middle)] ?? 0) + (sorted[Math.ceil(middle) - 1] ?? 0)) /
-    2
-  );
-};
 
 /** The share of a round's voices that must settle before the others are stragglers. */
 const SETTLED_SHARE = 0.75;

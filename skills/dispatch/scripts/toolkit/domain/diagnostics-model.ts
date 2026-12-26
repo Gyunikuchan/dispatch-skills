@@ -24,7 +24,10 @@ import { heuristics } from "./diagnostics-heuristics.ts";
 import type { CostContext } from "./diagnostics-heuristics.ts";
 import { LIST_CAPS } from "./diagnostics-types.ts";
 import type {
+  AccountingRowValues,
   CollectionHealthValues,
+  ComparisonValues,
+  ContextSourcesValues,
   CostValue,
   CountValue,
   Finding,
@@ -34,11 +37,15 @@ import type {
   ReconcileId,
   ReconcileValues,
   ReportModel,
+  RetroValues,
+  ReviewRecoveryValues,
   RoleCoverageValues,
   SummaryValues,
   TurnRowValues,
+  VerificationValues,
 } from "./diagnostics-types.ts";
 import { DASH, num } from "./format.ts";
+import type { ContextRow } from "./host-context.ts";
 import { invocationRowsOf } from "./invocation-rows.ts";
 import { recoveryOf } from "./recovery.ts";
 import {
@@ -76,6 +83,7 @@ import {
   TIERS,
   TIER_GAP_ROLES,
   TIER_LABELS,
+  agentNamesOf,
   tierOf,
 } from "./report-vocabulary.ts";
 import { warningLines } from "./report-warnings.ts";
@@ -83,9 +91,14 @@ import {
   agentRowsOf,
   agentValuesOf,
   responseEvidence,
+  responseTableRows,
 } from "./response-rows.ts";
 import type { ResponseEvidence } from "./response-rows.ts";
-import { groundingPhaseOf, retroObservations } from "./retro-notes.ts";
+import {
+  RETRO_REJECTIONS,
+  groundingPhaseOf,
+  retroObservations,
+} from "./retro-notes.ts";
 import { plural } from "./sanitize.ts";
 import {
   STAGE_ORDER,
@@ -93,7 +106,8 @@ import {
   STAGE_NAMES,
   namedStage,
 } from "./stages.ts";
-import { sum } from "./usage-math.ts";
+import type { HostStage } from "./stages.ts";
+import { measured, sum } from "./usage-math.ts";
 import {
   cacheHitOf,
   computeShares,
@@ -185,6 +199,169 @@ const captureSpanOf = (runs: readonly RunFacts[]): CountValue => {
     : { state: "exact", value: duration };
 };
 
+/** The clock of a run with a lower-bound span stops early, so its stage times are lower bounds too. */
+const stageTimeOf = (
+  runs: readonly RunFacts[],
+  stage: HostStage
+): CountValue => {
+  if (!runs.some((run) => run.stageTimes?.[stage] !== undefined)) {
+    return UNAVAILABLE_COUNT;
+  }
+
+  // A run whose clock never read the stage gives it 0 ms.
+  const time = countOf(
+    runs.map((run) => run.stageTimes && (run.stageTimes[stage] ?? 0))
+  );
+
+  const open = runs.filter((run) => run.captureSpan?.lowerBound).length;
+
+  return time.state === "exact" && open > 0
+    ? { state: "lowerBound", value: time.value, unmeasured: open }
+    : time;
+};
+
+const earliestStartOf = (runs: readonly RunFacts[]) =>
+  runs
+    .flatMap((run) =>
+      hasText(run.startedAtInstant) ? [run.startedAtInstant] : []
+    )
+    .filter((instant) => Number.isFinite(Date.parse(instant)))
+    .toSorted((a, b) => Date.parse(a) - Date.parse(b))[0];
+
+/** What earlier reports are compared with: the verb and start that this report states; absent when it states either not. */
+export const comparedRunOf = (runs: readonly RunFacts[]) => {
+  const verb = runs.map((run) => run.verb).find(hasText);
+  const startedAt = earliestStartOf(runs);
+
+  return verb === undefined || startedAt === undefined
+    ? undefined
+    : { verb, startedAt };
+};
+
+const contextSourcesOf = (
+  records: ReturnType<typeof hostRecordsOf>
+): ContextSourcesValues => {
+  const measuredSources = records.flatMap((r) => r?.contextSources ?? []);
+
+  if (measuredSources.length === 0) {
+    return { state: "notMeasured" };
+  }
+
+  const rows = Map.groupBy(
+    measuredSources.flatMap((source) => source.rows),
+    ({ group, name }) => JSON.stringify([group, name])
+  );
+
+  return {
+    state: "measured",
+    rows: [...rows.values()]
+      .map((same): ContextRow => {
+        const first = defined(same[0]);
+
+        return {
+          ...first,
+          tokens: same.reduce((n, r) => n + r.tokens, 0),
+          calls: same.reduce((n, r) => n + r.calls, 0),
+        };
+      })
+      .toSorted((a, b) => b.tokens - a.tokens),
+    rewritten: measuredSources.reduce((n, source) => n + source.rewritten, 0),
+    partial: measuredSources.length < records.length,
+  };
+};
+
+const verificationValuesOf = (
+  runs: readonly RunFacts[]
+): VerificationValues => {
+  const parts = runs.flatMap((run) => run.verification ?? []);
+
+  const total = (pick: (part: (typeof parts)[number]) => number) =>
+    parts.reduce((n, part) => n + pick(part), 0);
+
+  return parts.length === 0
+    ? { state: "unavailable" }
+    : {
+        state: "value",
+        cycles: total((part) => part.cycles),
+        durationMs: total((part) => part.durationMs),
+        verifiers: total((part) => part.verifiers),
+        untimed: total((part) => part.untimed ?? 0),
+      };
+};
+
+const reviewRecoveryOf = (
+  runs: readonly RunFacts[]
+): ReviewRecoveryValues[] => {
+  const executions = runs.flatMap((run) => run.recoveryExecutions ?? []);
+
+  return runs
+    .flatMap((run) => run.recoverySelections ?? [])
+    .toSorted(
+      (a, b) =>
+        a.round - b.round ||
+        a.generation - b.generation ||
+        a.ref.localeCompare(b.ref)
+    )
+    .map(({ ref, round, generation }) => ({
+      ref,
+      round,
+      generation,
+      executions: executions.flatMap((execution) =>
+        execution.ref === ref
+          ? [
+              {
+                reused: countCell(execution.reused),
+                launched: countCell(execution.launched),
+                unresolved: countCell(execution.unresolved),
+              },
+            ]
+          : []
+      ),
+    }));
+};
+
+const retroValuesOf = (
+  retro: readonly (ReturnType<typeof retroObservations> | undefined)[]
+): RetroValues => {
+  const collected = retro.filter((r) => r !== undefined);
+
+  return {
+    accepted: sum(collected.map((r) => r.values.length)) ?? 0,
+    rejected: sum(collected.map((r) => r.rejected)) ?? 0,
+    rejectedBy: Object.fromEntries(
+      RETRO_REJECTIONS.flatMap((reason) => {
+        const count = sum(collected.map((r) => r.rejectedBy[reason])) ?? 0;
+
+        return count > 0 ? [[reason, count]] : [];
+      })
+    ),
+  };
+};
+
+const accountingValuesOf = ({
+  stage,
+  role,
+  agent,
+  model,
+  effort,
+  depth,
+  evidence: { tokens, lineage, actor, billing },
+}: ReturnType<typeof accountingRowsOf>[number]): AccountingRowValues => ({
+  stage,
+  role,
+  actor: textOf(agent),
+  model: textOf(model),
+  effort: textOf(effort ?? undefined),
+  depth: countCell(depth),
+  tokens,
+  lineage,
+  actorCoverage: actor,
+  nanoAiu: countCell(billing.totalNanoAiu),
+  multipliers: [...(billing.multipliers ?? [])],
+  billingStatuses: [...(billing.statuses ?? [])],
+  billingCoverage: billing.coverage,
+});
+
 const effectiveDayText = (days: readonly (string | null)[]) => {
   const labels = days.map((day) => day ?? "base-rate fallback");
 
@@ -203,6 +380,10 @@ interface ReconcileInput {
   yieldIssues: readonly [number, number];
   yieldUnresolved: number;
   roundsWithoutCritical: number;
+  /** Stages whose host, subagent and delegate costs do not add up to the stage cost. */
+  stagesSplitWrong: number;
+  /** Runs whose stage times do not add up to their capture span. */
+  runsTimedWrong: number;
 }
 
 const checkOf = (
@@ -220,6 +401,8 @@ export const reconcileChecks = (input: ReconcileInput): ReconcileValues[] => [
   checkOf("yield-total", input.yieldIssues),
   checkOf("yield-unresolved", [input.yieldUnresolved, 0]),
   checkOf("round-critical", [input.roundsWithoutCritical, 0]),
+  checkOf("stage-split", [input.stagesSplitWrong, 0]),
+  checkOf("stage-times", [input.runsTimedWrong, 0]),
 ];
 
 const centsOf = (costs: readonly (Cost | CostValue)[]) =>
@@ -286,7 +469,11 @@ const followUpRowsOf = (
 };
 
 // oxlint-disable-next-line eslint/complexity -- the report values branch per role, stage, tier, coverage and provenance rule.
-export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
+export const reportData = (
+  input: readonly RunFacts[],
+  pricer?: Pricer,
+  comparison?: ComparisonValues
+) => {
   const runs = input.map(sanitizeFacts);
 
   const retro = runs.map((run) =>
@@ -324,6 +511,16 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   const agentRows = agentRowsOf(responses, pricer);
   const recovery = recoveryOf(priced, pricer, cover);
 
+  const agentNames = agentNamesOf([
+    ...[...Map.groupBy(allUnits, (u) => u.agent)].flatMap(([label, own]) =>
+      label === undefined ? [] : [{ label, role: groupDispatchRole(own) }]
+    ),
+    ...agentRows.map(({ run, id, dispatchRole }) => ({
+      label: `${runPrefixOf(run - 1, runs.length)}${id}`,
+      role: dispatchRole,
+    })),
+  ]);
+
   const costContextOf = (
     { units, total }: PricedRun,
     idx: number
@@ -358,6 +555,9 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
           cost: sumCost(costsOf(g.units)),
         })),
       agents,
+      // A rebuild label has the run prefix already; an agent row label does not.
+      nameOf: (label) =>
+        agentNames.get(label.startsWith(prefix) ? label : `${prefix}${label}`),
       ...rebuildContextOf(units),
       ...(pastCap && {
         pastCap: {
@@ -542,6 +742,15 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       ["host", "subagent"].filter((role) => sUnits.some((u) => u.role === role))
     );
 
+    const costOfRole = (role: string): CostValue => {
+      const own = sUnits.filter((u) => u.role === role);
+
+      // Without a gap, no unit means that none of the role ran.
+      return pricer && own.length === 0 && !roleGap(role)
+        ? { low: 0, high: 0 }
+        : costValueOf(sumCost(costsOf(own)));
+    };
+
     return {
       ...costBasisOf(tRows),
       counts: {
@@ -551,6 +760,10 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       },
       own: {
         stage,
+        timeMs: hostStage ? stageTimeOf(runs, hostStage) : UNAVAILABLE_COUNT,
+        hostCost: costOfRole("host"),
+        subagentCost: costOfRole("subagent"),
+        delegateCost: costOfRole("delegate"),
         coverage,
         limited: tRows.some((r) => r.limited === true),
       },
@@ -621,6 +834,26 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
         (u) => (u.rebuilds?.count ?? 0) > 0 && u.rebuildCost?.priced !== true
       ));
 
+  const drivers = costDriversOf(allUnits);
+  const [topDriver] = drivers?.rows ?? [];
+  const contextValues = contextSourcesOf(hostRecords);
+
+  const [topContext] =
+    contextValues.state === "measured" ? contextValues.rows : [];
+
+  const surchargedCalls = countOf(
+    runs.flatMap((run) => [
+      ...(run.hostUsages ?? []).flatMap((h) =>
+        h.rows.map((r) => r.surchargedCalls)
+      ),
+      ...run.invocations.flatMap((i) => {
+        const usage = measured(i);
+
+        return usage ? [usage.surchargedCalls] : [];
+      }),
+    ])
+  );
+
   const summaryValues: SummaryValues = {
     runs: runs.length,
     captureSpanMs: captureSpanOf(runs),
@@ -633,6 +866,18 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     costPartial: total.priced && scope.partial,
     priced: cover.priced,
     unpriced: cover.unpriced,
+    surchargedCalls,
+    gaps: scope.gaps,
+    comparison: comparison ?? { state: "unavailable" },
+    largestCost: {
+      agent: textOf(topDriver?.value.agent),
+      cost: topDriver?.value.cost ?? { state: "unavailable" },
+      share: topDriver?.value.share ?? UNAVAILABLE_COUNT,
+    },
+    largestContext: topContext ?? {
+      state:
+        contextValues.state === "measured" ? "notApplicable" : "notMeasured",
+    },
     cacheHit: cacheHitOf(allUnits, !hostTurnsComplete),
     limited: allTurnRows.some((r) => r.limited === true),
     cacheRebuilds: {
@@ -670,7 +915,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     pricer
   );
 
-  const drivers = costDriversOf(allUnits);
   const accountingRows = accountingRowsOf(runs);
 
   const hostCut = capList(
@@ -713,16 +957,24 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
           (slot) => slot.critical || slot.unmeasured.state === "value"
         )
     ).length,
+    stagesSplitWrong: stageGroups.filter(
+      (g) =>
+        Math.abs(
+          [g.own.hostCost, g.own.subagentCost, g.own.delegateCost].reduce(
+            (n, c) => n + (midOrNone(c) ?? 0),
+            0
+          ) - (midOrNone(g.cost) ?? 0)
+        ) >= 0.005
+    ).length,
+    runsTimedWrong: runs.filter(
+      ({ stageTimes, captureSpan }) =>
+        stageTimes !== undefined &&
+        captureSpan !== undefined &&
+        sum(Object.values(stageTimes)) !== captureSpan.end - captureSpan.start
+    ).length,
   });
 
   const builds = runs.flatMap((run) => run.provenance);
-
-  const [startedAt] = runs
-    .flatMap((run) =>
-      hasText(run.startedAtInstant) ? [run.startedAtInstant] : []
-    )
-    .filter((instant) => Number.isFinite(Date.parse(instant)))
-    .toSorted((a, b) => Date.parse(a) - Date.parse(b));
 
   const provenance: ProvenanceValues = {
     version: textOf(
@@ -739,7 +991,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     ),
     hosts: hostCut.kept,
     os: osCut.kept,
-    startedAt: textOf(startedAt),
+    startedAt: textOf(earliestStartOf(runs)),
     rateBasis: {
       tableAsOf: textOf(rateBasis.tableAsOf ?? undefined),
       effectiveDay: textOf(effectiveDayText(rateBasis.effectiveDays)),
@@ -754,11 +1006,11 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       storageFailed: collected("storageFailed") ?? 0,
     },
     retroState: textOf(unique(runs.map((run) => run.retroState))),
+    retro: retroValuesOf(retro),
   };
 
   return {
     runs,
-    retro,
     findings,
     allUnits,
     cover,
@@ -768,6 +1020,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     provenance,
     responses,
     agentRows,
+    agentNames,
     noLabel,
     recovery,
     hostTurnsComplete,
@@ -778,6 +1031,10 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     drivers,
     sections,
     accountingRows,
+    verification: verificationValuesOf(runs),
+    contextSources: contextValues,
+    contextEfficiency: responseTableRows(responses, false),
+    reviewRecovery: reviewRecoveryOf(runs),
     pricer,
     tables: {
       ...sections.tables,
@@ -884,6 +1141,11 @@ export const reportModel = ({
     followUps: data.followUpCut.kept,
     costDrivers: drivers?.rows.map((r) => r.value) ?? [],
     grounding: sections.groundingValues,
+    verification: data.verification,
+    contextSources: data.contextSources,
+    contextEfficiency: data.contextEfficiency.map((r) => r.value),
+    accounting: rows.accounting.map(accountingValuesOf),
+    reviewRecovery: data.reviewRecovery,
     tokensByPlatform: rows.platform,
     tokensByStage: rows.stage,
     phases: rows.phase.map(phaseValuesOf),
@@ -905,6 +1167,7 @@ export const reportModel = ({
       hosts: data.hostCut.omitted,
       osValues: data.osCut.omitted,
       findings: omittedFindings,
+      accountingRows: data.accountingRows.length - data.tables.accounting.count,
       costDrivers: drivers?.more.count ?? 0,
       costDriversUnpriced: drivers?.more.unpriced ?? 0,
       remainderByTier: drivers?.more.byTier ?? [],

@@ -15,6 +15,7 @@ import {
   dispatchRoleOf,
   launchDigest,
 } from "../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
+import { placeCalls } from "../../../skills/dispatch/scripts/toolkit/domain/host-calls.ts";
 import type { UsageRow } from "../../../skills/dispatch/scripts/toolkit/domain/host-calls.ts";
 import { foldHostUsage } from "../../../skills/dispatch/scripts/toolkit/domain/host-usage.ts";
 import { stageAt } from "../../../skills/dispatch/scripts/toolkit/domain/stages.ts";
@@ -1874,4 +1875,52 @@ test("host calls and user messages of each follow-up fold apart", () => {
     [[undefined, 15]]
   );
   assert.equal(plain.userTurnsByFollowUp, undefined);
+});
+
+test("a subagent of a store that dates no message keeps its identity and takes the label of its priced rows", () => {
+  const file = launchDigest(".state/reviews/r1/prompts/native[0].native.md");
+
+  const placed = placeCalls(
+    {
+      calls: [
+        {
+          atMs: 1000,
+          role: "subagent",
+          model: "m",
+          effort: null,
+          input: 1,
+          output: 1,
+          responseActor: "raw-actor",
+        },
+      ],
+      response: { basis: "opencode-assistant-message" },
+      agents: [
+        {
+          id: "raw-actor",
+          launchPrompt:
+            "Read design-session/.state/reviews/r1/prompts/native[0].native.md",
+        },
+      ],
+    },
+    {
+      stages: [{ stage: "plan", atMs: 0 }],
+      endMs: 2000,
+      sessionId: "host-1",
+      launches: {
+        sessionName: "design-session",
+        launches: [{ role: "reviewer", file }],
+      },
+    }
+  );
+
+  const folded = foldHostUsage(
+    "opencode",
+    { stages: [{ stage: "plan", atMs: 0 }] },
+    placed
+  );
+
+  assert.deepEqual(folded.subagentSpans, [
+    { files: [file], agent: defined(folded.rows[0]).agent, atMs: 1000 },
+  ]);
+  assert.equal(defined(folded.rows[0]).agent, "subagent-1");
 });

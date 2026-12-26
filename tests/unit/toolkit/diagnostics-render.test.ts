@@ -276,9 +276,10 @@ test("Copilot accounting detail folds before the report cap with closed markup a
     assert.equal(text.trim().endsWith("</details>"), true);
 
     assert.ok(
-      text.indexOf("<summary>Glossary & metric definitions</summary>") > 0 &&
-        text.indexOf("<summary>Glossary & metric definitions</summary>") <
-          text.indexOf("<summary>Cost & token breakdown")
+      text.indexOf("<summary>What do the terms and columns mean?</summary>") >
+        0 &&
+        text.indexOf("<summary>What do the terms and columns mean?</summary>") <
+          text.indexOf("<summary>How many tokens and dollars")
     );
     assert.match(text, /\| Subagents \|[^\n]*\| 1,800 \|/u);
 
@@ -369,7 +370,7 @@ test("renders copilot actor stages", () => {
     /\| Effort \| Configured effort \|.*\n.*\n.* \| low \| high \|/u
   );
 
-  const details = report.slice(report.indexOf("Accounting evidence"));
+  const details = report.slice(report.indexOf("What billing records"));
 
   assert.deepEqual(
     details
@@ -504,7 +505,7 @@ test("diagnostics render writes the pair when enabled, and touches no file when 
   assert.match(reportOf(f), /### Spend & Turns by Role/u);
   assert.equal(
     readJson(json, withFields({ schemaVersion: numeric })).schemaVersion,
-    6
+    7
   );
   assert.deepEqual(
     listCaptures(f.session),
@@ -549,13 +550,12 @@ test("a render prices from the skill rate table and its override, and estimates 
     return fs
       .readFileSync(defined(report), "utf-8")
       .split("\n")
-      .find((line) => line.startsWith("- Estimated cost"));
+      .find((line) => line.startsWith("- Cost:"));
   };
 
   const table = path.join(skill, "references", "pricing.json");
 
-  const unpriced =
-    /^- Estimated cost not estimated \(rate table unavailable\)/u;
+  const unpriced = /^- Cost: not estimated \(rate table unavailable\)/u;
 
   assert.match(defined(costLine()), unpriced, "missing table");
   fs.mkdirSync(path.dirname(table), { recursive: true });
@@ -567,14 +567,14 @@ test("a render prices from the skill rate table and its override, and estimates 
     source: ["https://example.test/pricing"],
     models: { alpha: { rates: { input: 2, output: 2 } } },
   });
-  assert.match(defined(costLine()), /^- Estimated cost ~\$2\.00 /u);
+  assert.match(defined(costLine()), /^- Cost: ~\$2\.00 /u);
 
   writeJson(path.join(skill, "config.local.jsonc"), {
     pricing: { alpha: { rates: { input: 1, output: 1 } }, bad: "x" },
   });
   assert.match(
     defined(costLine()),
-    /^- Estimated cost ~\$1\.00 /u,
+    /^- Cost: ~\$1\.00 /u,
     "an override replaces the shipped rate, and a malformed entry is ignored"
   );
 });
@@ -1254,7 +1254,7 @@ test("no rounds-past-cap bullet without a recorded cap or a round above it", () 
       { ...EMPTY_RUN, reviews, roundTiming },
     ]);
 
-    assert.match(report, /## Review health/u);
+    assert.match(report, /### Review health/u);
     assert.doesNotMatch(report, /Rounds past cap/u);
   }
 });
@@ -1388,7 +1388,7 @@ test("review health renders for a run whose only review fact is a review-choice 
     },
   ]);
 
-  const [health = ""] = defined(report.split("## Review health")[1]).split(
+  const [health = ""] = defined(report.split("### Review health")[1]).split(
     "\n## "
   );
 
@@ -1604,7 +1604,7 @@ test("json write: the pair writer's JSON holds no canary string", () => {
 
   assert.equal(
     parseJson(written, withFields({ schemaVersion: numeric })).schemaVersion,
-    6
+    7
   );
   assert.equal(written.includes("canary"), false);
 });
@@ -2097,4 +2097,48 @@ test("multi-host report holds no raw host id", () => {
       }
     }
   );
+});
+
+test("the pair writer compares with earlier reports, and one that it cannot read leaves the report without a comparison", () => {
+  const f = sessionFixture({ memory: true });
+
+  const run: RunFacts = {
+    ...EMPTY_RUN,
+    verb: "implement",
+    startedAtInstant: "2026-12-20T00:00:00.000Z",
+  };
+
+  const earlier = (day: number, captureSpanMs: unknown) => {
+    const folder = path.join(
+      path.dirname(f.session),
+      `2026120${day}T0000Z-earlier`
+    );
+
+    fs.mkdirSync(folder, { recursive: true });
+    writeJson(path.join(folder, "diagnostics.json"), {
+      schemaVersion: 7,
+      truncated: false,
+      provenance: {
+        startedAt: { state: "value", value: "2026-12-01T00:00:00.000Z" },
+      },
+      summary: {
+        verb: { state: "value", value: "implement" },
+        cost: { low: 1, high: 1 },
+        captureSpanMs,
+      },
+    });
+  };
+
+  const report = () =>
+    fs.readFileSync(writeDiagnosticsPair(f.session, [run]).path, "utf-8");
+
+  for (const day of [1, 2, 3]) {
+    earlier(day, { state: "exact", value: 1000 });
+  }
+
+  assert.match(report(), /- Against earlier runs: .+ · 3 earlier runs$/mu);
+
+  // A span that is no object makes the read of the earlier reports throw.
+  earlier(4, 5);
+  assert.match(report(), /- Against earlier runs: —$/mu);
 });

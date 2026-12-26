@@ -110,7 +110,7 @@ test("report complete and diagnostics render read a delivered session", async ()
     })
   );
 
-  assert.equal(machineReadable.schemaVersion, 6);
+  assert.equal(machineReadable.schemaVersion, 7);
 });
 
 // SECTION: design and increment sessions share one host session
@@ -353,7 +353,7 @@ test("a design report counts a host session once with its increment report and l
     assert.match(
       report,
       new RegExp(
-        `\\| ${run}subagent-2 \\| writer \\| coding \\| claude \\| [^|]*advisor-model \\(advisor\\) —`,
+        `\\| ${run}subagent-2 \\| [^|]+ \\| writer \\| coding \\| claude \\| [^|]*advisor-model \\(advisor\\) —`,
         "u"
       )
     );

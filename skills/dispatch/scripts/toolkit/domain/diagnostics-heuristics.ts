@@ -668,6 +668,8 @@ export interface CostContext {
   total: Cost;
   groups: readonly CostGroup[];
   agents: readonly AgentRow[];
+  /** The work name of an agent row of this run; no name for an agent without a label. */
+  nameOf?: (label: string) => string | undefined;
   rebuild?: {
     cost: PricedCost;
     agent: {
@@ -690,8 +692,11 @@ const COST_COMPONENTS: Readonly<Record<RoleLabel, string>> = {
   voice: "SKILL.md",
   utility: "SKILL.md",
   "child-orchestrator": "SKILL.md",
+  "ad hoc": "SKILL.md",
   unknown: "SKILL.md",
 };
+
+const UNLABELLED_AGENT = "an agent without a label";
 
 const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
   const T = DIAGNOSTIC_THRESHOLDS;
@@ -718,6 +723,8 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
     `${label}: ${formatCost(cost)} of ${formatCost(total)} priced run cost (${pct(midOf(cost) / midOf(total))}).`;
 
   const heavyAgents = heavy(costs.agents);
+
+  const nameOf = (a: AgentRow) => costs.nameOf?.(a.id) ?? UNLABELLED_AGENT;
 
   const merged = new Set<AgentRow>();
 
@@ -756,7 +763,7 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
       category: "token-economy",
       component: COST_COMPONENTS[g.dispatchRole],
       stake: costValueOf(same.cost),
-      evidence: `${groupEvidence} ${evidenceOf(`${same.dispatchRole} agent ${same.id}`, same.cost)}`,
+      evidence: `${groupEvidence} ${evidenceOf(nameOf(same), same.cost)}`,
       impact:
         "One agent dominates the run's priced spend, in its group and across its stages; its brief, context or turn count likely drives most of it.",
       proposedFix:
@@ -771,7 +778,7 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
       category: "token-economy",
       component: COST_COMPONENTS[a.dispatchRole],
       stake: costValueOf(a.cost),
-      evidence: evidenceOf(`${a.dispatchRole} agent ${a.id}`, a.cost),
+      evidence: evidenceOf(nameOf(a), a.cost),
       impact:
         "One agent dominates the run's priced spend across its stages; its brief or exploration scope likely drives most of it.",
       proposedFix:
@@ -815,7 +822,10 @@ const h12ReviewChurn = (costs: CostContext, add: AddFinding) => {
   });
 };
 
-const h13CacheRebuilds = ({ total, rebuild }: CostContext, add: AddFinding) => {
+const h13CacheRebuilds = (
+  { total, rebuild, nameOf }: CostContext,
+  add: AddFinding
+) => {
   const T = DIAGNOSTIC_THRESHOLDS;
 
   if (!total.priced || rebuild === undefined) {
@@ -835,7 +845,7 @@ const h13CacheRebuilds = ({ total, rebuild }: CostContext, add: AddFinding) => {
     category: "token-economy",
     component: "references/templates/dispatch-rules.md",
     stake: costValueOf(rebuild.cost),
-    evidence: `Cache rebuilds: ${formatCost(rebuild.cost)} of ${formatCost(total)} priced run cost (${pct(share)}); most in ${agent.dispatchRole} agent ${agent.id}: ${formatCost(agent.cost)}, ${plural(agent.count, "rebuild")}, longest wait ${formatDuration(agent.longestWaitMs)}.`,
+    evidence: `Cache rebuilds: ${formatCost(rebuild.cost)} of ${formatCost(total)} priced run cost (${pct(share)}); most in ${nameOf?.(agent.id) ?? UNLABELLED_AGENT}: ${formatCost(agent.cost)}, ${plural(agent.count, "rebuild")}, longest wait ${formatDuration(agent.longestWaitMs)}.`,
     impact:
       "Prompt content that was already cached is written again at the cache-write price.",
     proposedFix:

@@ -32,13 +32,30 @@ const REVIEW_STAGES = STAGE_ORDER.filter((stage) =>
   REVIEW_KINDS.some((kind) => reviewStageOf(kind) === stage)
 );
 
+interface StageInterval {
+  stage: HostStage;
+  start: number;
+  end: number;
+}
+
+const timesOf = (rows: readonly { at: string }[]) =>
+  rows.flatMap((row) => {
+    const at = Date.parse(row.at);
+
+    return Number.isFinite(at) ? [at] : [];
+  });
+
+/** `reviews` holds the full review intervals; only calls before `deliveryMs` set a review stage, so a later one returns to the stage below it. */
 const baseMilestones = (
   fold: Fold,
   captures: readonly StoredCapture[],
-  startMs: number
+  startMs: number,
+  { reviews, deliveryMs }: { reviews: StageInterval[]; deliveryMs: number }
 ): Milestone[] => {
   const finished = captures.flatMap((capture) =>
-    capture.result
+    capture.result &&
+    (capture.start < deliveryMs ||
+      !REVIEW_STAGES.includes(callStageOf(capture)))
       ? [
           {
             stage: callStageOf(capture),
@@ -92,17 +109,67 @@ const baseMilestones = (
     });
   }
 
-  const [implementation] = fold.records
-    .filter((r) => r.kind === "approval" || isPhase(r, "writer", "launched"))
-    .map((r) => Date.parse(r.at))
-    .filter(Number.isFinite)
-    .toSorted((a, b) => a - b);
+  const launched = timesOf(
+    fold.records.filter((r) => isPhase(r, "writer", "launched"))
+  );
 
-  if (implementation !== undefined) {
-    stages.push({ stage: "implementation", atMs: implementation });
+  const writerMs = Math.min(...launched);
+
+  const implementationMs = Math.min(
+    writerMs,
+    ...timesOf(rowsOf(fold, "approval"))
+  );
+
+  if (Number.isFinite(implementationMs)) {
+    // An approval can precede the end of the plan review; implementation waits for its last ruling.
+    const planEnds = reviews.flatMap(({ stage, start, end }) =>
+      stage === "plan review" && start < Math.min(writerMs, deliveryMs)
+        ? [end]
+        : []
+    );
+
+    stages.push({
+      stage: "implementation",
+      atMs: Math.max(implementationMs, ...planEnds),
+    });
   }
 
   return stages.toSorted((a, b) => a.atMs - b.atMs);
+};
+
+// SECTION: delivery
+
+/** The clock reads `delivery` from each delivery start; a writer launch or check of a delivery that did not finish takes it back. */
+const deliveryMilestones = (
+  fold: Fold,
+  captures: readonly StoredCapture[],
+  started: readonly number[]
+): Milestone[] => {
+  const delivered = timesOf(rowsOf(fold, "integrate", "delivered"));
+
+  const unfinished = (atMs: number) => {
+    const open = started.findLast((ms) => ms <= atMs);
+
+    return (
+      open !== undefined && !delivered.some((ms) => ms >= open && ms <= atMs)
+    );
+  };
+
+  const repairs = [
+    ...timesOf(
+      fold.records.filter((row) => isPhase(row, "writer", "launched"))
+    ),
+    ...captures.flatMap((capture) =>
+      isCall(capture, "check run") ? [capture.start] : []
+    ),
+  ];
+
+  return [
+    ...started.map((atMs): Milestone => ({ stage: "delivery", atMs })),
+    ...repairs.flatMap((atMs): Milestone[] =>
+      unfinished(atMs) ? [{ stage: "implementation", atMs }] : []
+    ),
+  ];
 };
 
 // SECTION: follow-ups
@@ -136,12 +203,6 @@ export const followUpsOf = (fold: Fold): FollowUp[] =>
 
 // SECTION: stage overlay
 
-interface StageInterval {
-  stage: HostStage;
-  start: number;
-  end: number;
-}
-
 /** The interval takes the clock; at its end the stage below it resumes. */
 const overlaid = (
   below: Milestone[],
@@ -153,11 +214,11 @@ const overlaid = (
     { stage: stageAt(below, end), atMs: end },
   ].toSorted((a, b) => a.atMs - b.atMs);
 
-/** A review of a follow-up lasts while its findings are ruled, and while native reviewers are out. */
+/** A review lasts while its findings are ruled, and while native reviewers are out; a delivery that starts after it ends it. */
 const fullReviewIntervals = (
   fold: Fold,
   captures: readonly StoredCapture[],
-  fromMs: number
+  deliveries: readonly number[]
 ): StageInterval[] => {
   const runs = captures.filter((capture) => isCall(capture, "review run"));
 
@@ -170,25 +231,34 @@ const fullReviewIntervals = (
   return runs.flatMap((run, index) => {
     const { start, result } = run;
 
-    if (!result || start < fromMs) {
+    if (!result) {
       return [];
     }
 
-    const next = runs[index + 1]?.start;
+    const following = runs[index + 1];
+    const next = following?.start;
 
     const answers = rulings.filter(
       (at) => at >= start && at < (next ?? Infinity)
     );
 
-    if (result.outcome === "native-pending" && next !== undefined) {
-      answers.push(next);
+    // The run that collects the native results is of the same review kind.
+    if (
+      result.outcome === "native-pending" &&
+      following &&
+      callStageOf(following) === callStageOf(run)
+    ) {
+      answers.push(following.start);
     }
 
     return [
       {
         stage: callStageOf(run),
         start,
-        end: Math.max(result.end, ...answers),
+        end: Math.min(
+          Math.max(result.end, ...answers),
+          deliveries.find((at) => at > start) ?? Infinity
+        ),
       },
     ];
   });
@@ -226,6 +296,10 @@ const droppedVerificationIntervals = (fold: Fold) =>
     })
   );
 
+/** A call that renders a lite-review brief, if it renders one. */
+export const isLiteBriefCall = (capture: StoredCapture) =>
+  isCall(capture, "brief fix-review-lite") || isCall(capture, "lint run");
+
 /** From each rendered lite-review brief to the note that ends that review. */
 const liteReviewIntervals = (
   fold: Fold,
@@ -233,7 +307,7 @@ const liteReviewIntervals = (
 ): StageInterval[] => {
   // Only a call that rendered a brief holds a launch record.
   const briefs = captures.flatMap((capture) =>
-    (isCall(capture, "brief fix-review-lite") || isCall(capture, "lint run")) &&
+    isLiteBriefCall(capture) &&
     capture.launches !== undefined &&
     capture.launches.length > 0
       ? [capture.start]
@@ -266,30 +340,42 @@ export const stageMilestones = (
   startMs: number,
   followUps: readonly FollowUp[]
 ): Milestone[] => {
-  const base = baseMilestones(fold, captures, startMs);
-  const fromMs = followUps[0]?.reopenedMs ?? Infinity;
+  const deliveries = timesOf(rowsOf(fold, "integrate", "deliver-started"));
+  const reviews = fullReviewIntervals(fold, captures, deliveries);
 
-  // From the first follow-up on, the clock reads implementation wherever no interval covers it.
+  const base = baseMilestones(fold, captures, startMs, {
+    reviews,
+    deliveryMs: Math.min(...deliveries),
+  });
+
+  const fromMs = followUps[0]?.reopenedMs ?? Infinity;
+  const delivery = deliveryMilestones(fold, captures, deliveries);
+
+  // From the first follow-up on, the clock reads implementation wherever no delivery or interval covers it.
   let milestones: Milestone[] = [
     ...base.filter(({ atMs }) => atMs < fromMs),
     ...followUps.map(({ reopenedMs }): Milestone => ({
       stage: "implementation",
       atMs: reopenedMs,
     })),
-  ];
+    ...delivery,
+  ].toSorted((a, b) => a.atMs - b.atMs);
 
   // A later interval wins over an earlier one.
   for (const interval of [
-    ...fullReviewIntervals(fold, captures, fromMs),
     ...earlierVerificationIntervals(fold),
     ...verificationIntervals(fold),
     ...droppedVerificationIntervals(fold),
+    ...reviews,
     ...liteReviewIntervals(fold, captures),
   ]) {
     milestones = overlaid(milestones, interval);
   }
 
-  return milestones;
+  // An interval over its own stage adds no change.
+  return milestones.filter(
+    ({ stage }, index) => stage !== milestones[index - 1]?.stage
+  );
 };
 
 // SECTION: round windows
@@ -401,8 +487,27 @@ export const roundWindows = (
 
 // SECTION: round workload
 
-const reviewerTurnsOf = (round: ReviewedRound, runOf: SlotRunOf) => {
+/** The turns of one subagent; `undefined` without a label or when a row states none. */
+const subagentTurnsOf = (
+  agent: string | undefined,
+  usages: HostReads["usages"]
+) => {
+  const own = usages
+    .flatMap((usage) => usage.rows)
+    .filter((row) => agent !== undefined && row.agent === agent);
+
+  return own.length > 0 && own.every((row) => row.turns !== undefined)
+    ? own.reduce((sum, row) => sum + (row.turns ?? 0), 0)
+    : undefined;
+};
+
+const reviewerTurnsOf = (
+  round: ReviewedRound,
+  runOf: SlotRunOf,
+  usages: HostReads["usages"]
+) => {
   const measured: number[] = [];
+  const subagents = new Set<string>();
   let unmeasured = 0;
 
   for (const { slot, native } of round.roster.filter(
@@ -410,9 +515,25 @@ const reviewerTurnsOf = (round: ReviewedRound, runOf: SlotRunOf) => {
   )) {
     const run = runOf(round, round.current, slot);
 
-    // A native slot is one reviewer run that no capture measures; each CLI launch is one more run.
+    // A native slot is one reviewer run that its host subagent measures; each CLI launch is one more run.
     if (native === true || run.ranNative) {
-      unmeasured += 1;
+      const agent = run.launches.find(
+        (launch) => launch.surface === "native"
+      )?.hostAgent;
+
+      if (agent === undefined || !subagents.has(agent)) {
+        const turns = subagentTurnsOf(agent, usages);
+
+        if (turns === undefined) {
+          unmeasured += 1;
+        } else {
+          measured.push(turns);
+        }
+      }
+
+      if (agent !== undefined) {
+        subagents.add(agent);
+      }
     }
 
     for (const launch of run.launches) {
@@ -474,7 +595,7 @@ export const roundWorkloadOf = (
       review: round.key,
       ...opt("kind", round.kind),
       round: round.round,
-      ...reviewerTurnsOf(round, runOf),
+      ...reviewerTurnsOf(round, runOf, hosts.usages),
       ...(window && {
         calls: callsOf(window.captures),
         ...hosts.tokensOf(window.captures, roundPhase(round)),

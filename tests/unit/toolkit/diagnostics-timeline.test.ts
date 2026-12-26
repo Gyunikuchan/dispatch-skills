@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import test from "node:test";
 
+import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import type { StoredCapture } from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
 import {
@@ -8,13 +10,18 @@ import {
   stageMilestones,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics-timeline.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import { launchDigest } from "../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import { skippedNote } from "../../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
+import { clockFromRequests } from "../../../skills/dispatch/scripts/toolkit/domain/host-calls.ts";
 import { stageAt } from "../../../skills/dispatch/scripts/toolkit/domain/stages.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { defined } from "../../helpers/guards.ts";
 import { saveRound } from "../../helpers/review-round.ts";
 import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { usageFs } from "../../helpers/usage-fs.ts";
 import {
   isoTime,
   roundSubject,
@@ -608,10 +615,10 @@ test("follow-up work counts as implementation unless a review, verification or l
     [73, "implementation"],
     // a skipped note
     [80.5, "implementation"],
-    // lite review over verification over a full review
-    [91.5, "verification"],
+    // lite review over a full review over verification
+    [91.5, "code review"],
     [93, "lite review"],
-    [95, "verification"],
+    [95, "code review"],
     [97, "code review"],
     [99, "implementation"],
     // the last render before a note
@@ -717,4 +724,399 @@ test("a host turn and a subagent between a lite-review brief and its note count 
   assert.equal(inputOf("lite review", "host"), 2);
   assert.equal(inputOf("lite review", "subagent"), 8);
   assert.equal(inputOf("spec", "host"), 1 + 4);
+});
+
+// SECTION: delivery
+
+const deliveryRow = (seq: number, minutes: number, phase: string) =>
+  stageRecord(seq, "integrate", minutes, { phase });
+
+const stagesAt = (
+  stages: ReturnType<typeof stageMilestones>,
+  minutes: readonly number[]
+) => minutes.map((at) => stageAt(stages, stageMin(at)));
+
+const delivering = [
+  stageRecord(1, "confirm", 1, {}),
+  stageRecord(2, "approval", 2, {}),
+];
+
+const command = (name: "check run" | "worktree deliver", minutes: number) => {
+  const [tool = "", action = ""] = name.split(" ");
+
+  return {
+    ref: `${name}-${minutes}`,
+    tool,
+    action,
+    start: stageMin(minutes),
+    result: { end: stageMin(minutes + 1), outcome: "ok" },
+    invocations: [],
+  } satisfies StoredCapture;
+};
+
+test("the clock reads delivery from a delivery start, and a refused or absent one adds no stage", () => {
+  const refused = stageMilestones(
+    foldOf(delivering),
+    [command("worktree deliver", 20)],
+    stageMin(0),
+    []
+  );
+
+  assert.deepEqual(stagesAt(refused, [21, 40]), [
+    "implementation",
+    "implementation",
+  ]);
+
+  const delivered = stageMilestones(
+    foldOf([
+      ...delivering,
+      deliveryRow(3, 20, "deliver-started"),
+      deliveryRow(4, 25, "delivered"),
+    ]),
+    [command("check run", 30)],
+    stageMin(0),
+    []
+  );
+
+  assert.deepEqual(stagesAt(delivered, [19, 22, 40]), [
+    "implementation",
+    "delivery",
+    "delivery",
+  ]);
+});
+
+test("a repair after an unfinished delivery returns to its own stage", () => {
+  const fold = foldOf([
+    ...delivering,
+    deliveryRow(3, 20, "deliver-started"),
+    stageRecord(4, "writer", 30, { phase: "launched" }),
+    deliveryRow(5, 50, "deliver-started"),
+    deliveryRow(6, 55, "delivered"),
+    deliveryRow(7, 60, "reopened"),
+    deliveryRow(8, 70, "deliver-started"),
+  ]);
+
+  const stages = stageMilestones(
+    fold,
+    [
+      finishedReview("code", stageMin(10), stageMin(11)),
+      command("check run", 40),
+      finishedReview("code", stageMin(44), stageMin(46)),
+    ],
+    stageMin(0),
+    followUpsOf(fold)
+  );
+
+  assert.deepEqual(stagesAt(stages, [25, 35, 45, 48, 52, 57, 65, 75]), [
+    "delivery",
+    "implementation",
+    "code review",
+    "implementation",
+    "delivery",
+    "delivery",
+    "implementation",
+    "delivery",
+  ]);
+
+  const checked = stageMilestones(
+    foldOf([...delivering, deliveryRow(3, 20, "deliver-started")]),
+    [command("check run", 30)],
+    stageMin(0),
+    []
+  );
+
+  assert.deepEqual(stagesAt(checked, [25, 35]), ["delivery", "implementation"]);
+});
+
+test("a follow-up request ends the delivery before it, in every follow-up", () => {
+  const clock = clockFromRequests(
+    [
+      { stage: "delivery", atMs: 0 },
+      { stage: "implementation", atMs: 20 },
+      { stage: "delivery", atMs: 30 },
+      { stage: "implementation", atMs: 50 },
+    ],
+    [
+      { startMs: 10, reopenedMs: 20 },
+      { startMs: 40, reopenedMs: 50 },
+    ]
+  );
+
+  assert.deepEqual(
+    [5, 15, 35, 45].map((ms) => stageAt(clock, ms)),
+    ["delivery", "implementation", "delivery", "implementation"]
+  );
+});
+
+// SECTION: stage attribution of one session
+
+const briefPath = (file: string) => `.state/briefs/${file}.md`;
+
+const PRICES = {
+  asOf: "2026-11-01",
+  source: ["test"],
+  models: {
+    m: { rates: { input: 2, output: 10, cacheRead: 0.2, cacheWrite5m: 2.5 } },
+  },
+};
+
+test("reviewers count to their review, stage times sum to the capture span, and a helper without a brief is ad hoc", () => {
+  const f = sessionFixture({ memory: true });
+  const name = path.basename(f.session);
+
+  const launchedBy = (
+    call: string,
+    start: number,
+    role: string,
+    file: string
+  ) => {
+    writeCapture(
+      f.session,
+      `${file}.json`,
+      captureBody(call, {
+        start: stageMin(start),
+        end: stageMin(start + 1),
+        launches: [{ role, file: launchDigest(briefPath(file)) }],
+      })
+    );
+  };
+
+  launchedBy("review-run-plan", 4, "reviewer", "planner");
+  writeCapture(
+    f.session,
+    "lint.json",
+    captureBody("lint-run", { start: stageMin(8), end: stageMin(9) })
+  );
+  launchedBy("review-run-code", 12, "reviewer", "coder");
+  writeCapture(
+    f.session,
+    "lite.json",
+    captureBody("brief-render", {
+      action: "fix-review-lite",
+      start: stageMin(14),
+      end: stageMin(15),
+      launches: [
+        { role: "utility", file: launchDigest(briefPath("lite-reviewer")) },
+      ],
+    })
+  );
+  writeCapture(
+    f.session,
+    "render.json",
+    captureBody("report-render", {
+      start: stageMin(33),
+      end: stageMin(34),
+      walkthrough: {},
+      launches: [
+        { role: "voice", file: launchDigest(briefPath("cold-reader")) },
+      ],
+    })
+  );
+  writeCapture(
+    f.session,
+    "check.json",
+    captureBody("check-run", { start: stageMin(35), end: stageMin(36) })
+  );
+
+  const project = "/claude/projects/p";
+
+  const subagent = (
+    id: string,
+    at: number,
+    prompt: string
+  ): [string, string] => [
+    `${project}/host-1/subagents/agent-${id}.jsonl`,
+    [
+      JSON.stringify({
+        type: "user",
+        timestamp: isoTime(stageMin(at)),
+        message: { role: "user", content: prompt },
+      }),
+      usageLine(id, stageMin(at), 100, 1),
+    ].join("\n"),
+  ];
+
+  const files = Object.fromEntries<string>([
+    [`${project}/host-1.jsonl`, usageLine("host", stageMin(31), 100, 1)],
+    // The plan reviewer ends after approval, and both others run beside the verification.
+    subagent("planner", 3, `Read ${name}/${briefPath("planner")}`),
+    subagent("coder", 15, `Read ${name}/${briefPath("coder")}`),
+    subagent("lite", 16, `Read ${name}/${briefPath("lite-reviewer")}`),
+    subagent("cold", 33, `Read ${name}/${briefPath("cold-reader")}`),
+    subagent("helper", 17, "Find the configuration loader."),
+    subagent("stray", 18, `Read ${name}/${briefPath("unrecorded")}`),
+  ]);
+
+  const facts = sessionFacts(
+    f.session,
+    foldOf([
+      stageRecord(1, "confirm", 1, {}),
+      stageRecord(2, "approval", 2, {}),
+      cycleBrief(3, 10, 1),
+      cycleRecord(4, 20, 1),
+      deliveryRow(5, 30, "deliver-started"),
+      deliveryRow(6, 32, "delivered"),
+    ]),
+    "complete",
+    {
+      manifest: {
+        ...readManifest(f.session),
+        createdAt: new Date(stageMin(0)).toISOString(),
+      },
+      host: "claude",
+      deps: {
+        ...claudeHostDeps(f, { clock: stageMin(50), main: [] }),
+        hostUsageFs: usageFs(
+          files,
+          Object.fromEntries(
+            Object.keys(files).map((file) => [file, stageMin(50)])
+          )
+        ),
+      },
+    }
+  );
+
+  const rows = facts.hostUsages?.[0]?.rows ?? [];
+
+  assert.deepEqual(
+    rows
+      .filter((row) => row.role === "subagent")
+      .map((row) => `${row.stage}: ${row.dispatchRole}`)
+      .toSorted(),
+    [
+      "code review: reviewer",
+      "lite review: utility",
+      "plan review: reviewer",
+      "verification: ad hoc",
+      "verification: unknown",
+      "walkthrough: voice",
+    ]
+  );
+
+  const { captureSpan, stageTimes = {} } = facts;
+
+  // The span starts at the first call, 4 minutes after the session.
+  assert.deepEqual(captureSpan, { start: stageMin(4), end: stageMin(36) });
+  assert.equal(
+    Object.values(stageTimes).reduce((sum, ms) => sum + ms, 0),
+    stageMin(36) - stageMin(4)
+  );
+
+  const { model, text } = renderDiagnostics(
+    [facts],
+    resolvePricing(PRICES, undefined)
+  );
+
+  assert.ok(!model.truncated);
+
+  const walkthrough = defined(
+    model.stages.find((row) => row.stage === "walkthrough")
+  );
+
+  assert.ok("low" in walkthrough.cost);
+  assert.deepEqual(walkthrough.timeMs, { state: "unavailable" });
+  assert.match(
+    text,
+    /Host cost counts to the stage that was open at that time\. Walkthrough work is counted on its own/u
+  );
+});
+
+const rulingRow = (seq: number, minutes: number) =>
+  stageRecord(seq, "ruling", minutes, {
+    subject: `review:plan-a:R1-F00${seq}`,
+    verdict: "upheld",
+  });
+
+const writerRow = (seq: number, minutes: number) =>
+  stageRecord(seq, "writer", minutes, { phase: "launched" });
+
+const reviewAt = (
+  kind: string,
+  start: number,
+  end: number,
+  outcome: "ok" | "native-pending" = "ok"
+): StoredCapture => ({
+  ...finishedReview(kind, stageMin(start), stageMin(end)),
+  result: { end: stageMin(end), outcome },
+});
+
+test("implementation waits for the plan review that an approval precedes", () => {
+  const confirm = stageRecord(5, "confirm", 1, {});
+  const approval = stageRecord(3, "approval", 10, {});
+
+  // Two rounds of one plan review; the writer starts after the last ruling.
+  const stages = stageMilestones(
+    foldOf([
+      confirm,
+      rulingRow(1, 15),
+      rulingRow(2, 30),
+      approval,
+      writerRow(4, 35),
+    ]),
+    [reviewAt("plan", 11, 14), reviewAt("plan", 20, 28)],
+    0,
+    []
+  );
+
+  assert.deepEqual(
+    [12, 18, 29, 32].map((minutes) => stageAt(stages, stageMin(minutes))),
+    ["plan review", "plan review", "plan review", "implementation"]
+  );
+
+  // A plan review that starts after the first writer launch delays nothing.
+  const late = stageMilestones(
+    foldOf([confirm, approval, writerRow(4, 12)]),
+    [reviewAt("plan", 20, 28)],
+    0,
+    []
+  );
+
+  assert.equal(stageAt(late, stageMin(15)), "implementation");
+});
+
+test("a full review wins over the verification that holds it", () => {
+  const fold = foldOf([
+    cycleBrief(1, 10, 1),
+    rulingRow(2, 30),
+    cycleRecord(3, 60, 1),
+  ]);
+
+  const stages = stageMilestones(
+    fold,
+    [reviewAt("code", 20, 25, "native-pending"), reviewAt("plan", 45, 46)],
+    0,
+    []
+  );
+
+  // A native run waits only for a run of its own kind.
+  assert.deepEqual(
+    [15, 22, 28, 35, 45.5, 50].map((minutes) =>
+      stageAt(stages, stageMin(minutes))
+    ),
+    [
+      "verification",
+      "code review",
+      "code review",
+      "verification",
+      "plan review",
+      "verification",
+    ]
+  );
+});
+
+test("a review kind that first runs after a delivery started returns to the open stage", () => {
+  const stages = stageMilestones(
+    foldOf([
+      deliveryRow(1, 20, "deliver-started"),
+      deliveryRow(2, 40, "delivered"),
+    ]),
+    [reviewAt("code", 10, 11), reviewAt("plan", 25, 26)],
+    0,
+    []
+  );
+
+  assert.deepEqual(
+    [15, 25.5, 30].map((minutes) => stageAt(stages, stageMin(minutes))),
+    ["code review", "plan review", "delivery"]
+  );
 });

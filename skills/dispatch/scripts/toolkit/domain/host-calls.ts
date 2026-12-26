@@ -7,8 +7,9 @@ import type {
   StoreRead,
   SessionTree,
 } from "../../lib/usage/store.ts";
-import { dispatchRoleOf, launchesIn } from "./dispatch-role.ts";
+import { dispatchRoleOf, launchesIn, launchStageIn } from "./dispatch-role.ts";
 import type { DispatchRole, LaunchScope } from "./dispatch-role.ts";
+import type { ContextSources } from "./host-context.ts";
 import { stageAt, followUpAt } from "./stages.ts";
 import type { HostStage, Milestone } from "./stages.ts";
 
@@ -20,9 +21,13 @@ export interface HostUsageResult {
   childSessionIds?: string[];
   /** The follow-up starts that this read took from a user message; in memory only. */
   followUpStarts?: { reopenedMs: number; startMs: number }[];
-  /** Per host subagent whose first prompt names launched prompt files: those files' digests and the subagent's first and last message time; in memory only, so a native slot can take its wall span. */
-  subagentSpans?: { files: string[]; startMs: number; endMs: number }[];
+  /** Per host subagent whose first prompt names launched prompt files: those files' digests, and its first and last message time where the store dates them; in memory only, so a native slot can find its subagent. */
+  subagentSpans?: { files: string[]; startMs?: number; endMs?: number }[];
+  /** The raw id of each `subagentSpans` entry, in the same order; in memory only. */
+  subagentActors?: string[];
   response?: ResponseSource;
+  /** What filled the context of the root session; absent where its store does not tell. */
+  contextSources?: ContextSources;
   userTurns?: number;
   userTurnsByStage?: Partial<Record<HostStage, number>>;
   userTurnsByFollowUp?: number[];
@@ -102,40 +107,39 @@ const followUpStartsOf = (
 const keepsItsStage = (stage: HostStage) =>
   stage === "verification" || stage === "lite review";
 
-/**
- * From the first request to its reopening, only a verification or a lite review keeps its stage.
- * Before a later reopening the clock already reads `implementation`, so only the first follow-up changes it.
- */
+type FollowUpStart = NonNullable<HostUsageResult["followUpStarts"]>[number];
+
 const clockFromRequest = (
   clock: readonly Milestone[],
-  [first]: NonNullable<PlacementInput["followUps"]>,
-  starts: ReturnType<typeof followUpStartsOf>
-): readonly Milestone[] => {
-  const request = starts.find(
-    ({ reopenedMs }) => reopenedMs === first?.reopenedMs
-  );
+  { startMs, reopenedMs }: FollowUpStart
+): readonly Milestone[] => [
+  ...clock.map((milestone): Milestone =>
+    milestone.atMs > startMs &&
+    milestone.atMs < reopenedMs &&
+    !keepsItsStage(milestone.stage)
+      ? { ...milestone, stage: "implementation" }
+      : milestone
+  ),
+  ...(keepsItsStage(stageAt(clock, startMs))
+    ? []
+    : [{ stage: "implementation" as const, atMs: startMs }]),
+];
 
-  if (!request) {
-    return clock;
+/** From each follow-up's request to its reopening, only a verification or a lite review keeps its stage, so a delivery ends at the request. */
+export const clockFromRequests = (
+  clock: readonly Milestone[],
+  starts: readonly FollowUpStart[]
+) => {
+  let adjusted = clock;
+
+  for (const start of starts) {
+    adjusted = clockFromRequest(adjusted, start);
   }
 
-  const { startMs, reopenedMs } = request;
-
-  return [
-    ...clock.map((milestone): Milestone =>
-      milestone.atMs > startMs &&
-      milestone.atMs < reopenedMs &&
-      !keepsItsStage(milestone.stage)
-        ? { ...milestone, stage: "implementation" }
-        : milestone
-    ),
-    ...(keepsItsStage(stageAt(clock, startMs))
-      ? []
-      : [{ stage: "implementation" as const, atMs: startMs }]),
-  ];
+  return adjusted;
 };
 
-/** Only a store that dates the start of a message can give a span. */
+/** Only a store that dates the start of a message can give the times. */
 const spansOf = (
   agents: NonNullable<StoreRead["agents"]>,
   calls: readonly ModelCall[],
@@ -152,11 +156,16 @@ const spansOf = (
         : []
     );
 
-    return files.size > 0 && times.length > 0
+    return files.size > 0
       ? {
-          files: [...files],
-          startMs: Math.min(...times.map((time) => time.firstAtMs)),
-          endMs: Math.max(...times.map((time) => time.atMs)),
+          actor: id,
+          span: {
+            files: [...files],
+            ...(times.length > 0 && {
+              startMs: Math.min(...times.map((time) => time.firstAtMs)),
+              endMs: Math.max(...times.map((time) => time.atMs)),
+            }),
+          },
         }
       : [];
   });
@@ -229,13 +238,20 @@ export const placeCalls = (
 
   const followUpStarts = followUpStartsOf(read, followUps);
 
-  const stages = clockFromRequest(clock, followUps, followUpStarts);
+  const stages = clockFromRequests(clock, followUpStarts);
 
   // A session that dated no request for a follow-up counts it from the reopening.
   const followUpStartMs = followUps.map(
     ({ reopenedMs }) =>
       followUpStarts.find((start) => start.reopenedMs === reopenedMs)
         ?.startMs ?? reopenedMs
+  );
+
+  const pinned = new Map(
+    agents.map(({ id, launchPrompt }) => [
+      id,
+      launchStageIn(launchPrompt, [launches, parentLaunches]),
+    ])
   );
 
   const spans = spansOf(agents, calls, launches);
@@ -257,10 +273,15 @@ export const placeCalls = (
       return "verification";
     }
 
-    return marked.has(messageKey(call)) ||
+    if (
+      marked.has(messageKey(call)) ||
       renderAgents.has(call.responseActor ?? "")
-      ? "walkthrough"
-      : stageAt(stages, call.atMs);
+    ) {
+      return "walkthrough";
+    }
+
+    // A reviewer counts to the stage of its own review, whatever else runs then.
+    return pinned.get(call.responseActor ?? "") ?? stageAt(stages, call.atMs);
   };
 
   return {
@@ -280,7 +301,10 @@ export const placeCalls = (
       };
     }),
     ...(agents.length > 0 && { childSessionIds: agents.map(({ id }) => id) }),
-    ...(spans.length > 0 && { subagentSpans: spans }),
+    ...(spans.length > 0 && {
+      subagentSpans: spans.map(({ span }) => span),
+      subagentActors: spans.map(({ actor }) => actor),
+    }),
     ...(followUpStarts.length > 0 && { followUpStarts }),
     response,
     ...userTurnsOf(read, stages, followUpStartMs),

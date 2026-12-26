@@ -3,6 +3,7 @@ import path from "node:path";
 import { hasText, row } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { storeEnv } from "../platform-registry.ts";
+import { promptOf } from "./bands.ts";
 import {
   addCounters,
   BASE_COUNTER_KEYS,
@@ -23,6 +24,8 @@ import {
 import type { FieldMap, RecordTime } from "./read.ts";
 import { readGap } from "./store.ts";
 import type {
+  ContextCause,
+  ContextMessage,
   HostNotes,
   HostRole,
   HostUnavailable,
@@ -87,6 +90,284 @@ const isPrompt = (entry: JsonObject) => {
   );
 };
 
+const DISPATCH_SKILL = /(?:^|:)dispatch(?:-[a-z]+)*$/u;
+
+const LOADED_SKILL = /^Base directory for this skill: (?<folder>[^\r\n]+)/u;
+
+const TOOLKIT_CALL =
+  /dispatch\.ts["']?\s+(?<tool>[a-z][a-z-]*)\s+(?<action>[a-z][a-z-]*)/u;
+
+// A shipped rule file below a skill folder of Dispatch or a captured controller folder, with `/` separators.
+const RULE_FILE =
+  /(?:^|[\s"'=/])(?:dispatch(?:-[a-z]+)*|controller\/[0-9a-f]{40,64})\/(?<file>references\/[\w./-]+?\.md|SKILL\.md)(?![\w-])/u;
+
+// Attachment records that inspected transcripts keep about the session and do not send to the model.
+const UNSENT_ATTACHMENTS: ReadonlySet<unknown> = new Set([
+  "command_permissions",
+  "credential_org",
+  "deferred_tools_record",
+  "prompt_snapshot",
+  "thinking_drop",
+]);
+
+// An image is about 1,600 tokens; a block without text counts as one, never as the length of its data.
+const UNTEXTED_BLOCK_LENGTH = 6000;
+
+type CauseLabel = Omit<ContextCause, "textLength">;
+
+const SKILL_RULES: CauseLabel = { group: "dispatch-rules", name: "SKILL.md" };
+
+/** The length of a string or of a list of content blocks. */
+const textLength = (content: unknown): number => {
+  if (typeof content === "string") {
+    return content.length;
+  }
+
+  const blocks: readonly unknown[] = Array.isArray(content) ? content : [];
+
+  let length = 0;
+
+  for (const block of blocks) {
+    const text = row(block)?.["text"];
+    length += typeof text === "string" ? text.length : UNTEXTED_BLOCK_LENGTH;
+  }
+
+  return length;
+};
+
+// The fields in which inspected attachment records hold the text that they send.
+const ATTACHMENT_TEXT_FIELDS = [
+  "prompt",
+  "content",
+  "text",
+  "turnReminder",
+  "snippet",
+] as const;
+
+const attachmentLength = (attachment: ReturnType<typeof row>) => {
+  for (const field of ATTACHMENT_TEXT_FIELDS) {
+    const value = attachment?.[field];
+
+    if (typeof value === "string" || Array.isArray(value)) {
+      return textLength(value);
+    }
+  }
+
+  let images = 0;
+
+  const json = JSON.stringify(attachment ?? {}, (key, value: unknown) => {
+    if (key !== "base64") {
+      return value;
+    }
+
+    images += 1;
+
+    return "";
+  });
+
+  return json.length + images * UNTEXTED_BLOCK_LENGTH;
+};
+
+const toolCause = (use: JsonObject | undefined): CauseLabel => {
+  const tool = use?.["name"];
+  const input = row(use?.["input"]);
+
+  if (tool === "Agent" || tool === "Task") {
+    return { group: "agent-replies" };
+  }
+
+  const skill = input?.["skill"];
+
+  if (
+    tool === "Skill" &&
+    typeof skill === "string" &&
+    DISPATCH_SKILL.test(skill)
+  ) {
+    return SKILL_RULES;
+  }
+
+  const target =
+    tool === "Bash" || tool === "PowerShell"
+      ? input?.["command"]
+      : tool === "Read" && input?.["file_path"];
+
+  if (typeof target === "string") {
+    const call = TOOLKIT_CALL.exec(target)?.groups;
+
+    if (call) {
+      return {
+        group: "toolkit-results",
+        name: `${call["tool"]} ${call["action"]}`,
+      };
+    }
+
+    const file = RULE_FILE.exec(target.replaceAll("\\", "/"))?.groups?.["file"];
+
+    if (file !== undefined) {
+      return { group: "dispatch-rules", name: file };
+    }
+  }
+
+  return { group: "other-tool-results" };
+};
+
+const originCause = (origin: unknown): CauseLabel | undefined => {
+  const kind = row(origin)?.["kind"];
+
+  return kind === "task-notification" || kind === "peer"
+    ? { group: "agent-replies" }
+    : undefined;
+};
+
+/** The cause of a user record's content that is no tool result. */
+const recordCause = (
+  entry: JsonObject,
+  blocks: readonly unknown[]
+): CauseLabel => {
+  const content = row(entry["message"])?.["content"];
+
+  const text = typeof content === "string" ? content : row(blocks[0])?.["text"];
+
+  const folder =
+    entry["isMeta"] === true && typeof text === "string"
+      ? LOADED_SKILL.exec(text)?.groups?.["folder"]
+      : undefined;
+
+  if (DISPATCH_SKILL.test(folder?.split(/[\\/]/u).at(-1) ?? "")) {
+    return SKILL_RULES;
+  }
+
+  return (
+    originCause(entry["origin"]) ?? {
+      group: isPrompt(entry) ? "user-messages" : "mixed-or-unknown",
+    }
+  );
+};
+
+/** A queued message reaches the model as an attachment record, not as a user record. */
+const attachmentCauses = (entry: JsonObject): ContextCause[] => {
+  const attachment = row(entry["attachment"]);
+  const length = attachmentLength(attachment);
+  const type = attachment?.["type"];
+
+  if (UNSENT_ATTACHMENTS.has(type)) {
+    return [];
+  }
+
+  if (type !== "queued_command") {
+    return [{ group: "mixed-or-unknown", textLength: length }];
+  }
+
+  const human = row(attachment?.["origin"])?.["kind"] === "human";
+
+  const cause: CauseLabel = originCause(attachment?.["origin"]) ?? {
+    group: human ? "user-messages" : "mixed-or-unknown",
+  };
+
+  return [{ ...cause, textLength: length }];
+};
+
+/** Collects what enters the session between its messages, and keeps no text of it. */
+const causeCollector = () => {
+  const uses = new Map<unknown, JsonObject>();
+  let pending: ContextCause[] = [];
+
+  return {
+    called(content: readonly unknown[]) {
+      for (const rawBlock of content) {
+        const block = row(rawBlock);
+
+        if (block?.["type"] === "tool_use") {
+          uses.set(block["id"], block);
+        }
+      }
+    },
+    received(entry: JsonObject) {
+      if (entry["type"] === "attachment") {
+        pending.push(...attachmentCauses(entry));
+
+        return;
+      }
+
+      const content = row(entry["message"])?.["content"];
+      const blocks: readonly unknown[] = Array.isArray(content) ? content : [];
+
+      const others = blocks.filter((rawBlock) => {
+        const block = row(rawBlock);
+
+        if (block?.["type"] !== "tool_result") {
+          return true;
+        }
+
+        pending.push({
+          ...toolCause(uses.get(block["tool_use_id"])),
+          textLength: textLength(block["content"]),
+        });
+
+        return false;
+      });
+
+      if (others.length > 0 || typeof content === "string") {
+        pending.push({
+          ...recordCause(entry, others),
+          textLength: textLength(
+            typeof content === "string" ? content : others
+          ),
+        });
+      }
+    },
+    take() {
+      const taken = pending;
+      pending = [];
+
+      return taken;
+    },
+  };
+};
+
+const isSurcharged = (usage: unknown) => {
+  const fields = row(usage);
+  const searches = row(fields?.["server_tool_use"])?.["web_search_requests"];
+
+  return (
+    fields?.["speed"] === "fast" ||
+    fields?.["inference_geo"] === "us" ||
+    (typeof searches === "number" && searches > 0)
+  );
+};
+
+/** `messages` are in the order of their first records. */
+const contextMessagesOf = (
+  messages: readonly {
+    time: RecordTime;
+    calls: ClaudeCalls;
+    causes: ContextCause[];
+  }[]
+): ContextMessage[] => {
+  let previousOutput = 0;
+
+  return messages.map(({ time, calls, causes }) => {
+    const last = calls.main.at(-1);
+
+    const message = {
+      atMs: time.atMs,
+      prompt: last ? promptOf(last) : 0,
+      cacheWrite: 0,
+      previousOutput,
+      causes,
+    };
+
+    previousOutput = 0;
+
+    for (const call of calls.main) {
+      message.cacheWrite += call.cacheWrite ?? 0;
+      previousOutput += call.output;
+    }
+
+    return message;
+  });
+};
+
 /** The records of one message can repeat its tool calls. */
 const toolCounter = () => {
   const byMessage = new Map<string, { ids: Set<string>; unnamed: number }>();
@@ -131,10 +412,13 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
       model: string;
       effort: string | null;
       calls: ClaudeCalls;
+      surcharged: boolean;
+      causes: ContextCause[];
     }
   >();
 
   const tools = toolCounter();
+  const causes = causeCollector();
   const prompts: number[] = [];
 
   for (const entry of transcriptRows(text)) {
@@ -149,7 +433,14 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
 
     const time = recordTime(entry["timestamp"]);
 
+    if (entry["type"] === "attachment") {
+      causes.received(entry);
+      continue;
+    }
+
     if (entry["type"] === "user") {
+      causes.received(entry);
+
       if (time && isPrompt(entry)) {
         prompts.push(time.atMs);
       }
@@ -167,6 +458,7 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
 
     if (typeof id === "string" && id && Array.isArray(content)) {
       tools.add(id, content);
+      causes.called(content);
     }
 
     if (!("usage" in message)) {
@@ -199,6 +491,11 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
       model,
       effort: typeof entry["effort"] === "string" ? entry["effort"] : null,
       calls,
+      surcharged: isSurcharged(message["usage"]),
+      // A `<synthetic>` record is no API call, so its causes stay for the next one.
+      causes:
+        messages.get(id)?.causes ??
+        (model === "<synthetic>" ? [] : causes.take()),
     });
   }
 
@@ -223,6 +520,7 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
         ...(index === 0
           ? turnWith(toolCalls)
           : { turns: 0, toolCalls: 0, toolTurns: 0 }),
+        surchargedCalls: index === 0 && message.surcharged ? 1 : 0,
       })),
       ...message.calls.advisors.map(({ model, usage }) => ({
         ...shared,
@@ -231,11 +529,16 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
         effort: null,
         skip: "other-context" as const,
         advisor: true as const,
+        surchargedCalls: 0,
       })),
     ];
   });
 
-  return { calls, prompts };
+  const context = contextMessagesOf(
+    [...messages.values()].filter(({ model }) => model !== "<synthetic>")
+  );
+
+  return { calls, prompts, context };
 };
 
 const findClaudeTranscript = (
@@ -358,6 +661,7 @@ const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
 
       if (role === "host") {
         result.userMessages = parsed.prompts;
+        result.contextMessages = parsed.context;
       }
 
       return text;

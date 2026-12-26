@@ -16,6 +16,7 @@ import type {
   BandedCounters,
   DiagnosticModelUsage,
   CacheRebuilds,
+  Surcharges,
 } from "../../lib/usage/counters.ts";
 import {
   MAX_RESPONSE_AGENTS,
@@ -33,9 +34,11 @@ import type {
   HostResponseBasis,
   CallEvidence,
 } from "../../lib/usage/store.ts";
+import { opt } from "./defined.ts";
 import { sharedRole } from "./dispatch-role.ts";
 import type { DispatchRole } from "./dispatch-role.ts";
 import type { UsageRow, HostUsageResult } from "./host-calls.ts";
+import type { ContextSources } from "./host-context.ts";
 import { STAGE_ORDER, phaseAt } from "./stages.ts";
 import type {
   HostStage,
@@ -53,23 +56,24 @@ export interface HostResponseAggregate extends ResponseCounts {
   basis: HostResponseBasis;
 }
 
-export type HostUsageRow = DiagnosticModelUsage & {
-  stage: HostStage;
-  phase?: string;
-  /** The ordinal of the follow-up after delivery that its calls fall in; absent before the first. */
-  followUp?: number;
-  role: HostRole;
-  model: string;
-  effort: string | null;
-  maxDepth?: number;
-  agent?: string;
-  parent?: string;
-  evidence?: CallEvidence;
-  dispatchRole?: DispatchRole;
-  advisor?: true;
-  /** Absent when the records cannot show rebuilds. */
-  rebuilds?: CacheRebuilds;
-};
+export type HostUsageRow = DiagnosticModelUsage &
+  Surcharges & {
+    stage: HostStage;
+    phase?: string;
+    /** The ordinal of the follow-up after delivery that its calls fall in; absent before the first. */
+    followUp?: number;
+    role: HostRole;
+    model: string;
+    effort: string | null;
+    maxDepth?: number;
+    agent?: string;
+    parent?: string;
+    evidence?: CallEvidence;
+    dispatchRole?: DispatchRole;
+    advisor?: true;
+    /** Absent when the records cannot show rebuilds. */
+    rebuilds?: CacheRebuilds;
+  };
 
 export interface HostUsageFacts {
   platform: string | null;
@@ -80,10 +84,20 @@ export interface HostUsageFacts {
   userTurnsByStage?: Partial<Record<HostStage, number>>;
   /** One count per follow-up, in ordinal order. */
   userTurnsByFollowUp?: number[];
+  contextSources?: ContextSources;
   subagentCount?: number;
   maxSubagentDepth?: number;
   unavailable?: HostUnavailable;
   notes?: HostNotes;
+}
+
+/** One host subagent that ran launched prompt files; `agent` is its label in the priced rows of the same read, `atMs` its first recorded call. */
+export interface SubagentSpan {
+  files: string[];
+  agent?: string;
+  atMs?: number;
+  startMs?: number;
+  endMs?: number;
 }
 
 /** Response labels already used by earlier host sessions of one report, per role. */
@@ -254,6 +268,7 @@ const foldHostRows = (
       const parent = parents.size === 1 ? [...parents][0] : undefined;
 
       const rebuilds = sumRebuilds(inputs, tallies);
+      const surchargedCalls = activitySum(inputs, "surchargedCalls");
 
       const row: HostUsageRow = {
         ...(rebuilds !== undefined && { rebuilds }),
@@ -261,6 +276,7 @@ const foldHostRows = (
         ...(!(toolCalls === undefined) && { toolCalls }),
         ...(!(toolTurns === undefined) && { toolTurns }),
         ...(!(maxDepth === undefined) && { maxDepth }),
+        ...(surchargedCalls !== undefined && { surchargedCalls }),
         stage: group.stage,
         ...(group.agent !== undefined && { agent: group.agent }),
         ...(group.advisor && { advisor: true as const }),
@@ -384,7 +400,22 @@ type HostSessionRead = HostUsageFacts & {
   /** The next session's `aliasStart`. */
   aliasNext: AliasSerials;
   roundRows?: HostUsageRow[];
+  subagentSpans?: SubagentSpan[];
 };
+
+const labelledSpans = (
+  { subagentSpans = [], subagentActors = [], rows }: HostUsageResult,
+  aliases: ReadonlyMap<string, string>
+): SubagentSpan[] =>
+  subagentSpans.map((span, index) => {
+    const actor = subagentActors[index] ?? "";
+
+    return {
+      ...span,
+      ...opt("agent", aliases.get(actor)),
+      ...opt("atMs", rows.find((row) => row.responseActor === actor)?.atMs),
+    };
+  });
 
 /* oxlint-disable eslint/complexity -- host usage completeness folds every adapter note and response signal; refactor deferred. */
 export const foldHostUsage = (
@@ -446,9 +477,12 @@ export const foldHostUsage = (
       )
     : undefined;
 
+  const subagentSpans = labelledSpans(res, aliases);
+
   return {
     platform,
     rows,
+    ...(subagentSpans.length > 0 && { subagentSpans }),
     ...(roundRows !== undefined && { roundRows }),
     aliasNext,
     ...(res.userTurns !== undefined && { userTurns: res.userTurns }),
@@ -456,6 +490,7 @@ export const foldHostUsage = (
     ...(res.userTurnsByFollowUp && {
       userTurnsByFollowUp: res.userTurnsByFollowUp,
     }),
+    ...(res.contextSources && { contextSources: res.contextSources }),
     ...(!(subagentCount === undefined) && { subagentCount }),
     ...(!(maxSubagentDepth === undefined) && { maxSubagentDepth }),
     ...(!(unavailable === undefined) && { unavailable }),

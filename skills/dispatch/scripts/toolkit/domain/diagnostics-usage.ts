@@ -31,6 +31,7 @@ import {
   RESPONSE_COVERAGES,
 } from "../../lib/usage/store.ts";
 import type { CallEvidence } from "../../lib/usage/store.ts";
+import { COMPONENTS } from "./components.ts";
 import { opt } from "./defined.ts";
 import { DELEGATE_CHILD_PREFIX } from "./diagnostic-events.ts";
 import {
@@ -60,12 +61,14 @@ import {
   someOf,
 } from "./gate.ts";
 import type { FieldsOf, Gate, Infer } from "./gate.ts";
+import type { ContextRow, ContextSources } from "./host-context.ts";
 import type {
   HostResponseAggregate,
   HostUsageFacts,
   HostUsageRow,
 } from "./host-usage.ts";
 import { RESPONSE_STAGES, STAGE_ORDER } from "./stages.ts";
+import { isToolAction } from "./tool-actions.ts";
 
 // SECTION: Counters
 
@@ -266,6 +269,7 @@ export const normalizeUsage = refine(
     evidence: optional(callEvidence),
     actors: optional(listOf(actorUsage)),
     models: optional(modelMap),
+    surchargedCalls: optional(count),
   }),
   ({ actors, ...details }, raw) => {
     const base = counters(raw);
@@ -289,7 +293,11 @@ export type Usage = Infer<typeof normalizeUsage>;
 
 // SECTION: Responses
 
-export const dispatchRole = oneOf([...LAUNCH_ROLES, "unknown"] as const);
+export const dispatchRole = oneOf([
+  ...LAUNCH_ROLES,
+  "ad hoc",
+  "unknown",
+] as const);
 
 /** Without a response count, the other counts have no meaning. */
 const responseCounts = object({
@@ -425,6 +433,7 @@ const hostRow: Gate<HostUsageRow> = refine(
     dispatchRole: optional(dispatchRole),
     maxDepth: optional(count),
     rebuilds: optional(cacheRebuilds),
+    surchargedCalls: optional(count),
   } satisfies FieldsOf<Omit<HostUsageRow, keyof DiagnosticModelUsage>>),
   ({ dispatchRole: launched, maxDepth, ...row }, raw) => {
     const tokens = counters(raw);
@@ -441,6 +450,34 @@ const hostRow: Gate<HostUsageRow> = refine(
   }
 );
 
+const CONTEXT_GROUPS = [
+  "dispatch-rules",
+  "toolkit-results",
+  "other-tool-results",
+  "agent-replies",
+  "user-messages",
+  "own-output",
+  "mixed-or-unknown",
+] as const;
+
+/** Only a toolkit action or a shipped rule path can be a name, so no other text reaches the report. */
+const contextName: Gate<string> = (raw) =>
+  typeof raw === "string" && (isToolAction(raw) || COMPONENTS.has(raw))
+    ? raw
+    : undefined;
+
+const contextRow: Gate<ContextRow> = object({
+  group: oneOf(CONTEXT_GROUPS),
+  name: optional(contextName),
+  tokens: count,
+  calls: count,
+} satisfies FieldsOf<ContextRow>);
+
+const contextSources: Gate<ContextSources> = object({
+  rows: listOf(contextRow),
+  rewritten: count,
+} satisfies FieldsOf<ContextSources>);
+
 export const hostUsage: Gate<HostUsageFacts> = refine(
   object({
     platform: orElse(token, null),
@@ -449,6 +486,7 @@ export const hostUsage: Gate<HostUsageFacts> = refine(
     userTurns: optional(count),
     userTurnsByStage: optional(keyed(STAGE_ORDER, count)),
     userTurnsByFollowUp: optional(listOf(count)),
+    contextSources: optional(contextSources),
     subagentCount: optional(count),
     maxSubagentDepth: optional(count),
     unavailable: optional(oneOf(HOST_UNAVAILABLE)),

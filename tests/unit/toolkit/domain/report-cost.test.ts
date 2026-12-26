@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { resolvePricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import type { Pricer } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
+import { HOST_RESPONSE_BASES } from "../../../../skills/dispatch/scripts/lib/usage/store.ts";
 import type {
   InvocationFacts,
   RunFacts,
@@ -50,7 +51,7 @@ const phaseCost = (text: string, phase: string) =>
     )
   )["Cost"];
 
-const driverRows = (text: string) => reportTable(text, "## Cost drivers");
+const driverRows = (text: string) => reportTable(text, "### Cost drivers");
 
 const M = 1_000_000;
 
@@ -76,7 +77,7 @@ const CAP = DIAGNOSTIC_LIMITS.reportBytes;
 const FOLD_CAP = CAP / 8;
 
 const summaryCost = (text: string) =>
-  /^- Estimated cost (?<g1>[^\s·]+)/mu.exec(text)?.[1];
+  /^- Cost: (?<g1>[^\s·]+)/mu.exec(text)?.[1];
 
 type Row = Record<string, string>;
 
@@ -105,10 +106,7 @@ const host = (
 test("cost cells show the estimated cost in the Summary, Phases, Tokens by platform and Tokens by stage", () => {
   const run = facts({ invocations: [mega("alpha", "high", M)] });
   const text = costRender([run]);
-  assert.match(
-    text,
-    /^- Estimated cost ~\$10\.00 \(partial\) · priced 1 · unpriced 0/mu
-  );
+  assert.match(text, /^- Cost: ~\$10\.00 \(partial\)/mu);
   assert.equal(phaseCost(text, "code review"), "~$10.00");
   assert.deepEqual(reportTable(text, "### Tokens by platform"), [
     {
@@ -142,10 +140,7 @@ test("cost cells show the estimated cost in the Summary, Phases, Tokens by platf
   ]);
 
   const plain = costRender([run], null);
-  assert.match(
-    plain,
-    /^- Estimated cost not estimated \(rate table unavailable\)/mu
-  );
+  assert.match(plain, /^- Cost: not estimated \(rate table unavailable\)/mu);
   assert.equal(phaseCost(plain, "code review"), "—");
 
   for (const heading of ["### Tokens by platform", "### Tokens by stage"]) {
@@ -180,7 +175,7 @@ test("cost cells keep unpriced units out of the sum", () => {
     }),
   ]);
 
-  assert.match(text, /priced 1 · unpriced 2/mu);
+  assert.match(text, /Priced units 1 · unpriced 2/mu);
 });
 
 test("phase cost sums Platform delegates by phase and leaves host and subagent cost out", () => {
@@ -212,10 +207,7 @@ test("phase cost sums Platform delegates by phase and leaves host and subagent c
   assert.equal(phaseCost(text, "implementation · p2"), "~$1.00");
   assert.equal(phaseCost(text, "unattributed phase"), "~$2.00");
   assert.equal(phaseCost(text, "all phases"), "~$3.00");
-  assert.match(
-    text,
-    /^- Estimated cost ~\$21\.00 \(partial\) · priced 6 · unpriced 0/mu
-  );
+  assert.match(text, /^- Cost: ~\$21\.00 \(partial\)/mu);
   assert.equal(
     reportRow(text, "### Phases", { Phase: "unattributed phase" })["Launches"],
     "1",
@@ -278,16 +270,10 @@ test("phase cost adds reasoning at the output rate only when the platform counts
 
   assert.match(
     costRender([reasoningHost("opencode")]),
-    /^- Estimated cost ~\$40\.00 /mu
+    /^- Cost: ~\$40\.00 /mu
   );
-  assert.match(
-    costRender([reasoningHost(null)]),
-    /^- Estimated cost ~\$20\.00 /mu
-  );
-  assert.match(
-    costRender([reasoningHost("claude")]),
-    /^- Estimated cost ~\$20\.00 /mu
-  );
+  assert.match(costRender([reasoningHost(null)]), /^- Cost: ~\$20\.00 /mu);
+  assert.match(costRender([reasoningHost("claude")]), /^- Cost: ~\$20\.00 /mu);
 });
 
 const sharesOf = (invocations: InvocationFacts[]) =>
@@ -364,7 +350,7 @@ test("cost coverage names each reason in Tokens by platform and in host and suba
       transcript: ["delegates 1/1 measured (transcript unavailable)", "—"],
     }
   );
-  assert.match(text, /priced 3 · unpriced 2/mu);
+  assert.match(text, /Priced units 3 · unpriced 2/mu);
 
   const hosted = costRender([
     facts({
@@ -1048,7 +1034,7 @@ test("Cost drivers lists every group with priced shares totalling 100%, unpriced
     facts({ invocations: [bare({ platform: "codex" })] }),
   ]);
 
-  assert.match(bareText, /^## Cost drivers\n+No priced cost or tokens\./mu);
+  assert.match(bareText, /^### Cost drivers\n+No priced cost or tokens\./mu);
 
   const outputOnly = renderDiagnostics(
     [
@@ -1940,4 +1926,227 @@ test("follow-up rows name their run, stop at the cap and show nothing without on
   assert.ok(!none.model.truncated);
   assert.deepEqual(none.model.followUps, []);
   assert.doesNotMatch(none.text, /^### Follow-ups$/mu);
+});
+
+// SECTION: reviewer rows
+
+const nativeRun = (slot: string, extra: Partial<InvocationFacts>) =>
+  bare({
+    surface: "native",
+    launched: false,
+    nativeState: "completed",
+    platform: "claude",
+    model: "alpha",
+    effort: "high",
+    subject: "0123456789abcdef",
+    reviewRound: 1,
+    slot,
+    ...extra,
+  });
+
+const subagentRow = (agent: string) => ({
+  stage: "code review" as const,
+  role: "subagent" as const,
+  model: "alpha",
+  effort: "high",
+  agent,
+  input: M,
+  output: 0,
+  turns: 3,
+  toolCalls: 0,
+  toolTurns: 0,
+});
+
+const reviewerFacts = (
+  invocations: InvocationFacts[],
+  efforts: readonly string[] = ["high"]
+) =>
+  facts({
+    invocations,
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [subagentRow("subagent-1"), subagentRow("subagent-2")],
+      },
+    ],
+    reviewYield: {
+      rows: efforts.map((effort) => ({
+        kind: "native" as const,
+        platform: "claude",
+        model: "alpha",
+        effort,
+        rounds: 1,
+        raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
+      })),
+      issues: [
+        {
+          key: "review-0123456789abcdef/1/g1/R1-F001",
+          canonical: "review-0123456789abcdef/1/g1/R1-F001",
+          severity: "MUST",
+          ruling: "accepted",
+          rows: [0],
+        },
+      ],
+    },
+  });
+
+const reviewerCells = (run: RunFacts) =>
+  reportTable(costRender([run]), "### Responder yield").map((row) => [
+    row["Turns"],
+    row["Runtime"],
+    row["Cost"],
+    row["Cost / accepted"],
+    row["Notes"],
+  ]);
+
+const matched = { hostAgent: "subagent-1", startMs: 1000, endMs: 3000 };
+
+test("a native reviewer row reads the units of its subagent once, and the Total row sums cost and time", () => {
+  const run = reviewerFacts([
+    nativeRun("native[0]", matched),
+    nativeRun("native[1]", matched),
+  ]);
+
+  assert.deepEqual(reviewerCells(run), [
+    ["3", "2s", "~$10.00", "~$10.00", "none"],
+    ["—", "2s", "~$10.00", "—", "none"],
+  ]);
+
+  // The row only reads the units, so the run total is the same without the join.
+  const unjoined = reviewerFacts([nativeRun("native[0]", {})]);
+
+  assert.equal(
+    summaryCost(costRender([run])),
+    summaryCost(costRender([unjoined]))
+  );
+});
+
+test("a reviewer slot run without a subagent leaves its row a lower bound, or unavailable without any", () => {
+  const partly = reviewerFacts([
+    nativeRun("native[0]", matched),
+    nativeRun("native[1]", { hostAgentGap: "several matches" }),
+  ]);
+
+  const [row] = reviewerCells(partly);
+
+  assert.deepEqual(row, [
+    "≥3 (1 unmeasured)",
+    "≥2s",
+    "~$10.00 partial",
+    "~$10.00 partial",
+    "subagent unavailable: several matches",
+  ]);
+
+  for (const gap of ["no match", "several matches", "no label"] as const) {
+    assert.deepEqual(
+      reviewerCells(
+        reviewerFacts([nativeRun("native[0]", { hostAgentGap: gap })])
+      )[0],
+      ["—", "—", "—", "—", `subagent unavailable: ${gap}`]
+    );
+  }
+});
+
+test("two reviewer rows that name one subagent both stay unavailable", () => {
+  const run = reviewerFacts(
+    [
+      nativeRun("native[0]", matched),
+      nativeRun("native[1]", { ...matched, effort: "low" }),
+    ],
+    ["high", "low"]
+  );
+
+  assert.deepEqual(reviewerCells(run).slice(0, 2), [
+    ["—", "—", "—", "—", "subagent unavailable: shared subagent"],
+    ["—", "—", "—", "0 accepted", "subagent unavailable: shared subagent"],
+  ]);
+});
+
+// SECTION: quota refusals
+
+const refused = (extra: Partial<InvocationFacts> = {}) =>
+  bare({
+    platform: "opencode",
+    model: "beta",
+    outcome: "quota",
+    coverage: ["no usage"],
+    ...extra,
+  });
+
+/** Host and subagent usage is complete, so only a launch can leave a total partial. */
+const measuredRun = (...second: InvocationFacts[]) =>
+  facts({
+    invocations: [
+      { ...mega("alpha", "high", M), usageSource: "session" },
+      ...second,
+    ],
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [
+          { ...subagentRow("subagent-1"), role: "host" as const },
+          subagentRow("subagent-2"),
+        ],
+      },
+    ],
+  });
+
+const quotaRender = (...second: InvocationFacts[]) =>
+  costRender([measuredRun(...second)]);
+
+const partialTotal = /^- (?:Cost: .*\(partial\)|Coverage warning)/mu;
+
+test("a quota refusal without a response costs zero, is counted and marks no total partial", () => {
+  const without = quotaRender();
+
+  const text = quotaRender(
+    refused({
+      responses: [
+        {
+          stage: "code review",
+          role: "delegate",
+          basis: "unavailable",
+          coverage: "unknown",
+        },
+      ],
+    })
+  );
+
+  for (const heading of [
+    "### Spend & Turns by Role",
+    "### Spend & Turns by Stage",
+    "### Tokens by platform",
+  ]) {
+    assert.deepEqual(reportTable(text, heading), reportTable(without, heading));
+  }
+
+  assert.match(
+    text,
+    /^- Quota refusals before any response: 1 \(counted as \$0\)$/mu
+  );
+  assert.doesNotMatch(text, partialTotal);
+  assert.equal(summaryCost(text), summaryCost(without));
+  assert.match(text, /^- Waste \/ recovery: ~\$0 · share 0% · /mu);
+});
+
+test("a launch that failed otherwise, or a refused one with a response, still marks the total partial", () => {
+  for (const second of [
+    refused({ outcome: "timeout" }),
+    refused({
+      responses: [
+        {
+          stage: "code review",
+          role: "delegate",
+          basis: defined(HOST_RESPONSE_BASES[0]),
+          coverage: "partial",
+          observed: 1,
+        },
+      ],
+    }),
+  ]) {
+    const text = quotaRender(second);
+
+    assert.match(text, partialTotal);
+    assert.doesNotMatch(text, /Quota refusals/u);
+  }
 });

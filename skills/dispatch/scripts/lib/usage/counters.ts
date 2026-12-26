@@ -35,6 +35,11 @@ export type ActivityKey = (typeof ACTIVITY_KEYS)[number];
 
 export type Activity = Partial<Record<ActivityKey, number>>;
 
+/** Calls billed above the standard rate, so their price is too low; absent means not measured. */
+export interface Surcharges {
+  surchargedCalls?: number;
+}
+
 export const withoutActivity = <T extends Activity>(usage: T) => {
   const { turns: _t, toolCalls: _c, toolTurns: _tt, ...rest } = usage;
 

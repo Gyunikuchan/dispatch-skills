@@ -747,7 +747,7 @@ test("a duplicate without a resolvable original counts as unresolved and keeps i
   assert.deepEqual(facts.yieldIssues, { distinct: 3, unresolved: 2 });
   assert.match(
     reportOf(f.session, facts),
-    /^\| Total \| — \| — \| — \| 0 \(0\/0\/0\) \| 3 \| — \| — \| 1 \| 0 \| — \| — \| — \| 2 unresolved duplicates \|$/mu
+    /^\| Total \| — \| — \| — \| 0 \(0\/0\/0\) \| 3 \| — \| — \| 1 \| 0 \| — \| — \| — \| — \| — \| 2 unresolved duplicates \|$/mu
   );
 });
 
@@ -1255,4 +1255,45 @@ test("the yield Total row sums Raised over folded rows", () => {
   for (const rendered of [full, compact]) {
     assert.match(rendered, /^\| Total \| — \| — \| — \| 80 \(40\/40\/0\) \|/mu);
   }
+});
+
+test("a reviewer whose platform reports another model name has one row with its rounds and cost, and a quota refusal has none", () => {
+  const f = sessionFixture({ memory: true });
+
+  const review = "plan-renamed";
+  const subject = roundSubject(f.session, review, 1);
+
+  saveReviewedRound({
+    session: f.session,
+    review,
+    round: 1,
+    roster: [
+      rosterSlot("opencode[0]", "opencode", { model: "configured" }),
+      rosterSlot("opencode[1]", "opencode", { model: "refused" }),
+    ],
+    outcomes: [done("opencode[0]", "opencode", "reported")],
+    findings: [finding("R1-F001", { sources: ["opencode[0]"] })],
+  });
+
+  const launch = (slot: string, model: string) =>
+    attempt(subject, { slot, platform: "opencode", model, tokens: 10 });
+
+  const { usage: _usage, ...refused } = launch("opencode[1]", "refused");
+
+  captureRuns(f.session, [
+    { ...launch("opencode[0]", "configured"), slotState: "done" },
+    { ...refused, outcome: "quota" },
+  ]);
+
+  const facts = sessionFacts(
+    f.session,
+    { records: [], lastSeq: 0 },
+    "complete"
+  );
+
+  const { rows, issues } = defined(facts.reviewYield);
+
+  assert.deepEqual(rows.map(rowLabel), ["platform:opencode/configured/-"]);
+  assert.equal(rows[0]?.rounds, 1);
+  assert.deepEqual(issues[0]?.rows, [0]);
 });

@@ -1,5 +1,5 @@
 import { hasText } from "../json.ts";
-import type { ActivityKey } from "./counters.ts";
+import type { ActivityKey, Surcharges } from "./counters.ts";
 import { MAX_BILLING_VALUES } from "./store.ts";
 import type { CallEvidence, ModelCall } from "./store.ts";
 
@@ -75,7 +75,10 @@ export const mergeEvidence = (
 };
 
 /** Undefined when a row does not report the counter. */
-export const activitySum = (rows: readonly ModelCall[], key: ActivityKey) =>
+export const activitySum = (
+  rows: readonly ModelCall[],
+  key: ActivityKey | keyof Surcharges
+) =>
   rows.every((row) => row[key] !== undefined)
     ? rows.reduce((sum, row) => sum + (row[key] ?? 0), 0)
     : undefined;

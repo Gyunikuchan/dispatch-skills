@@ -1024,3 +1024,30 @@ test("agy delegate usage bills thinking tokens as part of output", () => {
   assert.equal(usage.reasoning, 160);
   assert.equal(billedTokens(usage, "agy"), 310);
 });
+
+test("claude delegate usage counts the surcharged calls of its whole session", () => {
+  const fast = (id: string, at: number) => {
+    const record = cacheMessage(id, at, 100, "claude-sonnet-5-5", "low");
+    Object.assign(record.message.usage, { speed: "fast" });
+
+    return record;
+  };
+
+  const root = `/home/.claude/projects/${"/repo".replaceAll(/[^A-Za-z0-9]/gu, "-")}`;
+
+  const res = readDelegateSession(
+    baseQuery({
+      platform: "claude",
+      cwd: "/repo",
+      fs: usageFs({
+        [`${root}/sess-1.jsonl`]: lines(
+          fast("a", 12_000),
+          cacheMessage("b", 13_000, 100, "claude-sonnet-5-5", "low")
+        ),
+        [`${root}/sess-1/subagents/agent-1.jsonl`]: lines(fast("c", 14_000)),
+      }),
+    })
+  );
+
+  assert.equal(usageOf(res)?.surchargedCalls, 2);
+});

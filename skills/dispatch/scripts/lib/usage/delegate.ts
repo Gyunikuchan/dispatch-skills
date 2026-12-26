@@ -284,6 +284,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
   );
 
   const activity = activityTotals(activeDelegateRows);
+  const surchargedCalls = activitySum(rows, "surchargedCalls");
 
   if (activeDelegateRows.length) {
     const delegateByModel = new Map<string, typeof activeDelegateRows>();
@@ -315,6 +316,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
     usage: {
       ...folded.total,
       ...activity,
+      ...(surchargedCalls !== undefined && { surchargedCalls }),
       models,
       ...(actualModels.length > 0 && {
         actualModels: actualModels.slice(0, MAX_ACTUAL_MODELS),

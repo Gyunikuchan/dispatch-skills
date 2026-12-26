@@ -11,6 +11,17 @@ export const sum = (values: readonly (number | undefined)[]) =>
     ? values.reduce<number>((a, v) => a + (v ?? 0), 0)
     : undefined;
 
+/** The mean of the two middle values of an even count; 0 for none. */
+export const median = (values: readonly number[]) => {
+  const sorted = values.toSorted((a, b) => a - b);
+  const middle = sorted.length / 2;
+
+  return (
+    ((sorted[Math.floor(middle)] ?? 0) + (sorted[Math.ceil(middle) - 1] ?? 0)) /
+    2
+  );
+};
+
 export const cacheReadsOf = (
   items: readonly { input: number; cacheRead?: number; cacheWrite?: number }[]
 ) => {
@@ -37,6 +48,13 @@ export const uncached = (
 /** A native reviewer run and a skipped attempt have no usage of their own. */
 export const isLaunchedCli = ({ surface, launched }: InvocationFacts) =>
   surface === "cli" && launched;
+
+/** The provider refused the launch before any response, so it spent nothing; an `unknown` response row records none. */
+export const isQuotaRefusal = (i: InvocationFacts) =>
+  isLaunchedCli(i) &&
+  i.outcome === "quota" &&
+  i.usage === undefined &&
+  (i.responses ?? []).every(({ coverage }) => coverage === "unknown");
 
 export const measured = (i: InvocationFacts) =>
   isLaunchedCli(i) ? i.usage : undefined;
@@ -74,3 +92,10 @@ const totalsOf = (samples: readonly UsageSample[]) => {
 
 export const totals = (samples: readonly UsageSample[]) =>
   samples.length > 0 ? totalsOf(samples) : undefined;
+
+/** The counters of a measured launch, with the total that its platform bills. */
+export const launchTotalsOf = (i: InvocationFacts) => {
+  const usage = measured(i);
+
+  return usage && totals([{ usage, platform: i.platform }]);
+};

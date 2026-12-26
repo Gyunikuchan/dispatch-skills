@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { PLATFORMS, responseBasis } from "../platform-registry.ts";
-import type { Activity, Counters } from "./counters.ts";
+import type { Activity, Counters, Surcharges } from "./counters.ts";
 
 export const HOST_ROLES = ["host", "subagent"] as const;
 
@@ -115,7 +115,8 @@ export interface CallEvidence {
 
 /** The root session's calls have the role `host`. */
 export type ModelCall = Counters &
-  Activity & {
+  Activity &
+  Surcharges & {
     model: string;
     effort: string | null;
     /** The store names no model for this call, so `model` is the caller's or a placeholder. */
@@ -171,6 +172,32 @@ export interface HostUsageFs {
   readDb: <T>(file: string, use: (db: DatabaseSync) => T) => T;
 }
 
+export type CauseGroup =
+  | "dispatch-rules"
+  | "toolkit-results"
+  | "other-tool-results"
+  | "agent-replies"
+  | "user-messages"
+  | "mixed-or-unknown";
+
+/** `name` is a toolkit `<tool> <action>` pair or a shipped rule path, never other text of the record. */
+export interface ContextCause {
+  group: CauseGroup;
+  name?: string;
+  /** The length of its text, which weighs its share of the new context. */
+  textLength: number;
+}
+
+/** What one message of the root session read and wrote; in memory only. */
+export interface ContextMessage {
+  atMs: number;
+  prompt: number;
+  cacheWrite: number;
+  previousOutput: number;
+  /** What entered the session since the previous message. */
+  causes: ContextCause[];
+}
+
 export interface ResponseSource {
   basis: HostResponseBasis;
   limited?: true;
@@ -182,6 +209,8 @@ export interface StoreRead {
   /** Absent when the store does not tell. */
   userMessages?: number[];
   agents?: { id: string; launchPrompt?: string | undefined }[];
+  /** Every message of the root session in order, also outside the query window; absent when the store does not tell. */
+  contextMessages?: ContextMessage[];
   /** Calls of the root session that its store keeps apart from the transcript, also when the transcript gives none. */
   generations?: () => Generation[];
   /** This read cannot vouch for every response. */

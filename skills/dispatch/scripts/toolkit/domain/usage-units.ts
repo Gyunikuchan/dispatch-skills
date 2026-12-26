@@ -44,6 +44,7 @@ import {
   billedTokens,
   cacheReadsOf,
   isLaunchedCli,
+  isQuotaRefusal,
   measured,
 } from "./usage-math.ts";
 import type { UsageSample } from "./usage-math.ts";
@@ -436,7 +437,7 @@ export const unitsOf = (
   );
 
   const delegateUnits = run.invocations
-    .filter(isLaunchedCli)
+    .filter((i) => isLaunchedCli(i) && !isQuotaRefusal(i))
     .flatMap((launch) => {
       const agent = launch.responses?.find(
         (r) => hasText(r.agent) && !r.agent.startsWith(DELEGATE_CHILD_PREFIX)

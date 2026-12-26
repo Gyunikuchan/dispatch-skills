@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { test } from "node:test";
 
+import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { readHostUsage, readStore } from "../../../helpers/host-usage.ts";
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
@@ -62,6 +63,7 @@ test("turns: claude counts the last in-window message usage row fields once by s
       turns: 1,
       toolCalls: 0,
       toolTurns: 0,
+      surchargedCalls: 0,
       firstAtMs: 2000,
       atMs: 3000,
       responseActor: query.sessionId,
@@ -81,6 +83,7 @@ test("turns: claude counts the last in-window message usage row fields once by s
       turns: 1,
       toolCalls: 0,
       toolTurns: 0,
+      surchargedCalls: 0,
       input: 8,
       output: 2,
       cacheRead: 3,
@@ -95,6 +98,7 @@ test("turns: claude counts the last in-window message usage row fields once by s
       turns: 1,
       toolCalls: 0,
       toolTurns: 0,
+      surchargedCalls: 0,
       firstAtMs: 2400,
       atMs: 2500,
       responseActor: "1",
@@ -112,6 +116,7 @@ test("turns: claude counts the last in-window message usage row fields once by s
       turns: 1,
       toolCalls: 0,
       toolTurns: 0,
+      surchargedCalls: 0,
       firstAtMs: 2600,
       atMs: 2600,
       responseActor: "2",
@@ -1036,7 +1041,7 @@ test("dispatch role: the first user record is the launch prompt when queued-comm
       ),
       explorerLaunch
     ),
-    ["unknown"]
+    ["ad hoc"]
   );
 });
 
@@ -1269,4 +1274,46 @@ test("claude drops only a malformed advisor entry and notes it as an unparsed li
     ]
   );
   assert.deepEqual(result.notes, { host: { "unparsed lines": 2 } });
+});
+
+const flagged = (id: string, at: number, flags: JsonObject = {}) => {
+  const message = effortMessage(id, at, 1);
+  Object.assign(message.message.usage, flags);
+
+  return message;
+};
+
+test("claude counts each call above the standard rate once in host and subagent reads, and none without a flag", () => {
+  const counted = (...records: unknown[]) =>
+    readStore(
+      "claude",
+      { ...query, budget: { remaining: 100_000 } },
+      usageFs({
+        "/home/.claude/projects/p/host.jsonl": lines(...records),
+        "/home/.claude/projects/p/host/subagents/agent-1.jsonl": lines(
+          flagged("sub", 2500, { inference_geo: "us" })
+        ),
+      })
+    ).rows.map(({ role, surchargedCalls }) => [role, surchargedCalls]);
+
+  assert.deepEqual(
+    counted(
+      flagged("fast", 2000, { speed: "fast", inference_geo: "us" }),
+      flagged("fast", 2100, { speed: "fast", inference_geo: "us" }),
+      flagged("search", 3000, {
+        server_tool_use: { web_search_requests: 2 },
+      }),
+      flagged("plain", 4000, {
+        speed: "standard",
+        inference_geo: "global",
+        server_tool_use: { web_search_requests: 0, web_fetch_requests: 1 },
+      })
+    ),
+    [
+      ["host", 1],
+      ["host", 1],
+      ["host", 0],
+      ["subagent", 1],
+    ]
+  );
 });

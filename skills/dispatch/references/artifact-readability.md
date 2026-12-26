@@ -47,7 +47,7 @@ Every canonical Markdown document runs one progression: visible orientation and 
 | Spec        | Outcome, orientation visual, REQs, each DEC's Choice and Rationale            | `Spec constraints`, DEC `Options & audit`, `Discussion log`                  |
 | Design      | Boundary view, each AD's **Decision** and **Rationale**                       | AD `Trade-offs & rejected alternatives`, `Increment contract`                |
 | Plan        | Task Map, task behaviour and view, one-line `[SC<n>]` outcomes                | `Worker spec & file changes`, `Agent Details`                                 |
-| Diagnostics | `Summary`, spend and turn tables, findings table                              | `Glossary & metric definitions`, `Finding details (<n>)`, Tier-2 and Tier-3    |
+| Diagnostics | `Summary`, findings, spend by stage, costliest agents, reviewers, follow-ups  | Folds titled by the question they answer                                      |
 
 ## Worked examples
 

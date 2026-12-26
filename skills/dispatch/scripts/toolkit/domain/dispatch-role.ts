@@ -3,6 +3,8 @@ import path from "node:path";
 import { escapeRegExp } from "../../lib/escape-regexp.ts";
 import { toPosixPath } from "../../lib/fs-ext.ts";
 import { sha256 } from "../../lib/hash.ts";
+import { hasText } from "../../lib/json.ts";
+import type { HostStage } from "./stages.ts";
 
 export const LAUNCH_ROLES = [
   "explorer",
@@ -16,12 +18,16 @@ export const LAUNCH_ROLES = [
 
 export type LaunchRole = (typeof LAUNCH_ROLES)[number];
 
-export type DispatchRole = LaunchRole | "unknown";
+/** `ad hoc` is a host subagent that got no Dispatch brief; `unknown` is a role that cannot be told. */
+export type DispatchRole = LaunchRole | "ad hoc" | "unknown";
 
 export interface LaunchRecord {
   role: LaunchRole;
   file: string;
 }
+
+/** `stage` is that of the review that the launch serves; it is read from the launch's capture and never stored. */
+export type ScopedLaunch = LaunchRecord & { stage?: HostStage };
 
 /** A digest keeps the file name out of stored facts; the path is session-relative with forward slashes. */
 export const launchDigest = (relativePath: string) =>
@@ -36,7 +42,7 @@ const TOKEN_END = "\\s\"'`<>|,()";
 
 export interface LaunchScope {
   sessionName: string;
-  launches: readonly LaunchRecord[];
+  launches: readonly ScopedLaunch[];
 }
 
 export const launchesIn = (prompt: string, scope: LaunchScope | undefined) => {
@@ -65,13 +71,40 @@ export const sharedRole = <R extends string>(
   return only !== undefined && others.length === 0 ? only : "unknown";
 };
 
-/** The records of every scope match, those of an increment's design session too; no record or two roles give `unknown`. */
+// NOTE: Every Dispatch brief and review prompt is a Markdown file in one of these state folders.
+const BRIEF_PATH = new RegExp(
+  `\\.state/(?:briefs|reviews)/[^${TOKEN_END}]*\\.md`,
+  "u"
+);
+
+const matchesIn = (
+  prompt: string,
+  scopes: readonly (LaunchScope | undefined)[]
+) => scopes.flatMap((scope) => launchesIn(prompt, scope));
+
+/** The records of every scope match, those of an increment's design session too; two roles give `unknown`, and so does a brief without a record. */
 export const dispatchRoleOf = (
   prompt: string | undefined,
   scopes: readonly (LaunchScope | undefined)[]
-): DispatchRole =>
-  sharedRole(
-    scopes.flatMap((scope) =>
-      launchesIn(prompt ?? "", scope).map((launch) => launch.role)
-    )
+): DispatchRole => {
+  const matched = matchesIn(prompt ?? "", scopes);
+
+  // An empty or absent prompt was not read.
+  return matched.length === 0 &&
+    hasText(prompt) &&
+    !BRIEF_PATH.test(toPosixPath(prompt))
+    ? "ad hoc"
+    : sharedRole(matched.map((launch) => launch.role));
+};
+
+/** The stage that every record that the prompt matches agrees on; none otherwise. */
+export const launchStageIn = (
+  prompt: string | undefined,
+  scopes: readonly (LaunchScope | undefined)[]
+) => {
+  const [only, ...others] = new Set(
+    matchesIn(prompt ?? "", scopes).map((launch) => launch.stage)
   );
+
+  return others.length === 0 ? only : undefined;
+};

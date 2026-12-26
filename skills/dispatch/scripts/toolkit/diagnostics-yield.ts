@@ -69,17 +69,27 @@ const replyOf = (
   return parsed.ok ? parsed : null;
 };
 
+/** The launch that ended `done` served the reply, whatever model name its platform reports; without one, the exact model name decides. */
 const servedBy = (
   launches: readonly InvocationFacts[],
   responder: ReturnType<typeof slotRecord>["responder"]
-) =>
-  launches.findLast(
+) => {
+  const launched = launches.filter(
     (row) =>
       isLaunchedCli(row) &&
-      (responder === undefined ||
-        (row.platform === responder.platform &&
-          (responder.model === null || row.model === responder.model)))
+      (responder === undefined || row.platform === responder.platform)
   );
+
+  return (
+    launched.findLast((row) => row.slotState === "done") ??
+    launched.findLast(
+      (row) =>
+        responder === undefined ||
+        responder.model === null ||
+        row.model === responder.model
+    )
+  );
+};
 
 /**
  * Reviewer rows and issues. A row is one platform, model and effort that launched or answered in a review round; an issue is one finding of one round generation.
@@ -120,7 +130,8 @@ export const reviewYieldFacts = (
     const native = recordedAsNative(run);
 
     const served = native ? undefined : servedBy(launches, responder);
-    const actor = responder ?? served ?? target;
+    // The row takes the identity of the launch, so that its rounds and its cost meet.
+    const actor = served ?? responder ?? target;
 
     return actor?.platform === undefined || actor.platform === ""
       ? []
@@ -129,8 +140,10 @@ export const reviewYieldFacts = (
             rowOf({
               kind: native ? "native" : "platform",
               platform: actor.platform,
-              model: recordedModel(actor.model ?? served?.model),
-              effort: served?.effort ?? responder?.effort ?? null,
+              model: served?.model ?? recordedModel(actor.model),
+              effort: served
+                ? (served.effort ?? null)
+                : (responder?.effort ?? null),
             })
           ),
         ];

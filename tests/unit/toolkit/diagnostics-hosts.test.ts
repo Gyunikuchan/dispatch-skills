@@ -10,10 +10,11 @@ import { reconcileChecks } from "../../../skills/dispatch/scripts/toolkit/domain
 import { launchDigest } from "../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
+import { readRaw } from "../../helpers/host-usage.ts";
 import { saveRound } from "../../helpers/review-round.ts";
 import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
-import { missingDb } from "../../helpers/usage-fs.ts";
+import { missingDb, query } from "../../helpers/usage-fs.ts";
 import {
   roundSubject,
   workloadCapture,
@@ -449,6 +450,8 @@ const countedOnce = (...logs: HostReadLog[]) =>
     yieldIssues: [0, 0],
     yieldUnresolved: 0,
     roundsWithoutCritical: 0,
+    stagesSplitWrong: 0,
+    runsTimedWrong: 0,
   }).filter((c) => !c.passed);
 
 test("reconcile: a usage row found in two runs' sets fails usage-counted-once and a disjoint pair passes", () => {
@@ -620,4 +623,51 @@ test("only the host session that ran a reopening dates its follow-up from the us
   );
   // The follow-up starts at the request that the reopening session dated.
   assert.deepEqual(facts.followUps, [{ startMs: 1000, state: "open" }]);
+});
+
+const written = (id: string, at: number, cacheWrite: number, read: number) =>
+  JSON.stringify({
+    type: "assistant",
+    timestamp: new Date(at).toISOString(),
+    message: {
+      id,
+      model: "m",
+      usage: {
+        input_tokens: 0,
+        cache_creation_input_tokens: cacheWrite,
+        cache_read_input_tokens: read,
+        output_tokens: 0,
+      },
+    },
+  });
+
+const contextTokens = (excluded: boolean) => {
+  const { contextSources } = readRaw(
+    "claude",
+    {
+      ...query,
+      sessionId: "parent-id",
+      excludeWindows: excluded
+        ? [
+            {
+              platform: "claude",
+              hostId: "parent-id",
+              startMs: 0,
+              endMs: 1500,
+            },
+          ]
+        : [],
+    },
+    claudeFamilyFs({
+      "parent-id": {
+        lines: [written("p1", 1050, 100, 0), written("p2", 2050, 300, 100)],
+      },
+    })
+  );
+
+  return defined(contextSources).rows.reduce((n, row) => n + row.tokens, 0);
+};
+
+test("context that another run's window counts adds to no source of this run", () => {
+  assert.deepEqual([contextTokens(false), contextTokens(true)], [400, 300]);
 });

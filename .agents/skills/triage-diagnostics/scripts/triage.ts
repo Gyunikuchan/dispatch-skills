@@ -136,6 +136,27 @@ const SECTION_MAP = new Map<string, (report: JsonObject) => JsonValue>([
   ],
   ["drivers", (report) => report["costDrivers"] ?? null],
   ["timing", (report) => report["roundTiming"] ?? null],
+  ["context", (report) => report["contextSources"] ?? null],
+  [
+    "stage-split",
+    ({ stages }) =>
+      Array.isArray(stages)
+        ? stages.flatMap((row) =>
+            isRecord(row)
+              ? [
+                  {
+                    stage: row["stage"] ?? null,
+                    cost: row["cost"] ?? null,
+                    hostCost: row["hostCost"] ?? null,
+                    subagentCost: row["subagentCost"] ?? null,
+                    delegateCost: row["delegateCost"] ?? null,
+                    timeMs: row["timeMs"] ?? null,
+                  },
+                ]
+              : []
+          )
+        : null,
+  ],
 ]);
 
 const runEnd = (

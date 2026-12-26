@@ -54,6 +54,7 @@ import { DASH } from "./format.ts";
 import {
   boolean,
   flag,
+  keyed,
   listOf,
   object,
   oneOf,
@@ -74,6 +75,7 @@ import type { SeverityCounts } from "./severity.ts";
 import { DROPPED_PHASE, STAGE_ORDER } from "./stages.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./types.ts";
 import type { RecoverySelection } from "./types.ts";
+import { isQuotaRefusal } from "./usage-math.ts";
 
 export const COUNTER_MAX = 1_000_000;
 
@@ -281,11 +283,22 @@ export const capturedInvocation = refine(
 
 export type CapturedInvocation = Infer<typeof capturedInvocation>;
 
+/** Why no single host subagent stands for a native slot run. */
+const HOST_AGENT_GAPS = [
+  "no match",
+  "several matches",
+  "no label",
+  "host not read",
+] as const;
+
 const placement = object({
   phase: orElse(phaseKey, ""),
   /** The review round that owns the launch's subject; absent outside review launches. */
   reviewRound: optional(positive),
   superseded: optional(flag),
+  /** The `agent` label of the one host subagent that ran a native slot, unique inside its run. */
+  hostAgent: optional(token),
+  hostAgentGap: optional(oneOf(HOST_AGENT_GAPS)),
 });
 
 const invocationFacts: Gate<CapturedInvocation & Infer<typeof placement>> = (
@@ -491,11 +504,12 @@ export const yieldRowKey = (
   row: Pick<YieldRowFacts, "kind" | "platform" | "model" | "effort">
 ) => [row.kind, row.platform, row.model, row.effort ?? ""].join("\0");
 
-/** `undefined` outside the review rounds and for a launch that never ran. */
+/** `undefined` outside the review rounds and for a launch that never ran or was refused for quota. */
 export const yieldRowOf = (i: InvocationFacts) => {
   const native = i.surface === "native";
 
   return i.reviewRound === undefined ||
+    isQuotaRefusal(i) ||
     !(native ? i.nativeState === "completed" : i.launched)
     ? undefined
     : {
@@ -605,6 +619,8 @@ const runFacts = object({
     "empty",
     "collected",
   ] as const),
+  /** Milliseconds per stage of the capture span, as the clock reads it; a stage that the clock never reads is absent. */
+  stageTimes: optional(keyed(STAGE_ORDER, millis)),
   /** Verification cycles with a record; `untimed` counts cycles whose start no brief record marks. */
   verification: optional(
     object({

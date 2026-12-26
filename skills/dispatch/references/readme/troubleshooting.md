@@ -106,7 +106,7 @@ node scripts/dispatch.ts session init --objective "Check Dispatch setup" --host 
 
 ## Understand diagnostics coverage
 
-In `diagnostics.md`, `—` marks an unavailable value, `n/a` marks a cell with no meaning, `≥` marks a lower bound, and `~` marks a cost estimate in USD. `partial` names a gap measured in the run; a run without one is not partial. Open the `Cost & token breakdown` block for `Rate basis`, `Cost notes` and `Collection health` to locate pricing or collection gaps. Review `diagnostics.md` before sharing it; it is not uploaded automatically.
+In `diagnostics.md`, `—` marks an unavailable value, `n/a` marks a cell with no meaning, `≥` marks a lower bound, and `~` marks a cost estimate in USD. `partial` names a gap measured in the run, which the Summary `Gaps` line states in words; a run without one is not partial. A warning that the cost is too low means that some calls used a priced extra, such as fast mode, which Dispatch prices at the standard rate. Open the fold `How many tokens and dollars went to each platform, stage and model?` for `Rate basis`, `Cost notes` and `Collection health` to locate pricing or collection gaps. A comparison with earlier runs counts only reports in the current format; render an older report again to count it. Review `diagnostics.md` before sharing it; it is not uploaded automatically.
 
 Two gaps you can close:
 

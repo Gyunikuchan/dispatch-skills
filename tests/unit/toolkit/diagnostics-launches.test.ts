@@ -15,6 +15,7 @@ import {
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { withNativeSpans } from "../../../skills/dispatch/scripts/toolkit/diagnostics-launches.ts";
 import { diagnosticSubject } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostic-events.ts";
 import { launchDigest } from "../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import {
@@ -27,6 +28,7 @@ import { cleanSpec } from "../../helpers/artifacts.ts";
 import { observe } from "../../helpers/call-context.ts";
 import { defined } from "../../helpers/guards.ts";
 import { reportingDelegate } from "../../helpers/reporting-delegate.ts";
+import { invocation } from "../../helpers/run-facts.ts";
 import { expectCall, callTool } from "../../helpers/session-call.ts";
 import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
@@ -210,7 +212,7 @@ test("launches of a dropped round and of a later round with the same number coun
   );
 });
 
-test("a native slot takes its span from the one host subagent that names its prompt file", () => {
+test("a native slot takes its subagent, span and turns from the one host subagent that names its prompt file", () => {
   const promptFile =
     ".state/reviews/plan-a/round-1/gen-1/prompts/native[0].native.md";
 
@@ -283,9 +285,17 @@ test("a native slot takes its span from the one host subagent that names its pro
       }
     );
 
-    return defined(facts.roundTiming?.[0]?.slots[0]).attempts.flatMap((a) =>
-      a.startMs === undefined ? [] : [[a.startMs, a.endMs]]
+    const native = defined(
+      facts.invocations.find((i) => i.surface === "native")
     );
+
+    return {
+      span: defined(facts.roundTiming?.[0]?.slots[0]).attempts.flatMap((a) =>
+        a.startMs === undefined ? [] : [[a.startMs, a.endMs]]
+      ),
+      subagent: native.hostAgent ?? native.hostAgentGap,
+      turns: facts.roundWorkload?.[0]?.reviewerTurns,
+    };
   };
 
   assert.deepEqual(
@@ -293,16 +303,75 @@ test("a native slot takes its span from the one host subagent that names its pro
       ["named", 1100, 1300],
       ["other", 1200, 1900],
     ]),
-    [[1100, 1300]]
+    { span: [[1100, 1300]], subagent: "subagent-1", turns: 2 }
   );
-  assert.deepEqual(spanOf([["other", 1200, 1900]]), []);
+  assert.deepEqual(spanOf([["other", 1200, 1900]]), {
+    span: [],
+    subagent: "no match",
+    turns: undefined,
+  });
   assert.deepEqual(
     spanOf([
       ["named", 1100, 1300],
       ["named", 1200, 1900],
     ]),
-    []
+    { span: [], subagent: "several matches", turns: undefined }
   );
+});
+
+test("each generation of a round finds the subagent of its own prompt, and a subagent without a label or an unread host says why", () => {
+  const { session } = sessionFixture({ memory: true });
+  const slot = "native[0]";
+
+  const generations = [1, 2].map((generation) => ({
+    generation,
+    subject: `subject-${generation}`,
+    dir: path.join(session, `gen-${generation}`),
+    slots: [],
+  }));
+
+  const rounds = [
+    {
+      review: "plan-a",
+      key: "review-a",
+      kind: "plan" as const,
+      round: 1,
+      cap: 4,
+      roster: [rosterSlot(slot, "claude", { native: true })],
+      findings: null,
+      current: defined(generations[1]),
+      generations,
+    },
+  ];
+
+  const rows = generations.map(({ subject }) =>
+    invocation({ surface: "native", subject, slot })
+  );
+
+  const prompts = generations.map(({ generation }) =>
+    launchDigest(`gen-${generation}/prompts/${slot}.native.md`)
+  );
+
+  const subagentsOf = (
+    spans: Parameters<typeof withNativeSpans>[2],
+    hostRead = true
+  ) =>
+    withNativeSpans(session, rounds, spans, hostRead, rows).map(
+      (row) => row.hostAgent ?? row.hostAgentGap
+    );
+
+  assert.deepEqual(
+    subagentsOf([
+      { files: [defined(prompts[0])], agent: "subagent-1" },
+      { files: [defined(prompts[1])], agent: "subagent-2" },
+    ]),
+    ["subagent-1", "subagent-2"]
+  );
+  assert.deepEqual(subagentsOf([{ files: [defined(prompts[0])] }]), [
+    "no label",
+    "no match",
+  ]);
+  assert.deepEqual(subagentsOf([], false), ["host not read", "host not read"]);
 });
 
 test("launch record: the allowlist drops a role outside the launch roles or a malformed digest and bounds the list at 256", () => {

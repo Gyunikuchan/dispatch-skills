@@ -7,13 +7,23 @@ import type { costDriversOf, DriverRow } from "./cost-drivers.ts";
 import type { RunFacts } from "./diagnostics-facts.ts";
 import { compactedView, reportData, reportModel } from "./diagnostics-model.ts";
 import type { CompactedView, Shown } from "./diagnostics-model.ts";
-import { CATEGORIES, DIAGNOSTIC_LIMITS } from "./diagnostics-types.ts";
+import {
+  CATEGORIES,
+  DIAGNOSTIC_LIMITS,
+  EARLIER_RUNS_NEEDED,
+} from "./diagnostics-types.ts";
 import type {
+  ComparisonValues,
+  ContextSourcesValues,
+  SummaryValues,
+  VerificationValues,
+  ReviewRecoveryValues,
   PastCapRowValues,
   ReviewChoiceRowValues,
   ReviewYieldRowValues,
   ReviewYieldTotalValues,
   CostValue,
+  CostDriverValues,
   CountValue,
   Finding,
   FindingSources,
@@ -32,6 +42,7 @@ import type {
   TurnRowValues,
 } from "./diagnostics-types.ts";
 import { num, pct, DASH, formatDuration, NA } from "./format.ts";
+import type { ContextRow } from "./host-context.ts";
 import { invocationRowsOf } from "./invocation-rows.ts";
 import { foldDetails } from "./markdown-structure.ts";
 import type { PrintedFinding } from "./report-findings.ts";
@@ -51,18 +62,23 @@ import {
   cappedText,
   omittedAtCap,
   costValueText,
+  countOf,
   plainText,
+  sumCostValues,
   unique,
 } from "./report-values.ts";
-import { DISPATCH_ROLES } from "./report-vocabulary.ts";
-import { collectionCountsText, warningLines } from "./report-warnings.ts";
-import { responseTableRows } from "./response-rows.ts";
+import { DISPATCH_ROLES, WORK_NAMES } from "./report-vocabulary.ts";
+import {
+  collectionCountsText,
+  hasPartialCoverage,
+  warningLines,
+} from "./report-warnings.ts";
 import type { ResponseRow } from "./response-rows.ts";
-import { RETRO_REJECTIONS } from "./retro-notes.ts";
 import { plural } from "./sanitize.ts";
 import { RULING_STATES } from "./severity.ts";
 import type { SeverityCounts } from "./severity.ts";
-import { measured, sum, totals } from "./usage-math.ts";
+import { namedStage } from "./stages.ts";
+import { launchTotalsOf, sum } from "./usage-math.ts";
 import type { Totals } from "./usage-math.ts";
 import type { sourceOfUsage, Unit } from "./usage-units.ts";
 
@@ -286,8 +302,15 @@ const rebuildCellOf = ({ cost, count, longestWaitMs }: RebuildValues) => {
     : `${costValueText(cost)} · ${num(count.value)} · ${spanText(longestWaitMs)}`;
 };
 
-const driverColumns: readonly Column<DriverRow>[] = [
+/** A printed driver row; the row that sums the smaller drivers has no role. */
+type NamedDriver = DriverRow["value"] &
+  Partial<Pick<CostDriverValues, "role" | "launches">>;
+
+const driverColumns = (
+  nameOf: (driver: NamedDriver) => string
+): readonly Column<DriverRow>[] => [
   ["Agent", ({ value }) => value.agent],
+  ["Name", ({ value }) => nameOf(value)],
   ["Dispatch role", ({ value }) => listText(value.dispatchRoles)],
   ["Tier", ({ value }) => listText(value.tiers)],
   ["Platform", ({ value }) => value.platform],
@@ -297,7 +320,7 @@ const driverColumns: readonly Column<DriverRow>[] = [
       listText(
         models.map(
           (m) =>
-            `${configuredModelOf(m.model, m.configured, m.advisor)} ${m.effort}${models.length > 1 ? ` ${shareText(m.share)}` : ""}`
+            `${modelNameOf(m)}${models.length > 1 ? ` ${shareText(m.share)}` : ""}`
         )
       ),
   ],
@@ -319,22 +342,22 @@ const driverColumns: readonly Column<DriverRow>[] = [
 
 const costDriverLines = (
   drivers: ReturnType<typeof costDriversOf>,
-  units: readonly Unit[]
+  units: readonly Unit[],
+  nameOf: (driver: NamedDriver) => string
 ) => {
   if (!drivers) {
-    return ["## Cost drivers", "", "No priced cost or tokens.", ""];
+    return ["### Cost drivers", "", "No priced cost or tokens."];
   }
 
   const note = liftedRateNote(units);
 
   return [
-    "## Cost drivers",
+    "### Cost drivers",
     "",
-    ...tableLines(drivers.printed, driverColumns),
+    ...tableLines(drivers.printed, driverColumns(nameOf)),
     "",
     "Cache rebuilds: cost (write price minus read price) · count · longest wait, for calls that wrote again prompt content cached on the agent's previous call.",
     ...(note === undefined || note === "" ? [] : ["", note]),
-    "",
   ];
 };
 
@@ -476,8 +499,17 @@ const spendColumns: readonly Column<SpendLine>[] = [
   ["Coverage", ({ coverage }) => coverage],
 ];
 
-const spendTable = (head: string, rows: readonly SpendLine[], empty?: string) =>
-  tableLines(rows, [[head, ({ label }) => label], ...spendColumns], empty);
+const spendTable = <Line extends SpendLine>(
+  head: string,
+  rows: readonly Line[],
+  empty?: string,
+  extra: readonly Column<Line>[] = []
+) =>
+  tableLines(
+    rows,
+    [[head, ({ label }) => label], ...extra, ...spendColumns],
+    empty
+  );
 
 const raisedText = ({ MUST, SHOULD, CONSIDER }: SeverityCounts) =>
   `${MUST + SHOULD + CONSIDER} (${MUST}/${SHOULD}/${CONSIDER})`;
@@ -497,6 +529,9 @@ const yieldNotesOf = ({ units, totalCost, value }: YieldEntry) => {
 
   return (
     [
+      ...(value.subagentGap === undefined
+        ? []
+        : [`subagent unavailable: ${value.subagentGap}`]),
       ...totalCost.reasons,
       ...rateNotes(units),
       ...knownSourceNotes(units),
@@ -535,10 +570,15 @@ const yieldColumns: readonly (readonly [
     [":Rejected", ({ value }) => String(value.rejected)],
     (total) => String(total.rejected),
   ],
-  [[":Runtime", ({ value }) => spanText(value.runtimeMs)], noTotal],
+  [[":Tokens", ({ value }) => countText(value.tokens)], noTotal],
+  [[":Turns", ({ value }) => countText(value.turns)], noTotal],
+  [
+    [":Runtime", ({ value }) => spanText(value.runtimeMs)],
+    (total) => spanText(total.runtimeMs),
+  ],
   [
     [":Cost", ({ value }) => yieldCostText(value.cost, value.costPartial)],
-    noTotal,
+    (total) => yieldCostText(total.cost, total.costPartial),
   ],
   [[":Cost / accepted", ({ value }) => costPerAcceptedText(value)], noTotal],
   [
@@ -576,38 +616,27 @@ const rulingsCellOf = (v: ReviewRoundRowValues) => {
   return parts.join(" · ") || "none";
 };
 
-const recoveryCount = (n: number | undefined) =>
-  n === undefined ? "uncollected" : num(n);
+const recoveryCount = (n: CountValue) =>
+  n.state === "exact" ? num(n.value) : "uncollected";
 
-const recoveryLines = (runs: readonly RunFacts[]) => {
-  const selections = runs
-    .flatMap((run) => run.recoverySelections ?? [])
-    .toSorted(
-      (a, b) =>
-        a.round - b.round ||
-        a.generation - b.generation ||
-        a.ref.localeCompare(b.ref)
-    );
-
+const recoveryLines = (selections: readonly ReviewRecoveryValues[]) => {
   if (!selections.length) {
     return [];
   }
 
-  const executions = runs.flatMap((run) => run.recoveryExecutions ?? []);
+  const lines = selections
+    .slice(0, 5)
+    .map(({ ref, round, generation, executions }) => {
+      const details = executions
+        .slice(0, 3)
+        .map(
+          ({ reused, launched, unresolved }) =>
+            `reused ${recoveryCount(reused)}, launched ${recoveryCount(launched)}, unresolved ${recoveryCount(unresolved)}`
+        )
+        .join(" · ");
 
-  const lines = selections.slice(0, 5).map(({ ref, round, generation }) => {
-    const observed = executions.filter((execution) => execution.ref === ref);
-
-    const details = observed
-      .slice(0, 3)
-      .map(
-        ({ reused, launched, unresolved }) =>
-          `reused ${recoveryCount(reused)}, launched ${recoveryCount(launched)}, unresolved ${recoveryCount(unresolved)}`
-      )
-      .join(" · ");
-
-    return `  - Code integration R${round} g${generation} (${ref}) · ${details || "Execution uncollected"}${observed.length > 3 ? ` · ${observed.length - 3} more calls` : ""}`;
-  });
+      return `  - Code integration R${round} g${generation} (${ref}) · ${details || "Execution uncollected"}${executions.length > 3 ? ` · ${executions.length - 3} more calls` : ""}`;
+    });
 
   if (selections.length > 5) {
     lines.push(`  - ${selections.length - 5} more selections`);
@@ -619,10 +648,12 @@ const recoveryLines = (runs: readonly RunFacts[]) => {
 const sectionText = (
   {
     runs,
-    responses,
     noLabel,
     recovery: { values: recovery },
     sections: s,
+    contextEfficiency,
+    contextSources,
+    reviewRecovery,
   }: ReturnType<typeof reportData>,
   metadataLines: readonly string[]
 ) => {
@@ -655,7 +686,7 @@ const sectionText = (
     }
 
     const health = s.reviewHeader;
-    const out: string[] = ["## Review health", ""];
+    const out: string[] = ["### Review health", ""];
 
     if (health.rounds > 0) {
       out.push(
@@ -706,7 +737,7 @@ const sectionText = (
       );
     }
 
-    return out;
+    return folded("How did each review round and each reviewer go?", out);
   };
 
   const groundingLines = () => {
@@ -714,7 +745,7 @@ const sectionText = (
       return [];
     }
 
-    return [
+    return folded("Did the grounding rounds find what the work needed?", [
       "### Grounding",
       "",
       ...tableLines(s.groundingValues, [
@@ -727,45 +758,50 @@ const sectionText = (
       ...(s.omitted.groundingRows === 0
         ? []
         : ["", omittedAtCap(s.omitted.groundingRows)]),
-      "",
-    ];
+    ]);
   };
 
   const tier2Cost = ({ rows }: CompactedView) =>
-    folded("Cost & token breakdown (platform, stage, model, and metadata)", [
-      ...metadataLines,
-      "",
-      "### Tokens by platform",
-      "",
-      ...tableLines(
-        rows.platform,
-        [["Platform", (r) => r.platform], ...tokenColumns],
-        DASH
-      ),
-      "",
-      "### Tokens by stage",
-      "",
-      "Host/subagent stages are time-derived, except verifier-lead and walkthrough rows; delegates recorded.",
-      "",
-      ...tableLines(
-        rows.stage,
-        [
-          ["Stage", (r) => r.stage],
-          ["Platform", (r) => r.platform],
-          ["Role", (r) => r.role],
-          ["Model", (r) => r.model],
-          ["Effort", (r) => plainText(r.effort)],
-          ...tokenColumns,
-        ],
-        DASH
-      ),
-    ]);
+    folded(
+      "How many tokens and dollars went to each platform, stage and model?",
+      [
+        ...metadataLines,
+        "",
+        "### Tokens by platform",
+        "",
+        ...tableLines(
+          rows.platform,
+          [["Platform", (r) => r.platform], ...tokenColumns],
+          DASH
+        ),
+        "",
+        "### Tokens by stage",
+        "",
+        "Host/subagent stages are time-derived, except reviewer, verifier-lead and walkthrough rows; delegates recorded.",
+        "",
+        ...tableLines(
+          rows.stage,
+          [
+            ["Stage", (r) => r.stage],
+            ["Platform", (r) => r.platform],
+            ["Role", (r) => r.role],
+            ["Model", (r) => r.model],
+            ["Effort", (r) => plainText(r.effort)],
+            ...tokenColumns,
+          ],
+          DASH
+        ),
+      ]
+    );
 
   const tier2Efficiency = ({ rows, omittedRows }: CompactedView) => {
     const omitted = omittedRows.responses ?? 0;
     const showRecovery = omitted === 0 || rows.responses.length > 0;
 
-    return folded("Turn & context efficiency (by stage, role, and agent)", [
+    const title =
+      "How much new context did each agent take per turn, and what filled the host's context?";
+
+    return folded(title, [
       ...(showRecovery
         ? [
             `- CLI recovery: ${recovery.coverage}${failedText(recovery)}`,
@@ -779,7 +815,7 @@ const sectionText = (
         : []),
       "### Context efficiency by stage and role",
       "",
-      ...tableLines(responseTableRows(responses, false), [
+      ...tableLines(contextEfficiency, [
         ["Stage", ({ value }) => value.stage],
         ["Role", ({ value }) => value.role],
         ...responseColumns,
@@ -811,11 +847,13 @@ const sectionText = (
         : []),
       "",
       `Agents with no label: ${countText(noLabel)}.`,
+      "",
+      ...contextLines(contextSources),
     ]);
   };
 
   const tier2Execution = ({ rows, omittedRows }: CompactedView) => {
-    const recovered = recoveryLines(runs);
+    const recovered = recoveryLines(reviewRecovery);
 
     const out: string[] = [
       ...recovered,
@@ -905,10 +943,7 @@ const sectionText = (
       );
     }
 
-    return folded(
-      "Execution & review detail (phases, per-slot timing, and workload)",
-      out
-    );
+    return folded("How long did each phase and review round take?", out);
   };
 
   return {
@@ -936,20 +971,19 @@ const reasoningCellOf = (usage: Totals | undefined) => {
   return apart > 0 ? num(apart) : `${num(usage.reasoning)} (in output)`;
 };
 
+const APPENDIX_TITLE =
+  "Which launches ran, with which models and configuration?";
+
 const appendix = (runs: readonly RunFacts[]) => {
   const configured = runs.some((run) =>
     run.invocations.some((i) => hasText(i.configuredEffort))
   );
 
-  const rows = invocationRowsOf(runs).map(({ invocation, value }) => {
-    const usage = measured(invocation);
-
-    return {
-      invocation,
-      value,
-      usage: usage && totals([{ usage, platform: invocation.platform }]),
-    };
-  });
+  const rows = invocationRowsOf(runs).map(({ invocation, value }) => ({
+    invocation,
+    value,
+    usage: launchTotalsOf(invocation),
+  }));
 
   const lines = [
     ...tableLines(rows, [
@@ -1015,7 +1049,7 @@ const appendix = (runs: readonly RunFacts[]) => {
     }
   }
 
-  return folded("Invocations, provenance, and configuration", lines);
+  return folded(APPENDIX_TITLE, lines);
 };
 
 const followUpLines = (
@@ -1026,7 +1060,7 @@ const followUpLines = (
     return [];
   }
 
-  return [
+  return folded("What did each follow-up cost, stage by stage?", [
     "### Follow-ups",
     "",
     ...tableLines(kept, [
@@ -1055,32 +1089,324 @@ const followUpLines = (
       ],
     ]),
     ...(omitted === 0 ? [] : ["", omittedAtCap(omitted)]),
+  ]);
+};
+
+const verificationLine = (verification: VerificationValues) => {
+  if (verification.state === "unavailable") {
+    return [];
+  }
+
+  const { cycles, durationMs, verifiers, untimed } = verification;
+
+  return [
+    "",
+    `- Verification: ${plural(cycles, "cycle")} · ${formatDuration(durationMs)} · ${plural(verifiers, "report")} returned${untimed ? ` (${untimed} without a recorded start)` : ""}`,
+  ];
+};
+
+const comparisonLine = ({ comparison, cost, captureSpanMs }: SummaryValues) => {
+  if (comparison.state === "unavailable") {
+    return `- Against earlier runs: ${DASH}`;
+  }
+
+  if (comparison.state === "too few") {
+    return `- Against earlier runs: no comparison yet (needs ${EARLIER_RUNS_NEEDED} earlier reports of this verb in the current format, found ${num(comparison.count)})`;
+  }
+
+  const partial =
+    comparison.partial > 0 ? ` (${num(comparison.partial)} partial)` : "";
+
+  return `- Against earlier runs: cost ${costValueText(cost)} against a median of ${formatCost(comparison.cost)} · time ${spanText(captureSpanMs)} against ${formatDuration(comparison.spanMs)} · ${plural(comparison.count, "earlier run")}${partial}`;
+};
+
+const CONTEXT_GROUP_TEXTS = {
+  "dispatch-rules": "Dispatch rule files",
+  "toolkit-results": "results of Dispatch toolkit commands",
+  "other-tool-results":
+    "output of the host's own tools, such as file reads and shell commands",
+  "agent-replies": "replies of the agents it started",
+  "user-messages": "the user's messages",
+  "own-output": "the host's own output",
+  "mixed-or-unknown": "mixed or unknown sources",
+} as const satisfies Record<ContextRow["group"], string>;
+
+const contextSourceText = ({ group, name }: ContextRow) =>
+  `${CONTEXT_GROUP_TEXTS[group]}${name === undefined ? "" : ` (${name})`}`;
+
+const largestContextText = (largest: SummaryValues["largestContext"]) => {
+  if ("state" in largest) {
+    return largest.state === "notMeasured" ? "not measured" : NA;
+  }
+
+  return `${contextSourceText(largest)}, ${num(largest.tokens)} tokens`;
+};
+
+const contextLines = (sources: ContextSourcesValues) => {
+  const head = ["### New context by source", ""];
+
+  if (sources.state === "notMeasured") {
+    return [...head, "not measured"];
+  }
+
+  return [
+    ...head,
+    "Newly written context tokens of the Claude Code host. The split of context that entered together is an estimate by text length.",
+    "",
+    ...tableLines(
+      sources.rows,
+      [
+        ["Source", contextSourceText],
+        [":Tokens", (r) => num(r.tokens)],
+        [":Calls", (r) => num(r.calls)],
+      ],
+      NA
+    ),
+    "",
+    `Context written again: ${num(sources.rewritten)} tokens.${sources.partial ? " Partial: another host session gives no context data." : ""}`,
+  ];
+};
+
+// SECTION: First screen
+
+/** The rows a first-screen table prints; a fold holds the rest. */
+const FIRST_SCREEN_ROWS = 5;
+
+/** The characters of a first-screen text cell, more for the fix that a person acts on; a fold holds the whole text. */
+const SHORT_CELL = { finding: 110, fix: 140 };
+
+const shortCell = (text: string, limit: number) => {
+  if (text.length <= limit) {
+    return text;
+  }
+
+  const space = text.lastIndexOf(" ", limit);
+  const head = text.slice(0, space > 0 ? space : limit);
+
+  // An odd count means the cut fell inside a code span.
+  return `${head}${head.split("`").length % 2 === 0 ? "`" : ""}…`;
+};
+
+const modelNameOf = ({
+  model,
+  effort,
+  configured,
+  advisor,
+}: CostDriverValues["models"][number]) =>
+  `${configuredModelOf(model, configured, advisor)} ${effort}`;
+
+/** Unique per driver, except that agents without a label share a name. */
+const driverNameOf = (
+  { agent, role, dispatchRoles, launches, platform, models }: NamedDriver,
+  agentName: (label: string) => string | undefined
+) => {
+  if (role === "delegate" && launches?.state === "exact") {
+    const work = dispatchRoles.map((name) => WORK_NAMES[name]).join(" / ");
+
+    return `${work} on ${platform}, ${models.slice(0, 1).map(modelNameOf).join("")}, ${plural(launches.value, "delegate launch")}`;
+  }
+
+  // An agent without a label keeps the run prefix of its cell.
+  return (
+    agentName(agent) ?? agent.replace(/[a-z]+ \(no label\)$/u, "Other agents")
+  );
+};
+
+const workText = (stages: CostDriverValues["stages"]) => {
+  const names = [...new Set(stages.map(({ stage }) => namedStage(stage)))];
+
+  return names.length > 2
+    ? `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`
+    : listText(names);
+};
+
+/** The row that agents without a label share. */
+const isSharedRow = ({ name }: { name: string }) =>
+  name.endsWith("Other agents");
+
+/** A warning that the Gaps line already states in plain words. */
+const isDetailWarning = (line: string) =>
+  hasPartialCoverage([line]) || line.startsWith("- Host warning:");
+
+const agentSpendOf = (name: string, drivers: readonly CostDriverValues[]) => {
+  const [first] = drivers;
+  const models = drivers.flatMap((driver) => driver.models);
+  const [model] = models;
+
+  return {
+    name,
+    work: workText(drivers.flatMap((driver) => driver.stages)),
+    model:
+      model === undefined
+        ? DASH
+        : `${modelNameOf(model)}${models.length > 1 ? ` +${models.length - 1}` : ""}`,
+    cost: sumCostValues(drivers.map((driver) => driver.cost)),
+    share: countOf(
+      drivers.map((driver) =>
+        driver.share.state === "exact" ? driver.share.value : undefined
+      )
+    ),
+    turns:
+      drivers.length === 1 && first
+        ? first.llmTurns
+        : countOf(
+            drivers.map((driver) =>
+              "value" in driver.llmTurns ? driver.llmTurns.value : undefined
+            )
+          ),
+  };
+};
+
+const topAgentLines = (
+  drivers: ReturnType<typeof costDriversOf>,
+  agentName: (label: string) => string | undefined
+) => {
+  const head = ["## Most expensive agents", ""];
+
+  if (!drivers) {
+    return [...head, "No priced cost or tokens.", ""];
+  }
+
+  const byName = [
+    ...Map.groupBy(
+      drivers.rows.map(({ value }) => value),
+      (driver) => driverNameOf(driver, agentName)
+    ),
+  ].map(([name, own]) => agentSpendOf(name, own));
+
+  const named = byName.filter((spend) => !isSharedRow(spend));
+  const rest = named.slice(FIRST_SCREEN_ROWS);
+
+  return [
+    ...head,
+    ...tableLines(
+      [...named.slice(0, FIRST_SCREEN_ROWS), ...byName.filter(isSharedRow)],
+      [
+        ["Agent", (a) => a.name],
+        ["Work", (a) => a.work],
+        ["Model", (a) => a.model],
+        [":Cost", (a) => costValueText(a.cost)],
+        [":Share", (a) => shareText(a.share)],
+        [":Turns", (a) => countText(a.turns)],
+      ]
+    ),
+    "",
+    "A turn is one model response.",
+    ...(rest.length > 0
+      ? [
+          "",
+          `${plural(rest.length, "more agent")} cost ${costValueText(sumCostValues(rest.map((a) => a.cost)))} together.`,
+        ]
+      : []),
     "",
   ];
 };
 
-const verificationLine = (runs: readonly RunFacts[]) => {
-  const parts = runs.flatMap((run) =>
-    run.verification ? [run.verification] : []
-  );
+const stageSpendLines = (
+  rows: ReturnType<typeof reportData>["stageRows"],
+  multiRun: boolean
+) => [
+  "## Spend by stage",
+  "",
+  ...tableLines(
+    rows.map(({ value }) => value),
+    [
+      ["Stage", (v) => namedStage(v.stage)],
+      [":Cost", (v) => costValueText(v.cost)],
+      [":Share", (v) => shareText(v.share)],
+      [":Time", (v) => spanText(v.timeMs)],
+      [":Host", (v) => costValueText(v.hostCost)],
+      [":Subagents", (v) => costValueText(v.subagentCost)],
+      [":Delegates", (v) => costValueText(v.delegateCost)],
+    ],
+    NA
+  ),
+  "",
+  `Host is the main agent, subagents are agents that it starts, delegates run on other platforms. Host cost counts to the stage that was open at that time.${rows.some(({ value }) => value.stage === "walkthrough") ? " Walkthrough work is counted on its own; its time is part of the other stages." : ""}${multiRun ? " `Time` is summed over the runs, which can overlap." : ""}`,
+  "",
+];
 
-  if (!parts.length) {
+/** `claude (native)` reads as the host's own kind of subagent. */
+const reviewerNameOf = ({ platform, model, effort }: ReviewYieldRowValues) =>
+  `${model}${effort === DASH ? "" : ` ${effort}`}, ${platform.replace("(native)", "subagent")}`;
+
+const reviewerLines = ({ yieldEntries, yieldTotal }: Sections) => {
+  const head = ["## Reviewers", ""];
+
+  if (yieldEntries.length === 0) {
+    return [...head, "No reviewer ran.", ""];
+  }
+
+  const shown = yieldEntries
+    .slice(0, FIRST_SCREEN_ROWS + 3)
+    .map(({ value }) => value);
+
+  const hidden = yieldEntries.length - shown.length;
+
+  return [
+    ...head,
+    "Every plan, design and code review round; this cost is already in the stages above.",
+    "",
+    ...tableLines(shown, [
+      ["Reviewer", reviewerNameOf],
+      [":Rounds", (v) => String(v.rounds.value)],
+      [":Found", (v) => String(v.unique)],
+      [":Accepted", (v) => String(v.accepted)],
+      [":Cost", (v) => yieldCostText(v.cost, v.costPartial)],
+      [":Cost per accepted", costPerAcceptedText],
+      [":Time", (v) => spanText(v.runtimeMs)],
+    ]),
+    row([
+      "All reviewers",
+      NA,
+      String(yieldTotal.unique),
+      String(yieldTotal.accepted),
+      yieldCostText(yieldTotal.cost, yieldTotal.costPartial),
+      NA,
+      spanText(yieldTotal.runtimeMs),
+    ]),
+    ...(hidden > 0 ? ["", `${plural(hidden, "more reviewer")} below.`] : []),
+    ...shown.flatMap((v) =>
+      v.subagentGap === undefined
+        ? []
+        : [
+            "",
+            `Cost is incomplete for ${md(reviewerNameOf(v))}: its subagent could not be identified (${v.subagentGap}).`,
+          ]
+    ),
+    "",
+  ];
+};
+
+const followUpSummaryLines = (
+  { kept, omitted }: ReturnType<typeof reportData>["followUpCut"],
+  multiRun: boolean
+) => {
+  if (kept.length === 0) {
     return [];
   }
 
-  const total = (pick: (part: (typeof parts)[number]) => number) =>
-    parts.reduce((n, part) => n + pick(part), 0);
-
-  const untimed = total((part) => part.untimed ?? 0);
+  const hidden = kept.length - FIRST_SCREEN_ROWS + omitted;
 
   return [
-    `- Verification: ${plural(
-      total((part) => part.cycles),
-      "cycle"
-    )} · ${formatDuration(total((part) => part.durationMs))} · ${plural(
-      total((part) => part.verifiers),
-      "report"
-    )} returned${untimed ? ` (${untimed} without a recorded start)` : ""}`,
+    "## Follow-ups",
+    "",
+    "Changes that the user asked for after a delivery.",
+    "",
+    ...tableLines(kept.slice(0, FIRST_SCREEN_ROWS), [
+      multiRun && ["Run", (f) => String(f.run)],
+      ["Follow-up", (f) => String(f.followUp)],
+      ["State", (f) => f.state],
+      [":Cost", (f) => costValueText(f.cost)],
+      [":Share", (f) => shareText(f.share)],
+      [":Turns", (f) => countText(f.llmTurns)],
+      [
+        ":Request to commit",
+        ({ requestToCommitMs: span }) =>
+          span.state === "notApplicable" ? NA : spanText(span),
+      ],
+    ]),
+    ...(hidden > 0 ? ["", `${plural(hidden, "more follow-up")} below.`] : []),
     "",
   ];
 };
@@ -1147,21 +1473,19 @@ const RECORD_KIND_TEXTS = {
 export const renderDiagnostics = (
   input: readonly RunFacts[],
   pricer?: Pricer,
-  reportBytes: number = DIAGNOSTIC_LIMITS.reportBytes
+  reportBytes: number = DIAGNOSTIC_LIMITS.reportBytes,
+  comparison?: ComparisonValues
 ) => {
   const fits = (text: string) => Buffer.byteLength(text) <= reportBytes;
-  const data = reportData(input, pricer);
-  const { runs, retro, summaryValues } = data;
+  const data = reportData(input, pricer, comparison);
+  const { runs, summaryValues } = data;
   const recovery = data.recovery.values;
-  const collected = retro.filter((r) => r !== undefined);
+  const { collection, rateBasis, retroState, retro } = data.provenance;
 
-  const retroRejections = RETRO_REJECTIONS.flatMap((reason) => {
-    const count = sum(collected.map((r) => r.rejectedBy[reason])) ?? 0;
+  const retroRejections = Object.entries(retro.rejectedBy).map(
+    ([reason, count]) => `${reason} ${count}`
+  );
 
-    return count > 0 ? [`${reason} ${count}`] : [];
-  });
-
-  const { collection, rateBasis, retroState } = data.provenance;
   const hostsText = cappedText(data.hostCut);
   const osText = cappedText(data.osCut);
 
@@ -1181,9 +1505,13 @@ export const renderDiagnostics = (
     hasHostRows
       ? "- Full conversation totals: host/subagent rows cover recorded host sessions in their windows; full collection and storage loss are unobservable."
       : "- Full conversation totals unavailable: CLI launches only; full collection and storage loss are unobservable.",
-    `- Host retro: ${plainText(retroState)} · ${sum(collected.map((r) => r.values.length)) ?? 0} accepted · ${sum(collected.map((r) => r.rejected)) ?? 0} rejected${retroRejections.length ? ` (${retroRejections.join(", ")})` : ""}`,
+    `- Host retro: ${plainText(retroState)} · ${retro.accepted} accepted · ${retro.rejected} rejected${retroRejections.length ? ` (${retroRejections.join(", ")})` : ""}`,
     `- Collection health: ${collection.state} · ${collectionCountsText(collection)}`,
   ];
+
+  const warnings = warningLines(data);
+
+  const agentName = (label: string) => data.agentNames.get(label);
 
   const toolkitCallsText = `Captured toolkit calls ${countText(summaryValues.toolkitCalls)}${collection.state === "partial" ? " (partial)" : ""} (excl. report/diagnostics)`;
 
@@ -1210,36 +1538,47 @@ export const renderDiagnostics = (
     return `${text}${partial ? " (partial)" : ""}`;
   };
 
-  const leadHead = [
-    "# Dispatch diagnostics",
-    "",
-    "Review before sharing: dispatch-owned data only (no source, objective, paths, identities); fixes unverified.",
-    "",
-    "`—` unavailable · `n/a` not applicable · `≥` lower bound · `~` USD estimate · bars show cost-midpoint share (or tokens if unpriced).",
-    "",
-    "## Summary",
-    "",
-    `- ${[
-      `Runs: ${summaryValues.runs}`,
-      ...labelled("Verb", summaryValues.verb),
-      ...labelled("Level", summaryValues.level),
-      `Host: ${hostsText}`,
-      `OS: ${osText}`,
-      `Capture span: ${spanText(summaryValues.captureSpanMs)}`,
-      `Toolkit time: ${spanText(summaryValues.toolkitMs)}`,
-    ].join(" · ")}`,
-    `- Estimated cost ${pricer ? costValueText(summaryValues.cost) : "not estimated (rate table unavailable)"}${summaryValues.costPartial ? " (partial)" : ""} · priced ${summaryValues.priced} · unpriced ${summaryValues.unpriced} · Cache hit: ${ratioText(summaryValues.cacheHit)}`,
-    "- Cost is a list-price equivalent: a subscription or free-tier launch shows a cost that was not billed.",
-    `- Cache rebuilds (host and subagents): ${rebuildsText()}`,
-    `- Turns: User ${countText(summaryValues.userTurns)} · LLM ${countText(summaryValues.llmTurns, summaryValues.limited)} · Tool calls ${toolCellOf(summaryValues.toolCalls, summaryValues.toolTurns, summaryValues.limited)} · ${toolkitCallsText}`,
-    `- Subagents: ${countText(summaryValues.subagents)} · max depth ${countText(summaryValues.maxSubagentDepth)}`,
-  ];
+  const summaryLines = () => {
+    const { captureSpanMs, cost, costPartial, gaps } = summaryValues;
+    const [top] = data.drivers?.rows ?? [];
 
-  const glossaryLines = folded("Glossary & metric definitions", [
+    const costText = pricer
+      ? `${costValueText(cost)}${costPartial ? " (partial)" : ""} at list price; a subscription or free tier may bill less`
+      : "not estimated (rate table unavailable)";
+
+    return [
+      "# Dispatch diagnostics",
+      "",
+      "Review before sharing: nothing of your project is in this report (no source, objective, project paths or identities); the files it names belong to Dispatch. Proposed fixes are unchecked suggestions.",
+      "",
+      "`—` not measured · `n/a` does not apply · `≥` at least · `~` estimate in US dollars.",
+      "",
+      "## Summary",
+      "",
+      `- Cost: ${costText}`,
+      "value" in captureSpanMs
+        ? `- Time: ${spanText(captureSpanMs)} from the first to the last Dispatch record${summaryValues.runs > 1 ? `, over ${summaryValues.runs} runs` : ""}`
+        : "- Time: not measured",
+      comparisonLine(summaryValues),
+      `- Largest cost: ${top ? `${driverNameOf(top.value, agentName)}, ${costValueText(summaryValues.largestCost.cost)}, ${shareText(summaryValues.largestCost.share)} of the cost` : DASH}`,
+      `- Largest new context: ${largestContextText(summaryValues.largestContext)}`,
+      ...(gaps.length > 0
+        ? [
+            `- Gaps: ${gaps.join("; ")}${costPartial ? ", so the real cost can be higher" : ""}`,
+          ]
+        : []),
+      ...warnings.filter((line) => !isDetailWarning(line)),
+      "",
+    ];
+  };
+
+  const glossaryLines = folded("What do the terms and columns mean?", [
+    "- Agent names: the Dispatch role of the agent and its place among the agents of that role; `Host (main agent)` runs the session. The `Cost drivers` table gives the label that `diagnostics.json` uses for each name. Reviewers table: `Found` is the distinct issues the reviewer raised, `Time` is its summed launch time.",
     "- Responder yield: Raised: every finding in the row's own replies, across all rounds and generations, at the severity that reviewer gave; repeats, duplicates, shared and rejected findings all count. Rounds: review rounds in which the row gave a completed reply. Unique: distinct issues the row raised; Unique = Exclusive + Shared. Exclusive: unique issues that no other row raised. Shared: unique issues that another row also raised. Accepted and Rejected: unique issues that the orchestrator accepted or rejected.",
     "- Follow-up: the work after a delivered session was reopened. It starts at the user's last message before the reopening in the host session that ran it, else at the reopening, and ends where the next follow-up starts or the capture ends.",
-    "- Capture span: earliest capture start to latest recorded end, across runs; it includes the time between toolkit calls. `≥` marks a capture with no recorded end. Toolkit time: the sum of phase wall times, so overlapping phases add up.",
+    "- Time: earliest capture start to latest recorded end, across runs; it includes the time between toolkit calls. `≥` marks a capture with no recorded end. Toolkit time: the sum of phase wall times, so overlapping phases add up.",
     "- Tokens (all classes): input, output, cache-read and cache-write tokens, plus reasoning tokens where the platform bills them apart. Cache hit: cache-read tokens ÷ (input + cache-read + cache-write) of the units that report cache counters.",
+    "- Share bars: cost-midpoint share, or token share when unpriced.",
     "- Tool calls: tool invocations. Tool turns: LLM turns with at least one tool call.",
     "- Usage group: one folded host or subagent usage row for a stage, model and effort; not an agent or a message.",
     `- Delegate usage sources: ${Object.entries(USAGE_SOURCE_TEXTS)
@@ -1256,19 +1595,45 @@ export const renderDiagnostics = (
     "- Attempt id: the ordinal of an invocation row in the appendix, per run, in print order.",
     "- Launch: the attempt ordinal Dispatch stored for a launch; the appendix shows it as `launch`.",
     "- Review name: the kind of a review, numbered from the second review of that kind in a run (`code review 2`).",
-    "- `partial`: the run has a measured gap. The Summary Coverage warning and the Role table Coverage column name each reason. A cost or share marked `partial` omits that gap. `limited`: a Codex turn count taken from token-count events. Unmeasured unit: a lower-bound count states the number of its unmeasured units; one missing host or subagent read, or one platform delegate launch with session usage and an unrecorded step, counts in each row it can lower; a lower-bound capture span states no count.",
+    "- `partial`: the run has a measured gap. The Summary `Gaps` line and the Role table Coverage column name each reason. A cost or share marked `partial` omits that gap. `limited`: a Codex turn count taken from token-count events. Unmeasured unit: a lower-bound count states the number of its unmeasured units; one missing host or subagent read, or one platform delegate launch with session usage and an unrecorded step, counts in each row it can lower; a lower-bound capture span states no count.",
     `- Dispatch role: the role Dispatch launched the agent under (${DISPATCH_ROLES.filter(
-      (role) => role !== "unknown"
+      (role) => role !== "unknown" && role !== "ad hoc"
     )
       .map((role) => `\`${role}\``)
       .join(
         ", "
-      )}; \`voice\` marks an agent of \`delegate run\`); \`unknown\` when no launch record matches, or the records of one agent disagree.`,
+      )}; \`voice\` marks an agent of \`delegate run\`); \`ad hoc\`: a host subagent whose first prompt was read and names no Dispatch brief; \`unknown\` when the role cannot be told: the prompt was not read, its brief has no launch record, or the records of one agent disagree.`,
     "- Agents with no label: identities past the label cap of a run; `≥` marks records that may hold more.",
     "- `+N omitted at the list cap`: a list stopped at its cap; N values not printed.",
   ]);
 
   const churn = churnText(recovery.reviewChurn);
+
+  const counterLines = () =>
+    folded(
+      "How many turns, retries, refusals and cache rebuilds did the run have?",
+      [
+        `- ${[
+          `Runs: ${summaryValues.runs}`,
+          ...labelled("Verb", summaryValues.verb),
+          ...labelled("Level", summaryValues.level),
+          `Host: ${hostsText}`,
+          `OS: ${osText}`,
+          `Toolkit time: ${spanText(summaryValues.toolkitMs)}`,
+        ].join(" · ")}`,
+        `- Priced units ${summaryValues.priced} · unpriced ${summaryValues.unpriced} · Cache hit: ${ratioText(summaryValues.cacheHit)}`,
+        ...(data.sections.yieldTotal.quotaRefusals > 0
+          ? [
+              `- Quota refusals before any response: ${num(data.sections.yieldTotal.quotaRefusals)} (counted as $0)`,
+            ]
+          : []),
+        `- Cache rebuilds (host and subagents): ${rebuildsText()}`,
+        `- Turns: User ${countText(summaryValues.userTurns)} · LLM ${countText(summaryValues.llmTurns, summaryValues.limited)} · Tool calls ${toolCellOf(summaryValues.toolCalls, summaryValues.toolTurns, summaryValues.limited)} · ${toolkitCallsText}`,
+        `- Subagents: ${countText(summaryValues.subagents)} · max depth ${countText(summaryValues.maxSubagentDepth)}`,
+        `- Waste / recovery: ${wasteText} · extra ${countText(recovery.extraLaunches)} · superseded ${countText(recovery.reworkLaunches)} · nudge ${countText(recovery.nudges)} · wrap-up ${countText(recovery.wrapUps)} · writer relaunches ${countText(recovery.writerRelaunches)}${failedText(recovery)}${churn ? ` · review churn ${churn}` : ""}`,
+        ...warnings.filter(isDetailWarning),
+      ]
+    );
 
   const tierLines = ({ rows, omittedRows }: CompactedView) =>
     data.tables.tiers.count === 0
@@ -1287,7 +1652,6 @@ export const renderDiagnostics = (
             }))
           ),
           ...foldNote(omittedRows.tiers, "tier rows"),
-          "",
         ];
 
   const findingLines = ({ findings: kept, omittedFindings }: CompactedView) => {
@@ -1298,24 +1662,36 @@ export const renderDiagnostics = (
     const lines = ["## Findings", ""];
 
     if (kept.length > 0) {
+      const hidden = kept.length - FIRST_SCREEN_ROWS;
+
       lines.push(
+        "Fix from the top: first problems that the main agent noted during the run, then problems that this report detected, the costliest first. `At stake`: the cost or time that the problem touched in this run. The section below the table has the full text.",
+        "",
         ...tableLines(
-          kept.map((finding, i) => ({ ...finding, number: i + 1 })),
+          kept
+            .slice(0, FIRST_SCREEN_ROWS)
+            .map((finding, i) => ({ ...finding, number: i + 1 })),
           [
             ["#", ({ number }) => String(number)],
             ["Component", ({ causes }) => `\`${causes[0].component}\``],
             [
               "Finding",
               ({ causes }) =>
-                `${causes[0].evidence}${causes.length > 1 ? ` (+${plural(causes.length - 1, "more cause")})` : ""}`,
+                `${shortCell(causes[0].evidence, SHORT_CELL.finding)}${causes.length > 1 ? ` (+${plural(causes.length - 1, "more cause")})` : ""}`,
             ],
-            ["Proposed fix", ({ causes }) => causes[0].proposedFix],
+            [
+              "Proposed fix",
+              ({ causes }) => shortCell(causes[0].proposedFix, SHORT_CELL.fix),
+            ],
             [":At stake", ({ stake }) => stakeText(stake)],
           ]
         ),
         "",
+        ...(hidden > 0
+          ? [`${plural(hidden, "more finding")} in the details below.`, ""]
+          : []),
         ...folded(
-          `Finding details (${kept.length})`,
+          `What is the full evidence, fix and source of each finding? (${kept.length})`,
           kept.flatMap((finding, i) =>
             findingDetailLines(finding, i + 1, (f) => {
               const sources = sourcesTextOf(f.sources, runs.length > 1);
@@ -1337,45 +1713,65 @@ export const renderDiagnostics = (
     return lines;
   };
 
-  const leadTail = (view: CompactedView) => [
-    `- Waste / recovery: ${wasteText} · extra ${countText(recovery.extraLaunches)} · superseded ${countText(recovery.reworkLaunches)} · nudge ${countText(recovery.nudges)} · wrap-up ${countText(recovery.wrapUps)} · writer relaunches ${countText(recovery.writerRelaunches)}${failedText(recovery)}${churn ? ` · review churn ${churn}` : ""}`,
-    ...warningLines(data),
-    "",
-    ...findingLines(view),
-    "### Spend & Turns by Role",
-    "",
-    ...spendTable(
-      "Role",
-      data.roleRows.map(({ value, notes }) => ({
-        label: value.label,
-        value,
-        coverage: notes.join(", ") || "no recorded launches",
-      }))
+  const firstScreen = (view: CompactedView) => {
+    const multiRun = runs.length > 1;
+
+    return [
+      ...summaryLines(),
+      ...findingLines(view),
+      ...stageSpendLines(data.stageRows, multiRun),
+      ...topAgentLines(data.drivers, agentName),
+      ...reviewerLines(data.sections),
+      ...followUpSummaryLines(data.followUpCut, multiRun),
+    ];
+  };
+
+  const spendFolds = (view: CompactedView) => [
+    ...folded(
+      "Who spent the cost: the host, subagents or delegates, and which model tier?",
+      [
+        "### Spend & Turns by Role",
+        "",
+        ...spendTable(
+          "Role",
+          data.roleRows.map(({ value, notes }) => ({
+            label: value.label,
+            value,
+            coverage: notes.join(", ") || "no recorded launches",
+          }))
+        ),
+        "",
+        ...tierLines(view),
+      ]
     ),
-    "",
-    ...tierLines(view),
-    "### Spend & Turns by Stage",
-    "",
-    ...(data.hostTurnsComplete
-      ? []
-      : [
-          "Stage totals use measured usage groups. The Summary flags missing host or subagent data.",
-          "",
-        ]),
-    ...spendTable(
-      "Stage",
-      data.stageRows.map(({ value, notes }) => ({
-        label: value.stage,
-        value,
-        coverage: notes.join(", ") || "none",
-        limited: value.limited,
-      })),
-      NA
-    ),
-    "",
-    ...verificationLine(runs),
+    ...folded("How many tokens, turns and tool calls did each stage take?", [
+      "### Spend & Turns by Stage",
+      "",
+      ...(data.hostTurnsComplete
+        ? []
+        : [
+            "Stage totals use measured usage groups. The Summary flags missing host or subagent data.",
+            "",
+          ]),
+      ...spendTable(
+        "Stage",
+        data.stageRows.map(({ value, notes }) => ({
+          label: value.stage,
+          value,
+          coverage: notes.join(", ") || "none",
+          limited: value.limited,
+        })),
+        NA
+      ),
+      ...verificationLine(data.verification),
+    ]),
     ...followUpLines(data.followUpCut, runs.length > 1),
-    ...costDriverLines(data.drivers, data.allUnits),
+    ...folded(
+      "What did each agent cost, by token class?",
+      costDriverLines(data.drivers, data.allUnits, (driver) =>
+        driverNameOf(driver, agentName)
+      )
+    ),
   ];
 
   const sections = sectionText(data, metadataLines);
@@ -1386,8 +1782,9 @@ export const renderDiagnostics = (
     const view = compactedView(data, next);
 
     return [
-      ...leadHead,
-      ...leadTail(view),
+      ...firstScreen(view),
+      ...counterLines(),
+      ...spendFolds(view),
       ...sections.reviewHealth(view),
       ...sections.groundingLines(),
       ...glossaryLines,
@@ -1401,9 +1798,7 @@ export const renderDiagnostics = (
       ),
       ...(next.appendixPrinted
         ? tail
-        : folded("Invocations, provenance, and configuration", [
-            "Omitted at the report size limit.",
-          ])),
+        : folded(APPENDIX_TITLE, ["Omitted at the report size limit."])),
     ].join("\n");
   };
 
@@ -1497,7 +1892,7 @@ const accountingLines = (
       : []),
   ];
 
-  return folded("Accounting evidence", [
+  return folded("What billing records did the platforms report?", [
     "Supported local records only; unknown formats and unresolved nesting limit coverage. Reported nano-AI units and premium-request multipliers are not USD or final charges. Token-priced costs are USD estimates.",
     "",
     ...tableLines(rows, [

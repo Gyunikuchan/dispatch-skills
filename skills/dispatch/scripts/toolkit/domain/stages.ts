@@ -11,6 +11,7 @@ export const STAGE_ORDER = [
   "code review",
   "lite review",
   "walkthrough",
+  "delivery",
   "delegate",
 ] as const;
 
@@ -49,6 +50,33 @@ export const stageAt = (stages: readonly Milestone[], ms: number) => {
   }
 
   return selected?.stage ?? "spec";
+};
+
+/** The milliseconds that the clock reads each stage from `start` to `end`; a stage that it never reads has no entry, and the entries sum to the span. */
+export const stageTimesOf = (
+  clock: readonly Milestone[],
+  { start, end }: { start: number; end: number }
+) => {
+  const cuts = [
+    start,
+    ...clock
+      .flatMap(({ atMs }) => (atMs > start && atMs < end ? [atMs] : []))
+      .toSorted((a, b) => a - b),
+    end,
+  ];
+
+  const times: Partial<Record<HostStage, number>> = {};
+
+  for (const [index, from] of cuts.slice(0, -1).entries()) {
+    const ms = (cuts[index + 1] ?? end) - from;
+
+    if (ms > 0) {
+      const stage = stageAt(clock, from);
+      times[stage] = (times[stage] ?? 0) + ms;
+    }
+  }
+
+  return times;
 };
 
 export const phaseAt = (phases: readonly PhaseMilestone[], ms: number) => {

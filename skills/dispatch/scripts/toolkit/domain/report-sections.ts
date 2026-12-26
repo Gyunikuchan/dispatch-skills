@@ -63,13 +63,16 @@ import {
   sum,
   totals,
   isLaunchedCli,
+  isQuotaRefusal,
 } from "./usage-math.ts";
 import type { UsageSample } from "./usage-math.ts";
 import {
   costsOf,
   hasPartialCost,
   invocationUnits,
+  runPrefixOf,
   unitGroupsOf,
+  unrecordedOf,
   unitSamples,
 } from "./usage-units.ts";
 import type { Unit } from "./usage-units.ts";
@@ -189,6 +192,70 @@ const costPerAcceptedValueOf = (
   return totalCost.priced
     ? { low: totalCost.low / accepted, high: totalCost.high / accepted }
     : { state: "unavailable" };
+};
+
+interface YieldBucket {
+  row: YieldRowFacts;
+  units: Unit[];
+  held: Set<string>;
+  spans: (number | undefined)[];
+  rounds: number;
+  raised: SeverityCounts;
+  /** A launch without usage, or a native slot run without a subagent. */
+  lacksUsage: boolean;
+  /** Why each native slot run without a subagent has none. */
+  gaps: string[];
+}
+
+const wallMsOf = ({ startMs, endMs }: InvocationFacts) =>
+  startMs === undefined || endMs === undefined || endMs < startMs
+    ? undefined
+    : endMs - startMs;
+
+/** What one run knows about the subagents of its native slot runs. */
+interface RunSubagents {
+  prefix: string;
+  unitsByAgent: ReadonlyMap<string | undefined, readonly Unit[]>;
+  /** The rows that name each subagent label. */
+  claims: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The subagents that the row already counts. */
+  counted: Set<string>;
+}
+
+/** A native slot run reads the units of its subagent; two rows that name one subagent both leave it out. */
+const addNativeRun = (
+  bucket: YieldBucket,
+  attempt: InvocationFacts,
+  { prefix, unitsByAgent, claims, counted }: RunSubagents
+) => {
+  const { hostAgent } = attempt;
+
+  const shared =
+    hostAgent !== undefined && (claims.get(hostAgent)?.size ?? 0) > 1;
+
+  const agent =
+    hostAgent === undefined || shared ? undefined : `${prefix}${hostAgent}`;
+
+  // Two slot runs that name one subagent count it once.
+  if (agent !== undefined && counted.has(agent)) {
+    return;
+  }
+
+  const own = agent === undefined ? [] : (unitsByAgent.get(agent) ?? []);
+
+  if (agent !== undefined) {
+    counted.add(agent);
+  }
+
+  if (own.length === 0) {
+    bucket.lacksUsage = true;
+    bucket.gaps.push(
+      shared ? "shared subagent" : (attempt.hostAgentGap ?? "no label")
+    );
+  }
+
+  bucket.units.push(...own);
+  bucket.spans.push(shared ? undefined : wallMsOf(attempt));
 };
 
 const byUnitCost = (a: Foldable, b: Foldable) =>
@@ -481,7 +548,9 @@ export const sectionsOf = (
 
     const delegates = runs
       .flatMap((r) => r.invocations)
-      .filter((i) => i.platform === platform && isLaunchedCli(i));
+      .filter(
+        (i) => i.platform === platform && isLaunchedCli(i) && !isQuotaRefusal(i)
+      );
 
     if (delegates.length) {
       segments.push(`delegates ${delegateCoverageOf(delegates)}`);
@@ -552,27 +621,34 @@ export const sectionsOf = (
   };
 
   // Review health data: issue keys are run-unique, so the runs' yield facts merge by union.
-  const yieldBuckets = new Map<
-    string,
-    {
-      row: YieldRowFacts;
-      units: Unit[];
-      held: Set<string>;
-      spans: (number | undefined)[];
-      rounds: number;
-      raised: SeverityCounts;
-      attempts: InvocationFacts[];
-    }
-  >();
+  const yieldBuckets = new Map<string, YieldBucket>();
 
   const yieldIssues = new Map<string, YieldIssueFacts>();
 
-  for (const run of runs) {
+  for (const [runIndex, run] of runs.entries()) {
     const attemptsByRow = Map.groupBy(run.invocations, (i) => {
       const row = yieldRowOf(i);
 
       return row && yieldRowKey(row);
     });
+
+    const prefix = runPrefixOf(runIndex, runs.length);
+
+    // These units are read here and counted in the run total once, as subagent units.
+    const unitsByAgent = Map.groupBy(
+      defined(runUnits[runIndex]).filter((u) => u.role === "subagent"),
+      (u) => u.agent
+    );
+
+    const claims = new Map<string, Set<string>>();
+
+    for (const [key, attempts] of attemptsByRow) {
+      for (const { hostAgent } of attempts) {
+        if (key !== undefined && hostAgent !== undefined) {
+          claims.set(hostAgent, (claims.get(hostAgent) ?? new Set()).add(key));
+        }
+      }
+    }
 
     const buckets = (run.reviewYield?.rows ?? []).map((row) => {
       const key = yieldRowKey(row);
@@ -584,25 +660,31 @@ export const sectionsOf = (
         spans: [],
         rounds: 0,
         raised: noSeverities(),
-        attempts: [],
+        lacksUsage: false,
+        gaps: [],
       };
 
       yieldBuckets.set(key, bucket);
       bucket.rounds += row.rounds;
       addSeverities(bucket.raised, row.raised);
 
+      const counted = new Set<string>();
+
       for (const attempt of attemptsByRow.get(key) ?? []) {
-        bucket.attempts.push(attempt);
-        bucket.units.push(
-          ...invocationUnits(attempt, "code review", pricer, run.startedAt)
-        );
-
-        const span =
-          attempt.startMs === undefined || attempt.endMs === undefined
-            ? undefined
-            : attempt.endMs - attempt.startMs;
-
-        bucket.spans.push(span !== undefined && span < 0 ? undefined : span);
+        if (attempt.surface === "native") {
+          addNativeRun(bucket, attempt, {
+            prefix,
+            unitsByAgent,
+            claims,
+            counted,
+          });
+        } else {
+          bucket.lacksUsage ||= attempt.usage === undefined;
+          bucket.units.push(
+            ...invocationUnits(attempt, "code review", pricer, run.startedAt)
+          );
+          bucket.spans.push(wallMsOf(attempt));
+        }
       }
 
       return bucket;
@@ -630,14 +712,13 @@ export const sectionsOf = (
 
   const yieldEntries = [...yieldBuckets.values()]
     .map((bucket) => {
-      const { row, units, held, spans, attempts } = bucket;
+      const { row, units, held, spans, lacksUsage, gaps } = bucket;
       const totalCost = sumCost(units.flatMap((u) => u.cost ?? []));
       const accepted = rulingCount(held, "accepted");
       const exclusive = [...held].filter((key) => holders.get(key) === 1);
 
-      const costPartial =
-        attempts.some((a) => a.usage === undefined) ||
-        units.some(hasPartialCost);
+      const costPartial = lacksUsage || units.some(hasPartialCost);
+      const unmeasured = gaps.length;
 
       const value: ReviewYieldRowValues = {
         platform:
@@ -652,6 +733,19 @@ export const sectionsOf = (
         accepted,
         rejected: rulingCount(held, "rejected"),
         runtimeMs: countOf(spans),
+        tokens: countOf(
+          units.map((u) =>
+            u.usage ? billedTokens(u.usage, u.platform) : undefined
+          ),
+          unmeasured
+        ),
+        turns: countOf(
+          units.map((u) => u.usage?.turns),
+          unrecordedOf(units) + unmeasured
+        ),
+        ...(unmeasured > 0 && {
+          subagentGap: [...new Set(gaps)].toSorted().join(", "),
+        }),
         cost: costValueOf(totalCost),
         costPartial: totalCost.priced && costPartial,
         costPerAccepted: costPerAcceptedValueOf(accepted, totalCost),
@@ -674,7 +768,23 @@ export const sectionsOf = (
     addSeverities(raisedTotal, bucket.raised);
   }
 
+  // Each unit sits in one row, so the sums count no spend twice.
+  const reviewerCost = sumCost(
+    yieldEntries.flatMap((entry) => costsOf(entry.units))
+  );
+
   const yieldTotal: ReviewYieldTotalValues = {
+    cost: costValueOf(reviewerCost),
+    costPartial:
+      reviewerCost.priced &&
+      yieldEntries.some(
+        ({ value }) => value.costPartial || !("low" in value.cost)
+      ),
+    runtimeMs: countOf(
+      [...yieldBuckets.values()].flatMap((bucket) => bucket.spans)
+    ),
+    quotaRefusals: runs.flatMap((run) => run.invocations).filter(isQuotaRefusal)
+      .length,
     unique: holders.size,
     raised: raisedTotal,
     accepted: rulingCount(holders.keys(), "accepted"),

@@ -19,6 +19,7 @@ import {
   isCall,
   readCaptures,
 } from "./capture-store.ts";
+import { earlierRuns } from "./diagnostics-compare.ts";
 import type { HostWindow } from "./diagnostics-host-read.ts";
 import type { HostPorts, HostReadLog } from "./diagnostics-hosts.ts";
 import { readHosts, rowsInSeveralRuns } from "./diagnostics-hosts.ts";
@@ -40,6 +41,7 @@ import {
 import {
   followUpsOf,
   stageMilestones,
+  isLiteBriefCall,
   roundWindows,
   roundMilestones,
   roundWorkloadOf,
@@ -49,12 +51,19 @@ import { opt } from "./domain/defined.ts";
 import { REFUSED_REQUESTS } from "./domain/diagnostic-events.ts";
 import type { RunFacts } from "./domain/diagnostics-facts.ts";
 import { serializeDiagnostics } from "./domain/diagnostics-json.ts";
+import { comparedRunOf } from "./domain/diagnostics-model.ts";
 import { renderDiagnostics } from "./domain/diagnostics-render.ts";
-import type { LaunchScope } from "./domain/dispatch-role.ts";
+import { DIAGNOSTIC_LIMITS } from "./domain/diagnostics-types.ts";
+import type {
+  LaunchRole,
+  LaunchScope,
+  ScopedLaunch,
+} from "./domain/dispatch-role.ts";
 import { joinWarnings } from "./domain/format.ts";
+import { clockFromRequests } from "./domain/host-calls.ts";
 import { reviewStageOf } from "./domain/ids.ts";
-import { DROPPED_PHASE } from "./domain/stages.ts";
-import type { PhaseMilestone } from "./domain/stages.ts";
+import { DROPPED_PHASE, stageTimesOf } from "./domain/stages.ts";
+import type { Milestone, PhaseMilestone } from "./domain/stages.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { diagnosticsOn } from "./host-config.ts";
 import { droppedSpans, foldLedger } from "./ledger.ts";
@@ -185,6 +194,19 @@ const rendersOf = (session: string, captures: readonly StoredCapture[]) => ({
   },
 });
 
+/** A review's reviewers and a light reviewer belong to the stage of their review, whenever they run. */
+const scopedLaunchesOf = (capture: StoredCapture): ScopedLaunch[] => {
+  const stageOfRole: Partial<Record<LaunchRole, ScopedLaunch["stage"]>> = {
+    ...(isCall(capture, "review run") && { reviewer: callStageOf(capture) }),
+    ...(isLiteBriefCall(capture) && { utility: "lite review" }),
+  };
+
+  return (capture.launches ?? []).map((launch) => ({
+    ...launch,
+    ...opt("stage", stageOfRole[launch.role]),
+  }));
+};
+
 /** A read failure leaves the record unavailable and never gates rendering. */
 const hostsOf = (
   session: string,
@@ -194,24 +216,22 @@ const hostsOf = (
   roundPhases: readonly PhaseMilestone[],
   renders: ReturnType<typeof rendersOf>,
   followUps: ReturnType<typeof followUpsOf>,
+  stages: readonly Milestone[],
   context: HostRenderContext
 ) => {
   const { manifest, host, deps, excludeWindows } = context;
-  const startMs = Date.parse(manifest.createdAt);
 
   return readHosts(session, captures, {
     host,
     deps,
-    startMs,
-    stages: Number.isFinite(startMs)
-      ? stageMilestones(fold, captures, startMs, followUps)
-      : [],
+    startMs: Date.parse(manifest.createdAt),
+    stages,
     followUps,
     phases,
     launches: {
       sessionName: path.basename(session),
       launches: [
-        ...captures.flatMap((capture) => capture.launches ?? []),
+        ...captures.flatMap(scopedLaunchesOf),
         ...renders.launches.launches,
       ],
     },
@@ -380,6 +400,13 @@ const readRun = (
   const { phases, milestones } = phasesOf(captures, rounds, places);
   const windows = roundWindows(captures, places, fold.records);
   const followUps = followUpsOf(fold);
+  const createdMs = Date.parse(hostContext.manifest.createdAt);
+
+  const stages = Number.isFinite(createdMs)
+    ? stageMilestones(fold, captures, createdMs, followUps)
+    : [];
+
+  const captureSpan = captureSpanOf(captures);
 
   const hosts = hostsOf(
     session,
@@ -389,13 +416,19 @@ const readRun = (
     roundMilestones(windows),
     rendersOf(session, stored.filter(isRender)),
     followUps,
+    stages,
     hostContext
   );
 
   const invocations = withNativeSpans(
     session,
     rounds,
-    hosts.spans.filter(({ startMs }) => !droppedAt(dropped, startMs)),
+    hosts.spans.filter(
+      ({ startMs, atMs }) => !droppedAt(dropped, startMs ?? atMs ?? Number.NaN)
+    ),
+    hosts.unread === 0 &&
+      hosts.usages.length > 0 &&
+      hosts.usages.every((usage) => usage.unavailable === undefined),
     launchesOf(captures, dropped, rounds, places)
   );
 
@@ -438,7 +471,14 @@ const readRun = (
       verbOf(fold, tasks.size > 0, rounds.length > 0, verifications.length > 0)
     ),
     outcome,
-    ...opt("captureSpan", captureSpanOf(captures)),
+    ...opt("captureSpan", captureSpan),
+    ...(captureSpan &&
+      stages.length > 0 && {
+        stageTimes: stageTimesOf(
+          clockFromRequests(stages, hosts.followUpStarts),
+          captureSpan
+        ),
+      }),
     os: process.platform,
     ...(hostNames.length && { hosts: hostNames }),
     ...startOf(captures, hostContext),
@@ -513,6 +553,18 @@ const failureText = (what: string, error: unknown) => {
   return `${what} (${named ? code : "error"})`;
 };
 
+/** `unavailable` when this report cannot be compared or the earlier reports cannot be read. */
+const comparisonOf = (session: string, runs: readonly RunFacts[]) => {
+  const run = comparedRunOf(runs);
+  const unavailable = { state: "unavailable" as const };
+
+  try {
+    return run ? earlierRuns(session, run) : unavailable;
+  } catch {
+    return unavailable;
+  }
+};
+
 /** Writes the report and its JSON from one render, which comes first so that a failed one loses nothing; the earlier JSON goes before the report changes, so it never describes another report. */
 export const writeDiagnosticsPair = (
   session: string,
@@ -522,7 +574,12 @@ export const writeDiagnosticsPair = (
   const output = path.join(session, DIAGNOSTICS_REPORT);
   const json = path.join(session, DIAGNOSTICS_FILE);
 
-  const rendered = renderDiagnostics(runs, pricer);
+  const rendered = renderDiagnostics(
+    runs,
+    pricer,
+    DIAGNOSTIC_LIMITS.reportBytes,
+    comparisonOf(session, runs)
+  );
 
   fs.rmSync(json, { force: true });
   writeAtomic(output, rendered.text);

@@ -60,10 +60,11 @@ Internal commits stay in Dispatch's worktrees; you get **one local commit**, nev
 
 When `diagnostics` is `true`, Dispatch writes a cumulative `diagnostics.md` retrospective at each verb's final handoff (or `report complete`; a design report also covers each completed increment session). It stays in the session folder and is never uploaded automatically.
 
-- **Executive dashboard:** `Summary` (including the cost of cache rebuilds), `Findings` (your host agent's notes first, then automatic findings ranked by what is at stake), `Spend & Turns` (inline share bars and User/LLM/Tool turns), `Follow-ups` (cost of each change after delivery), `Cost drivers` (one row per host or subagent by token class), and `Review health` (what each review round raised, what earlier fixes caused, how findings were ruled, and rounds past the cap by cause).
-- **Details and cost estimates:** collapsed detail sections with estimated `~$` costs using `references/pricing.json` and any [`pricing` overrides](configuration.md#override-rates-for-cost-estimates).
-- **Host retro notes:** your host agent writes terse notes when friction happens, completes them at final handoff, and may use a research explorer when investigating logs or chat. A refused note is named in the command's `warning` so the agent can repair it.
-- **Zero cost when off:** with diagnostics on, every verb receives the diagnostics and retro instructions in `hostRules` (and child orchestrator briefs) at session start and applies them as it works and at final handoff; with diagnostics off, none of those bytes load.
+- **First screen:** answers four questions: what the run cost, how long it took, what drove the cost and what to fix. It holds `Summary`, `Findings` (your host agent's notes first, then the automatic findings ranked by what is at stake), spend by stage, the most expensive agents, what each reviewer found and cost, and the cost of each follow-up after delivery.
+- **Details:** every other figure is in a fold titled by the question it answers.
+- **Cost estimates:** costs are `~$` estimates from `references/pricing.json` and any [`pricing` overrides](configuration.md#override-rates-for-cost-estimates).
+- **Host retro notes:** your host agent writes terse notes when friction happens, completes them at the final handoff, and may use a research explorer when investigating logs or chat. A refused note is named in the command's `warning` so the agent can repair it.
+- **Zero cost when off:** with diagnostics on, every verb receives the diagnostics and retro instructions in `hostRules` (and child orchestrator briefs) at session start and applies them as it works and at the final handoff; with diagnostics off, none of those bytes load.
 
 <details>
 <summary>How token &amp; cost measurement works</summary>

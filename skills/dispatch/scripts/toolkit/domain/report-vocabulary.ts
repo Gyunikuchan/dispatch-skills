@@ -40,11 +40,69 @@ const TIER_BY_DISPATCH_ROLE: Readonly<
   voice: "reasoning",
   "child-orchestrator": "orchestrator",
   "verifier-lead": "utility",
+  "ad hoc": undefined,
   unknown: undefined,
 };
 
 /** In the order the glossary prints them. */
 export const DISPATCH_ROLES = keysOf(TIER_BY_DISPATCH_ROLE);
+
+/** What a person calls the agents of each role. */
+export const WORK_NAMES: Readonly<Record<DispatchRole | "host", string>> = {
+  host: "Host (main agent)",
+  explorer: "Explorer",
+  utility: "Utility",
+  writer: "Writer",
+  reviewer: "Reviewer",
+  voice: "Voice",
+  "child-orchestrator": "Child orchestrator",
+  "verifier-lead": "Verifier",
+  "ad hoc": "Ad hoc helper",
+  unknown: "Unidentified helper",
+};
+
+const AGENT_LABEL = /^(?<run>run \d+ )?(?<kind>[a-z-]+)-(?<ordinal>\d+)$/u;
+
+/** Names each labelled agent by its role and its place among the agents of that role, in label order; the first entry of a label names it. */
+export const agentNamesOf = (
+  agents: readonly { label: string; role: DispatchRole | "host" }[]
+) => {
+  const names = new Map<string, string>();
+  const places = new Map<string, number>();
+
+  const parsed = agents.flatMap(({ label, role }) => {
+    const [, run = "", kind, ordinal] = AGENT_LABEL.exec(label) ?? [];
+
+    return kind === undefined
+      ? []
+      : [
+          {
+            label,
+            role,
+            run,
+            delegate: kind.startsWith("delegate"),
+            ordinal: Number(ordinal),
+          },
+        ];
+  });
+
+  for (const agent of parsed.toSorted((a, b) => a.ordinal - b.ordinal)) {
+    if (names.has(agent.label)) {
+      continue;
+    }
+
+    const base = `${agent.run}${WORK_NAMES[agent.role]}${agent.delegate ? " delegate" : ""}`;
+    const place = (places.get(base) ?? 0) + 1;
+    places.set(base, place);
+
+    names.set(
+      agent.label,
+      agent.role === "host" && place === 1 ? base : `${base} ${place}`
+    );
+  }
+
+  return names;
+};
 
 export const TIER_GAP_ROLES: Partial<Record<DispatchTier, string>> = {
   host: "host",

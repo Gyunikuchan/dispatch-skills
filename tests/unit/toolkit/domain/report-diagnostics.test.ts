@@ -130,7 +130,8 @@ const observation = (overrides: JsonObject = {}) => ({
 
 const render = (runs: RunFacts[]) => renderDiagnostics(runs).text;
 
-const GLOSSARY_SUMMARY = "<summary>Glossary & metric definitions</summary>";
+const GLOSSARY_SUMMARY =
+  "<summary>What do the terms and columns mean?</summary>";
 
 const LEAKS = [
   "see /home/alice/repo/src/app.ts",
@@ -404,8 +405,8 @@ test("diagnostics report: renders summary shell with sections, version, and dura
     "## Findings",
     "### Spend & Turns by Role",
     "### Spend & Turns by Stage",
-    "## Cost drivers",
-    "<summary>Cost & token breakdown",
+    "### Cost drivers",
+    "<summary>How many tokens and dollars",
   ].map((marker) => text.indexOf(marker));
 
   assert.ok(
@@ -437,7 +438,7 @@ test("diagnostics report: a launch without usage lowers the measured count and p
   );
   assert.match(
     text,
-    /^- Runs: 1 · Verb: review · Level: medium · Host: claude · OS: windows · Capture span: — · Toolkit time: 1h 2m 3s$/mu
+    /^- Runs: 1 · Verb: review · Level: medium · Host: claude · OS: windows · Toolkit time: 1h 2m 3s$/mu
   );
   assertRow(
     text,
@@ -648,11 +649,11 @@ test("grounding retro observations render only in the Overview Grounding table",
     "other retro items stay findings"
   );
   assert.doesNotMatch(
-    text.slice(0, text.indexOf("### Grounding")),
+    text.slice(0, text.indexOf("<summary>Did the grounding rounds")),
     /grounding/u,
     "summary top findings"
   );
-  assert.match(text, /Finding details \(1\)/u);
+  assert.match(text, /full evidence, fix and source of each finding\? \(1\)/u);
   assert.match(text, /- Host retro: collected · 2 accepted · 0 rejected/u);
   assert.doesNotMatch(
     render([facts()]),
@@ -1659,7 +1660,7 @@ test("review timing keeps unknown slots and limits CLI spans to launched attempt
     }),
   ]);
 
-  const health = defined(cliText.split("## Review health")[1]);
+  const health = defined(cliText.split("### Review health")[1]);
   assert.match(health, /\| review \| 1 \| 7s \(lower bound\) \|/u);
   assert.match(
     cliText,
@@ -2614,38 +2615,53 @@ const multiRoundFixture = () => {
   });
 };
 
-test("3-tier executive layout renders visible dashboard and 4 labeled details blocks", () => {
-  const pricer = testPricer();
-  const { text } = renderDiagnostics([multiRoundFixture()], pricer);
-  const firstDetails = text.indexOf("<summary>Cost & token");
-  assert.ok(firstDetails > 0);
-  const visible = text.slice(0, firstDetails);
-
-  for (const heading of [
-    "## Summary",
-    "### Spend & Turns by Role",
-    "### Spend & Turns by Stage",
-    "## Cost drivers",
-    "## Review health",
-    "## Findings",
-  ]) {
-    assert.ok(visible.includes(heading), `visible missing ${heading}`);
-  }
-
-  assert.doesNotMatch(
-    visible,
-    /### Tokens by platform|### Tokens by stage|### Phases|### Review round timing|### Review round workload|### Turns & context efficiency/u
+test("layout: the first screen holds the fixed sections, narrow tables and work names, and every fold title asks a question", () => {
+  const { text } = renderDiagnostics(
+    [
+      multiRoundFixture(),
+      writerRun(["subagent-1", "subagent-2"]),
+      facts({ followUps: [{ startMs: 1000, state: "open" }] }),
+    ],
+    testPricer()
   );
 
-  for (const label of [
-    // diagnostics-format.md defines these summary labels.
-    "<summary>Cost & token breakdown (platform, stage, model, and metadata)</summary>",
-    "<summary>Turn & context efficiency (by stage, role, and agent)</summary>",
-    "<summary>Execution & review detail (phases, per-slot timing, and workload)</summary>",
-    "<summary>Invocations, provenance, and configuration</summary>",
-  ]) {
-    assert.ok(text.includes(label), `missing ${label}`);
-  }
+  const visible = text.replaceAll(/<details>[\s\S]*?<\/details>/gu, "");
+
+  assert.deepEqual(
+    visible.split("\n").filter((line) => /^#{1,2} /u.test(line)),
+    [
+      "# Dispatch diagnostics",
+      "## Summary",
+      "## Findings",
+      "## Spend by stage",
+      "## Most expensive agents",
+      "## Reviewers",
+      "## Follow-ups",
+    ]
+  );
+  assert.deepEqual(
+    visible
+      .split("\n")
+      .filter(
+        (line) =>
+          line.startsWith("|") && line.split(/(?<!\\)\|/u).length - 2 > 8
+      ),
+    []
+  );
+  // diagnostics.json and the folds keep the labels.
+  assert.doesNotMatch(visible, /subagent-\d|[0-9a-f]{16}/u);
+  assert.match(visible, /^\| (?:run \d+ )?Writer \d+ \|/mu);
+  assert.match(text, /subagent-1/u);
+
+  const titles = [
+    ...text.matchAll(/^<summary>(?<title>.*)<\/summary>$/gmu),
+  ].map((match) => defined(match.groups?.["title"]));
+
+  assert.ok(titles.length > 0);
+  assert.deepEqual(
+    titles.filter((title) => !/\?(?: \(\d+\))?$/u.test(title)),
+    []
+  );
 });
 
 const findingObservations = (count: number) =>
@@ -2655,6 +2671,98 @@ const findingObservations = (count: number) =>
       evidence: `Evidence sentence ${index + 1} is unique.`,
     })
   );
+
+test("layout: a long table on the first screen prints its first rows, counts the rest and shortens long cells", () => {
+  const long = `Sentence ${"word ".repeat(40)}end.`;
+  const agents = Array.from({ length: 7 }, (_, i) => `subagent-${i + 1}`);
+
+  const { text } = renderDiagnostics(
+    [
+      writerRun(agents),
+      facts({
+        observations: findingObservations(7).map((note) => ({
+          ...note,
+          evidence: long,
+        })),
+      }),
+    ],
+    testPricer()
+  );
+
+  const visible = text.replaceAll(/<details>[\s\S]*?<\/details>/gu, "");
+  const agentRows = reportTable(visible, "## Most expensive agents");
+
+  assert.deepEqual(
+    agentRows
+      .map((row) => row["Agent"])
+      .filter((name) => name?.includes("Writer") === true),
+    [1, 2, 3, 4, 5].map((i) => `run 1 Writer ${i}`)
+  );
+  assert.match(visible, /^\d+ more agents cost ~\$[\d.]+ together\.$/mu);
+
+  const findings = reportTable(visible, "## Findings");
+
+  assert.equal(findings.length, 5);
+  assert.match(visible, /^\d+ more findings in the details below\.$/mu);
+  assert.ok(
+    findings.every((row) => (row["Finding"]?.length ?? 0) < long.length)
+  );
+  assert.ok(text.includes(long), "a fold holds the whole text");
+});
+
+test("layout: each delegate model has its own agent row, with its own launches, cost and turns", () => {
+  const { text } = renderDiagnostics(
+    [
+      facts({
+        invocations: ["claude-opus-5-5", "claude-haiku-5-5"].flatMap((model) =>
+          [1, 2].map(() =>
+            invocation({
+              model,
+              usageSource: "session",
+              usage: { input: 1_000_000, output: 0, turns: 3 },
+            })
+          )
+        ),
+      }),
+    ],
+    testPricer()
+  );
+
+  const rows = reportTable(text, "## Most expensive agents");
+  const names = rows.map((row) => row["Agent"] ?? "");
+
+  assert.equal(rows.length, 2);
+  assert.match(names[0] ?? "", /claude-opus-5-5 .*, 2 delegate launches$/u);
+  assert.match(names[1] ?? "", /claude-haiku-5-5 .*, 2 delegate launches$/u);
+  assert.deepEqual(
+    rows.map((row) => row["Turns"]),
+    ["6", "6"]
+  );
+  assert.ok(text.includes(`- Largest cost: ${names[0]}, `));
+});
+
+const stageSplitOf = (run: ReturnType<typeof facts>) =>
+  reportTable(
+    renderDiagnostics([run], testPricer()).text,
+    "## Spend by stage"
+  ).map((row) => [row["Host"], row["Subagents"], row["Delegates"]]);
+
+test("layout: a stage prints zero for a kind of agent that did not run and a dash where usage is missing", () => {
+  const delegateOnly = facts({
+    invocations: [
+      invocation({
+        usageSource: "session",
+        usage: { input: 1_000_000, output: 0, turns: 1 },
+      }),
+    ],
+  });
+
+  const [writers] = stageSplitOf(writerRun(["subagent-1"]));
+  const [delegates] = stageSplitOf(delegateOnly);
+
+  assert.equal(defined(writers)[2], "~$0");
+  assert.deepEqual(defined(delegates).slice(0, 2), ["—", "—"]);
+});
 
 const findingNumbersOf = (text: string) =>
   [
@@ -2671,7 +2779,7 @@ test("findings: a summary table precedes one fold of per-finding blocks, and the
     testPricer()
   );
 
-  const section = sectionOf(text, "## Findings", "### Spend & Turns by Role");
+  const section = sectionOf(text, "## Findings", "## Spend by stage");
   const lines = section.trimEnd().split("\n");
 
   const header = lines.indexOf(
@@ -2689,7 +2797,10 @@ test("findings: a summary table precedes one fold of per-finding blocks, and the
     section
   );
   assert.ok(!detailsBody.some((line) => line.startsWith("- At stake:")));
-  assert.equal(lines[fold + 1], "<summary>Finding details (2)</summary>");
+  assert.equal(
+    lines[fold + 1],
+    "<summary>What is the full evidence, fix and source of each finding? (2)</summary>"
+  );
   assert.equal(lines.at(-1), "</details>");
 
   for (const label of [
@@ -2707,13 +2818,13 @@ test("findings: a summary table precedes one fold of per-finding blocks, and the
 
   assert.ok(
     text.indexOf(GLOSSARY_SUMMARY) <
-      text.indexOf("<summary>Cost & token breakdown")
+      text.indexOf("<summary>How many tokens and dollars")
   );
 });
 
 test("findings: an empty report prints No findings. with no table or fold before the glossary", () => {
   const { text } = renderDiagnostics([facts()], testPricer());
-  const section = sectionOf(text, "## Findings", "### Spend & Turns by Role");
+  const section = sectionOf(text, "## Findings", "## Spend by stage");
 
   assert.equal(section.trim(), "No findings.");
 });
@@ -2724,7 +2835,7 @@ test("legend: Cost drivers prints the columns that the format reference lists", 
   assert.match(
     text,
     // diagnostics-format.md lists these columns.
-    /^\| Agent \| Dispatch role \| Tier \| Platform \| Model and effort \| Stages \| Cost \| Share \| Cumulative \| Uncached input \| Cache write \| Cache read \| Output \| Cache rebuilds \| Source and rate notes \|$/mu
+    /^\| Agent \| Name \| Dispatch role \| Tier \| Platform \| Model and effort \| Stages \| Cost \| Share \| Cumulative \| Uncached input \| Cache write \| Cache read \| Output \| Cache rebuilds \| Source and rate notes \|$/mu
   );
 });
 
@@ -2821,7 +2932,7 @@ test("divergent cost vs token ranking uses priced midpoint bars, 1-block floor, 
   );
 
   const drivers = defined(
-    defined(text.split("## Cost drivers")[1]).split("## ")[0]
+    defined(text.split("### Cost drivers")[1]).split("## ")[0]
   );
 
   const opusAt = drivers.indexOf("claude-opus-5-5");
@@ -2847,7 +2958,7 @@ test("Review health consolidates round timing and responder yield and omits empt
     pricer
   ).text;
 
-  assert.doesNotMatch(empty, /## Review health/u);
+  assert.doesNotMatch(empty, /### Review health/u);
   const review = "review-1234567890abcdef";
 
   const withReview = renderDiagnostics(
@@ -2906,7 +3017,7 @@ test("Review health consolidates round timing and responder yield and omits empt
   ).text;
 
   const health = defined(
-    defined(withReview.split("## Review health")[1]).split("\n## ")[0]
+    defined(withReview.split("### Review health")[1]).split("\n## ")[0]
   );
 
   assert.match(health, /Reviewer turns ≥3 \(1 unmeasured\)/u);
@@ -3001,8 +3112,8 @@ test("delegate-and-child turns reconcile Summary, Role, and Stage without cost d
     }
   );
   assert.match(
-    defined(shared.split("## Cost drivers")[1]),
-    /^\| delegate ×1 \| unknown \| reasoning \| claude \| gpt-6-sol medium \| code review 100% \|/mu
+    defined(shared.split("### Cost drivers")[1]),
+    /^\| delegate ×1 \| Unidentified helper on claude, gpt-6-sol medium, 1 delegate launch \| unknown \| reasoning \| claude \| gpt-6-sol medium \| code review 100% \|/mu
   );
 
   // Root-A / Child-B different models: root gpt-6-sol, child-only claude-haiku-5 with known-zero root turns
@@ -4105,7 +4216,7 @@ test("count value: a notes cell without a note prints none in Cost drivers and a
   ]);
 
   assert.equal(
-    reportRow(text, "## Cost drivers", { Agent: "host (no label)" })[
+    reportRow(text, "### Cost drivers", { Agent: "host (no label)" })[
       "Source and rate notes"
     ],
     "none"
@@ -4347,7 +4458,7 @@ test("count value: no visible summary line nests one parenthesised qualifier in 
   );
 
   assert.doesNotMatch(
-    sectionOf(text, "## Summary", "### Spend & Turns by Role"),
+    sectionOf(text, "## Summary", "## Findings"),
     /\([^()\n]*\(/u
   );
 });
@@ -4362,10 +4473,8 @@ test("capture span: one complete span prints beside the toolkit time", () => {
     facts({ captureSpan: { start: SPAN_START, end: SPAN_START + SPAN_3H58M } }),
   ]);
 
-  assert.match(
-    text,
-    /^- Runs: 1 · Verb: review · Level: medium · Host: claude · OS: windows · Capture span: 3h 58m 0s · Toolkit time: 1h 2m 3s$/mu
-  );
+  assert.match(text, /^- Time: 3h 58m 0s from the first to the last/mu);
+  assert.match(text, /· Toolkit time: 1h 2m 3s$/mu);
 });
 
 test("capture span: a lower-bound span prints with a ≥ marker", () => {
@@ -4379,7 +4488,7 @@ test("capture span: a lower-bound span prints with a ≥ marker", () => {
     }),
   ]);
 
-  assert.match(text, /· Capture span: ≥3h 58m 0s · Toolkit time: 1h 2m 3s$/mu);
+  assert.match(text, /^- Time: ≥3h 58m 0s from the first/mu);
 });
 
 test("capture span: two runs span the earliest start to the latest end, not the sum of their spans", () => {
@@ -4394,7 +4503,10 @@ test("capture span: two runs span the earliest start to the latest end, not the 
   ]);
 
   for (const text of [disjoint, overlapping]) {
-    assert.match(text, /· Capture span: 8s · Toolkit time: 2h 4m 6s$/mu);
+    assert.match(
+      text,
+      /^- Time: 8s from the first to the last Dispatch record, over 2 runs$/mu
+    );
   }
 });
 
@@ -4404,7 +4516,7 @@ test("capture span: a run without a span beside a run with one prints a lower bo
     facts(),
   ]);
 
-  assert.match(text, /· Capture span: ≥1s · Toolkit time: 2h 4m 6s$/mu);
+  assert.match(text, /^- Time: ≥1s from the first/mu);
 });
 
 const spanOf = (runs: RunFacts[]) =>
@@ -4560,7 +4672,7 @@ test("host usage records aggregate like runs: two platforms keep their own host 
   assert.deepEqual(summary.maxSubagentDepth, { state: "exact", value: 1 });
 
   const drivers = defined(
-    defined(text.split("## Cost drivers")[1]).split("## Findings")[0]
+    defined(text.split("### Cost drivers")[1]).split("## Findings")[0]
   );
 
   assert.match(drivers, /claude/u);
@@ -5558,6 +5670,11 @@ const JSON_SECTIONS = [
   "followUps",
   "costDrivers",
   "grounding",
+  "verification",
+  "contextSources",
+  "contextEfficiency",
+  "accounting",
+  "reviewRecovery",
   "tokensByPlatform",
   "tokensByStage",
   "phases",
@@ -5573,11 +5690,11 @@ const JSON_SECTIONS = [
 const compactLimit = (text: string) =>
   Math.max(DIAGNOSTIC_LIMITS.reportBytes / 32, Buffer.byteLength(text) - 2000);
 
-test("diagnostics json: a full report serialises schema version 6 with the listed sections only", () => {
+test("diagnostics json: a full report serialises schema version 7 with the listed sections only", () => {
   const { model } = renderDiagnostics([multiRoundFixture()], testPricer());
   const json = serializeJson(model);
 
-  assert.equal(json.schemaVersion, 6);
+  assert.equal(json.schemaVersion, 7);
   // The serializer spreads the model, so the model's key order is the JSON byte order.
   assert.deepEqual(Object.keys(json), [
     "schemaVersion",
@@ -5793,7 +5910,7 @@ test("diagnostics json: review health numbers and rows equal the Review health c
       )
     );
 
-    const rounds = reportTable(text, "## Review health");
+    const rounds = reportTable(text, "### Review health");
 
     assert.equal(rounds.length, health.roundRows.length);
 
@@ -6185,7 +6302,7 @@ test("diagnostics json: 30 cost-driver groups list all 30 ranked, with the remai
   );
 
   const json = serializeJson(model);
-  const printed = reportTable(text, "## Cost drivers");
+  const printed = reportTable(text, "### Cost drivers");
 
   assert.equal(json.costDrivers.length, 30);
   assert.equal(json.omitted.costDrivers, 18);
@@ -6215,7 +6332,10 @@ test("diagnostics json: invocation rows equal the appendix rows the text prints"
 
   const { invocations } = serializeJson(model);
 
-  const rows = reportTable(text, "Invocations, provenance, and configuration");
+  const rows = reportTable(
+    text,
+    "Which launches ran, with which models and configuration?"
+  );
 
   assert.ok(invocations.length > 0, "the fixture prints an appendix");
   assert.equal(rows.length, invocations.length);
@@ -6262,7 +6382,7 @@ test("diagnostics json: cost-driver and agent-table numbers equal their cells on
   for (const { text, model } of [full, compact]) {
     const json = serializeJson(model);
     const drivers = json.costDrivers;
-    const driverRows = reportTable(text, "## Cost drivers");
+    const driverRows = reportTable(text, "### Cost drivers");
 
     assert.ok(drivers.length > 0, "the fixture lists cost drivers");
     // The JSON holds every group; the text prints the first rows and one remainder row for the rest.
@@ -6366,7 +6486,7 @@ test("diagnostics json: a render forced through the byte cut keeps only schemaVe
   const cut = renderDiagnostics([multiRoundFixture()], testPricer(), 4096);
 
   assert.deepEqual(serializeDiagnostics(cut.model), {
-    schemaVersion: 6,
+    schemaVersion: 7,
     truncated: true,
   });
 });
@@ -6848,6 +6968,8 @@ test("reconcile: a consistent multi-group fixture with a re-run round records ev
       ["yield-total", true],
       ["yield-unresolved", true],
       ["round-critical", true],
+      ["stage-split", true],
+      ["stage-times", true],
     ]
   );
   assert.deepEqual([failed, warnings], [[], []]);
@@ -6913,6 +7035,8 @@ test("reconcile: the check function fails drivers that miss the priced total by 
     yieldIssues: [3, 3],
     yieldUnresolved: 0,
     roundsWithoutCritical: 0,
+    stagesSplitWrong: 0,
+    runsTimedWrong: 0,
   } as const;
 
   assert.deepEqual(
@@ -6969,10 +7093,7 @@ test("H11: one agent that dominates both its group and the agent total yields on
     omitted: { state: "exact", value: 0 },
     recordKind: "host usage",
   });
-  assert.match(
-    defined(found[0]).evidence,
-    /claude subagent[^\n]*writer agent subagent-1/u
-  );
+  assert.match(defined(found[0]).evidence, /claude subagent[^\n]*Writer 1/u);
 });
 
 test("H11: a two-run report merges a group with the agent row of its own run only", () => {
@@ -7364,9 +7485,17 @@ test("spend tables: equal headers, equal Cost and Tokens totals, and User turns 
   const { text, model } = renderDiagnostics([spendRun()], testPricer());
   const json = whole(model);
 
+  // Only the Stage table holds clock time and the cost of each kind of agent.
   const headers = SPEND_HEADINGS.map((heading) =>
     Object.keys(defined(reportTable(text, heading)[0]))
       .slice(1)
+      .filter(
+        (column) =>
+          !(
+            heading.endsWith("Stage") &&
+            ["Time", "Host", "Subagents", "Delegates"].includes(column)
+          )
+      )
       .join(" | ")
   );
 
@@ -7707,6 +7836,7 @@ const rebuildFindings = (total: number, cost: number) =>
       total: usd(total),
       groups: [],
       agents: [],
+      nameOf: () => "Writer 1",
       rebuild: {
         cost: usd(cost),
         agent: {
@@ -7729,7 +7859,7 @@ test("H13 fires only above both the rebuild share and the dollar limit", () => {
 
   assert.equal(finding.component, "references/templates/dispatch-rules.md");
   assert.deepEqual(finding.stake, { low: 1.01, high: 1.01 });
-  assert.match(finding.evidence, /writer agent subagent-1/u);
+  assert.match(finding.evidence, /most in Writer 1/u);
   assert.match(finding.evidence, /3 rebuilds, longest wait 6m 40s/u);
   assert.match(finding.proposedFix, /waits inside the cache lifetime/u);
 
@@ -7785,7 +7915,7 @@ test("H13 names the agent that paid most of the run's cache rebuilds", () => {
   assert.equal(found.length, 1);
   assert.match(
     defined(found[0]).evidence,
-    /writer agent subagent-1: ~\$[\d.]+, 2 rebuilds, longest wait 22m 46s/u
+    /most in Writer 1: ~\$[\d.]+, 2 rebuilds, longest wait 22m 46s/u
   );
 });
 
@@ -7872,9 +8002,10 @@ test("findings of one heuristic and component print once with every cause, the c
     defined(rows[0])["Finding"] ?? "",
     /^`quota`: 3 of 3 .*\(\+1 more cause\)$/u
   );
-  assert.equal(
-    defined(rows[0])["Proposed fix"],
-    defined(causes[0]).proposedFix
+  assert.ok(
+    defined(causes[0]).proposedFix.startsWith(
+      defined(rows[0]?.["Proposed fix"]).replace(/…$/u, "")
+    )
   );
   assert.equal(causes.length, 2);
 
@@ -7883,11 +8014,9 @@ test("findings of one heuristic and component print once with every cause, the c
     assert.ok(text.includes(cause.evidence), cause.evidence);
   }
 
-  const details = sectionOf(
-    text,
-    "## Findings",
-    "### Spend & Turns by Role"
-  ).split("\n");
+  const details = sectionOf(text, "## Findings", "## Spend by stage").split(
+    "\n"
+  );
 
   const count = (label: string) =>
     details.filter((line) => line.startsWith(label)).length;
@@ -8041,7 +8170,7 @@ test("the round table shows past-cap, fix-induced and each ruling, per review of
   );
 
   assert.deepEqual(
-    reportTable(text, "## Review health").map((row) => Object.values(row)),
+    reportTable(text, "### Review health").map((row) => Object.values(row)),
     [
       ["code review", "1", "1s", "17 (8/9/0)", "—", "9 accepted · 8 duplicate"],
       [
@@ -8123,4 +8252,109 @@ test("the stage and role context table lists the most observed turns first and u
       "unattributed",
     ]
   );
+});
+
+const codexUsage = (): HostUsageFacts => ({
+  ...measuredHostUsage(),
+  platform: "codex",
+});
+
+const sourcedRun = (overrides: Partial<RunFacts> = {}) => {
+  const [first, second] = measuredHostUsage().rows;
+
+  return measuredRun({
+    hostUsages: [
+      {
+        ...measuredHostUsage(),
+        rows: [{ ...defined(first), surchargedCalls: 2 }, defined(second)],
+        contextSources: {
+          rows: [
+            {
+              group: "toolkit-results",
+              name: "review run",
+              tokens: 300,
+              calls: 2,
+            },
+            { group: "own-output", tokens: 100, calls: 1 },
+          ],
+          rewritten: 50,
+        },
+      },
+    ],
+    ...overrides,
+  });
+};
+
+test("diagnostics report: names the calls priced too low without partial, the largest new context and the comparison", () => {
+  const { text, model } = renderDiagnostics(
+    [sourcedRun()],
+    testPricer(),
+    DIAGNOSTIC_LIMITS.reportBytes,
+    {
+      state: "compared",
+      count: 3,
+      partial: 1,
+      cost: { low: 1, high: 1 },
+      spanMs: 60_000,
+    }
+  );
+
+  const { summary, contextSources } = whole(model);
+
+  assert.match(
+    text,
+    /- Cost warning: the cost is too low, (?:at least )?2 calls priced at the standard rate/u
+  );
+  assert.deepEqual(
+    [summary.surchargedCalls, summary.costPartial, summary.gaps],
+    [{ state: "lowerBound", value: 2, unmeasured: 2 }, false, []]
+  );
+  assert.match(
+    text,
+    /- Largest new context: results of Dispatch toolkit commands \(review run\), 300 tokens/u
+  );
+  assert.equal(contextSources.state, "measured");
+  assert.match(text, /estimate by text length/u);
+  assert.match(
+    text,
+    /- Against earlier runs: cost .+ against a median of ~\$1\.00 · time .+ · 3 earlier runs \(1 partial\)/u
+  );
+});
+
+test("diagnostics report: another host reads context not measured", () => {
+  const { text, model } = renderDiagnostics(
+    [measuredRun({ hostUsages: [codexUsage()] })],
+    testPricer()
+  );
+
+  assert.deepEqual(whole(model).contextSources, { state: "notMeasured" });
+  assert.match(text, /- Largest new context: not measured/u);
+  assert.match(text, /- Against earlier runs: —/u);
+});
+
+const stageChecks = (planMs: number) => {
+  const { model } = renderDiagnostics(
+    [
+      measuredRun({
+        stageTimes: { plan: planMs },
+        captureSpan: { start: 0, end: 60_000 },
+      }),
+    ],
+    testPricer()
+  );
+
+  return whole(model)
+    .reconcile.filter(({ check }) => check.startsWith("stage-"))
+    .map(({ check, passed }) => [check, passed]);
+};
+
+test("reconcile: stage times that miss the capture span warn stage-times, and a matching split passes", () => {
+  assert.deepEqual(stageChecks(60_000), [
+    ["stage-split", true],
+    ["stage-times", true],
+  ]);
+  assert.deepEqual(stageChecks(1000), [
+    ["stage-split", true],
+    ["stage-times", false],
+  ]);
 });

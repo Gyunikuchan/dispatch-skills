@@ -4,6 +4,7 @@ import type { InvocationRowValues } from "./diagnostics-types.ts";
 import { DASH } from "./format.ts";
 import { phaseName, reviewSubjectKey } from "./phase-names.ts";
 import { countCell, textOf } from "./report-values.ts";
+import { launchTotalsOf } from "./usage-math.ts";
 
 const platformOf = (i: InvocationFacts) => {
   if (i.surface === "native") {
@@ -79,17 +80,28 @@ export const attemptIdOf = (run: RunFacts, i: InvocationFacts) =>
 
 export const invocationRowsOf = (runs: readonly RunFacts[]) =>
   runs.flatMap((run, index) =>
-    run.invocations.map((invocation) => ({
-      invocation,
-      value: {
-        run: index + 1,
-        id: attemptIdOf(run, invocation),
-        phase: phaseOf(run, invocation),
-        platform: platformOf(invocation),
-        model: modelOf(invocation),
-        effort: textOf(invocation.effort ?? undefined),
-        durationMs: countCell(invocation.durationMs),
-        outcome: outcomeCellOf(invocation),
-      } satisfies InvocationRowValues,
-    }))
+    run.invocations.map((invocation) => {
+      const usage = launchTotalsOf(invocation);
+
+      return {
+        invocation,
+        value: {
+          run: index + 1,
+          id: attemptIdOf(run, invocation),
+          phase: phaseOf(run, invocation),
+          platform: platformOf(invocation),
+          model: modelOf(invocation),
+          effort: textOf(invocation.effort ?? undefined),
+          durationMs: countCell(invocation.durationMs),
+          outcome: outcomeCellOf(invocation),
+          configuredEffort: textOf(invocation.configuredEffort),
+          input: countCell(usage?.input),
+          cacheRead: countCell(usage?.cacheRead),
+          cacheWrite: countCell(usage?.cacheWrite),
+          output: countCell(usage?.output),
+          reasoning: countCell(usage?.reasoning),
+          total: countCell(usage?.all),
+        } satisfies InvocationRowValues,
+      };
+    })
   );

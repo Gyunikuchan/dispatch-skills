@@ -24,7 +24,7 @@ import {
   countCell,
   midOf,
 } from "./report-values.ts";
-import { sum, isLaunchedCli } from "./usage-math.ts";
+import { sum, isLaunchedCli, isQuotaRefusal } from "./usage-math.ts";
 import { costsOf, hasPartialCost, priceUnit } from "./usage-units.ts";
 import type { Unit, PricedRun } from "./usage-units.ts";
 
@@ -185,7 +185,9 @@ const churnOfRun = (
       }
     }
 
-    partial ||= churned && unattributed.some((i) => i.phase === key);
+    partial ||=
+      churned &&
+      unattributed.some((i) => i.phase === key && !isQuotaRefusal(i));
   }
 
   const asValue = (list: readonly Cost[], n: number): CostValue =>
@@ -376,7 +378,9 @@ export const recoveryOf = (
             cause,
             {
               count: driverMs.length,
-              cost: costValueOf(cost),
+              // Only quota refusals leave a cause without a unit.
+              cost:
+                units.length === 0 ? { low: 0, high: 0 } : costValueOf(cost),
               partial: cost.priced && units.some(hasPartialCost),
               driverMs: countOf(driverMs),
             },

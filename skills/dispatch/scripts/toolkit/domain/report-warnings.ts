@@ -5,6 +5,7 @@ import type {
   CollectionHealthValues,
   ProvenanceValues,
   ReconcileValues,
+  SummaryValues,
 } from "./diagnostics-types.ts";
 import { num } from "./format.ts";
 import { cappedText, plainText } from "./report-values.ts";
@@ -22,7 +23,18 @@ interface WarningFacts {
   reconcile: readonly ReconcileValues[];
   provenance: ProvenanceValues;
   hostCut: Parameters<typeof cappedText>[0];
+  summaryValues: Pick<SummaryValues, "surchargedCalls">;
 }
+
+/** A lower bound where some usage does not tell. */
+const surchargeLines = ({
+  surchargedCalls: calls,
+}: WarningFacts["summaryValues"]) =>
+  (calls.state === "exact" || calls.state === "lowerBound") && calls.value > 0
+    ? [
+        `- Cost warning: the cost is too low, ${calls.state === "lowerBound" ? "at least " : ""}${plural(calls.value, "call")} priced at the standard rate (fast mode, US-only inference or paid web search)`,
+      ]
+    : [];
 
 export const warningLines = ({
   runs,
@@ -31,6 +43,7 @@ export const warningLines = ({
   reconcile,
   provenance: { collection, retroState },
   hostCut,
+  summaryValues,
 }: WarningFacts) => {
   const overrides = rateBasis.originCounts.override;
 
@@ -39,6 +52,7 @@ export const warningLines = ({
     ...(overrides > 0
       ? [`- Rate warning: ${plural(overrides, "override rate")} applied`]
       : []),
+    ...surchargeLines(summaryValues),
     ...(coverage.partial
       ? [`${PARTIAL_COVERAGE} (${coverage.reasons.join(", ")})`]
       : []),
