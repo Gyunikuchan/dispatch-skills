@@ -709,6 +709,7 @@ const runLaunches = async (run: Run) => {
         stoppedEarly: run.softState === "triggered",
         deadline: run.deadline,
         now: ports.clock.now(),
+        logPath: run.current.logPath,
       }
     );
 
@@ -752,7 +753,7 @@ const sleep = async (clock: Clock, ms: number) => {
   });
 };
 
-/** Partial output stays at `stdoutPath`. */
+/** Partial output stays at `req.logPath`. */
 const settle = (
   spec: PlatformSpec,
   req: LaunchRequest,
@@ -761,7 +762,7 @@ const settle = (
   if (hasText(result.lifecycleError)) {
     return failOutcome(
       "timeout",
-      `${result.lifecycleError}; partial output at ${result.stdoutPath}`
+      `${result.lifecycleError}; partial output at ${req.logPath}`
     );
   }
 
@@ -775,21 +776,21 @@ const settle = (
   if (result.timedOut && result.idleMs !== undefined) {
     return failOutcome(
       "timeout",
-      `idle ${Math.round(result.idleMs / 1000)}s; partial output at ${result.stdoutPath}`
+      `idle ${Math.round(result.idleMs / 1000)}s; partial output at ${req.logPath}`
     );
   }
 
   if (result.timedOut) {
     return failOutcome(
       "timeout",
-      `timed out after ${req.timeoutMs} ms; partial output at ${result.stdoutPath}`
+      `timed out after ${req.timeoutMs} ms; partial output at ${req.logPath}`
     );
   }
 
   if (result.truncated) {
     return failOutcome(
       "buffer",
-      `output exceeded ${outputCapOf(spec)} bytes; partial output at ${result.stdoutPath}`
+      `output exceeded ${outputCapOf(spec)} bytes; partial output at ${req.logPath}`
     );
   }
 
@@ -1045,7 +1046,6 @@ export const launchDelegate = async (
         clock,
         os: ports.osEnv.os,
         env: ports.env,
-        unlink: ports.fs.unlink,
       },
       request.collectDiagnostics === true ? call.preflight : undefined
     );

@@ -38,7 +38,6 @@ const req: LaunchRequest = {
 const out = (stdout: string, exit: number | null = 0, stderrTail = "") => ({
   exit,
   stdout,
-  stdoutPath: "/log",
   stderrTail,
   durationMs: 1,
   timedOut: false,

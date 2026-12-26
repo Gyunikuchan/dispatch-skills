@@ -515,7 +515,7 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
     );
     assert.match(
       done.outcome.status === "fail" ? done.outcome.detail : "",
-      /partial output at/u,
+      /partial output at \/r\/log$/u,
       String(reachesDeadline)
     );
   }
@@ -556,7 +556,7 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
   );
   assert.match(
     argvDone.outcome.status === "fail" ? argvDone.outcome.detail : "",
-    /partial output at/u
+    /partial output at \/r\/log$/u
   );
 });
 
@@ -595,7 +595,7 @@ test("wrap-up stop: failed tree kill keeps the deadline kill and returns timeout
   assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
   assert.match(
     done.outcome.status === "fail" ? done.outcome.detail : "",
-    /partial output at/u
+    /partial output at \/r\/log$/u
   );
 });
 
@@ -633,7 +633,7 @@ test("wrap-up stop: teardown failure returns timeout with no resume", async () =
   assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
   assert.match(
     done.outcome.status === "fail" ? done.outcome.detail : "",
-    /^opencode .*; partial output at/u
+    /^opencode .*; partial output at \/r\/log$/u
   );
 });
 

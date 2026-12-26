@@ -246,7 +246,6 @@ test("opencode bwrap isolates the namespaces and, over a read-only root, binds c
 const okResult: ProcessResult = {
   exit: 0,
   stdout: '{"result":"ok","session_id":"s1"}',
-  stdoutPath: "/r/log",
   stderrTail: "",
   durationMs: 1,
   timedOut: false,

@@ -14,7 +14,7 @@ import {
   pidState,
   waiter,
 } from "../lib/lock-file.ts";
-import { killLogPath, startOwned } from "./owned-process.ts";
+import { startOwned } from "./owned-process.ts";
 import { sanitizeEnv } from "./process-policy.ts";
 import type {
   DelegateRequest,
@@ -156,7 +156,6 @@ export const readNativeOpencodeConfig = async (
 
   const started = ports.clock.now();
   let outcome: LifecycleStep["outcome"] = "failed";
-  const logPath = `${req.logPath}.introspect-config`;
 
   const { settled } = startOwned(
     {
@@ -166,7 +165,7 @@ export const readNativeOpencodeConfig = async (
     },
     ports,
     {
-      io: { logPath, capBytes: 1024 * 1024 },
+      io: { capBytes: 1024 * 1024 },
       timeoutMs: remaining,
       graceMs: 0,
       confirmTeardown: true,
@@ -216,14 +215,6 @@ export const readNativeOpencodeConfig = async (
       budgetMs: remaining,
       outcome,
     });
-
-    for (const file of [logPath, killLogPath(logPath)]) {
-      try {
-        ports.unlink(file);
-      } catch {
-        /* most runs write no kill log */
-      }
-    }
   }
 };
 

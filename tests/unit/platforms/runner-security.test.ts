@@ -791,6 +791,11 @@ test("parsed success retains process timeout and truncation failures", async () 
       expected,
       limit
     );
+    assert.match(
+      result.outcome.status === "fail" ? result.outcome.detail : "",
+      /partial output at \/r\/log$/u,
+      limit
+    );
   }
 });
 

@@ -31,7 +31,6 @@ const decide = (
       outcome,
       sessionId,
       result: {
-        stdoutPath: "out.log",
         timedOut: false,
         truncated: false,
         ...result,
@@ -46,6 +45,7 @@ const decide = (
       stoppedEarly: false,
       deadline: HOUR,
       now: 0,
+      logPath: "out.log",
       ...run,
     }
   );

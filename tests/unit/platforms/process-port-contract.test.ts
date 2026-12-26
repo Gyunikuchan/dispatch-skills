@@ -9,6 +9,7 @@ const subject: ProcessSubject = {
     port: scriptedProcess(program, logs),
     launch: { argv: ["scripted"], env: {}, cwd: "/work" },
     readLog: (logPath) => logs.get(logPath) ?? "",
+    files: () => [...logs.keys()],
   }),
 };
 

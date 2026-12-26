@@ -118,7 +118,6 @@ export interface ProcessResult {
   exit: number | null;
   /** At most the output cap. */
   stdout: string;
-  stdoutPath: string;
   stderrTail: string;
   durationMs: number;
   timedOut: boolean;
@@ -332,11 +331,11 @@ export interface Clock {
 }
 
 export interface ProcessPort {
-  /** Launches detached (own process group on POSIX), streaming stdout to `logPath` up to `capBytes`; `onActivity` fires per stdout or stderr chunk. */
+  /** Launches detached (own process group on POSIX), streaming stdout to `logPath` up to `capBytes`, or keeping it in memory only when `logPath` is absent; `onActivity` fires per stdout or stderr chunk. */
   start: (
     launch: Launch,
     io: {
-      logPath: string;
+      logPath?: string;
       capBytes: number;
       onActivity?: () => void;
       onLine?: (line: string, fragment?: boolean) => void;
@@ -354,8 +353,6 @@ export interface RunnerFs {
   realpath: (file: string) => string | null;
   /** Directory entry names, none for a missing directory; throws when it cannot be read. */
   readdir: (directory: string) => readonly string[];
-  /** Throws when it cannot remove the file. */
-  unlink: (file: string) => void;
 }
 
 /** What a CLI call before the launch runs on. */
@@ -364,5 +361,4 @@ export interface PreflightPorts {
   clock: Clock;
   os: string;
   env: Readonly<Record<string, string | undefined>>;
-  unlink: RunnerFs["unlink"];
 }

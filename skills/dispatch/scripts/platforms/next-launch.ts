@@ -16,12 +16,7 @@ interface EndedLaunch {
   outcome: RunOutcome;
   result: Pick<
     ProcessResult,
-    | "idleMs"
-    | "lifecycleError"
-    | "stdoutPath"
-    | "timedOut"
-    | "truncated"
-    | "wrapUpStop"
+    "idleMs" | "lifecycleError" | "timedOut" | "truncated" | "wrapUpStop"
   >;
   sessionId: string | null;
 }
@@ -39,6 +34,7 @@ interface RunSoFar {
   stoppedEarly: boolean;
   deadline: number;
   now: number;
+  logPath: string;
 }
 
 type NextLaunch =
@@ -56,10 +52,10 @@ type NextLaunch =
       fallback: RunOutcome;
     };
 
-const wrapUpTimeout = (stdoutPath: string) =>
+const wrapUpTimeout = (logPath: string) =>
   failOutcome(
     "timeout",
-    `wrap-up resume did not complete; partial output at ${stdoutPath}`
+    `wrap-up resume did not complete; partial output at ${logPath}`
   );
 
 const isStall = (outcome: Failure, result: EndedLaunch["result"]) => {
@@ -73,8 +69,8 @@ const isStall = (outcome: Failure, result: EndedLaunch["result"]) => {
 };
 
 const wrapUpAfter = (
-  { outcome, result, sessionId }: EndedLaunch,
-  { stoppedEarly, deadline: runDeadline, now }: RunSoFar
+  { outcome, sessionId }: EndedLaunch,
+  { stoppedEarly, deadline: runDeadline, now, logPath }: RunSoFar
 ): NextLaunch => {
   if (
     outcome.status === "ok" ||
@@ -98,7 +94,7 @@ const wrapUpAfter = (
         wrapUp: true,
         waitMs: 0,
         deadline,
-        fallback: wrapUpTimeout(result.stdoutPath),
+        fallback: wrapUpTimeout(logPath),
       };
 };
 
@@ -143,7 +139,7 @@ export const nextLaunch = (ended: EndedLaunch, run: RunSoFar): NextLaunch => {
   }
 
   if (run.wrappingUp) {
-    return { ...finish, outcome: wrapUpTimeout(result.stdoutPath) };
+    return { ...finish, outcome: wrapUpTimeout(run.logPath) };
   }
 
   if (

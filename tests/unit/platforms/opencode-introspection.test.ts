@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { nodeClock } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
-import { readNativeOpencodeConfig } from "../../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
+import {
+  readNativeOpencodeConfig,
+  STANDALONE_UPGRADE,
+} from "../../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
 import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import type {
   LifecycleStep,
@@ -46,7 +49,7 @@ const world = (
   const child = deferred<ProcessResult>();
   const launches: (readonly string[])[] = [];
   const kills: string[] = [];
-  const unlinked: string[] = [];
+  const logPaths: (string | undefined)[] = [];
 
   const kill = (how: string) => {
     kills.push(how);
@@ -59,17 +62,19 @@ const world = (
   return {
     launches,
     kills,
-    unlinked,
+    logPaths,
     exit: child.resolve,
     ports: {
       os,
       env: {},
       clock: nodeClock,
-      unlink: (file: string) => {
-        unlinked.push(file);
-      },
       process: {
-        start: ({ argv }: { argv: readonly string[] }) => {
+        start: (
+          { argv }: { argv: readonly string[] },
+          io: { logPath?: string }
+        ) => {
+          logPaths.push(io.logPath);
+
           if (argv[0] === "taskkill") {
             kill("taskkill");
 
@@ -96,7 +101,7 @@ const world = (
   };
 };
 
-const exits: readonly [string, Partial<ProcessResult>][] = [
+const exits: readonly [string, Partial<ProcessResult>, string][] = [
   [
     "an unsupported flag",
     {
@@ -104,9 +109,23 @@ const exits: readonly [string, Partial<ProcessResult>][] = [
       stderrTail:
         "Unrecognized flag: --standalone in command opencode debug config",
     },
+    STANDALONE_UPGRADE,
   ],
-  ["a denied permission", { exit: 2, stderrTail: "permission denied" }],
-  ["output that is not JSON", { stdout: "credential-must-not-leak" }],
+  [
+    "a denied permission",
+    { exit: 2, stderrTail: "permission denied" },
+    "native introspection failed",
+  ],
+  [
+    "output that is not JSON",
+    { stdout: "credential-must-not-leak" },
+    "native introspection returned invalid JSON",
+  ],
+  [
+    "an answer above the cap",
+    { truncated: true },
+    "native introspection failed",
+  ],
 ];
 
 const scenarios: readonly {
@@ -116,11 +135,13 @@ const scenarios: readonly {
   exit?: Partial<ProcessResult>;
   late?: true;
   cls: "config" | "timeout";
+  text: string;
   step: LifecycleStep["outcome"];
   kills: readonly string[];
 }[] = [
-  ...exits.map(([name, exit]) => ({
+  ...exits.map(([name, exit, text]) => ({
     name,
+    text,
     world: () => world("linux"),
     exit,
     cls: "config" as const,
@@ -133,6 +154,7 @@ const scenarios: readonly {
     exit: { exit: null, stderrTail: "spawn opencode ENOENT" },
     late: true,
     cls: "config",
+    text: "native introspection failed",
     step: "failed",
     kills: [],
   },
@@ -142,6 +164,7 @@ const scenarios: readonly {
       world("linux", { settleGroup: async () => await Promise.resolve(false) }),
     exit: {},
     cls: "timeout",
+    text: "process group exit unconfirmed",
     step: "unconfirmed",
     kills: [],
   },
@@ -153,6 +176,7 @@ const scenarios: readonly {
       name: `a hung process that the kill ends on ${os}`,
       world: () => world(os, { dies: true }),
       cls: "timeout" as const,
+      text: "native introspection exceeded its command deadline",
       step: "timeout" as const,
       kills,
     },
@@ -160,6 +184,7 @@ const scenarios: readonly {
       name: `a hung process that survives the kill on ${os}`,
       world: () => world(os),
       cls: "timeout" as const,
+      text: "owned process tree 50 exit was not confirmed within",
       step: "unconfirmed" as const,
       kills,
     },
@@ -168,6 +193,7 @@ const scenarios: readonly {
     name: "a taskkill that hangs",
     world: () => world("win32", { dies: true, killerHangs: true }),
     cls: "timeout",
+    text: "owned process tree 50 taskkill exit was not confirmed within",
     step: "unconfirmed",
     kills: ["taskkill"],
   },
@@ -205,6 +231,7 @@ for (const scenario of scenarios) {
 
     assert.equal(outcome.cls, scenario.cls, outcome.detail);
     assert.match(outcome.detail, /effective-config-unverified/u);
+    assert.ok(outcome.detail.includes(scenario.text), outcome.detail);
     assert.doesNotMatch(outcome.detail, /credential-must-not-leak/u);
     assert.equal(
       /retain the worktree and verify process exit/u.test(outcome.detail),
@@ -220,9 +247,9 @@ for (const scenario of scenarios) {
     ]);
     assert.deepEqual(w.kills, scenario.kills);
     assert.deepEqual(
-      w.unlinked,
-      ["", ".kill"].map((end) => `${req.logPath}.introspect-config${end}`),
-      "no capture that may hold credentials stays"
+      w.logPaths.filter((logPath) => logPath !== undefined),
+      [],
+      "no capture that may hold credentials reaches the disk"
     );
   });
 }
@@ -264,4 +291,5 @@ test("OpenCode introspection accepts an exit at 9999 ms", async (t) => {
 
   assert.deepEqual(await pending, []);
   assert.deepEqual(w.kills, []);
+  assert.deepEqual(w.logPaths, [undefined]);
 });

@@ -13,7 +13,6 @@ import { currentOs } from "../../skills/dispatch/scripts/lib/platform.ts";
 import {
   nodeClock,
   nodeProcess,
-  nodeRunnerFs,
 } from "../../skills/dispatch/scripts/platforms/node-process.ts";
 import { readNativeOpencodeConfig } from "../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
 import { opencode } from "../../skills/dispatch/scripts/platforms/opencode.ts";
@@ -341,9 +340,6 @@ const runnerPorts = (binary: string, promptPath: string, hold?: Hold) => {
       }
     },
     readdir: (dir) => fs.readdirSync(dir),
-    unlink: (file) => {
-      fs.unlinkSync(file);
-    },
   };
 
   return {
@@ -403,7 +399,6 @@ const preflightPorts = (env: PreflightPorts["env"] = process.env) => ({
   clock: nodeClock,
   os: process.platform,
   env,
-  unlink: nodeRunnerFs.unlink,
 });
 
 const withServiceSentinel = async (run: () => Promise<void>) => {
@@ -438,6 +433,8 @@ test("OpenCode inspection uses a private server and releases its directory", asy
 
     try {
       const configDir = path.join(fixture.root, "private-config");
+      const logDir = path.dirname(fixture.request.logPath);
+      const before = fs.readdirSync(logDir);
 
       const config = await readNativeOpencodeConfig(
         fixture.binary,
@@ -455,10 +452,7 @@ test("OpenCode inspection uses a private server and releases its directory", asy
         configDir,
         hasApiKey: false,
       });
-      assert.equal(
-        fs.existsSync(`${fixture.request.logPath}.introspect-config`),
-        false
-      );
+      assert.deepEqual(fs.readdirSync(logDir), before);
       await removeReleasedTree(fixture.worktree);
       assert.equal(fs.existsSync(fixture.worktree), false);
     } finally {

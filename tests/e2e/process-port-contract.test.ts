@@ -12,12 +12,18 @@ import type {
 import { removeReleasedTree } from "./helpers/released-tree.ts";
 
 let root = "";
+let parentCwd = "";
+const startCwd = process.cwd();
 
 before(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "process-contract-"));
+  // A log that the port names itself would be relative, so it lands in this empty directory.
+  parentCwd = fs.mkdtempSync(path.join(root, "cwd-"));
+  process.chdir(parentCwd);
 });
 
 after(async () => {
+  process.chdir(startCwd);
   await removeReleasedTree(root);
 });
 
@@ -55,6 +61,7 @@ const subject: ProcessSubject = {
       cwd: os.tmpdir(),
     },
     readLog: (logPath) => fs.readFileSync(logPath, "utf-8"),
+    files: () => fs.readdirSync(parentCwd),
   }),
 };
 

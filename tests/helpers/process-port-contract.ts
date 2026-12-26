@@ -27,6 +27,8 @@ interface ProcessObservation {
   activity: boolean;
   /** A process that did not exit 0, whether by code or by signal. */
   failed: boolean;
+  /** Files that the start added. */
+  created: string[];
 }
 
 const OBSERVATION_FIELDS: readonly (keyof ProcessObservation)[] = [
@@ -38,6 +40,7 @@ const OBSERVATION_FIELDS: readonly (keyof ProcessObservation)[] = [
   "lines",
   "activity",
   "failed",
+  "created",
 ];
 
 interface ProcessScenario {
@@ -48,6 +51,8 @@ interface ProcessScenario {
   signal?: "SIGTERM";
   /** An empty argv must refuse before any process or log exists. */
   emptyArgv?: true;
+  /** Starts without a log path. */
+  noLog?: true;
   /** Only these observation fields are compared; the others differ by design (for example, the exit of a tree killed at the cap). */
   expect: Partial<ProcessObservation>;
 }
@@ -90,6 +95,18 @@ const PROCESS_SCENARIOS: readonly ProcessScenario[] = [
     expect: { stdout: "x".repeat(10), log: "x".repeat(10), truncated: true },
   },
   {
+    name: "without a log path, caps stdout in memory and creates no file",
+    program: { out: [{ text: "x".repeat(100) }], exit: 0 },
+    capBytes: 10,
+    noLog: true,
+    expect: {
+      stdout: "x".repeat(10),
+      truncated: true,
+      activity: true,
+      created: [],
+    },
+  },
+  {
     name: "settles a missing binary without an exit code",
     program: { missing: true },
     capBytes: 1000,
@@ -116,6 +133,8 @@ export interface ProcessSubject {
     port: ProcessPort;
     launch: Launch;
     readLog: (logPath: string) => string;
+    /** The files that a start could have written. */
+    files: () => readonly string[];
   };
 }
 
@@ -124,7 +143,8 @@ const observe = async (
   scenario: ProcessScenario,
   root: string
 ) => {
-  const { port, launch, readLog } = subject.open(scenario.program);
+  const { port, launch, readLog, files } = subject.open(scenario.program);
+  const before = new Set(files());
   const logPath = path.join(root, "out.log");
   const lines: string[] = [];
   let activity = false;
@@ -132,7 +152,7 @@ const observe = async (
   const running = port.start(
     scenario.emptyArgv === true ? { ...launch, argv: [] } : launch,
     {
-      logPath,
+      ...(scenario.noLog !== true && { logPath }),
       capBytes: scenario.capBytes,
       onActivity: () => {
         activity = true;
@@ -152,12 +172,13 @@ const observe = async (
   return {
     exit: result.exit,
     stdout: result.stdout,
-    log: readLog(logPath),
+    log: scenario.noLog === true ? "" : readLog(logPath),
     truncated: result.truncated,
     stderrTail: result.stderrTail,
     lines,
     activity,
     failed: result.exit !== 0,
+    created: files().filter((file) => !before.has(file)),
   } satisfies ProcessObservation;
 };
 

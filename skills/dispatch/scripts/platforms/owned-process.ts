@@ -3,21 +3,18 @@
 import { KILL_ESCALATION_MS, killArgv } from "./process-policy.ts";
 import type { Clock, Launch, ProcessPort, ProcessResult } from "./types.ts";
 
-export const killLogPath = (logPath: string) => `${logPath}.kill`;
-
 /** A taskkill launch that cannot start throws. */
 const startTreeKill = (
   port: Pick<ProcessPort, "start" | "signal">,
   os: string,
   pid: number,
   launch: Pick<Launch, "env" | "cwd">,
-  logPath: string,
   posixSignal: "SIGTERM" | "SIGKILL"
 ): Promise<ProcessResult> | null => {
   if (os === "win32") {
     return port.start(
       { argv: killArgv(pid), env: launch.env, cwd: launch.cwd },
-      { logPath: killLogPath(logPath), capBytes: 4096 }
+      { capBytes: 4096 }
     ).done;
   }
 
@@ -99,7 +96,6 @@ export const startOwned = (
         os,
         pid,
         launch,
-        io.logPath,
         graceMs > 0 ? "SIGTERM" : "SIGKILL"
       );
     } catch (error) {
@@ -173,7 +169,6 @@ export const startOwned = (
         ...(result ?? {
           exit: null,
           stdout: "",
-          stdoutPath: io.logPath,
           stderrTail: "",
           durationMs: timeoutMs + KILL_ESCALATION_MS,
           truncated: false,

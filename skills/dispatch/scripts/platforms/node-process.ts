@@ -54,9 +54,6 @@ export const nodeRunnerFs: RunnerFs = {
       throw error;
     }
   },
-  unlink: (file) => {
-    fs.unlinkSync(file);
-  },
 };
 
 const STDERR_TAIL = 4000;
@@ -117,7 +114,9 @@ export const nodeProcess: ProcessPort = {
     }
 
     // Open the log first so a failure cannot orphan a running child.
-    const log = fs.openSync(io.logPath, "w", 0o600);
+    const log =
+      io.logPath === undefined ? null : fs.openSync(io.logPath, "w", 0o600);
+
     let child: ReturnType<typeof spawnTree>;
 
     try {
@@ -126,7 +125,10 @@ export const nodeProcess: ProcessPort = {
         env: launch.env,
       });
     } catch (error) {
-      fs.closeSync(log);
+      if (log !== null) {
+        fs.closeSync(log);
+      }
+
       throw error;
     }
 
@@ -178,7 +180,10 @@ export const nodeProcess: ProcessPort = {
         truncated = true;
       }
 
-      fs.writeSync(log, piece);
+      if (log !== null) {
+        fs.writeSync(log, piece);
+      }
+
       chunks.push(piece);
       written += piece.length;
 
@@ -208,11 +213,14 @@ export const nodeProcess: ProcessPort = {
         }
 
         lines?.end();
-        fs.closeSync(log);
+
+        if (log !== null) {
+          fs.closeSync(log);
+        }
+
         resolve({
           exit,
           stdout: Buffer.concat(chunks).toString("utf-8"),
-          stdoutPath: io.logPath,
           stderrTail: (stderr + extra).slice(-STDERR_TAIL),
           durationMs: Number((process.hrtime.bigint() - started) / 1_000_000n),
           timedOut: false,

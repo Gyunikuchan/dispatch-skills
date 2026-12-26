@@ -149,7 +149,6 @@ export const req: DelegateRequest = {
 export const ok = (over: Partial<ProcessResult> = {}) => ({
   exit: 0,
   stdout: '{"result":"R"}',
-  stdoutPath: "/r/log",
   stderrTail: "",
   durationMs: 1,
   timedOut: false,
@@ -171,9 +170,6 @@ export const memFs = (
     },
     realpath: (f: string) => links[f] ?? (map.has(f) ? f : null),
     readdir: (_dir: string): string[] => [],
-    unlink: (f: string) => {
-      map.delete(f);
-    },
   };
 };
 

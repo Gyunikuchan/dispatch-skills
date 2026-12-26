@@ -25,12 +25,17 @@ export const scriptedProcess = (
       }
 
       const base = {
-        stdoutPath: io.logPath,
         durationMs: 0,
         timedOut: false,
       };
 
-      logs.set(io.logPath, "");
+      const log = (text: string) => {
+        if (io.logPath !== undefined) {
+          logs.set(io.logPath, text);
+        }
+      };
+
+      log("");
 
       if (program.missing === true) {
         return {
@@ -60,7 +65,7 @@ export const scriptedProcess = (
         stdout += piece.toString("utf-8");
       }
 
-      logs.set(io.logPath, stdout);
+      log(stdout);
       lines?.end();
 
       if (program.err !== undefined) {
@@ -90,7 +95,6 @@ export const scriptedProcess = (
       release?.({
         exit: null,
         stdout: "",
-        stdoutPath: "",
         stderrTail: "",
         durationMs: 0,
         timedOut: false,

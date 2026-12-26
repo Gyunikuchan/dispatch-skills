@@ -105,7 +105,6 @@ const ports = (results: ProcessResult[]) => {
       writeText: () => {},
       realpath: (f) => f,
       readdir: () => [],
-      unlink: () => {},
     },
     env: { HTTP_PROXY: "http://corp:8080", OPENAI_API_KEY: "sk-x" },
     osEnv,
@@ -119,7 +118,6 @@ const ports = (results: ProcessResult[]) => {
 const result = (stdout: string, exit = 0, stderrTail = "") => ({
   exit,
   stdout,
-  stdoutPath: "/log",
   stderrTail,
   durationMs: 1,
   timedOut: false,
