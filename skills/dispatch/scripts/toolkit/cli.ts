@@ -57,19 +57,24 @@ const toolkitFlags: ParseArgsConfig["options"] = {
 const stepHelp = (step: string) =>
   TOOL_ACTIONS.find((action) => actionContract(action)?.step === step);
 
-// A negative `--since` reads as its own flag to parseArgs, so it joins its flag first.
-const joinNegativeSince = (argv: readonly string[]) =>
-  argv.flatMap((arg, index) => {
-    if (arg === "--since" && /^-\d/u.test(argv[index + 1] ?? "")) {
-      return [`${arg}=${argv[index + 1]}`];
-    }
+const EDIT_FIELD_FLAG = /^--(?:class|rationale|affects|diff-ref)(?:=|$)/u;
 
-    if (index > 0 && argv[index - 1] === "--since" && /^-\d/u.test(arg)) {
-      return [];
-    }
+// parseArgs refuses a negative `--since` and a value-less `--edit`, so the first joins its flag and the second drops beside the edit field flags it adds nothing to.
+const prepareArgs = (argv: readonly string[]) => {
+  const editFields = argv.some((arg) => EDIT_FIELD_FLAG.test(arg));
 
-    return [arg];
+  return argv.flatMap((arg, index) => {
+    const next = argv[index + 1];
+
+    const dropped =
+      (argv[index - 1] === "--since" && /^-\d/u.test(arg)) ||
+      (editFields && arg === "--edit" && (next?.startsWith("--") ?? true));
+
+    const joins = arg === "--since" && /^-\d/u.test(next ?? "");
+
+    return dropped ? [] : [joins ? `${arg}=${next}` : arg];
   });
+};
 
 const keyFields = (value: unknown) =>
   Object.fromEntries(
@@ -148,7 +153,7 @@ export const main = async (
 
   try {
     parsed = parseArgs({
-      args: joinNegativeSince(argv),
+      args: prepareArgs(argv),
       allowPositionals: true,
       strict: true,
       options: toolkitFlags,

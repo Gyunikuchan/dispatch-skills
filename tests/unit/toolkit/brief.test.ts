@@ -791,6 +791,7 @@ describe("writer brief added context", () => {
           "",
           "- no match — `src/first.tsx:1`",
           "- sensitive — `src/first.ts:1`, `.env:1`",
+          "- sensitive, no line — `src/first.ts:1`, `.env`",
           "- unsafe — `src/first.ts:1`, `../outside.ts:1`",
           "- session — `src/first.ts:1`, `.scratch/dispatch-skills/other/note.md:1`",
           "",
@@ -809,8 +810,8 @@ describe("writer brief added context", () => {
           ),
         ])
       );
-      assert.match(scope, /left out [^\n]*: 3\./u);
-      assert.ok(!scope.includes(".env:1"));
+      assert.match(scope, /left out [^\n]*: 4\./u);
+      assert.ok(!scope.includes(".env"));
 
       for (const title of ["Shared plan context", "Plan checks", "Quality"]) {
         assert.equal(block(brief, title), block(without, title), title);

@@ -243,17 +243,10 @@ const missingRefRequirement = (
 ) => {
   const needed = SECTION_REFS[section];
 
-  if (
-    needed === "line" &&
-    (refs.length === 0 || refs.some((ref) => ref.start === null))
-  ) {
-    return `${section} entry needs a backticked repository path and line ref.`;
-  }
-
-  return needed === "path" &&
+  return needed !== null &&
     refs.length === 0 &&
     !(section === "Coverage" && /\bnot covered\b/iu.test(text))
-    ? `${section} entry needs a backticked repository path ref.`
+    ? `${section} entry needs a backticked repository path${needed === "line" ? " and line" : ""} ref.`
     : null;
 };
 
@@ -291,7 +284,10 @@ export const lintContextMap = (
     }
 
     for (const entry of entries) {
-      const { refs } = entry;
+      // Elsewhere a token without a line is plain text.
+      const refs = entry.refs.filter(
+        (ref) => ref.start !== null || SECTION_REFS[section] === "path"
+      );
 
       const requirement = missingRefRequirement(section, refs, entry.text);
 

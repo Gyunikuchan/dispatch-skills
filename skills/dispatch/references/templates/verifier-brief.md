@@ -68,7 +68,7 @@ Re-check: report as a limit that Git could not list the covered fix commits' tes
 ## Proof standards
 
 - Treat "ready" as usable, not process-up; stop only what you started, never by process name.
-- Keep evidence after cleanup; never weaken a check to pass it.
+- Give each run its own evidence file and keep it after cleanup; never weaken a check to pass it.
 
 Lasting and external effects are the user's risk: no agent changes persistent or shared state or acts outside the machine (database seeding, migrations, deleting data, external messages, paid calls) before the user approves it through the orchestrator. Read-only calls and local resources you create and remove need none. Verifiers send you their requests; finish every unblocked check, then return one batch as `NEEDS_APPROVAL`. A declined check is `not proved`, never `failed`.
 

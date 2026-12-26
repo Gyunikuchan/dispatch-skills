@@ -11,7 +11,7 @@ import { boundRejections } from "./confirmations.ts";
 import type { RejectionState } from "./confirmations.ts";
 import { sessionRegularFile } from "./contained-path.ts";
 import { coverageState } from "./coverage.ts";
-import { storyRefusal } from "./delivery-gates.ts";
+import { storyCause, storyRefusal } from "./delivery-gates.ts";
 import { optionalDiagnostics } from "./diagnostics.ts";
 import { joinWarnings } from "./domain/format.ts";
 import { renderHtml, visibleText } from "./domain/html.ts";
@@ -579,7 +579,7 @@ const publishReport = (
   const deviations =
     value.deviations.edits.length + value.deviations.unplannedPaths.length;
 
-  const summary = `walkthrough ${relative}; SC verified ${counts.verified}${counts.inspected > 0 ? `, inspected ${counts.inspected}` : ""}, manual ${counts.manual}, waived ${counts.waived}, missing ${counts.missing}; deviations ${deviations}; user records ${value.userRecords.length}; story ${story.state}${coldRead === undefined ? "" : `; cold read ${coldRead}`}`;
+  const summary = `walkthrough ${relative}; SC verified ${counts.verified}${counts.inspected > 0 ? `, inspected ${counts.inspected}` : ""}, manual ${counts.manual}, waived ${counts.waived}, missing ${counts.missing}; deviations ${deviations}; user records ${value.userRecords.length}; story ${story.state}${story.state === "invalid" ? `: ${storyCause(story)}` : ""}${coldRead === undefined ? "" : `; cold read ${coldRead}`}`;
 
   const confirmation =
     complete || value.confirmationError === undefined

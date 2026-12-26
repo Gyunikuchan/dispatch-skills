@@ -406,30 +406,29 @@ const owedCodeBlock = (
 /** The message lists this many problems; `report render` returns all of them. */
 const PROBLEMS_SHOWN = 3;
 
-export const storyRefusal = ({
-  path: file,
-  state,
-  problems,
-}: Awaited<ReturnType<typeof storyState>>) => {
-  if (state === "valid") {
-    return null;
-  }
+type Story = Pick<
+  Awaited<ReturnType<typeof storyState>>,
+  "path" | "state" | "problems"
+>;
 
+export const storyCause = ({ state, problems }: Story) => {
   const rest = problems.length - PROBLEMS_SHOWN;
 
-  const cause =
-    state === "missing"
-      ? "the file is missing"
-      : `${problems
-          .slice(0, PROBLEMS_SHOWN)
-          .map(({ part, message }) => `${part}: ${message}`)
-          .join("; ")}${rest > 0 ? `; and ${rest} more` : ""}`;
-
-  return new ToolError(
-    "story-required",
-    `No valid story at ${file}: ${cause}; write it by the walkthrough template and check it with report render`
-  );
+  return state === "missing"
+    ? "the file is missing"
+    : `${problems
+        .slice(0, PROBLEMS_SHOWN)
+        .map(({ part, message }) => `${part}: ${message}`)
+        .join("; ")}${rest > 0 ? `; and ${rest} more` : ""}`;
 };
+
+export const storyRefusal = (story: Story) =>
+  story.state === "valid"
+    ? null
+    : new ToolError(
+        "story-required",
+        `No valid story at ${story.path}: ${storyCause(story)}; write it by the walkthrough template and check it with report render`
+      );
 
 // SECTION: predicate
 

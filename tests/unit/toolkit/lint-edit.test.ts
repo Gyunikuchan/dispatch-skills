@@ -713,3 +713,54 @@ test("lint run direct edit flags record the same edit as the JSON payload", asyn
     after,
   });
 });
+
+test("--edit beside the edit field flags records what the flags alone record", async () => {
+  const { f, edits, run, write } = await fixture();
+  const file = path.join(f.root, PLAN_NAME);
+
+  // `--session` comes first, so a last `--edit` really ends the arguments.
+  const lint = async (args: string[]) =>
+    await callTool(f, ["lint", "run", file, "--session", f.session, ...args]);
+
+  const flags = [
+    ["--class", FIELDS.class],
+    [`--rationale=${FIELDS.rationale}`],
+    ["--affects", FIELDS.affects.join(",")],
+    ["--diff-ref", FIELDS.diffRef],
+  ];
+
+  // The first edit of a session names its baseline, which the flags cannot.
+  let before = write("Baseline");
+  const baseline = await run({ ...FIELDS, before: artifactHash("plan", PLAN) });
+  assert.equal(baseline.exit, 0, baseline.summary);
+
+  // Position `null` is the call without `--edit`.
+  for (const [index, position] of [null, 0, 2, 4].entries()) {
+    const after = write(`Change ${index}`);
+
+    const args =
+      position === null ? flags : flags.toSpliced(position, 0, ["--edit"]);
+
+    const { exit, output } = await lint(args.flat());
+    assert.equal(exit, 0, output.summary);
+    assert.deepEqual(defined(edits()[index + 1]).data, {
+      ...FIELDS,
+      artifact: "plan",
+      before,
+      after,
+    });
+    before = after;
+  }
+
+  write("Refused change");
+  f.deps.readStdin = () => JSON.stringify(FIELDS);
+  const twoForms = await lint(["--edit", "-", ...flags.flat()]);
+  assert.equal(
+    twoForms.output.reason,
+    "invalid-input",
+    twoForms.output.summary
+  );
+  const alone = await lint(["--edit"]);
+  assert.equal(alone.output.reason, "usage", alone.output.summary);
+  assert.equal(edits().length, 5);
+});

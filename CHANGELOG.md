@@ -20,6 +20,9 @@ Finish any open session on the version that started it.
 - The sample configuration now explains each concept and shows the variations, uses current models, and sets the Claude Haiku reading limit to 150,000; an existing configuration does not change, so copy what you want from the sample.
 - With diagnostics on, the report shows what producing the walkthrough page cost as its own `walkthrough` stage; run totals do not change.
 - With diagnostics on, the report shows light reviews as their own `lite review` stage and counts follow-up work after delivery as `implementation`, not `code review`; on Claude Code, `User turns` no longer counts agent notifications and compaction summaries. A new `Follow-ups` table shows what each follow-up after delivery cost, split by stage.
+- Fewer context map checks are refused: outside `Coverage` and `Precedent`, only a backticked path with a line number is checked. `lint run --edit` also works beside `--class`, `--rationale`, `--affects` and `--diff-ref`.
+- `report render` now says why a story is invalid.
+- Your agent no longer repairs a native review reply that only has text before its JSON.
 
 ## [0.9.4] - 2026-12-25
 

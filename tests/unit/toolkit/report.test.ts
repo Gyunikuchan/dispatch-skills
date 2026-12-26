@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { storyRefusal } from "../../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
 import { liteNoteKey } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import { formatFixCommit } from "../../../skills/dispatch/scripts/toolkit/fix-commit.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
@@ -361,10 +362,30 @@ test("report render marks an invalid story on the page with its problems", async
 
   const result = await invoke(f, "report", "render");
   assert.equal(result.exit, 0, result.output.summary);
-  assert.match(result.output.summary, /story invalid/u);
   assert.match(
     pageOf(f),
     /left out because it has problems:<\/p><ul><li>title/u
+  );
+
+  const { story } = readJson(
+    defined(result.output.path),
+    withFields({
+      story: withFields({
+        path: jsonText,
+        problems: listOf(withFields({ part: jsonText, message: jsonText })),
+      }),
+    })
+  );
+
+  const refusal = defined(storyRefusal({ ...story, state: "invalid" }));
+
+  const cause = defined(
+    /: (?<cause>title: .*); write it/u.exec(refusal.message)?.groups?.["cause"]
+  );
+
+  assert.ok(
+    result.output.summary.includes(`story invalid: ${cause}`),
+    result.output.summary
   );
 });
 

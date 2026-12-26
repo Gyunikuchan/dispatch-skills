@@ -284,15 +284,21 @@ test("context lint fails closed on the Commit and each unclean citation", () => 
   assert.deepEqual(codes(lint(all, dirty)), []);
 });
 
-test("a backticked dotted symbol reads as a path citation", () => {
-  for (const [entry, expected] of [
-    ["- `Parser.parse` is dynamic", ["context-ref-missing"]],
-    ["- Parser.parse is dynamic", []],
+test("outside Coverage and Precedent only a token with a line ref is a citation", () => {
+  const plain =
+    "- `parser.ts`, `npm test`, `src/*.ts`, `src/` and `Parser.parse` are plain";
+
+  for (const [from, to, expected] of [
+    ["- Dynamic dispatch", plain, []],
+    ["- Dynamic dispatch", "- `parser.ts:1` is gone", ["context-ref-missing"]],
+    ["`src/parser.ts:1-2`", "`src/parser.ts`", ["context-missing-ref"]],
+    [
+      "helper: `src/parser.ts`",
+      "helper: `src/gone.ts`",
+      ["context-ref-missing"],
+    ],
   ] as const) {
-    assert.deepEqual(
-      codes(lint(MAP.replace("- Dynamic dispatch", entry))),
-      expected
-    );
+    assert.deepEqual(codes(lint(MAP.replace(from, to))), expected, to);
   }
 });
 
