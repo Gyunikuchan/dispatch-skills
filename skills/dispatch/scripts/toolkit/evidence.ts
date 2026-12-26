@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { statePath } from "../lib/session-paths.ts";
 import { inspectionSubject } from "./domain/ids.ts";
 import { skipsToolEvidence } from "./domain/types.ts";
+import type { CriterionStatus, WaivedCommand } from "./domain/types.ts";
 import { gitOk, treeOf, withTempIndex } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import type { Check } from "./plan-view.ts";
@@ -46,36 +47,8 @@ export const isCleanTree = (current: CurrentTree) =>
 
 // SECTION: Criterion states
 
-export const CRITERION_STATES = [
-  "verified",
-  "inspected",
-  "manual",
-  "waived",
-  "missing",
-] as const;
-
 export const isProved = ({ state }: Pick<CriterionStatus, "state">) =>
   state === "verified" || state === "inspected";
-
-interface WaivedCommand {
-  command: string;
-  seq: number;
-  quote?: string;
-  reason?: string;
-}
-
-export interface CriterionStatus {
-  criterion: string;
-  state: (typeof CRITERION_STATES)[number];
-  seq?: number;
-  quote?: string;
-  evidence?: string;
-  reason?: string;
-  /** The commands of a `waived` or `missing` contract or `check` row that rest on a waiver. */
-  waived?: readonly WaivedCommand[];
-  /** The commands of a `missing` contract or `check` row with neither a pass nor a waiver. */
-  commands?: readonly string[];
-}
 
 export const skipsCheckEvidence = (check: Pick<Check, "evidenceClass">) =>
   check.evidenceClass !== "contract" && skipsToolEvidence(check.evidenceClass);

@@ -5,7 +5,7 @@ import path from "node:path";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { deliveredDiff } from "./delivered-diff.ts";
-import type { DeliveredFile } from "./delivered-diff.ts";
+import type { DeliveredFile } from "./domain/patch.ts";
 import { checkStory } from "./domain/story.ts";
 import type { Story, StoryProblem } from "./domain/story.ts";
 import { criterionStatuses, currentTree } from "./evidence.ts";
@@ -309,8 +309,10 @@ export const storyState = async (
 
   const source = readSource(file);
 
+  const common = { path: file, ids, ...work };
+
   if (source === null) {
-    return { path: file, state: "missing", problems: [], ids, ...work };
+    return { ...common, state: "missing", problems: [] };
   }
 
   const checked = checkStory(source, {
@@ -329,19 +331,6 @@ export const storyState = async (
   });
 
   return "story" in checked
-    ? {
-        path: file,
-        state: "valid",
-        story: checked.story,
-        problems: [],
-        ids,
-        ...work,
-      }
-    : {
-        path: file,
-        state: "invalid",
-        problems: checked.problems,
-        ids,
-        ...work,
-      };
+    ? { ...common, state: "valid", story: checked.story, problems: [] }
+    : { ...common, state: "invalid", problems: checked.problems };
 };

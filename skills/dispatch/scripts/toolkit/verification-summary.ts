@@ -1,10 +1,10 @@
 // The standalone Markdown file for a verification record of another tree.
-import { GRADES } from "./claim-table.ts";
-import type { ClaimRow } from "./claim-table.ts";
 import { formatDuration } from "./domain/format.ts";
 import { foldDetails } from "./domain/markdown-structure.ts";
 import { HTTPS_LINK } from "./domain/relative-path.ts";
 import { line, stripControls } from "./domain/sanitize.ts";
+import { GRADES } from "./domain/types.ts";
+import type { ClaimRow } from "./domain/types.ts";
 import type { ProofView } from "./proof-view.ts";
 
 const code = (value: string) => {

@@ -2,7 +2,7 @@
 import fs from "node:fs";
 
 import { readManifest } from "../../skills/dispatch/scripts/lib/session.ts";
-import type { DeliveredFile } from "../../skills/dispatch/scripts/toolkit/delivered-diff.ts";
+import type { DeliveredFile } from "../../skills/dispatch/scripts/toolkit/domain/patch.ts";
 import { numberedRows } from "../../skills/dispatch/scripts/toolkit/domain/patch.ts";
 import type { Story } from "../../skills/dispatch/scripts/toolkit/domain/story.ts";
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";

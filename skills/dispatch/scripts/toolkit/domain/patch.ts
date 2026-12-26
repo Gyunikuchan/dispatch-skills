@@ -5,6 +5,18 @@ export interface PatchHunk {
   body: string;
 }
 
+export interface DeliveredFile {
+  path: string;
+  action: "added" | "changed" | "deleted";
+  kind: "text" | "binary" | "generated" | "withheld" | "empty";
+  added: number | null;
+  removed: number | null;
+  /** Binary files only. */
+  bytes?: number;
+  /** Text files only. */
+  hunks: PatchHunk[];
+}
+
 export interface NumberedRow {
   mark: "+" | "-" | " ";
   old?: number;

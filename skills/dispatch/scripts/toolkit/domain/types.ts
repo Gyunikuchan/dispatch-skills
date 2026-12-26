@@ -225,3 +225,57 @@ export interface RecoverySelection {
   round: number;
   generation: number;
 }
+
+// SECTION: Verification
+
+export const GRADES = [
+  "observed",
+  "tested",
+  "inspected",
+  "not proved",
+  "failed",
+] as const;
+
+export type Grade = (typeof GRADES)[number];
+
+export interface ClaimRow {
+  id: string;
+  req: string;
+  claim: string;
+  grade: Grade;
+  cycle: number;
+  evidence: string[];
+  source: string[];
+  action?: string;
+  observed?: string;
+  reason?: string;
+  issue?: string;
+}
+
+export const CRITERION_STATES = [
+  "verified",
+  "inspected",
+  "manual",
+  "waived",
+  "missing",
+] as const;
+
+export interface WaivedCommand {
+  command: string;
+  seq: number;
+  quote?: string;
+  reason?: string;
+}
+
+export interface CriterionStatus {
+  criterion: string;
+  state: (typeof CRITERION_STATES)[number];
+  seq?: number;
+  quote?: string;
+  evidence?: string;
+  reason?: string;
+  /** The commands of a `waived` or `missing` contract or `check` row that rest on a waiver. */
+  waived?: readonly WaivedCommand[];
+  /** The commands of a `missing` contract or `check` row with neither a pass nor a waiver. */
+  commands?: readonly string[];
+}

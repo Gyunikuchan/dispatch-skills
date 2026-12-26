@@ -9,12 +9,12 @@ import {
   gatingSeverity,
   rejectionSettles,
 } from "./domain/severity.ts";
+import type { CriterionStatus } from "./domain/types.ts";
 import {
   criterionStatuses,
   currentTree,
   inspectionSubjects,
 } from "./evidence.ts";
-import type { CriterionStatus } from "./evidence.ts";
 import { codeReviewOwed } from "./gates.ts";
 import { headCommit, isAncestor, listCommits } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";

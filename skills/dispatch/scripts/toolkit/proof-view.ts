@@ -1,9 +1,10 @@
 // The verification proof that the report renders and the warnings that status shows with it, from ledger records only.
 
 import { storedTable } from "./claim-table.ts";
-import type { ClaimRow, LimitEntry } from "./claim-table.ts";
+import type { LimitEntry } from "./claim-table.ts";
 import { CONCERN_SUBJECT, concernSubject } from "./domain/ids.ts";
 import { isRuling } from "./domain/severity.ts";
+import type { ClaimRow } from "./domain/types.ts";
 import { openingRows } from "./integration-state.ts";
 import { textValue } from "./narrow.ts";
 import { rowsOf } from "./records.ts";

@@ -49,9 +49,9 @@ import {
   isCriterionId,
   isGitObjectId,
 } from "../skills/dispatch/scripts/toolkit/domain/ids.ts";
+import { CRITERION_STATES } from "../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { billedTokens } from "../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
 import { pricedRunsOf } from "../skills/dispatch/scripts/toolkit/domain/usage-units.ts";
-import { CRITERION_STATES } from "../skills/dispatch/scripts/toolkit/evidence.ts";
 import { hostOf } from "../skills/dispatch/scripts/toolkit/host-config.ts";
 import { foldLedger } from "../skills/dispatch/scripts/toolkit/ledger.ts";
 import { resultFilePattern } from "../skills/dispatch/scripts/toolkit/output.ts";

@@ -8,7 +8,7 @@ import {
   deliveredDiff,
   readingOrder,
 } from "../../../skills/dispatch/scripts/toolkit/delivered-diff.ts";
-import type { DeliveredFile } from "../../../skills/dispatch/scripts/toolkit/delivered-diff.ts";
+import type { DeliveredFile } from "../../../skills/dispatch/scripts/toolkit/domain/patch.ts";
 import { lateFixScope } from "../../../skills/dispatch/scripts/toolkit/late-fix-paths.ts";
 import { memoryFs } from "../../helpers/memory-fs.ts";
 import { gitModel } from "./helpers/git-model.ts";

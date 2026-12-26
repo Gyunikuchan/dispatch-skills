@@ -3,25 +3,13 @@ import path from "node:path";
 
 import { findSensitiveMatch } from "../platforms/sensitive-paths.ts";
 import { patchFiles } from "./domain/patch.ts";
-import type { PatchHunk } from "./domain/patch.ts";
+import type { DeliveredFile } from "./domain/patch.ts";
 import { CONTENT_DIFF_FLAGS, gitRaw, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { isDocPath, testTouchedPaths } from "./late-fix-paths.ts";
 import type { LateFixScope } from "./late-fix-paths.ts";
 import { present } from "./narrow.ts";
 import { sessionScope } from "./session-scope.ts";
-
-export interface DeliveredFile {
-  path: string;
-  action: "added" | "changed" | "deleted";
-  kind: "text" | "binary" | "generated" | "withheld" | "empty";
-  added: number | null;
-  removed: number | null;
-  /** Binary files only. */
-  bytes?: number;
-  /** Text files only. */
-  hunks: PatchHunk[];
-}
 
 /** The entries of `git diff --name-status -z` without renames: a status, then its path. */
 const parseNameStatus = (bytes: string) => {

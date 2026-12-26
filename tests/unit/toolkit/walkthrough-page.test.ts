@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { ClaimRow } from "../../../skills/dispatch/scripts/toolkit/claim-table.ts";
 import type { CoverageState } from "../../../skills/dispatch/scripts/toolkit/coverage.ts";
-import type { DeliveredFile } from "../../../skills/dispatch/scripts/toolkit/delivered-diff.ts";
 import {
   renderHtml,
   visibleText,
 } from "../../../skills/dispatch/scripts/toolkit/domain/html.ts";
+import type { DeliveredFile } from "../../../skills/dispatch/scripts/toolkit/domain/patch.ts";
 import type { Story } from "../../../skills/dispatch/scripts/toolkit/domain/story.ts";
+import type { ClaimRow } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import type { ProofView } from "../../../skills/dispatch/scripts/toolkit/proof-view.ts";
 import {
   FILE_DIFF_BYTES,

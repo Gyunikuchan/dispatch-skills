@@ -9,17 +9,18 @@ import type { FileTable } from "./scan.ts";
 
 const SCRIPTS = "skills/dispatch/scripts/";
 
-type Layer = "dispatch" | "policy" | "platforms" | "lib" | "toolkit";
+type Layer = "dispatch" | "policy" | "platforms" | "lib" | "toolkit" | "domain";
 
 // Design § Layers: anything not listed is forbidden (which also rules out cycles).
 type LayerRules = { readonly [K in Layer]: readonly Layer[] };
 
 const ALLOWED: LayerRules = {
-  dispatch: ["lib", "platforms", "policy", "toolkit"],
+  dispatch: ["lib", "platforms", "policy", "toolkit", "domain"],
   policy: [],
   platforms: ["lib"],
   lib: [],
-  toolkit: ["toolkit", "platforms", "lib", "policy"],
+  toolkit: ["toolkit", "platforms", "lib", "policy", "domain"],
+  domain: ["platforms", "lib"],
 };
 
 const PURE = new Set<Layer>(["policy"]);
@@ -61,6 +62,10 @@ const layerOf = (file: string) => {
 
   if (rest === "dispatch.ts") {
     return "dispatch";
+  }
+
+  if (rest.startsWith("toolkit/domain/")) {
+    return "domain";
   }
 
   const head = rest.split("/")[0] ?? "";
@@ -372,4 +377,37 @@ test("dependency and purity violations identify the broken layer rule and correc
     errors[4] ?? "",
     /outside the shipped layers; use a surviving owner/u
   );
+});
+
+test("domain files import only platforms and lib, and name the corrective action for toolkit imports", () => {
+  for (const specifier of [
+    "./ids.ts",
+    "../../lib/json.ts",
+    "../../platforms/types.ts",
+  ]) {
+    assert.deepEqual(
+      checkDependencies([
+        file(
+          `${SCRIPTS}toolkit/domain/example.ts`,
+          `import { X } from ${JSON.stringify(specifier)};`
+        ),
+      ]),
+      [],
+      specifier
+    );
+  }
+
+  for (const statement of [
+    'import { ClaimRow } from "../claim-table.ts";',
+    'import type { ClaimRow } from "../claim-table.ts";',
+  ]) {
+    const errors = checkDependencies([
+      file(`${SCRIPTS}toolkit/domain/example.ts`, statement),
+    ]);
+
+    assert.equal(errors.length, 1, statement);
+    assert.match(defined(errors[0]), /toolkit\/domain\/example\.ts/u);
+    assert.match(defined(errors[0]), /\.\.\/claim-table\.ts/u);
+    assert.match(defined(errors[0]), /invert the dependency or move the code/u);
+  }
 });

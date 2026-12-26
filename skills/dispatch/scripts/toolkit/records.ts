@@ -13,7 +13,6 @@ import { isUserLevel, LEVELS } from "../lib/level.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { ARTIFACT_KINDS, isArtifactKind } from "./artifacts.ts";
 import type { ArtifactKind } from "./artifacts.ts";
-import { GRADES } from "./claim-table.ts";
 import {
   isLiteNoteKey,
   unfilledPlaceholder,
@@ -49,7 +48,7 @@ import {
   RULINGS,
   TRIGGERS,
 } from "./domain/severity.ts";
-import { STEP_BACK_OUTCOMES } from "./domain/types.ts";
+import { GRADES, STEP_BACK_OUTCOMES } from "./domain/types.ts";
 import { textValue } from "./narrow.ts";
 import { clipBytes, SUMMARY_MAX_BYTES } from "./output.ts";
 

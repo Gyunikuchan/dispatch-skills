@@ -3,9 +3,6 @@ import { escapeRegExp } from "../../lib/escape-regexp.ts";
 import { errorMessage } from "../../lib/fs-ext.ts";
 import { isNonBlank, isRecord } from "../../lib/json.ts";
 import type { JsonObject } from "../../lib/json.ts";
-import type { ClaimRow } from "../claim-table.ts";
-import type { DeliveredFile } from "../delivered-diff.ts";
-import type { CriterionStatus } from "../evidence.ts";
 import {
   CRITERION_ID_SOURCE,
   DEC_ID_SOURCE,
@@ -14,7 +11,9 @@ import {
   REQ_ID_SOURCE,
 } from "./ids.ts";
 import { numberedRows } from "./patch.ts";
+import type { DeliveredFile } from "./patch.ts";
 import { plural } from "./sanitize.ts";
+import type { ClaimRow, CriterionStatus } from "./types.ts";
 
 export const STORY_WORD_LIMIT = 500;
 export const UPDATE_WORD_LIMIT = 40;

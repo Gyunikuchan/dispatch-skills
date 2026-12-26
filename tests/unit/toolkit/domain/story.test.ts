@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { DeliveredFile } from "../../../../skills/dispatch/scripts/toolkit/delivered-diff.ts";
+import type { DeliveredFile } from "../../../../skills/dispatch/scripts/toolkit/domain/patch.ts";
 import {
   checkStory,
   STORY_WORD_LIMIT,

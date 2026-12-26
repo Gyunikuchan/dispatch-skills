@@ -12,11 +12,12 @@ import {
   tableData,
   uncoveredReqs,
 } from "./claim-table.ts";
-import type { ClaimDocument, ClaimRow, ClaimTable } from "./claim-table.ts";
+import type { ClaimDocument, ClaimTable } from "./claim-table.ts";
 import { repositoryReader, sessionRegularFile } from "./contained-path.ts";
 import { resolveIncrement } from "./domain/design.ts";
 import { requirementRefs } from "./domain/ids.ts";
 import { HTTPS_LINK } from "./domain/relative-path.ts";
+import type { ClaimRow } from "./domain/types.ts";
 import { present } from "./narrow.ts";
 import { noOwnRowWarnings, noReqListWarning } from "./proof-view.ts";
 import {

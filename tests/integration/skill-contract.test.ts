@@ -16,7 +16,6 @@ import {
   IDLE_TIMEOUT_MS,
   IN_STEP_MS,
 } from "../../skills/dispatch/scripts/platforms/runner.ts";
-import { GRADES } from "../../skills/dispatch/scripts/toolkit/claim-table.ts";
 import {
   ACTION_CONTRACTS,
   SESSION_CONTRACTS,
@@ -24,6 +23,7 @@ import {
 import { sectionBodies } from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { PLAN_SEVERITIES } from "../../skills/dispatch/scripts/toolkit/domain/plan-schema.ts";
 import { qualitySections } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
+import { GRADES } from "../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { KINDS } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { RESUME_GUIDES } from "../../skills/dispatch/scripts/toolkit/status.ts";
 import { defined } from "../helpers/guards.ts";

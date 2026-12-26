@@ -9,30 +9,8 @@ import {
   isEvidencePath,
   isPlainPath,
 } from "./domain/relative-path.ts";
-
-export const GRADES = [
-  "observed",
-  "tested",
-  "inspected",
-  "not proved",
-  "failed",
-] as const;
-
-type Grade = (typeof GRADES)[number];
-
-export interface ClaimRow {
-  id: string;
-  req: string;
-  claim: string;
-  grade: Grade;
-  cycle: number;
-  evidence: string[];
-  source: string[];
-  action?: string;
-  observed?: string;
-  reason?: string;
-  issue?: string;
-}
+import { GRADES } from "./domain/types.ts";
+import type { ClaimRow, Grade } from "./domain/types.ts";
 
 export interface LimitEntry {
   cycle: number;

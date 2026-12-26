@@ -13,14 +13,18 @@ import type { DeliveryBlock } from "./delivery-gates.ts";
 import type { LintDefect } from "./domain/document-lint.ts";
 import { isGitObjectId } from "./domain/ids.ts";
 import { specApproval, splitSpecStatus } from "./domain/spec.ts";
-import type { ParsedPlan, RecoverySelection } from "./domain/types.ts";
+import type {
+  CriterionStatus,
+  ParsedPlan,
+  RecoverySelection,
+} from "./domain/types.ts";
 import {
   currentTree,
   criterionStatuses,
   isProved,
   skipsCheckEvidence,
 } from "./evidence.ts";
-import type { CriterionStatus, CurrentTree } from "./evidence.ts";
+import type { CurrentTree } from "./evidence.ts";
 import { codeReviewOwed, confirmGate, gate, recordedLevel } from "./gates.ts";
 import { headCommit, isClean, treeOf, unmergedPaths } from "./git.ts";
 import type { CliDeps, HandlerContext, SessionScope } from "./handler.ts";

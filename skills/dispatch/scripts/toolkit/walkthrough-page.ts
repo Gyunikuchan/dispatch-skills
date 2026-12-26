@@ -1,13 +1,12 @@
 // The walkthrough page of a delivered change: pure markup from a prepared view, safe to pass on.
 import { escapeRegExp } from "../lib/escape-regexp.ts";
 import { toPosixPath } from "../lib/fs-ext.ts";
-import type { ClaimRow } from "./claim-table.ts";
 import type { Coverage } from "./coverage.ts";
 import { readingOrder } from "./delivered-diff.ts";
-import type { DeliveredFile } from "./delivered-diff.ts";
 import { includeSpec } from "./domain/fix-review-lite.ts";
 import { el, styleElement } from "./domain/html.ts";
 import type { HtmlElement, HtmlNode } from "./domain/html.ts";
+import type { DeliveredFile } from "./domain/patch.ts";
 import { HTTPS_LINK } from "./domain/relative-path.ts";
 import { plural, stripControls } from "./domain/sanitize.ts";
 import {
@@ -19,7 +18,7 @@ import {
   recordedWords,
 } from "./domain/story.ts";
 import type { Story, StoryProblem } from "./domain/story.ts";
-import type { CriterionStatus } from "./evidence.ts";
+import type { ClaimRow, CriterionStatus } from "./domain/types.ts";
 import type { LateFixScope } from "./late-fix-paths.ts";
 import type { ProofView } from "./proof-view.ts";
 import { WALKTHROUGH_CSS } from "./walkthrough-style.ts";

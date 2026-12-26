@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { ClaimRow } from "../../../skills/dispatch/scripts/toolkit/claim-table.ts";
+import type { ClaimRow } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import type { ProofView } from "../../../skills/dispatch/scripts/toolkit/proof-view.ts";
 import { renderVerificationSummary } from "../../../skills/dispatch/scripts/toolkit/verification-summary.ts";
 import { defined } from "../../helpers/guards.ts";

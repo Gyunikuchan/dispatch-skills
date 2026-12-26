@@ -16,9 +16,9 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/claim-table.ts";
 import type {
   ClaimDocument,
-  ClaimRow,
   ClaimTable,
 } from "../../../skills/dispatch/scripts/toolkit/claim-table.ts";
+import type { ClaimRow } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
