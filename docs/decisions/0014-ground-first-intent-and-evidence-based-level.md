@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-29
-- **Updated**: 2026-12-23
+- **Updated**: 2026-12-26
 - **Audience**: Maintainers
 
 ## Context
@@ -45,6 +45,7 @@ A recommendation, a run level or a spec that comes before the problem is underst
 - **Decides only the split:** An explorer splits its topic only when the expected reading exceeds the budget that `brief explorer` and the doctor's `readingBudget` render. The budget never ends coverage early.
 - **Unit:** The platform token limit converts at one byte of file and command output per token, because an agent can add up file sizes but cannot see its own token count.
 - **Basis:** 330 explorer launches on the Claude host, where startup plus about 0.66 tokens per byte of tool output (r² 0.66) put a 150 KB launch near 147,000 tokens. Only that host is measured, so the conversion is an assumption for other hosts until grounding diagnostics show otherwise.
+- **Sample limit back to 150,000:** The sample raised the Claude limit to 200,000, then returned it to 150,000. In 1,552 Haiku agents of this repository from 2026-11-26 to 2026-12-25, 1,242 passed the 100,000-token price step, and the higher rate was about $294 of $396 at list prices. 100,000 was not chosen for the sample: a replay of 352 explorers gives $55 instead of $73, but it is a best case, needs about 40% more explorers, and its effect on missed links between files is not measured.
 
 ### Level
 

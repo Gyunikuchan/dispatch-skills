@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-04
-- **Updated**: 2026-12-25
+- **Updated**: 2026-12-26
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0022 (single-sourced delegation brief)
 
@@ -30,6 +30,7 @@ Heavy reading, routine utility work and multi-increment designs bloat orchestrat
 - **Diagnostics for every verb:** With diagnostics enabled, `host` and `child-orchestrator` get the [diagnostics rules](../../skills/dispatch/references/diagnostics.md), so every verb adds retro notes when friction happens. Writer, explorer and verifier lead briefs carry no retro rules, because retro is an orchestrator duty; their reply may hold short friction lines that the orchestrator turns into notes. Disabled diagnostics loads no bytes. `report complete` and `worktree deliver` results repeat no rules, so the rule keeps one home.
 - **Lite briefs read named anchors:** `brief fix-review-lite` renders only the quality-bar, review-severity and altitude anchors that its reader applies, not a quality slice.
 - **Goldens:** `npm run maintain` writes one golden per brief type in `tests/fixtures/brief-golden/`, and `npm test` reports drift, so a maintainer reads the result of each edit.
+- **Rejected: an agent definition for Claude Code that removes unused tools.** Tool definitions of the desktop app are a large part of the 50,000 to 58,000 tokens at the start of an agent. Claude Code gives no launch option that limits tools and documents no way for a skill to supply a definition, so each user would add a file on each computer; the file also replaces the default agent's system prompt. A plugin could carry it later.
 
 ### Explorer nesting
 

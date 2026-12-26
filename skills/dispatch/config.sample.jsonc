@@ -1,211 +1,204 @@
 /**
- * Copy to config.jsonc or config.local.jsonc beside this skill. No default is shipped;
- * config.local.jsonc takes priority. Check settings with
- * `node scripts/dispatch.ts session init --objective "Check setup" --host <platform>`
- * and read its `doctor` field.
+ * Dispatch sample configuration. It has no effect until you copy it.
  *
- * Model references:
+ * Set up
+ * 1. Copy this file, in this folder, to config.local.jsonc (your own settings) or config.jsonc.
+ *    If both exist, only config.local.jsonc is read; the two are not merged.
+ * 2. Delete the platforms you do not use, and keep your host: the platform you run /dispatch from.
+ *    The host needs an entry in "coding" and in "utility".
+ * 3. Replace the model names with ones that your platforms accept.
+ * 4. Check the result: run this command and read its `doctor` field.
+ *    node scripts/dispatch.ts session init --objective "Check setup" --host <platform>
+ *
+ * Three tiers of work
+ * - reasoning: reviews and second opinions. Strongest models, on as many platforms as you like.
+ * - coding:    writes code. Runs on your host only.
+ * - utility:   explores, verifies and makes small fixes. Cheap and fast, on your host only.
+ *
+ * Levels: how much care a run gets
+ * - low, medium, high, xhigh, max. Dispatch proposes one up to high, or you name one.
+ * - List only the levels where something changes. A missing level uses the nearest lower one, or
+ *   the lowest one listed when there is none below:
+ *     { "low": A, "high": B }  ->  low A, medium A, high B, xhigh B, max B
+ *     { "medium": A }          ->  A at every level
+ *
+ * Model entries: { "model": ..., "effort": ... }
+ * - "effort" is optional: leave it out for the platform's default. No entry copies it from another.
+ * - "model" can be a list of fallbacks: ["first", "second"] uses "second" only if "first" fails.
+ *
+ * Model names
  * - claude: https://platform.claude.com/docs/en/models/overview
- * - agy: https://antigravity.google/docs/models/
+ * - codex: https://developers.openai.com/codex/models
+ * - agy (Antigravity): https://antigravity.google/docs/models/
  * - copilot: https://docs.github.com/en/copilot/reference/ai-models/supported-models
  * - opencode (zen): https://opencode.ai/zen/v1/models
  * - opencode (go): https://opencode.ai/zen/go/v1/models
- * - codex: https://developers.openai.com/codex/models
+ *
+ * Full guide: references/readme/configuration.md
  */
 {
-  // Optional; true writes a session diagnostics.md retrospective but incurs some token costs.
-  "diagnostics": false,
-  // Optional; max active task writers, and verifiers that a verifier lead runs at once (default 5).
-  "write-concurrency": 5,
-  // Optional; USD per 1M token overrides over references/pricing.json (key: model id or "route/*").
-  "pricing": {
-    "lmstudio/*": {
-      "rates": {
-        "input": 0,
-        "output": 0,
-        "cacheRead": 0,
-        "cacheWrite5m": 0,
-        "cacheWrite1h": 0,
-      },
-    },
-  },
-  // Reasoning tier: level-scaled reasoning voices. Required for delegate run and reviews.
-  // Keep only platforms you use; each target is one voice.
-  // Hint: start at medium effort; go higher only when better results justify the cost.
-  // https://arena.liebig.gg/
+  // SECTION: Reasoning - who reviews
+  // Each item in "targets" is one voice: a separate reviewer with its own opinion.
+  //   two items in "targets"  -> two reviewers
+  //   two names in "model"    -> one reviewer with a fallback
+  // Reviews ask voices from top to bottom unless you change "order" below, so put the ones you
+  // trust most first. A one-off second opinion asks your host platform last.
+  // Tip: start at medium effort; raise it only when better results justify the cost.
   "reasoning": {
+    // One voice that gets stronger: a new model at high, then more effort at max.
     "claude": {
-      // Optional; OS containment that limits delegate writes to the workspace; defaults to true for sandboxed platforms.
+      // Limits what this platform can write when Dispatch starts its CLI. Default: true.
+      // Set false only where the sandbox cannot run (Claude on Windows, OpenCode without
+      // Linux bubblewrap): that CLI can then write anywhere your account can.
       "sandbox": true,
       "targets": [
-        // Levels: low, medium, high, xhigh, max. Missing levels fall back to nearest lower, else lowest higher.
-        // Here, xhigh uses high. Entries do not inherit fields; effort is optional.
         {
-          "low": { "model": "claude-haiku-5-5", "effort": "high" },
-          "medium": { "model": "claude-haiku-5-5", "effort": "xhigh" },
-          "high": { "model": "claude-sonnet-5-5", "effort": "high" },
-          "max": { "model": "claude-opus-5-5", "effort": "medium" },
+          "low": { "model": "claude-sonnet-5-6", "effort": "medium" },
+          "high": { "model": "claude-opus-5-6", "effort": "medium" },
+          "max": { "model": "claude-opus-5-6", "effort": "high" },
         },
       ],
     },
-    "agy": {
+    // One voice on one model: only the effort changes.
+    "codex": {
       "targets": [
         {
-          // No effort uses the platform default. agy accepts low/medium/high.
-          "low": { "model": "gemini-4-hydrogen" },
+          "low": { "model": "gpt-6.3-astra", "effort": "low" },
+          "high": { "model": "gpt-6.3-astra", "effort": "medium" },
+          "max": { "model": "gpt-6.3-astra", "effort": "high" },
         },
       ],
     },
-    // Multiple targets under one platform are separate voices, not fallback models.
+    // One voice that is the same at every level. agy has no sandbox setting.
+    "agy": {
+      "targets": [{ "low": { "model": "gemini-helium", "effort": "medium" } }],
+    },
+    // Three voices. Each tries a free model first and falls back to the paid one.
+    "opencode": {
+      // As for claude above. Without Linux bubblewrap, these voices are skipped unless this is false.
+      "sandbox": true,
+      "targets": [
+        {
+          "low": {
+            "model": ["opencode/muse-ember-1.1-free", "opencode-go/muse-ember-1.1"],
+            "effort": "max",
+          },
+        },
+        {
+          "low": {
+            "model": ["opencode/hy4-flash-free", "opencode-go/hy4-flash"],
+            "effort": "high",
+          },
+        },
+        {
+          "low": {
+            "model": ["opencode/deepseek-v4.1-flash-free", "opencode-go/deepseek-v4.1-flash"],
+            "effort": "high",
+          },
+        },
+      ],
+    },
+    // Native only: a voice that counts only when Copilot is your host.
     "copilot": {
-      // Optional (default false); true skips the CLI and uses native subagents when running on this host.
+      // true: never start this platform's CLI. Dispatch uses native subagents when this platform is
+      // your host, and skips its voices on any other host. Every entry then needs an "effort".
+      // Default: false.
       "nativeSubagentsOnly": true,
       "targets": [
         {
           "low": { "model": "gpt-6.1-terra", "effort": "medium" },
           "high": { "model": "gpt-6.1-sol", "effort": "medium" },
-          "max": { "model": "gpt-6.1-sol", "effort": "high" },
-        },
-        // Model arrays try each name in order if the previous one fails.
-        {
-          "low": {
-            "model": ["claude-sonnet-5-5", "bedrock.claude-sonnet-5-5"],
-            "effort": "high",
-          },
-          "max": {
-            "model": ["claude-opus-5-5", "bedrock.claude-opus-5-5"],
-            "effort": "medium",
-          },
-        },
-      ],
-    },
-    "opencode": {
-      // OpenCode uses effort as the model variant (model#effort).
-      "targets": [
-        {
-          "low": {
-            "model": "opencode-go/muse-spark-1.3-contributor",
-            "effort": "xhigh",
-          },
-        },
-        {
-          "low": {
-            "model": "opencode-go/deepseek-v4.1-flash",
-            "effort": "high",
-          },
-          "high": {
-            "model": "opencode-go/deepseek-v4.1-flash",
-            "effort": "max",
-          },
-        },
-        {
-          "low": { "model": "opencode-go/glm-5.3-flash", "effort": "high" },
-          "high": { "model": "opencode-go/glm-5.3-flash", "effort": "max" },
-        },
-        {
-          "low": {
-            "model": "opencode-go/minimax-m3.1-flash",
-            "effort": "xhigh",
-          },
-          "high": {
-            "model": "opencode-go/minimax-m3.1-flash",
-            "effort": "max",
-          },
-        },
-        {
-          "low": { "model": "lmstudio/qwen3.8-27b-ridge", "effort": "medium" },
-        },
-      ],
-    },
-    "codex": {
-      "targets": [
-        {
-          "low": { "model": "gpt-6-luna", "effort": "xhigh" },
-          "medium": { "model": "gpt-6-luna", "effort": "max" },
-          "high": { "model": "gpt-6.1-terra", "effort": "xhigh" },
-          "max": { "model": "gpt-6.1-terra", "effort": "max" },
         },
       ],
     },
   },
-  // Coding tier: level-scaled native writers for substantive code and prose edits.
-  // Required for each host platform; doctor blocks without it.
-  // Hint: scale from fast/mid-tier coding models (low-medium) to your strongest (high-max).
+
+  // SECTION: Coding - who writes code
+  // One writer model per level, so there is no "targets" list. Only your host's entry is used;
+  // keep others if you also run Dispatch from those platforms.
+  // Tip: a mid-tier model for low and medium, your strongest for high and max.
   "coding": {
     "claude": {
-      "low": { "model": "claude-haiku-5-5", "effort": "high" },
-      "medium": { "model": "claude-haiku-5-5", "effort": "xhigh" },
-      "high": { "model": "claude-sonnet-5-5", "effort": "high" },
-      "max": { "model": "claude-opus-5-5", "effort": "medium" },
-    },
-    "agy": {
-      "low": { "model": "gemini-4-hydrogen", "effort": "medium" },
-    },
-    "copilot": {
-      "low": { "model": ["gpt-6-luna", "bedrock.gpt-6-luna"], "effort": "max" },
-    },
-    "opencode": {
-      "low": {
-        "model": "opencode-go/muse-spark-1.3-contributor",
-        "effort": "xhigh",
-      },
-      "medium": { "model": "opencode-go/deepseek-v4.1-flash", "effort": "max" },
+      "low": { "model": "claude-sonnet-5-6", "effort": "low" },
+      "medium": { "model": "claude-sonnet-5-6", "effort": "medium" },
+      "high": { "model": "claude-opus-5-6", "effort": "low" },
+      "max": { "model": "claude-opus-5-6", "effort": "medium" },
     },
     "codex": {
-      "low": { "model": "gpt-6.1-terra", "effort": "low" },
-      "medium": { "model": "gpt-6.1-terra", "effort": "medium" },
-      "high": { "model": "gpt-6.1-sol", "effort": "low" },
-      "max": { "model": "gpt-6.1-sol", "effort": "medium" },
+      "low": { "model": "gpt-6.3-astra", "effort": "low" },
+      "max": { "model": "gpt-6.3-astra", "effort": "medium" },
+    },
+    "agy": {
+      "low": { "model": "gemini-helium", "effort": "medium" },
+      "high": { "model": "gemini-4-neon", "effort": "medium" },
+      "max": { "model": "gemini-4-neon", "effort": "high" },
+    },
+    "opencode": {
+      "low": { "model": "opencode-go/deepseek-v4.1-flash", "effort": "max" },
+    },
+    "copilot": {
+      "low": { "model": "gpt-6.1-terra", "effort": "medium" },
+      "high": { "model": "gpt-6.1-sol", "effort": "medium" },
     },
   },
-  // Utility tier: cheap, diligent native agents for exploration, research, verification,
-  // small fixes and well-specified tasks. Required per host platform; ignores level.
-  // The context-limit is total context in tokens. Doctor and briefs show it as KB of reading;
-  // a higher value means fewer explorer splits.
-  // Hint: pick a fast, cheap model with at least medium effort.
+
+  // SECTION: Utility - who explores and verifies
+  // One entry per platform, the same at every level. Only your host's entry is used.
+  // "context-limit" (required) is a reading budget: 150000 means about 150 KB of files and command
+  // output. Above it, an explorer looks for a part of its topic to hand to another explorer.
+  //   lower  -> more and smaller agents: cheaper per call, but links between files are easier to miss
+  //   higher -> fewer and larger agents
+  // Check your model's price steps: Claude Haiku 5.5 costs 5x more on prompts above 100,000 tokens,
+  // and a prompt also holds the agent's instructions and tools.
+  // Tip: a fast, cheap model with at least medium effort.
   "utility": {
-    "claude": {
-      "model": "claude-haiku-5-5",
-      "effort": "medium",
-      "context-limit": 200000,
+    "claude": { "model": "claude-haiku-5-5", "effort": "medium", "context-limit": 150000 },
+    "codex": { "model": "gpt-6.1-terra", "effort": "medium", "context-limit": 250000 },
+    "agy": { "model": "gemini-helium", "effort": "medium", "context-limit": 300000 },
+    "opencode": { "model": "opencode-go/muse-ember-1.1", "effort": "high", "context-limit": 300000 },
+    "copilot": { "model": "gpt-6-luna", "effort": "xhigh", "context-limit": 300000 },
+  },
+
+  // SECTION: Phases - how much review (optional; without it, one voice and one round)
+  // "targets": how many voices review. "all", or a number above what you have, uses every voice.
+  //            Voices left over are reserves for one that fails.
+  // "rounds":  the most review-and-fix rounds. A serious finding can still add one.
+  // 0 in either one turns the review off, at that level only. If you name reviewers when you run
+  // Dispatch, e.g. (claude) or (2), they override a 0 in "targets" but not one in "rounds".
+  "phases": {
+    // Reviews of plans and designs, before any code is written.
+    "plan-review": {
+      // "low": 0 here also skips your approval of the plan. To keep the approval and skip only the
+      // review, give "low" a count here and leave its rounds at 0.
+      "targets": { "low": 0, "medium": 4, "high": 5, "max": "all" },
+      "rounds": { "low": 0, "medium": 2, "high": 3, "max": 5 },
+      // Who comes first. The first voices fill "targets", and the very first one usually does the
+      // later rounds alone:
+      //   "config-order"    -> top to bottom, as written above (default)
+      //   "diversity-deep"  -> your host platform last
+      //   "diversity-broad" -> one voice per platform in turn, your host platform last
+      "order": "config-order",
+      // Optional: use only these platforms for this review.
+      // "only": ["claude", "codex"],
     },
-    "agy": {
-      "model": "gemini-4-hydrogen",
-      "effort": "medium",
-      "context-limit": 300000,
-    },
-    "copilot": {
-      "model": "gpt-6-luna",
-      "effort": "xhigh",
-      "context-limit": 300000,
-    },
-    "opencode": {
-      "model": "opencode-go/muse-spark-1.3-contributor",
-      "effort": "high",
-      "context-limit": 300000,
-    },
-    "codex": {
-      "model": "gpt-6-luna",
-      "effort": "xhigh",
-      "context-limit": 300000,
+    // Reviews of the finished code.
+    "code-review": {
+      "targets": { "low": 3, "medium": 4, "high": 5, "max": "all" },
+      "rounds": { "low": 2, "medium": 3, "max": 5 },
+      "order": "config-order",
     },
   },
-  // Optional; review breadth and round caps per level (defaults to 1 target, 1 round).
-  "phases": {
-    // Also used for design reviews.
-    "plan-review": {
-      // Review voice count (or "all"); 0 disables unless pinned on CLI.
-      "targets": { "low": 0, "medium": 1, "high": 2, "xhigh": 3, "max": "all" },
-      // Max review rounds; 0 disables this level.
-      "rounds": { "low": 0, "medium": 2, "high": 3, "max": 5 },
-      // Optional: use only these platforms (and all their targets).
-      "only": ["claude", "agy", "copilot"],
-      // Reviewer order: "config-order" (default), "diversity-deep" (host platform last) or "diversity-broad" (platforms take turns, host last).
-      "order": "diversity-broad",
-    },
-    "code-review": {
-      "targets": { "low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": "all" },
-      "rounds": { "low": 1, "medium": 3, "max": 5 },
+
+  // SECTION: Other settings (all optional)
+  // How many writers, or verifiers under one lead, run at the same time. Default: 5.
+  "write-concurrency": 5,
+  // true writes a diagnostics.md report on each run's cost and friction. It uses extra tokens.
+  "diagnostics": false,
+  // Prices for the cost estimates in diagnostics.md, in USD per 1M tokens. Add only models that
+  // Dispatch does not know or that cost you something else. "lmstudio/*" matches every model there.
+  "pricing": {
+    "lmstudio/*": {
+      "rates": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0 },
     },
   },
 }

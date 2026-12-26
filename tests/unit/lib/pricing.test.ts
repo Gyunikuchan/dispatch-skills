@@ -750,7 +750,7 @@ test("cost pricing selects the active rate period by UTC date and falls back to 
 
 // SECTION: Shipped rate table
 
-test("shipped rate table prices every confirmed model in the sample config", () => {
+test("shipped rate table prices every model in the sample config", () => {
   const pricer = defined(load(readTable(tableText)));
 
   const sample = parseJsonc(
@@ -794,13 +794,11 @@ test("shipped rate table prices every confirmed model in the sample config", () 
 
   walk(sample);
   assert.ok(models.size >= 8, [...models].join(","));
-  // No official rate exists for these: they stay unpriced until a maintainer confirms them or a user overrides them.
-  const unconfirmed = new Set(["gpt-6-terra", "lmstudio/qwen3.8-27b-ridge"]);
 
   for (const model of models) {
     assert.equal(
       pricer.price(model, { input: 1000, output: 1000 }).priced,
-      !unconfirmed.has(model),
+      true,
       model
     );
   }
